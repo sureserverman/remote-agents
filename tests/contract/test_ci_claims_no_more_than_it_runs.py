@@ -108,6 +108,25 @@ def test_the_matrix_runs_on_both_supported_operating_systems() -> None:
     assert job["strategy"]["fail-fast"] is False
 
 
+def test_macos_runs_only_on_release_tags_and_manual_runs() -> None:
+    """The macOS leg costs ten Linux minutes a minute; it runs where the two-OS claim is made.
+
+    November 2026: the macOS leg on every push was 96% of this repository's Actions usage.
+    """
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    triggers = workflow[True]  # PyYAML reads the bare key `on` as boolean True
+    excluded = workflow["jobs"]["suites"]["strategy"]["matrix"]["exclude"]
+
+    assert triggers["push"] == {"branches": ["main"], "tags": ["v*"]}
+    assert "workflow_dispatch" in triggers
+    assert excluded == [
+        {
+            "os": "${{ (startsWith(github.ref, 'refs/tags/') || github.event_name == "
+            "'workflow_dispatch') && 'none' || 'macos-latest' }}"
+        }
+    ]
+
+
 def test_ci_runs_the_expected_portable_suites() -> None:
     step = _pytest_step()
 
