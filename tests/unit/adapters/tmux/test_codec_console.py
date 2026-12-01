@@ -621,6 +621,67 @@ def test_no_console_binding_script_carries_a_raw_control_character() -> None:
     )
 
 
+def _quoted_substitutions(script: str) -> list[str]:
+    """Each `"$(…)"` in a shell script, by parenthesis depth, so nested substitutions stay whole."""
+    found = []
+    start = script.find('"$(')
+    while start != -1:
+        depth, index = 0, start + 1
+        while index < len(script):
+            if script[index] == "(":
+                depth += 1
+            elif script[index] == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            index += 1
+        found.append(script[start : index + 1])
+        start = script.find('"$(', index)
+    return found
+
+
+def _brace_group_with_a_comma(text: str) -> bool:
+    depth = 0
+    for character in text:
+        if character == "{":
+            depth += 1
+        elif character == "}":
+            depth = max(depth - 1, 0)
+        elif character == "," and depth:
+            return True
+    return False
+
+
+def test_no_console_binding_script_quotes_a_substitution_that_bash_3_2_would_split() -> None:
+    """macOS /bin/sh is bash 3.2, and it brace-expands inside `"$(…)"` when that is an argument.
+
+    **Found on CI, 2026-11-25 to 2026-12-01, every macOS run.** The protection guard read
+    `test -n "$(tmux list-panes … -f "#{==:#{@remote_agents_protected},1}")"`. dash and modern
+    bash keep that one word; bash 3.2 expanded `{==:…,1}` into two `list-panes` calls, `test`
+    errored on the extra word, and a protected pane never blocked a console key on a Mac.
+    Linux CI cannot see it, because no shell here has the bug, so the shape is refused here: a
+    format with a comma goes into a variable first (`x=$(…)`), which no shell brace-expands.
+    """
+    from remote_agents.application.console import CONSOLE_BINDINGS, console_panes_binding
+
+    offenders = {}
+    for binding in (*CONSOLE_BINDINGS, console_panes_binding()):
+        builds_its_own = binding.action is ConsoleBindingAction.FORWARD_FUNCTION_KEY
+        argv = _tagged_binding_args(
+            binding.key,
+            binding.action,
+            () if builds_its_own else ("true",),
+            binding.table,
+            reserved_keys=_RESERVED,
+        )
+        words = shlex.split(argv[-1].replace("##", "#"))
+        script = words[words.index("-c") + 1]
+        bad = [s for s in _quoted_substitutions(script) if _brace_group_with_a_comma(s)]
+        if bad:
+            offenders[f"{binding.table.value}:{binding.key}"] = bad
+    assert not offenders, f"bash 3.2 splits these quoted substitutions: {offenders}"
+
+
 # --- console facelift sub-plan 2 Task 1.5: what the panes publish to the bar -------------------
 
 

@@ -782,9 +782,13 @@ def console_binding_args(
         table is ConsoleKeyTable.ROOT and key != "F5"
     ) or action is ConsoleBindingAction.TOGGLE_PANES:
         shell, flag, script = command
+        # Assigned, never `test -n "$(… "#{==:…,1}")"`: macOS /bin/sh is bash 3.2, which
+        # brace-expands `{…,1}` inside a quoted command substitution passed as an argument, so
+        # it ran two broken `list-panes` and `test` errored into "not protected" on every press.
+        # An assignment is never brace-expanded, on any shell.
         protection = (
-            f'if test -n "$(tmux list-panes -t "$ra_window" -F "#{{pane_id}}" '
-            f'-f "#{{==:#{{{PANE_PROTECTED_OPTION}}},1}}")"; then '
+            f'protected=$(tmux list-panes -t "$ra_window" -F "#{{pane_id}}" '
+            f'-f "#{{==:#{{{PANE_PROTECTED_OPTION}}},1}}"); if test -n "$protected"; then '
             'tmux display-message "Finish or cancel the current entry first"; exit 0; fi;'
         )
         boundary = (
