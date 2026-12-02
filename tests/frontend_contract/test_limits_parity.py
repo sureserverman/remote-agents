@@ -422,3 +422,45 @@ def test_limits_parity_the_bot_draws_no_tick_and_no_expected_figure(scenario: st
     block = _telegram(SCENARIOS[scenario](), 0)
 
     assert "┃" not in block and "exp" not in block, block
+
+
+def test_banked_inventory_groups_reach_both_surfaces_even_without_windows(monkeypatch):
+    import time
+
+    from remote_agents.adapters.telegram.limits_block import limits_pages
+    from remote_agents.ports.agent_usage import ResetGrant, ResetInventory
+
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    try:
+        today = datetime.now(UTC)
+        first = datetime(2027, 1, 1, 2, tzinfo=UTC)
+        second = first + timedelta(days=1)
+        grants = (
+            ResetGrant("Weekly", 1, second, True),
+            ResetGrant("Weekly", 2, first, True),
+            ResetGrant("Weekly", 1, first, True),
+            ResetGrant("Full", 1, None, True),
+            ResetGrant("Session", 1, None, False),
+        )
+        inventory = ResetInventory(today - timedelta(days=2), "usage API", 7, grants, False)
+        rows = limit_rows((AgentLimits(ProfileId("claude"), inventory=inventory),))
+        pages = limits_pages(rows, budget=150)
+        assert len(pages) > 1
+        assert all(len(page.encode("utf-16-le")) // 2 <= 150 for page in pages)
+        for text in (_plain("\n".join(pages)), _tui(rows, 75)):
+            for words in (
+                "Weekly × 3",
+                "31 Dec 2026, 21:00 EST",
+                "01 Jan 2027, 21:00 EST",
+                "no expiry",
+                "expiry unknown",
+                "6 of 7",
+                "as of",
+            ):
+                assert words in text
+            assert text.index("Weekly × 3") < text.index("Weekly × 1") < text.index("no expiry")
+        assert "expiry unknown" in _tui(rows, 30)
+    finally:
+        monkeypatch.undo()
+        time.tzset()

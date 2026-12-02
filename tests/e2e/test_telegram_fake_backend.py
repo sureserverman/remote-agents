@@ -136,6 +136,7 @@ def test_fake_journey_contract_covers_commands_recovery_and_oversized_inspection
         "launch",
         "resume",
         "sessions",
+        "limits",
         "settings",
         "help",
     )
@@ -3335,3 +3336,29 @@ async def test_refused_menu_move_leaves_one_keyboard_and_stale_press_keeps_setti
     await boundary.callback(chat.press(token, on=moved), None)
     assert chat.messages[moved].text != settings
     assert boundary.view.anchor() == moved
+
+
+async def test_limits_command_opens_account_inventory_and_pages_with_no_sessions():
+    from dataclasses import replace
+    from datetime import UTC, datetime
+
+    from remote_agents.ports.agent_usage import AgentLimits, ResetGrant, ResetInventory
+
+    grants = tuple(ResetGrant(f"Group {i:03}", 1, None, True) for i in range(165))
+    inventory = ResetInventory(datetime.now(UTC), "fixture", len(grants), grants, True)
+
+    async def account_limits():
+        return (AgentLimits(ProfileId("codex"), inventory=inventory),)
+
+    boundary = _boundary()
+    boundary.backend = replace(boundary.backend, limits=account_limits)
+    chat = FakeChat()
+    await boundary.limits_command(chat.message_update("/limits"), None)
+    board = chat.bot_messages[-1]
+    assert "Group 000" in board.text
+    for _ in range(10):
+        if "Group 164" in board.text:
+            break
+        await boundary.callback(chat.press(_button(board, "Next"), on=board.message_id), None)
+        board = chat.bot_messages[-1]
+    assert "Group 164" in board.text

@@ -20,7 +20,7 @@ from remote_agents.adapters.telegram.labels import (
     _ROLLOVER_EMOJI,
     action_button_label,
 )
-from remote_agents.adapters.telegram.limits_block import limits_block
+from remote_agents.adapters.telegram.limits_block import limits_block, limits_pages
 from remote_agents.adapters.telegram.navigation import _button_rows, _page_number, notice_line
 from remote_agents.adapters.telegram.presenters import (
     UNIFORM_ROW_WIDTH,
@@ -69,6 +69,7 @@ from remote_agents.application.session_actions import (
     trust_available,
 )
 from remote_agents.application.session_views import (
+    LimitRow,
     RolloverMark,
     SessionGit,
     StateGroup,
@@ -958,8 +959,12 @@ class SessionScreens(ScreenActions):
         provider that changed its file format under an upgrade must not be able to cost the
         owner the list.
         """
+        block = limits_block(await self._account_rows())
+        return f"\n\n{block}" if block else ""
+
+    async def _account_rows(self) -> tuple[LimitRow, ...]:
         if self.backend.limits is None:
-            return ""
+            return ()
         profiles = tuple(ProfileId(profile.profile_id) for profile in self.profiles)
         try:
             rows = limit_rows(await self.backend.limits(), profiles)
@@ -971,8 +976,20 @@ class SessionScreens(ScreenActions):
                 ),
                 profiles,
             )
-        block = limits_block(rows)
-        return f"\n\n{block}" if block else ""
+        return rows
+
+    async def limits_reply(self, page: int = 1) -> RenderedMessage:
+        pages = limits_pages(await self._account_rows())
+        page = min(max(1, page), len(pages))
+        self.mark_screen("limits")
+        buttons = []
+        if page > 1:
+            buttons.append(Button("Previous", self._callback("limits.page", str(page - 1))))
+        buttons.append(Button("Refresh", self._callback("limits.page", str(page))))
+        if page < len(pages):
+            buttons.append(Button("Next", self._callback("limits.page", str(page + 1))))
+        count = f" · {page}/{len(pages)}" if len(pages) > 1 else ""
+        return self._message(f"<b>Limits{count}</b>\n{pages[page - 1]}", (tuple(buttons),))
 
     async def _usage(self, record: SessionRecord) -> tuple[bool, AgentUsage | None]:
         """Ask the provider what this session has spent, and never let the answer cost a screen.

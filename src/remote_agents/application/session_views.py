@@ -46,6 +46,7 @@ from remote_agents.ports.agent_usage import (
     ContextWindow,
     LimitsAbsence,
     LimitsNote,
+    ResetInventory,
     UsageWindow,
 )
 from remote_agents.ports.git_checkout import GitSummary
@@ -1098,6 +1099,46 @@ class LimitRow:
     because a populated row genuinely has nothing to say here -- the two are exclusive.
     """
 
+    inventory_lines: tuple[str, ...] = ()
+
+
+def _inventory_lines(inventory: ResetInventory | None, supported: bool) -> tuple[str, ...]:
+    if inventory is None:
+        return ("Banked resets unavailable",) if supported else ()
+    groups: dict[tuple[datetime | None, bool, str], int] = {}
+    unusable: dict[tuple[datetime | None, bool, str], int] = {}
+    for grant in inventory.grants:
+        kind = " ".join(grant.kind.split())[:80] or "Unspecified reset"
+        key = (grant.expires_at, grant.expiry_known, kind)
+        groups[key] = groups.get(key, 0) + grant.quantity
+        if grant.usable is False:
+            unusable[key] = unusable.get(key, 0) + grant.quantity
+    total = inventory.total
+    summary = "total unknown" if total is None else f"{total} held"
+    if not inventory.complete:
+        coverage = sum(groups.values())
+        summary += (
+            f" · details for {coverage}"
+            if total is None
+            else f" · details for {coverage} of {total}"
+        )
+    lines = [f"Banked resets · {summary}", f"via {inventory.source}{_dated(inventory.observed_at)}"]
+
+    def order(key: tuple[datetime | None, bool, str]):
+        instant, known, kind = key
+        return instant is None, not known, instant, kind.casefold()
+
+    for key in sorted(groups, key=order):
+        instant, known, kind = key
+        expiry = "no expiry" if known else "expiry unknown"
+        if instant is not None:
+            expiry = instant.astimezone().strftime("expires %d %b %Y, %H:%M %Z")
+        line = f"{kind} × {groups[key]} · {expiry}"
+        if key in unusable:
+            line += f" · {unusable[key]} currently unusable"
+        lines.append(line)
+    return tuple(lines)
+
 
 NOT_REPORTED = "never reported"
 """What `LimitsAbsence.NOT_REPORTED` *would* read as: the provider publishes no limits at all.
@@ -1220,9 +1261,17 @@ def limit_rows(
         # the grid's *shape*; it does not get to silence an agent that answered -- a host
         # whose narrowing and whose readers disagree is a wiring question, and hiding a real
         # figure to keep the table tidy would answer it by lying.
-        wanted += [name for name, entry in entries.items() if entry.windows and name not in wanted]
+        wanted += [
+            name
+            for name, entry in entries.items()
+            if (entry.windows or entry.inventory) and name not in wanted
+        ]
     else:
-        wanted = [name for name, entry in entries.items() if entry.windows]
+        wanted = [
+            name
+            for name, entry in entries.items()
+            if entry.windows or entry.inventory or entry.reports_reset_inventory
+        ]
     rows = []
     for name in wanted:
         entry = entries.get(name)
@@ -1251,6 +1300,9 @@ def limit_rows(
                 borrowed=entry.stale_source if entry is not None else None,
                 stale_for=stale_for,
                 absence=absence,
+                inventory_lines=_inventory_lines(entry.inventory, entry.reports_reset_inventory)
+                if entry
+                else (),
             )
         )
     return tuple(rows)

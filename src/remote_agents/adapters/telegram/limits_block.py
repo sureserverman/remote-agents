@@ -42,6 +42,7 @@ from remote_agents.application.session_views import (
     is_pooled,
     percent_gauge,
 )
+from remote_agents.ports.terminal_text import encodable_text
 
 TITLE = "Plan limits"
 
@@ -152,3 +153,44 @@ def limits_block(rows: Sequence[LimitRow]) -> str:
         lines.append(escape(row.profile))
         lines.extend(f"<code>{escape(line)}</code>" for line in _row_lines(row, percent_width))
     return "\n".join(lines)
+
+
+def limits_pages(rows: Sequence[LimitRow], *, budget: int = 3950) -> tuple[str, ...]:
+    """Keep each detail row intact, leaving space for the screen title and page number."""
+    windows = [window for row in rows for window in row.windows]
+    width = max((len(f"{window.percent}%") for window in windows), default=0)
+    pages: list[str] = []
+    lines: list[str] = []
+    for row in rows:
+        heading = f"<b>{escape(row.profile)}</b>"
+        section = [line for line in _row_lines(row, width) if line]
+        section.extend(row.inventory_lines)
+        for index, line in enumerate(section):
+            # Bound the HTML itself, including entities and astral characters.
+            # A clipped label must still be one complete, escaped row.
+            room = budget - len((heading + "\n<code></code>").encode("utf-16-le")) // 2
+            if room < 1:
+                raise ValueError("page budget cannot hold the provider heading")
+            encoded = []
+            used = 0
+            for char in encodable_text(line):
+                token = escape(char)
+                units = len(token.encode("utf-16-le")) // 2
+                if used + units > room:
+                    if used == room:
+                        encoded.pop()
+                    encoded.append("…")
+                    break
+                encoded.append(token)
+                used += units
+            body = "".join(encoded)
+            entry = f"<code>{body}</code>"
+            add = [heading, entry] if index == 0 or not lines else [entry]
+            if lines and len("\n".join([*lines, *add]).encode("utf-16-le")) // 2 > budget:
+                pages.append("\n".join(lines))
+                lines = [heading, entry]
+            else:
+                lines.extend(add)
+    if lines:
+        pages.append("\n".join(lines))
+    return tuple(pages) or ("No account limits available.",)

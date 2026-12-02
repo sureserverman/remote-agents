@@ -232,7 +232,7 @@ async def test_every_handler_the_owner_can_reach_is_registered(
     await run_private_bot(SECRETS, _boundary(harness.log))
 
     handlers = harness.application.handlers
-    assert len(handlers) == 9, f"expected 9 handlers, found {len(handlers)}"
+    assert len(handlers) == 10, f"expected 10 handlers, found {len(handlers)}"
 
     commands = {
         next(iter(handler.commands)): handler.callback
@@ -247,6 +247,7 @@ async def test_every_handler_the_owner_can_reach_is_registered(
         "launch",
         "resume",
         "sessions",
+        "limits",
         "settings",
         "help",
         "remote",
@@ -280,6 +281,7 @@ async def test_each_command_routes_to_its_own_boundary_method(
         "launch": boundary.launch_command,
         "resume": boundary.resume_command,
         "sessions": boundary.sessions_command,
+        "limits": boundary.limits_command,
         "help": boundary.help_command,
         "remote": boundary.remote_command,
         "settings": boundary.settings_command,
@@ -398,6 +400,7 @@ async def test_the_published_menu_is_the_one_this_composition_can_actually_serve
         "launch",
         "resume",
         "sessions",
+        "limits",
         "settings",
         "help",
         "remote",
@@ -472,7 +475,7 @@ async def test_the_default_boundary_is_a_wired_one(monkeypatch: pytest.MonkeyPat
 
     await run_private_bot(SECRETS)
 
-    assert harness.log.count("add_handler") == 9, "the default path wired no handlers"
+    assert harness.log.count("add_handler") == 10, "the default path wired no handlers"
     assert harness.log[-1] == "shutdown", "the default path did not complete"
     assert "initialize" in harness.log
 

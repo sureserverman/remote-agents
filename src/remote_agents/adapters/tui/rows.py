@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import math
 import re
+import textwrap
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -972,7 +973,14 @@ def limit_rows_content(rows: Sequence[LimitRow], width: int | None = None) -> li
     # made from the column set alone (`_table_width`), so no row's data can flip it.
     stack = width is not None and width > 0 and _table_width(columns) > width
     lines = [line for row in rows for line in limit_row_content(row, columns, width, stack=stack)]
-    return lines if stack else [_header_line(columns), *lines]
+    result = lines if stack else [_header_line(columns), *lines]
+    for row in rows:
+        if row.inventory_lines:
+            heading, *details = row.inventory_lines
+            for line in (f"{row.profile} · {heading}", *details):
+                wrapped = textwrap.wrap(line, width=width) if width and width > 0 else [line]
+                result.extend(Content(part) for part in wrapped)
+    return result
 
 
 # --- feed ---------------------------------------------------------------------------------

@@ -159,6 +159,7 @@ _OWNER_COMMANDS = (
     BotCommand("launch", "Launch a curated agent"),
     BotCommand("resume", "Resume a saved conversation"),
     BotCommand("sessions", "View managed sessions"),
+    BotCommand("limits", "View account usage and banked resets"),
     BotCommand("settings", "Configure this machine and future sessions"),
     BotCommand("help", "Show available actions"),
 )
@@ -1058,6 +1059,13 @@ class PrivateBotBoundary:
                 update.effective_message, _reply_arguments(await self.sessions._sessions_reply())
             )
 
+    async def limits_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if self.permits(update) and update.effective_message is not None:
+            self._flow = "limits"
+            await self._answer_command(
+                update.effective_message, _reply_arguments(await self.sessions.limits_reply())
+            )
+
     async def remote_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Open machine-wide Remote Control, a child of Settings."""
         del context
@@ -1176,6 +1184,7 @@ class PrivateBotBoundary:
             "<b>Sessions</b> (/sessions) lists what is running. Open one to read its output, "
             "copy an attach command, rename it, or stop it."
         )
+        lines.append("<b>Limits</b> (/limits) lists account usage and banked reset expiries.")
         if self.backend.projects is not None:
             lines.append("<b>Add Project</b> registers a new project to launch into.")
         if self.backend.host_remote_control is not None:
@@ -1372,6 +1381,9 @@ class PrivateBotBoundary:
     async def _reply_for(
         self, action: str, entity_id: str, *, token: str = "", message_id: int = 0
     ) -> dict[str, object]:
+        if action == "limits.page":
+            self._flow = "limits"
+            return _reply_arguments(await self.sessions.limits_reply(int(entity_id)))
         if action in {"nav.home", "nav.refresh"}:
             self._flow = "sessions"
             return _reply_arguments(await self.sessions._sessions_reply())
@@ -2407,6 +2419,7 @@ async def run_private_bot(
     application.add_handler(CommandHandler("launch", boundary.launch_command))
     application.add_handler(CommandHandler("resume", boundary.resume_command))
     application.add_handler(CommandHandler("sessions", boundary.sessions_command))
+    application.add_handler(CommandHandler("limits", boundary.limits_command))
     application.add_handler(CommandHandler("help", boundary.help_command))
     # Registered on every host, while `owner_commands` *lists* it only where the capability
     # is wired: a command a bot does not handle is answered by silence, and an owner who

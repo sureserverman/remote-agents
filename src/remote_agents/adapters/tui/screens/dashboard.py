@@ -665,8 +665,13 @@ class LimitsRegion:
             # the same deferral `_fit_to_content` makes for its measurement.
             pane.call_after_refresh(self._draw_limits)
         contents = limit_rows_content(rows, width or None)
+        # A long inventory must remain reachable even when tmux cannot give the
+        # limits pane any more space. Its rows accept navigation but have no action.
+        scrollable = any(row.inventory_lines for row in rows)
         for index, content in enumerate(contents):
-            pane.add_option(Option(content, id=f"{_LIMITS_ROW_PREFIX}{index}", disabled=True))
+            pane.add_option(
+                Option(content, id=f"{_LIMITS_ROW_PREFIX}{index}", disabled=not scrollable)
+            )
         stamp = limit_stamp_content(rows, width or None)
         if stamp:
             for index, content in enumerate(stamp):
@@ -891,7 +896,8 @@ class LimitsPaneScreen(LimitsRegion, ChoiceScreen):
        overwrites it with the rows the content actually wraps to, plus the widget's own gutter,
        which is where the border's two rows are counted. */
     LimitsPaneScreen #limits-pane {
-        height: 1fr; border: round $secondary; text-wrap: nowrap; text-overflow: ellipsis;
+        height: 1fr; max-height: 100%; border: round $secondary;
+        text-wrap: nowrap; text-overflow: ellipsis;
     }
     /* And no hint row, which is also why this pane does not advertise the session-key layer even
        though it offers it. Task 3.3 named all three read-only panes; this one hides `#status`

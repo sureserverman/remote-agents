@@ -629,3 +629,28 @@ def test_a_paced_cursor_row_puts_its_pace_line_under_the_cursor_bar() -> None:
     assert other.split()[0] == "other" and "┃" in other, other
     for content in limit_rows_content(rows, NARROW):
         assert cell_len(content.plain) <= NARROW, content.plain
+
+
+async def test_end_scrolls_to_the_last_banked_reset_in_a_short_pane():
+    from dataclasses import replace
+    from datetime import UTC, datetime
+
+    from remote_agents.domain.models import ProfileId
+    from remote_agents.ports.agent_usage import AgentLimits, ResetGrant, ResetInventory
+
+    grants = tuple(ResetGrant(f"Grant {n:02}", 1, None, True) for n in range(20))
+    inventory = ResetInventory(datetime.now(UTC), "fixture", len(grants), grants, True)
+
+    async def limits():
+        return (AgentLimits(ProfileId("claude"), inventory=inventory),)
+
+    context = _narrow_context()
+    app = RemoteAgentsTui(replace(context, backend=replace(context.backend, limits=limits)))
+    async with app.run_test(size=(38, 12)) as pilot:
+        await app.push_screen(LimitsPaneScreen())
+        await pilot.pause()
+        pane = app.screen.query_one("#limits-pane", OptionList)
+        await pilot.press("end")
+        await pilot.pause()
+        painted = [pane.render_line(row).text for row in range(pane.size.height)]
+        assert any("Grant 19" in line for line in painted), painted
