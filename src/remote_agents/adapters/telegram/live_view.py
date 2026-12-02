@@ -10,6 +10,7 @@ from telegram import InlineKeyboardMarkup
 from telegram.error import BadRequest, RetryAfter, TelegramError
 
 from remote_agents.adapters.telegram.flood import FloodGate
+from remote_agents.adapters.telegram.navigation import navigation_keyboard
 from remote_agents.ports.callback_state import CallbackStatePort
 from remote_agents.ports.chat_view import ChatViewPort
 
@@ -56,6 +57,7 @@ class ChatViewStore:
     """
 
     def __init__(self) -> None:
+        self._carriers: dict[int, int] = {}
         self._anchors: dict[int, int] = {}
         self._retired: dict[tuple[int, int], tuple[str, int, float]] = {}
 
@@ -76,6 +78,15 @@ class ChatViewStore:
         key = chat_id, message_id
         kind, attempts, _ = self._retired[key]
         self._retired[key] = kind, attempts + 1, due
+
+    def carrier(self, chat_id: int) -> int | None:
+        return self._carriers.get(chat_id)
+
+    def record_carrier(self, chat_id: int, message_id: int) -> None:
+        previous = self.carrier(chat_id)
+        if previous is not None and previous != message_id:
+            self.enqueue_cleanup(chat_id, previous, "carrier")
+        self._carriers[chat_id] = message_id
 
     def anchor(self, chat_id: int) -> int | None:
         return self._anchors.get(chat_id)
@@ -123,6 +134,7 @@ class LiveView:
         anchors: ChatViewPort,
         flood: FloodGate | None = None,
     ) -> None:
+        self._keyboard_resume: bool | None = None
         self._publication = asyncio.Lock()
         self._cleaning = asyncio.Lock()
         self._revision = 0
@@ -315,6 +327,20 @@ class LiveView:
         await self.sweep_cleanup(bot)
         return moved
 
+    async def ensure_keyboard(self, bot, *, can_resume: bool, restore: bool = False) -> None:
+        """Reinstall on first use after restart, capability changes, or an explicit /start."""
+        async with self._publication:
+            if self._keyboard_resume == can_resume and not restore:
+                return
+            message_id = await self.send_apart(bot, {
+                "text": "Navigation · Use /start to restore the keyboard.",
+                "reply_markup": navigation_keyboard(can_resume),
+                "disable_notification": True,
+            })
+            self._anchors.record_carrier(self._chat_id, message_id)
+            self._keyboard_resume = can_resume
+            await self.sweep_cleanup(bot)
+
     async def send_apart(self, bot, arguments: dict[str, object]) -> int:
         """Send a message that is deliberately *not* the live view, and answer its id.
 
@@ -429,7 +455,7 @@ class LiveView:
             for message_id, kind, attempts in self._anchors.due_cleanup(self._chat_id, time()):
                 if self._flood.held():
                     break
-                if message_id == self.anchor():
+                if message_id in (self.anchor(), self._anchors.carrier(self._chat_id)):
                     continue
                 try:
                     if kind == "notice":

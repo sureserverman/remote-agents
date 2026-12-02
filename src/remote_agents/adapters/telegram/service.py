@@ -9,7 +9,6 @@ import signal
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from functools import partial
 from html import escape
 from time import monotonic
 
@@ -50,7 +49,7 @@ from remote_agents.adapters.telegram.limit_reset_notifications import (
 )
 from remote_agents.adapters.telegram.live_view import ChatViewStore, LiveView
 from remote_agents.adapters.telegram.navigation import flow_of as _flow_of
-from remote_agents.adapters.telegram.navigation import navigation_row
+from remote_agents.adapters.telegram.navigation import DESTINATIONS
 from remote_agents.adapters.telegram.notifications import (
     NOTIFIED_DETAIL_ACTION as _NOTIFIED_DETAIL,
 )
@@ -508,13 +507,6 @@ class PrivateBotBoundary:
     #: about no session and so has nothing to stay on screen for.
     _pairing_message: int | None = None
     _project_views: dict[str, tuple[CatalogProject, ...]] = field(default_factory=dict)
-    _flow: str | None = None
-    """Active footer destination, or None on a neutral screen such as Help.
-
-    Commands and resolved callbacks select the destination before rendering. PTB handles
-    updates sequentially, so each interaction draws its own marker and binds its own tokens.
-    The live-view screen tag separately determines whether a background redraw is allowed.
-    """
     _catalogue_gap_read_at: float | None = None
     """When this process last re-read the catalogue because a session named an unknown project.
 
@@ -735,7 +727,6 @@ class PrivateBotBoundary:
         del context
         if not self.permits(update) or update.effective_message is None:
             return
-        self._flow = "sessions"
         await self._answer_command(
             update.effective_message, _reply_arguments(await self.sessions._sessions_reply())
         )
@@ -757,6 +748,9 @@ class PrivateBotBoundary:
         it, and a second check here would be a branch no test could ever reach.
         """
         bot = message.get_bot()
+        await self.view.ensure_keyboard(
+            bot, can_resume=self.backend.conversations is not None, restore=message.text == "/start"
+        )
         await self.view.render(bot, arguments, screen=self._take_drawing_screen())
         await self._release_attachment(bot, None)
         await self._release_pairing_code(bot)
@@ -774,6 +768,12 @@ class PrivateBotBoundary:
         del context
         if not self.permits(update) or update.effective_message is None:
             return
+        message = update.effective_message
+        destination = DESTINATIONS.get(message.text or "")
+        if destination:
+            arguments = await self._reply_for(*destination)
+            await self._answer_command(message, arguments)
+            return
         entry = self._awaiting_text.get(self._entry_key)
         if entry is None:
             return
@@ -786,7 +786,6 @@ class PrivateBotBoundary:
             # a word that walks the owner out of the whole flow is not the word they were
             # offered. It used to answer with Home, which was defensible while Home was the
             # root of everything; the sessions list is the root of nothing here.
-            self._flow = _flow_of(entry.action)
             await self._finish_entry(bot, entry, message, await self._entry_landing(entry))
             return
         if entry.action in _SEARCH_ACTIONS:
@@ -1020,7 +1019,6 @@ class PrivateBotBoundary:
     async def launch_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         del context
         if self.permits(update) and update.effective_message is not None:
-            self._flow = "launch"
             await self.refresh_catalogue()
             await self._answer_command(
                 update.effective_message,
@@ -1038,7 +1036,6 @@ class PrivateBotBoundary:
         """
         del context
         if self.permits(update) and update.effective_message is not None:
-            self._flow = "resume"
             if self.backend.conversations is None:
                 await self._answer_command(
                     update.effective_message,
@@ -1054,14 +1051,12 @@ class PrivateBotBoundary:
     async def sessions_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         del context
         if self.permits(update) and update.effective_message is not None:
-            self._flow = "sessions"
             await self._answer_command(
                 update.effective_message, _reply_arguments(await self.sessions._sessions_reply())
             )
 
     async def limits_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if self.permits(update) and update.effective_message is not None:
-            self._flow = "limits"
             await self._answer_command(
                 update.effective_message, _reply_arguments(await self.sessions.limits_reply())
             )
@@ -1070,7 +1065,6 @@ class PrivateBotBoundary:
         """Open machine-wide Remote Control, a child of Settings."""
         del context
         if self.permits(update) and update.effective_message is not None:
-            self._flow = "settings"
             await self._answer_command(
                 update.effective_message,
                 _reply_arguments(await self.settings._host_remote_control_reply()),
@@ -1156,7 +1150,6 @@ class PrivateBotBoundary:
         """Open the Settings destination."""
         del context
         if self.permits(update) and update.effective_message is not None:
-            self._flow = "settings"
             await self._answer_command(
                 update.effective_message, _reply_arguments(self.settings.root())
             )
@@ -1172,7 +1165,6 @@ class PrivateBotBoundary:
         del context
         if not self.permits(update) or update.effective_message is None:
             return
-        self._flow = None
         lines = [
             "<b>Remote agents</b>",
             "",
@@ -1269,15 +1261,14 @@ class PrivateBotBoundary:
             anchor = self.view.anchor()
             if anchor is not None and (anchor != message_id or self.view.revision):
                 return
-            self._flow = "sessions"
             await self._render(query, _reply_arguments(await self.sessions._sessions_reply()))
             return
         # Set once, before any branch below draws: inspect, a text step, the pending screen
         # and `_reply_for` all render, and a flow set inside only one of them would leave the
         # bar unmarked on the others.
-        self._flow = _flow_of(state.action)
         pending = self._pending_notice(state.action)
         await query.answer(pending)
+        await self.view.ensure_keyboard(query.get_bot(), can_resume=self.backend.conversations is not None)
         try:
             # Whatever this press draws, it answers "is that session still on screen". Inside
             # the try, so an unexpected failure lands on the recovery screen below rather
@@ -1342,7 +1333,6 @@ class PrivateBotBoundary:
             # The pending screen carries no buttons, so failing after it is drawn would
             # strand the owner on a dead message. Put them back on something they can act on.
             _LOG.exception("callback action failed while its pending notice was on screen")
-            self._flow = "sessions"
             await self._render(
                 query,
                 _reply_arguments(
@@ -1381,11 +1371,11 @@ class PrivateBotBoundary:
     async def _reply_for(
         self, action: str, entity_id: str, *, token: str = "", message_id: int = 0
     ) -> dict[str, object]:
+        if action == "resume.open" and self.backend.conversations is None:
+            return _reply_arguments(self._message("Resume is unavailable."))
         if action == "limits.page":
-            self._flow = "limits"
             return _reply_arguments(await self.sessions.limits_reply(int(entity_id)))
         if action in {"nav.home", "nav.refresh"}:
-            self._flow = "sessions"
             return _reply_arguments(await self.sessions._sessions_reply())
         if action.startswith("schedules."):
             return await self.scheduling._schedules_action_reply(
@@ -1550,9 +1540,7 @@ class PrivateBotBoundary:
     async def _redraw_trust_anchor(self, bot: Bot, message_id: int, revision: int) -> bool:
         if self._handling_press or self.flood.held():
             return False
-        # Render the Sessions tab without changing an overlapping user action's navigation.
-        sessions = replace(self.sessions, _message=partial(self._message, flow="sessions"))
-        arguments = _reply_arguments(await sessions._sessions_reply(mark=False))
+        arguments = _reply_arguments(await self.sessions._sessions_reply(mark=False))
         if self._handling_press:
             return False
         try:
@@ -1566,8 +1554,6 @@ class PrivateBotBoundary:
         except RetryAfter as error:
             self._hold_off(self._ban_seconds(error))
             return False
-        if drawn is not None:
-            self._flow = "sessions"
         return drawn is not None
 
     async def redraw_sessions_if_open(self, bot: Bot | None = None) -> bool:
@@ -2216,19 +2202,11 @@ class PrivateBotBoundary:
         *,
         back: str | None = None,
         back_label: str = "Back",
-        flow: str | None = None,
     ) -> RenderedMessage:
-        """Append the contextual Back row, when supplied, then the global navigation."""
+        """Keep contextual actions on their message."""
         rows = list(keyboard)
         if back is not None:
             rows.append((Button(back_label, back),))
-        rows.append(
-            navigation_row(
-                flow if flow is not None else self._flow,
-                can_resume=self.backend.conversations is not None,
-                callback=self._callback,
-            )
-        )
         return render_message(text, tuple(rows))
 
     def _callback(self, action: str, entity_id: str, *, mutation: bool = False) -> str:

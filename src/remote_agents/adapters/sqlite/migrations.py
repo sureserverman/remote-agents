@@ -773,6 +773,7 @@ UI_MIGRATIONS: tuple[tuple[int, str], ...] = (
         END;
         """,
     ),
+    (5, "CREATE TABLE navigation_carriers (chat_id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL);"),
 )
 
 

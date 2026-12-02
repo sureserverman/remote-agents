@@ -21,6 +21,23 @@ class SQLiteChatViewStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
 
+    def carrier(self, chat_id: int) -> int | None:
+        row = self._connection.execute(
+            "SELECT message_id FROM navigation_carriers WHERE chat_id=?", (chat_id,)
+        ).fetchone()
+        return int(row[0]) if row else None
+
+    def record_carrier(self, chat_id: int, message_id: int) -> None:
+        with self._connection:
+            self._connection.execute(
+                "INSERT OR IGNORE INTO retired_messages(chat_id,message_id,kind) "
+                "SELECT chat_id,message_id,'carrier' FROM navigation_carriers "
+                "WHERE chat_id=? AND message_id!=?", (chat_id, message_id),
+            )
+            self._connection.execute(
+                "INSERT OR REPLACE INTO navigation_carriers VALUES(?,?)", (chat_id, message_id)
+            )
+
     def anchor(self, chat_id: int) -> int | None:
         row = self._connection.execute(
             "SELECT message_id FROM chat_views WHERE chat_id = ?", (chat_id,)

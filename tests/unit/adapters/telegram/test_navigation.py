@@ -1,10 +1,4 @@
-"""The fixed navigation bar every bot screen closes with.
-
-`_message` is the one place a screen's closing row is built, so these drive real screens
-through the boundary rather than asserting on that helper directly: a screen that stopped
-routing through it would still pass a direct test of it, and that screen is exactly the
-regression worth catching.
-"""
+"""Private bot navigation, contextual controls and callback recovery."""
 
 from __future__ import annotations
 
@@ -200,7 +194,7 @@ async def _every_screen(
         seen.append((chat.messages[anchor].text, _rows(chat.messages[anchor])))
 
     await boundary.sessions_command(chat.message_update("/sessions"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = boundary.view.anchor()
     snapshot(anchor)
 
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
@@ -222,7 +216,7 @@ async def _every_screen(
         snapshot(anchor)
 
     if boundary.backend.conversations is not None:
-        await boundary.callback(chat.press(_button(chat.messages[anchor], "Resume")), None)
+        await boundary.text(chat.message_update("Resume"), None)
         snapshot(anchor)
 
     await boundary.settings_command(chat.message_update("/settings"), None)
@@ -230,33 +224,6 @@ async def _every_screen(
     await boundary.help_command(chat.message_update("/help"), None)
     snapshot(anchor)
     return seen
-
-
-def _unmarked(row: list[str]) -> list[str]:
-    """The bar's labels without the active-tab marker, for assertions about its shape."""
-    return [label.removeprefix("• ") for label in row]
-
-
-@pytest.mark.asyncio
-async def test_the_navigation_bar_closes_every_screen_that_carries_a_keyboard() -> None:
-    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
-    boundary = _boundary()
-
-    for text, rows in await _every_screen(chat, boundary):
-        assert _unmarked(rows[-1]) == ["Sessions", "Launch", "Resume", "Settings"], (
-            f"screen {text!r} does not close with the navigation bar"
-        )
-
-
-@pytest.mark.asyncio
-async def test_the_navigation_bar_omits_resume_when_no_conversation_service_is_wired() -> None:
-    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
-    boundary = _boundary(with_resume=False)
-
-    for text, rows in await _every_screen(chat, boundary):
-        assert _unmarked(rows[-1]) == ["Sessions", "Launch", "Settings"], (
-            f"screen {text!r} offers Resume with no conversation service wired"
-        )
 
 
 @pytest.mark.asyncio
@@ -267,12 +234,11 @@ async def test_the_navigation_bar_keeps_back_on_its_own_row_above_it() -> None:
     boundary = _boundary()
 
     await boundary.sessions_command(chat.message_update("/sessions"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = boundary.view.anchor()
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
 
     rows = _rows(chat.messages[anchor])
-    assert _unmarked(rows[-1]) == ["Sessions", "Launch", "Resume", "Settings"]
-    assert rows[-2] == ["‹ Back to sessions"]
+    assert rows[-1] == ["‹ Back to sessions"]
 
 
 @pytest.mark.asyncio
@@ -326,7 +292,7 @@ async def test_the_pending_screen_stays_barless_while_it_waits() -> None:
     rendered = _recording(chat)
 
     await boundary.launch_command(chat.message_update("/launch"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = boundary.view.anchor()
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Claude")), None)
 
@@ -357,120 +323,6 @@ class _Creator:
 
     def available_areas(self) -> tuple[str, ...]:
         return ("infra",)
-
-
-def _open_boxes(chat: FakeChat) -> list[object]:
-    """The input boxes still standing in the chat, found by their ForceReply markup."""
-    return [
-        message
-        for message in chat.messages.values()
-        if type(getattr(message, "reply_markup", None)).__name__ == "ForceReply"
-    ]
-
-
-async def _open_entry(chat: FakeChat, boundary: PrivateBotBoundary, entry: str) -> int:
-    """Leave one guided text step open, and answer with the live view's anchor."""
-    if entry == "session.rename":
-        await boundary.sessions_command(chat.message_update("/sessions"), None)
-        anchor = chat.bot_messages[0].message_id
-        await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
-        await boundary.callback(chat.press(_button(chat.messages[anchor], "Rename")), None)
-        return anchor
-    if entry == "project.area":
-        # Reached from the launch list, where Task 2.2 moved it -- the screen that can tell
-        # you the project is missing is the screen that offers to create it.
-        await boundary.launch_command(chat.message_update("/launch"), None)
-        anchor = chat.bot_messages[0].message_id
-        await boundary.callback(chat.press(_button(chat.messages[anchor], "Add Project")), None)
-        await boundary.callback(chat.press(_button(chat.messages[anchor], "infra")), None)
-        return anchor
-    await boundary.launch_command(chat.message_update("/launch"), None)
-    anchor = chat.bot_messages[0].message_id
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Search")), None)
-    return anchor
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("entry", ["launch.search", "session.rename", "project.area"])
-@pytest.mark.parametrize("tab", ["Sessions", "Launch", "Resume", "Settings"])
-async def test_the_bar_abandons_entry_rather_than_stranding_its_input_box(
-    entry: str, tab: str
-) -> None:
-    """The TUI greys the keys that leave a flow holding unsaved work; Telegram has no such
-    state, so the bar has to *do* something coherent instead. Abandoning matches what every
-    other button here already does, and a stranded input box — one the owner can still type
-    into, attached to a step nothing is waiting on — is the worse of the two answers."""
-    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
-    boundary = build_private_bot(
-        OWNER,
-        CHAT,
-        backend=backend_for(
-            catalogue=(PROJECT,),
-            sessions=_Launcher(_record()),
-            conversations=ConversationService(_Catalogue(_resolved())),
-            projects=_Creator(),
-        ),
-        profiles=(ProfileAvailability("claude", True, None),),
-        names=profile_names(),
-    )
-
-    anchor = await _open_entry(chat, boundary, entry)
-    assert _open_boxes(chat), f"{entry} did not leave an input box open"
-
-    await boundary.callback(chat.press(_button(chat.messages[anchor], tab)), None)
-
-    assert _open_boxes(chat) == [], f"pressing {tab} stranded the {entry} input box"
-    assert _unmarked(_rows(chat.messages[anchor])[-1])[0] == "Sessions"
-
-
-@pytest.mark.asyncio
-async def test_the_active_tab_is_marked_on_a_screen_inside_that_flow() -> None:
-    """Telegram will not style a pressed tab, so three identical rows on a dozen screens
-    stop saying where you are. The marker is the only orienting signal available."""
-    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
-    boundary = _boundary()
-
-    await boundary.sessions_command(chat.message_update("/sessions"), None)
-    anchor = chat.bot_messages[0].message_id
-    assert _rows(chat.messages[anchor])[-1] == ["• Sessions", "Launch", "Resume", "Settings"]
-
-    await boundary.launch_command(chat.message_update("/launch"), None)
-    assert _rows(chat.messages[anchor])[-1] == ["Sessions", "• Launch", "Resume", "Settings"]
-
-
-@pytest.mark.asyncio
-async def test_the_active_tab_follows_a_screen_deeper_into_its_flow() -> None:
-    """A session detail is still the sessions flow: the marker tracks where the owner is,
-    not which button they last pressed."""
-    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
-    boundary = _boundary()
-
-    await boundary.sessions_command(chat.message_update("/sessions"), None)
-    anchor = chat.bot_messages[0].message_id
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
-
-    assert _rows(chat.messages[anchor])[-1] == ["• Sessions", "Launch", "Resume", "Settings"]
-
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Inspect")), None)
-    assert _rows(chat.messages[anchor])[-1] == ["• Sessions", "Launch", "Resume", "Settings"]
-
-
-@pytest.mark.asyncio
-async def test_the_active_tab_is_marked_on_a_resume_flow_screen_too() -> None:
-    """The third flow, which the other two cases cannot cover for it: `_flow_of`'s resume
-    mapping gates a real button label and nothing else asserts it."""
-    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
-    boundary = _boundary()
-
-    await boundary.sessions_command(chat.message_update("/sessions"), None)
-    anchor = chat.bot_messages[0].message_id
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Resume")), None)
-
-    assert _rows(chat.messages[anchor])[-1] == ["Sessions", "Launch", "• Resume", "Settings"]
-
-    # And deeper in: choosing a project stays inside the flow it was chosen from.
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
-    assert _rows(chat.messages[anchor])[-1] == ["Sessions", "Launch", "• Resume", "Settings"]
 
 
 class _ManyLauncher(_Launcher):
@@ -552,8 +404,7 @@ async def test_the_sessions_counts_reconcile_with_the_rows_they_sit_above() -> N
     assert "<b>Sessions</b> · 4  🟡 2 · 🔴 2" in rendered.text
     assert "🟢" not in rendered.text.split("\n")[0], "an empty bucket is not in the legend"
     assert "<b>IN TRANSITION</b>" in rendered.text and "<b>NEEDS ATTENTION</b>" in rendered.text
-    # Two pickers to a row, plus the bar.
-    assert sum(len(row) for row in rendered.keyboard[:-1]) == 4, "one picker per session"
+    assert sum(len(row) for row in rendered.keyboard) == 4, "one picker per session"
 
 
 @pytest.mark.asyncio
@@ -629,9 +480,9 @@ async def test_start_lands_on_sessions_whatever_is_running() -> None:
 
         await boundary.start(chat.message_update("/start"), None)
 
-        shown = chat.messages[chat.bot_messages[0].message_id]
+        shown = chat.messages[boundary.view.anchor()]
         assert shown.text.startswith("<b>Sessions</b> · "), shown.text
-        assert _rows(shown)[-1][0] == "• Sessions"
+        assert all("• Sessions" not in row for row in _rows(shown))
 
 
 @pytest.mark.asyncio
@@ -643,7 +494,7 @@ async def test_start_lands_on_sessions_for_a_token_minted_before_the_upgrade() -
     boundary = _sessions_counts_boundary([SessionState.RUNNING])
 
     await boundary.start(chat.message_update("/start"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = boundary.view.anchor()
     legacy = boundary._callback("nav.home", "home")
     boundary.callbacks.bind_pending(CHAT, anchor)
 
@@ -743,9 +594,9 @@ async def test_no_screen_offers_a_body_button_that_duplicates_the_bar() -> None:
     bar = {"Sessions", "Launch", "Resume", "Settings", "Launch another"}
 
     for name, rendered in (await _outcome_screens()).items():
-        keyboard = getattr(rendered, "keyboard", None) or rendered.inline_keyboard
+        keyboard = rendered.keyboard if hasattr(rendered, "keyboard") else rendered.inline_keyboard
         rows = [[button.text for button in row] for row in keyboard]
-        body = [label for row in rows[:-1] for label in row]
+        body = [label for row in rows for label in row]
         assert not (set(body) & bar), f"{name} duplicates the bar: {body}"
 
 
@@ -759,6 +610,7 @@ def test_owner_commands_mirror_the_navigation_bar() -> None:
         "launch",
         "resume",
         "sessions",
+        "limits",
         "settings",
         "help",
     ]
@@ -781,10 +633,10 @@ async def test_owner_commands_reach_the_resume_picker_when_resume_is_wired() -> 
 
     await boundary.resume_command(chat.message_update("/resume"), None)
 
-    shown = chat.messages[chat.bot_messages[0].message_id]
+    shown = chat.messages[boundary.view.anchor()]
     assert shown.text.startswith("<b>Resume 1/1</b>")
     assert _rows(shown)[0] == ["Demo"]
-    assert _rows(shown)[-1] == ["Sessions", "Launch", "• Resume", "Settings"]
+    assert ["Sessions", "Launch", "Resume", "Settings"] not in _rows(shown)
 
 
 @pytest.mark.asyncio
@@ -797,9 +649,9 @@ async def test_owner_commands_answer_resume_even_where_it_is_unavailable() -> No
 
     await boundary.resume_command(chat.message_update("/resume"), None)
 
-    shown = chat.messages[chat.bot_messages[0].message_id]
+    shown = chat.messages[boundary.view.anchor()]
     assert "Resume is unavailable." in shown.text
-    assert _unmarked(_rows(shown)[-1]) == ["Sessions", "Launch", "Settings"]
+    assert _rows(shown) == []
 
 
 class _ResumingLauncher(_Launcher):
@@ -881,7 +733,7 @@ async def test_resume_without_review_makes_the_conversation_choice_the_act() -> 
     boundary, launcher = _resume_boundary()
 
     await boundary.resume_command(chat.message_update("/resume"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = boundary.view.anchor()
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Claude")), None)
     conversation = _rows(chat.messages[anchor])[0][0]
@@ -904,7 +756,7 @@ async def test_resume_without_review_drops_a_repeated_press(monkeypatch) -> None
     boundary, launcher = _resume_boundary()
 
     await boundary.resume_command(chat.message_update("/resume"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = boundary.view.anchor()
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Claude")), None)
     conversation = _rows(chat.messages[anchor])[0][0]
@@ -925,7 +777,7 @@ async def test_resume_without_review_still_refuses_a_project_that_left_the_catal
     boundary, launcher = _resume_boundary()
 
     await boundary.resume_command(chat.message_update("/resume"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = boundary.view.anchor()
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Claude")), None)
     conversation = _rows(chat.messages[anchor])[0][0]
@@ -950,50 +802,13 @@ async def test_the_bar_never_sits_directly_under_an_irreversible_button() -> Non
     boundary = _boundary()
 
     await boundary.sessions_command(chat.message_update("/sessions"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = boundary.view.anchor()
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Force stop")), None)
 
     rows = _rows(chat.messages[anchor])
-    assert "Force stop" in rows[-3], f"expected the confirm screen, got {rows}"
-    assert rows[-2] == ["Cancel"], "nothing harmless separates the kill button from the bar"
-    assert _unmarked(rows[-1]) == ["Sessions", "Launch", "Resume", "Settings"]
-
-
-@pytest.mark.asyncio
-async def test_the_add_project_wizard_is_marked_as_the_launch_flow() -> None:
-    """Pinned because it is the one mapping in `_FLOW_OF_PREFIX` whose truth is scheduled:
-    the wizard is entered from Home today and moves onto the launch list in Task 2.2."""
-    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
-    boundary = build_private_bot(
-        OWNER,
-        CHAT,
-        backend=backend_for(
-            catalogue=(PROJECT,),
-            sessions=_Launcher(_record()),
-            conversations=ConversationService(_Catalogue(_resolved())),
-            projects=_Creator(),
-        ),
-        profiles=(ProfileAvailability("claude", True, None),),
-        names=profile_names(),
-    )
-
-    await boundary.launch_command(chat.message_update("/launch"), None)
-    anchor = chat.bot_messages[0].message_id
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Add Project")), None)
-
-    assert _rows(chat.messages[anchor])[-1] == ["Sessions", "• Launch", "Resume", "Settings"]
-
-
-@pytest.mark.asyncio
-async def test_the_active_tab_marks_nothing_on_a_screen_that_belongs_to_no_flow() -> None:
-    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
-    boundary = _boundary()
-
-    await boundary.help_command(chat.message_update("/help"), None)
-    anchor = chat.bot_messages[0].message_id
-
-    assert _rows(chat.messages[anchor])[-1] == ["Sessions", "Launch", "Resume", "Settings"]
+    assert "Force stop" in rows[-2], f"expected the confirm screen, got {rows}"
+    assert rows[-1] == ["Cancel"], "nothing harmless separates the kill button from the bar"
 
 
 class _BoundLauncher(_Launcher):
@@ -1204,7 +1019,7 @@ async def test_a_launch_survives_a_notification_arriving_while_it_waits() -> Non
     launcher.launch = launch
 
     await boundary.launch_command(chat.message_update("/launch"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = boundary.view.anchor()
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
 
     # The notification lands exactly where it hurts: after the token resolved, during the
@@ -1412,3 +1227,54 @@ async def test_an_unavailable_folder_names_the_refusal_without_a_pane_warning(op
     assert "pane may still exist" not in text
     assert "after local attention" not in text
     assert "worktree" not in text
+
+
+@pytest.mark.parametrize("with_resume", [True, False])
+async def test_bottom_keyboard_and_board_have_separate_deliveries(with_resume):
+    from telegram import ReplyKeyboardMarkup
+
+    chat = FakeChat()
+    boundary = _boundary(with_resume=with_resume)
+    await boundary.limits_command(chat.message_update("/limits"), None)
+    await boundary.sessions_command(chat.message_update("/sessions"), None)
+    carriers = [m for m in chat.bot_messages if isinstance(m.reply_markup, ReplyKeyboardMarkup)]
+    assert len(carriers) == 1
+    keyboard = carriers[0].reply_markup
+    assert keyboard.is_persistent and keyboard.resize_keyboard
+    assert [[(b.text, b.style) for b in row] for row in keyboard.keyboard] == [
+        [("Sessions", "primary"), ("Limits", "primary")],
+        [("Launch", "success")] + ([("Resume", None)] if with_resume else []),
+        [("Settings", None)],
+    ]
+    assert carriers[0].message_id != boundary.view.anchor()
+    assert all("Sessions" not in row for row in _rows(chat.messages[boundary.view.anchor()]))
+
+
+async def test_keyboard_recovery_preserves_the_board_and_retires_only_the_old_carrier():
+    from remote_agents.adapters.telegram.live_view import ChatViewStore
+
+    store = ChatViewStore()
+    chat = FakeChat()
+    bot = build_private_bot(OWNER, CHAT, anchors=store)
+    await bot.text(chat.message_update("Limits"), None)
+    board = store.anchor(CHAT)
+    first = store.carrier(CHAT)
+    assert chat.messages[board].text.startswith("<b>Limits")
+    assert unpadded(chat.messages[board].reply_markup.inline_keyboard[0][0].text) == "Refresh"
+
+    notice = await chat.bot.send_message(chat_id=CHAT, text="Existing notice")
+    restarted = build_private_bot(OWNER, CHAT, anchors=store)
+    await restarted.sessions_command(chat.message_update("/sessions"), None)
+    second = store.carrier(CHAT)
+    assert first not in chat.messages and second != first
+
+    restarted.backend = _boundary().backend
+    await restarted.text(chat.message_update("Launch"), None)
+    third = store.carrier(CHAT)
+    assert second not in chat.messages and third != second
+    assert chat.messages[third].reply_markup.keyboard[1][1].text == "Resume"
+
+    await chat.bot.delete_message(chat_id=CHAT, message_id=third)
+    await restarted.start(chat.message_update("/start"), None)
+    assert store.carrier(CHAT) in chat.messages and store.carrier(CHAT) != third
+    assert store.anchor(CHAT) == board and notice.message_id in chat.messages
