@@ -194,7 +194,7 @@ async def test_private_bot_boundary_renders_and_refreshes_only_issued_owner_call
     await boundary.callback(_trusted_update(callback=callback), None)
 
     assert callback.answers == [None]
-    assert callback.edits[0]["text"] == "<b>Projects 1/1</b>\nSelect a project to launch."
+    assert callback.edits[0]["text"] == "<b>Launch 1/1</b>\nSelect a project to launch."
 
     await boundary.callback(_trusted_update(callback=callback), None)
 
@@ -415,7 +415,7 @@ async def test_owner_commands_render_only_the_private_chat_surface() -> None:
     await boundary.sessions_command(_trusted_update(message=sessions), None)
     await boundary.help_command(_trusted_update(message=help_message), None)
 
-    assert launch.replies[0]["text"] == "<b>Projects 1/1</b>\nSelect a project to launch."
+    assert launch.replies[0]["text"] == "<b>Launch 1/1</b>\nSelect a project to launch."
     assert sessions.replies[0]["text"] == ("<b>Sessions</b> · 0\nNothing is running.")
     # The empty list no longer carries its own Launch: the bar carries that destination on
     # the row directly beneath, and a button duplicating its neighbour reads as a bug.
@@ -532,7 +532,7 @@ async def test_private_bot_boundary_pages_through_the_entire_project_catalogue()
     await boundary.callback(_trusted_update(callback=first), None)
 
     first_page = first.edits[0]["reply_markup"].inline_keyboard
-    assert first.edits[0]["text"] == "<b>Projects 1/3</b>\nSelect a project to launch."
+    assert first.edits[0]["text"] == "<b>Launch 1/3</b>\nSelect a project to launch."
     assert [row[0].text for row in first_page[:10]] == [f"Project {number}" for number in range(10)]
     second = _Callback(
         next(

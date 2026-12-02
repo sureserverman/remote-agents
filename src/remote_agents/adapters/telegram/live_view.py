@@ -12,7 +12,7 @@ from telegram.error import BadRequest, RetryAfter, TelegramError
 from remote_agents.adapters.telegram.flood import FloodGate
 from remote_agents.adapters.telegram.navigation import navigation_keyboard
 from remote_agents.ports.callback_state import CallbackStatePort
-from remote_agents.ports.chat_view import ChatViewPort
+from remote_agents.ports.chat_view import ChatViewPort, GuidedEntry
 
 _LOG = logging.getLogger(__name__)
 
@@ -57,6 +57,7 @@ class ChatViewStore:
     """
 
     def __init__(self) -> None:
+        self._entries: dict[tuple[int, int], GuidedEntry] = {}
         self._carriers: dict[int, int] = {}
         self._anchors: dict[int, int] = {}
         self._retired: dict[tuple[int, int], tuple[str, int, float]] = {}
@@ -78,6 +79,15 @@ class ChatViewStore:
         key = chat_id, message_id
         kind, attempts, _ = self._retired[key]
         self._retired[key] = kind, attempts + 1, due
+
+    def entry(self, owner: int, chat: int) -> GuidedEntry | None:
+        return self._entries.get((owner, chat))
+
+    def save_entry(self, owner: int, chat: int, entry: GuidedEntry | None) -> None:
+        if entry is None:
+            self._entries.pop((owner, chat), None)
+        else:
+            self._entries[owner, chat] = entry
 
     def carrier(self, chat_id: int) -> int | None:
         return self._carriers.get(chat_id)

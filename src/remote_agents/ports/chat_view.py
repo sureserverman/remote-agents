@@ -2,7 +2,18 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Protocol
+
+
+@dataclass(frozen=True, slots=True)
+class GuidedEntry:
+    action: str
+    entity_id: str
+    input_message_id: int = 0
+    suspended: bool = False
+    schedule: str | None = None
+
 
 
 class ChatViewPort(Protocol):
@@ -28,6 +39,9 @@ class ChatViewPort(Protocol):
     is the one both implementations can give: SQLite's `ON CONFLICT DO NOTHING` reports
     whether a row was written and cannot distinguish which value it conflicted with.
     """
+
+    def entry(self, owner: int, chat: int) -> GuidedEntry | None: ...
+    def save_entry(self, owner: int, chat: int, entry: GuidedEntry | None) -> None: ...
 
     def carrier(self, chat_id: int) -> int | None: ...
     def record_carrier(self, chat_id: int, message_id: int) -> None: ...

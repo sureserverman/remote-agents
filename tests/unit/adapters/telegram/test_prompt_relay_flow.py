@@ -123,7 +123,7 @@ def _open_boxes(chat: FakeChat) -> list[object]:
 
 async def _detail(chat: FakeChat, boundary) -> int:
     await boundary.sessions_command(chat.message_update("/sessions"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = boundary.view.anchor()
     await boundary.callback(chat.press(_token(chat.messages[anchor], "Demo")), None)
     return anchor
 
@@ -510,3 +510,19 @@ async def test_two_flushes_at_once_send_each_held_notice_exactly_once() -> None:
 
     assert len(chat.bot_messages) == before + 3
     assert boundary.held_relay_notices == []
+
+
+@pytest.mark.parametrize("destination", ["Sessions", "Limits", "Launch", "Resume", "Settings"])
+async def test_navigation_suspends_the_original_message_until_an_explicit_return(destination):
+    relay = _Relay()
+    boundary = _boundary(relay)
+    chat = FakeChat()
+    anchor = await _detail(chat, boundary)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Send message")), None)
+    await boundary.text(chat.message_update(destination), None)
+    assert relay.submitted == [] and relay.waiting is None
+    await boundary.text(chat.message_update("unrelated"), None)
+    assert relay.submitted == []
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Return to input")), None)
+    await boundary.text(chat.message_update("=Limits"), None)
+    assert relay.submitted == [(_SESSION, "Limits")]

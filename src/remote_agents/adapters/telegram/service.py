@@ -48,8 +48,8 @@ from remote_agents.adapters.telegram.limit_reset_notifications import (
     LimitResetNotifier,
 )
 from remote_agents.adapters.telegram.live_view import ChatViewStore, LiveView
-from remote_agents.adapters.telegram.navigation import flow_of as _flow_of
 from remote_agents.adapters.telegram.navigation import DESTINATIONS
+from remote_agents.adapters.telegram.navigation import flow_of as _flow_of
 from remote_agents.adapters.telegram.notifications import (
     NOTIFIED_DETAIL_ACTION as _NOTIFIED_DETAIL,
 )
@@ -130,6 +130,7 @@ from remote_agents.domain.models import (
 from remote_agents.domain.projects import ProjectIdentity
 from remote_agents.ports.callback_state import CallbackStatePort
 from remote_agents.ports.chat_view import ChatViewPort
+from remote_agents.ports.chat_view import GuidedEntry as _TextEntry
 from remote_agents.ports.message_relay import (
     MessageRelay,
     RelayOutcome,
@@ -237,29 +238,6 @@ _TEXT_ENTRY_ACTIONS = frozenset(
     }
 )
 """The actions that open a guided step, and so the only ones that may leave a box open."""
-
-
-@dataclass(frozen=True, slots=True)
-class _TextEntry:
-    """One guided text step: what is being asked, what for, and where the input box is.
-
-    The input box's message id lives here rather than in a second dictionary keyed the same
-    way, because it has exactly the same lifetime as the request — created when the step
-    opens, dead when the step is answered or abandoned.
-
-    Process-local, like the request itself. **Accepted cost, stated plainly because it is
-    the one hole left in this stage's invariant:** a restart between opening a step and
-    answering it forgets both what was asked and where the box is, and the Bot API gives no
-    way to enumerate a chat, so nothing can find that box again. It stays until the owner
-    removes it by hand. Every in-process way of abandoning a step — any command, any button
-    that navigates away, opening another step — does take it with it; only a restart in
-    that window does not. Closing it properly means giving this id the same durable home
-    the anchor already has, which is a schema change this stage did not carry.
-    """
-
-    action: str
-    entity_id: str
-    input_message_id: int = 0
 
 
 #: Older standing trust questions share action names with the menu. Resolve their carrier
@@ -606,6 +584,11 @@ class PrivateBotBoundary:
         # Seeded, not aliased. `Backend.catalogue` is the snapshot the process composed
         # with; this is the one on screen, and `_refresh_catalogue` replaces it.
         self.catalogue = self.backend.catalogue
+        saved = self.anchors.entry(*self._entry_key)
+        if saved:
+            self._awaiting_text[self._entry_key] = saved
+            if saved.schedule:
+                self._schedule_state.restore(saved.schedule)
 
     async def refresh_catalogue(self) -> None:
         """Re-read the projects so one created at runtime becomes selectable immediately.
@@ -769,17 +752,26 @@ class PrivateBotBoundary:
         if not self.permits(update) or update.effective_message is None:
             return
         message = update.effective_message
-        destination = DESTINATIONS.get(message.text or "")
-        if destination:
-            arguments = await self._reply_for(*destination)
-            await self._answer_command(message, arguments)
-            return
-        entry = self._awaiting_text.get(self._entry_key)
-        if entry is None:
-            return
-        message = update.effective_message
         bot = message.get_bot()
         value = message.text or ""
+        entry = self._awaiting_text.get(self._entry_key)
+        reply = getattr(message, "reply_to_message", None)
+        if reply and entry and reply.message_id != entry.input_message_id:
+            return
+        destination = DESTINATIONS.get(value)
+        if destination:
+            await self.view.ensure_keyboard(bot, can_resume=self.backend.conversations is not None)
+            await self._suspend_entry(bot)
+            arguments = await self._reply_for(*destination)
+            await self.view.render(bot, arguments, screen=self._take_drawing_screen())
+            await self._release_attachment(bot, None)
+            await self._release_pairing_code(bot)
+            await self.view.discard(bot, message.message_id)
+            return
+        if entry is None or entry.suspended:
+            return
+        if value.startswith("=") and value[1:] in DESTINATIONS:
+            value = value[1:]
         if value.casefold() in {"cancel", "back"}:
             # Back to the screen the step was opened from, not out of the flow entirely.
             # The instruction offers these two words to leave "this step" — *this step*, and
@@ -974,7 +966,7 @@ class PrivateBotBoundary:
         owner keeps what they typed and can see that nothing came of it.
         """
         await self.view.render(bot, arguments, screen=self._take_drawing_screen())
-        self._awaiting_text.pop(self._entry_key, None)
+        self._save_entry(None)
         await self._release_attachment(bot, None)
         await self._release_pairing_code(bot)
         await self._clear_entry(bot, entry, message)
@@ -994,7 +986,35 @@ class PrivateBotBoundary:
         """
         asked = await self.view.send_apart(bot, self._guided_text_reply(entry.action, notice))
         await self._clear_entry(bot, entry, message)
-        self._awaiting_text[self._entry_key] = replace(entry, input_message_id=asked)
+        self._save_entry(replace(entry, input_message_id=asked))
+
+    def _save_entry(self, entry: _TextEntry | None) -> None:
+        self.anchors.save_entry(*self._entry_key, entry)
+        if entry is None:
+            self._awaiting_text.pop(self._entry_key, None)
+        else:
+            self._awaiting_text[self._entry_key] = entry
+
+    async def _suspend_entry(self, bot) -> None:
+        entry = self._awaiting_text.get(self._entry_key)
+        if entry and not entry.suspended:
+            self._save_entry(replace(entry, suspended=True))
+            if entry.input_message_id:
+                await self.view.discard(bot, entry.input_message_id)
+
+    async def _recover_entry(self, query, action: str, identity: str) -> None:
+        entry = self._awaiting_text.get(self._entry_key)
+        if not entry or not entry.suspended or identity != str(entry.input_message_id):
+            return
+        if entry.schedule:
+            self._schedule_state.restore(entry.schedule)
+        if action == "entry.cancel":
+            self._save_entry(None)
+            await self._render(query, await self._entry_landing(entry))
+            return
+        asked = await self.view.send_apart(query.get_bot(), self._guided_text_reply(entry.action))
+        self._save_entry(replace(entry, input_message_id=asked, suspended=False))
+        await self._render(query, _reply_arguments(self._message(_entry_instruction(entry.action))))
 
     async def _abandon_entry(self, bot) -> None:
         """Take an unanswered question out of the chat when the owner moves on.
@@ -1006,7 +1026,10 @@ class PrivateBotBoundary:
         command, so nothing could ever remove it again. Two abandoned searches and the chat
         is a transcript, which is the state this stage exists to remove.
         """
-        entry = self._awaiting_text.pop(self._entry_key, None)
+        entry = self._awaiting_text.get(self._entry_key)
+        if entry and entry.suspended:
+            return
+        self._save_entry(None)
         if entry is not None and entry.input_message_id:
             await self.view.discard(bot, entry.input_message_id)
 
@@ -1276,7 +1299,12 @@ class PrivateBotBoundary:
             showing = None if state.action in _LIST_LANDING_ACTIONS else state.entity_id
             await self._release_attachment(query.get_bot(), showing)
             await self._release_pairing_code(query.get_bot())
-            if state.action not in _TEXT_ENTRY_ACTIONS:
+            if state.action in {"entry.resume", "entry.cancel"}:
+                await self._recover_entry(query, state.action, state.entity_id)
+                return
+            if apart or (state.action, state.entity_id) in DESTINATIONS.values():
+                await self._suspend_entry(query.get_bot())
+            elif state.action not in _TEXT_ENTRY_ACTIONS:
                 await self._abandon_entry(query.get_bot())
             if state.action == "session.inspect":
                 await self._send_inspection(query, state.entity_id)
@@ -2040,6 +2068,10 @@ class PrivateBotBoundary:
         can be taken back out once it has been answered.
         """
         # A str, unlike the `_TextEntry` that `entry` names everywhere else in this class.
+        pending = self._awaiting_text.get(self._entry_key)
+        if pending and pending.suspended:
+            await self._render(query, _reply_arguments(self._message("Finish or cancel the pending input first.")))
+            return
         entry_action = "project.name" if action == "project.area" else action
         bot = query.get_bot()
         # A step opened while another is still open would otherwise overwrite the only
@@ -2047,7 +2079,8 @@ class PrivateBotBoundary:
         await self._abandon_entry(bot)
         await self._render(query, _reply_arguments(self._message(_entry_instruction(entry_action))))
         asked = await self.view.send_apart(bot, self._guided_text_reply(entry_action))
-        self._awaiting_text[self._entry_key] = _TextEntry(entry_action, entity_id, asked)
+        schedule = self._schedule_state.snapshot() if entry_action.startswith("schedule.") else None
+        self._save_entry(_TextEntry(entry_action, entity_id, asked, schedule=schedule))
 
     def _pending_notice(self, action: str) -> str | None:
         """What to show while `action` runs, or None when it answers fast enough not to.
@@ -2207,6 +2240,13 @@ class PrivateBotBoundary:
         rows = list(keyboard)
         if back is not None:
             rows.append((Button(back_label, back),))
+        entry = self._awaiting_text.get(self._entry_key)
+        if entry and entry.suspended:
+            identity = str(entry.input_message_id)
+            rows.append((
+                Button("Return to input", self._callback("entry.resume", identity)),
+                Button("Cancel input", self._callback("entry.cancel", identity)),
+            ))
         return render_message(text, tuple(rows))
 
     def _callback(self, action: str, entity_id: str, *, mutation: bool = False) -> str:
@@ -2228,7 +2268,7 @@ class PrivateBotBoundary:
             action, ("Reply with a label, or send Skip, Cancel, or Back.", "Optional session label")
         )
         return {
-            "text": text or instruction,
+            "text": (text or instruction) + " To enter a navigation label literally, prefix it with = (for example, =Limits).",
             "reply_markup": ForceReply(input_field_placeholder=placeholder),
         }
 

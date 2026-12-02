@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -77,6 +78,23 @@ class ScheduleState:
     draft: _ScheduleDraft | None = None
     page: int = 1
     last_lines: tuple[object, ...] = ()
+
+    def snapshot(self) -> str | None:
+        draft = self.draft
+        if draft is None:
+            return None
+        return json.dumps({
+            "project_id": draft.project_id, "profile_id": draft.profile_id,
+            "at": draft.at.isoformat() if draft.at else None, "repeat": draft.repeat,
+            "days": sorted(draft.days), "message": draft.message,
+        })
+
+    def restore(self, snapshot: str) -> None:
+        values = json.loads(snapshot)
+        if values["at"]:
+            values["at"] = datetime.fromisoformat(values["at"])
+        values["days"] = frozenset(values["days"])
+        self.draft = _ScheduleDraft(**values)
 
 
 @dataclass(kw_only=True)

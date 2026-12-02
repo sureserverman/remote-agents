@@ -72,7 +72,7 @@ _PROJECT_PICKERS = {
         select="launch.project",
         page="launch.page",
         search="launch.search",
-        title="Projects",
+        title="Launch",
         instruction="Select a project to launch.",
         creates_projects=True,
     ),

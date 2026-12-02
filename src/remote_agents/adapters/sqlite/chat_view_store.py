@@ -5,6 +5,8 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime
 
+from remote_agents.ports.chat_view import GuidedEntry
+
 
 class SQLiteChatViewStore:
     """Remember the one message this chat's screens are drawn into.
@@ -20,6 +22,24 @@ class SQLiteChatViewStore:
 
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
+
+    def entry(self, owner: int, chat: int) -> GuidedEntry | None:
+        row = self._connection.execute(
+            "SELECT action,entity,input_id,suspended,schedule FROM guided_entries "
+            "WHERE owner=? AND chat=?", (owner, chat),
+        ).fetchone()
+        return GuidedEntry(row[0], row[1], row[2], bool(row[3]), row[4]) if row else None
+
+    def save_entry(self, owner: int, chat: int, entry: GuidedEntry | None) -> None:
+        with self._connection:
+            if entry is None:
+                self._connection.execute("DELETE FROM guided_entries WHERE owner=? AND chat=?", (owner, chat))
+            else:
+                self._connection.execute(
+                    "INSERT OR REPLACE INTO guided_entries VALUES(?,?,?,?,?,?,?)",
+                    (owner, chat, entry.action, entry.entity_id, entry.input_message_id,
+                     entry.suspended, entry.schedule),
+                )
 
     def carrier(self, chat_id: int) -> int | None:
         row = self._connection.execute(

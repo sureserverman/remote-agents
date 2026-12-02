@@ -81,7 +81,7 @@ async def _press(chat: FakeChat, boundary: PrivateBotBoundary, anchor: int, labe
 
 async def _to_time_step(chat: FakeChat, boundary: PrivateBotBoundary) -> int:
     await boundary.launch_command(chat.message_update("/launch"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
     await _press(chat, boundary, anchor, "remote-agents")
     await _press(chat, boundary, anchor, "Schedule")
     await _press(chat, boundary, anchor, "Claude")
@@ -108,7 +108,7 @@ async def test_create_a_weekdays_nine_schedule_round_trips() -> None:
     assert saved.prompt == "summarise the open PRs"
     assert saved.profile_id == ProfileId("claude") and saved.project_id == ProjectId(PROJECT)
     assert "Scheduled" in chat.messages[anchor].text
-    assert len(chat.bot_messages) == 1, chat.transcript()
+    assert len(chat.content_messages) == 1, chat.transcript()
 
 
 @pytest.mark.asyncio
@@ -137,7 +137,7 @@ async def test_create_a_shell_message_is_refused_in_words_and_stays_on_the_messa
 
     await boundary.text(chat.message_update("!ls"), None)
 
-    box = [message for message in chat.bot_messages if message.message_id != anchor]
+    box = [message for message in chat.content_messages if message.message_id != anchor]
     assert len(box) == 1, chat.transcript()
     assert "shell command" in box[0].text
     await boundary.text(chat.message_update("list the files"), None)
@@ -155,7 +155,7 @@ async def test_create_a_typed_time_that_is_not_one_is_refused_in_words() -> None
 
     await boundary.text(chat.message_update("25:00"), None)
 
-    box = [message for message in chat.bot_messages if message.message_id != anchor]
+    box = [message for message in chat.content_messages if message.message_id != anchor]
     assert len(box) == 1, chat.transcript()
     assert "HH:MM" in box[0].text
 
@@ -211,7 +211,7 @@ async def test_create_offers_no_schedule_where_the_host_manages_none() -> None:
     )
     chat = FakeChat()
     await boundary.launch_command(chat.message_update("/launch"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
     await _press(chat, boundary, anchor, "remote-agents")
 
     assert not any("Schedule" in label for label in _labels(chat.messages[anchor]))
@@ -232,7 +232,7 @@ def _saved(schedule_id: str, *, paused: bool = False, hour: int = 9) -> Schedule
 
 async def _open_schedules(chat: FakeChat, boundary: PrivateBotBoundary) -> int:
     await boundary.sessions_command(chat.message_update("/sessions"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
     await _press(chat, boundary, anchor, "Schedules")
     return anchor
 
@@ -321,7 +321,7 @@ async def test_manage_no_schedules_entry_where_the_host_manages_none() -> None:
     chat = FakeChat()
     await boundary.sessions_command(chat.message_update("/sessions"), None)
 
-    assert not any("Schedules" in label for label in _labels(chat.bot_messages[0]))
+    assert not any("Schedules" in label for label in _labels(chat.content_messages[0]))
 
 
 @pytest.mark.asyncio

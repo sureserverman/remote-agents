@@ -34,7 +34,7 @@ import inspect
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-from telegram import Bot
+from telegram import Bot, ReplyKeyboardMarkup
 from telegram.error import BadRequest
 
 OWNER_USER_ID = 7
@@ -104,6 +104,11 @@ class FakeChat:
     @property
     def bot_messages(self) -> list[Sent]:
         return [message for message in self._ordered() if message.author == "bot"]
+
+    @property
+    def content_messages(self) -> list[Sent]:
+        """Board, notifications and input boxes beside the persistent keyboard carrier."""
+        return [m for m in self.bot_messages if not isinstance(m.reply_markup, ReplyKeyboardMarkup)]
 
     @property
     def owner_messages(self) -> list[Sent]:
