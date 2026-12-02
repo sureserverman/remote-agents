@@ -43,6 +43,7 @@ from __future__ import annotations
 import http.client
 import logging
 import os
+import threading
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
@@ -50,8 +51,15 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
+from remote_agents.adapters.agents.account_cache import login_stamp
 from remote_agents.domain.models import ProfileId
-from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence, UsageWindow
+from remote_agents.ports.agent_usage import (
+    AgentLimits,
+    LimitsAbsence,
+    ResetGrant,
+    ResetInventory,
+    UsageWindow,
+)
 from remote_agents.ports.agent_usage_support import _instant, _loads, _moment, _window
 
 _LOG = logging.getLogger(__name__)
@@ -97,6 +105,10 @@ class _Fault(Exception):
     """One of this module's own sentences: the only text a failure may carry to a log."""
 
 
+class _UnsupportedDetail(_Fault):
+    """The upstream rejected the inventory query. Ordinary usage may still work."""
+
+
 class FallbackReader(Protocol):
     """What this reader needs of the hop reader; `ClaudeUsageReader` is one."""
 
@@ -123,14 +135,15 @@ def _open(request: urllib.request.Request, timeout: float) -> object:
     return urllib.request.build_opener(_NoRedirect).open(request, timeout=timeout)
 
 
-def _request_for(token: str) -> urllib.request.Request:
+def _request_for(token: str, *, detailed: bool = True) -> urllib.request.Request:
     """The one request this reader sends, with the credential as an *unredirected* header.
 
     `add_unredirected_header` is the API `urllib` provides for exactly this: a header the
     redirect handler must not copy onto a request to another host. `_NoRedirect` above makes
     that moot on this reader's own opener, and this keeps it true for any opener.
     """
-    request = urllib.request.Request(_USAGE_URL, method="GET")
+    url = _USAGE_URL + "?cedar_ember=1&skip_spend=1" if detailed else _USAGE_URL
+    request = urllib.request.Request(url, method="GET")
     request.add_unredirected_header("Authorization", f"Bearer {token}")
     request.add_header("anthropic-beta", _BETA_HEADER)
     request.add_header("Accept", "application/json")
@@ -169,7 +182,9 @@ class ClaudeUsageApiReader:
         )
         self._opener: Opener = opener if opener is not None else _open
         self._now = now
-        self._remembered: tuple[datetime, AgentLimits] | None = None
+        self._lock = threading.Lock()
+        self._account: object = None
+        self._remembered: tuple[datetime, AgentLimits | None] | None = None
 
     def limits(self) -> AgentLimits:
         """Ask once, map the two windows, and date the answer at the instant it was read.
@@ -178,28 +193,46 @@ class ClaudeUsageApiReader:
         *fallback* itself propagates: the registry files a reader that raised as
         `UNREADABLE`, which is the honest word for a host where neither source could be read.
         """
+        with self._lock:
+            return self._read_account()
+
+    def _read_account(self) -> AgentLimits:
+        token = self._read_environment().get(_TOKEN_VARIABLE)
+        stamp = login_stamp(
+            self._credentials_path, token if token and _header_safe(token) else None
+        )
+        if self._account != stamp:
+            self._remembered = None
+            self._account = stamp
         asked_at = _moment(self._now)
         if self._remembered is not None:
             remembered_at, answer = self._remembered
             if timedelta(0) <= asked_at - remembered_at < timedelta(seconds=_MEMO_SECONDS):
-                return answer
+                return answer if answer is not None else self._fallback.limits()
         try:
-            answer = self._limits_from(self._fetch(), asked_at)
+            try:
+                body = self._fetch()
+            except _UnsupportedDetail:
+                body = self._fetch(detailed=False)
+            answer = self._limits_from(body, asked_at)
         except _Fault as fault:
             # `from None` hides the chain from a traceback; the object itself is dropped too,
             # so nothing that later inspects this fault can reach the transport's own text.
             fault.__context__ = None
             _LOG.debug("%s; answering with the fallback's reading", fault)
+            self._remembered = (asked_at, None)
             return self._fallback.limits()
         self._remembered = (asked_at, answer)
         return answer
 
-    def _fetch(self) -> bytes:
+    def _fetch(self, *, detailed: bool = True) -> bytes:
         """One request, with the token living only inside this frame."""
-        request = _request_for(self._token())
+        request = _request_for(self._token(), detailed=detailed)
         try:
             response = self._opener(request, _REQUEST_TIMEOUT_SECONDS)
         except urllib.error.HTTPError as error:
+            if detailed and error.code in (400, 404, 422):
+                raise _UnsupportedDetail("usage API: detail unavailable") from None
             raise _Fault(f"usage API: HTTP {error.code}") from None
         except TimeoutError:
             raise _Fault("usage API: timed out") from None
@@ -265,14 +298,61 @@ class ClaudeUsageApiReader:
         if not isinstance(document, dict):
             raise _Fault("usage API: malformed body")
         windows = _usage_windows(document, now=self._now)
-        if not windows:
-            return AgentLimits(
-                self.limits_profile, absence=LimitsAbsence.NO_READING, stale_source=_STAMP
-            )
-        # Asked of the server at `asked_at`, so its figures are as new as its stamp (DEC-118).
         return AgentLimits(
-            self.limits_profile, windows, observed_at=asked_at, stale_source=_STAMP, live=True
+            self.limits_profile,
+            windows,
+            observed_at=asked_at if windows else None,
+            stale_source=_STAMP,
+            live=bool(windows),
+            absence=None if windows else LimitsAbsence.NO_READING,
+            inventory=_reset_inventory(document.get("cedar_ember"), asked_at),
         )
+
+
+def _reset_inventory(status: object, observed: datetime) -> ResetInventory | None:
+    if not isinstance(status, dict) or not isinstance(status.get("grants"), list):
+        return None
+    rows: dict[str, ResetGrant] = {}
+    count_known = True
+    complete = True
+    for grant in status["grants"]:
+        if not isinstance(grant, dict):
+            count_known = False
+            continue
+        quantity, identity = grant.get("resets_left"), grant.get("id")
+        if (
+            type(quantity) is not int
+            or quantity < 0
+            or not isinstance(identity, str)
+            or not identity
+        ):
+            count_known = False
+            continue
+        if not quantity or grant.get("paused") is True:
+            continue
+        expiry = _instant(grant.get("ends_at"))
+        if expiry is not None and expiry <= observed:
+            continue
+        if grant.get("ends_at") is not None and expiry is None:
+            count_known = False
+            continue
+        kind = grant.get("type")
+        kind = kind.capitalize() if kind in ("session", "weekly", "full") else grant.get("label")
+        if not isinstance(kind, str) or not kind.strip():
+            kind = "Unspecified reset"
+        usable = grant.get("usable_now")
+        if status.get("eligible") is False:
+            usable = False
+        row = ResetGrant(
+            kind, quantity, expiry, "ends_at" in grant, usable if isinstance(usable, bool) else None
+        )
+        if identity in rows and rows[identity] != row:
+            count_known = False
+        else:
+            rows[identity] = row
+        complete &= row.expiry_known
+    total = sum(row.quantity for row in rows.values()) if count_known else None
+    return ResetInventory(observed, _STAMP, total, tuple(rows.values()), complete and count_known)
 
 
 def _header_safe(token: str) -> bool:

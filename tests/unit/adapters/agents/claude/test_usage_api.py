@@ -202,7 +202,9 @@ def test_the_request_carries_the_bearer_token_and_the_beta_header(tmp_path: Path
     opener = ok_opener()
     reader(tmp_path, opener).limits()
     request, timeout = opener.calls[0]
-    assert request.full_url == "https://api.anthropic.com/api/oauth/usage"
+    assert (
+        request.full_url == "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1"
+    )
     assert request.get_method() == "GET"
     headers = {name.lower(): value for name, value in request.header_items()}
     assert headers["authorization"] == f"Bearer {TOKEN}"
@@ -441,7 +443,7 @@ def test_an_answer_is_remembered_for_a_minute_then_asked_for_again(tmp_path: Pat
     assert third.observed_at == clock.at
 
 
-def test_a_failure_is_not_remembered(tmp_path: Path) -> None:
+def test_a_failed_request_backs_off_but_the_local_fallback_is_read_again(tmp_path: Path) -> None:
     """A failure answers from the hop every time; the hop file is cheap and may recover."""
     write_credentials(tmp_path, credentials_document())
     clock = Clock()
@@ -451,7 +453,7 @@ def test_a_failure_is_not_remembered(tmp_path: Path) -> None:
     api.limits()
     clock.step(5)
     api.limits()
-    assert len(opener.calls) == 2
+    assert len(opener.calls) == 1
     assert fallback.calls == 2
 
 
@@ -608,3 +610,75 @@ def test_a_fault_keeps_no_reference_to_the_transport_error_it_replaced(
     finally:
         api_module_logger.debug = original  # type: ignore[method-assign]
     assert seen and all(fault.__context__ is None for fault in seen)
+
+
+def test_banked_grants_distinguish_held_units_and_temporary_ineligibility(tmp_path):
+    base = {
+        "id": "one",
+        "type": "weekly",
+        "label": "Weekly",
+        "resets_left": 2,
+        "ends_at": "2026-09-19T11:48:18Z",
+        "paused": False,
+        "usable_now": False,
+    }
+    grants = [
+        base,
+        {**base, "id": "two", "resets_left": 1, "ends_at": None, "usable_now": True},
+        {**base, "id": "spent", "resets_left": 0},
+        {**base, "id": "paused", "paused": True},
+        {**base, "id": "expired", "ends_at": "2020-01-01T00:00:00Z"},
+    ]
+    api = reader(
+        tmp_path,
+        ok_opener(cedar_ember={"eligible": True, "grants": grants}),
+        environment={"CLAUDE_CODE_OAUTH_TOKEN": ENVIRONMENT_TOKEN},
+    )
+    answer = api.limits()
+    assert answer.windows == (FIVE_HOUR, WEEK)
+    assert answer.inventory.total == 3
+    assert answer.inventory.complete
+    assert [(r.quantity, r.usable, r.expiry_known) for r in answer.inventory.grants] == [
+        (2, False, True),
+        (1, True, True),
+    ]
+
+
+@pytest.mark.parametrize(("grants", "total", "complete"), [([], 0, True), ([None], None, False)])
+def test_explicit_empty_and_invalid_grant_lists_differ(tmp_path, grants, total, complete):
+    api = reader(
+        tmp_path,
+        ok_opener(cedar_ember={"eligible": True, "grants": grants}),
+        environment={"CLAUDE_CODE_OAUTH_TOKEN": ENVIRONMENT_TOKEN},
+    )
+    inventory = api.limits().inventory
+    assert (inventory.total, inventory.complete) == (total, complete)
+
+
+def test_switching_login_within_a_minute_invalidates_the_inventory(tmp_path):
+    env = {"CLAUDE_CODE_OAUTH_TOKEN": TOKEN}
+    opener = ok_opener(cedar_ember={"eligible": True, "grants": []})
+    api = reader(tmp_path, opener, environment=env)
+    assert api.limits().inventory.total == 0
+    env["CLAUDE_CODE_OAUTH_TOKEN"] = ENVIRONMENT_TOKEN
+    opener.response = FakeResponse(200, usage_body())
+    assert api.limits().inventory is None
+    assert len(opener.calls) == 2
+
+
+def test_rejected_detail_query_preserves_the_ordinary_api_windows(tmp_path):
+    urls = []
+
+    def open_request(request, timeout):
+        urls.append(request.full_url)
+        if "?" in request.full_url:
+            raise http_error(422)
+        return FakeResponse(200, usage_body())
+
+    api = reader(tmp_path, open_request, environment={"CLAUDE_CODE_OAUTH_TOKEN": TOKEN})
+    answer = api.limits()
+    assert answer.windows == (FIVE_HOUR, WEEK)
+    assert answer.inventory is None
+    assert len(urls) == 2
+    assert api.limits() == answer
+    assert len(urls) == 2

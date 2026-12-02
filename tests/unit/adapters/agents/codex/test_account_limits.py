@@ -163,7 +163,7 @@ async def test_a_window_whose_reset_has_passed_is_dropped() -> None:
 async def test_the_client_is_asked_exactly_the_reviewed_request() -> None:
     client = FakeClient(recorded())
     await CodexAccountLimitsReader(client=client, now=lambda: NOW).limits_async()
-    assert client.calls == [("account/rateLimits/read", {"excludeResetCreditDetails": True})]
+    assert client.calls == [("account/rateLimits/read", {"excludeResetCreditDetails": False})]
 
 
 async def test_aclose_closes_the_client() -> None:
@@ -466,3 +466,60 @@ async def test_a_fallback_that_itself_raises_propagates_as_the_registry_expects(
     )
     with pytest.raises(OSError):
         await reader.limits_async()
+
+
+async def test_banked_credits_use_available_count_and_unique_eligible_rows():
+    credit = {
+        "id": "one",
+        "status": "available",
+        "resetType": "unknown",
+        "title": "Weekly",
+        "expiresAt": None,
+    }
+    credits = [
+        credit,
+        credit,
+        {**credit, "id": "spent", "status": "redeemed"},
+        {**credit, "id": "expired", "expiresAt": 10},
+        {"status": "available"},
+    ]
+    document = {"rateLimitResetCredits": {"availableCount": 3, "credits": credits}}
+    result = await reader(document).limits_async()
+    inventory = result.inventory
+    assert inventory.total == 3
+    assert inventory.observed_at == NOW
+    assert not inventory.complete
+    assert [(r.kind, r.quantity, r.expiry_known, r.expires_at) for r in inventory.grants] == [
+        ("Weekly", 1, True, None)
+    ]
+    assert not result.windows
+
+
+@pytest.mark.parametrize(
+    ("summary", "total", "complete"),
+    [
+        (None, None, False),
+        ({"availableCount": 0, "credits": []}, 0, True),
+        ({"availableCount": 4}, 4, False),
+        ({"availableCount": True}, None, False),
+    ],
+)
+async def test_banked_summary_is_independent_of_windows(summary, total, complete):
+    result = await reader({**recorded(), "rateLimitResetCredits": summary}).limits_async()
+    assert result.windows == (FIVE_HOUR, WEEK)
+    if total is None:
+        assert result.inventory is None
+    else:
+        assert (result.inventory.total, result.inventory.complete) == (total, complete)
+
+
+async def test_login_change_discards_the_previous_child_and_cached_credit(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    client = FakeClient({**recorded(), "rateLimitResetCredits": {"availableCount": 1}})
+    api = CodexAccountLimitsReader(client=client, now=lambda: NOW)
+    assert (await api.limits_async()).inventory.total == 1
+    (tmp_path / "auth.json").write_text("{}")
+    client.response = {**recorded(), "rateLimitResetCredits": None}
+    assert (await api.limits_async()).inventory is None
+    assert client.closed == 1

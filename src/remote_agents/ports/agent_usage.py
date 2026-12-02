@@ -223,6 +223,28 @@ class LimitsNote(Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class ResetGrant:
+    """Remaining units of one type, with explicit handling for an unpublished expiry."""
+
+    kind: str
+    quantity: int
+    expires_at: datetime | None
+    expiry_known: bool
+    usable: bool | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ResetInventory:
+    """An account observation. A missing total means the source did not establish a count."""
+
+    observed_at: datetime
+    source: str
+    total: int | None
+    grants: tuple[ResetGrant, ...]
+    complete: bool
+
+
+@dataclass(frozen=True, slots=True)
 class AgentLimits:
     """What one agent has spent against its plan, for the whole account rather than a session.
 
@@ -294,6 +316,9 @@ class AgentLimits:
     rollout file when the app server could not answer. A figure whose freshness
     depends on a file is never rendered as though the service had just measured it.
     """
+
+    inventory: ResetInventory | None = None
+    reports_reset_inventory: bool = False
 
     note: LimitsNote | None = None
     """What would mend `absence`, or `None` when the reader has nothing to add."""

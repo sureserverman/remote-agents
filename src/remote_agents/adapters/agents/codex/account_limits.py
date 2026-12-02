@@ -21,8 +21,8 @@ registry entry, and the string `account/rateLimits/read` in exactly one module.
 
 **The client is injected**, as every collaborator that spawns a `codex` is in this vertical,
 so nothing below `tests/live` runs a real process — a test hands in a fake with the same
-`request`/`close` surface. `excludeResetCreditDetails` is sent `true` because the credit
-ledger is not a rate-limit window and this reader has no use for it.
+`request`/`close` surface. `excludeResetCreditDetails` is false so one dated snapshot
+contains both the usage windows and available credits.
 
 **When the child cannot answer, the rollout file does, and says so.** A `ProtocolError`
 (timed out, closed, no object result), a `TimeoutError`, a `FileNotFoundError` (no `codex` on
@@ -43,12 +43,15 @@ publish limits, none was read this time — and never an invented window.
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import replace
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Protocol
 
+from remote_agents.adapters.agents.account_cache import login_stamp
 from remote_agents.adapters.agents.codex.usage import CodexUsageReader, _window_label
 from remote_agents.adapters.agents.protocols import JsonRpcProcess, ProtocolError
 from remote_agents.domain.models import ProfileId
@@ -56,13 +59,15 @@ from remote_agents.ports.agent_usage import (
     AgentLimits,
     AgentUsage,
     LimitsAbsence,
+    ResetGrant,
+    ResetInventory,
     UsageQuery,
     UsageWindow,
 )
 from remote_agents.ports.agent_usage_support import _instant, _moment, _window
 
 _METHOD = "account/rateLimits/read"
-_PARAMS: Mapping[str, object] = {"excludeResetCreditDetails": True}
+_PARAMS: Mapping[str, object] = {"excludeResetCreditDetails": False}
 
 #: The bucket that is the plan's own; the others (`base_model_inference` on 0.154.0) are
 #: per-model reserves the owner is not shown.
@@ -131,6 +136,7 @@ class CodexAccountLimitsReader:
     redraw on the bot's render path.
     """
 
+    reports_reset_inventory = True
     profiles = frozenset({ProfileId("codex")})
 
     limits_profile = ProfileId("codex")
@@ -145,6 +151,8 @@ class CodexAccountLimitsReader:
         self._client = client or JsonRpcProcess(("codex", "app-server"))
         self._fallback = fallback if fallback is not None else CodexUsageReader(now=now)
         self._now = now
+        self._lock = asyncio.Lock()
+        self._account: object = None
         self._remembered: tuple[datetime, AgentLimits] | None = None
 
     async def limits_async(self) -> AgentLimits:
@@ -155,6 +163,16 @@ class CodexAccountLimitsReader:
         registry files a reader that raised as `UNREADABLE`, which is the honest word for a
         host where neither source could be read.
         """
+        async with self._lock:
+            return await self._read_account()
+
+    async def _read_account(self) -> AgentLimits:
+        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+        account = login_stamp(home / "auth.json", os.environ.get("OPENAI_API_KEY"))
+        if self._remembered is not None and self._account != account:
+            self._remembered = None
+            await self._discard_child()
+        self._account = account
         asked_at = _moment(self._now)
         if self._remembered is not None:
             remembered_at, answer = self._remembered
@@ -204,9 +222,14 @@ class CodexAccountLimitsReader:
 
     def _limits_from(self, response: Mapping[str, object]) -> AgentLimits:
         windows = _account_windows(_plan_bucket(response), now=self._now)
-        if not windows:
-            return AgentLimits(self.limits_profile, absence=LimitsAbsence.NO_READING)
-        return AgentLimits(self.limits_profile, windows, observed_at=_moment(self._now))
+        observed = _moment(self._now)
+        return AgentLimits(
+            self.limits_profile,
+            windows,
+            observed_at=observed if windows else None,
+            absence=None if windows else LimitsAbsence.NO_READING,
+            inventory=_reset_inventory(response.get("rateLimitResetCredits"), observed),
+        )
 
     async def aclose(self) -> None:
         """Reclaim the app-server child this reader may have spawned."""
@@ -247,3 +270,42 @@ def _account_windows(bucket: object, *, now: object = None) -> tuple[UsageWindow
         if window is not None:
             windows.append(window)
     return tuple(windows)
+
+
+def _reset_inventory(summary: object, observed: datetime) -> ResetInventory | None:
+    if not isinstance(summary, dict):
+        return None
+    total = summary.get("availableCount")
+    if type(total) is not int or total < 0:
+        return None
+    credits = summary.get("credits")
+    grants: dict[str, ResetGrant] = {}
+    valid = isinstance(credits, list)
+    for credit in credits if isinstance(credits, list) else ():
+        if not isinstance(credit, dict):
+            valid = False
+            continue
+        if credit.get("status") in ("redeeming", "redeemed"):
+            continue
+        identity = credit.get("id")
+        if not isinstance(identity, str) or not identity or credit.get("status") != "available":
+            valid = False
+            continue
+        expiry = _instant(credit.get("expiresAt"))
+        if expiry is not None and expiry <= observed:
+            continue
+        expiry_known = "expiresAt" in credit and (expiry is not None or credit["expiresAt"] is None)
+        kind = credit.get("title") or credit.get("resetType")
+        if not isinstance(kind, str) or not kind.strip() or kind == "unknown":
+            kind = "Unspecified reset"
+        elif kind == "codexRateLimits":
+            kind = "Codex limits"
+        grant = ResetGrant(kind, 1, expiry, expiry_known)
+        if identity in grants and grants[identity] != grant:
+            valid = False
+        else:
+            grants[identity] = grant
+        valid &= expiry_known
+    return ResetInventory(
+        observed, "Codex app server", total, tuple(grants.values()), valid and len(grants) == total
+    )

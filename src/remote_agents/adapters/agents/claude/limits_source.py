@@ -50,6 +50,8 @@ class ClaudeLimitsSource:
 
     limits_profile = ProfileId("claude")
 
+    reports_reset_inventory = True
+
     def __init__(
         self, read_switch: Callable[[], str], api_reader: LimitsReader, hop_reader: SessionReader
     ) -> None:

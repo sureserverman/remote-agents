@@ -78,7 +78,7 @@ import sqlite3
 import stat
 import sys
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from re import Pattern
 from types import MappingProxyType
@@ -218,13 +218,14 @@ class ProfileUsageReaders:
             if profile is None:
                 continue
             try:
-                answers.append(reader.limits())  # type: ignore[attr-defined]
+                answer = reader.limits()  # type: ignore[attr-defined]
             except _FILE_FAULTS:
                 # `UNREADABLE`, not a bare empty answer. This branch is the one absence that
                 # names a *fault* -- the provider's files are there and this process could not
                 # read them -- and rendering it the way a provider that publishes nothing
                 # renders would hide a broken host behind a legitimate silence (DEC-061).
-                answers.append(AgentLimits(profile, absence=LimitsAbsence.UNREADABLE))
+                answer = AgentLimits(profile, absence=LimitsAbsence.UNREADABLE)
+            answers.append(_publish_inventory_capability(reader, answer))
         return tuple(answers)
 
     async def account_limits(self) -> tuple[AgentLimits, ...]:
@@ -250,9 +251,9 @@ class ProfileUsageReaders:
             try:
                 limits_async = getattr(reader, "limits_async", None)
                 if limits_async is not None:
-                    answers.append(await limits_async())
+                    answer = await limits_async()
                 else:
-                    answers.append(await asyncio.to_thread(reader.limits))  # type: ignore[attr-defined]
+                    answer = await asyncio.to_thread(reader.limits)  # type: ignore[attr-defined]
             except _FILE_FAULTS + _CONNECTION_FAULTS:
                 # `limits()`'s clause, with the two faults a connection can suffer and a file
                 # cannot added: a request that never came back, and a provider that would not
@@ -262,7 +263,8 @@ class ProfileUsageReaders:
                 # file faults are: a broken host must not render as a quiet one (DEC-061). Still
                 # not `Exception` -- an `AttributeError` raised inside a reader is a bug, and it
                 # is meant to surface exactly as it does on the sync path.
-                answers.append(AgentLimits(profile, absence=LimitsAbsence.UNREADABLE))
+                answer = AgentLimits(profile, absence=LimitsAbsence.UNREADABLE)
+            answers.append(_publish_inventory_capability(reader, answer))
         return tuple(answers)
 
     @staticmethod
@@ -1211,3 +1213,9 @@ def remove_agent_hooks(settings_path: Path, *, provider: str = "claude") -> Hook
         True,
         f"removed the {selected.name} activity plugin beside {settings_path}",
     )
+
+
+def _publish_inventory_capability(reader: object, answer: AgentLimits) -> AgentLimits:
+    if getattr(reader, "reports_reset_inventory", False):
+        return replace(answer, reports_reset_inventory=True)
+    return answer
