@@ -93,7 +93,9 @@ def _claimed(boundary: PrivateBotBoundary, action: str, entity: str) -> str:
 def _labels(reply: dict[str, object]) -> list[str]:
     markup = reply["reply_markup"]
     keyboard = getattr(markup, "inline_keyboard", None) or getattr(markup, "keyboard", ())
-    return [button.text for row in keyboard for button in row]
+    from remote_agents.adapters.telegram.presenters import unpadded
+
+    return [unpadded(button.text) for row in keyboard for button in row]
 
 
 @pytest.mark.asyncio

@@ -137,7 +137,7 @@ async def test_help_advertises_only_what_the_backend_carries(wired: str, adverti
 
     await without.help_command(chat.message_update("/help"), None)
     await with_it.help_command(chat.message_update("/help"), None)
-    quiet, spoken = (message.text for message in chat.bot_messages[:2])
+    quiet, spoken = (message.text for message in chat.content_messages[:2])
 
     assert advertised not in quiet, f"{advertised} was advertised by a host without {wired}"
     assert advertised in spoken, f"{advertised} was not advertised by a host with {wired}"

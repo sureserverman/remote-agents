@@ -30,7 +30,7 @@ async def _agent_buttons(names: dict[str, str]) -> list[str]:
     )
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     await boundary.launch_command(chat.message_update("/launch"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
     project = next(
         button.callback_data
         for row in chat.messages[anchor].reply_markup.inline_keyboard

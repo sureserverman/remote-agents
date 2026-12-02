@@ -74,7 +74,7 @@ async def test_the_owner_turns_this_machine_on_and_the_chat_keeps_one_screen() -
     chat = FakeChat()
 
     await boundary.remote_command(chat.message_update("/remote"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
     await boundary.callback(chat.press(_button(chat.messages[anchor], ON)), None)
     assert control.calls == ["status"], "the first press asks; nothing has acted yet"
     await boundary.callback(chat.press(_button(chat.messages[anchor], ON)), None)
@@ -82,7 +82,7 @@ async def test_the_owner_turns_this_machine_on_and_the_chat_keeps_one_screen() -
     assert control.connection is HostConnection.CONNECTED
     assert "on" in chat.messages[anchor].text, chat.messages[anchor].text
     assert OFF in _labels(chat.messages[anchor]), "the reading came back with the open direction"
-    assert len(chat.bot_messages) == 1, chat.transcript()
+    assert len(chat.content_messages) == 1, chat.transcript()
 
 
 async def test_cancelling_the_confirmation_leaves_the_machine_alone() -> None:
@@ -91,7 +91,7 @@ async def test_cancelling_the_confirmation_leaves_the_machine_alone() -> None:
     chat = FakeChat()
 
     await boundary.remote_command(chat.message_update("/remote"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
     await boundary.callback(chat.press(_button(chat.messages[anchor], ON)), None)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Cancel")), None)
 
@@ -106,9 +106,9 @@ async def test_a_host_that_wired_no_toggle_is_told_rather_than_left_pressing() -
 
     await boundary.remote_command(chat.message_update("/remote"), None)
 
-    text = chat.bot_messages[0].text
+    text = chat.content_messages[0].text
     assert "unavailable" in text, text
-    assert ON not in _labels(chat.bot_messages[0])
+    assert ON not in _labels(chat.content_messages[0])
 
 
 async def test_the_sessions_screen_reports_this_machine_beneath_the_plan_limits() -> None:
@@ -117,7 +117,7 @@ async def test_the_sessions_screen_reports_this_machine_beneath_the_plan_limits(
 
     await boundary.sessions_command(chat.message_update("/sessions"), None)
 
-    text = chat.bot_messages[0].text
+    text = chat.content_messages[0].text
     assert f"{HOST_REMOTE_CONTROL_TITLE} · on (Paisleys-Blender)" in text, text
     assert text.index("Plan limits") < text.index(HOST_REMOTE_CONTROL_TITLE)
 
@@ -129,8 +129,8 @@ async def test_help_names_the_host_toggle_only_where_this_composition_wired_one(
     await wired.help_command(wired_chat.message_update("/help"), None)
     await bare.help_command(bare_chat.message_update("/help"), None)
 
-    assert HOST_REMOTE_CONTROL_TITLE in wired_chat.bot_messages[0].text
-    assert HOST_REMOTE_CONTROL_TITLE not in bare_chat.bot_messages[0].text
+    assert HOST_REMOTE_CONTROL_TITLE in wired_chat.content_messages[0].text
+    assert HOST_REMOTE_CONTROL_TITLE not in bare_chat.content_messages[0].text
 
 
 async def test_a_pairing_code_is_never_put_back_at_the_bottom_of_the_chat() -> None:
@@ -153,10 +153,10 @@ async def test_a_pairing_code_is_never_put_back_at_the_bottom_of_the_chat() -> N
     chat = FakeChat()
 
     await boundary.remote_command(chat.message_update("/remote"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Pair a phone")), None)
 
-    shown = [message for message in chat.bot_messages if "ZZZZ-9999" in (message.text or "")]
+    shown = [message for message in chat.content_messages if "ZZZZ-9999" in (message.text or "")]
     assert shown, "the code was never rendered, so this test proves nothing"
     identities = {message.message_id for message in shown}
 
@@ -166,7 +166,7 @@ async def test_a_pairing_code_is_never_put_back_at_the_bottom_of_the_chat() -> N
     # so a re-send leaves the chat holding the same number of messages -- but a different,
     # newly delivered one, with its own push notification. Counting could never see that;
     # the message id is what changes.
-    after = [message for message in chat.bot_messages if "ZZZZ-9999" in (message.text or "")]
+    after = [message for message in chat.content_messages if "ZZZZ-9999" in (message.text or "")]
     assert {message.message_id for message in after} == identities, (
         "the live view re-sent the pairing code as a new message, with no press: "
         f"was {sorted(identities)}, now {sorted(m.message_id for m in after)}"

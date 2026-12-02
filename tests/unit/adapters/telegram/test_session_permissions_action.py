@@ -122,7 +122,7 @@ def _token(message, label: str) -> str:
 
 async def _detail(chat: FakeChat, boundary) -> int:
     await boundary.sessions_command(chat.message_update("/sessions"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
     await boundary.callback(chat.press(_token(chat.messages[anchor], "Demo")), None)
     return anchor
 

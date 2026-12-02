@@ -4,6 +4,7 @@ from html import escape
 
 from telegram import KeyboardButton, ReplyKeyboardMarkup
 
+from remote_agents.adapters.telegram.presenters import Button
 from remote_agents.adapters.telegram.stops import CONFIRMED_FORCE
 from remote_agents.application.session_actions import CLEANUP, FORCE, GRACEFUL
 
@@ -42,7 +43,10 @@ def navigation_keyboard(can_resume: bool) -> ReplyKeyboardMarkup:
         launch.append(KeyboardButton("Resume"))
     return ReplyKeyboardMarkup(
         [
-            [KeyboardButton("Sessions", style="primary"), KeyboardButton("Limits", style="primary")],
+            [
+                KeyboardButton("Sessions", style="primary"),
+                KeyboardButton("Limits", style="primary"),
+            ],
             launch,
             [KeyboardButton("Settings")],
         ],

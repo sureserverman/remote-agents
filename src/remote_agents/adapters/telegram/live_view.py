@@ -152,6 +152,7 @@ class LiveView:
         self._chat_id = chat_id
         self._callbacks = callbacks
         self._anchors = anchors
+        self._published_anchor: int | None = None
         self._last_arguments: dict[str, object] | None = None
         #: What the remembered screen *is*, where `_last_arguments` is only what it looked
         #: like. Needed since 2026-09-12, when a redraw stopped always following a press: a
@@ -240,6 +241,7 @@ class LiveView:
                 return None
             message_id = await self._publish(bot, arguments, retire=retire)
             self._revision += 1
+            self._published_anchor = message_id
             self._last_arguments = arguments if remember and retire else None
             self._last_screen = screen if remember and retire else None
             return message_id
@@ -292,6 +294,9 @@ class LiveView:
         await self.sweep_cleanup(bot)
         return message_id
 
+    def remembers_board(self, message_id: int) -> bool:
+        return self._published_anchor == message_id and self._last_arguments is not None
+
     def showing(self, screen: str) -> bool:
         """Whether `screen` is what the anchor is currently drawing.
 
@@ -333,6 +338,7 @@ class LiveView:
         message = await bot.send_message(chat_id=self._chat_id, **self._last_arguments)
         moved = int(message.message_id)
         self._anchors.record_anchor(self._chat_id, moved)
+        self._published_anchor = moved
         self._callbacks.rebind(self._chat_id, anchor, moved)
         await self.sweep_cleanup(bot)
         return moved
@@ -342,11 +348,14 @@ class LiveView:
         async with self._publication:
             if self._keyboard_resume == can_resume and not restore:
                 return
-            message_id = await self.send_apart(bot, {
-                "text": "Navigation · Use /start to restore the keyboard.",
-                "reply_markup": navigation_keyboard(can_resume),
-                "disable_notification": True,
-            })
+            message_id = await self.send_apart(
+                bot,
+                {
+                    "text": "Navigation · Use /start to restore the keyboard.",
+                    "reply_markup": navigation_keyboard(can_resume),
+                    "disable_notification": True,
+                },
+            )
             self._anchors.record_carrier(self._chat_id, message_id)
             self._keyboard_resume = can_resume
             await self.sweep_cleanup(bot)

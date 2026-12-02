@@ -534,7 +534,7 @@ async def test_registered_handlers_reach_all_tabs_and_write_recovery_once(monkey
         )
         presses = next(h for h in handlers if isinstance(h, CallbackQueryHandler))
         await sessions.callback(chat.message_update("/sessions"), None)
-        (anchor,) = chat.bot_messages
+        (anchor,) = chat.content_messages
 
         def buttons():
             return {
@@ -543,9 +543,10 @@ async def test_registered_handlers_reach_all_tabs_and_write_recovery_once(monkey
                 for b in row
             }
 
-        for tab in ("Launch", "Resume", "Settings"):
-            await presses.callback(chat.press(buttons()[tab]), None)
-            assert f"• {tab}" in buttons()
+        text = next(h for h in handlers if type(h) is MessageHandler)
+        for tab in ("Limits", "Launch", "Resume", "Settings"):
+            await text.callback(chat.message_update(tab), None)
+            assert tab in anchor.text
         await presses.callback(chat.press(buttons()["Recovery"]), None)
         token = buttons()[f"{RESUME_TITLE}: {RESUME_LABELS[True]}"]
         await presses.callback(chat.press(token), None)
@@ -553,7 +554,7 @@ async def test_registered_handlers_reach_all_tabs_and_write_recovery_once(monkey
         await presses.callback(chat.press(token, on=anchor.message_id), None)
         write.assert_awaited_once_with(False)
         assert await ConfigResumeSetting(config).read() is False
-        assert "• Settings" in buttons()  # A replay preserves the current destination.
-        await presses.callback(chat.press(buttons()["Sessions"]), None)
-        assert "• Sessions" in buttons()
-        assert chat.bot_messages == [anchor]
+        assert f"{RESUME_TITLE}: {RESUME_LABELS[False]}" in buttons()
+        await text.callback(chat.message_update("Sessions"), None)
+        assert "Sessions" in anchor.text
+        assert chat.content_messages == [anchor]

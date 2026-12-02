@@ -154,7 +154,7 @@ async def test_help_names_the_settings_screen_where_a_row_is_wired() -> None:
 
     await wired.help_command(chat.message_update("/help"), None)
     await bare.help_command(chat.message_update("/help"), None)
-    spoken, quiet = (message.text for message in chat.bot_messages[:2])
+    spoken, quiet = (message.text for message in chat.content_messages[:2])
 
     assert "Settings" in spoken, spoken
     assert "/settings" in quiet and "No editable settings" in quiet
@@ -363,9 +363,8 @@ async def test_the_remote_control_page_closes_with_back_and_the_navigation_bar()
     ).settings.remote()
 
     rows = _rows(screen)
-    assert rows[-1] == ["Sessions", "Launch", "Settings"], rows
-    assert rows[-2] == ["‹ Back to Settings"]
-    assert all(len(row) == 1 for row in rows[:-1]), f"every row is one answer wide: {rows}"
+    assert rows[-1] == ["‹ Back to Settings"]
+    assert all(len(row) == 1 for row in rows), f"every row is one answer wide: {rows}"
 
 
 async def test_a_refused_write_says_so_rather_than_redrawing_an_unchanged_row() -> None:
@@ -453,7 +452,7 @@ async def test_the_root_lists_only_available_groups_without_reading_their_ports(
     host = FakeHostRemoteControl(HostConnection.CONNECTED)
     bot = _bot_with_limits_source(claude, host, source)
     screen = bot.settings.root()
-    assert [row[0] for row in _rows(screen)[:-1]] == ["Remote Control", "Usage limits"]
+    assert [row[0] for row in _rows(screen)] == ["Remote Control", "Usage limits"]
     assert "Recovery is unavailable." in screen.text
     assert source.calls == claude.calls == host.calls == []
     await bot.settings.limits()
@@ -618,7 +617,7 @@ async def test_help_names_the_settings_screen_for_a_host_that_wired_only_the_lim
 
     await only_limits.help_command(chat.message_update("/help"), None)
 
-    said = chat.bot_messages[0].text
+    said = chat.content_messages[0].text
     assert "Settings" in said, said
 
 
@@ -629,7 +628,7 @@ async def test_help_says_the_screen_holds_more_than_remote_control() -> None:
 
     await bot.help_command(chat.message_update("/help"), None)
 
-    said = chat.bot_messages[0].text
+    said = chat.content_messages[0].text
     assert "limits" in said.lower(), said
 
 
@@ -970,7 +969,7 @@ async def test_help_names_the_settings_screen_for_a_host_that_wired_only_cursor_
 
     await only_cursor.help_command(chat.message_update("/help"), None)
 
-    assert "Settings" in chat.bot_messages[0].text
+    assert "Settings" in chat.content_messages[0].text
 
 
 # --- The auto-rollover row --------------------------------------------------------------------
@@ -1069,7 +1068,7 @@ async def test_help_names_the_settings_screen_for_a_host_that_wired_only_auto_ro
 
     await only_rollover.help_command(chat.message_update("/help"), None)
 
-    assert "Settings" in chat.bot_messages[0].text
+    assert "Settings" in chat.content_messages[0].text
 
 
 # --- The restart-resume row --------------------------------------------------------------------
@@ -1180,7 +1179,7 @@ async def test_help_names_the_settings_screen_for_a_host_that_wired_only_restart
 
     await only_restart.help_command(chat.message_update("/help"), None)
 
-    assert "Settings" in chat.bot_messages[0].text
+    assert "Settings" in chat.content_messages[0].text
 
 
 # --- The early-reset notice row ----------------------------------------------------------------
@@ -1284,7 +1283,7 @@ async def test_an_unwired_early_reset_setting_says_so_rather_than_hiding_the_row
 def test_each_capability_has_one_root_destination_without_reading_it(capability, entry):
     bot = _bot(None, None)
     bot.backend = replace(bot.backend, **{capability: object()})
-    assert _rows(bot.settings.root())[:-1] == [[entry]]
+    assert _rows(bot.settings.root()) == [[entry]]
 
 
 async def test_an_unreadable_recovery_value_leaves_the_other_controls_usable():
@@ -1342,9 +1341,9 @@ async def test_each_settings_page_reads_only_its_own_controls_through_the_chat()
 
     for title, owned in groups.items():
         await bot.settings_command(chat.message_update("/settings"), None)
-        (anchor,) = chat.bot_messages
+        (anchor,) = chat.content_messages
         rows = anchor.reply_markup.inline_keyboard
-        assert [unpadded(row[0].text) for row in rows[:-1]] == list(groups)
+        assert [unpadded(row[0].text) for row in rows] == list(groups)
         assert all(reader.await_count == 0 for reader in readers.values())
         button = next(row[0] for row in rows if unpadded(row[0].text) == title)
         await bot.callback(chat.press(button.callback_data), None)

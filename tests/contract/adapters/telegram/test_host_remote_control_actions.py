@@ -376,9 +376,9 @@ async def _remote_screen(bot: PrivateBotBoundary) -> FakeChat:
 
 async def _pair_token(bot: PrivateBotBoundary, chat: FakeChat) -> str:
     """Draw the remote screen into `chat` and return the token its Pair button carries."""
-    if not chat.bot_messages:
+    if not chat.content_messages:
         await bot.remote_command(chat.message_update("/remote"), None)
-    anchor = chat.messages[chat.bot_messages[0].message_id]
+    anchor = chat.messages[chat.content_messages[0].message_id]
     return next(
         button.callback_data
         for row in anchor.reply_markup.inline_keyboard
@@ -403,19 +403,19 @@ async def _pair(bot: PrivateBotBoundary) -> Sent:
     """
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     await bot.remote_command(chat.message_update("/remote"), None)
-    anchor = chat.messages[chat.bot_messages[0].message_id]
+    anchor = chat.messages[chat.content_messages[0].message_id]
     token = next(
         button.callback_data
         for row in anchor.reply_markup.inline_keyboard
         for button in row
         if unmarked(unpadded(button.text)) == "Pair a phone"
     )
-    before = {message.message_id for message in chat.bot_messages}
+    before = {message.message_id for message in chat.content_messages}
     await bot.callback(chat.press(token), None)
 
     # The code is sent apart from the live view, so it is the NEW message -- not the anchor,
     # which the same press redraws with the ordinary host screen.
-    fresh = [message for message in chat.bot_messages if message.message_id not in before]
+    fresh = [message for message in chat.content_messages if message.message_id not in before]
     assert len(fresh) == 1, f"expected exactly one new message, got {len(fresh)}"
     return fresh[0]
 
@@ -505,10 +505,10 @@ async def test_a_replayed_pair_press_mints_no_second_code() -> None:
     bot = _bot(control)
     chat = await _remote_screen(bot)
     token = await _pair_token(bot, chat)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
 
     await bot.callback(chat.press(token), None)
-    sent_after_first = len(chat.bot_messages)
+    sent_after_first = len(chat.content_messages)
     await bot.callback(chat.press(token, on=anchor), None)
 
     # The property that matters, and the only one worth pinning: one press, one code. The
@@ -517,7 +517,7 @@ async def test_a_replayed_pair_press_mints_no_second_code() -> None:
     # runs at all, so the screen says "no longer available" rather than "already run". The
     # old direct-call test asserted the latter because it bypassed the registry entirely.
     assert control.calls.count("pair") == 1
-    assert len(chat.bot_messages) == sent_after_first, "a replay must not send a second code"
+    assert len(chat.content_messages) == sent_after_first, "a replay must not send a second code"
 
 
 async def test_a_failed_mint_says_so_without_repeating_what_the_provider_printed() -> None:
@@ -525,7 +525,7 @@ async def test_a_failed_mint_says_so_without_repeating_what_the_provider_printed
     control.fail_with = RuntimeError("relay refused code ZZZZ-9999 at /home/user/.codex")
     bot = _bot(control)
     chat = await _remote_screen(bot)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
 
     await bot.callback(chat.press(await _pair_token(bot, chat)), None)
 
@@ -536,7 +536,7 @@ async def test_a_failed_mint_says_so_without_repeating_what_the_provider_printed
     # code this process never rendered and cannot revoke.
     assert "expires on its own" in text
     assert "setting changed" in text
-    assert len(chat.bot_messages) == 1, "a failed mint must not send a message of its own"
+    assert len(chat.content_messages) == 1, "a failed mint must not send a message of its own"
 
 
 async def test_pairing_on_a_host_with_no_toggle_says_it_is_unavailable() -> None:
@@ -545,13 +545,13 @@ async def test_pairing_on_a_host_with_no_toggle_says_it_is_unavailable() -> None
     bot = _bot(control)
     chat = await _remote_screen(bot)
     token = await _pair_token(bot, chat)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
     bot.backend = replace(bot.backend, host_remote_control=None)
 
     await bot.callback(chat.press(token), None)
 
     assert "unavailable" in chat.messages[anchor].text.casefold()
-    assert len(chat.bot_messages) == 1, "nothing was sent apart"
+    assert len(chat.content_messages) == 1, "nothing was sent apart"
 
 
 async def test_the_deadline_is_a_duration_and_survives_being_run_tomorrow() -> None:
@@ -594,13 +594,13 @@ async def test_the_code_message_takes_itself_out_of_the_chat_on_the_next_interac
     token = await _pair_token(bot, chat)
 
     await bot.callback(chat.press(token), None)
-    carrying = [m for m in chat.bot_messages if "ZZZZ-9999" in m.text]
+    carrying = [m for m in chat.content_messages if "ZZZZ-9999" in m.text]
     assert len(carrying) == 1, "the code was not sent"
 
     # Any interaction at all: another command is the plainest one.
     await bot.remote_command(chat.message_update("/remote"), None)
 
-    assert "ZZZZ-9999" not in " ".join(m.text for m in chat.bot_messages), (
+    assert "ZZZZ-9999" not in " ".join(m.text for m in chat.content_messages), (
         "the pairing code is still in the chat after the owner moved on"
     )
 

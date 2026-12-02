@@ -83,11 +83,16 @@ class ScheduleState:
         draft = self.draft
         if draft is None:
             return None
-        return json.dumps({
-            "project_id": draft.project_id, "profile_id": draft.profile_id,
-            "at": draft.at.isoformat() if draft.at else None, "repeat": draft.repeat,
-            "days": sorted(draft.days), "message": draft.message,
-        })
+        return json.dumps(
+            {
+                "project_id": draft.project_id,
+                "profile_id": draft.profile_id,
+                "at": draft.at.isoformat() if draft.at else None,
+                "repeat": draft.repeat,
+                "days": list(draft.days),
+                "message": draft.message,
+            }
+        )
 
     def restore(self, snapshot: str) -> None:
         values = json.loads(snapshot)

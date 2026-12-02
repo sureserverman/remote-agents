@@ -17,6 +17,7 @@ from stop_results import (
 )
 
 from remote_agents.adapters.telegram.callbacks import CallbackStateStore
+from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.adapters.telegram.stops import StopController, StopRequest
 from remote_agents.application.session_actions import (
@@ -61,14 +62,14 @@ def _row_button(message, label: str) -> str:
     """The token behind a button, found by its label and tolerant of the active-tab marker."""
     buttons = [button for row in message.reply_markup.inline_keyboard for button in row]
     for button in buttons:
-        if button.text.removeprefix("\u2022 ") == label:
+        if unpadded(button.text).removeprefix("\u2022 ") == label:
             return button.callback_data
     for button in buttons:
-        if button.text.removeprefix("\u2022 ").startswith(label):
+        if unpadded(button.text).removeprefix("\u2022 ").startswith(label):
             return button.callback_data
     # A session picker reads `🟢 #7 Demo` since the redesign; the label is its last token.
     for button in buttons:
-        if button.text.endswith(f" {label}"):
+        if unpadded(button.text).endswith(f" {label}"):
             return button.callback_data
     raise AssertionError(f"no {label!r} button in {message.text!r}")
 
@@ -436,7 +437,7 @@ async def test_a_press_whose_record_changed_profile_never_reaches_the_service() 
     boundary = build_private_bot(OWNER, CHAT, backend=backend_for(sessions=launcher))
 
     await boundary.sessions_command(chat.message_update("/sessions"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
     await boundary.callback(chat.press(_row_button(chat.messages[anchor], "Demo")), None)
 
     # The button now on screen was minted against `claude`. The other writer re-launches the

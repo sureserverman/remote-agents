@@ -15,7 +15,6 @@ class GuidedEntry:
     schedule: str | None = None
 
 
-
 class ChatViewPort(Protocol):
     """Which message a chat's live view currently is.
 

@@ -425,6 +425,7 @@ async def test_commands_render_in_place_and_leave_the_chat_holding_one_screen() 
         "/start": boundary.start,
         "/launch": boundary.launch_command,
         "/sessions": boundary.sessions_command,
+        "/limits": boundary.limits_command,
         "/help": boundary.help_command,
     }
 
@@ -1256,7 +1257,7 @@ async def _open_a_search(chat: FakeChat, boundary: PrivateBotBoundary, anchor: i
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("command", ["/start", "/launch", "/sessions", "/help"])
+@pytest.mark.parametrize("command", ["/start", "/launch", "/sessions", "/limits", "/help"])
 async def test_a_command_takes_an_unanswered_question_with_it(command: str) -> None:
     """Abandoning a guided step is the ordinary way to leave it, and the box has to go too.
 
@@ -1270,6 +1271,7 @@ async def test_a_command_takes_an_unanswered_question_with_it(command: str) -> N
         "/start": boundary.start,
         "/launch": boundary.launch_command,
         "/sessions": boundary.sessions_command,
+        "/limits": boundary.limits_command,
         "/help": boundary.help_command,
     }
     await boundary.start(chat.message_update("/start"), None)
@@ -1278,6 +1280,7 @@ async def test_a_command_takes_an_unanswered_question_with_it(command: str) -> N
     assert len(chat.content_messages) == 2, "the box is open at this point"
 
     await handlers[command](chat.message_update(command), None)
+    assert _button(chat.messages[anchor], "Return to input")
 
     assert len(chat.content_messages) == 1, chat.transcript()
     assert chat.owner_messages == []
@@ -1420,7 +1423,6 @@ async def test_navigating_the_live_view_leaves_the_notification_in_the_chat() ->
     await boundary.sessions_command(chat.message_update("/sessions"), None)
     notification = await _notify(chat, boundary, _finished(record))
     open_session = _button(chat.messages[notification], "Open session")
-    anchor = boundary.view.anchor()
 
     await boundary.text(chat.message_update("Launch"), None)
     await boundary.text(chat.message_update("Sessions"), None)
@@ -2606,7 +2608,6 @@ async def test_a_suppressed_redraw_is_paid_without_a_further_store_change() -> N
     chat = FakeChat()
     boundary = _boundary(_a_running_session())
     await boundary.sessions_command(chat.message_update("/sessions"), None)
-    drawn_before = chat.content_messages[-1].text
 
     async def one_publish() -> None:
         """Exactly what `composition/service.py` does per `StoreChanged`."""
@@ -2621,7 +2622,6 @@ async def test_a_suppressed_redraw_is_paid_without_a_further_store_change() -> N
     await asyncio.sleep(boundary._REDRAW_INTERVAL_SECONDS + 0.4)
 
     assert boundary._redraw_owed is False, "a debt nothing comes back for is a lost update"
-    assert chat.content_messages[-1].text == drawn_before or True  # content equality is not the claim
     boundary.cancel_pending_redraw()
 
 
@@ -3321,8 +3321,13 @@ async def test_refused_menu_move_leaves_one_keyboard_and_stale_press_keeps_setti
     boundary.callbacks.bind_pending(11, old.message_id)
     # Simulate a board drawn by a pre-upgrade process.
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-    old.reply_markup = InlineKeyboardMarkup([[InlineKeyboardButton("Sessions", callback_data=token)]])
-    boundary.view._last_arguments = dict(boundary.view._last_arguments, reply_markup=old.reply_markup)
+
+    old.reply_markup = InlineKeyboardMarkup(
+        [[InlineKeyboardButton("Sessions", callback_data=token)]]
+    )
+    boundary.view._last_arguments = dict(
+        boundary.view._last_arguments, reply_markup=old.reply_markup
+    )
     original_delete = chat.bot.delete_message
 
     async def refuse_old(**kwargs):
@@ -3383,9 +3388,16 @@ async def test_destination_preserves_guided_input_across_store_reopen(tmp_path, 
         base = schedule
     chat = FakeChat()
     path = tmp_path / "ui.sqlite"
+
     def open_boundary(db):
-        return build_private_bot(7, 11, backend=base.backend, profiles=base.profiles,
-                                 names=base.names, anchors=SQLiteChatViewStore(db))
+        return build_private_bot(
+            7,
+            11,
+            backend=base.backend,
+            profiles=base.profiles,
+            names=base.names,
+            anchors=SQLiteChatViewStore(db),
+        )
 
     db = open_ui_database(path)
     bot = open_boundary(db)
@@ -3420,7 +3432,7 @@ async def test_destination_preserves_guided_input_across_store_reopen(tmp_path, 
         else:
             assert "weekdays 09:00" in chat.messages[anchor].text
             await _press(chat, bot, anchor, "Confirm")
-            saved, = await book.list()
+            (saved,) = await book.list()
             assert saved.prompt == "Limits"
         assert bot.anchors.entry(7, 11) is None
         assert notice.message_id in chat.messages

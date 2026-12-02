@@ -158,7 +158,7 @@ async def test_a_completed_rollover_sends_no_message(tmp_path: Path) -> None:
 
     (row,) = store._select("1 = 1", ())
     assert row.state is RolloverState.COMPLETED
-    assert chat.bot_messages == []
+    assert chat.content_messages == []
 
 
 async def test_a_failed_rollover_sends_exactly_one_message_across_passes(tmp_path: Path) -> None:
@@ -177,7 +177,7 @@ async def test_a_failed_rollover_sends_exactly_one_message_across_passes(tmp_pat
 
     (row,) = store._select("1 = 1", ())
     assert row.state is RolloverState.FAILED
-    (message,) = chat.bot_messages
+    (message,) = chat.content_messages
     assert "remote-agents" in message.text and "#1" in message.text
     assert "predecessor preserved" in message.text
     assert "not typed" in message.text
@@ -194,7 +194,7 @@ async def test_a_stop_that_failed_sends_exactly_one_message_naming_force_stop(
 
     (row,) = store._select("1 = 1", ())
     assert row.state is RolloverState.STOP_FAILED
-    (message,) = chat.bot_messages
+    (message,) = chat.content_messages
     assert "predecessor preserved" in message.text and "force stop" in message.text
 
 
@@ -205,10 +205,10 @@ async def test_a_refused_notice_is_held_and_sent_by_the_next_retry(tmp_path: Pat
     )
     chat.bot.send_error = RuntimeError("chat unavailable")
     await rollover_pass.run_once()
-    assert chat.bot_messages == []
+    assert chat.content_messages == []
 
     chat.bot.send_error = None
     await notifier.pass_once()
     await notifier.pass_once()
 
-    assert len(chat.bot_messages) == 1
+    assert len(chat.content_messages) == 1

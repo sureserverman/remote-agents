@@ -14,6 +14,7 @@ from backends import SessionUseCaseDouble, backend_for
 from fake_telegram import FakeChat
 
 from remote_agents.adapters.agents.registry import profile_names
+from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import PrivateBotBoundary, build_private_bot
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
@@ -68,7 +69,7 @@ def _boundary(launcher: _Launcher) -> PrivateBotBoundary:
 
 def _buttons(message) -> dict[str, str]:
     return {
-        button.text.removeprefix("• "): button.callback_data
+        unpadded(button.text): button.callback_data
         for row in message.reply_markup.inline_keyboard
         for button in row
     }
@@ -78,7 +79,7 @@ async def _press_agent(launcher: _Launcher) -> tuple[PrivateBotBoundary, FakeCha
     boundary = _boundary(launcher)
     chat = FakeChat()
     await boundary.launch_command(chat.message_update("/launch"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
     await boundary.callback(chat.press(_buttons(chat.messages[anchor])["Demo"]), None)
     await boundary.callback(chat.press(_buttons(chat.messages[anchor])["Claude"]), None)
     return boundary, chat, anchor

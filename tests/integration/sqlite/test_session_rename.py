@@ -173,6 +173,7 @@ async def test_renaming_a_vanished_session_through_the_real_service_is_recoverab
     """
     from fake_telegram import FakeChat
 
+    from remote_agents.adapters.telegram.presenters import unpadded
     from remote_agents.adapters.telegram.service import build_private_bot
     from remote_agents.application.project_catalog import CatalogProject
     from remote_agents.application.services import SessionService
@@ -206,19 +207,19 @@ async def test_renaming_a_vanished_session_through_the_real_service_is_recoverab
     )
     chat = FakeChat()
     await boundary.sessions_command(chat.message_update("/sessions"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
     detail_button = next(
         button.callback_data
         for row in chat.messages[anchor].reply_markup.inline_keyboard
         for button in row
-        if button.text.endswith(" opaque-editor")
+        if unpadded(button.text).endswith(" opaque-editor")
     )
     await boundary.callback(chat.press(detail_button), None)
     rename_button = next(
         button.callback_data
         for row in chat.messages[anchor].reply_markup.inline_keyboard
         for button in row
-        if button.text.endswith("Rename")
+        if unpadded(button.text).endswith("Rename")
     )
     await boundary.callback(chat.press(rename_button), None)
 
@@ -235,5 +236,5 @@ async def test_renaming_a_vanished_session_through_the_real_service_is_recoverab
     await boundary.text(chat.message_update("too late"), None)
 
     assert chat.messages[anchor].text.startswith("That session is no longer available.")
-    assert len(chat.bot_messages) == 1, "the input box left with the step"
+    assert len(chat.content_messages) == 1, "the input box left with the step"
     assert chat.owner_messages == [], "and so did the answer nobody could apply"

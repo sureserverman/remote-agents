@@ -26,19 +26,29 @@ class SQLiteChatViewStore:
     def entry(self, owner: int, chat: int) -> GuidedEntry | None:
         row = self._connection.execute(
             "SELECT action,entity,input_id,suspended,schedule FROM guided_entries "
-            "WHERE owner=? AND chat=?", (owner, chat),
+            "WHERE owner=? AND chat=?",
+            (owner, chat),
         ).fetchone()
         return GuidedEntry(row[0], row[1], row[2], bool(row[3]), row[4]) if row else None
 
     def save_entry(self, owner: int, chat: int, entry: GuidedEntry | None) -> None:
         with self._connection:
             if entry is None:
-                self._connection.execute("DELETE FROM guided_entries WHERE owner=? AND chat=?", (owner, chat))
+                self._connection.execute(
+                    "DELETE FROM guided_entries WHERE owner=? AND chat=?", (owner, chat)
+                )
             else:
                 self._connection.execute(
                     "INSERT OR REPLACE INTO guided_entries VALUES(?,?,?,?,?,?,?)",
-                    (owner, chat, entry.action, entry.entity_id, entry.input_message_id,
-                     entry.suspended, entry.schedule),
+                    (
+                        owner,
+                        chat,
+                        entry.action,
+                        entry.entity_id,
+                        entry.input_message_id,
+                        entry.suspended,
+                        entry.schedule,
+                    ),
                 )
 
     def carrier(self, chat_id: int) -> int | None:
@@ -52,7 +62,8 @@ class SQLiteChatViewStore:
             self._connection.execute(
                 "INSERT OR IGNORE INTO retired_messages(chat_id,message_id,kind) "
                 "SELECT chat_id,message_id,'carrier' FROM navigation_carriers "
-                "WHERE chat_id=? AND message_id!=?", (chat_id, message_id),
+                "WHERE chat_id=? AND message_id!=?",
+                (chat_id, message_id),
             )
             self._connection.execute(
                 "INSERT OR REPLACE INTO navigation_carriers VALUES(?,?)", (chat_id, message_id)

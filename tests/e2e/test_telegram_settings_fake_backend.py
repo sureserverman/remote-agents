@@ -122,15 +122,15 @@ async def test_settings_opens_with_both_providers_reading_their_own_value() -> N
     chat = FakeChat()
 
     await boundary.settings_command(chat.message_update("/settings"), None)
-    await boundary.callback(chat.press(_button(chat.bot_messages[0], "Remote Control")), None)
+    await boundary.callback(chat.press(_button(chat.content_messages[0], "Remote Control")), None)
 
-    screen = chat.bot_messages[0]
+    screen = chat.content_messages[0]
     assert _claude_label(screen) == (
         f"{REMOTE_CONTROL_DEFAULT_TITLE}: {REMOTE_CONTROL_DEFAULT_LABELS[RemoteControlDefault.OFF]}"
     )
     assert f"{HOST_REMOTE_CONTROL_TITLE}: on" in _labels(screen), _labels(screen)
     assert claude.writes == [], "opening the screen must not change anything"
-    assert len(chat.bot_messages) == 1, chat.transcript()
+    assert len(chat.content_messages) == 1, chat.transcript()
 
 
 async def test_three_presses_of_the_claude_row_walk_the_cycle_and_come_home() -> None:
@@ -146,8 +146,8 @@ async def test_three_presses_of_the_claude_row_walk_the_cycle_and_come_home() ->
     chat = FakeChat()
 
     await boundary.settings_command(chat.message_update("/settings"), None)
-    await boundary.callback(chat.press(_button(chat.bot_messages[0], "Remote Control")), None)
-    anchor = chat.bot_messages[0].message_id
+    await boundary.callback(chat.press(_button(chat.content_messages[0], "Remote Control")), None)
+    anchor = chat.content_messages[0].message_id
     seen = [_claude_label(chat.messages[anchor])]
     for _ in range(3):
         await boundary.callback(
@@ -158,7 +158,7 @@ async def test_three_presses_of_the_claude_row_walk_the_cycle_and_come_home() ->
     assert claude.value is RemoteControlDefault.ON, claude.writes
     assert seen[0] == seen[-1], seen
     assert len(set(seen[:-1])) == 3, f"a press that did not move the row: {seen}"
-    assert len(chat.bot_messages) == 1, chat.transcript()
+    assert len(chat.content_messages) == 1, chat.transcript()
 
 
 async def test_the_codex_row_hands_the_owner_to_the_host_screen_it_already_had() -> None:
@@ -175,8 +175,8 @@ async def test_the_codex_row_hands_the_owner_to_the_host_screen_it_already_had()
     chat = FakeChat()
 
     await boundary.settings_command(chat.message_update("/settings"), None)
-    await boundary.callback(chat.press(_button(chat.bot_messages[0], "Remote Control")), None)
-    anchor = chat.bot_messages[0].message_id
+    await boundary.callback(chat.press(_button(chat.content_messages[0], "Remote Control")), None)
+    anchor = chat.content_messages[0].message_id
     codex_row = _row(chat.messages[anchor], HOST_REMOTE_CONTROL_TITLE)
     await boundary.callback(chat.press(codex_row), None)
     assert ON in _labels(chat.messages[anchor]), _labels(chat.messages[anchor])
@@ -187,7 +187,7 @@ async def test_the_codex_row_hands_the_owner_to_the_host_screen_it_already_had()
     assert codex.connection is HostConnection.CONNECTED
     assert OFF in _labels(chat.messages[anchor]), "the host screen came back with its reading"
     assert claude.writes == [], "the Codex journey never wrote Claude's setting"
-    assert len(chat.bot_messages) == 1, chat.transcript()
+    assert len(chat.content_messages) == 1, chat.transcript()
 
 
 async def test_a_host_that_wired_neither_row_is_told_rather_than_left_pressing() -> None:
@@ -196,7 +196,7 @@ async def test_a_host_that_wired_neither_row_is_told_rather_than_left_pressing()
 
     await boundary.settings_command(chat.message_update("/settings"), None)
 
-    screen = chat.bot_messages[0]
+    screen = chat.content_messages[0]
     assert "Remote Control is unavailable." in screen.text
     assert not any(
         label.startswith((REMOTE_CONTROL_DEFAULT_TITLE, HOST_REMOTE_CONTROL_TITLE))
@@ -211,8 +211,8 @@ async def test_the_settings_screen_closes_with_the_navigation_bar() -> None:
 
     await boundary.settings_command(chat.message_update("/settings"), None)
 
-    rows = _rows(chat.bot_messages[0])
-    assert rows[-1] == ["Sessions", "Launch", "• Settings"], rows
+    rows = _rows(chat.content_messages[0])
+    assert not any("Sessions" in row for row in rows)
     assert all("Back to sessions" not in label for row in rows for label in row)
 
 
@@ -221,25 +221,25 @@ async def test_sessions_tab_from_settings_lands_on_the_sessions_list() -> None:
     chat = FakeChat()
 
     await boundary.settings_command(chat.message_update("/settings"), None)
-    anchor = chat.bot_messages[0].message_id
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Sessions")), None)
+    anchor = chat.content_messages[0].message_id
+    await boundary.text(chat.message_update("Sessions"), None)
 
     assert "Sessions" in chat.messages[anchor].text, chat.messages[anchor].text
-    assert len(chat.bot_messages) == 1, chat.transcript()
+    assert len(chat.content_messages) == 1, chat.transcript()
 
 
 async def test_settings_tab_and_command_open_the_same_screen_and_keep_one_anchor() -> None:
     boundary = _boundary(FakeClaudeDefault(), None)
     chat = FakeChat()
     await boundary.sessions_command(chat.message_update("/sessions"), None)
-    anchor = chat.bot_messages[0]
-    await boundary.callback(chat.press(_button(anchor, "Settings")), None)
+    anchor = chat.content_messages[0]
+    await boundary.text(chat.message_update("Settings"), None)
     root = anchor.text
-    assert _rows(anchor)[-1] == ["Sessions", "Launch", "• Settings"]
+    assert "Settings" in anchor.text
     await boundary.settings_command(chat.message_update("/settings"), None)
-    assert chat.bot_messages == [anchor] and anchor.text == root
-    await boundary.callback(chat.press(_button(anchor, "Launch")), None)
-    assert _rows(anchor)[-1] == ["Sessions", "• Launch", "Settings"]
+    assert chat.content_messages == [anchor] and anchor.text == root
+    await boundary.text(chat.message_update("Launch"), None)
+    assert "Launch" in anchor.text
 
 
 async def test_the_owner_switches_resume_after_limit_off_and_back_on_through_the_chat(
@@ -257,8 +257,8 @@ async def test_the_owner_switches_resume_after_limit_off_and_back_on_through_the
     chat = FakeChat()
 
     await boundary.settings_command(chat.message_update("/settings"), None)
-    await boundary.callback(chat.press(_button(chat.bot_messages[0], "Recovery")), None)
-    anchor = chat.bot_messages[0].message_id
+    await boundary.callback(chat.press(_button(chat.content_messages[0], "Recovery")), None)
+    anchor = chat.content_messages[0].message_id
     assert f"{RESUME_TITLE}: {RESUME_LABELS[True]}" in _labels(chat.messages[anchor])
 
     await boundary.callback(chat.press(_row(chat.messages[anchor], RESUME_TITLE)), None)
@@ -267,7 +267,7 @@ async def test_the_owner_switches_resume_after_limit_off_and_back_on_through_the
 
     await boundary.callback(chat.press(_row(chat.messages[anchor], RESUME_TITLE)), None)
     assert read_resume_after_limit(config) is True
-    assert len(chat.bot_messages) == 1, chat.transcript()
+    assert len(chat.content_messages) == 1, chat.transcript()
 
 
 async def test_the_owner_switches_auto_rollover_on_and_back_off_through_the_chat(
@@ -285,8 +285,8 @@ async def test_the_owner_switches_auto_rollover_on_and_back_off_through_the_chat
     chat = FakeChat()
 
     await boundary.settings_command(chat.message_update("/settings"), None)
-    await boundary.callback(chat.press(_button(chat.bot_messages[0], "Recovery")), None)
-    anchor = chat.bot_messages[0].message_id
+    await boundary.callback(chat.press(_button(chat.content_messages[0], "Recovery")), None)
+    anchor = chat.content_messages[0].message_id
     assert f"{ROLLOVER_TITLE}: {ROLLOVER_LABELS[False]}" in _labels(chat.messages[anchor])
 
     await boundary.callback(chat.press(_row(chat.messages[anchor], ROLLOVER_TITLE)), None)
@@ -296,7 +296,7 @@ async def test_the_owner_switches_auto_rollover_on_and_back_off_through_the_chat
 
     await boundary.callback(chat.press(_row(chat.messages[anchor], ROLLOVER_TITLE)), None)
     assert read_auto_rollover(config) is False
-    assert len(chat.bot_messages) == 1, chat.transcript()
+    assert len(chat.content_messages) == 1, chat.transcript()
 
 
 async def test_the_owner_switches_resume_interrupted_off_and_back_on_through_the_chat(
@@ -319,8 +319,8 @@ async def test_the_owner_switches_resume_interrupted_off_and_back_on_through_the
     chat = FakeChat()
 
     await boundary.settings_command(chat.message_update("/settings"), None)
-    await boundary.callback(chat.press(_button(chat.bot_messages[0], "Recovery")), None)
-    anchor = chat.bot_messages[0].message_id
+    await boundary.callback(chat.press(_button(chat.content_messages[0], "Recovery")), None)
+    anchor = chat.content_messages[0].message_id
     title = RESTART_RESUME_TITLE
     assert f"{title}: {RESTART_RESUME_LABELS[True]}" in _labels(chat.messages[anchor])
 
@@ -331,22 +331,22 @@ async def test_the_owner_switches_resume_interrupted_off_and_back_on_through_the
 
     await boundary.callback(chat.press(_row(chat.messages[anchor], title)), None)
     assert read_resume_interrupted(config) is True
-    assert len(chat.bot_messages) == 1, chat.transcript()
+    assert len(chat.content_messages) == 1, chat.transcript()
 
 
 async def test_settings_tab_rebinds_buttons_after_an_uneditable_anchor() -> None:
     boundary = _boundary(None, None)
     chat = FakeChat()
     await boundary.sessions_command(chat.message_update("/sessions"), None)
-    old = chat.bot_messages[0]
+    old = chat.content_messages[0]
     chat.bot.edit_error = BadRequest("Message can't be edited")
-    await boundary.callback(chat.press(_button(old, "Settings")), None)
-    (current,) = chat.bot_messages
+    await boundary.text(chat.message_update("Settings"), None)
+    (current,) = chat.content_messages
     assert current.message_id != old.message_id
-    assert _rows(current)[-1][-1] == "• Settings"
+    assert "Settings" in current.text
     chat.bot.edit_error = None
-    await boundary.callback(chat.press(_button(current, "Launch")), None)
-    assert _rows(current)[-1][1] == "• Launch"
+    await boundary.text(chat.message_update("Launch"), None)
+    assert "Launch" in current.text
 
 
 async def test_two_settings_survive_recomposition_and_a_bound_button_still_works(tmp_path):
@@ -378,9 +378,9 @@ async def test_two_settings_survive_recomposition_and_a_bound_button_still_works
     with open_ui_database(database) as first:
         bot = compose(first)
         await bot.sessions_command(chat.message_update("/sessions"), None)
-        anchor = chat.bot_messages[0]
-        for label in ("Settings", "Usage limits"):
-            await bot.callback(chat.press(_button(anchor, label)), None)
+        anchor = chat.content_messages[0]
+        await bot.text(chat.message_update("Settings"), None)
+        await bot.callback(chat.press(_button(anchor, "Usage limits")), None)
         await bot.callback(chat.press(_row(anchor, EARLY_RESET_TITLE)), None)
         await bot.callback(chat.press(_button(anchor, "‹ Back to Settings")), None)
         await bot.callback(chat.press(_button(anchor, "Recovery")), None)
@@ -393,5 +393,5 @@ async def test_two_settings_survive_recomposition_and_a_bound_button_still_works
         assert "<b>Recovery</b>" in anchor.text
         assert await restored.backend.resume_after_limit.read() is False
         assert await restored.backend.early_reset_notice.read() == "6h"
-        assert len(chat.bot_messages) == 1
+        assert len(chat.content_messages) == 1
     second.close()

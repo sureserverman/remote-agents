@@ -147,9 +147,9 @@ async def test_only_the_stopped_sessions_alert_retires_across_restart(tmp_path, 
             _spool(spool, b, "Result from survivor B.")
             await _watch_activity_once(service)
             menu = bot.view.anchor()
-            (a_alert,) = [m for m in chat.bot_messages if "Result from target A." in m.text]
-            (b_alert,) = [m for m in chat.bot_messages if "Result from survivor B." in m.text]
-            assert {m.message_id for m in chat.bot_messages} == {
+            (a_alert,) = [m for m in chat.content_messages if "Result from target A." in m.text]
+            (b_alert,) = [m for m in chat.content_messages if "Result from survivor B." in m.text]
+            assert {m.message_id for m in chat.content_messages} == {
                 menu,
                 a_alert.message_id,
                 b_alert.message_id,
@@ -201,11 +201,11 @@ async def test_only_the_stopped_sessions_alert_retires_across_restart(tmp_path, 
             if route == "external":
                 ending = LifecycleEvent.RECONCILED_TERMINAL_MISSING
             assert (await console_sessions.events(a.session_id))[-1].event_type == ending
-            assert {m.message_id for m in chat.bot_messages if m.reply_markup} == {
+            assert {m.message_id for m in chat.content_messages if m.reply_markup} == {
                 menu,
                 b_alert.message_id,
             }, chat.transcript()
-            assert not any("Late report" in m.text for m in chat.bot_messages)
+            assert not any("Late report" in m.text for m in chat.content_messages)
             assert {
                 (event.session_id, event.detail)
                 for event in await service.activity_store.recent(limit=5)
@@ -214,7 +214,7 @@ async def test_only_the_stopped_sessions_alert_retires_across_restart(tmp_path, 
                 (str(b.session_id), "Result from survivor B."),
             }
 
-            await bot.callback(chat.press(_button(chat.messages[menu], "Settings")), None)
+            await bot.text(chat.message_update("Settings"), None)
             assert "Settings" in chat.messages[menu].text
             press = chat.press(b_open)
             await bot.callback(press, None)

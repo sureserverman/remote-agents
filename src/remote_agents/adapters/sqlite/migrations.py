@@ -773,14 +773,21 @@ UI_MIGRATIONS: tuple[tuple[int, str], ...] = (
         END;
         """,
     ),
-    (5, "CREATE TABLE navigation_carriers (chat_id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL);"),
-    (6, """
+    (
+        5,
+        "CREATE TABLE navigation_carriers (chat_id INTEGER PRIMARY KEY, "
+        "message_id INTEGER NOT NULL);",
+    ),
+    (
+        6,
+        """
         CREATE TABLE guided_entries (
             owner INTEGER NOT NULL, chat INTEGER NOT NULL, action TEXT NOT NULL,
             entity TEXT NOT NULL, input_id INTEGER NOT NULL, suspended INTEGER NOT NULL,
             schedule TEXT, PRIMARY KEY (owner,chat)
         );
-    """),
+    """,
+    ),
 )
 
 

@@ -170,18 +170,18 @@ async def _press_pair(bot, chat=None):
     from fake_telegram import FakeChat
 
     chat = chat or FakeChat(chat_id=_CHAT, owner_id=_OWNER)
-    if not chat.bot_messages:
+    if not chat.content_messages:
         await bot.remote_command(chat.message_update("/remote"), None)
-    anchor = chat.messages[chat.bot_messages[0].message_id]
+    anchor = chat.messages[chat.content_messages[0].message_id]
     token = next(
         button.callback_data
         for row in anchor.reply_markup.inline_keyboard
         for button in row
         if "Pair" in button.text
     )
-    before = {message.message_id for message in chat.bot_messages}
+    before = {message.message_id for message in chat.content_messages}
     await bot.callback(chat.press(token), None)
-    fresh = [message for message in chat.bot_messages if message.message_id not in before]
+    fresh = [message for message in chat.content_messages if message.message_id not in before]
     return (fresh[0] if fresh else None), chat
 
 
@@ -333,7 +333,7 @@ async def test_a_failed_mint_puts_nothing_in_the_bot_s_log(
     # nothing was sent apart. Both halves matter: the second is the assertion that a failed
     # mint cannot have quietly delivered something.
     assert sent is None, "a failed mint must not send a message"
-    text = chat.messages[chat.bot_messages[0].message_id].text
+    text = chat.messages[chat.content_messages[0].message_id].text
     assert "no" in text.lower() and "pairing code" in text.lower(), (
         "the failure path was not actually driven"
     )
@@ -411,7 +411,7 @@ async def test_the_bot_will_not_mint_against_a_reading_that_has_gone_stale() -> 
 
     assert control.calls.count("pair") == 0, "a stale press minted a live code"
     assert sent is None, "a refused press must not send a message"
-    assert SECRET not in chat.messages[chat.bot_messages[0].message_id].text
+    assert SECRET not in chat.messages[chat.content_messages[0].message_id].text
 
 
 def test_a_code_carrying_markup_cannot_crash_the_screen_that_shows_it() -> None:
@@ -452,13 +452,13 @@ async def test_the_live_view_never_re_sends_the_pairing_message_by_itself() -> N
     assert sent is not None and SECRET in sent.text, (
         "a test that never rendered the secret proves nothing"
     )
-    carrying_before = [message for message in chat.bot_messages if SECRET in message.text]
+    carrying_before = [message for message in chat.content_messages if SECRET in message.text]
     assert len(carrying_before) == 1, "the code should be in exactly one message"
 
     # One activity-notification pass, which is what actually re-sent the code before.
     await boundary.view.move_to_bottom(chat.bot)
 
-    carrying_after = [message for message in chat.bot_messages if SECRET in message.text]
+    carrying_after = [message for message in chat.content_messages if SECRET in message.text]
     assert len(carrying_after) == 1, (
         f"the live view re-sent the pairing code with no press: "
         f"{len(carrying_after)} messages carry it"

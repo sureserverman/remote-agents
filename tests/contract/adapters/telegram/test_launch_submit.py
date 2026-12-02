@@ -73,7 +73,7 @@ async def test_pressing_an_agent_issues_exactly_one_instant_launch() -> None:
     boundary, launcher = _boundary()
     chat = FakeChat()
     await boundary.launch_command(chat.message_update("/launch"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
 
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Claude")), None)
@@ -89,7 +89,7 @@ async def test_an_instant_launch_carries_no_label() -> None:
     boundary, launcher = _boundary()
     chat = FakeChat()
     await boundary.launch_command(chat.message_update("/launch"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
 
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Claude")), None)
@@ -109,7 +109,7 @@ async def test_a_second_instant_launch_press_is_dropped_not_serviced() -> None:
     boundary, launcher = _boundary()
     chat = FakeChat()
     await boundary.launch_command(chat.message_update("/launch"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
     agent = _button(chat.messages[anchor], "Claude")
 
@@ -154,7 +154,7 @@ async def test_the_instant_launch_button_carries_a_one_shot_mutation_token() -> 
     boundary, _ = _boundary()
     chat = FakeChat()
     await boundary.launch_command(chat.message_update("/launch"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
     token = _button(chat.messages[anchor], "Claude")
 

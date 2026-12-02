@@ -159,7 +159,7 @@ def button(message, prefix):
 
 
 async def press(bot, chat, prefix):
-    message = chat.bot_messages[-1]
+    message = chat.content_messages[-1]
     await bot.callback(chat.press(button(message, prefix), on=message.message_id), None)
 
 
@@ -180,7 +180,7 @@ async def test_settings_on_both_surfaces_persist_the_same_explicit_choices(
     bot, chat = bot_for(settings), FakeChat()
     await bot.settings_command(chat.message_update("/settings"), None)
     await press(bot, chat, PERMISSION_TITLE)
-    picker = chat.bot_messages[-1]
+    picker = chat.content_messages[-1]
     assert choice.description in unescape(picker.text)
     await press(bot, chat, choice.label)
     assert await settings.read() == choice.value
@@ -229,7 +229,7 @@ async def test_both_flows_carry_only_the_deliberate_override(settings, choice, r
     from remote_agents.adapters.telegram.service import _reply_arguments
 
     await chat.bot.send_message(chat_id=11, **_reply_arguments(rendered))
-    bot.callbacks.bind_pending(11, chat.bot_messages[-1].message_id)
+    bot.callbacks.bind_pending(11, chat.content_messages[-1].message_id)
     await press(bot, chat, PERMISSION_TITLE)
     await press(bot, chat, choice.label)
     await press(bot, chat, "saved work" if resume else "Codex")
@@ -262,7 +262,7 @@ async def test_stale_setting_callback_is_once_only_and_invalid_choice_does_not_s
     bot, chat = bot_for(settings), FakeChat()
     await bot.settings_command(chat.message_update("/settings"), None)
     await press(bot, chat, PERMISSION_TITLE)
-    message = chat.bot_messages[-1]
+    message = chat.content_messages[-1]
     token = button(message, "Ask me")
     await bot.callback(chat.press(token, on=message.message_id), None)
     await settings.set(PermissionPreset.PROVIDER_DEFAULT)
@@ -286,7 +286,7 @@ async def test_failed_save_is_visible_on_both_surfaces(settings):
     await bot.settings_command(chat.message_update("/settings"), None)
     await press(bot, chat, PERMISSION_TITLE)
     await press(bot, chat, "Ask me")
-    assert "fixture write refused" in chat.bot_messages[-1].text
+    assert "fixture write refused" in chat.content_messages[-1].text
     app = app_for(refusing)
     async with app.run_test() as pilot:
         await app.show_settings()

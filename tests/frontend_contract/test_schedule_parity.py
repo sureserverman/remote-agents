@@ -104,7 +104,7 @@ async def _bot_text() -> str:
     )
     chat = FakeChat()
     await boundary.sessions_command(chat.message_update("/sessions"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
     keyboard = chat.messages[anchor].reply_markup.inline_keyboard
     token = next(
         button.callback_data

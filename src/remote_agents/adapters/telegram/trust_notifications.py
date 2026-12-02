@@ -282,7 +282,7 @@ class TrustNotifier:
         if not actions:
             # A keyboardless secret or a pending action can occupy this anchor. Wait until
             # a menu publication makes ownership known, or the anchor moves.
-            return False
+            return self._view.remembers_board(standing.message_id)
         if any(
             entity != str(standing.session_id)
             or action not in {"session.trust", "session.decline", "session.detail"}

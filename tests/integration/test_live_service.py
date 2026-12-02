@@ -27,7 +27,6 @@ from remote_agents.adapters.telegram.service import (
     _BOT_SHORT_DESCRIPTION,
     _OWNER_COMMANDS,
     PrivateBotBoundary,
-    _reply_arguments,
     _sync_owner_metadata,
     audit_bot_metadata,
     build_private_bot,
@@ -189,7 +188,8 @@ async def test_private_bot_boundary_renders_and_refreshes_only_issued_owner_call
     await boundary.start(update, None)
 
     assert message.replies[0]["text"] == "<b>Sessions</b> · 0\nNothing is running."
-    launch = _button(message.replies[0], "Launch")
+    # Legacy boards retain their issued, message-bound navigation tokens.
+    launch = boundary.callbacks.create("launch.open", "projects", 7, 11, message_id=1)
     callback = _Callback(launch)
     await boundary.callback(_trusted_update(callback=callback), None)
 
@@ -217,7 +217,8 @@ async def test_private_bot_boundary_launches_on_the_agent_press_and_drops_a_repe
     )
     message = _Message()
     await boundary.start(_trusted_update(message=message), None)
-    launch = _button(message.replies[0], "Launch")
+    # Legacy boards retain their issued, message-bound navigation tokens.
+    launch = boundary.callbacks.create("launch.open", "projects", 7, 11, message_id=1)
     projects = _Callback(launch)
     await boundary.callback(_trusted_update(callback=projects), None)
     project = projects.edits[0]["reply_markup"].inline_keyboard[0][0].callback_data
@@ -316,9 +317,6 @@ async def test_a_genuinely_failed_launch_no_longer_blames_workspace_trust() -> N
         unpadded(button.text) for row in reply["reply_markup"].inline_keyboard for button in row
     ] == [
         "Details",
-        "Sessions",
-        "Launch",
-        "Settings",
     ]
 
 
@@ -327,7 +325,8 @@ async def test_private_bot_boundary_ignores_a_duplicate_telegram_edit() -> None:
     boundary = build_private_bot(7, 11)
     message = _Message()
     await boundary.start(_trusted_update(message=message), None)
-    launch = _button(message.replies[0], "Launch")
+    # Legacy boards retain their issued, message-bound navigation tokens.
+    launch = boundary.callbacks.create("launch.open", "projects", 7, 11, message_id=1)
     callback = _Callback(launch, edit_error=BadRequest("Message is not modified"))
 
     await boundary.callback(_trusted_update(callback=callback), None)
@@ -354,7 +353,7 @@ async def test_private_bot_boundary_hides_ended_history_from_sessions_list() -> 
 
     labels = tuple(unpadded(button.text) for row in reply.keyboard for button in row)
     assert labels[0] == "🟢 #1 Demo", labels
-    assert labels[1:] == ("Sessions", "Launch", "Settings")
+    assert labels[1:] == ()
     assert "ended" not in labels
 
 
@@ -375,7 +374,8 @@ async def test_private_bot_boundary_searches_projects_and_launches_from_a_result
     )
     message = _Message()
     await boundary.start(_trusted_update(message=message), None)
-    launch = _button(message.replies[0], "Launch")
+    # Legacy boards retain their issued, message-bound navigation tokens.
+    launch = boundary.callbacks.create("launch.open", "projects", 7, 11, message_id=1)
     projects = _Callback(launch)
     await boundary.callback(_trusted_update(callback=projects), None)
     search = projects.edits[0]["reply_markup"].inline_keyboard[2][0].callback_data
@@ -417,20 +417,12 @@ async def test_owner_commands_render_only_the_private_chat_surface() -> None:
 
     assert launch.replies[0]["text"] == "<b>Launch 1/1</b>\nSelect a project to launch."
     assert sessions.replies[0]["text"] == ("<b>Sessions</b> · 0\nNothing is running.")
-    # The empty list no longer carries its own Launch: the bar carries that destination on
-    # the row directly beneath, and a button duplicating its neighbour reads as a bug.
-    assert [
-        unpadded(button.text) for button in sessions.replies[0]["reply_markup"].inline_keyboard[0]
-    ] == [
-        "• Sessions",
-        "Launch",
-        "Settings",
-    ]
-    # Help is a screen like any other now: it carries a keyboard and names the real actions.
+    assert not sessions.replies[0]["reply_markup"].inline_keyboard
+    assert len(launch.carriers) == 1
     assert help_message.replies[0]["text"].startswith("<b>Remote agents</b>")
     assert "Stop and close" in help_message.replies[0]["text"]
     help_rows = help_message.replies[0]["reply_markup"].inline_keyboard
-    assert [unpadded(button.text) for button in help_rows[-1]] == ["Sessions", "Launch", "Settings"]
+    assert not help_rows
 
 
 @pytest.mark.asyncio
@@ -527,7 +519,8 @@ async def test_private_bot_boundary_pages_through_the_entire_project_catalogue()
     )
     message = _Message()
     await boundary.start(_trusted_update(message=message), None)
-    launch = _button(message.replies[0], "Launch")
+    # Legacy boards retain their issued, message-bound navigation tokens.
+    launch = boundary.callbacks.create("launch.open", "projects", 7, 11, message_id=1)
     first = _Callback(launch)
     await boundary.callback(_trusted_update(callback=first), None)
 
@@ -845,6 +838,7 @@ class _Message:
     """
 
     def __init__(self, text: str | None = None, message_id: int = 1) -> None:
+        self.carriers: list[dict[str, object]] = []
         self.replies: list[dict[str, object]] = []
         self.documents: list[dict[str, object]] = []
         self.deletions: list[int] = []
@@ -869,6 +863,11 @@ class _MessageBot:
 
     async def send_message(self, **kwargs: object) -> _Message:
         kwargs.pop("chat_id", None)
+        from telegram import ReplyKeyboardMarkup
+
+        if isinstance(kwargs.get("reply_markup"), ReplyKeyboardMarkup):
+            self._owner.carriers.append(kwargs)
+            return _Message(message_id=1000)
         self._owner.replies.append(kwargs)
         # The doubles share one message id: this chat has one live view, so a send answers
         # with the same id every later edit will address.
@@ -1004,10 +1003,9 @@ def test_resume_picks_a_project_the_same_way_launch_does() -> None:
     assert resume.text.startswith("<b>Resume 1/10</b>")
     # No Back: the picker is reachable in one press from every screen, so it has no single
     # parent for Back to name, and the bar is the way out.
-    assert [[unpadded(button.text) for button in row] for row in resume.keyboard[-3:]] == [
+    assert [[unpadded(button.text) for button in row] for row in resume.keyboard[-2:]] == [
         ["Next"],
         ["Search"],
-        ["Sessions", "Launch", "Settings"],
     ]
 
 
@@ -1025,7 +1023,7 @@ def test_a_resume_project_page_stays_inside_the_resume_flow() -> None:
 
     assert second.text.startswith("<b>Resume 2/3</b>")
     assert _action(second.keyboard[0][0].callback_data) == "resume.project"
-    assert _action(second.keyboard[-2][0].callback_data) == "resume.search"
+    assert _action(second.keyboard[-1][0].callback_data) == "resume.search"
 
 
 def test_the_two_flows_cannot_page_into_each_others_stored_views() -> None:
@@ -1070,9 +1068,8 @@ async def test_session_detail_offers_a_way_back_and_keeps_the_stops_on_their_own
     # asserted: reads paired on their row, stops on their own, then the way back, then the bar.
     rows = [[unmarked(unpadded(button.text)) for button in row] for row in detail.keyboard]
     assert rows[0] == ["Inspect", "Rename"]
-    assert rows[-3] == ["Stop and close", "Force stop"]
-    assert rows[-2] == ["‹ Back to sessions"]
-    assert rows[-1] == ["Sessions", "Launch", "Settings"]
+    assert rows[-2] == ["Stop and close", "Force stop"]
+    assert rows[-1] == ["‹ Back to sessions"]
 
 
 @pytest.mark.asyncio
@@ -1166,11 +1163,11 @@ async def test_the_sessions_list_pages_instead_of_growing_past_the_message() -> 
     beyond = await boundary.sessions._sessions_reply(99)
 
     assert first.text.startswith("<b>Sessions 1/3</b> · ")
-    assert [unpadded(button.text) for button in first.keyboard[-2]] == ["Next"]
+    assert [unpadded(button.text) for button in first.keyboard[-1]] == ["Next"]
     # Four pickers two to a row, then Previous/Next, then the bar.
-    assert len(first.keyboard) == 2 + 2
+    assert len(first.keyboard) == 2 + 1
     assert last.text.startswith("<b>Sessions 3/3</b> · ")
-    assert [unpadded(button.text) for button in last.keyboard[-2]] == ["Previous"]
+    assert [unpadded(button.text) for button in last.keyboard[-1]] == ["Previous"]
     # A page number past the end clamps rather than rendering an empty list.
     assert beyond.text == last.text
 
@@ -1240,7 +1237,7 @@ async def test_a_graceful_stop_that_times_out_reports_the_session_as_still_runni
     labels = [
         unpadded(button.text) for row in reply["reply_markup"].inline_keyboard for button in row
     ]
-    assert labels[-3:] == ["Sessions", "Launch", "Settings"]
+    assert len(labels) == 1
     assert "Back" not in labels
     assert "Open session" not in labels
     assert labels[0].endswith(" Demo"), "the session that would not stop is on the list"
@@ -1389,8 +1386,9 @@ async def test_a_stop_button_survives_the_render_that_drew_it() -> None:
     running = _record(SessionState.RUNNING, "active", ProjectId("a" * 24))
     boundary, launcher = _stop_boundary(running)
     await boundary.start(_trusted_update(message=_Message()), None)
-    rendered = _reply_arguments(await boundary.sessions._sessions_reply())
-    sessions = _Callback(_button(rendered, "Sessions"))
+    sessions = _Callback(
+        boundary.callbacks.create("sessions.open", "sessions", 7, 11, message_id=1)
+    )
     boundary.callbacks.bind_pending(11, sessions.message.message_id)
 
     await boundary.callback(_trusted_update(callback=sessions), None)
@@ -1411,8 +1409,9 @@ async def test_the_force_confirmation_button_survives_the_render_that_drew_it() 
     running = _record(SessionState.RUNNING, "active", ProjectId("a" * 24))
     boundary, launcher = _stop_boundary(running)
     await boundary.start(_trusted_update(message=_Message()), None)
-    rendered = _reply_arguments(await boundary.sessions._sessions_reply())
-    sessions = _Callback(_button(rendered, "Sessions"))
+    sessions = _Callback(
+        boundary.callbacks.create("sessions.open", "sessions", 7, 11, message_id=1)
+    )
     boundary.callbacks.bind_pending(11, sessions.message.message_id)
 
     await boundary.callback(_trusted_update(callback=sessions), None)
@@ -1476,8 +1475,8 @@ async def test_a_button_drawn_before_a_restart_still_works_after_one(tmp_path) -
     connection = open_ui_database(ui_database_path(database))
     before = build_private_bot(7, 11, callbacks=SQLiteCallbackStateStore(connection))
     message = _Message()
-    await before.start(_trusted_update(message=message), None)
-    sessions = _button(message.replies[0], "Sessions")
+    await before.limits_command(_trusted_update(message=message), None)
+    sessions = _button(message.replies[0], "Refresh")
     connection.close()
 
     after = build_private_bot(
@@ -1487,7 +1486,7 @@ async def test_a_button_drawn_before_a_restart_still_works_after_one(tmp_path) -
     await after.callback(_trusted_update(callback=callback), None)
 
     assert callback.answers == [None], "the restarted service refused a button it had drawn"
-    assert "Sessions" in str(callback.edits[0]["text"])
+    assert "Limits" in str(callback.edits[0]["text"])
 
 
 class _NotifyBot:
@@ -2307,9 +2306,6 @@ async def test_an_untrusted_launch_asks_the_question_instead_of_reporting_a_fail
         # on rather than a message that outlives its screen (DEC-032).
         "✅ Trust this project",
         "⛔ Don't trust — close it",
-        "Sessions",
-        "Launch",
-        "Settings",
     ]
 
 

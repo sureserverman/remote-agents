@@ -76,7 +76,7 @@ def _boundary(listing: _Listing, glyphs: dict[str, str]):
 async def _picker_labels(boundary) -> list[str]:
     chat = FakeChat()
     await boundary.sessions_command(chat.message_update("/sessions"), None)
-    anchor = chat.bot_messages[0].message_id
+    anchor = chat.content_messages[0].message_id
     return [
         unpadded(button.text)
         for row in chat.messages[anchor].reply_markup.inline_keyboard

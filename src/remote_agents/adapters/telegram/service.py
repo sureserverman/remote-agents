@@ -695,26 +695,22 @@ class PrivateBotBoundary:
         )
 
     async def start(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        """Land on the sessions list, which is what this bot is for between launches.
+        await self._destination_command(update, "Sessions", restore=True)
 
-        Unconditionally, rather than "sessions if anything is running, else launch". A
-        landing screen that moves with state is one nobody can build muscle memory for, and
-        it would only save a press on a cold start -- the rarest arrival there is. The bar
-        puts Launch one press from an empty list.
+    async def _destination_command(
+        self, update: Update, label: str, *, restore: bool = False
+    ) -> None:
+        if self.permits(update) and update.effective_message is not None:
+            await self._navigate(update.effective_message, label, restore=restore)
 
-        Sessions rather than Launch because the frequencies are not close: a session is
-        launched once and looked at many times, the counts Home used to carry are counts of
-        sessions, and a notification summons the owner *about a session* -- so landing
-        anywhere else would make the summons and the landing disagree.
-        """
-        del context
-        if not self.permits(update) or update.effective_message is None:
-            return
-        await self._answer_command(
-            update.effective_message, _reply_arguments(await self.sessions._sessions_reply())
-        )
+    async def _navigate(self, message, label: str, *, restore: bool = False) -> None:
+        await self._suspend_entry(message.get_bot())
+        arguments = await self._reply_for(*DESTINATIONS[label])
+        await self._answer_command(message, arguments, restore=restore)
 
-    async def _answer_command(self, message, arguments: dict[str, object]) -> None:
+    async def _answer_command(
+        self, message, arguments: dict[str, object], *, restore: bool = False
+    ) -> None:
         """Draw a command's answer into the live view and take the command back out of the chat.
 
         Render first, delete second. If the render fails, the owner still has the message
@@ -732,12 +728,11 @@ class PrivateBotBoundary:
         """
         bot = message.get_bot()
         await self.view.ensure_keyboard(
-            bot, can_resume=self.backend.conversations is not None, restore=message.text == "/start"
+            bot, can_resume=self.backend.conversations is not None, restore=restore
         )
         await self.view.render(bot, arguments, screen=self._take_drawing_screen())
         await self._release_attachment(bot, None)
         await self._release_pairing_code(bot)
-        await self._abandon_entry(bot)
         await self.view.discard(bot, message.message_id)
 
     async def text(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -755,18 +750,11 @@ class PrivateBotBoundary:
         bot = message.get_bot()
         value = message.text or ""
         entry = self._awaiting_text.get(self._entry_key)
+        if value in DESTINATIONS:
+            await self._navigate(message, value)
+            return
         reply = getattr(message, "reply_to_message", None)
         if reply and entry and reply.message_id != entry.input_message_id:
-            return
-        destination = DESTINATIONS.get(value)
-        if destination:
-            await self.view.ensure_keyboard(bot, can_resume=self.backend.conversations is not None)
-            await self._suspend_entry(bot)
-            arguments = await self._reply_for(*destination)
-            await self.view.render(bot, arguments, screen=self._take_drawing_screen())
-            await self._release_attachment(bot, None)
-            await self._release_pairing_code(bot)
-            await self.view.discard(bot, message.message_id)
             return
         if entry is None or entry.suspended:
             return
@@ -1040,54 +1028,22 @@ class PrivateBotBoundary:
             await self.view.discard(bot, entry.input_message_id)
 
     async def launch_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        del context
-        if self.permits(update) and update.effective_message is not None:
-            await self.refresh_catalogue()
-            await self._answer_command(
-                update.effective_message,
-                _reply_arguments(self.launch_resume._projects_reply(self.catalogue, view_id="all")),
-            )
+        await self._destination_command(update, "Launch")
 
     async def resume_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        """Open the resume project picker, so the menu mirrors the bar rather than half of it.
-
-        Listed unconditionally while the bar's Resume button is conditional, which is a
-        deliberate asymmetry: a keyboard can omit a button, and Telegram's command menu is
-        set once for the chat rather than per screen. A composition with no conversation
-        service answers with the same "Resume is unavailable." the rest of that flow gives,
-        which is a sentence rather than a dead end.
-        """
-        del context
-        if self.permits(update) and update.effective_message is not None:
-            if self.backend.conversations is None:
-                await self._answer_command(
-                    update.effective_message,
-                    _reply_arguments(self._message("Resume is unavailable.")),
-                )
-                return
-            await self.refresh_catalogue()
-            await self._answer_command(
-                update.effective_message,
-                _reply_arguments(self.launch_resume._resume_projects_reply()),
-            )
+        await self._destination_command(update, "Resume")
 
     async def sessions_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        del context
-        if self.permits(update) and update.effective_message is not None:
-            await self._answer_command(
-                update.effective_message, _reply_arguments(await self.sessions._sessions_reply())
-            )
+        await self._destination_command(update, "Sessions")
 
     async def limits_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        if self.permits(update) and update.effective_message is not None:
-            await self._answer_command(
-                update.effective_message, _reply_arguments(await self.sessions.limits_reply())
-            )
+        await self._destination_command(update, "Limits")
 
     async def remote_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Open machine-wide Remote Control, a child of Settings."""
         del context
         if self.permits(update) and update.effective_message is not None:
+            await self._suspend_entry(update.effective_message.get_bot())
             await self._answer_command(
                 update.effective_message,
                 _reply_arguments(await self.settings._host_remote_control_reply()),
@@ -1170,12 +1126,7 @@ class PrivateBotBoundary:
         )
 
     async def settings_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        """Open the Settings destination."""
-        del context
-        if self.permits(update) and update.effective_message is not None:
-            await self._answer_command(
-                update.effective_message, _reply_arguments(self.settings.root())
-            )
+        await self._destination_command(update, "Settings")
 
     async def help_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Explain the actions this deployment actually offers, and leave a way on.
@@ -1188,6 +1139,7 @@ class PrivateBotBoundary:
         del context
         if not self.permits(update) or update.effective_message is None:
             return
+        await self._suspend_entry(update.effective_message.get_bot())
         lines = [
             "<b>Remote agents</b>",
             "",
@@ -1291,7 +1243,9 @@ class PrivateBotBoundary:
         # bar unmarked on the others.
         pending = self._pending_notice(state.action)
         await query.answer(pending)
-        await self.view.ensure_keyboard(query.get_bot(), can_resume=self.backend.conversations is not None)
+        await self.view.ensure_keyboard(
+            query.get_bot(), can_resume=self.backend.conversations is not None
+        )
         try:
             # Whatever this press draws, it answers "is that session still on screen". Inside
             # the try, so an unexpected failure lands on the recovery screen below rather
@@ -2070,7 +2024,9 @@ class PrivateBotBoundary:
         # A str, unlike the `_TextEntry` that `entry` names everywhere else in this class.
         pending = self._awaiting_text.get(self._entry_key)
         if pending and pending.suspended:
-            await self._render(query, _reply_arguments(self._message("Finish or cancel the pending input first.")))
+            await self._render(
+                query, _reply_arguments(self._message("Finish or cancel the pending input first."))
+            )
             return
         entry_action = "project.name" if action == "project.area" else action
         bot = query.get_bot()
@@ -2243,10 +2199,12 @@ class PrivateBotBoundary:
         entry = self._awaiting_text.get(self._entry_key)
         if entry and entry.suspended:
             identity = str(entry.input_message_id)
-            rows.append((
-                Button("Return to input", self._callback("entry.resume", identity)),
-                Button("Cancel input", self._callback("entry.cancel", identity)),
-            ))
+            rows.append(
+                (
+                    Button("Return to input", self._callback("entry.resume", identity)),
+                    Button("Cancel input", self._callback("entry.cancel", identity)),
+                )
+            )
         return render_message(text, tuple(rows))
 
     def _callback(self, action: str, entity_id: str, *, mutation: bool = False) -> str:
@@ -2268,7 +2226,8 @@ class PrivateBotBoundary:
             action, ("Reply with a label, or send Skip, Cancel, or Back.", "Optional session label")
         )
         return {
-            "text": (text or instruction) + " To enter a navigation label literally, prefix it with = (for example, =Limits).",
+            "text": (text or instruction)
+            + " To enter a navigation label literally, prefix it with = (for example, =Limits).",
             "reply_markup": ForceReply(input_field_placeholder=placeholder),
         }
 
