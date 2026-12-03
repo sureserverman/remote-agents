@@ -624,6 +624,9 @@ class TmuxGateway:
                 )
                 if mode.strip() != "0":
                     return False
+                # Preserve an owner's existing mode on refusal. Close a mode opened
+                # since the check before verifying the actual menu for this key.
+                await self._runner.run(*self._base_argv(), "copy-mode", "-q", "-t", target)
                 capture = await self._runner.run(
                     *self._base_argv(), "capture-pane", "-p", "-e", "-t", target
                 )

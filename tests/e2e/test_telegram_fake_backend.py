@@ -3440,8 +3440,16 @@ async def test_destination_preserves_guided_input_across_store_reopen(tmp_path, 
         db.close()
 
 
-@pytest.mark.parametrize("answer", ["Trust all and continue", "Continue without trusting"])
-async def test_hook_answer_uses_current_session_card_once_and_reads_binding(answer):
+@pytest.mark.parametrize(
+    ("answer", "lifecycle"),
+    [
+        ("Trust all and continue", "current"),
+        ("Continue without trusting", "current"),
+        ("Trust all and continue", "ended"),
+        ("Continue without trusting", "replaced"),
+    ],
+)
+async def test_hook_answer_uses_current_session_card_once_and_reads_binding(answer, lifecycle):
     from remote_agents.ports.hook_review import HookAnswer, HookReview
 
     class Hooks(_TrustLauncher):
@@ -3481,6 +3489,16 @@ async def test_hook_answer_uses_current_session_card_once_and_reads_binding(answ
     token = _button(board, answer)
     await boundary.callback(chat.press(token, on=board.message_id + 4), None)
     assert not sessions.answered
+    if lifecycle != "current":
+        sessions.record = (
+            replace(record, state=SessionState.ENDED)
+            if lifecycle == "ended"
+            else replace(record, session_id=SessionId.new())
+        )
+        await boundary.callback(chat.press(token), None)
+        assert not sessions.answered
+        assert "no longer available" in board.text
+        return
     await boundary.callback(chat.press(token), None)
     if answer == "Trust all and continue":
         assert "Open the native pane" in board.text

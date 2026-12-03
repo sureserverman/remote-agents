@@ -73,6 +73,7 @@ class Host:
     sessions: dict = field(default_factory=dict)
     files: list = field(default_factory=list)
     order: list = field(default_factory=list)
+    pending_hook_review: bool = False
     shell_runs: bool = True
     clock: list = field(default_factory=lambda: [_NOW])
     bound_answers: list = field(default_factory=list)
@@ -85,6 +86,11 @@ class Host:
 
     async def list_sessions(self):
         return tuple(self.sessions.values())
+
+    async def owner_dialog(self, session_id: SessionId) -> str | None:
+        if session_id != self.predecessor and self.pending_hook_review:
+            return "a hook review"
+        return None
 
     async def launch(self, command: LaunchCommand):
         record = _record(SessionId.new(), 2)
@@ -192,6 +198,7 @@ def _rig(tmp_path: Path, **fields) -> tuple[RolloverPass, SQLiteRolloverStore, H
         launch=host.launch,
         send=host.send,
         ready=_ready,
+        owner_dialog=host.owner_dialog,
         graceful_stop=host.graceful_stop,
         now=lambda: _NOW,
     )
@@ -220,3 +227,25 @@ async def test_thread_binding_not_seen_keeps_the_predecessor(tmp_path: Path) -> 
     assert row.failure_code == BINDING_FAILED
     assert host.order == ["line"], "no template, and no stop"
     assert host.sessions[host.predecessor].state is SessionState.RUNNING
+
+
+async def test_declined_hook_review_leaves_an_unbound_rollover_unadopted(tmp_path: Path) -> None:
+    rollover_pass, store, host = _rig(tmp_path, shell_runs=False, pending_hook_review=True)
+    for _ in range(3):
+        await rollover_pass.run_once()
+    (held,) = store._select("1 = 1", ())
+    assert held.state is RolloverState.SUCCESSOR_STARTING
+    successor = held.successor_session_id
+    assert successor is not None and host.order == []
+
+    # Native decline leaves the agent alive at its composer. No binding hook ran.
+    host.pending_hook_review = False
+    for _ in range(3):
+        await rollover_pass.run_once()
+    (row,) = store._select("1 = 1", ())
+    assert row.successor_session_id == successor
+    assert row.failure_code == BINDING_FAILED
+    assert not FileThreadBindings(host.spool).names(str(successor), "codex")
+    assert host.order == ["line"]
+    assert host.sessions[host.predecessor].state is SessionState.RUNNING
+    assert host.sessions[successor].state is SessionState.RUNNING
