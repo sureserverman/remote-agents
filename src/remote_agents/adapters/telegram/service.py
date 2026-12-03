@@ -1149,7 +1149,9 @@ class PrivateBotBoundary:
             lines.append("<b>Resume</b> (/resume) continues a saved conversation in a new session.")
         lines.append(
             "<b>Sessions</b> (/sessions) lists what is running. Open one to read its output, "
-            "copy an attach command, rename it, or stop it."
+            "copy an attach command, rename it, or stop it. Fresh session… replaces a running "
+            "session in its working folder after confirmation. Open a blocked replacement to "
+            "answer its review, then choose Finish replacement when ready."
         )
         lines.append("<b>Limits</b> (/limits) lists account usage and banked reset expiries.")
         if self.backend.projects is not None:

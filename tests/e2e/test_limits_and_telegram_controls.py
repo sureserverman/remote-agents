@@ -1,0 +1,183 @@
+"""Drive the owner controls through Telegram, Textual, SQLite and a private tmux socket."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+from backends import backend_for
+from fake_telegram import FakeChat
+from test_telegram_fake_backend import _button
+from textual.widgets import OptionList
+
+from remote_agents.adapters.agents.catalogue import ProfileConversationCatalogue
+from remote_agents.adapters.agents.codex import descriptor
+from remote_agents.adapters.sqlite.database import open_database
+from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+from remote_agents.adapters.telegram.service import build_private_bot
+from remote_agents.adapters.tmux.gateway import TmuxGateway
+from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner, LaunchProfile, TmuxTerminal
+from remote_agents.adapters.tui.context import TuiContext
+from remote_agents.adapters.tui.panes import LimitsPane
+from remote_agents.application.commands import LaunchCommand
+from remote_agents.application.conversations import ConversationService
+from remote_agents.application.project_catalog import CatalogProject
+from remote_agents.application.services import SessionService
+from remote_agents.domain.models import ProfileId, ProjectId, SessionState
+from remote_agents.domain.profiles import closed_profiles
+from remote_agents.ports.agent_usage import AgentLimits, ResetGrant, ResetInventory
+
+
+async def test_controls_keep_the_neighbor_alive_through_a_guarded_replacement(tmp_path):
+    profile = ProfileId("codex")
+    project = ProjectId("fixture")
+    folder = tmp_path / "project"
+    folder.mkdir()
+    flag = tmp_path / "ask-on-start"
+    fixtures = Path(__file__).resolve().parents[1] / "fixtures" / "panes" / "codex"
+    agent = Path(__file__).parent / "fake_agents" / "fresh_codex.py"
+    menu = fixtures / "dialog_hooks_review_0171.txt"
+    runner = AsyncTmuxRunner()
+    socket = f"remote-agents-test-{uuid4().hex}"
+    gateway = TmuxGateway(socket, runner, intent_directory=tmp_path / "intents")
+    codex = descriptor()
+    keys = next(p.graceful_keys for p in closed_profiles() if p.profile_id == profile)
+
+    async def current_set(path, count):
+        assert path == folder and count == 4
+        return "fixture-configured-set"
+
+    hook = replace(codex.composer.hook_review, current_set=current_set)
+    terminal = TmuxTerminal(
+        gateway,
+        {project: folder},
+        {},
+        startup_timeout=5.0,
+        composers={"codex": replace(codex, composer=replace(codex.composer, hook_review=hook))},
+        profile_factories={
+            profile: lambda sid, remote: LaunchProfile(
+                sys.executable,
+                (sys.executable, str(agent), str(flag), str(menu)),
+                {"PATH": os.environ["PATH"]},
+                "READY",
+                keys,
+            )
+        },
+    )
+    db = open_database(tmp_path / "sessions.sqlite")
+    service = SessionService(SQLiteSessionStore(db), terminal, project_paths={project: folder})
+
+    async def limits():
+        due = datetime(2027, 1, 1, 12, tzinfo=UTC)
+        grants = (ResetGrant("Weekly", 2, due, True), ResetGrant("Session", 1, None, True))
+        return (
+            AgentLimits(
+                profile, inventory=ResetInventory(datetime.now(UTC), "fixture", 3, grants, True)
+            ),
+        )
+
+    backend = backend_for(
+        sessions=service,
+        limits=limits,
+        projects=object(),
+        conversations=ConversationService(ProfileConversationCatalogue({})),
+        catalogue=(CatalogProject(str(project), "Demo", "tests", "Registered"),),
+    )
+    bot = build_private_bot(7, 11, backend=backend)
+    chat = FakeChat()
+
+    def board():
+        return chat.messages[bot.view.anchor()]
+
+    async def press(label):
+        await bot.callback(chat.press(_button(board(), label)), None)
+
+    try:
+        source, neighbor = [
+            (await service.launch(LaunchCommand(project, profile, key))).record
+            for key in ("source", "neighbor")
+        ]
+        await bot.text(chat.message_update("Sessions"), None)
+        keyboard = next(
+            m.reply_markup.to_dict()
+            for m in chat.bot_messages
+            if hasattr(m.reply_markup, "keyboard")
+        )
+        assert keyboard["is_persistent"] and keyboard["resize_keyboard"]
+        assert [[k["text"] for k in row] for row in keyboard["keyboard"]] == [
+            ["Sessions", "Limits"],
+            ["Launch", "Resume"],
+            ["Settings"],
+        ]
+        print("Keyboard", json.dumps(keyboard, ensure_ascii=False))
+        await press("Demo · Codex · regular · #1")
+        await press("Rename")
+        await bot.text(chat.message_update("Limits"), None)
+        phone = board().text
+        app = LimitsPane(TuiContext(backend=backend, profiles=(), attach_argv=lambda _: ()))
+        async with app.run_test(size=(100, 32)) as pilot:
+            await pilot.pause()
+            pane = app.screen.query_one("#limits-pane", OptionList)
+            painted = "\n".join(pane.render_line(i).text.rstrip() for i in range(pane.size.height))
+        for fact in ("Weekly × 2", "Session × 1", "no expiry"):
+            assert fact in painted and fact in phone
+        print("TUI pane", painted.strip(), sep="\n")
+        print("Telegram Limits", phone, sep="\n")
+        await press("Return to input")
+        await bot.text(chat.message_update("Work in progress"), None)
+        assert (
+            await service.fresh_source(source.session_id)
+        ).display.custom_label == "Work in progress"
+        await bot.text(chat.message_update("Sessions"), None)
+        await press("Demo · Codex · regular · #1")
+        await press("Fresh session…")
+        confirmation = board().text
+        assert str(folder) in confirmation and "ermissions" in confirmation
+        flag.touch()
+        confirm = _button(board(), "Replace session")
+        await bot.callback(chat.press(confirm), None)
+        assert "4 hooks are new or changed" in board().text
+        records = await service.list_sessions()
+        assert len(records) == 3 and all(r.state is SessionState.RUNNING for r in records)
+        successor = next(
+            r for r in records if r.session_id not in {source.session_id, neighbor.session_id}
+        )
+        await bot.callback(chat.press(confirm), None)
+        await press("Trust all and continue")
+        assert "Open the native pane" in board().text
+        print("Affirmative request", board().text.split("\n")[0])
+        decline = _button(board(), "Continue without trusting")
+        await bot.callback(chat.press(decline), None)
+        assert "continued without trusting" in board().text
+        print("Decline", board().text.split("\n")[0])
+        await bot.callback(chat.press(decline), None)
+        finish = _button(board(), "Finish replacement")
+        await bot.callback(chat.press(finish), None)
+        assert "closed" in board().text and "#3" in board().text
+        await bot.callback(chat.press(finish), None)
+        states = {r.session_id: r.state for r in await service.list_sessions()}
+        assert states == {
+            source.session_id: SessionState.ENDED,
+            neighbor.session_id: SessionState.RUNNING,
+            successor.session_id: SessionState.RUNNING,
+        }
+        assert await terminal.pane_idle(neighbor.session_id)
+        assert await terminal.pane_idle(successor.session_id)
+        print("Session outcomes", {str(k): v.value for k, v in states.items()})
+    finally:
+        for record in await service.list_sessions():
+            if await terminal.inspect(record.session_id):
+                await gateway.destroy(record.session_id)
+        db.close()
+
+
+def test_operator_guidance_exposes_the_current_hook_and_fresh_routes():
+    guide = (Path(__file__).resolve().parents[2] / "docs/operator-runbook.md").read_text()
+    assert "Telegram cannot approve, deny, or otherwise answer it" not in guide
+    for label in ("Continue without trusting", "Finish replacement", "Fresh session…"):
+        assert label in guide

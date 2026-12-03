@@ -459,12 +459,22 @@ rebuild.
 
 ## Telegram acceptance checklist
 
-Begin with `/start`. Use only the configured private chat. It lands on the sessions list,
-whose heading carries the total, active, and preserved counts — the total because a row can be
-starting, untrusted, stop-requested, failed, or orphaned and so in neither of the other two
-buckets — and
-which closes, like every screen, with the fixed `Sessions · Launch · Resume` bar. That bar
-carries no `Resume` on a host that wired no conversation service.
+Open `/start` in the configured private chat. Sessions shows the total, active and
+preserved counts. The persistent keyboard has Sessions and Limits in its first row,
+Launch and the optional Resume in its second, and Settings in its third. The current
+screen carries the actions for the selected record. If the keyboard is hidden, use
+the command menu or open `/limits` directly.
+
+Limits lists banked resets by provider, type and local expiry. The available total can
+exceed the number with reported expiry details. While entering text, tap Limits to
+inspect the account, then **Return to input** to resume the same bot-side entry. Prefix
+a reserved label with `=` to send it literally, for example `=Limits`.
+
+Choose **Fresh session…** on the running session you intend to replace. Check its name,
+folder, provider and permissions. Telegram opens the replacement card before closing the
+original. If a dialog or draft blocks the close, inspect both sessions. Once the new
+composer is ready, choose **Finish replacement** on its card. After a delivery error
+or restart, open Sessions again. Retrying from the original reuses the same live replacement.
 
 Each row's picker button reads `<state> <mark> #<sequence> <project>`, the mark being the agent's own — ✳️ Claude
 (both spellings), 🔷 Codex, 🔺 OpenCode, 🔶 Cursor Agent — so two sessions of different
@@ -497,8 +507,7 @@ lands where `/sessions` lands.
    `tmux -L remote-agents list-panes -a`. Stopping the *last* running session should still show
    the outcome, above an empty list.
 6. For a separate active session, use Force stop and verify the confirmation names the session,
-   says what is lost, and explains the state it is in. The kill is the first row and Cancel sits
-   between it and the navigation bar, so the button adjacent to the bar is the harmless one.
+   says what is lost, and explains the state it is in. The kill is the first row and Cancel follows it.
    Cancel it once, then confirm it.
 7. With more sessions than one page holds, page through Sessions with Previous and Next, open a
    row from a page other than the first, and verify Back returns to that page rather than to
@@ -884,17 +893,13 @@ closes out instead, so cancel the pending rollover then.
   `predecessor-gone` if it stopped. A held rollover cannot be cancelled: choosing *No, exit*,
   or stopping the successor, ends it as `successor-failed`. Only after 2 hours unanswered is it
   this code; the successor is left open, still asking. Trust it, stop it, then ask again.
-  **A Codex successor on "Hooks need review" holds the same way** (BL-146). That dialog is
-  yours alone to answer: trusting hooks lets them run outside the sandbox, so the service
-  presses nothing on it and the bot offers no trust row for it. The old session's row reads
-  *rollover held - successor waits on a hook review*, and the successor's detail reads
-  *waits on a hook review - answer it in its pane*. No trust message is sent for it: the held
-  row and the detail are where it shows. Open the successor's pane and answer it there; once
-  the dialog is gone and the successor's thread binds, the rollover goes on by itself at its
-  next pass (*Trust all and continue* is the answer that lets its hooks run). The 2 hours count
-  from the successor's first hold, folder trust included. Left unanswered that long it ends as
-  this code, and the notice names the hook review: answer it or stop the successor, then ask
-  again.
+  **A Codex successor on "Hooks need review"** holds the rollover while the question is
+  open. Inspect its session detail. **Continue without trusting** declines the reviewed
+  hooks and keeps the agent running. Codex 0.173.0 requires the native pane for **Trust
+  all and continue** because the open menu's hook versions cannot be verified remotely.
+  Review those versions in the pane before granting trust. Rollover resumes after the
+  dialog clears and the thread binds. A decline can leave that binding unavailable.
+  The two-hour hold starts at the first hold, including folder trust.
   **A Codex successor in another project** (its handoff root is the old session's checkout)
   may also write that checkout's `.claude/handoffs/` folder from inside its sandbox, and
   nothing else of it, under *Approve for me* and *Ask*, so its acceptance lands (BL-144,
@@ -1389,7 +1394,7 @@ named in the outcome summary.
 For Codex, then run `/hooks` in the local Codex session and review the exact `remote-agents`
 definition before trusting it. If the command, event names, or destination are not the definition
 you installed, leave it untrusted and remove it rather than accepting an unexpected global hook.
-Trust affects only local Codex execution; Telegram cannot approve, deny, or otherwise answer it.
+The managed session’s Telegram card can decline its startup hook review. On Codex 0.173.0, grant affirmative trust in the native pane after inspecting the hook versions.
 
 With no arguments this writes to `~/.claude/settings.json` — the owner's global agent
 configuration, which this project does not own — and adds one matcherless group to each of

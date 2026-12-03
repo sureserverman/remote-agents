@@ -470,3 +470,50 @@ def test_the_parity_claim_names_every_capability_the_plan_enumerated() -> None:
         "codex host pairing",
     }
     assert set(CAPABILITIES) == expected
+
+
+async def test_fresh_confirmation_names_the_same_source_folder_and_permissions(tmp_path):
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+
+    from fake_telegram import FakeChat
+    from test_telegram_fake_backend import _button
+
+    from remote_agents.adapters.telegram.service import build_private_bot
+    from remote_agents.domain.profiles import PermissionPreset
+    from remote_agents.ports.terminal import TerminalObservation
+
+    base, sessions = _app()
+    source = sessions.record
+    sessions.fresh_folder = AsyncMock(return_value=tmp_path)
+    sessions.continuation_permissions = AsyncMock(return_value=PermissionPreset.ASK)
+    sessions.inspect = AsyncMock(
+        return_value=TerminalObservation(
+            source.session_id,
+            True,
+            False,
+            project_id=source.project_id,
+            profile_id=source.profile_id,
+        )
+    )
+    app = RemoteAgentsTui(
+        replace(
+            base.services,
+            pane_idle=AsyncMock(return_value=True),
+            console_present_overlay=AsyncMock(return_value=source.session_id),
+        )
+    )
+    async with app.run_test() as pilot:
+        await pilot.press("f6")
+        await _settle_position(app, pilot, "FRESH_SESSION_CONFIRM")
+        local = app.screen._question
+        await pilot.press("escape")
+        await pilot.pause()
+    bot = build_private_bot(7, 11, backend=base.services.backend)
+    chat = FakeChat()
+    await bot.sessions_command(chat.message_update("/sessions"), None)
+    anchor = bot.view.anchor()
+    for label in ("existing · Claude · regular · #1", "Fresh session…"):
+        await bot.callback(chat.press(_button(chat.messages[anchor], label)), None)
+    for value in ("#1", str(tmp_path), "claude", "ask"):
+        assert value in local.lower() and value in chat.messages[anchor].text.lower()
