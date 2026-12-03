@@ -3438,3 +3438,60 @@ async def test_destination_preserves_guided_input_across_store_reopen(tmp_path, 
         assert notice.message_id in chat.messages
     finally:
         db.close()
+
+
+@pytest.mark.parametrize("answer", ["Trust all and continue", "Continue without trusting"])
+async def test_hook_answer_uses_current_session_card_once_and_reads_binding(answer):
+    from remote_agents.ports.hook_review import HookAnswer, HookReview
+
+    class Hooks(_TrustLauncher):
+        review = HookReview(1, "frozen-card-reference")
+
+        async def owner_dialog(self, session_id):
+            return "a hook review" if self.review else None
+
+        async def hook_review(self, session_id):
+            return self.review
+
+        async def verified_thread_binding(self, record):
+            assert record == self.record
+            return False
+
+        async def answer_hook_review(self, command):
+            assert command.session_id == self.record.session_id
+            assert command.identity == self.review.identity
+            self.answered.append(command)
+            if command.trust:
+                return HookAnswer.IDENTITY_UNAVAILABLE
+            self.review = None
+            self.states = [TrustState.UNKNOWN]
+            return HookAnswer.DECLINED
+
+    record = replace(
+        _a_running_session(SessionState.STARTING),
+        profile_id=ProfileId("codex"),
+        display=SessionDisplayIdentity("Demo", "Codex", "regular", 1),
+    )
+    sessions = Hooks(record)
+    boundary = build_private_bot(7, 11, backend=backend_for(sessions=sessions))
+    chat = FakeChat()
+    await boundary.sessions_command(chat.message_update("/sessions"), None)
+    board = chat.content_messages[0]
+    await boundary.callback(chat.press(_button(board, "Demo · Codex · regular · #1")), None)
+    token = _button(board, answer)
+    await boundary.callback(chat.press(token, on=board.message_id + 4), None)
+    assert not sessions.answered
+    await boundary.callback(chat.press(token), None)
+    if answer == "Trust all and continue":
+        assert "Open the native pane" in board.text
+        assert sessions.answered[0].trust
+    else:
+        assert "thread binding is unverified" in board.text
+        assert all(
+            "Continue without trusting" not in b.text
+            for row in board.reply_markup.inline_keyboard
+            for b in row
+        )
+        assert not sessions.answered[0].trust
+    await boundary.callback(chat.press(token, on=board.message_id), None)
+    assert len(sessions.answered) == 1

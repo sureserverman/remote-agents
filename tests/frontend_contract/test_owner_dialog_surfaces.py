@@ -187,3 +187,21 @@ async def test_a_failing_read_costs_only_the_line() -> None:
 
     assert lines == []
     assert buttons
+
+
+async def test_telegram_hook_choices_precede_inspect_and_keep_folder_decline_off_card():
+    from remote_agents.ports.hook_review import HookReview
+
+    class Reviewing(_Sessions):
+        async def hook_review(self, session_id):
+            assert session_id == self.record.session_id
+            return HookReview(4, "review-set")
+
+    sessions = Reviewing(_record(SessionState.STARTING), dialog="a hook review")
+    boundary = build_private_bot(7, 11, backend=backend_for(sessions=sessions))
+    detail = await boundary.sessions._detail_reply(str(sessions.record.session_id))
+    assert _buttons(detail)[:2] == ["Trust all and continue", "Continue without trusting"]
+    assert "4 hooks are new or changed" in detail.text
+    assert "outside the sandbox" in detail.text
+    assert any("Inspect" in text for text in _buttons(detail))
+    assert not any("close it" in text for text in _buttons(detail))

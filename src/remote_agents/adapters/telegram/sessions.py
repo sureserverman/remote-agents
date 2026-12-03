@@ -32,6 +32,7 @@ from remote_agents.adapters.telegram.screen import ScreenActions
 from remote_agents.adapters.telegram.screen import reply_arguments as _reply_arguments
 from remote_agents.adapters.telegram.stops import CONFIRMED_FORCE, StopController
 from remote_agents.application.commands import (
+    AnswerHookReviewCommand,
     AnswerTrustCommand,
     DeclineTrustCommand,
     InspectQuery,
@@ -100,6 +101,7 @@ from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.trust import TrustState
 from remote_agents.domain.trust import answerable as trust_answerable
 from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, ContextWindow, LimitsAbsence
+from remote_agents.ports.hook_review import HookAnswer
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
 from remote_agents.ports.message_relay import (
     CLAIM_ABANDONED_AFTER_FOR_MESSAGES,
@@ -593,6 +595,21 @@ class SessionScreens(ScreenActions):
         # whatever the trust reading says: it is the dialog drawn, and nothing is pressed on it
         # (BL-146). One pane read, for both.
         waits = await owner_dialog(self.backend.sessions, record)
+        review = None
+        if waits is not None:
+            try:
+                review = await self.backend.sessions.hook_review(record.session_id)
+            except Exception:
+                _LOG.exception("reading hook review for %s failed", record.session_id)
+        if review:
+            entity = f"{session_value}|{review.identity}"
+            buttons[:0] = [
+                (Button(label, self._callback(action, entity, mutation=True)),)
+                for label, action in (
+                    ("Trust all and continue", "session.hooks.trust"),
+                    ("Continue without trusting", "session.hooks.decline"),
+                )
+            ]
         if waits is None and await self._awaiting_trust(record):
             answers.append(
                 Button(
@@ -654,7 +671,17 @@ class SessionScreens(ScreenActions):
         # boundary (DEC-014), not a judgement about each string's provenance.
         parts = session_row_parts(record)
         facts: list[tuple[str, str]] = []
-        if waits is not None:
+        if review:
+            count = "1 hook is" if review.count == 1 else f"{review.count} hooks are"
+            facts.append(("dialog", f"{count} new or changed."))
+            facts.append(
+                (
+                    "trust",
+                    "Codex remembers trusted hook versions. They can run outside the sandbox.",
+                )
+            )
+            facts.append(("decline", "Continue this session without the reviewed hooks."))
+        elif waits is not None:
             facts.append(("dialog", waits))
         settings = self.backend.permission_presets
         if settings is not None and record.profile_id in settings.profiles:
@@ -715,6 +742,53 @@ class SessionScreens(ScreenActions):
             back=self._sessions_back(),
             back_label=_BACK_TO_SESSIONS,
         )
+
+    async def _hook_reply(
+        self, entity: str, token: str, message_id: int, *, trust: bool
+    ) -> dict[str, object]:
+        session_value, _, identity = entity.partition("|")
+        record = await self._record(session_value)
+        if record is None or not identity:
+            return _reply_arguments(
+                self._message("That review is no longer available. Open Sessions.")
+            )
+        if not self.callbacks.claim_mutation(
+            token, owner_id=self.owner_user_id, chat_id=self.owner_chat_id, message_id=message_id
+        ):
+            return _reply_arguments(
+                self._message(
+                    "That answer was already handled.",
+                    back=self._callback("session.detail", session_value),
+                )
+            )
+        command = AnswerHookReviewCommand(record.session_id, identity, trust, token)
+        try:
+            result = await self.backend.sessions.answer_hook_review(command)
+        except Exception:
+            _LOG.exception("hook answer for %s could not be verified", record.session_id)
+            result = HookAnswer.UNCERTAIN
+        if result is HookAnswer.DECLINED:
+            text = "Codex continued without trusting the reviewed hooks. Its composer is open."
+            try:
+                bound = await self.backend.sessions.verified_thread_binding(record)
+            except Exception:
+                bound = None
+            text += (
+                " The session's thread binding is verified."
+                if bound is True
+                else " The thread binding is unverified. Bound operations may still be waiting."
+            )
+        elif result is HookAnswer.IDENTITY_UNAVAILABLE:
+            text = (
+                "Codex does not expose the hook versions held by this open review. "
+                "Open the native pane and select Review hooks to inspect and trust them there."
+            )
+        elif result is HookAnswer.CHANGED:
+            text = "The review changed or could not be verified. Inspect the session again."
+        else:
+            text = "Could not verify the result. Inspect the session before answering again."
+        detail = await self._detail_reply(session_value, message_id)
+        return _reply_arguments(RenderedMessage(f"{text}\n\n{detail.text}", detail.keyboard))
 
     async def _relay_reply(self, session_value: str, result: RelayResult) -> RenderedMessage:
         """Say what became of the owner's message, and offer the way back to its session.
@@ -1688,6 +1762,11 @@ class SessionScreens(ScreenActions):
 
         if action == "remote.control":
             return _reply_arguments(await self._remote_control_confirm_reply(entity_id))
+
+        if action in {"session.hooks.trust", "session.hooks.decline"}:
+            return await self._hook_reply(
+                entity_id, token, message_id, trust=action == "session.hooks.trust"
+            )
 
         if action == "session.trust":
             return await self._trust_reply(entity_id, token, message_id)

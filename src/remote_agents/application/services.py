@@ -266,6 +266,7 @@ class SessionService:
         worktree_service: WorktreeService | None = None,
         before_pane: Callable[[], Awaitable[None]] | None = None,
         request_binding: Callable[[SessionId, ProfileId], None] | None = None,
+        binding_verified: Callable[[SessionRecord], bool | None] | None = None,
         folder_bindings: FolderBindings | None = None,
         permissions: SessionPermissions | None = None,
         project_paths: Mapping[ProjectId, Path] | None = None,
@@ -281,6 +282,7 @@ class SessionService:
         # Asked before the pane starts, so only a session that asked is ever typed its binding
         # line. Only a launch asks: a resumed conversation already has its exact id.
         self._request_binding = request_binding
+        self._binding_verified = binding_verified
         # Makes a worktree launch's own branch and folder, and says when one is offered
         # (BL-116). None in a composition that makes none: nothing is then offered, and a
         # worktree launch fails by name rather than starting in the shared folder.
@@ -1027,6 +1029,11 @@ class SessionService:
         `waits on <it> - answer it in its pane` and offer nothing to press (BL-146).
         """
         return await self._terminal.owner_dialog(session_id)
+
+    async def verified_thread_binding(self, record: SessionRecord) -> bool | None:
+        if self._binding_verified is None:
+            return None
+        return await asyncio.to_thread(self._binding_verified, record)
 
     async def hook_review(self, session_id: SessionId) -> HookReview | None:
         record = await self._require_session(session_id)

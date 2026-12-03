@@ -571,6 +571,13 @@ def compose_backend(
             if descriptor.permission_presets is not None
         },
     )
+    thread_hooks = profiles_bound_by_thread(descriptors)
+    thread_bindings = FileThreadBindings(paths.activity_directory)
+
+    def binding_verified(record):
+        hook = thread_hooks.get(str(record.profile_id))
+        return thread_bindings.names(str(record.session_id), hook) if hook is not None else None
+
     return Backend(
         permission_presets=permission_settings,
         state_events=StoreWatch(watched_paths(paths.database_path)),
@@ -592,6 +599,7 @@ def compose_backend(
             remote_control_defaults=dict.fromkeys(claude_default.profiles, claude_default),
             daemon_guards=dict.fromkeys(daemon_profiles, daemon_guard),
             before_pane=hook_roster.publish,
+            binding_verified=binding_verified,
             request_binding=_binding_requester(descriptors, paths.activity_directory),
             worktrees=worktrees.store if worktrees is not None else None,
             folder_bindings=worktrees.folders if worktrees is not None else None,
