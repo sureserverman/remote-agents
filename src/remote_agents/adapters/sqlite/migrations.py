@@ -599,6 +599,16 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
             CHECK (kind IN ('workflow', 'note'));
         """,
     ),
+    (
+        28,
+        """
+        CREATE TABLE fresh_replacements (
+            successor TEXT PRIMARY KEY REFERENCES sessions(session_id),
+            source TEXT NOT NULL REFERENCES sessions(session_id),
+            folder TEXT NOT NULL, permissions TEXT
+        );
+        """,
+    ),
 )
 """Migration 14 takes the surface's bookkeeping out of the watched store.
 

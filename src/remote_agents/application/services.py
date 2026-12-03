@@ -59,7 +59,7 @@ from remote_agents.ports.hook_review import HookAnswer, HookReview
 from remote_agents.ports.host_remote_control import DaemonGuard
 from remote_agents.ports.permission_bindings import PermissionState
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
-from remote_agents.ports.session_store import ProjectUsage, SessionStore
+from remote_agents.ports.session_store import FreshOrigin, ProjectUsage, SessionStore
 from remote_agents.ports.terminal import (
     AGENT_ASKING,
     COMPOSER_HOLDS_TEXT,
@@ -485,51 +485,89 @@ class SessionService:
             source.state is not SessionState.RUNNING
             or observed is None
             or not observed.live
+            or observed.session_id != source.session_id
             or not pane_is_attachable(observed, source)
         ):
             raise ValueError("Cannot verify the original running session and its owner.")
+
+        if not await self._terminal.pane_idle(source.session_id):
+            raise ValueError("The original needs an idle, empty composer.")
+
+    async def fresh_source(self, source: SessionId) -> SessionRecord:
+        return await self._require_session(source)
+
+    async def fresh_ready(self, successor: SessionId) -> bool:
+        current = await self._require_session(successor)
+        return current.state is SessionState.RUNNING and await self._terminal.pane_idle(successor)
+
+    async def fresh_origin(self, successor: SessionId) -> FreshOrigin | None:
+        return await self._store.fresh_origin(successor)
 
     async def close_fresh_predecessor(
         self, source: SessionRecord, successor: SessionRecord, folder: Path
     ) -> None:
         """Close only the confirmed source after verifying both durable bindings again."""
-        if source.session_id == successor.session_id or (source.project_id, source.profile_id) != (
-            successor.project_id,
-            successor.profile_id,
-        ):
-            raise ValueError("The replacement identity does not match the source.")
-        if (
-            await self.fresh_folder(source) != folder
-            or await self.fresh_folder(successor) != folder
-        ):
-            raise ValueError("The working folder changed.")
-        if await self.continuation_permissions(source) != await self.continuation_permissions(
-            successor
-        ):
-            raise ValueError("The permissions of the replacement differ.")
-        await self._verify_fresh_source(await self._require_session(source.session_id))
-        current = await self._require_session(successor.session_id)
-        replacement_pane = await self._terminal.inspect(current.session_id)
-        if (
-            replacement_pane is None
-            or not replacement_pane.live
-            or not pane_is_attachable(replacement_pane, current)
-        ):
-            raise ValueError("The replacement pane is no longer available.")
-        try:
-            observed = await self.graceful_stop(
-                GracefulStopCommand(source.session_id, source.profile_id, only_if_idle=True)
-            )
-        except Exception as error:
-            if (await self._require_session(source.session_id)).state is SessionState.PRESERVED:
+        async with self._locks.operation(), self._locks.for_session(source.session_id):
+            origin = await self.fresh_origin(successor.session_id)
+            if origin is None or origin.source != source.session_id:
+                raise ValueError("The replacement identity does not match the confirmed source.")
+            original = await self._require_session(source.session_id)
+            if original.state is SessionState.ENDED:
+                return
+            if origin.folder != folder:
+                raise ValueError("The confirmed working folder changed.")
+            if source.session_id == successor.session_id or (
+                source.project_id,
+                source.profile_id,
+            ) != (
+                successor.project_id,
+                successor.profile_id,
+            ):
+                raise ValueError("The replacement identity does not match the source.")
+            if (
+                await self.fresh_folder(source) != folder
+                or await self.fresh_folder(successor) != folder
+            ):
+                raise ValueError("The working folder changed.")
+            if (
+                await self.continuation_permissions(source) != origin.permissions
+                or await self.continuation_permissions(successor) != origin.permissions
+            ):
+                raise ValueError("The permissions of the replacement differ.")
+            if original.state is SessionState.PRESERVED:
                 raise FreshCleanupRequired(
-                    "The original exited. Select it in Sessions and press c to finish cleanup."
-                ) from error
-            raise
-        if not observed.preserved:
-            raise ValueError("Graceful close did not finish.")
+                    "The original exited. Select it in Sessions for cleanup."
+                )
+            await self._verify_fresh_source(original)
+            current = await self._require_session(successor.session_id)
+            replacement_pane = await self._terminal.inspect(current.session_id)
+            if (
+                replacement_pane is None
+                or replacement_pane.session_id != current.session_id
+                or not replacement_pane.live
+                or not pane_is_attachable(replacement_pane, current)
+            ):
+                raise ValueError("The replacement pane is no longer available.")
+            if current.state is not SessionState.RUNNING or not await self._terminal.pane_idle(
+                current.session_id
+            ):
+                raise ValueError("The replacement needs an idle, empty composer.")
+            try:
+                observed = await self._graceful_stop_locked(
+                    GracefulStopCommand(source.session_id, source.profile_id, only_if_idle=True)
+                )
+            except Exception as error:
+                if (await self._require_session(source.session_id)).state is SessionState.PRESERVED:
+                    raise FreshCleanupRequired(
+                        "The original exited. Select it in Sessions for cleanup."
+                    ) from error
+                raise
+            if not observed.preserved:
+                raise ValueError("Graceful close did not finish.")
 
-    async def fresh_successor(self, predecessor: SessionId, folder: Path) -> SessionRecord:
+    async def fresh_successor(
+        self, predecessor: SessionId, folder: Path, *, confirmed: FreshOrigin | None = None
+    ) -> SessionRecord:
         """Open one empty conversation for this source, reusing its folder and permissions.
 
         Derive the replacement ID before the launch. Two console panes confirming the same
@@ -540,8 +578,29 @@ class SessionService:
         await self._verify_fresh_source(source)
         if await self.fresh_folder(source) != folder:
             raise ValueError("The original working folder has changed.")
+        origin = FreshOrigin(predecessor, folder, await self.continuation_permissions(source))
+        if confirmed is not None and origin != confirmed:
+            raise ValueError("The source permissions or working folder changed. Confirm again.")
         replacement = SessionId(uuid5(predecessor.value, "fresh-session"))
         while existing := await self._store.get(replacement):
+            saved = await self.fresh_origin(replacement)
+            if saved is None and existing.state not in {SessionState.ENDED, SessionState.FAILED}:
+                # F6 launches made before the origin table have a deterministic key
+                # and a launch claim. Rebind only after validating the existing pair.
+                if (
+                    not await self._store.idempotency_key_claimed(f"fresh-session:{replacement}")
+                    or existing.project_id != source.project_id
+                    or existing.profile_id != source.profile_id
+                    or await self.fresh_folder(existing) != folder
+                    or await self.continuation_permissions(existing) != origin.permissions
+                ):
+                    raise ValueError("Cannot verify the existing replacement.")
+                await self._store.bind_legacy_fresh(replacement, origin)
+            if saved is not None and saved != origin:
+                raise ValueError(
+                    f"Replacement {existing.display.rendered} has a different confirmed "
+                    "source, folder or permissions."
+                )
             if existing.state is SessionState.FAILED:
                 observed = await self._terminal.inspect(existing.session_id)
                 if observed is not None and observed.live:
@@ -557,7 +616,7 @@ class SessionService:
             inherit_permissions_of=predecessor,
         )
         try:
-            return (await self._launch(command, replacement, expected_folder=folder)).record
+            return (await self._launch(command, replacement, fresh_origin=origin)).record
         except DuplicateCommandError:
             existing = await self._store.get(replacement)
             if existing is None:
@@ -568,7 +627,11 @@ class SessionService:
         return await self._launch(command, SessionId.new())
 
     async def _launch(
-        self, command: LaunchCommand, session_id: SessionId, *, expected_folder: Path | None = None
+        self,
+        command: LaunchCommand,
+        session_id: SessionId,
+        *,
+        fresh_origin: FreshOrigin | None = None,
     ) -> LaunchOutcome:
         # Before the key is claimed and the record saved, so a refusal leaves nothing behind
         # and the owner's next press is a real attempt. Taken holding no other lock; the
@@ -582,7 +645,11 @@ class SessionService:
                 command.permissions,
                 command.inherit_permissions_of,
             )
-            if not await self._store.claim_idempotency_key(command.idempotency_key):
+            if fresh_origin is not None:
+                if fresh_origin.permissions != preset:
+                    raise ValueError("The confirmed permissions changed.")
+                await self._verify_fresh_source(await self._require_session(fresh_origin.source))
+            elif not await self._store.claim_idempotency_key(command.idempotency_key):
                 raise DuplicateCommandError("launch callback was already handled")
             sequence = await self._store.next_sequence(command.project_id, command.profile_id)
             record = SessionRecord(
@@ -599,7 +666,9 @@ class SessionService:
                 SessionState.STARTING,
                 datetime.now(UTC),
             )
-            await self._save_with_permissions(record, preset)
+            await self._save_with_permissions(
+                record, preset, fresh_origin=fresh_origin, launch_claim=command.idempotency_key
+            )
             # From here the session id exists, so the per-session lock can be taken -- and
             # must be. `ReconciliationService.session_is_busy` answers "is a caller mid-flight
             # on this session", and it can only answer from a held lock. Without this, a
@@ -628,12 +697,12 @@ class SessionService:
                     if command.folder is not None
                     else await self._reuse_folder(session_id, command.reuse_folder_of)
                 )
-                if expected_folder is not None and bound is _Bound.BOUND:
+                if fresh_origin is not None and bound is _Bound.BOUND:
                     try:
                         confirmed_folder = await self.fresh_folder(record)
                     except (ValueError, KeyError, OSError):
                         confirmed_folder = None
-                    if confirmed_folder != expected_folder:
+                    if confirmed_folder != fresh_origin.folder:
                         bound = _Bound.REFUSED
                 if bound is not _Bound.BOUND:
                     return LaunchOutcome(
@@ -857,8 +926,13 @@ class SessionService:
         self,
         record: SessionRecord,
         preset: PermissionPreset | None,
+        *,
+        fresh_origin: FreshOrigin | None = None,
+        launch_claim: str | None = None,
     ) -> None:
         options = {}
+        if fresh_origin is not None:
+            options.update(fresh_origin=fresh_origin, launch_claim=launch_claim)
         if preset is not None:
             options["permissions"] = preset
         if self._project_paths is not None:
@@ -1198,52 +1272,51 @@ class SessionService:
         would be the worse answer.
         """
         async with self._locks.operation(), self._locks.for_session(command.session_id):
-            record = await self._require_session(command.session_id)
-            transition(record.state, LifecycleEvent.GRACEFUL_STOP_REQUESTED)
-            await self._store.record_event(
-                command.session_id, LifecycleEvent.GRACEFUL_STOP_REQUESTED
+            return await self._graceful_stop_locked(command)
+
+    async def _graceful_stop_locked(self, command: GracefulStopCommand) -> TerminalObservation:
+        record = await self._require_session(command.session_id)
+        transition(record.state, LifecycleEvent.GRACEFUL_STOP_REQUESTED)
+        await self._store.record_event(command.session_id, LifecycleEvent.GRACEFUL_STOP_REQUESTED)
+        if command.only_if_idle:
+            observation = await self._terminal.graceful_stop(
+                command.session_id, command.profile_id, only_if_idle=True
             )
-            if command.only_if_idle:
-                observation = await self._terminal.graceful_stop(
-                    command.session_id, command.profile_id, only_if_idle=True
+        else:
+            observation = await self._terminal.graceful_stop(command.session_id, command.profile_id)
+        if not observation.preserved:
+            # Two causes, two events (DEC-022). `unknown_session` means the terminal never
+            # matched the session to a live pane it owns, so no exit sequence left this
+            # host and nothing was waited for; recording a timeout for it made the durable
+            # history assert something that did not happen.
+            #
+            # A detail neither branch knows falls back to the timeout — which is what this
+            # method recorded for every cause before DEC-022, so the fallback introduces no
+            # claim that was not already being made — but it says so out loud.
+            #
+            # **`stop_failure` resolves the same unknown the other way, and the difference
+            # is not an inconsistency.** There, the choice is between "a failure" and "a
+            # success", and an unknown plainly belongs on the failure side. Here both
+            # answers are equally specific *claims* about what happened — one asserts a
+            # wait, the other asserts that nothing left the host — so there is no
+            # conservative side to fall to, and picking either silently would be inventing
+            # evidence. Hence the warning: the fallback keeps the pre-DEC-022 behaviour and
+            # the log is what makes a new cause somebody's problem instead of nobody's.
+            event = _STOP_EVENTS.get(observation.detail)
+            if event is None:
+                _LOG.warning(
+                    "graceful stop reported %r, which is not a cause this records an event "
+                    "for; logging it as a timeout, which may overstate what happened",
+                    observation.detail,
                 )
-            else:
-                observation = await self._terminal.graceful_stop(
-                    command.session_id, command.profile_id
-                )
-            if not observation.preserved:
-                # Two causes, two events (DEC-022). `unknown_session` means the terminal never
-                # matched the session to a live pane it owns, so no exit sequence left this
-                # host and nothing was waited for; recording a timeout for it made the durable
-                # history assert something that did not happen.
-                #
-                # A detail neither branch knows falls back to the timeout — which is what this
-                # method recorded for every cause before DEC-022, so the fallback introduces no
-                # claim that was not already being made — but it says so out loud.
-                #
-                # **`stop_failure` resolves the same unknown the other way, and the difference
-                # is not an inconsistency.** There, the choice is between "a failure" and "a
-                # success", and an unknown plainly belongs on the failure side. Here both
-                # answers are equally specific *claims* about what happened — one asserts a
-                # wait, the other asserts that nothing left the host — so there is no
-                # conservative side to fall to, and picking either silently would be inventing
-                # evidence. Hence the warning: the fallback keeps the pre-DEC-022 behaviour and
-                # the log is what makes a new cause somebody's problem instead of nobody's.
-                event = _STOP_EVENTS.get(observation.detail)
-                if event is None:
-                    _LOG.warning(
-                        "graceful stop reported %r, which is not a cause this records an event "
-                        "for; logging it as a timeout, which may overstate what happened",
-                        observation.detail,
-                    )
-                    event = LifecycleEvent.GRACEFUL_STOP_TIMED_OUT
-                await self._store.record_event(command.session_id, event)
-                return observation
-            await self._store.record_event(command.session_id, LifecycleEvent.PANE_EXITED)
-            await self._leave_the_console(command.session_id)
-            await self._terminal.cleanup(command.session_id)
-            await self._store.record_event(command.session_id, LifecycleEvent.CLEANUP_CONFIRMED)
+                event = LifecycleEvent.GRACEFUL_STOP_TIMED_OUT
+            await self._store.record_event(command.session_id, event)
             return observation
+        await self._store.record_event(command.session_id, LifecycleEvent.PANE_EXITED)
+        await self._leave_the_console(command.session_id)
+        await self._terminal.cleanup(command.session_id)
+        await self._store.record_event(command.session_id, LifecycleEvent.CLEANUP_CONFIRMED)
+        return observation
 
     async def cleanup(self, command: CleanupCommand) -> None:
         """Discard a preserved pane, refusing any state the policy does not offer it from.

@@ -70,6 +70,7 @@ from remote_agents.application.session_views import (
 )
 from remote_agents.domain.models import SessionId, SessionRecord, SessionState
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.session_store import FreshOrigin
 from remote_agents.ports.state_events import StoreChanged, Unsubscribe
 
 _LOG = logging.getLogger(__name__)
@@ -2210,7 +2211,10 @@ class SessionDetailScreen(ChoiceScreen):
                         await self.services.console_flash(message)
                     return
                 try:
-                    folder = await self.services.backend.sessions.fresh_folder(record)
+                    sessions = self.services.backend.sessions
+                    folder = await sessions.fresh_folder(record)
+                    preset = await sessions.continuation_permissions(record)
+                    origin = FreshOrigin(record.session_id, folder, preset)
                 except (OSError, KeyError, ValueError) as error:
                     await self.tui.dismiss_fresh_overlay()
                     message = f"Cannot verify the working folder: {error}"
@@ -2221,12 +2225,14 @@ class SessionDetailScreen(ChoiceScreen):
                 confirmed = await self.tui.ask_to_confirm(
                     FreshSessionConfirmModal(
                         f"Open a fresh {record.profile_id} session in {folder} for project "
-                        f"{record.project_id}, then close {record.display.rendered}?"
+                        f"{record.project_id} with "
+                        f"{preset.value if preset else 'provider default'} permissions, "
+                        f"then close {record.display.rendered}?"
                     )
                 )
                 await self.tui.dismiss_fresh_overlay()
                 if confirmed:
-                    await self.tui.replace_with_fresh(record, folder)
+                    await self.tui.replace_with_fresh(record, origin)
         elif key == "permissions":
             await self.show_permissions()
         elif key in _REMOTE_CONTROL_DIRECTIONS:

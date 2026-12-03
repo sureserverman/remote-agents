@@ -15,6 +15,15 @@ from remote_agents.domain.state_machine import LifecycleEvent
 
 
 @dataclass(frozen=True, slots=True)
+class FreshOrigin:
+    """The confirmed source of a replacement. Saved atomically with the new session."""
+
+    source: SessionId
+    folder: Path
+    permissions: PermissionPreset | None
+
+
+@dataclass(frozen=True, slots=True)
 class ProjectUsage:
     """How much one project has been used, counted over every session it ever had.
 
@@ -57,7 +66,12 @@ class SessionStore(Protocol):
         *,
         permissions: PermissionPreset | None = None,
         project_root: Path | None = None,
+        fresh_origin: FreshOrigin | None = None,
+        launch_claim: str | None = None,
     ) -> None: ...
+    async def bind_legacy_fresh(self, successor: SessionId, origin: FreshOrigin) -> None: ...
+    async def idempotency_key_claimed(self, key: str) -> bool: ...
+    async def fresh_origin(self, successor: SessionId) -> FreshOrigin | None: ...
     async def project_root_for(self, session_id: SessionId) -> Path | None: ...
     async def get(self, session_id: SessionId) -> SessionRecord | None: ...
     async def get_by_resume_source(

@@ -8,6 +8,7 @@ from collections.abc import Collection, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+from remote_agents.application.errors import DuplicateCommandError
 from remote_agents.domain.models import (
     OrphanProvenance,
     ProfileId,
@@ -20,7 +21,7 @@ from remote_agents.domain.models import (
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.state_machine import TERMINAL_STATES, LifecycleEvent, transition
-from remote_agents.ports.session_store import ProjectUsage, SessionEvent
+from remote_agents.ports.session_store import FreshOrigin, ProjectUsage, SessionEvent
 
 _LOG = logging.getLogger(__name__)
 
@@ -45,9 +46,13 @@ class SQLiteSessionStore:
         *,
         permissions: PermissionPreset | None = None,
         project_root: Path | None = None,
+        fresh_origin: FreshOrigin | None = None,
+        launch_claim: str | None = None,
     ) -> None:
         """Insert a session projection using bound values rather than SQL interpolation."""
         with self._connection:
+            if launch_claim is not None and not self._claim_key(launch_claim):
+                raise DuplicateCommandError("launch callback was already handled")
             self._connection.execute(
                 """
                 INSERT INTO sessions(
@@ -98,6 +103,38 @@ class SQLiteSessionStore:
                     "INSERT INTO session_project_roots(session_id, project_root) VALUES (?, ?)",
                     (str(record.session_id), str(project_root)),
                 )
+
+            if fresh_origin is not None:
+                self._insert_fresh_origin(record.session_id, fresh_origin)
+
+    def _insert_fresh_origin(self, successor: SessionId, origin: FreshOrigin) -> None:
+        self._connection.execute(
+            "INSERT OR IGNORE INTO fresh_replacements(successor, source, folder, permissions)"
+            " VALUES (?, ?, ?, ?)",
+            (
+                str(successor),
+                str(origin.source),
+                str(origin.folder),
+                origin.permissions.value if origin.permissions else None,
+            ),
+        )
+
+    async def bind_legacy_fresh(self, successor: SessionId, origin: FreshOrigin) -> None:
+        with self._connection:
+            self._insert_fresh_origin(successor, origin)
+        if await self.fresh_origin(successor) != origin:
+            raise ValueError("The replacement already has a different confirmed source.")
+
+    async def fresh_origin(self, successor: SessionId) -> FreshOrigin | None:
+        row = self._connection.execute(
+            "SELECT source, folder, permissions FROM fresh_replacements WHERE successor = ?",
+            (str(successor),),
+        ).fetchone()
+        if row is None:
+            return None
+        return FreshOrigin(
+            SessionId.parse(row[0]), Path(row[1]), PermissionPreset(row[2]) if row[2] else None
+        )
 
     async def project_root_for(self, session_id: SessionId) -> Path | None:
         row = self._connection.execute(
@@ -449,14 +486,15 @@ class SQLiteSessionStore:
     async def claim_idempotency_key(self, key: str) -> bool:
         """Atomically claim a callback key without creating a fake session event."""
         with self._connection:
-            try:
-                self._connection.execute(
-                    "INSERT INTO idempotency_claims(key, created_at) VALUES (?, ?)",
-                    (key, datetime.now(UTC).isoformat()),
-                )
-            except sqlite3.IntegrityError:
-                return False
-        return True
+            return self._claim_key(key)
+
+    def _claim_key(self, key: str) -> bool:
+        cursor = self._connection.execute(
+            "INSERT INTO idempotency_claims(key, created_at) VALUES (?, ?) "
+            "ON CONFLICT(key) DO NOTHING",
+            (key, datetime.now(UTC).isoformat()),
+        )
+        return cursor.rowcount == 1
 
 
 def _instant_from_row(value: str) -> datetime:

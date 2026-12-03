@@ -163,12 +163,18 @@ class SessionUseCaseDouble:
         del session_id
         return TrustState.UNKNOWN
 
+    async def fresh_origin(self, session_id: object) -> None:
+        return None
+
     async def hook_review(self, session_id: object) -> None:
         return None
 
     async def owner_dialog(self, session_id: object) -> None:
         """No dialog only the owner can answer: a double draws no `waits on` line."""
         del session_id
+        return None
+
+    async def continuation_permissions(self, record: object) -> None:
         return None
 
     async def permission_state(self, session_id: object) -> None:

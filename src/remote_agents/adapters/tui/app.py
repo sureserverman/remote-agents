@@ -9,7 +9,6 @@ import enum
 import logging
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
-from pathlib import Path
 from time import monotonic
 from typing import Literal, TypeVar
 
@@ -139,6 +138,7 @@ from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.ports.agent_usage import ContextWindow
 from remote_agents.ports.console import StatusBarPalette
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
+from remote_agents.ports.session_store import FreshOrigin
 from remote_agents.ports.state_events import StoreChanged, Unsubscribe
 from remote_agents.ports.terminal import RemoteControlRefused
 
@@ -1797,8 +1797,9 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             await self.go_back()
             await self._restore_overlay_session(previous)
 
-    async def replace_with_fresh(self, source: SessionRecord, folder: Path) -> None:
+    async def replace_with_fresh(self, source: SessionRecord, confirmed: FreshOrigin) -> None:
         """Start and verify the replacement before stopping the confirmed source."""
+        folder = confirmed.folder
         idle = self.services.pane_idle
         displayed = self.services.console_displayed_session
         opener = self.services.open_in_console
@@ -1811,7 +1812,9 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         try:
             if await displayed() != source.session_id or not await idle(source.session_id):
                 raise ValueError("Display the original session and finish its turn or draft first.")
-            successor = await sessions.fresh_successor(source.session_id, folder)
+            successor = await sessions.fresh_successor(
+                source.session_id, folder, confirmed=confirmed
+            )
             if successor.state not in (SessionState.RUNNING, SessionState.UNTRUSTED):
                 raise ValueError("Replacement has not started.")
             if await sessions.fresh_folder(successor) != folder:

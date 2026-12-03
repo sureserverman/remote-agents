@@ -1,0 +1,37 @@
+{
+ "baseline": {
+  "elapsed_s": 32.2,
+  "exit": 0,
+  "tail": "........................................................................ [ 30%]\n........................................................................ [ 61%]\n........................................................................ [ 92%]\n.................                                                        [100%]\n=============================== warnings summary ===============================\ntests/e2e/test_telegram_fake_backend.py::test_a_flood_ban_holds_the_redraw_for_as_long_as_telegram_said\ntests/e2e/test_telegram_fake_backend.py::test_a_flood_ban_holds_the_redraw_for_as_long_as_telegram_said\ntests/e2e/test_telegram_fake_backend.py::test_a_flood_ban_holds_the_redraw_for_as_long_as_telegram_said\ntests/e2e/test_telegram_fake_backend.py::test_a_flood_ban_found_by_a_press_also_holds_the_redraw\ntests/e2e/test_telegram_fake_backend.py::test_a_flood_ban_found_by_a_press_also_holds_the_redraw\ntests/e2e/test_telegram_fake_backend.py::test_a_flood_ban_found_by_a_press_also_holds_the_redraw\n  /home/user/dev/infra/remote-agents-limits/.venv/lib/python3.14/site-packages/telegram/error.py:243: PTBDeprecationWarning: Deprecated since version v22.2: In a future major version attribute `retry_after` will be of type `datetime.timedelta`. You can opt-in early by setting `PTB_TIMEDELTA=true` or ``PTB_TIMEDELTA=1`` as an environment variable.\n    return get_timedelta_value(  # type: ignore[return-value]\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n233 passed, 6 warnings in 29.95s"
+ },
+ "break_patch": "--- a/src/remote_agents/application/services.py\n+++ b/src/remote_agents/application/services.py\n@@ -490,7 +490,7 @@\n         ):\n             raise ValueError(\"Cannot verify the original running session and its owner.\")\n \n-        if not await self._terminal.pane_idle(source.session_id):\n+        if False:\n             raise ValueError(\"The original needs an idle, empty composer.\")\n \n     async def fresh_source(self, source: SessionId) -> SessionRecord:\n",
+ "build": null,
+ "created": "2026-12-03T13:45:09+00:00",
+ "fingerprint": "494cf9c4aea7e828ce78bb573bd83778292e65e7cd5a95a1d2d182432ffc80a2",
+ "index": 1,
+ "kind": "claim",
+ "named_break": null,
+ "no_build_reason": "Python runs from the source tree",
+ "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-01-limits-and-telegram-controls-plan.md",
+ "red": {
+  "elapsed_s": 32.3,
+  "exit": 1,
+  "tail": ".......................................................F................ [ 30%]\n........................................................................ [ 61%]\n........................................................................ [ 92%]\n.................                                                        [100%]\n=================================== FAILURES ===================================\n____ test_fresh_rechecks_idle_and_refuses_an_unrelated_same_project_session ____\n\nrig = <test_permission_presets.Rig object at 0x73e7101e7050>\nmonkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x73e70b7f7380>\n\n    async def test_fresh_rechecks_idle_and_refuses_an_unrelated_same_project_session(rig, monkeypatch):\n        from unittest.mock import AsyncMock\n    \n        source, neighbor = [\n            (await rig.service.launch(LaunchCommand(PROJECT, CODEX, key))).record\n            for key in (\"source\", \"neighbor\")\n        ]\n        idle = AsyncMock(return_value=False)\n        monkeypatch.setattr(rig.terminal, \"pane_idle\", idle, raising=False)\n>       with pytest.raises(ValueError, match=\"idle\"):\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/integration/test_folder_bound_resume.py:728: Failed\n=============================== warnings summary ===============================\ntests/e2e/test_telegram_fake_backend.py::test_a_flood_ban_holds_the_redraw_for_as_long_as_telegram_said\ntests/e2e/test_telegram_fake_backend.py::test_a_flood_ban_holds_the_redraw_for_as_long_as_telegram_said\ntests/e2e/test_telegram_fake_backend.py::test_a_flood_ban_holds_the_redraw_for_as_long_as_telegram_said\ntests/e2e/test_telegram_fake_backend.py::test_a_flood_ban_found_by_a_press_also_holds_the_redraw\ntests/e2e/test_telegram_fake_backend.py::test_a_flood_ban_found_by_a_press_also_holds_the_redraw\ntests/e2e/test_telegram_fake_backend.py::test_a_flood_ban_found_by_a_press_also_holds_the_redraw\n  /home/user/dev/infra/remote-agents-limits/.venv/lib/python3.14/site-packages/telegram/error.py:243: PTBDeprecationWarning: Deprecated since version v22.2: In a future major version attribute `retry_after` will be of type `datetime.timedelta`. You can opt-in early by setting `PTB_TIMEDELTA=true` or ``PTB_TIMEDELTA=1`` as an environment variable.\n    return get_timedelta_value(  # type: ignore[return-value]\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n=========================== short test summary info ============================\nFAILED tests/integration/test_folder_bound_resume.py::test_fresh_rechecks_idle_and_refuses_an_unrelated_same_project_session\n1 failed, 232 passed, 6 warnings in 30.03s"
+ },
+ "schema": 2,
+ "shell": "bash",
+ "task": "4.1",
+ "test": ".venv/bin/pytest -q tests/integration/test_folder_bound_resume.py tests/unit/adapters/tui/test_function_keys.py tests/e2e/test_telegram_fake_backend.py",
+ "text": "exercise worktrees and differing permissions, cancel, busy/refused, second session in the same project, blocked replacement, delivery failure, retry/restart and a concurrent F6. Assert exactly one successor and no unintended close.",
+ "touched": [
+  "src/remote_agents/application/services.py"
+ ],
+ "touched_blobs": {
+  "src/remote_agents/application/services.py": "1207f37817e839b372a2e0ef58e7f7c1b06775b2"
+ },
+ "witness_blobs": {
+  "tests/e2e/test_telegram_fake_backend.py": "9d5079343087c6529a3025428e404701d9cf06ed",
+  "tests/integration/test_folder_bound_resume.py": "e47300d12816d5f6df5e907d890a46081f1ffcad",
+  "tests/unit/adapters/tui/test_function_keys.py": "feb08c49ec55b105ca04c1f06062644185b6e406"
+ }
+}

@@ -259,9 +259,9 @@ qualification remains an independent final gate.
 
 ## WF-CONT-008 — Fresh session in the same working folder
 
-F6 operates on the agent displayed in the console. The confirmation identifies the source,
+F6 operates on the agent displayed in the console. Telegram’s **Fresh session…** operates on the selected session card. The confirmation identifies the source,
 project, profile and recorded working folder. A fresh conversation inherits that folder
-and the effective permissions. The operator supplies the first conversational command.
+and the effective permissions shown in the confirmation. The operator supplies the first conversational command.
 
 A stable replacement identity lets repeated confirmations recover a launch across console
 restarts. The console displays and focuses the replacement and checks for an empty ready
@@ -271,5 +271,11 @@ times out, reopen the original and press F6 to retry with the existing replaceme
 the process exited and its pane could not be removed, select the preserved original in
 Sessions and press **c** to finish cleanup.
 
-Coverage lives in `tests/integration/test_folder_bound_resume.py` and
+Telegram shows the successor card before requesting the close. A dialog, draft or failed
+delivery leaves the source open. The successor records the confirmed source, folder and
+permissions. After resolving a dialog or reopening Sessions, **Finish replacement**
+on that successor retries the guarded close. The desktop keeps its current focus.
+
+Coverage lives in `tests/e2e/test_telegram_fake_backend.py`,
+`tests/integration/test_folder_bound_resume.py` and
 `tests/unit/adapters/tui/test_function_keys.py`.

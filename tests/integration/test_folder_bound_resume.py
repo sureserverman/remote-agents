@@ -707,10 +707,32 @@ async def test_fresh_cleanup_failure_identifies_preserved_source_and_allows_clea
     successor = await rig.service.fresh_successor(source.session_id, rig.project)
     with monkeypatch.context() as patch:
         patch.setattr(rig.terminal, "cleanup", AsyncMock(side_effect=OSError("pane busy")))
-        with pytest.raises(FreshCleanupRequired, match="press c"):
+        with pytest.raises(FreshCleanupRequired, match="cleanup"):
             await rig.service.close_fresh_predecessor(source, successor, rig.project)
     assert (await rig.store.get(source.session_id)).state is SessionState.PRESERVED
     await rig.service.cleanup(CleanupCommand(source.session_id))
     assert (await rig.store.get(source.session_id)).state is SessionState.ENDED
     assert (await rig.store.get(successor.session_id)).state is SessionState.RUNNING
     assert len(rig.terminal.argv) == 2
+
+
+async def test_fresh_rechecks_idle_and_refuses_an_unrelated_same_project_session(rig, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    source, neighbor = [
+        (await rig.service.launch(LaunchCommand(PROJECT, CODEX, key))).record
+        for key in ("source", "neighbor")
+    ]
+    idle = AsyncMock(return_value=False)
+    monkeypatch.setattr(rig.terminal, "pane_idle", idle, raising=False)
+    with pytest.raises(ValueError, match="idle"):
+        await rig.service.fresh_successor(source.session_id, rig.project)
+    assert len(await rig.store.list()) == 2
+    idle.return_value = True
+    successor = await rig.service.fresh_successor(source.session_id, rig.project)
+    with pytest.raises(ValueError, match="identity"):
+        await rig.service.close_fresh_predecessor(source, neighbor, rig.project)
+    idle.side_effect = lambda sid: sid != successor.session_id
+    with pytest.raises(ValueError, match="replacement"):
+        await rig.service.close_fresh_predecessor(source, successor, rig.project)
+    assert all(row.state is SessionState.RUNNING for row in await rig.store.list())

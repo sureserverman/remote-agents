@@ -3513,3 +3513,134 @@ async def test_hook_answer_uses_current_session_card_once_and_reads_binding(answ
         assert not sessions.answered[0].trust
     await boundary.callback(chat.press(token, on=board.message_id), None)
     assert len(sessions.answered) == 1
+
+
+@pytest.mark.asyncio
+async def test_selected_session_offers_fresh_and_can_cancel_before_launch():
+    from pathlib import Path
+    from unittest.mock import AsyncMock
+
+    boundary, launcher = _attachable(present=True)
+    launcher.fresh_folder = AsyncMock(return_value=Path("/projects/demo-worktree"))
+    launcher.continuation_permissions = AsyncMock(return_value=None)
+    launcher.fresh_successor = AsyncMock()
+    chat = FakeChat()
+    anchor = await _open_detail(chat, boundary)
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "Fresh session…")), None)
+    assert "/projects/demo-worktree" in chat.messages[anchor].text
+    assert launcher.record.display.rendered in chat.messages[anchor].text
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "Cancel")), None)
+    assert _button(chat.messages[anchor], "Fresh session…")
+    launcher.fresh_successor.assert_not_awaited()
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "Rename")), None)
+    await boundary.text(chat.message_update("Sessions"), None)
+    await boundary.callback(
+        chat.press(_button(chat.messages[anchor], "Demo · Claude · regular · #1")), None
+    )
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "Fresh session…")), None)
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "Replace session")), None)
+    assert "pending input for the original" in chat.messages[anchor].text
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "Return to input")), None)
+    assert boundary.anchors.entry(7, 11).entity_id == str(launcher.record.session_id)
+    assert not boundary.anchors.entry(7, 11).suspended
+    launcher.fresh_successor.assert_not_awaited()
+
+
+@pytest.mark.parametrize("interruption", ["delivery", "blocked", "concurrent"])
+async def test_fresh_reopens_the_confirmed_pair_after_interruption(tmp_path, interruption):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+    from remote_agents.adapters.tmux.fake import FakeTerminal
+    from remote_agents.application.commands import LaunchCommand
+    from remote_agents.application.services import SessionService
+
+    project = ProjectId("a" * 24)
+    profile = ProfileId("claude")
+    terminal = FakeTerminal()
+    path = tmp_path / "sessions.sqlite"
+    db = open_database(path)
+
+    def compose():
+        service = SessionService(
+            SQLiteSessionStore(db), terminal, project_paths={project: tmp_path}
+        )
+        bot = build_private_bot(
+            7,
+            11,
+            backend=backend_for(
+                sessions=service,
+                catalogue=(CatalogProject(str(project), "Demo", "tests", "Registered"),),
+            ),
+        )
+        return service, bot
+
+    try:
+        service, bot = compose()
+        source, neighbor = [
+            (await service.launch(LaunchCommand(project, profile, key))).record
+            for key in ("one", "two")
+        ]
+        chat = FakeChat()
+        anchor = await _open_detail(chat, bot)
+        await bot.callback(chat.press(_button(chat.messages[anchor], "Fresh session…")), None)
+        confirm = _button(chat.messages[anchor], "Replace session")
+        real_edit = chat.bot.edit_message_text
+
+        async def edit(**kwargs):
+            if (
+                interruption == "delivery"
+                and kwargs["text"].startswith("<b>")
+                and "#3" in kwargs["text"]
+            ):
+                raise RuntimeError("fixture delivery failure")
+            return await real_edit(**kwargs)
+
+        chat.bot.edit_message_text = edit
+        terminal.pane_idle = AsyncMock(
+            side_effect=lambda sid: (
+                interruption == "delivery" or sid in {source.session_id, neighbor.session_id}
+            )
+        )
+        if interruption == "concurrent":
+            _, console_replacement = await asyncio.gather(
+                bot.callback(chat.press(confirm), None),
+                service.fresh_successor(source.session_id, tmp_path),
+            )
+        else:
+            await bot.callback(chat.press(confirm), None)
+        await bot.callback(chat.press(confirm), None)
+        rows = await service.list_sessions()
+        assert len(rows) == 3 and all(r.state is SessionState.RUNNING for r in rows)
+        successor = next(
+            r for r in rows if r.session_id not in {source.session_id, neighbor.session_id}
+        )
+        if interruption == "concurrent":
+            assert console_replacement.session_id == successor.session_id
+        if interruption == "delivery":
+            assert "fixture delivery failure" in chat.messages[anchor].text
+        else:
+            assert "Kept open" in chat.messages[anchor].text
+        db.close()
+        db = open_database(path)
+        service, bot = compose()
+        terminal.pane_idle = AsyncMock(return_value=True)
+        chat.bot.edit_message_text = real_edit
+        await bot.sessions_command(chat.message_update("/sessions"), None)
+        anchor = bot.view.anchor()
+        await bot.callback(
+            chat.press(_button(chat.messages[anchor], "Demo · Claude · regular · #3")), None
+        )
+        finish = _button(chat.messages[anchor], "Finish replacement")
+        await bot.callback(chat.press(finish), None)
+        assert "closed" in chat.messages[anchor].text and "#3" in chat.messages[anchor].text
+        await bot.callback(chat.press(finish), None)
+        assert {r.session_id: r.state for r in await service.list_sessions()} == {
+            source.session_id: SessionState.ENDED,
+            neighbor.session_id: SessionState.RUNNING,
+            successor.session_id: SessionState.RUNNING,
+        }
+    finally:
+        db.close()

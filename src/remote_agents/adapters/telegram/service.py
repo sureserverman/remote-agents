@@ -1256,10 +1256,29 @@ class PrivateBotBoundary:
             if state.action in {"entry.resume", "entry.cancel"}:
                 await self._recover_entry(query, state.action, state.entity_id)
                 return
-            if apart or (state.action, state.entity_id) in DESTINATIONS.values():
+            if (
+                apart
+                or state.action.startswith("session.fresh")
+                or (state.action, state.entity_id) in DESTINATIONS.values()
+            ):
                 await self._suspend_entry(query.get_bot())
             elif state.action not in _TEXT_ENTRY_ACTIONS:
                 await self._abandon_entry(query.get_bot())
+            if state.action in {"session.fresh.confirm", "session.fresh.finish"}:
+
+                async def publish_fresh(screen: RenderedMessage) -> None:
+                    await self._render(query, _reply_arguments(screen))
+
+                entry = self._awaiting_text.get(self._entry_key)
+                await self.sessions.handle_fresh(
+                    state.action,
+                    state.entity_id,
+                    query.data or "",
+                    message_id,
+                    publish_fresh,
+                    pending_target=entry.entity_id if entry else None,
+                )
+                return
             if state.action == "session.inspect":
                 await self._send_inspection(query, state.entity_id)
                 return

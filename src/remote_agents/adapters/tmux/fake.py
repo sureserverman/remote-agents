@@ -125,6 +125,10 @@ class FakeTerminal:
         """Return the current fake terminal observation, if it remains managed."""
         return self._observations.get(session_id)
 
+    async def pane_idle(self, session_id: SessionId) -> bool:
+        observation = await self.inspect(session_id)
+        return observation is not None and observation.live
+
     async def copy_attach(self, session_id: SessionId) -> str | None:
         """Follow the host, as the real adapter does — a fake that did not would model away
         the one thing DEC-039 changed about this command."""

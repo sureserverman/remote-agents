@@ -1064,7 +1064,10 @@ async def test_settings_from_a_right_hand_console_pane_opens_in_the_projects_pan
 )
 async def test_fresh_verifies_both_sessions_before_ending_the_named_source(failure, monkeypatch):
     source, successor = _record(), _record(ordinal=2)
+    from remote_agents.ports.session_store import FreshOrigin
+
     folder = Path("/fixture/planning")
+    origin = FreshOrigin(source.session_id, folder, None)
 
     class Lifecycle(_Listing):
         pass
@@ -1101,7 +1104,7 @@ async def test_fresh_verifies_both_sessions_before_ending_the_named_source(failu
         )
     )
     async with app.run_test():
-        await app.replace_with_fresh(source, folder)
+        await app.replace_with_fresh(source, origin)
         if failure in ("close", None):
             listing.close_fresh_predecessor.assert_awaited_once_with(source, successor, folder)
         else:
@@ -1109,7 +1112,9 @@ async def test_fresh_verifies_both_sessions_before_ending_the_named_source(failu
         if failure == "source-busy":
             listing.fresh_successor.assert_not_awaited()
         else:
-            listing.fresh_successor.assert_awaited_once_with(source.session_id, folder)
+            listing.fresh_successor.assert_awaited_once_with(
+                source.session_id, folder, confirmed=origin
+            )
         if failure:
             message = flash.await_args.args[0]
             assert source.display.rendered in message
