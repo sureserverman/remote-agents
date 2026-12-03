@@ -502,3 +502,47 @@ async def test_a_decline_that_lands_does_stand_the_console_down(tmp_path) -> Non
     await service.decline_trust(DeclineTrustCommand(record.session_id, "landed-press"))
 
     assert stood_down == [record.session_id]
+
+
+@pytest.mark.parametrize(
+    "state",
+    [SessionState.STARTING, SessionState.UNTRUSTED, SessionState.RUNNING, SessionState.ENDED],
+)
+async def test_hook_choices_claim_once_after_lifecycle_and_owner_checks(tmp_path, state):
+    from unittest.mock import AsyncMock
+
+    from remote_agents.application.commands import AnswerHookReviewCommand
+    from remote_agents.application.errors import DuplicateCommandError
+    from remote_agents.ports.hook_review import HookAnswer, HookReview
+
+    store = _store(tmp_path)
+    record = replace(_answerable_record("codex"), state=state)
+    await store.save(record)
+    terminal = AsyncMock()
+    service = SessionService(store, terminal)
+    command = AnswerHookReviewCommand(record.session_id, "current-review", False, "explicit-press")
+    owner = TerminalObservation(
+        record.session_id, True, False, project_id=record.project_id, profile_id=record.profile_id
+    )
+    terminal.inspect.return_value = replace(owner, project_id=ProjectId("other-project"))
+    terminal.hook_review.return_value = HookReview(1, command.identity)
+    assert await service.answer_hook_review(command) == HookAnswer.CHANGED
+    terminal.answer_hook_review.assert_not_awaited()
+    terminal.inspect.return_value = owner
+    assert (
+        await service.answer_hook_review(replace(command, identity="stale")) == HookAnswer.CHANGED
+    )
+    terminal.answer_hook_review.assert_not_awaited()
+    if state is SessionState.ENDED:
+        assert await service.answer_hook_review(command) == HookAnswer.CHANGED
+        terminal.hook_review.assert_not_awaited()
+        assert await store.claim_idempotency_key(command.idempotency_key)
+        return
+    terminal.answer_hook_review.return_value = HookAnswer.DECLINED
+    assert await service.answer_hook_review(command) == HookAnswer.DECLINED
+    with pytest.raises(DuplicateCommandError):
+        await service.answer_hook_review(command)
+    terminal.answer_hook_review.assert_awaited_once_with(
+        record.session_id, command.identity, trust=False
+    )
+    assert await store.get(record.session_id) == record

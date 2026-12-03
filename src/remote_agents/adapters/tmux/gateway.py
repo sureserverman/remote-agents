@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import sys
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -56,6 +56,7 @@ from remote_agents.adapters.tmux.codec import (
     swap_pane_args,
     typing_args,
 )
+from remote_agents.adapters.tmux.composer import unstyled
 from remote_agents.adapters.tmux.key_lock import SessionKeyLock
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.ports.console import (
@@ -68,6 +69,7 @@ from remote_agents.ports.console import (
     StatusBarKey,
     StatusBarPalette,
 )
+from remote_agents.ports.provider_descriptor import HookReviewDialog
 from remote_agents.ports.terminal import TerminalTargetMissing
 from remote_agents.ports.tmux_server import is_our_socket
 
@@ -418,6 +420,12 @@ class TmuxGateway:
             None,
         )
 
+    async def sole_live_owner(self, session_id: SessionId) -> ManagedPane | None:
+        panes = await self._claiming_panes(session_id)
+        if len(panes) == 1 and panes[0].pane_scoped and panes[0].live:
+            return panes[0]
+        return None
+
     async def upgrade_pane_identity(self) -> tuple[SessionId, ...]:
         """Give every session still marked under schema 1 an identity on its own pane.
 
@@ -589,6 +597,47 @@ class TmuxGateway:
                     raise _target_missing_or(error, f"ra-{session_id}") from error
                 if index < len(keys) - 1:
                     await asyncio.sleep(0.15)
+
+    async def select_review_row(
+        self,
+        owner: ManagedPane,
+        dialog: HookReviewDialog,
+        count: int,
+        cursor: int,
+        same_set: Callable[[], Awaitable[bool]],
+    ) -> bool:
+        """Hold the pane's interprocess lock through movement and the final capture."""
+        row = dialog.decline_row
+        target = exact_pane_target(owner.pane_id)
+        async with self._keys_for(owner.session_id):
+            while await same_set():
+                current = await self.sole_live_owner(owner.session_id)
+                if current is None or (
+                    current.pane_id,
+                    current.process_id,
+                    current.project_id,
+                    current.profile_id,
+                ) != (owner.pane_id, owner.process_id, owner.project_id, owner.profile_id):
+                    return False
+                mode = await self._runner.run(
+                    *self._base_argv(), "display-message", "-p", "-t", target, "#{pane_in_mode}"
+                )
+                if mode.strip() != "0":
+                    return False
+                capture = await self._runner.run(
+                    *self._base_argv(), "capture-pane", "-p", "-e", "-t", target
+                )
+                if dialog.menu(unstyled(capture)) != (count, cursor) or not dialog.highlighted(
+                    capture, cursor
+                ):
+                    return False
+                key = "Enter" if cursor == row else ("Down" if cursor < row else "Up")
+                await self._runner.run(*self._base_argv(), "send-keys", "-t", target, key)
+                if cursor == row:
+                    return True
+                cursor += 1 if cursor < row else -1
+                await asyncio.sleep(0.15)
+            return False
 
     async def send_keys_when(
         self,

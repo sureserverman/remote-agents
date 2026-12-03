@@ -133,6 +133,14 @@ class DeclineTrustCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class AnswerHookReviewCommand:
+    session_id: SessionId
+    identity: str
+    trust: bool
+    idempotency_key: str
+
+
+@dataclass(frozen=True, slots=True)
 class AnswerTrustCommand:
     """Answer the folder-trust question for one exact session, at most once.
 

@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from remote_agents.adapters.agents.codex.account_limits import CodexAccountLimitsReader
+from remote_agents.adapters.agents.codex.hook_review import highlighted
+from remote_agents.adapters.agents.codex.hook_review import menu as hook_review_menu
 from remote_agents.adapters.agents.codex.hooks import ACTION_REQUIRED_TITLE, HOOK_LICENCE
 from remote_agents.adapters.agents.codex.limit_screen import LIMIT_SCREEN
 from remote_agents.adapters.agents.codex.remote_control import CodexRemoteControl
@@ -19,6 +21,7 @@ from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.provider_descriptor import (
     AgentDaemon,
     ComposerScreen,
+    HookReviewDialog,
     OwnerDialog,
     ProviderDescriptor,
     TrustDialog,
@@ -43,6 +46,7 @@ def descriptor() -> ProviderDescriptor:
     hang off. Constructed here with its default collaborators; everything below
     `tests/live` injects its own, so nothing but the live drill runs a real `codex`.
     """
+    daemon = CodexThreadPermissions()
     return ProviderDescriptor(
         ProfileId("codex"),
         glyph="🔷",
@@ -58,7 +62,7 @@ def descriptor() -> ProviderDescriptor:
         remote_control=CodexRemoteControl(),
         # Presets are applied to the thread on the shared daemon, never passed as launch flags:
         # a flag runs the TUI off the daemon and so without Remote Control (v0.70.0).
-        thread_permissions=CodexThreadPermissions(),
+        thread_permissions=daemon,
         # The shared daemon runs every turn and outlives the tmux server, keeping the label of
         # the pane it started from; `doctor` reads it (BL-147, DEC-140).
         daemon=AgentDaemon(
@@ -158,6 +162,7 @@ def descriptor() -> ProviderDescriptor:
             # on a row, then its menu's "Trust all and continue" row within a few rows. A pane
             # that merely shows the words (a diff, a transcript) is no owner dialog; the loose
             # `dialogs` entry above still refuses to type there, the safe direction.
+            hook_review=HookReviewDialog(hook_review_menu, 3, daemon.current_hook_set, highlighted),
             owner_dialogs=(
                 OwnerDialog(
                     marker=(

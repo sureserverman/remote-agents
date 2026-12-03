@@ -14,6 +14,7 @@ from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.trust import TrustState
+from remote_agents.ports.hook_review import HookAnswer, HookReview
 
 
 class TerminalTargetMissing(RuntimeError):
@@ -284,6 +285,10 @@ class TerminalPort(Protocol):
         ...
 
     async def remote_control_state(self, session_id: SessionId) -> RemoteControlState: ...
+    async def hook_review(self, session_id: SessionId) -> HookReview | None: ...
+    async def answer_hook_review(
+        self, session_id: SessionId, identity: str, *, trust: bool
+    ) -> HookAnswer: ...
     async def trust_state(self, session_id: SessionId) -> TrustState: ...
     async def owner_dialog(self, session_id: SessionId) -> str | None:
         """The name of a dialog only the owner may answer, on this pane now, or None (BL-146).

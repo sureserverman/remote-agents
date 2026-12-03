@@ -28,9 +28,10 @@ a declared set whose *empty* value is an answer rather than an absence. Its own 
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import MISSING, dataclass, field, fields
 from enum import Enum
+from pathlib import Path
 from re import Pattern
 from types import MappingProxyType
 
@@ -86,6 +87,14 @@ class TrustDialog:
 
     identifies_by: str
     """The substring only this agent draws, which is what says whose dialog is on screen."""
+
+
+@dataclass(frozen=True, slots=True)
+class HookReviewDialog:
+    menu: Callable[[str], tuple[int, int] | None]
+    decline_row: int
+    current_set: Callable[[Path, int], Awaitable[str | None]]
+    highlighted: Callable[[str, int], bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +158,7 @@ class ComposerScreen:
     The service names one on both surfaces and presses no key on it: no trust answer, no
     decline, no typed message. Codex's "Hooks need review" is one, because trusting hooks lets
     them run outside the sandbox. Empty for an agent where none has been measured."""
+    hook_review: HookReviewDialog | None = None
     folded: tuple[str, ...] = ()
     """Patterns for the placeholder a long paste is folded into (Claude: `[Pasted text #1]`),
     which stands for the pasted draft when the relay checks what it pasted."""

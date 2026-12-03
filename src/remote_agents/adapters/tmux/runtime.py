@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -58,6 +59,7 @@ from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.trust import TrustState
+from remote_agents.ports.hook_review import HookAnswer, HookReview
 from remote_agents.ports.private_directory import open_private_directory
 from remote_agents.ports.prompt_rules import pre_paste_refusal, prompt_text, text_refusal
 from remote_agents.ports.provider_descriptor import ProviderDescriptor, TrustDialog
@@ -1594,6 +1596,86 @@ class TmuxTerminal:
             return None
         found = owner_dialog(capture, descriptor)
         return None if found is None else found.names
+
+    async def _hook_menu(self, session_id: SessionId):
+        pane = await self._gateway.sole_live_owner(session_id)
+        if pane is None:
+            return None
+        descriptor = self._composers.get(str(pane.profile_id))
+        dialog = descriptor.composer.hook_review if descriptor and descriptor.composer else None
+        if dialog is None:
+            return None
+        screen = await self._gateway.capture(session_id)
+        observed = dialog.menu(screen)
+        if observed is None:
+            return None
+        count, cursor = observed
+        # The digest identifies this owner and this menu shape. Codex can retain an older
+        # hook set than hooks/list reports, so this digest can never authorize trust.
+        try:
+            folder = await self._folder_for(session_id, pane.project_id)
+        except (KeyError, OSError):
+            folder = None
+        current = await dialog.current_set(folder, count) if folder else None
+        identity = hashlib.sha256(
+            json.dumps(
+                [
+                    str(session_id),
+                    str(pane.project_id),
+                    str(pane.profile_id),
+                    pane.pane_id,
+                    pane.process_id,
+                    count,
+                    current,
+                ]
+            ).encode()
+        ).hexdigest()
+        return HookReview(count, identity), cursor, dialog, pane, folder, current
+
+    async def hook_review(self, session_id: SessionId) -> HookReview | None:
+        try:
+            menu = await self._hook_menu(session_id)
+        except (RuntimeError, OSError):
+            return None
+        return menu[0] if menu else None
+
+    async def answer_hook_review(
+        self, session_id: SessionId, identity: str, *, trust: bool
+    ) -> HookAnswer:
+        try:
+            found = await self._hook_menu(session_id)
+            if found is None or found[0].identity != identity:
+                return HookAnswer.CHANGED
+            if trust:
+                # The startup popup freezes its own key/hash pairs. A separate hooks/list
+                # refreshes from disk, even on the same daemon while the popup is visible.
+                return HookAnswer.IDENTITY_UNAVAILABLE
+            review, cursor, dialog, pane, folder, current = found
+            if not current or not folder:
+                return HookAnswer.CHANGED
+
+            async def same_set() -> bool:
+                return await dialog.current_set(folder, review.count) == current
+
+            confirmed = await self._gateway.select_review_row(
+                pane, dialog, review.count, cursor, same_set
+            )
+            if not confirmed:
+                return HookAnswer.CHANGED
+            await asyncio.sleep(self._waits.trust_answer)
+            owner = await self._gateway.sole_live_owner(session_id)
+            if owner is None or (owner.pane_id, owner.process_id) != (
+                pane.pane_id,
+                pane.process_id,
+            ):
+                return HookAnswer.UNCERTAIN
+            capture = await self._gateway.capture(session_id)
+            descriptor = self._composers[str(pane.profile_id)]
+            if classify(capture, descriptor) is PaneState.IDLE:
+                return HookAnswer.DECLINED
+        except (RuntimeError, OSError):
+            pass
+        return HookAnswer.UNCERTAIN
 
     async def trust_state(self, session_id: SessionId) -> TrustState:
         """Report whether this pane is sitting on the folder-trust question.

@@ -1,0 +1,36 @@
+{
+ "baseline": {
+  "elapsed_s": 2.3,
+  "exit": 0,
+  "tail": "................s...s..........                                          [100%]\n=========================== short test summary info ============================\nSKIPPED [2] tests/provider_contract/kit.py:39: unsupported by declaration: opencode raises no folder-trust dialog at all; the registry declares None [requirements.py]\n29 passed, 2 skipped in 1.95s"
+ },
+ "break_patch": "--- a/src/remote_agents/adapters/agents/codex/hook_review.py\n+++ b/src/remote_agents/adapters/agents/codex/hook_review.py\n@@ -17,7 +17,7 @@\n def menu(screen: str) -> tuple[int, int] | None:\n     \"\"\"Return the count and selected row only on the standalone native menu.\"\"\"\n     rows = [line.rstrip() for line in screen.splitlines() if line.strip()]\n-    if len(rows) != 7 or rows[0] != \"  Hooks need review\":\n+    if len(rows) == 7 or rows[0] != \"  Hooks need review\":\n         return None\n     count = re.fullmatch(r\"  (1 hook is|[1-9][0-9]{0,5} hooks are) new or changed\\.\", rows[1])\n     if (\n",
+ "build": null,
+ "created": "2026-12-03T05:52:56+00:00",
+ "fingerprint": "2da2a9f37e6207f71453bcaf29bcfe2fe79efdf49618921db0155ceaccbf5d3d",
+ "index": 1,
+ "kind": "claim",
+ "named_break": null,
+ "no_build_reason": "Python runs from the source tree",
+ "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-01-limits-and-telegram-controls-plan.md",
+ "red": {
+  "elapsed_s": 1.2,
+  "exit": 1,
+  "tail": "        from pathlib import Path\n    \n        from remote_agents.adapters.agents.codex import descriptor\n    \n        path = Path(__file__).parents[1] / \"fixtures/panes/codex/dialog_hooks_review_0171.txt\"\n        menu = path.read_text().replace(\"\u203a 1.\", \"  1.\").replace(f\"  {selected}.\", f\"\u203a {selected}.\")\n        read = descriptor().composer.hook_review.menu\n>       assert read(menu) == (4, selected)\nE       assert None == (4, 2)\nE        +  where None = <function menu at 0x73a142e44bf0>(\"\\n  Hooks need review\\n  4 hooks are new or changed.\\n  Hooks can run outside the sandbox after you trust them.\\n\\n\\n...trusting (hooks won't run)\\n\\n  enter confirm \u00b7 esc skip\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\")\n\ntests/provider_contract/test_trust_dialog_contracts.py:138: AssertionError\n__________ test_codex_hook_review_requires_the_whole_native_screen[3] __________\n\nselected = 3\n\n    @pytest.mark.parametrize(\"selected\", (1, 2, 3))\n    def test_codex_hook_review_requires_the_whole_native_screen(selected):\n        from pathlib import Path\n    \n        from remote_agents.adapters.agents.codex import descriptor\n    \n        path = Path(__file__).parents[1] / \"fixtures/panes/codex/dialog_hooks_review_0171.txt\"\n        menu = path.read_text().replace(\"\u203a 1.\", \"  1.\").replace(f\"  {selected}.\", f\"\u203a {selected}.\")\n        read = descriptor().composer.hook_review.menu\n>       assert read(menu) == (4, selected)\nE       assert None == (4, 3)\nE        +  where None = <function menu at 0x73a142e44bf0>(\"\\n  Hooks need review\\n  4 hooks are new or changed.\\n  Hooks can run outside the sandbox after you trust them.\\n\\n\\n...trusting (hooks won't run)\\n\\n  enter confirm \u00b7 esc skip\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\")\n\ntests/provider_contract/test_trust_dialog_contracts.py:138: AssertionError\n=========================== short test summary info ============================\nSKIPPED [2] tests/provider_contract/kit.py:39: unsupported by declaration: opencode raises no folder-trust dialog at all; the registry declares None [requirements.py]\nFAILED tests/unit/adapters/tmux/test_trust_answer_guard.py::test_hook_approval_without_the_menus_frozen_hashes_sends_no_keys\nFAILED tests/unit/adapters/tmux/test_trust_answer_guard.py::test_decline_selects_only_the_last_row_from_every_cursor\nFAILED tests/unit/adapters/tmux/test_trust_answer_guard.py::test_hook_change_before_tap_or_during_selection_refuses_enter\nFAILED tests/unit/adapters/tmux/test_trust_answer_guard.py::test_owner_change_lost_cursor_or_plain_transcript_refuses_confirmation\nFAILED tests/provider_contract/test_trust_dialog_contracts.py::test_codex_hook_review_requires_the_whole_native_screen[1]\nFAILED tests/provider_contract/test_trust_dialog_contracts.py::test_codex_hook_review_requires_the_whole_native_screen[2]\nFAILED tests/provider_contract/test_trust_dialog_contracts.py::test_codex_hook_review_requires_the_whole_native_screen[3]\n7 failed, 22 passed, 2 skipped in 0.94s"
+ },
+ "schema": 2,
+ "shell": "bash",
+ "task": "3.1",
+ "test": ".venv/bin/pytest -q tests/unit/adapters/tmux/test_trust_answer_guard.py tests/provider_contract/test_trust_dialog_contracts.py",
+ "text": "add the actual three-row menu and all cursor positions, modified hooks, stock transcript lookalikes, movement races, unknown layouts, wrong owner and replay. Verify exact selection or zero confirmation as appropriate.",
+ "touched": [
+  "src/remote_agents/adapters/agents/codex/hook_review.py"
+ ],
+ "touched_blobs": {
+  "src/remote_agents/adapters/agents/codex/hook_review.py": "3af95acbc427b72923bd1a88d7039267d3bd661d"
+ },
+ "witness_blobs": {
+  "tests/provider_contract/test_trust_dialog_contracts.py": "a7741d496c9da9d671fe3390bd790892e29e1e0d",
+  "tests/unit/adapters/tmux/test_trust_answer_guard.py": "b1fcf1fb8c70b6889ef69063a3b43f093161af66"
+ }
+}

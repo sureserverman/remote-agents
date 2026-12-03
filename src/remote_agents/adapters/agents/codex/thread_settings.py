@@ -212,6 +212,15 @@ class CodexThreadPermissions:
         fields = json.dumps([pid, started, boot, ticks])
         return hashlib.sha256(fields.encode()).hexdigest()[:32]
 
+    async def current_hook_set(self, folder: Path, count: int) -> str | None:
+        from remote_agents.adapters.agents.codex.hook_review import current_set
+
+        try:
+            (result,) = await self._session(None, (("hooks/list", {"cwds": [str(folder)]}),))
+        except ThreadPermissionsError:
+            return None
+        return current_set(result, folder, count)
+
     async def loaded_threads(self) -> frozenset[str]:
         """The ids of every thread loaded on the daemon (`thread/loaded/list`, all pages)."""
         threads: set[str] = set()

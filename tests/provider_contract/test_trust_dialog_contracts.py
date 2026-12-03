@@ -124,3 +124,41 @@ def test_each_identifier_appears_in_its_own_capture_and_in_no_others(profile: st
             f"{profile} declares {own.identifies_by!r}, which is not in the capture that was "
             "measured from it — the dialog would never be recognised at all"
         )
+
+
+@pytest.mark.parametrize("selected", (1, 2, 3))
+def test_codex_hook_review_requires_the_whole_native_screen(selected):
+    from pathlib import Path
+
+    from remote_agents.adapters.agents.codex import descriptor
+
+    path = Path(__file__).parents[1] / "fixtures/panes/codex/dialog_hooks_review_0171.txt"
+    menu = path.read_text().replace("› 1.", "  1.").replace(f"  {selected}.", f"› {selected}.")
+    read = descriptor().composer.hook_review.menu
+    assert read(menu) == (4, selected)
+    for lookalike in (
+        "transcript\n" + menu,
+        menu + "› Send a message",
+        menu.replace("esc skip", "esc back"),
+        menu.replace("2. Trust all and continue", "2. Continue"),
+    ):
+        assert read(lookalike) is None
+
+
+def test_current_hook_keys_and_hashes_detect_same_count_edits_and_partial_results(tmp_path):
+    from remote_agents.adapters.agents.codex.hook_review import current_set
+
+    row = {
+        "key": "source:0:0",
+        "enabled": True,
+        "trustStatus": "untrusted",
+        "currentHash": "sha256:" + "1" * 64,
+    }
+    entry = {"cwd": str(tmp_path), "errors": [], "warnings": [], "hooks": [row]}
+    result = {"data": [entry]}
+    first = current_set(result, tmp_path, 1)
+    assert first
+    row["currentHash"] = "sha256:" + "2" * 64
+    assert current_set(result, tmp_path, 1) not in (None, first)
+    entry["warnings"].append("incomplete")
+    assert current_set(result, tmp_path, 1) is None

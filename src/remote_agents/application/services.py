@@ -14,6 +14,7 @@ from uuid import uuid5
 
 from remote_agents.application.commands import (
     LAUNCH_WAIT_SECONDS,
+    AnswerHookReviewCommand,
     AnswerTrustCommand,
     CleanupCommand,
     DeclineTrustCommand,
@@ -54,6 +55,7 @@ from remote_agents.domain.remote_control import RemoteControlDefault, RemoteCont
 from remote_agents.domain.state_machine import LifecycleEvent, transition
 from remote_agents.domain.trust import TrustState
 from remote_agents.ports.folder_bindings import FolderBindings
+from remote_agents.ports.hook_review import HookAnswer, HookReview
 from remote_agents.ports.host_remote_control import DaemonGuard
 from remote_agents.ports.permission_bindings import PermissionState
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
@@ -1025,6 +1027,31 @@ class SessionService:
         `waits on <it> - answer it in its pane` and offer nothing to press (BL-146).
         """
         return await self._terminal.owner_dialog(session_id)
+
+    async def hook_review(self, session_id: SessionId) -> HookReview | None:
+        record = await self._require_session(session_id)
+        if record.state not in (
+            SessionState.STARTING,
+            SessionState.UNTRUSTED,
+            SessionState.RUNNING,
+        ):
+            return None
+        if not pane_is_attachable(await self._terminal.inspect(session_id), record):
+            return None
+        return await self._terminal.hook_review(session_id)
+
+    async def answer_hook_review(self, command: AnswerHookReviewCommand) -> HookAnswer:
+        async with self._locks.operation(), self._locks.for_session(command.session_id):
+            review = await self.hook_review(command.session_id)
+            if review is None or review.identity != command.identity:
+                return HookAnswer.CHANGED
+            record = await self._require_session(command.session_id)
+            async with self._daemon_guard(record.profile_id, LAUNCH_WAIT_SECONDS):
+                if not await self._store.claim_idempotency_key(command.idempotency_key):
+                    raise DuplicateCommandError("hook review callback was already handled")
+                return await self._terminal.answer_hook_review(
+                    command.session_id, command.identity, trust=command.trust
+                )
 
     async def answer_trust(self, command: AnswerTrustCommand) -> TrustAnswer:
         """Answer the folder-trust question once, for a session whose dialog can be read.
