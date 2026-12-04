@@ -742,7 +742,7 @@ def listed_in_sessions(record: SessionRecord) -> bool:
     claiming it filtered "exactly as the bot filters it" — true when written, and checked by
     nothing.
     """
-    return record.state is not SessionState.ENDED
+    return not record.closed
 
 
 def only_listed(records: Iterable[SessionRecord]) -> tuple[SessionRecord, ...]:

@@ -521,7 +521,7 @@ class SessionService:
             if origin is None or origin.source != source.session_id:
                 raise ValueError("The replacement identity does not match the confirmed source.")
             original = await self._require_session(source.session_id)
-            if original.state is SessionState.ENDED:
+            if original.closed:
                 return
             if origin.folder != folder:
                 raise ValueError("The confirmed working folder changed.")

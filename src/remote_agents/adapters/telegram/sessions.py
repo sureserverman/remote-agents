@@ -681,7 +681,7 @@ class SessionScreens(ScreenActions):
         if attachable:
             origin = await self.backend.sessions.fresh_origin(record.session_id)
             source = await self.backend.sessions.fresh_source(origin.source) if origin else None
-            if source is not None and source.state is SessionState.ENDED:
+            if source is not None and source.closed:
                 facts.append(("original", f"{source.display.rendered} already closed."))
             if source is not None and source.state in {
                 SessionState.RUNNING,
@@ -848,7 +848,7 @@ class SessionScreens(ScreenActions):
                 if source is None:
                     source = await sessions.fresh_source(SessionId.parse(sid))
                     successor = await sessions.latest_fresh_replacement(source.session_id)
-                    if source.state is not SessionState.ENDED or successor is None:
+                    if not source.closed or successor is None:
                         raise ValueError("The original is no longer available. Open Sessions.")
                     detail = await self._detail_reply(str(successor.session_id), message_id)
                     await publish(

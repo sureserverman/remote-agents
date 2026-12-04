@@ -266,6 +266,11 @@ class SessionRecord:
         ):
             raise ValueError("resume source ID must be a bounded visible token")
 
+    @property
+    def closed(self) -> bool:
+        """Whether this session has reached its closed lifecycle state."""
+        return self.state is SessionState.ENDED
+
 
 def allocate_next_sequence(
     records: Iterable[SessionRecord], project_id: ProjectId, profile_id: ProfileId

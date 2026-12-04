@@ -474,7 +474,8 @@ Choose **Fresh session…** on the running session you intend to replace. Check 
 folder, provider and permissions. Telegram opens the replacement card before closing the
 original. If a dialog or draft blocks the close, inspect both sessions. Once the new
 composer is ready, choose **Finish replacement** on its card. After a delivery error
-or restart, open Sessions again. Retrying from the original reuses the same live replacement.
+or restart, reopen the replacement in Sessions. Its card identifies the original and
+tells you if it already closed. Retrying from an open original reuses the same live replacement.
 
 Each row's picker button reads `<state> <mark> #<sequence> <project>`, the mark being the agent's own — ✳️ Claude
 (both spellings), 🔷 Codex, 🔺 OpenCode, 🔶 Cursor Agent — so two sessions of different
