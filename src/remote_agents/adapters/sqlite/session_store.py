@@ -8,7 +8,6 @@ from collections.abc import Collection, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from remote_agents.application.errors import DuplicateCommandError
 from remote_agents.domain.models import (
     OrphanProvenance,
     ProfileId,
@@ -21,7 +20,12 @@ from remote_agents.domain.models import (
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.state_machine import TERMINAL_STATES, LifecycleEvent, transition
-from remote_agents.ports.session_store import FreshOrigin, ProjectUsage, SessionEvent
+from remote_agents.ports.session_store import (
+    FreshOrigin,
+    LaunchClaimTaken,
+    ProjectUsage,
+    SessionEvent,
+)
 
 _LOG = logging.getLogger(__name__)
 
@@ -52,7 +56,7 @@ class SQLiteSessionStore:
         """Insert a session projection using bound values rather than SQL interpolation."""
         with self._connection:
             if launch_claim is not None and not self._claim_key(launch_claim):
-                raise DuplicateCommandError("launch callback was already handled")
+                raise LaunchClaimTaken("launch callback was already handled")
             self._connection.execute(
                 """
                 INSERT INTO sessions(
@@ -124,6 +128,13 @@ class SQLiteSessionStore:
             self._insert_fresh_origin(successor, origin)
         if await self.fresh_origin(successor) != origin:
             raise ValueError("The replacement already has a different confirmed source.")
+
+    async def latest_fresh_replacement(self, source: SessionId) -> SessionId | None:
+        row = self._connection.execute(
+            "SELECT successor FROM fresh_replacements WHERE source = ? ORDER BY rowid DESC LIMIT 1",
+            (str(source),),
+        ).fetchone()
+        return SessionId.parse(row[0]) if row else None
 
     async def fresh_origin(self, successor: SessionId) -> FreshOrigin | None:
         row = self._connection.execute(

@@ -203,8 +203,13 @@ async def test_the_feed_holds_still_an_arrival_takes_the_cursor_and_limits_keep_
         header = next((line for line in limits if "vs pace" in line), None)
         if header is not None:
             assert header.index("5h") < header.index("week"), text
-            rows = [line for line in limits if line.split()[:1] in (["claude"], ["codex"])]
-            assert rows, text
+            # Inventory headings follow the usage table and have no gauges.
+            rows = [
+                line
+                for line in limits
+                if line.split()[:1] in (["claude"], ["codex"]) and " · " not in line
+            ]
+            assert [row.split()[0] for row in rows] == ["claude", "codex"], text
             for row in rows:
                 bars = [match.start() for match in re.finditer(r"[█░┃]+", row)]
                 assert bars == [header.index("5h"), header.index("week")], f"{row}\n{text}"

@@ -680,7 +680,9 @@ class SessionScreens(ScreenActions):
         facts: list[tuple[str, str]] = []
         if attachable:
             origin = await self.backend.sessions.fresh_origin(record.session_id)
-            source = await self._record(str(origin.source)) if origin is not None else None
+            source = await self.backend.sessions.fresh_source(origin.source) if origin else None
+            if source is not None and source.state is SessionState.ENDED:
+                facts.append(("original", f"{source.display.rendered} already closed."))
             if source is not None and source.state in {
                 SessionState.RUNNING,
                 SessionState.PRESERVED,
@@ -844,7 +846,19 @@ class SessionScreens(ScreenActions):
                 sid, path, preset = json.loads(entity)
                 source = await self._record(sid)
                 if source is None:
-                    raise ValueError("The original is no longer available. Open Sessions.")
+                    source = await sessions.fresh_source(SessionId.parse(sid))
+                    successor = await sessions.latest_fresh_replacement(source.session_id)
+                    if source.state is not SessionState.ENDED or successor is None:
+                        raise ValueError("The original is no longer available. Open Sessions.")
+                    detail = await self._detail_reply(str(successor.session_id), message_id)
+                    await publish(
+                        RenderedMessage(
+                            f"Original {escape(source.display.rendered)} already closed. "
+                            f"Replacement: {escape(successor.display.rendered)}.\n\n{detail.text}",
+                            detail.keyboard,
+                        )
+                    )
+                    return
                 if pending_target == sid:
                     raise ValueError("Finish or cancel the pending input for the original first.")
                 origin = FreshOrigin(
@@ -882,12 +896,16 @@ class SessionScreens(ScreenActions):
             )
             return
         detail = await self._detail_reply(str(successor.session_id), message_id)
-        await publish(
-            RenderedMessage(
-                f"Original {escape(source.display.rendered)} closed.\n\n{detail.text}",
-                detail.keyboard,
+        try:
+            await publish(
+                RenderedMessage(
+                    f"Original {escape(source.display.rendered)} closed.\n\n{detail.text}",
+                    detail.keyboard,
+                )
             )
-        )
+        except Exception:
+            _LOG.info("Fresh closed the original before acknowledgement failed", exc_info=True)
+            await publish(detail)
 
     async def _hook_reply(
         self, entity: str, token: str, message_id: int, *, trust: bool

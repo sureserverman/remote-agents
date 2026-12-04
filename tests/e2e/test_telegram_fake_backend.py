@@ -3546,7 +3546,9 @@ async def test_selected_session_offers_fresh_and_can_cancel_before_launch():
     launcher.fresh_successor.assert_not_awaited()
 
 
-@pytest.mark.parametrize("interruption", ["delivery", "blocked", "concurrent"])
+@pytest.mark.parametrize(
+    "interruption", ["delivery", "final-delivery", "blocked", "concurrent", "console-finished"]
+)
 async def test_fresh_reopens_the_confirmed_pair_after_interruption(tmp_path, interruption):
     import asyncio
     from unittest.mock import AsyncMock
@@ -3596,14 +3598,20 @@ async def test_fresh_reopens_the_confirmed_pair_after_interruption(tmp_path, int
                 and "#3" in kwargs["text"]
             ):
                 raise RuntimeError("fixture delivery failure")
+            if interruption == "final-delivery" and kwargs["text"].startswith("Original "):
+                raise RuntimeError("acknowledgement lost")
             return await real_edit(**kwargs)
 
         chat.bot.edit_message_text = edit
         terminal.pane_idle = AsyncMock(
             side_effect=lambda sid: (
-                interruption == "delivery" or sid in {source.session_id, neighbor.session_id}
+                interruption in {"delivery", "final-delivery", "console-finished"}
+                or sid in {source.session_id, neighbor.session_id}
             )
         )
+        if interruption == "console-finished":
+            console_replacement = await service.fresh_successor(source.session_id, tmp_path)
+            await service.close_fresh_predecessor(source, console_replacement, tmp_path)
         if interruption == "concurrent":
             _, console_replacement = await asyncio.gather(
                 bot.callback(chat.press(confirm), None),
@@ -3613,7 +3621,15 @@ async def test_fresh_reopens_the_confirmed_pair_after_interruption(tmp_path, int
             await bot.callback(chat.press(confirm), None)
         await bot.callback(chat.press(confirm), None)
         rows = await service.list_sessions()
-        assert len(rows) == 3 and all(r.state is SessionState.RUNNING for r in rows)
+        assert len(rows) == 3
+        if interruption in {"final-delivery", "console-finished"}:
+            assert (
+                next(r for r in rows if r.session_id == source.session_id).state
+                is SessionState.ENDED
+            )
+            assert "already closed" in chat.messages[anchor].text
+        else:
+            assert all(r.state is SessionState.RUNNING for r in rows)
         successor = next(
             r for r in rows if r.session_id not in {source.session_id, neighbor.session_id}
         )
@@ -3621,7 +3637,7 @@ async def test_fresh_reopens_the_confirmed_pair_after_interruption(tmp_path, int
             assert console_replacement.session_id == successor.session_id
         if interruption == "delivery":
             assert "fixture delivery failure" in chat.messages[anchor].text
-        else:
+        elif interruption not in {"final-delivery", "console-finished"}:
             assert "Kept open" in chat.messages[anchor].text
         db.close()
         db = open_database(path)
@@ -3633,10 +3649,14 @@ async def test_fresh_reopens_the_confirmed_pair_after_interruption(tmp_path, int
         await bot.callback(
             chat.press(_button(chat.messages[anchor], "Demo · Claude · regular · #3")), None
         )
-        finish = _button(chat.messages[anchor], "Finish replacement")
-        await bot.callback(chat.press(finish), None)
-        assert "closed" in chat.messages[anchor].text and "#3" in chat.messages[anchor].text
-        await bot.callback(chat.press(finish), None)
+        if interruption in {"final-delivery", "console-finished"}:
+            assert "already closed" in chat.messages[anchor].text
+            assert "#1" in chat.messages[anchor].text and "#3" in chat.messages[anchor].text
+        else:
+            finish = _button(chat.messages[anchor], "Finish replacement")
+            await bot.callback(chat.press(finish), None)
+            assert "closed" in chat.messages[anchor].text and "#3" in chat.messages[anchor].text
+            await bot.callback(chat.press(finish), None)
         assert {r.session_id: r.state for r in await service.list_sessions()} == {
             source.session_id: SessionState.ENDED,
             neighbor.session_id: SessionState.RUNNING,

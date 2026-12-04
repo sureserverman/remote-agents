@@ -6,6 +6,7 @@ import asyncio
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
+from unittest.mock import create_autospec
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for
@@ -19,6 +20,7 @@ from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import TmuxTerminal
 from remote_agents.application.commands import InspectQuery, LaunchCommand
+from remote_agents.application.conversations import ConversationService
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_admin import CreateProjectCommand, ProjectCreationService
 from remote_agents.application.project_catalog import search_catalogue
@@ -417,7 +419,13 @@ def _picker_boundary(
     provider = ProjectCatalogueProvider(registry_path, dev_root)
     source = _CountingSource(provider)
     boundary = build_private_bot(
-        1, 2, backend=backend_for(catalogue=provider.refresh().catalogue, refresh_catalogue=source)
+        1,
+        2,
+        backend=backend_for(
+            catalogue=provider.refresh().catalogue,
+            refresh_catalogue=source,
+            conversations=create_autospec(ConversationService, instance=True, spec_set=True),
+        ),
     )
     return boundary, source
 

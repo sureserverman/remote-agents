@@ -59,7 +59,12 @@ from remote_agents.ports.hook_review import HookAnswer, HookReview
 from remote_agents.ports.host_remote_control import DaemonGuard
 from remote_agents.ports.permission_bindings import PermissionState
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
-from remote_agents.ports.session_store import FreshOrigin, ProjectUsage, SessionStore
+from remote_agents.ports.session_store import (
+    FreshOrigin,
+    LaunchClaimTaken,
+    ProjectUsage,
+    SessionStore,
+)
 from remote_agents.ports.terminal import (
     AGENT_ASKING,
     COMPOSER_HOLDS_TEXT,
@@ -496,6 +501,10 @@ class SessionService:
     async def fresh_source(self, source: SessionId) -> SessionRecord:
         return await self._require_session(source)
 
+    async def latest_fresh_replacement(self, source: SessionId) -> SessionRecord | None:
+        successor = await self._store.latest_fresh_replacement(source)
+        return await self._store.get(successor) if successor else None
+
     async def fresh_ready(self, successor: SessionId) -> bool:
         current = await self._require_session(successor)
         return current.state is SessionState.RUNNING and await self._terminal.pane_idle(successor)
@@ -617,7 +626,7 @@ class SessionService:
         )
         try:
             return (await self._launch(command, replacement, fresh_origin=origin)).record
-        except DuplicateCommandError:
+        except (DuplicateCommandError, LaunchClaimTaken):
             existing = await self._store.get(replacement)
             if existing is None:
                 raise ValueError("A fresh launch was already claimed. Check Sessions.") from None
