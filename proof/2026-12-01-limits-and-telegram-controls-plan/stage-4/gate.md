@@ -1,6 +1,6 @@
 # Stage 4 verification
 
-**Gate open pending an owner decision.** The sole failing test stopped inside Cursor’s native workspace trust screen before the application could request its graceful stop. The same screen timed out on the baseline.
+**Closed with the native Cursor timeout accepted by the owner on 4 December 2026 (OD-2).** The sole failing test stopped inside Cursor’s native workspace trust screen before the application could request its graceful stop. The same screen timed out on the baseline.
 
 The final checks ran on `a5e57c46`, tree `a15c3333e3465255aa016e354a39caecda6743c4`, in the feature worktree. The project version is 0.75.0 on this branch. The tests used umask 0022, the qualified staged-planning fixture, a writable native Cursor home and disabled private Telegram and optional live acceptance.
 
@@ -21,7 +21,7 @@ Cursor Agent 2026.12.02-5c6ebdc reported a logged-in session, accepted the trust
 | Feature branch in isolation | 1 failed in 61.43s |
 | Baseline 8a11c271 in isolation | 1 failed in 61.38s at the same readiness check |
 
-The Cursor adapter, pane classifier and native test are identical to the baseline. The earlier full runs on b37bd457 and dbd9f2c1 passed this native case. No provider settings or tests were changed to obtain a different result. Both authorized Stage 4 repair rounds have been accounted for. The owner's decision is whether to accept this specific qualification or keep the gate open for a separate Cursor investigation and rerun.
+The Cursor adapter, pane classifier and native test are identical to the baseline. The earlier full runs on b37bd457 and dbd9f2c1 passed this native case. No provider settings or tests were changed to obtain a different result. Both authorized Stage 4 repair rounds have been accounted for. The owner selected option 1 and accepted this specific failure for close-out using the recorded full-suite result.
 
 ## Running fixture capture
 
