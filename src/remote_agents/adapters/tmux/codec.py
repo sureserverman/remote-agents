@@ -1530,6 +1530,52 @@ def console_layout_args(main_percent: int, column: Sequence[tuple[str, int]]):
     )
 
 
+def pane_column_args(pane_id: str) -> tuple[str, ...]:
+    """Return the argv suffix listing every pane in *pane_id*'s window with its position.
+
+    The read `fit_ceiling` needs: which pane sits directly below the one being fitted, and how
+    many rows it holds.
+    """
+    return (
+        "list-panes",
+        "-t",
+        exact_pane_target(pane_id),
+        "-F",
+        "#{pane_id}|#{pane_left}|#{pane_width}|#{pane_top}|#{pane_height}",
+    )
+
+
+def fit_ceiling(pane_id: str, listing: str) -> int | None:
+    """Return the most rows *pane_id* may be fitted to without taking any from the pane above.
+
+    `resize-pane -y` grows a pane by taking rows from the pane below it, and once that pane is
+    down to one row it takes the rest from the pane **above**. A shrink always gives its rows to
+    the pane below. So one fit that asked for more than the feed could spare took rows from the
+    sessions pane, and the shrink after it handed them to the feed: a ratchet. Probed on tmux
+    3.4 at 183x44, sessions/limits/feed 17/14/11 went to 11/30/1 on a fit to 30, then 11/14/17
+    on the fit back to 14. Repeated, it left the owner's sessions list one row high (2026-12-05).
+
+    The ceiling is the pane's own rows plus all but one of the pane directly below it (same
+    left edge and width, top just past this pane's bottom border). With no such pane, the pane
+    is the last in its column, where a grow would come from the pane above, so it may not grow
+    at all. `None` when the listing does not name the pane: there is nothing to fit.
+    """
+    panes: dict[str, tuple[int, int, int, int]] = {}
+    for line in listing.splitlines():
+        fields = line.strip().split("|")
+        if len(fields) != 5 or not all(field.isdigit() for field in fields[1:]):
+            continue
+        left, width, top, height = (int(field) for field in fields[1:])
+        panes[fields[0]] = (left, width, top, height)
+    if pane_id not in panes:
+        return None
+    left, width, top, height = panes[pane_id]
+    for other_left, other_width, other_top, other_height in panes.values():
+        if (other_left, other_width, other_top) == (left, width, top + height + 1):
+            return height + other_height - 1
+    return height
+
+
 #: True (non-empty) only while the target's window is not zoomed -- a folded console is zoomed,
 #: and every `resize-pane` or `select-layout` unzooms it. The guard of `pane_height_args` and
 #: of the layout hooks.

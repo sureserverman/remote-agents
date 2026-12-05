@@ -36,10 +36,12 @@ from remote_agents.adapters.tmux.codec import (
     display_message_args,
     exact_pane_target,
     exact_session_target,
+    fit_ceiling,
     focus_pane_args,
     is_console_view,
     list_arrangement_args,
     paint_client_args,
+    pane_column_args,
     pane_height_args,
     pane_mark_args,
     pane_title_args,
@@ -1076,8 +1078,17 @@ class TmuxGateway:
             await self._runner.run(*self._base_argv(), *paint_client_args(tty, palette.window))
 
     async def fit_pane_height(self, pane_id: str, rows: int) -> None:
-        """Resize one console pane to *rows* rows; tmux takes them from the pane below. Raises."""
-        await self._runner.run(*self._base_argv(), *pane_height_args(pane_id, rows))
+        """Resize one console pane to *rows* rows; tmux takes them from the pane below. Raises.
+
+        Capped at what the pane below can spare (`fit_ceiling`): past that tmux takes the rows
+        from the pane above, and a later shrink gives them to the pane below instead, so the
+        sessions list lost rows on every oversized fit until it was one row high.
+        """
+        listing = await self._runner.run(*self._base_argv(), *pane_column_args(pane_id))
+        ceiling = fit_ceiling(pane_id, listing)
+        if ceiling is None:
+            return
+        await self._runner.run(*self._base_argv(), *pane_height_args(pane_id, min(rows, ceiling)))
 
     async def install_layout_hooks(
         self, main_percent: int, column: Sequence[tuple[str, int]]
