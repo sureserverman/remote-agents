@@ -523,3 +523,17 @@ async def test_login_change_discards_the_previous_child_and_cached_credit(tmp_pa
     client.response = {**recorded(), "rateLimitResetCredits": None}
     assert (await api.limits_async()).inventory is None
     assert client.closed == 1
+
+
+async def test_login_change_is_seen_while_an_api_key_is_set(tmp_path, monkeypatch):
+    """The stamp used to be the key alone whenever `OPENAI_API_KEY` was set, so a fresh
+    `codex login` rewriting `auth.json` kept the old account's reading for the memo window."""
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-unchanged")
+    client = FakeClient({**recorded(), "rateLimitResetCredits": {"availableCount": 1}})
+    api = CodexAccountLimitsReader(client=client, now=lambda: NOW)
+    assert (await api.limits_async()).inventory.total == 1
+    (tmp_path / "auth.json").write_text("{}")
+    client.response = {**recorded(), "rateLimitResetCredits": None}
+    assert (await api.limits_async()).inventory is None
+    assert client.closed == 1

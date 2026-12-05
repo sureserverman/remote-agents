@@ -348,6 +348,10 @@ class LiveView:
         async with self._publication:
             if self._keyboard_resume == can_resume and not restore:
                 return
+            if self._flood.held():
+                # Telegram asked us to wait; a send now only earns a longer ban. The flag stays
+                # unset, so the first press after the hold sends the keyboard.
+                return
             try:
                 message_id = await self.send_apart(
                     bot,
@@ -357,6 +361,13 @@ class LiveView:
                         "disable_notification": True,
                     },
                 )
+            except RetryAfter as error:
+                wait = error.retry_after
+                self._flood.hold_off(
+                    wait.total_seconds() if hasattr(wait, "total_seconds") else float(wait)
+                )
+                _LOG.warning("navigation keyboard held off by Telegram: %s", error)
+                return
             except TelegramError as error:
                 # The press still draws its screen; the keyboard is asked again on the next one,
                 # because the flag below is left as it was.

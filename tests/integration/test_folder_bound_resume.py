@@ -688,6 +688,28 @@ async def test_fresh_after_an_ended_replacement_with_another_origin_opens_a_new_
     )
 
 
+async def test_an_unknown_stored_preset_reads_as_no_origin_and_fresh_fails_closed(rig):
+    """A preset this build does not know used to raise out of `fresh_origin`, which every
+    session's detail calls, so one bad row broke them all (release review, 2026-12-05)."""
+    source = (
+        await rig.service.launch(
+            LaunchCommand(PROJECT, CODEX, "plan", permissions=PermissionPreset.ASK)
+        )
+    ).record
+    first = await rig.service.fresh_successor(source.session_id, rig.project)
+    with rig.connection:
+        rig.connection.execute(
+            "UPDATE fresh_replacements SET permissions = 'from_a_newer_release' "
+            "WHERE successor = ?",
+            (str(first.session_id),),
+        )
+
+    assert await rig.service.fresh_origin(first.session_id) is None
+    with pytest.raises(ValueError):
+        await rig.service.fresh_successor(source.session_id, rig.project)
+    assert len(await rig.store.list()) == 2
+
+
 async def test_fresh_refuses_changed_folder_before_launch(rig):
     source = (
         await rig.service.launch(

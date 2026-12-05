@@ -634,3 +634,29 @@ async def test_a_keyboard_that_fails_to_send_is_asked_again_on_the_next_press() 
     bot.fail = False
     await view.ensure_keyboard(bot, can_resume=True)
     assert len(bot.sent) == 1 and "reply_markup" in bot.sent[0]
+
+
+@pytest.mark.asyncio
+async def test_a_flood_answer_to_the_keyboard_holds_further_sends_until_it_runs_out() -> None:
+    """A `RetryAfter` on the keyboard used to be swallowed like any other fault, so every press
+    during the ban sent it again and earned a longer one."""
+    from telegram.error import RetryAfter
+
+    from remote_agents.adapters.telegram.flood import FloodGate
+
+    class _Flooded(_Bot):
+        async def send_message(self, **kwargs: object) -> SimpleNamespace:
+            self.sent.append(kwargs)
+            raise RetryAfter(30)
+
+    bot = _Flooded()
+    flood = FloodGate()
+    view = LiveView(
+        chat_id=CHAT, callbacks=CallbackStateStore(), anchors=ChatViewStore(), flood=flood
+    )
+
+    await view.ensure_keyboard(bot, can_resume=True)
+    await view.ensure_keyboard(bot, can_resume=True)
+
+    assert flood.held()
+    assert len(bot.sent) == 1, "the keyboard was sent again during Telegram's hold"

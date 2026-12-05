@@ -219,6 +219,10 @@ class ClaudeUsageApiReader:
             # `from None` hides the chain from a traceback; the object itself is dropped too,
             # so nothing that later inspects this fault can reach the transport's own text.
             fault.__context__ = None
+            # A failure is remembered for the memo window on purpose. Every fetch can block for
+            # the request timeout while holding the lock, so retrying on each read during an
+            # outage would stall every surface that asks. The panes refresh once a window, so
+            # the next refresh asks again; until then the fallback's reading stands.
             _LOG.debug("%s; answering with the fallback's reading", fault)
             self._remembered = (asked_at, None)
             return self._fallback.limits()

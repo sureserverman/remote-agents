@@ -143,9 +143,15 @@ class SQLiteSessionStore:
         ).fetchone()
         if row is None:
             return None
-        return FreshOrigin(
-            SessionId.parse(row[0]), Path(row[1]), PermissionPreset(row[2]) if row[2] else None
-        )
+        try:
+            permissions = PermissionPreset(row[2]) if row[2] else None
+        except ValueError:
+            # A preset this build does not know (a newer release's, or a damaged row). Every
+            # session's detail asks for its origin, so a raise here broke them all; an unknown
+            # origin instead makes Fresh refuse this one replacement, which fails closed.
+            _LOG.warning("fresh replacement %s has an unknown permission preset", successor)
+            return None
+        return FreshOrigin(SessionId.parse(row[0]), Path(row[1]), permissions)
 
     async def project_root_for(self, session_id: SessionId) -> Path | None:
         row = self._connection.execute(
