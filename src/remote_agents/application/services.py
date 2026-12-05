@@ -605,16 +605,20 @@ class SessionService:
                 ):
                     raise ValueError("Cannot verify the existing replacement.")
                 await self._store.bind_legacy_fresh(replacement, origin)
-            if saved is not None and saved != origin:
-                raise ValueError(
-                    f"Replacement {existing.display.rendered} has a different confirmed "
-                    "source, folder or permissions."
-                )
             if existing.state is SessionState.FAILED:
                 observed = await self._terminal.inspect(existing.session_id)
-                if observed is not None and observed.live:
-                    return existing
-            elif existing.state is not SessionState.ENDED:
+                live = observed is not None and observed.live
+            else:
+                live = existing.state is not SessionState.ENDED
+            if live:
+                # Only a replacement still in use is held to the origin confirmed now. A spent
+                # one is skipped whatever origin it recorded, or a source whose permissions
+                # changed after its replacement ended could never be given another.
+                if saved is not None and saved != origin:
+                    raise ValueError(
+                        f"Replacement {existing.display.rendered} has a different confirmed "
+                        "source, folder or permissions."
+                    )
                 return existing
             replacement = SessionId(uuid5(replacement.value, "fresh-session"))
         command = LaunchCommand(

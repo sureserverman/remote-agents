@@ -586,9 +586,16 @@ class PrivateBotBoundary:
         self.catalogue = self.backend.catalogue
         saved = self.anchors.entry(*self._entry_key)
         if saved:
+            try:
+                if saved.schedule:
+                    self._schedule_state.restore(saved.schedule)
+            except (ValueError, KeyError, TypeError) as error:
+                # A draft saved by another release, or a damaged row, must not stop the bot from
+                # starting: the owner loses one unfinished entry and starts it again.
+                _LOG.warning("dropped a saved guided entry that no longer reads: %s", error)
+                self._save_entry(None)
+                return
             self._awaiting_text[self._entry_key] = saved
-            if saved.schedule:
-                self._schedule_state.restore(saved.schedule)
 
     async def refresh_catalogue(self) -> None:
         """Re-read the projects so one created at runtime becomes selectable immediately.

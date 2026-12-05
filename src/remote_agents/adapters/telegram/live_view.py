@@ -348,14 +348,20 @@ class LiveView:
         async with self._publication:
             if self._keyboard_resume == can_resume and not restore:
                 return
-            message_id = await self.send_apart(
-                bot,
-                {
-                    "text": "Navigation · Use /start to restore the keyboard.",
-                    "reply_markup": navigation_keyboard(can_resume),
-                    "disable_notification": True,
-                },
-            )
+            try:
+                message_id = await self.send_apart(
+                    bot,
+                    {
+                        "text": "Navigation · Use /start to restore the keyboard.",
+                        "reply_markup": navigation_keyboard(can_resume),
+                        "disable_notification": True,
+                    },
+                )
+            except TelegramError as error:
+                # The press still draws its screen; the keyboard is asked again on the next one,
+                # because the flag below is left as it was.
+                _LOG.warning("navigation keyboard was not sent: %s", error)
+                return
             self._anchors.record_carrier(self._chat_id, message_id)
             self._keyboard_resume = can_resume
             await self.sweep_cleanup(bot)

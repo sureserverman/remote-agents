@@ -610,3 +610,27 @@ async def test_cleanup_flood_hold_survives_restart_until_telegram_allows_retry(
     assert bot.deleted == [{"chat_id": CHAT, "message_id": 17}]
     assert not bot.sent
     db.close()
+
+
+@pytest.mark.asyncio
+async def test_a_keyboard_that_fails_to_send_is_asked_again_on_the_next_press() -> None:
+    """A failed keyboard send must not stop the press from drawing its screen."""
+    from telegram.error import NetworkError
+
+    class _Failing(_Bot):
+        fail = True
+
+        async def send_message(self, **kwargs: object) -> SimpleNamespace:
+            if self.fail:
+                raise NetworkError("connection reset")
+            return await super().send_message(**kwargs)
+
+    bot = _Failing()
+    view = _view()
+
+    await view.ensure_keyboard(bot, can_resume=True)
+    assert not bot.sent
+
+    bot.fail = False
+    await view.ensure_keyboard(bot, can_resume=True)
+    assert len(bot.sent) == 1 and "reply_markup" in bot.sent[0]

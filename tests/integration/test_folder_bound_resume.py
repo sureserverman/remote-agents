@@ -656,6 +656,38 @@ async def test_fresh_launch_keeps_folder_preset_and_durable_identity(rig, outsid
     assert len(await rig.store.list()) == 2
 
 
+async def test_fresh_after_an_ended_replacement_with_another_origin_opens_a_new_one(
+    rig, monkeypatch
+):
+    """A spent replacement is skipped whatever origin it recorded. Its saved origin used to be
+    compared first, so changing the source's permissions after the first replacement ended made
+    Fresh refuse that source for good (release review, 2026-12-05)."""
+    source = (
+        await rig.service.launch(
+            LaunchCommand(PROJECT, CODEX, "plan", permissions=PermissionPreset.ASK)
+        )
+    ).record
+    first = await rig.service.fresh_successor(source.session_id, rig.project)
+    await rig.store.record_event(first.session_id, LifecycleEvent.RECONCILED_TERMINAL_MISSING)
+    assert (await rig.store.get(first.session_id)).state is SessionState.ENDED
+    # The owner changes the source's permissions after the first replacement ended.
+    resolve = rig.service._resolve_permissions  # noqa: SLF001
+
+    async def full_access(profile_id, requested, inherit_of):
+        if inherit_of == source.session_id:
+            return PermissionPreset.FULL_ACCESS
+        return await resolve(profile_id, requested, inherit_of)
+
+    monkeypatch.setattr(rig.service, "_resolve_permissions", full_access)
+
+    second = await rig.service.fresh_successor(source.session_id, rig.project)
+
+    assert second.session_id not in {source.session_id, first.session_id}
+    assert (await rig.service.fresh_origin(second.session_id)).permissions is (
+        PermissionPreset.FULL_ACCESS
+    )
+
+
 async def test_fresh_refuses_changed_folder_before_launch(rig):
     source = (
         await rig.service.launch(

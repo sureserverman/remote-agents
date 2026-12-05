@@ -235,3 +235,17 @@ def test_the_bot_handles_updates_sequentially() -> None:
         "the other's message, force stop among them. If throughput really needs this, the "
         "token binding has to stop being chat-scoped first."
     )
+
+
+def test_a_saved_entry_that_no_longer_reads_is_dropped_at_startup() -> None:
+    """A guided entry's schedule draft is restored when the bot is built. One saved by another
+    release, or a damaged row, used to raise there and stop the bot from starting at all."""
+    from remote_agents.ports.chat_view import GuidedEntry
+
+    anchors = ChatViewStore()
+    anchors.save_entry(OWNER, CHAT, GuidedEntry("schedule.message", "", schedule="{not json"))
+
+    bot = build_private_bot(OWNER, CHAT, backend=backend_for(), anchors=anchors)
+
+    assert anchors.entry(OWNER, CHAT) is None
+    assert bot.anchors is anchors
