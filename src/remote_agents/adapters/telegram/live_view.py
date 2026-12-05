@@ -348,6 +348,10 @@ class LiveView:
         async with self._publication:
             if self._keyboard_resume == can_resume and not restore:
                 return
+            if restore:
+                # /start says the keyboard is gone from the client, whatever the flag says. Forget
+                # it until a send succeeds, or a restore skipped or failed below is never retried.
+                self._keyboard_resume = None
             if self._flood.held():
                 # Telegram asked us to wait; a send now only earns a longer ban. The flag stays
                 # unset, so the first press after the hold sends the keyboard.

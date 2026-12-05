@@ -705,7 +705,7 @@ async def test_an_unknown_stored_preset_reads_as_no_origin_and_fresh_fails_close
         )
 
     assert await rig.service.fresh_origin(first.session_id) is None
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="different confirmed source"):
         await rig.service.fresh_successor(source.session_id, rig.project)
     assert len(await rig.store.list()) == 2
 
