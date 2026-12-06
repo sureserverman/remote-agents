@@ -60,6 +60,19 @@ def _normalised(capture: str) -> str:
     return "\n".join(line.rstrip() for line in plain.splitlines() if line.strip())
 
 
+def _screen(capture: str, declared: ComposerScreen) -> str:
+    """`_normalised`, less the lines the agent declares as decoration -- what every one of its
+    patterns is matched against, so none can see a rule the agent may add, move or drop."""
+    screen = _normalised(capture)
+    if not declared.decorations:
+        return screen
+    return "\n".join(
+        line
+        for line in screen.splitlines()
+        if not any(re.search(pattern, line) for pattern in declared.decorations)
+    )
+
+
 def _without_ghost(capture: str) -> str:
     """A styled capture with every dim (SGR 2) run removed, then its styling.
 
@@ -123,9 +136,9 @@ def _draft(screen: str, declared: ComposerScreen) -> str | None:
 
 def _held(capture: str, declared: ComposerScreen) -> str | None:
     """The composer's draft, with a dim suggestion read as the empty composer it sits in."""
-    draft = _draft(_normalised(capture), declared)
+    draft = _draft(_screen(capture, declared), declared)
     if draft and "\x1b[" in capture:
-        unghosted = _draft(_normalised(_without_ghost(capture)), declared)
+        unghosted = _draft(_screen(_without_ghost(capture), declared), declared)
         if unghosted == "":
             return ""
     return draft
@@ -155,7 +168,7 @@ def dialog_on_screen(capture: str, descriptor: ProviderDescriptor) -> bool:
     Whether an agent can raise one mid-session has not been measured; if it did, this catches it.
     """
     declared = descriptor.composer
-    return declared is not None and _found(declared.dialogs, _normalised(capture))
+    return declared is not None and _found(declared.dialogs, _screen(capture, declared))
 
 
 def owner_dialog(capture: str, descriptor: ProviderDescriptor) -> OwnerDialog | None:
@@ -168,7 +181,7 @@ def owner_dialog(capture: str, descriptor: ProviderDescriptor) -> OwnerDialog | 
     declared = descriptor.composer
     if declared is None or not declared.owner_dialogs:
         return None
-    screen = _normalised(capture)
+    screen = _screen(capture, declared)
     return next(
         (
             dialog
@@ -188,7 +201,7 @@ def in_shell_mode(capture: str, descriptor: ProviderDescriptor) -> bool:
     declared = descriptor.composer
     if declared is None or declared.shell is None:
         return False
-    return re.search(declared.shell, _normalised(capture), re.MULTILINE) is not None
+    return re.search(declared.shell, _screen(capture, declared), re.MULTILINE) is not None
 
 
 def shell_line_refusal(
@@ -217,7 +230,7 @@ def stale_shell_line(capture: str, descriptor: ProviderDescriptor, start: str) -
     declared = descriptor.composer
     if declared is None or declared.shell is None or dialog_on_screen(capture, descriptor):
         return False
-    found = re.search(declared.shell, _normalised(capture), re.MULTILINE)
+    found = re.search(declared.shell, _screen(capture, declared), re.MULTILINE)
     return found is not None and "".join(start.split()) in "".join(found.group(0).split())
 
 
@@ -252,7 +265,7 @@ def classify(
     it is consulted after the dialog and composer checks, and never makes a screen IDLE.
     """
     declared = descriptor.composer
-    screen = _normalised(capture)
+    screen = _normalised(capture) if declared is None else _screen(capture, declared)
     if declared is None or not screen.strip():
         return PaneState.UNKNOWN
     if _found(declared.dialogs, screen):
@@ -312,7 +325,7 @@ def transcript_above_box(capture: str, descriptor: ProviderDescriptor) -> str | 
     declared = descriptor.composer
     if declared is None:
         return None
-    screen = _normalised(capture)
+    screen = _screen(capture, declared)
     box = None
     for box in re.finditer(declared.composer, screen, re.MULTILINE):
         pass
@@ -329,7 +342,7 @@ def turn_ended(capture: str, descriptor: ProviderDescriptor, title: str = "") ->
     declared = descriptor.composer
     if declared is None:
         return False
-    screen = _normalised(capture)
+    screen = _screen(capture, declared)
     box = None
     for box in re.finditer(declared.composer, screen, re.MULTILINE):
         pass
@@ -363,7 +376,7 @@ def busy_on_screen(capture: str, descriptor: ProviderDescriptor) -> bool:
     """Whether the capture shows the line the agent draws only while a turn runs
     (`ComposerScreen.running_turn`)."""
     declared = descriptor.composer
-    return declared is not None and _found(declared.running_turn, _normalised(capture))
+    return declared is not None and _found(declared.running_turn, _screen(capture, declared))
 
 
 def prompt_refusal(state: PaneState, capture: str, descriptor: ProviderDescriptor) -> PromptReason:
@@ -400,7 +413,7 @@ def enter_refusal(capture: str, descriptor: ProviderDescriptor, text: str) -> Pr
         return PromptReason.DIALOG
     if state is not PaneState.COMPOSING:
         return PromptReason.DRAFT_NOT_SEEN
-    screen = _normalised(capture)
+    screen = _screen(capture, declared)
     draft = _held(capture, declared) or ""
     folded = any(re.fullmatch(pattern, draft) for pattern in declared.folded)
     if not (folded or _same_text(draft, text)):

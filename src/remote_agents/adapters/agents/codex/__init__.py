@@ -19,6 +19,7 @@ from remote_agents.adapters.agents.codex.thread_settings import CodexThreadPermi
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.provider_descriptor import (
+    HORIZONTAL_RULE,
     AgentDaemon,
     ComposerScreen,
     HookReviewDialog,
@@ -186,6 +187,8 @@ def descriptor() -> ProviderDescriptor:
             # `Esc` aborted it (`turn_aborted`, reason `interrupted`) and left the composer
             # empty. Measured 2026-09-28 in a disposable CODEX_HOME.
             interrupt=("Escape",),
+            # 0.174.0 draws a full-width rule above and below the composer (`idle_0174.md`).
+            decorations=(HORIZONTAL_RULE,),
         ),
         # Measured 2026-09-28 (`docs/acceptance-2026-09-28-limit-screens.md`); read off the pane
         # by the limit-screen watch, because this agent reports no limit event of its own.

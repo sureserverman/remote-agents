@@ -12,7 +12,11 @@ from remote_agents.adapters.agents.opencode.sessions import (
 )
 from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
 from remote_agents.domain.models import ProfileId, ProjectId
-from remote_agents.ports.provider_descriptor import ComposerScreen, ProviderDescriptor
+from remote_agents.ports.provider_descriptor import (
+    HORIZONTAL_RULE,
+    ComposerScreen,
+    ProviderDescriptor,
+)
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
 
@@ -87,6 +91,8 @@ def descriptor() -> ProviderDescriptor:
             busy=(r"^[ \t]*\S+[ \t]+esc interrupt",),
             dialogs=(r"△ Permission required", r"Allow once +Allow always +Reject"),
             draft_line=r"^[ \t]*┃",
+            # None measured yet; declared so a rule added around the box changes no reading.
+            decorations=(HORIZONTAL_RULE,),
         ),
         # No handoff writer is ported to OpenCode (engineering-skills DEC-045), so nothing
         # could adopt a handoff: its sessions never roll over (BL-123).

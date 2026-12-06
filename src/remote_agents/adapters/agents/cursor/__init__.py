@@ -12,7 +12,13 @@ from remote_agents.adapters.agents.cursor.sessions import CursorSessionCatalogue
 from remote_agents.adapters.agents.cursor.usage import CursorUsageReader
 from remote_agents.adapters.agents.cursor.usage_api import CursorUsageApiReader
 from remote_agents.domain.models import ProfileId, ProjectId
-from remote_agents.ports.provider_descriptor import ComposerScreen, ProviderDescriptor, TrustDialog
+from remote_agents.ports.provider_descriptor import (
+    BLOCK_BAND,
+    HORIZONTAL_RULE,
+    ComposerScreen,
+    ProviderDescriptor,
+    TrustDialog,
+)
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
 
@@ -102,6 +108,9 @@ def descriptor(
             # The hint is tried first: `^\s*` matched first would swallow the leading run of a
             # line holding the hint alone, leaving `ctrl+c to stop` to read as the draft.
             draft_line=r"\s{2,}ctrl\+c to stop\s*$|^\s*",
+            # Build2026.10.22 draws a half-block band above and below the composer
+            # (`idle_20261022.txt`), and its approval dialog holds a rule.
+            decorations=(HORIZONTAL_RULE, BLOCK_BAND),
             # Shell mode puts `!` where `→` was (`stop_sequence/cursor_shell_mode_*.txt`).
             shell=(
                 r"^  ! [^\n]*(?:\n    [^\n]*)*?"

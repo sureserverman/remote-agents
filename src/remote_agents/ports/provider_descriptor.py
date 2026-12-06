@@ -111,6 +111,15 @@ class OwnerDialog:
     names: str
 
 
+HORIZONTAL_RULE = r"^[ \t]*[─━═]{3,}[ \t]*$"
+"""A line that is nothing but a horizontal rule (Codex 0.174 draws one above and below its
+composer; Cursor draws one inside its approval dialog)."""
+
+BLOCK_BAND = r"^[ \t]*[▄▀]+[ \t]*$"
+"""A line that is nothing but half blocks (Cursor Build2026.10.22 draws one above and below its
+composer)."""
+
+
 @dataclass(frozen=True, slots=True)
 class ComposerScreen:
     """How one agent draws its composer, busy state and dialogs, so a capture can be classified.
@@ -181,6 +190,13 @@ class ComposerScreen:
     """What is stripped from each draft line before the lines are compared: its margin
     (OpenCode draws its composer inside a `┃` box), and any hint the agent draws on the composer
     line itself (Cursor's right-aligned `ctrl+c to stop`)."""
+    decorations: tuple[str, ...] = ()
+    """Patterns (one line each) for lines the agent draws only to decorate its layout -- a
+    full-width rule, a block band -- removed from the screen before any pattern above is
+    matched. Codex 0.174 added a rule above and below its composer and no pane of it was read
+    until each pattern learned it (v0.76.3); a declared decoration is one the next update may
+    add, move or drop without changing a reading. Only for an agent none of whose patterns name
+    such a line: Claude's composer is found by the rules framing it, so it declares none."""
     shell: str | None = None
     """A pattern (multiline) that matches, at the very end of the capture, the composer in shell
     mode (`!`), where whatever is submitted runs as a shell command. None when the agent has no
