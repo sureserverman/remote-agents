@@ -401,7 +401,7 @@ def local_context(config, connection, paths: ProductionPaths):
     from remote_agents.adapters.tui.attach import HostingMode, hosting_mode
     from remote_agents.adapters.tui.context import FEED_LIMIT, TuiContext
 
-    projects = ProjectCatalogueProvider(config.registry_path, config.dev_root)
+    projects = ProjectCatalogueProvider(config.registry_path)
     # One build, threaded — the same reason `_private_boundary` and `compose_backend` do it.
     # Fixing this inside `compose_backend` alone left both production paths building a second,
     # ceiling-less set, because each hands it a runtime it had already built.

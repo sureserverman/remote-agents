@@ -2719,12 +2719,10 @@ read as degraded, which drops **every** registered project from the catalogue at
 further `add-project` calls to refuse to extend it. Restore the copy if the doctor check does not
 report the expected count.
 
-De-registration alone does not withdraw a project from the control plane. The catalogue merges the
-registry with bounded discovery under the development root, so a project whose directory still
-exists reappears as an unregistered entry and stays selectable for launch. The same is true of
-setting `enabled` to `false`, which additionally leaves the path permanently claimed against a
-future `add-project`. Removing the project directory is what actually withdraws it, and it should
-be done only after inspecting the contents.
+De-registration withdraws a project from the control plane. The catalogue lists the registry
+alone (DEC-156), so a de-registered project is no longer listed or launchable, and its directory
+is left untouched. Setting `enabled` to `false` does the same, and additionally leaves the path
+permanently claimed against a future `add-project`.
 
 ## Rollback and local recovery
 

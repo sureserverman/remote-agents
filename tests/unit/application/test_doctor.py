@@ -15,7 +15,6 @@ def test_doctor_reports_counts_and_any_unready_core_dependency() -> None:
     report = doctor(
         database_ready=False,
         registered_projects=2,
-        discovered_projects=3,
         catalogue_projects=4,
         registry_error="registry_invalid",
         fake_terminal=True,
@@ -26,7 +25,6 @@ def test_doctor_reports_counts_and_any_unready_core_dependency() -> None:
         "database": {"ready": False},
         "projects": {
             "registered": 2,
-            "discovered": 3,
             "catalogue": 4,
             "registry_ready": False,
             "degraded_reason": "registry_invalid",
@@ -102,14 +100,13 @@ def test_production_doctor_keeps_agents_available_when_version_reporting_fails()
         service_ready=True,
         profiles=profiles,
         registered_projects=2,
-        discovered_projects=3,
         catalogue_projects=4,
     )
 
     assert report["healthy"] is True
     assert report["components"]["profiles"] == {"status": "healthy", "reason": None}
     assert report["components"]["telegram"] == {"status": "healthy", "reason": None}
-    assert report["projects"] == {"registered": 2, "discovered": 3, "catalogue": 4}
+    assert report["projects"] == {"registered": 2, "catalogue": 4}
     assert report["profiles"][1]["id"] == "codex"
 
 
@@ -127,7 +124,6 @@ def test_console_capability_is_reported_and_never_moves_the_verdict() -> None:
             ProfileCompatibility(ProfileId("claude"), True, "claude 1.2.3", "AVAILABLE", None),
         ),
         registered_projects=1,
-        discovered_projects=1,
         catalogue_projects=1,
         tmux_console_ready=False,
     )
@@ -148,7 +144,6 @@ def _healthy_doctor(**console) -> dict:
             ProfileCompatibility(ProfileId("claude"), True, "claude 1.2.3", "AVAILABLE", None),
         ),
         registered_projects=1,
-        discovered_projects=1,
         catalogue_projects=1,
         tmux_console_ready=True,
         **console,
@@ -215,7 +210,6 @@ def test_production_doctor_blocks_a_missing_agent_executable() -> None:
             ProfileCompatibility(ProfileId("codex"), False, None, "BLOCKED", "executable_missing"),
         ),
         registered_projects=2,
-        discovered_projects=3,
         catalogue_projects=4,
     )
 
@@ -252,7 +246,6 @@ def test_production_doctor_stays_healthy_when_only_some_agents_are_installed() -
             ProfileCompatibility(ProfileId("codex"), False, None, "BLOCKED", "executable_missing"),
         ),
         registered_projects=2,
-        discovered_projects=3,
         catalogue_projects=4,
     )
 
@@ -272,7 +265,6 @@ def test_production_doctor_refuses_health_when_no_agent_can_be_launched() -> Non
             ProfileCompatibility(ProfileId("codex"), False, None, "BLOCKED", "executable_missing"),
         ),
         registered_projects=2,
-        discovered_projects=3,
         catalogue_projects=4,
     )
 
@@ -298,7 +290,6 @@ def test_production_doctor_refuses_health_for_a_config_the_code_cannot_load() ->
         service_ready=True,
         profiles=(ProfileCompatibility(ProfileId("codex"), True, None, "AVAILABLE", None),),
         registered_projects=2,
-        discovered_projects=3,
         catalogue_projects=4,
         config_drift={"readable": False, "missing": ["activity_poll_seconds"], "unknown": []},
     )
@@ -320,7 +311,6 @@ def _healthy_production(**overrides):
         "service_ready": True,
         "profiles": (ProfileCompatibility(ProfileId("claude"), True, "1.0", "AVAILABLE", None),),
         "registered_projects": 1,
-        "discovered_projects": 1,
         "catalogue_projects": 1,
     }
     return production_doctor(**(arguments | overrides))
@@ -374,7 +364,6 @@ def _ready_report(**overrides):
             ProfileCompatibility(ProfileId("claude"), True, "claude 1.2.3", "AVAILABLE", None),
         ),
         registered_projects=1,
-        discovered_projects=1,
         catalogue_projects=1,
     )
     arguments.update(overrides)
@@ -446,7 +435,6 @@ def test_kept_worktrees_are_listed_with_their_reasons_and_never_move_the_verdict
             ProfileCompatibility(ProfileId("claude"), True, "claude 1.2.3", "AVAILABLE", None),
         ),
         registered_projects=1,
-        discovered_projects=1,
         catalogue_projects=1,
         worktrees=kept,
     )
@@ -471,7 +459,6 @@ def test_doctor_counts_permission_failures_without_moving_the_verdict() -> None:
             service_ready=True,
             profiles=(),
             registered_projects=1,
-            discovered_projects=1,
             catalogue_projects=1,
             **fields,
         )
@@ -626,7 +613,6 @@ def test_a_stale_opencode_plugin_is_reported_as_plain_data() -> None:
         service_ready=True,
         profiles=(),
         registered_projects=0,
-        discovered_projects=0,
         catalogue_projects=0,
         opencode_plugin=line,
     )
@@ -643,7 +629,6 @@ def test_no_opencode_plugin_line_omits_the_key() -> None:
         service_ready=True,
         profiles=(),
         registered_projects=0,
-        discovered_projects=0,
         catalogue_projects=0,
     )
 

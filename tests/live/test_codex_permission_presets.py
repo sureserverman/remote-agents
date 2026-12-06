@@ -274,7 +274,7 @@ class _Drill:
 
         config = load_config(paths.config_path)
         self.connection = open_database(paths.database_path, migrations=MIGRATIONS)
-        self.projects = ProjectCatalogueProvider(config.registry_path, config.dev_root)
+        self.projects = ProjectCatalogueProvider(config.registry_path)
         self.projects.refresh()
         #: Each permission try's steps, wall-clock stamped, for the diagnosis to print.
         self.tries: list[str] = []

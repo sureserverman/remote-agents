@@ -53,7 +53,7 @@ def test_a_created_project_reaches_a_running_catalogue_and_is_then_removed() -> 
         item for item in FilesystemProjectWorkspace(config.dev_root).areas() if item == "infra"
     )
     registry_before = config.registry_path.read_bytes()
-    provider = ProjectCatalogueProvider(config.registry_path, config.dev_root)
+    provider = ProjectCatalogueProvider(config.registry_path)
     before = provider.refresh().catalogue
     assert _SCRATCH not in {project.name for project in before}
 
@@ -84,9 +84,7 @@ async def test_a_terminal_launch_attaches_and_stops_from_a_second_connection() -
     project = next(
         (
             item
-            for item in ProjectCatalogueProvider(config.registry_path, config.dev_root)
-            .refresh()
-            .catalogue
+            for item in ProjectCatalogueProvider(config.registry_path).refresh().catalogue
             if item.name == "remote-agents"
         ),
         None,
@@ -117,7 +115,7 @@ async def test_a_terminal_launch_attaches_and_stops_from_a_second_connection() -
 
         assert context.attach_argv(str(record.session_id)) == attach_argv(record.session_id)
 
-        service_paths = ProjectCatalogueProvider(config.registry_path, config.dev_root).paths
+        service_paths = ProjectCatalogueProvider(config.registry_path).paths
         service_runtime = _local_runtime(
             config, paths, service_paths, folder_for=SessionFolders(service_paths, None).folder_for
         )

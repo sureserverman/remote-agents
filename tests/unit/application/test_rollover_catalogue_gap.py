@@ -296,7 +296,7 @@ def _provider(tmp_path: Path) -> tuple[ProjectCatalogueProvider, Path, Path]:
     )
     dev = tmp_path / "dev"
     dev.mkdir()
-    return ProjectCatalogueProvider(registry, dev), registry, registered
+    return ProjectCatalogueProvider(registry), registry, registered
 
 
 def test_a_degraded_registry_read_removes_no_project(tmp_path: Path) -> None:

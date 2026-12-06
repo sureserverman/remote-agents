@@ -394,7 +394,15 @@ async def test_the_composed_backend_adds_a_schedule_for_a_registered_project(
     from remote_agents.ports.schedules import Repeat, Schedule
 
     composition, paths, connection, ui = _composition(tmp_path, monkeypatch)
-    (tmp_path / "home" / "dev" / "infra" / "scheduled-project").mkdir(parents=True)
+    project = tmp_path / "home" / "dev" / "infra" / "scheduled-project"
+    project.mkdir(parents=True)
+    # The project list is the registry alone (DEC-156), so the project is registered.
+    (tmp_path / "home" / "registry.yaml").write_text(
+        "version: 1\nprojects:\n"
+        f"  - path: {project}\n    name: scheduled-project\n    area: infra\n"
+        "    enabled: true\n    added: 2026-12-06\n",
+        encoding="utf-8",
+    )
     try:
         backend = composition.boundary.backend
         (project_id,) = (

@@ -709,7 +709,7 @@ def _compose(
     readiness, so a successor is typed its template only under its applied preset, as in
     production. Its applier reaches that home's daemon through the drill's wrapper
     (`_ThroughWrapper`), not the owner's; each step lands in `applier_tries`."""
-    projects = ProjectCatalogueProvider(config.registry_path, config.dev_root)
+    projects = ProjectCatalogueProvider(config.registry_path)
     descriptors = provider_descriptors(
         claude_context_window=(
             config.claude_context_window if config.claude_context_window_stated else None

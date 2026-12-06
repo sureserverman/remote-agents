@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from remote_agents.adapters.projects.discovery import DiscoveredProject
 from remote_agents.adapters.projects.registry import RegisteredProject
 from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.application.commands import (
@@ -108,7 +107,7 @@ async def test_core_fake_lifecycle(tmp_path: Path) -> None:
     project_path.mkdir(parents=True)
     catalogue = build_catalogue(
         (RegisteredProject(project_path, "opaque-editor", "writing"),),
-        (DiscoveredProject(project_path, "opaque-editor", "writing"),),
+        (),
     )
     assert [(project.name, project.group) for project in catalogue] == [
         ("opaque-editor", "Registered")

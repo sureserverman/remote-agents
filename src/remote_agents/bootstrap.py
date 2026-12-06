@@ -27,7 +27,6 @@ from remote_agents.adapters.agents.registry import (
     remove_agent_hooks,
 )
 from remote_agents.adapters.agents.thread_binding import FileThreadBindings
-from remote_agents.adapters.projects.discovery import discover_projects
 from remote_agents.adapters.projects.registry import load_registry
 from remote_agents.adapters.sqlite.database import (
     database_is_ready,
@@ -816,7 +815,7 @@ def _kept_worktrees(config) -> tuple[tuple[str, str, str], ...] | None:
     try:
         if not database_is_ready(config.database_path):
             return None
-        catalogue = ProjectCatalogueProvider(config.registry_path, config.dev_root)
+        catalogue = ProjectCatalogueProvider(config.registry_path)
         catalogue.refresh()
         connection = sqlite3.connect(f"{config.database_path.resolve().as_uri()}?mode=ro", uri=True)
         try:
@@ -963,8 +962,7 @@ def _doctor_report(paths: ProductionPaths, config, drift: dict[str, object]) -> 
     and `doctor` and `onboard` cannot disagree about what a healthy host is.
     """
     registry = load_registry(config.registry_path)
-    discovered = discover_projects(config.dev_root)
-    catalogue = ProjectCatalogueProvider(config.registry_path, config.dev_root).refresh()
+    catalogue = ProjectCatalogueProvider(config.registry_path).refresh()
     profiles = probe_profiles(
         closed_profiles(),
         resolve=lambda executable: _resolve_profile_executable(executable, paths.home),
@@ -985,7 +983,6 @@ def _doctor_report(paths: ProductionPaths, config, drift: dict[str, object]) -> 
         service_ready=_command_succeeds(supervisor.liveness_command()),
         profiles=profiles,
         registered_projects=len(registry.projects),
-        discovered_projects=len(discovered),
         catalogue_projects=len(catalogue.catalogue),
         # Carried on the healthy path too, so a green report says the config *was* compared
         # rather than leaving the operator to infer it from the absence of a complaint. Silence

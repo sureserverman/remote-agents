@@ -29,7 +29,6 @@ from remote_agents.adapters.agents.registry import (
 )
 from remote_agents.adapters.agents.thread_binding import FileThreadBindings
 from remote_agents.adapters.git.checkout import GitCli
-from remote_agents.adapters.projects.discovery import discover_projects
 from remote_agents.adapters.projects.registry import load_registry
 from remote_agents.adapters.projects.registry_writer import RegistryProjectRecorder
 from remote_agents.adapters.projects.workspace import FilesystemProjectWorkspace
@@ -99,15 +98,14 @@ class ProjectCatalogueSnapshot:
 
 
 class ProjectCatalogueProvider:
-    """Re-read the registry and discovery so a new project needs no service restart.
+    """Re-read the registry so a new project needs no service restart.
 
     The path mapping is mutated in place rather than replaced, so every consumer holding
     it — the terminal and the provider conversation catalogues — observes one live view.
     """
 
-    def __init__(self, registry_path: Path, dev_root: Path) -> None:
+    def __init__(self, registry_path: Path) -> None:
         self._registry_path = registry_path
-        self._dev_root = dev_root
         self._paths: dict[ProjectId, Path] = {}
         self._snapshot = ProjectCatalogueSnapshot((), None)
         # The bot and the rollover pass both refresh on worker threads: one at a time, or an
@@ -130,7 +128,7 @@ class ProjectCatalogueProvider:
             return self._refresh(prune=False)
 
     def refresh(self) -> ProjectCatalogueSnapshot:
-        """Rebuild the catalogue and path mapping from the current registry and filesystem.
+        """Rebuild the catalogue and path mapping from the current registry.
 
         A degraded registry read adds and never removes: it cannot say a project left, and a
         project missing from the mapping loses its rollovers."""
@@ -138,11 +136,13 @@ class ProjectCatalogueProvider:
             return self._refresh(prune=True)
 
     def _refresh(self, *, prune: bool) -> ProjectCatalogueSnapshot:
+        # The registry is the whole project list: a folder under the development root that is
+        # not registered -- a worktree left beside its repository, a test's scratch folder -- is
+        # not a project, and is neither listed nor launchable.
         registry = load_registry(self._registry_path)
-        discovered = discover_projects(self._dev_root)
         resolved: dict[ProjectId, Path] = {}
         offerable = []
-        for project in (*registry.projects, *discovered):
+        for project in registry.projects:
             canonical = _resolved_project_path(project.path)
             if canonical is None:
                 _LOG.warning("skipping catalogued project whose directory is unreachable")
@@ -150,8 +150,7 @@ class ProjectCatalogueProvider:
             resolved[ProjectId(_opaque_id(canonical))] = canonical
             offerable.append(project)
         registered = [project for project in registry.projects if project in offerable]
-        found = [project for project in discovered if project in offerable]
-        catalogue = build_catalogue(registered, found, registry_error=registry.error)
+        catalogue = build_catalogue(registered, (), registry_error=registry.error)
         if registry.error is not None:
             _LOG.warning("project registry is degraded: %s", registry.error)
         self._publish(resolved, prune=prune and registry.error is None)
@@ -485,7 +484,7 @@ def compose_backend(
     # runtime is imported at call time rather than at module scope.
     from remote_agents.composition.tui import _local_runtime
 
-    projects = projects or ProjectCatalogueProvider(config.registry_path, config.dev_root)
+    projects = projects or ProjectCatalogueProvider(config.registry_path)
     catalogue = projects.refresh().catalogue
     # The registry is the one per-provider capability source (ARCH-04). The ceiling reaches
     # Claude's reader only when the owner stated it (DEC-061 — a reader supplying its own

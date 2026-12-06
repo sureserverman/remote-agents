@@ -79,7 +79,7 @@ def _opaque_id(path: Path) -> str:
 def test_refresh_exposes_a_created_project_without_a_restart(
     dev_root: Path, registry_path: Path
 ) -> None:
-    provider = ProjectCatalogueProvider(registry_path, dev_root)
+    provider = ProjectCatalogueProvider(registry_path)
     before = provider.refresh()
     assert "new-project" not in {project.name for project in before.catalogue}
 
@@ -95,7 +95,7 @@ def test_a_terminal_built_before_creation_resolves_the_new_project(
     dev_root: Path, registry_path: Path, tmp_path: Path
 ) -> None:
     """The terminal keeps the mapping it was constructed with, so it must be mutated live."""
-    provider = ProjectCatalogueProvider(registry_path, dev_root)
+    provider = ProjectCatalogueProvider(registry_path)
     provider.refresh()
     gateway = TmuxGateway(
         "remote-agents-test-catalogue", _StubRunner(), intent_directory=tmp_path / "intents"
@@ -141,7 +141,7 @@ def test_a_surviving_project_is_never_absent_during_a_refresh(
     dev_root: Path, registry_path: Path
 ) -> None:
     """Consumers read the shared map unlocked, so a refresh must never hide a live project."""
-    provider = ProjectCatalogueProvider(registry_path, dev_root)
+    provider = ProjectCatalogueProvider(registry_path)
     provider.refresh()
     existing_id = ProjectId(_opaque_id(dev_root / "infra" / "existing"))
     misses: list[str] = []
@@ -159,7 +159,7 @@ def test_a_surviving_project_is_never_absent_during_a_refresh(
 def test_refresh_drops_a_project_that_left_the_registry(
     dev_root: Path, registry_path: Path
 ) -> None:
-    provider = ProjectCatalogueProvider(registry_path, dev_root)
+    provider = ProjectCatalogueProvider(registry_path)
     created = _service(dev_root, registry_path).create(CreateProjectCommand("infra", "new-project"))
     provider.refresh()
     assert ProjectId(_opaque_id(created.path)) in provider.paths
@@ -176,7 +176,7 @@ def test_refresh_drops_a_project_that_left_the_registry(
 def test_the_shared_path_view_is_read_only_to_its_consumers(
     dev_root: Path, registry_path: Path
 ) -> None:
-    provider = ProjectCatalogueProvider(registry_path, dev_root)
+    provider = ProjectCatalogueProvider(registry_path)
     provider.refresh()
 
     with pytest.raises(TypeError):
@@ -186,7 +186,7 @@ def test_the_shared_path_view_is_read_only_to_its_consumers(
 def test_refresh_keeps_the_opaque_id_of_an_unchanged_project_stable(
     dev_root: Path, registry_path: Path
 ) -> None:
-    provider = ProjectCatalogueProvider(registry_path, dev_root)
+    provider = ProjectCatalogueProvider(registry_path)
     first = {project.name: project.opaque_id for project in provider.refresh().catalogue}
 
     _service(dev_root, registry_path).create(CreateProjectCommand("infra", "new-project"))
@@ -199,7 +199,7 @@ def test_refresh_skips_a_catalogued_directory_that_no_longer_exists(
     dev_root: Path, registry_path: Path
 ) -> None:
     """A stale registry entry must degrade one project, never the whole refresh."""
-    provider = ProjectCatalogueProvider(registry_path, dev_root)
+    provider = ProjectCatalogueProvider(registry_path)
     provider.refresh()
     (dev_root / "infra" / "existing").rmdir()
 
@@ -213,7 +213,7 @@ def test_refresh_skips_a_catalogued_directory_that_no_longer_exists(
 def test_refresh_reports_a_degraded_registry_without_raising(
     dev_root: Path, registry_path: Path
 ) -> None:
-    provider = ProjectCatalogueProvider(registry_path, dev_root)
+    provider = ProjectCatalogueProvider(registry_path)
     registry_path.write_text("version: 2\nprojects: []\n", encoding="utf-8")
 
     snapshot = provider.refresh()
@@ -227,7 +227,7 @@ async def test_a_session_launched_before_a_refresh_survives_it_intact(
     """Adding a project must not disturb a session already running against another one."""
     connection = open_database(tmp_path / "sessions.sqlite3")
     try:
-        provider = ProjectCatalogueProvider(registry_path, dev_root)
+        provider = ProjectCatalogueProvider(registry_path)
         provider.refresh()
         store = SQLiteSessionStore(connection)
         service = SessionService(store, FakeTerminal())
@@ -253,7 +253,7 @@ async def test_a_session_launched_before_a_refresh_survives_it_intact(
 async def test_boundary_refresh_replaces_the_catalogue_and_clears_cached_views(
     dev_root: Path, registry_path: Path
 ) -> None:
-    provider = ProjectCatalogueProvider(registry_path, dev_root)
+    provider = ProjectCatalogueProvider(registry_path)
     boundary = build_private_bot(
         1,
         2,
@@ -308,7 +308,7 @@ def _usage(opaque_id: str, count: int, days_ago: int) -> ProjectUsage:
 
 
 async def _ranked_boundary(dev_root: Path, registry_path: Path, usage) -> PrivateBotBoundary:
-    provider = ProjectCatalogueProvider(registry_path, dev_root)
+    provider = ProjectCatalogueProvider(registry_path)
     launcher = _UsageLauncher(usage)
     boundary = build_private_bot(
         1,
@@ -335,7 +335,7 @@ async def test_ranked_catalogue_puts_the_recently_used_project_first_everywhere(
     catalogue is sorted" is not the claim the owner cares about.
     """
     _service(dev_root, registry_path).create(CreateProjectCommand("infra", "new-project"))
-    provider = ProjectCatalogueProvider(registry_path, dev_root)
+    provider = ProjectCatalogueProvider(registry_path)
     catalogue = provider.refresh().catalogue
     newest = next(project for project in catalogue if project.name == "new-project")
     assert catalogue[0].name != "new-project", "unranked, it is not already first"
@@ -365,7 +365,7 @@ async def test_a_ranked_catalogue_is_re_read_on_the_next_refresh(
     ranking does not outlive the day.
     """
     _service(dev_root, registry_path).create(CreateProjectCommand("infra", "new-project"))
-    provider = ProjectCatalogueProvider(registry_path, dev_root)
+    provider = ProjectCatalogueProvider(registry_path)
     catalogue = provider.refresh().catalogue
     newest = next(project for project in catalogue if project.name == "new-project")
     existing = next(project for project in catalogue if project.name == "existing")
@@ -416,7 +416,7 @@ class _CountingSource:
 def _picker_boundary(
     dev_root: Path, registry_path: Path
 ) -> tuple[PrivateBotBoundary, _CountingSource]:
-    provider = ProjectCatalogueProvider(registry_path, dev_root)
+    provider = ProjectCatalogueProvider(registry_path)
     source = _CountingSource(provider)
     boundary = build_private_bot(
         1,
@@ -490,7 +490,7 @@ async def test_an_unranked_catalogue_survives_a_host_with_no_session_use_case(
     is actually covered here, and all this ever constructed, is a host that wired no
     session use case at all.
     """
-    provider = ProjectCatalogueProvider(registry_path, dev_root)
+    provider = ProjectCatalogueProvider(registry_path)
     unranked = provider.refresh().catalogue
     boundary = build_private_bot(
         1,
@@ -503,3 +503,19 @@ async def test_an_unranked_catalogue_survives_a_host_with_no_session_use_case(
     await boundary.refresh_catalogue()
 
     assert boundary.catalogue == unranked
+
+
+def test_the_catalogue_lists_registered_projects_and_no_other_folder(
+    dev_root: Path, registry_path: Path
+) -> None:
+    # The registry is the project list. A folder that only sits under the development root --
+    # a git worktree left beside its repository, a test's scratch folder, a misplaced copy --
+    # is not a project, so it is neither listed nor launchable.
+    stray = dev_root / "infra" / "existing-feature"
+    stray.mkdir()
+
+    provider = ProjectCatalogueProvider(registry_path)
+    snapshot = provider.refresh()
+
+    assert [(entry.area, entry.name) for entry in snapshot.catalogue] == [("infra", "existing")]
+    assert ProjectId(_opaque_id(stray)) not in provider.paths

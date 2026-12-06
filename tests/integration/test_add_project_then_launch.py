@@ -103,7 +103,7 @@ async def test_a_project_created_in_the_wizard_launches_through_the_ordinary_pat
     """Creating and launching share one catalogue, so prove the whole journey, not the seam."""
     connection = open_database(tmp_path / "sessions.sqlite3")
     try:
-        provider = ProjectCatalogueProvider(registry_path, dev_root)
+        provider = ProjectCatalogueProvider(registry_path)
         terminal = FakeTerminal()
         boundary = build_private_bot(
             OWNER,

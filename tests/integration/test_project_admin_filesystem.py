@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from remote_agents.adapters.projects import registry_writer
-from remote_agents.adapters.projects.discovery import discover_projects
 from remote_agents.adapters.projects.registry import load_registry
 from remote_agents.adapters.projects.registry_writer import RegistryProjectRecorder
 from remote_agents.adapters.projects.workspace import FilesystemProjectWorkspace
@@ -71,7 +70,7 @@ def test_created_project_reaches_the_catalogue_as_a_registered_entry(
     _service(dev_root, registry_path).create(CreateProjectCommand("infra", "new-project"))
 
     registry = load_registry(registry_path)
-    catalogue = build_catalogue(registry.projects, discover_projects(dev_root))
+    catalogue = build_catalogue(registry.projects, ())
     entry = next(project for project in catalogue if project.name == "new-project")
     assert entry.group == "Registered"
 

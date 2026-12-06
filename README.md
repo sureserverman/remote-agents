@@ -633,8 +633,8 @@ Control are available with the service stopped.
 
 The dashboard rests on the project list with the filter focused and reports how many projects
 are available. Type to narrow the list one character at a time, press enter to move into it,
-then use the arrows and enter to choose; registered projects are listed before unregistered
-ones and each row names its group. Choosing a project asks one question — launch a new session,
+then use the arrows and enter to choose; the list holds the registered projects only, so a
+folder appears once it is in the projects registry. Choosing a project asks one question — launch a new session,
 or reopen a saved conversation — with the cursor resting on Launch, and Resume offered only on
 a host whose conversation service is wired. Launch opens the agent list, which names every
 curated profile and shows the blocking reason beside one that cannot be launched here; choosing

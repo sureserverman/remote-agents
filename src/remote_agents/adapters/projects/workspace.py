@@ -5,8 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from remote_agents.adapters.projects.discovery import IGNORED_DIRECTORY_NAMES
 from remote_agents.domain.projects import ProjectIdentity
+
+IGNORED_DIRECTORY_NAMES = ("archive", "archives")
+"""Area folders never offered for a new project."""
 
 
 @dataclass(frozen=True, slots=True)

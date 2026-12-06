@@ -151,7 +151,6 @@ def _report(**fields) -> dict[str, object]:
         service_ready=True,
         profiles=(),
         registered_projects=1,
-        discovered_projects=1,
         catalogue_projects=1,
         **fields,
     )

@@ -52,7 +52,7 @@ async def test_the_terminal_creates_picks_and_launches_one_project(
 ) -> None:
     connection = open_database(tmp_path / "sessions.sqlite3")
     try:
-        provider = ProjectCatalogueProvider(registry_path, dev_root)
+        provider = ProjectCatalogueProvider(registry_path)
         store = SQLiteSessionStore(connection)
         context = TuiContext(
             backend=backend_for(

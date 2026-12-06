@@ -119,7 +119,7 @@ def _private_boundary(
     minute until Telegram flood-banned the bot. Keyword-only and required, because a default
     here would silently restore exactly that.
     """
-    projects = ProjectCatalogueProvider(config.registry_path, config.dev_root)
+    projects = ProjectCatalogueProvider(config.registry_path)
     # **One build of the descriptors for this whole composition**, with the owner's stated
     # ceiling, threaded into everything that folds them. Built here rather than left to each
     # caller because a descriptor constructs its vertical's collaborators — Claude's usage

@@ -116,7 +116,6 @@ def test_the_doctor_names_the_zone_or_the_fallback(tmp_path: Path) -> None:
         service_ready=True,
         profiles=(),
         registered_projects=0,
-        discovered_projects=0,
         catalogue_projects=0,
         schedule_zone="Europe/Berlin",
     )

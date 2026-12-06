@@ -30,7 +30,6 @@ def doctor(
     *,
     database_ready: bool,
     registered_projects: int,
-    discovered_projects: int,
     catalogue_projects: int,
     registry_error: str | None,
     fake_terminal: bool,
@@ -42,7 +41,6 @@ def doctor(
         "database": {"ready": database_ready},
         "projects": {
             "registered": registered_projects,
-            "discovered": discovered_projects,
             "catalogue": catalogue_projects,
             "registry_ready": registry_ready,
             "degraded_reason": registry_error,
@@ -118,7 +116,6 @@ def production_doctor(
     service_ready: bool,
     profiles: tuple[ProfileCompatibility, ...],
     registered_projects: int,
-    discovered_projects: int,
     catalogue_projects: int,
     config_drift: dict[str, object] | None = None,
     tmux_console_ready: bool | None = None,
@@ -183,7 +180,6 @@ def production_doctor(
     report = health_report(components)
     report["projects"] = {
         "registered": registered_projects,
-        "discovered": discovered_projects,
         "catalogue": catalogue_projects,
     }
     # Reported beside `projects` and outside `components`, which is what keeps it out of the

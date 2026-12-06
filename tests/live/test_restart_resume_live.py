@@ -259,7 +259,7 @@ class _Process:
     """One composed service process: what `_private_boundary` wires, minus Telegram."""
 
     def __init__(self, config, connection, paths: ProductionPaths) -> None:
-        self.projects = ProjectCatalogueProvider(config.registry_path, config.dev_root)
+        self.projects = ProjectCatalogueProvider(config.registry_path)
         self.projects.refresh()
         descriptors = provider_descriptors(
             claude_context_window=(

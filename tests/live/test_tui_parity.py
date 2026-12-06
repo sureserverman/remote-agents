@@ -93,9 +93,7 @@ def _this_project(config):
     return next(
         (
             item
-            for item in ProjectCatalogueProvider(config.registry_path, config.dev_root)
-            .refresh()
-            .catalogue
+            for item in ProjectCatalogueProvider(config.registry_path).refresh().catalogue
             if item.name == "remote-agents"
         ),
         None,
@@ -169,7 +167,7 @@ def _harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Harness:
         surface_connection.close()
         writer_connection.close()
         pytest.skip(f"BLOCKED: {profile} is not available on this host")
-    provider = ProjectCatalogueProvider(config.registry_path, config.dev_root)
+    provider = ProjectCatalogueProvider(config.registry_path)
     provider.refresh()
     runtime = _local_runtime(
         config, paths, provider.paths, folder_for=SessionFolders(provider.paths, None).folder_for
