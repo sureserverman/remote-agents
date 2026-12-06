@@ -940,8 +940,18 @@ class SessionScreens(ScreenActions):
         except Exception:
             _LOG.exception("hook answer for %s could not be verified", record.session_id)
             result = HookAnswer.UNCERTAIN
-        if result is HookAnswer.DECLINED:
-            text = "Codex continued without trusting the reviewed hooks. Its composer is open."
+        continued = {
+            HookAnswer.TRUSTED: "Codex trusted the reviewed hooks. Its composer is open.",
+            HookAnswer.TRUSTED_OTHER: (
+                "Codex trusted the hooks it loaded at start and continued. Its composer is "
+                "open. The hook files have changed since, so the next session will ask again."
+            ),
+            HookAnswer.DECLINED: (
+                "Codex continued without trusting the reviewed hooks. Its composer is open."
+            ),
+        }
+        if result in continued:
+            text = continued[result]
             try:
                 bound = await self.backend.sessions.verified_thread_binding(record)
             except Exception:
@@ -950,11 +960,6 @@ class SessionScreens(ScreenActions):
                 " The session's thread binding is verified."
                 if bound is True
                 else " The thread binding is unverified. Bound operations may still be waiting."
-            )
-        elif result is HookAnswer.IDENTITY_UNAVAILABLE:
-            text = (
-                "Codex does not expose the hook versions held by this open review. "
-                "Open the native pane and select Review hooks to inspect and trust them there."
             )
         elif result is HookAnswer.CHANGED:
             text = "The review changed or could not be verified. Inspect the session again."

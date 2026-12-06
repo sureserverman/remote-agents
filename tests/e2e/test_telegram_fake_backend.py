@@ -3470,11 +3470,9 @@ async def test_hook_answer_uses_current_session_card_once_and_reads_binding(answ
             assert command.session_id == self.record.session_id
             assert command.identity == self.review.identity
             self.answered.append(command)
-            if command.trust:
-                return HookAnswer.IDENTITY_UNAVAILABLE
             self.review = None
             self.states = [TrustState.UNKNOWN]
-            return HookAnswer.DECLINED
+            return HookAnswer.TRUSTED if command.trust else HookAnswer.DECLINED
 
     record = replace(
         _a_running_session(SessionState.STARTING),
@@ -3501,16 +3499,18 @@ async def test_hook_answer_uses_current_session_card_once_and_reads_binding(answ
         assert "no longer available" in board.text
         return
     await boundary.callback(chat.press(token), None)
+    assert "thread binding is unverified" in board.text
+    assert all(
+        label not in b.text
+        for label in ("Trust all and continue", "Continue without trusting")
+        for row in board.reply_markup.inline_keyboard
+        for b in row
+    )
     if answer == "Trust all and continue":
-        assert "Open the native pane" in board.text
+        assert "Codex trusted the reviewed hooks" in board.text
         assert sessions.answered[0].trust
     else:
-        assert "thread binding is unverified" in board.text
-        assert all(
-            "Continue without trusting" not in b.text
-            for row in board.reply_markup.inline_keyboard
-            for b in row
-        )
+        assert "continued without trusting" in board.text
         assert not sessions.answered[0].trust
     await boundary.callback(chat.press(token, on=board.message_id), None)
     assert len(sessions.answered) == 1

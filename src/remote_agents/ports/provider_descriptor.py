@@ -95,6 +95,7 @@ class HookReviewDialog:
     decline_row: int
     current_set: Callable[[Path, int], Awaitable[str | None]]
     highlighted: Callable[[str, int], bool]
+    trust_row: int
 
 
 @dataclass(frozen=True, slots=True)

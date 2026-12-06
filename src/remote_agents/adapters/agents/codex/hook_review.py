@@ -1,4 +1,4 @@
-"""Recognize the complete startup review in Codex 0.171–0.173."""
+"""Recognize the complete startup review in Codex 0.171–0.174."""
 
 from __future__ import annotations
 
@@ -74,7 +74,9 @@ def current_set(result: object, folder: Path, count: int) -> str | None:
             or not key
             or key in pending
             or not isinstance(digest, str)
-            or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
+            # 0.174 hashes a plugin hook as `sha256:<hook>/sha256:<plugin>` (a live
+            # `hooks/list`, 2026-12-06); a user hook keeps the single form.
+            or not re.fullmatch(r"sha256:[0-9a-f]{64}(?:/sha256:[0-9a-f]{64})?", digest)
         ):
             return None
         pending[key] = digest

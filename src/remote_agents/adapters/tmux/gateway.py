@@ -607,9 +607,9 @@ class TmuxGateway:
         count: int,
         cursor: int,
         same_set: Callable[[], Awaitable[bool]],
+        row: int,
     ) -> bool:
         """Hold the pane's interprocess lock through movement and the final capture."""
-        row = dialog.decline_row
         target = exact_pane_target(owner.pane_id)
         async with self._keys_for(owner.session_id):
             while await same_set():

@@ -162,3 +162,39 @@ def test_current_hook_keys_and_hashes_detect_same_count_edits_and_partial_result
     assert current_set(result, tmp_path, 1) not in (None, first)
     entry["warnings"].append("incomplete")
     assert current_set(result, tmp_path, 1) is None
+
+
+def test_codex_0174_plugin_hook_hashes_are_read(tmp_path):
+    """A live 0.174.0 `hooks/list` (2026-12-06): a plugin hook's hash names the hook and the
+    plugin, `sha256:<hook>/sha256:<plugin>`. Unread, the bot could answer no review at all."""
+    from remote_agents.adapters.agents.codex.hook_review import current_set
+
+    plugin = "sha256:" + "7" * 64
+    rows = [
+        {
+            "key": "/home/owner/.codex/hooks.json:stop:1:0",
+            "enabled": True,
+            "trustStatus": "trusted",
+            "currentHash": "sha256:" + "c" * 64,
+        },
+        *(
+            {
+                "key": f"planning@staged-planning:hooks/hooks.json:{event}:0:0",
+                "enabled": True,
+                "trustStatus": "modified",
+                "currentHash": f"sha256:{digit * 64}/{plugin}",
+            }
+            for event, digit in (("pre_tool_use", "e"), ("stop", "f"))
+        ),
+    ]
+    result = {"data": [{"cwd": str(tmp_path), "errors": [], "warnings": [], "hooks": rows}]}
+    first = current_set(result, tmp_path, 2)
+    assert first
+    rows[1]["currentHash"] = f"sha256:{'e' * 64}/sha256:{'8' * 64}"
+    assert current_set(result, tmp_path, 2) not in (None, first)
+    for malformed in (f"sha256:{'e' * 64}/", f"sha256:{'e' * 64}/sha256:{'8' * 63}"):
+        rows[1]["currentHash"] = malformed
+        assert current_set(result, tmp_path, 2) is None
+    for row in rows[1:]:
+        row["trustStatus"] = "trusted"
+    assert current_set(result, tmp_path, 0)

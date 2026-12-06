@@ -162,7 +162,9 @@ def descriptor() -> ProviderDescriptor:
             # on a row, then its menu's "Trust all and continue" row within a few rows. A pane
             # that merely shows the words (a diff, a transcript) is no owner dialog; the loose
             # `dialogs` entry above still refuses to type there, the safe direction.
-            hook_review=HookReviewDialog(hook_review_menu, 3, daemon.current_hook_set, highlighted),
+            hook_review=HookReviewDialog(
+                hook_review_menu, 3, daemon.current_hook_set, highlighted, trust_row=2
+            ),
             owner_dialogs=(
                 OwnerDialog(
                     marker=(

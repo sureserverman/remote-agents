@@ -10,7 +10,7 @@ def paint(text):
     os.write(1, ("\033[2J\033[H" + text.replace("\n", "\r\n")).encode())
 
 
-def review(menu):
+def review(menu, answered):
     cursor = 1
     while True:
         rows = menu.replace("› 1.", "  1.").splitlines()
@@ -25,7 +25,10 @@ def review(menu):
                 cursor = min(3, cursor + 1)
             elif movement == b"[A":
                 cursor = max(1, cursor - 1)
-        elif key == b"\r" and cursor == 3:
+        elif key == b"\r" and cursor in (2, 3):
+            # Which native row was confirmed: 2 trusts, 3 declines.
+            with open(answered, "a") as record:
+                record.write(f"{cursor}\n")
             return
         else:
             raise SystemExit("unexpected key on the hook review")
@@ -34,7 +37,7 @@ def review(menu):
 def main():
     tty.setraw(0)
     if Path(sys.argv[1]).exists():
-        review(Path(sys.argv[2]).read_text().rstrip())
+        review(Path(sys.argv[2]).read_text().rstrip(), sys.argv[1] + ".answered")
     draft = ""
     while True:
         paint(

@@ -49,8 +49,9 @@ async def test_controls_keep_the_neighbor_alive_through_a_guarded_replacement(tm
     keys = next(p.graceful_keys for p in closed_profiles() if p.profile_id == profile)
 
     async def current_set(path, count):
-        assert path == folder and count == 4
-        return "fixture-configured-set"
+        # 4 is the review's own set; 0 is the read-back after a trust (nothing left pending).
+        assert path == folder and count in (4, 0)
+        return "fixture-configured-set" if count else "fixture-nothing-pending"
 
     hook = replace(codex.composer.hook_review, current_set=current_set)
     terminal = TmuxTerminal(
@@ -164,26 +165,39 @@ async def test_controls_keep_the_neighbor_alive_through_a_guarded_replacement(tm
             r for r in records if r.session_id not in {source.session_id, neighbor.session_id}
         )
         await bot.callback(chat.press(confirm), None)
-        await press("Trust all and continue")
-        assert "Open the native pane" in board().text
-        print("Affirmative request", board().text.split("\n")[0])
-        decline = _button(board(), "Continue without trusting")
-        await bot.callback(chat.press(decline), None)
-        assert "continued without trusting" in board().text
-        print("Decline", board().text.split("\n")[0])
-        await bot.callback(chat.press(decline), None)
+        answered = Path(f"{flag}.answered")
+        trust = _button(board(), "Trust all and continue")
+        await bot.callback(chat.press(trust), None)
+        assert "Codex trusted the reviewed hooks" in board().text
+        assert answered.read_text() == "2\n"
+        print("Trust", board().text.split("\n")[0])
+        await bot.callback(chat.press(trust), None)
+        assert answered.read_text() == "2\n"
         finish = _button(board(), "Finish replacement")
         await bot.callback(chat.press(finish), None)
         assert "closed" in board().text and "#3" in board().text
         await bot.callback(chat.press(finish), None)
+        # A second session started on a review, answered the other way.
+        extra = (await service.launch(LaunchCommand(project, profile, "extra"))).record
+        await bot.text(chat.message_update("Sessions"), None)
+        await press(f"Demo · Codex · regular · #{extra.display.sequence}")
+        assert "4 hooks are new or changed" in board().text
+        decline = _button(board(), "Continue without trusting")
+        await bot.callback(chat.press(decline), None)
+        assert "continued without trusting" in board().text
+        assert answered.read_text() == "2\n3\n"
+        print("Decline", board().text.split("\n")[0])
+        await bot.callback(chat.press(decline), None)
+        assert answered.read_text() == "2\n3\n"
         states = {r.session_id: r.state for r in await service.list_sessions()}
         assert states == {
             source.session_id: SessionState.ENDED,
             neighbor.session_id: SessionState.RUNNING,
             successor.session_id: SessionState.RUNNING,
+            extra.session_id: SessionState.RUNNING,
         }
-        assert await terminal.pane_idle(neighbor.session_id)
-        assert await terminal.pane_idle(successor.session_id)
+        for record in (neighbor, successor, extra):
+            assert await terminal.pane_idle(record.session_id)
         print("Session outcomes", {str(k): v.value for k, v in states.items()})
     finally:
         for record in await service.list_sessions():

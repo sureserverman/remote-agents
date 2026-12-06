@@ -895,11 +895,14 @@ closes out instead, so cancel the pending rollover then.
   or stopping the successor, ends it as `successor-failed`. Only after 2 hours unanswered is it
   this code; the successor is left open, still asking. Trust it, stop it, then ask again.
   **A Codex successor on "Hooks need review"** holds the rollover while the question is
-  open. Inspect its session detail. **Continue without trusting** declines the reviewed
-  hooks and keeps the agent running. Codex 0.173.0 requires the native pane for **Trust
-  all and continue** because the open menu's hook versions cannot be verified remotely.
-  Review those versions in the pane before granting trust. Rollover resumes after the
-  dialog clears and the thread binds. A decline can leave that binding unavailable.
+  open. Inspect its session detail. **Trust all and continue** trusts the reviewed hooks,
+  which can then run outside the sandbox; Codex remembers them until they change. The bot
+  then asks Codex whether any hook is still waiting for review. If one is, the reply says
+  the hook files changed after the review opened, and the next session asks again.
+  **Continue without trusting** declines the reviewed hooks and keeps the agent running.
+  To read the hook definitions first, choose *Review hooks* in the native pane. Rollover
+  resumes after the dialog clears and the thread binds. A decline can leave that binding
+  unavailable.
   The two-hour hold starts at the first hold, including folder trust.
   **A Codex successor in another project** (its handoff root is the old session's checkout)
   may also write that checkout's `.claude/handoffs/` folder from inside its sandbox, and
@@ -1395,7 +1398,7 @@ named in the outcome summary.
 For Codex, then run `/hooks` in the local Codex session and review the exact `remote-agents`
 definition before trusting it. If the command, event names, or destination are not the definition
 you installed, leave it untrusted and remove it rather than accepting an unexpected global hook.
-The managed session’s Telegram card can decline its startup hook review. On Codex 0.173.0, grant affirmative trust in the native pane after inspecting the hook versions.
+The managed session’s Telegram card answers its startup hook review either way: **Trust all and continue** or **Continue without trusting**. To inspect the hook definitions before trusting them, choose *Review hooks* in the native pane.
 
 With no arguments this writes to `~/.claude/settings.json` — the owner's global agent
 configuration, which this project does not own — and adds one matcherless group to each of

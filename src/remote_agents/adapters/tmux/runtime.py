@@ -1646,10 +1646,6 @@ class TmuxTerminal:
             found = await self._hook_menu(session_id)
             if found is None or found[0].identity != identity:
                 return HookAnswer.CHANGED
-            if trust:
-                # The startup popup freezes its own key/hash pairs. A separate hooks/list
-                # refreshes from disk, even on the same daemon while the popup is visible.
-                return HookAnswer.IDENTITY_UNAVAILABLE
             review, cursor, dialog, pane, folder, current = found
             if not current or not folder:
                 return HookAnswer.CHANGED
@@ -1657,8 +1653,14 @@ class TmuxTerminal:
             async def same_set() -> bool:
                 return await dialog.current_set(folder, review.count) == current
 
+            # Trust is bound to the set the card was drawn from: the identity carries it, and
+            # `same_set` re-reads it before every key. The popup trusts the versions it froze
+            # when it appeared, so a hook file edited between then and the card's read is
+            # not caught here; the read-back below is what says so (drill, Codex 0.174.0,
+            # 2026-12-06: the frozen versions were written, the edited ones stayed `modified`).
+            row = dialog.trust_row if trust else dialog.decline_row
             confirmed = await self._gateway.select_review_row(
-                pane, dialog, review.count, cursor, same_set
+                pane, dialog, review.count, cursor, same_set, row
             )
             if not confirmed:
                 return HookAnswer.CHANGED
@@ -1671,8 +1673,14 @@ class TmuxTerminal:
                 return HookAnswer.UNCERTAIN
             capture = await self._gateway.capture(session_id)
             descriptor = self._composers[str(pane.profile_id)]
-            if classify(capture, descriptor) is PaneState.IDLE:
+            if classify(capture, descriptor) is not PaneState.IDLE:
+                return HookAnswer.UNCERTAIN
+            if not trust:
                 return HookAnswer.DECLINED
+            # Nothing left for review in this folder is the proof the reviewed set was trusted.
+            if await dialog.current_set(folder, 0) is not None:
+                return HookAnswer.TRUSTED
+            return HookAnswer.TRUSTED_OTHER
         except (RuntimeError, OSError):
             pass
         return HookAnswer.UNCERTAIN

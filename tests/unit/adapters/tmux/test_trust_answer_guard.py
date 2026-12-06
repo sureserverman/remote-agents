@@ -10,7 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
 
 from remote_agents.adapters.agents.registry import profile_composers, profile_trust_dialogs
 from remote_agents.adapters.tmux.gateway import TmuxGateway
@@ -147,15 +151,24 @@ def test_the_default_hold_outlasts_the_measured_reset() -> None:
     assert TerminalWaits().trust_hold >= 0.3
 
 
-async def test_hook_approval_without_the_menus_frozen_hashes_sends_no_keys():
+async def test_a_review_whose_hook_set_cannot_be_read_takes_no_answer():
+    """No set to bind the answer to (the daemon unreachable, or a hash form it cannot read):
+    neither answer sends a key."""
     from .test_owner_dialogs import HOOKS, _terminal
 
     pane = PromptPane([HOOKS], profile="codex")
     terminal = _terminal(pane)
+    terminal._folder_for = AsyncMock(return_value=Path("/project"))
+    codex = terminal._composers["codex"]
+    dialog = replace(codex.composer.hook_review, current_set=AsyncMock(return_value=None))
+    terminal._composers["codex"] = replace(
+        codex, composer=replace(codex.composer, hook_review=dialog)
+    )
     review = await terminal.hook_review(pane.session_id)
     assert review.count == 4
-    result = await terminal.answer_hook_review(pane.session_id, review.identity, trust=True)
-    assert result.value == "identity_unavailable"
+    for trust in (True, False):
+        result = await terminal.answer_hook_review(pane.session_id, review.identity, trust=trust)
+        assert result.value == "changed"
     assert pane.keys == []
 
 
@@ -180,23 +193,29 @@ class HookPane(PromptPane):
             if "-e" in argv and not self.transcript:
                 screen = screen.replace(row, f"\x1b[1;7m{row}") + "\x1b[0m"
             return screen
-        if "Down" in argv and not self.lose_movement:
-            self.cursor += 1
+        if ("Down" in argv or "Up" in argv) and not self.lose_movement:
+            self.cursor += 1 if "Down" in argv else -1
             if self.change_owner:
                 self._profile = "claude"
         return await super().run(*argv)
 
 
-def hook_terminal(pane, reported=()):
-    from dataclasses import replace
-    from unittest.mock import AsyncMock
-
+def hook_terminal(pane, reported=(), *, left_pending=False):
+    """`reported` scripts the review's own set reads; after a trust Codex is asked again with
+    a count of 0, which reads as a set only when nothing is left pending."""
     from .test_owner_dialogs import _terminal
 
     terminal = _terminal(pane)
     terminal._folder_for = AsyncMock(return_value=Path("/project"))
     codex = terminal._composers["codex"]
-    current = AsyncMock(side_effect=list(reported) or None, return_value="configured-set")
+    script = list(reported)
+
+    async def read(folder, count):
+        if count == 0:
+            return None if left_pending else "nothing-pending"
+        return script.pop(0) if script else "configured-set"
+
+    current = AsyncMock(side_effect=read)
     dialog = replace(codex.composer.hook_review, current_set=current)
     terminal._composers["codex"] = replace(
         codex, composer=replace(codex.composer, hook_review=dialog)
@@ -219,23 +238,54 @@ async def test_decline_selects_only_the_last_row_from_every_cursor():
         assert pane.keys.count("Enter") == 1
 
 
-async def test_hook_change_before_tap_or_during_selection_refuses_enter():
-    for readings in (["before", "after"], ["before"] * 4 + ["after"]):
+async def test_trust_selects_only_the_trust_row_from_every_cursor():
+    for start, moves in ((1, ["Down"]), (2, []), (3, ["Up"])):
+        pane = HookPane(start)
+        terminal = hook_terminal(pane)
+        review = await terminal.hook_review(pane.session_id)
+        assert (
+            await terminal.answer_hook_review(pane.session_id, review.identity, trust=True)
+        ).value == "trusted"
+        assert pane.keys == [*moves, "Enter"]
+        assert (
+            await terminal.answer_hook_review(pane.session_id, review.identity, trust=True)
+        ).value == "changed"
+        assert pane.keys.count("Enter") == 1
+
+
+async def test_a_trust_codex_did_not_apply_to_the_current_files_says_so():
+    """The 2026-12-06 drill: hooks edited after the popup froze its set stay `modified`."""
+    pane = HookPane()
+    terminal = hook_terminal(pane, left_pending=True)
+    review = await terminal.hook_review(pane.session_id)
+    assert (
+        await terminal.answer_hook_review(pane.session_id, review.identity, trust=True)
+    ).value == "trusted_other"
+    assert pane.keys == ["Down", "Enter"]
+
+
+@pytest.mark.parametrize("trust", [True, False])
+async def test_hook_change_before_tap_or_during_selection_refuses_enter(trust):
+    # From row 1, the set changes on the read just before the final key: trust moves once,
+    # decline twice.
+    last = ["before"] * (3 if trust else 4) + ["after"]
+    for readings in (["before", "after"], last):
         pane = HookPane()
         terminal = hook_terminal(pane, readings)
         review = await terminal.hook_review(pane.session_id)
         assert (
-            await terminal.answer_hook_review(pane.session_id, review.identity, trust=False)
+            await terminal.answer_hook_review(pane.session_id, review.identity, trust=trust)
         ).value == "changed"
         assert "Enter" not in pane.keys
 
 
-async def test_owner_change_lost_cursor_or_plain_transcript_refuses_confirmation():
+@pytest.mark.parametrize("trust", [True, False])
+async def test_owner_change_lost_cursor_or_plain_transcript_refuses_confirmation(trust):
     for options in ({"lose_movement": True}, {"change_owner": True}, {"transcript": True}):
         pane = HookPane(**options)
         terminal = hook_terminal(pane)
         review = await terminal.hook_review(pane.session_id)
         assert (
-            await terminal.answer_hook_review(pane.session_id, review.identity, trust=False)
+            await terminal.answer_hook_review(pane.session_id, review.identity, trust=trust)
         ).value == "changed"
         assert "Enter" not in pane.keys
