@@ -174,9 +174,9 @@ def dialog_on_screen(capture: str, descriptor: ProviderDescriptor) -> bool:
 def owner_dialog(capture: str, descriptor: ProviderDescriptor) -> OwnerDialog | None:
     """The dialog only the owner may answer that is on the screen, if the agent declares one.
 
-    Read like `dialog_on_screen`, on the normalised capture, and only with this agent's own
-    declarations: another agent's screen is never read with these patterns (BL-146). A look,
-    never an act -- nothing is pressed on what this finds.
+    Read like `dialog_on_screen`, on the capture less its decorations, and only with this
+    agent's own declarations: another agent's screen is never read with these patterns (BL-146).
+    A look, never an act -- nothing is pressed on what this finds.
     """
     declared = descriptor.composer
     if declared is None or not declared.owner_dialogs:
@@ -217,6 +217,8 @@ def shell_line_refusal(
         return PromptReason.DIALOG
     if not in_shell_mode(capture, descriptor):
         return PromptReason.DRAFT_NOT_SEEN
+    # A loose containment over the whole screen, decorations kept: a shell line that is itself
+    # rule-like must still be found.
     if "".join(line.split()) not in "".join(_normalised(capture).split()):
         return PromptReason.DRAFT_NOT_SEEN
     return None

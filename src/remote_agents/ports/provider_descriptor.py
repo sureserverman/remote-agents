@@ -111,13 +111,19 @@ class OwnerDialog:
     names: str
 
 
-HORIZONTAL_RULE = r"^[ \t]*[─━═]{3,}[ \t]*$"
-"""A line that is nothing but a horizontal rule (Codex 0.174 draws one above and below its
-composer; Cursor draws one inside its approval dialog)."""
+HORIZONTAL_RULE = r"^ ?[─━═]{3,}$"
+"""A line that is nothing but a horizontal rule, at most one column in (Codex 0.174 draws one
+from column 0 above and below its composer; Cursor draws one above its approval dialog's
+heading). Matched on the normalised line, whose trailing spaces are gone.
 
-BLOCK_BAND = r"^[ \t]*[▄▀]+[ \t]*$"
-"""A line that is nothing but half blocks (Cursor Build2026.10.22 draws one above and below its
-composer)."""
+**Anchored to the margin on purpose.** A draft's later lines are indented (two columns in
+Codex, four in Cursor), so a line the owner typed that is nothing but rule characters is never
+taken for decoration: removed, it would read a held draft as empty, and a message holding such
+a line could never read back as pasted."""
+
+BLOCK_BAND = r"^ ?[▄▀]{3,}$"
+"""A line that is nothing but half blocks, at most one column in (Cursor Build2026.10.22 draws
+one from column 1 above and below its composer). Anchored as `HORIZONTAL_RULE` is."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,11 +198,13 @@ class ComposerScreen:
     line itself (Cursor's right-aligned `ctrl+c to stop`)."""
     decorations: tuple[str, ...] = ()
     """Patterns (one line each) for lines the agent draws only to decorate its layout -- a
-    full-width rule, a block band -- removed from the screen before any pattern above is
-    matched. Codex 0.174 added a rule above and below its composer and no pane of it was read
-    until each pattern learned it (v0.76.3); a declared decoration is one the next update may
-    add, move or drop without changing a reading. Only for an agent none of whose patterns name
-    such a line: Claude's composer is found by the rules framing it, so it declares none."""
+    full-width rule, a block band -- removed from the screen before every pattern above is
+    matched except `menu_absent`, which reads the unstyled capture with its blank rows (no agent
+    declaring decorations declares a menu). Codex 0.174 added a rule above and below its
+    composer and no pane of it was read until each pattern learned it (v0.76.3); a declared
+    decoration is one the next update may add, move or drop without changing a reading. Only
+    for an agent none of whose patterns name such a line: Claude's composer is found by the
+    rules framing it, so it declares none."""
     shell: str | None = None
     """A pattern (multiline) that matches, at the very end of the capture, the composer in shell
     mode (`!`), where whatever is submitted runs as a shell command. None when the agent has no
