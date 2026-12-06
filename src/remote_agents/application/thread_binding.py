@@ -251,7 +251,16 @@ class ThreadBinder:
             return
         if delivery.outcome is not PromptOutcome.REFUSED:
             attempt.sent_at = self._now()
-        elif delivery.reason in (PromptReason.BUSY, PromptReason.BUSY_ON_SCREEN):
+            return
+        # Refused means nothing was typed, so this try must not count. Minted and left, it
+        # read after a restart as a line that may have landed: two upgrades while a session
+        # sat on Codex's hook review used up both tries without typing once (triz, 2026-12-06).
+        try:
+            await asyncio.to_thread(self._bindings.release, key, retry=attempt.retry)
+            attempt.nonce = None
+        except Exception:
+            _LOG.exception("could not record that %s typed nothing", session_id)
+        if delivery.reason in (PromptReason.BUSY, PromptReason.BUSY_ON_SCREEN):
             # A turn the owner started can run for an hour and says nothing against the pane.
             # The thread is the same when it ends, so the patience starts again then.
             attempt.started_at = self._now()

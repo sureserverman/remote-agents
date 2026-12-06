@@ -162,6 +162,18 @@ def request_binding(activity_directory: Path, session_id: str) -> None:
     _record_pending(activity_directory, session_id, _WANTED)
 
 
+def release_nonce(activity_directory: Path, session_id: str, *, retry: bool = False) -> None:
+    """Nothing was typed with the nonce just minted: put the record back where that try found it.
+
+    A first try goes back to wanted. A retry goes back to tried, the state the restart found:
+    the earlier run's line may have landed, but this run's did not. Its nonce is dead either way,
+    as a new mint would make it.
+    """
+    _record_pending(
+        activity_directory, session_id, _hash(secrets.token_hex(32)) if retry else _WANTED
+    )
+
+
 def give_up(activity_directory: Path, session_id: str) -> None:
     """Record that this session's binding did not come, so no restart tries or tells again."""
     _record_pending(activity_directory, session_id, _GAVE_UP)
@@ -530,6 +542,9 @@ class FileThreadBindings:
 
     def mint(self, session_id: str, *, retry: bool = False) -> str:
         return mint_nonce(self._activity_directory, session_id, retry=retry)
+
+    def release(self, session_id: str, *, retry: bool = False) -> None:
+        release_nonce(self._activity_directory, session_id, retry=retry)
 
     def give_up(self, session_id: str) -> None:
         give_up(self._activity_directory, session_id)

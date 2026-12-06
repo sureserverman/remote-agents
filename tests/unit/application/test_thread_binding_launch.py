@@ -41,6 +41,8 @@ _THREAD = "01a193e7-e8c8-7272-9c5f-6ee9e7749464"
 _SENT = PromptDelivery(PromptOutcome.SENT)
 _COMPOSING = PromptDelivery(PromptOutcome.REFUSED, PromptReason.COMPOSING)
 
+_DIALOG = PromptDelivery(PromptOutcome.REFUSED, PromptReason.DIALOG)
+
 
 class World:
     def __init__(self, spool: Path) -> None:
@@ -195,11 +197,48 @@ def test_a_composer_holding_text_waits_then_tells_the_owner_once(world: World) -
     assert world.bindings.state(str(session)) is PendingBinding.GAVE_UP
 
 
-def test_a_refused_line_keeps_one_nonce_until_it_lands(world: World) -> None:
-    world.session()
+def test_a_refused_line_is_not_counted_as_a_try(world: World) -> None:
+    """Refused means nothing was typed: the record goes back to wanted, and the next look
+    mints afresh."""
+    session = world.session()
     world.deliveries = [_COMPOSING]
-    world.run(2)
-    assert world.sent[0][1] == world.sent[1][1]
+    world.run()
+    assert world.bindings.state(str(session)) is PendingBinding.WANTED
+    world.run()
+    assert world.sent[0][1] != world.sent[1][1]
+    assert bound_session(world.spool, _THREAD) == str(session)
+
+
+def test_restarts_behind_a_hook_review_never_use_up_the_tries(world: World) -> None:
+    """The triz session (2026-12-06): on "Hooks need review" through two service restarts, it
+    gave up four seconds into the third run without a line ever typed."""
+    session = world.session()
+    for _ in range(3):
+        world.deliveries = [_DIALOG] * 2
+        world.run(2)
+        assert world.bindings.state(str(session)) is PendingBinding.WANTED
+        world.binder = world.new_binder()
+    world.run()
+    assert bound_session(world.spool, _THREAD) == str(session)
+    assert world.told == []
+
+
+def test_a_refused_retry_leaves_the_retry_for_the_next_restart(world: World) -> None:
+    """The first run's line may have landed; the second run's was refused, so it still has
+    its one retry."""
+    session = world.session()
+    world.shell_runs = False
+    world.run()
+    assert world.bindings.state(str(session)) is PendingBinding.TRIED
+    world.binder = world.new_binder()
+    world.deliveries = [_DIALOG]
+    world.run()
+    assert world.bindings.state(str(session)) is PendingBinding.TRIED
+    world.binder = world.new_binder()
+    world.shell_runs = True
+    world.run()
+    assert bound_session(world.spool, _THREAD) == str(session)
+    assert world.told == []
 
 
 def test_a_line_that_may_have_landed_is_never_sent_twice(world: World) -> None:
