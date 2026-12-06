@@ -11,7 +11,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from enum import Enum
+from pathlib import Path
 from types import MappingProxyType
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from remote_agents.ports.provider_descriptor import ProviderDescriptor
 
 _NOTHING: Mapping[str, str] = MappingProxyType({})
 
@@ -37,3 +43,33 @@ class ScreenCheck:
     """Arguments after the agent's executable."""
     shell: bool = False
     """Whether to check shell mode too: `!` and a pasted line read back as a shell command."""
+
+
+class ScreenCheckOutcome(Enum):
+    PASS = "pass"
+    """Every step read the way the relay and the binder need before they press `Enter`."""
+    FAIL = "fail"
+    """A step did not read; messages to this agent version would be refused."""
+    NOT_CHECKED = "not checked"
+    """The check could not run (no recipe, no composer, not installed); `reason` says why."""
+
+
+@dataclass(frozen=True, slots=True)
+class ScreenCheckResult:
+    outcome: ScreenCheckOutcome
+    reason: str | None = None
+    """Why a FAIL or NOT_CHECKED came out, in words fit for the owner."""
+    step: str | None = None
+    """The step a FAIL stopped at: `idle`, `draft` or `shell`."""
+    captures: Path | None = None
+    """The folder a FAIL's captures were kept in; None otherwise."""
+
+
+class ScreenChecker(Protocol):
+    def check(
+        self, descriptor: ProviderDescriptor, executable: Path, version: str
+    ) -> ScreenCheckResult:
+        """Start `executable` in a throwaway home, read its screens, and remove every trace.
+
+        Blocking, and bounded: a caller on the event loop runs it in a thread."""
+        ...
