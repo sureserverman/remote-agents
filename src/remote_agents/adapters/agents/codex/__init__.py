@@ -199,7 +199,8 @@ def descriptor() -> ProviderDescriptor:
         note_rollover=True,
         # Measured 2026-12-06 on 0.174.0: a dummy key and a trusted project reach the idle
         # composer; with the daemon off, the pane runs its own app server and nothing outlives
-        # it. Nothing is submitted, so the key is never sent.
+        # it. Nothing is submitted, so no turn runs; a request it makes at start with the dummy
+        # key is refused.
         screen_check=ScreenCheck(
             files={
                 ".codex/auth.json": '{"OPENAI_API_KEY": "sk-screen-check-not-a-key"}\n',
@@ -207,6 +208,6 @@ def descriptor() -> ProviderDescriptor:
             },
             environment={"CODEX_HOME": "{home}/.codex"},
             arguments=("-c", "features.daemon_auto_start=false"),
-            shell=True,
+            shell_mode=True,
         ),
     )

@@ -46,7 +46,7 @@ def _fake(mode: str) -> ProviderDescriptor:
             placeholders=(r"Type here",),
             shell=r"^! [^\n]*\n-- shell --\Z",
         ),
-        screen_check=ScreenCheck(arguments=(str(_FAKE), mode), shell=True),
+        screen_check=ScreenCheck(arguments=(str(_FAKE), mode), shell_mode=True),
     )
 
 

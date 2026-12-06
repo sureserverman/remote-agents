@@ -3,9 +3,11 @@
 Codex 0.174 changed its screen on 2026-12-04 and every message to it was refused until the owner
 tried the bot. This pass finds that on the day it happens: it reads each agent's version, and
 for a (agent, agent version, remote-agents version) it has not seen, runs one screen check
-(`ports.screen_check`). A FAIL is told once, naming the agent and version; a later PASS for that
-agent removes the message. It reports and never gates (DEC-002): no launch waits on it and no
-agent is marked unavailable by it.
+(`ports.screen_check`). A FAIL is checked once more at once, so a slow start is not news; a
+confirmed FAIL is offered to the notifier on every pass, which tells the owner once, naming the
+agent and version, and a later PASS for that agent removes the message. A NOT_CHECKED learned
+nothing about the screen and is tried again next pass. It reports and never gates (DEC-002): no
+launch waits on it and no agent is marked unavailable by it.
 """
 
 from __future__ import annotations
@@ -78,6 +80,10 @@ class ScreenCheckPass:
         #: One check at a time, even if two passes overlap.
         self._running = asyncio.Lock()
 
+    def cancel(self) -> None:
+        """The service is stopping: end a check running in its thread at its next poll."""
+        self._checker.cancel()
+
     async def run_once(self) -> None:
         async with self._running:
             installed = await asyncio.to_thread(self._installed)
@@ -101,11 +107,22 @@ class ScreenCheckPass:
             last is not None
             and last.agent_version == agent.version
             and last.remote_agents_version == self._own_version
+            and last.outcome is not ScreenCheckOutcome.NOT_CHECKED
         ):
+            if last.outcome is ScreenCheckOutcome.FAIL:
+                # Offered again each pass: the notifier tells once, and a notice a restart lost
+                # before it was sent is sent now.
+                captures = None if last.captures is None else Path(last.captures)
+                await self._notify(self._alert(descriptor, agent, captures))
             return
         result = await asyncio.to_thread(
             self._checker.check, descriptor, agent.executable, agent.version
         )
+        if result.outcome is ScreenCheckOutcome.FAIL:
+            _LOG.info("screen check of %s %s failed; checking once more", profile, agent.version)
+            result = await asyncio.to_thread(
+                self._checker.check, descriptor, agent.executable, agent.version
+            )
         record = ScreenCheckRecord(
             profile=profile,
             agent_version=agent.version,
@@ -125,10 +142,13 @@ class ScreenCheckPass:
             "" if result.reason is None else f" ({result.step}: {result.reason})",
         )
         if result.outcome is ScreenCheckOutcome.FAIL:
-            await self._notify(
-                ScreenCheckAlert(
-                    profile, descriptor.name, agent.version, self._own_version, result.captures
-                )
-            )
+            await self._notify(self._alert(descriptor, agent, result.captures))
         elif result.outcome is ScreenCheckOutcome.PASS:
             await self._resolve(profile)
+
+    def _alert(
+        self, descriptor: ProviderDescriptor, agent: InstalledAgent, captures: Path | None
+    ) -> ScreenCheckAlert:
+        return ScreenCheckAlert(
+            str(descriptor.profile_id), descriptor.name, agent.version, self._own_version, captures
+        )

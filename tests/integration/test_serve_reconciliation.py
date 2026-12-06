@@ -1184,3 +1184,30 @@ async def test_the_serve_loop_starts_the_screen_check_pass() -> None:
 
     source = inspect.getsource(service._serve_with_reconciliation)
     assert re.search(r"_check_screens_periodically\(\s*composition", source)
+
+
+async def test_a_stopping_service_cancels_the_running_screen_check() -> None:
+    """A check runs in a thread that cancelling the task cannot stop; the pass is told to end it,
+    so the service's 30 s stop budget is not spent waiting a minute-long check out."""
+    from remote_agents.composition.service import _check_screens_periodically
+
+    class _Pass:
+        def __init__(self) -> None:
+            self.running = asyncio.Event()
+            self.cancelled = False
+
+        async def run_once(self) -> None:
+            self.running.set()
+            await asyncio.sleep(3600)
+
+        def cancel(self) -> None:
+            self.cancelled = True
+
+    checks = _Pass()
+    composition = SimpleNamespace(screen_check_pass=checks, screen_check_notifier=None)
+    task = asyncio.create_task(_check_screens_periodically(composition, 0, 3600))
+    async with asyncio.timeout(5):
+        await checks.running.wait()
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert checks.cancelled

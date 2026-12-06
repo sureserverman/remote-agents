@@ -1,6 +1,7 @@
 """A harmless agent for the screen check: `readable` draws a composer, `unknown` a layout no
-pattern reads, `exit` leaves at once. It never runs what it is given; an `Enter` ends it with
-an error, because the check must never press one."""
+pattern reads, `noshell` a composer with no shell mode, `exit` leaves at once. It never runs what
+it is given; an `Enter` ends it with an error, because the check must never press one. It marks
+the home it was given (`$HOME/.screen-check-fake`), so a test can tell which home that was."""
 
 import os
 import sys
@@ -20,12 +21,14 @@ def main():
         # has its screen scrolled for the "Pane is dead" notice, the case the check must survive.
         time.sleep(0.3)
         return
+    with open(os.path.join(os.environ["HOME"], ".screen-check-fake"), "w") as mark:
+        mark.write(mode)
     tty.setraw(0)
     draft = ""
     while True:
         if mode == "unknown":
             paint("FAKE AGENT 9.9\n\nA layout nothing reads.\n" + draft)
-        elif draft.startswith("!"):
+        elif draft.startswith("!") and mode != "noshell":
             paint("transcript\n\n! " + draft[1:] + "\n-- shell --")
         else:
             paint("transcript\n\n> " + (draft or "Type here") + "\n-- fake agent --")

@@ -167,7 +167,8 @@ def descriptor(
         note_rollover=True,
         # Measured 2026-12-06 on 2.1.337: onboarding done, the dummy key's last 20 characters
         # approved and the project trusted reach the composer, under a 401 notice about remote
-        # managed settings. Nothing is submitted, so the key is never sent.
+        # managed settings: the dummy key is sent at start and refused. Nothing is submitted, so
+        # no turn runs.
         screen_check=ScreenCheck(
             files={
                 ".claude.json": (
@@ -178,6 +179,6 @@ def descriptor(
                 ),
             },
             environment={"ANTHROPIC_API_KEY": "sk-ant-screen-check-00000000000000000000"},
-            shell=True,
+            shell_mode=True,
         ),
     )

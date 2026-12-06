@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,25 @@ from remote_agents.ports.screen_check import ScreenCheckOutcome
 
 pytestmark = pytest.mark.live_acceptance
 
+#: The owner's real logins (not `~/.claude.json`, which any running Claude Code rewrites).
+_LOGINS = (
+    Path.home() / ".codex" / "auth.json",
+    Path.home() / ".claude" / ".credentials.json",
+    Path.home() / ".local" / "share" / "opencode" / "auth.json",
+)
+
+
+def _owner() -> tuple[str, dict[Path, int | None]]:
+    """The owner's managed sessions and their login files' mtimes."""
+    sessions = subprocess.run(
+        ["tmux", "-L", "remote-agents", "list-sessions", "-F", "#{session_name}"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        env={key: value for key, value in os.environ.items() if key != "TMUX"},
+    ).stdout
+    return sessions, {p: p.stat().st_mtime_ns if p.exists() else None for p in _LOGINS}
+
 
 @pytest.mark.parametrize("profile", ["codex", "claude", "opencode"])
 def test_the_installed_agent_reads_pass(profile, tmp_path) -> None:
@@ -28,7 +48,9 @@ def test_the_installed_agent_reads_pass(profile, tmp_path) -> None:
     executable = shutil.which(profile)
     if executable is None:
         pytest.skip(f"BLOCKED: {profile} is not installed")
+    before = _owner()
     result = TmuxScreenChecker(tmp_path).check(descriptor, Path(executable), "live")
+    assert _owner() == before, "the check changed the owner's sessions or a login file"
     kept = (
         ""
         if result.captures is None

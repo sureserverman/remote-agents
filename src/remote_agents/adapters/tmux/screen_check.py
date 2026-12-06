@@ -3,17 +3,25 @@
 An agent update can change its screen so no pattern reads it, and then every message to it is
 refused (Codex 0.174, 2026-12-04). This starts the installed agent where it can touch nothing of
 the owner's -- a 0700 folder holding its own home and project, `env -i` with only the variables
-named below, a tmux server of its own started with no configuration -- and reads three screens
+named below, a tmux server of its own configured by `_TMUX_CONF` alone -- and reads its screens
 with the very checks the relay and the binder make before they press `Enter`:
 
-1. idle: `classify` reads IDLE.
-2. draft: a fixed text typed key by key, which `enter_refusal` accepts.
-3. shell (where the recipe asks): a fresh start, then a `!` line pasted bracketed, which
-   `shell_line_refusal` accepts.
+1. `idle`: `classify` reads IDLE.
+2. `draft`: a fixed text typed key by key, which `enter_refusal` accepts.
+3. `shell-start`, `shell-paste` (where the recipe asks): a fresh start on a fresh server, then a
+   `!` line pasted bracketed, which `shell_line_refusal` accepts.
 
-`Enter` is never pressed, so no turn runs and no key is ever sent anywhere. Every tmux call is
-bounded, and the server, its socket file and the run folder are removed at the end; a FAIL
-first copies its captures to `<root>/<profile>-<version>/` for the owner to read.
+`Enter` is never pressed, so no turn runs, and no key reaches any pane but the check's own. A
+step that ran and did not read is a FAIL, and keeps its captures in `<root>/<profile>-<version>/`
+for the owner to read. A tmux that failed, or a check stopped with the service, is NOT_CHECKED:
+nothing was learned about the screen. Every tmux call is bounded; the servers, their socket files
+and the run folder are removed at the end, and what a killed service left behind is removed
+before the next check.
+
+**Linux only.** `env -i` hides the owner's logins there: Claude and Codex keep them in files under
+the home this replaces, and with no `DBUS_SESSION_BUS_ADDRESS` no keyring is reachable. On macOS
+the Keychain answers whatever the environment says, and no check has been measured there, so
+the check does not run.
 """
 
 from __future__ import annotations
@@ -26,7 +34,9 @@ import secrets
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime
@@ -58,21 +68,40 @@ _LOG = logging.getLogger(__name__)
 DRAFT_TEXT = "remote agents screen check"
 #: What step 3 pastes, the way the thread binder pastes its own `!` line.
 SHELL_LINE = "!" + shlex.join(["true", "remote-agents", "screen", "check"])
+#: Why a host other than Linux is not checked; see the module docstring.
+NOT_ON_THIS_PLATFORM = "measured on Linux only"
+#: Why a check stopped with the service learned nothing.
+STOPPED = "stopped with the service"
 
 _TMUX_SECONDS = 5
+#: How long a killed agent may take to exit before its folder is removed anyway.
+_EXIT_SECONDS = 3.0
 _WIDTH, _HEIGHT = 120, 40
 _SESSION = "check"
+_SERVER_PREFIX = "ra-screen-check-"
 #: The tmux server's whole configuration. A dead pane stays, so an agent that exits at once
 #: leaves the screen it died on to be read and kept; no status line takes a row from the agent.
 _TMUX_CONF = "set -g remain-on-exit on\nset -g status off\n"
+#: The run folder's list of the servers it started, read by the next check's sweep.
+_SERVERS = "servers"
 _SAFE_VERSION = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 class _Failed(Exception):
+    """A step ran and its screen did not read."""
+
     def __init__(self, step: str, reason: str) -> None:
         super().__init__(reason)
         self.step = step
         self.reason = reason
+
+
+class _Unavailable(Exception):
+    """The check itself could not run: tmux failed or did not answer in time."""
+
+
+class _Cancelled(Exception):
+    """The service is stopping."""
 
 
 class TmuxScreenChecker:
@@ -87,6 +116,7 @@ class TmuxScreenChecker:
         step_seconds: float = 10.0,
         poll_seconds: float = 0.5,
         key_seconds: float = 0.05,
+        platform: str = sys.platform,
     ) -> None:
         self._root = root
         self._tmux = tmux
@@ -94,6 +124,13 @@ class TmuxScreenChecker:
         self._step_seconds = step_seconds
         self._poll_seconds = poll_seconds
         self._key_seconds = key_seconds
+        self._platform = platform
+        self._cancelled = threading.Event()
+
+    def cancel(self) -> None:
+        """Stop a running check at its next poll, and refuse later ones. Called from the event
+        loop while the check runs in a thread, so the service's stop does not wait it out."""
+        self._cancelled.set()
 
     def check(
         self, descriptor: ProviderDescriptor, executable: Path, version: str
@@ -101,39 +138,62 @@ class TmuxScreenChecker:
         recipe = descriptor.screen_check
         if recipe is None:
             return ScreenCheckResult(ScreenCheckOutcome.NOT_CHECKED, NO_RECIPE)
+        if not self._platform.startswith("linux"):
+            return ScreenCheckResult(ScreenCheckOutcome.NOT_CHECKED, NOT_ON_THIS_PLATFORM)
         if descriptor.composer is None:
             return ScreenCheckResult(ScreenCheckOutcome.NOT_CHECKED, "declares no composer")
+        if self._cancelled.is_set():
+            return ScreenCheckResult(ScreenCheckOutcome.NOT_CHECKED, STOPPED)
         self._root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self._sweep()
         run = Path(tempfile.mkdtemp(prefix="run-", dir=self._root))
-        server = _Server(self._tmux, f"ra-screen-check-{secrets.token_hex(4)}", run)
+        servers: list[_Server] = []
         try:
             home, project, captures = run / "home", run / "project", run / "captures"
             for folder in (home, project, captures):
                 folder.mkdir(mode=0o700)
+            (run / "tmux.conf").write_text(_TMUX_CONF, encoding="utf-8")
             _write_files(recipe, home, project)
             argv = _agent_argv(recipe, executable, home, project)
             try:
-                self._steps(server, descriptor, recipe, argv, project, captures)
+                self._steps(run, servers, descriptor, recipe, argv, project, captures)
             except _Failed as failure:
                 kept = self._keep(captures, descriptor, version, failure)
                 return ScreenCheckResult(
                     ScreenCheckOutcome.FAIL, failure.reason, failure.step, kept
                 )
+            except _Unavailable as unavailable:
+                return ScreenCheckResult(ScreenCheckOutcome.NOT_CHECKED, str(unavailable))
+            except _Cancelled:
+                return ScreenCheckResult(ScreenCheckOutcome.NOT_CHECKED, STOPPED)
+            self._forget_kept(descriptor)
             return ScreenCheckResult(ScreenCheckOutcome.PASS)
         finally:
-            server.remove()
+            for server in servers:
+                server.remove()
             shutil.rmtree(run, ignore_errors=True)
+
+    def _start(self, run: Path, servers: list[_Server], argv: list[str], project: Path) -> _Server:
+        """A fresh server for each start: reusing a name straight after the old server was told
+        to stop races its exit (`server exited unexpectedly`)."""
+        server = _Server(self._tmux, f"{_SERVER_PREFIX}{secrets.token_hex(4)}", run)
+        servers.append(server)
+        with (run / _SERVERS).open("a", encoding="utf-8") as listed:
+            listed.write(server.name + "\n")
+        server.start(argv, project)
+        return server
 
     def _steps(
         self,
-        server: _Server,
+        run: Path,
+        servers: list[_Server],
         descriptor: ProviderDescriptor,
         recipe: ScreenCheck,
         argv: list[str],
         project: Path,
         captures: Path,
     ) -> None:
-        server.start(argv, project)
+        server = self._start(run, servers, argv, project)
         self._await(
             server,
             captures,
@@ -143,6 +203,8 @@ class TmuxScreenChecker:
             "never showed an empty composer",
         )
         for key in DRAFT_TEXT:
+            if self._cancelled.is_set():
+                raise _Cancelled
             server.tmux("send-keys", "-t", _SESSION, "-l", key)
             time.sleep(self._key_seconds)
         self._await(
@@ -153,13 +215,14 @@ class TmuxScreenChecker:
             lambda capture, _title: enter_refusal(capture, descriptor, DRAFT_TEXT) is None,
             "did not show the typed draft as one that may be sent",
         )
-        if not recipe.shell:
+        if not recipe.shell_mode:
             return
-        server.restart(argv, project)
+        server.remove()
+        server = self._start(run, servers, argv, project)
         self._await(
             server,
             captures,
-            "shell",
+            "shell-start",
             self._idle_seconds,
             lambda capture, title: classify(capture, descriptor, title) is PaneState.IDLE,
             "never showed an empty composer on its second start",
@@ -168,7 +231,7 @@ class TmuxScreenChecker:
         self._await(
             server,
             captures,
-            "shell",
+            "shell-paste",
             self._step_seconds,
             lambda capture, _title: shell_line_refusal(capture, descriptor, SHELL_LINE) is None,
             "did not show the pasted `!` line in shell mode",
@@ -185,6 +248,8 @@ class TmuxScreenChecker:
     ) -> None:
         deadline = time.monotonic() + seconds
         while True:
+            if self._cancelled.is_set():
+                raise _Cancelled
             capture = server.tmux("capture-pane", "-p", "-e", "-t", _SESSION)
             title = server.tmux("display-message", "-p", "-t", _SESSION, "#{pane_title}")
             _save(captures, step, capture)
@@ -204,10 +269,13 @@ class TmuxScreenChecker:
                 raise _Failed(step, f"{failure} within {seconds:g} s")
             time.sleep(self._poll_seconds)
 
+    def _kept(self, descriptor: ProviderDescriptor, version: str) -> Path:
+        return self._root / f"{descriptor.profile_id}-{_SAFE_VERSION.sub('_', version)}"
+
     def _keep(
         self, captures: Path, descriptor: ProviderDescriptor, version: str, failure: _Failed
     ) -> Path | None:
-        kept = self._root / f"{descriptor.profile_id}-{_SAFE_VERSION.sub('_', version)}"
+        kept = self._kept(descriptor, version)
         try:
             shutil.rmtree(kept, ignore_errors=True)
             shutil.copytree(captures, kept)
@@ -219,16 +287,36 @@ class TmuxScreenChecker:
             return None
         return kept
 
+    def _forget_kept(self, descriptor: ProviderDescriptor) -> None:
+        """A PASS retires the captures an earlier failure of this agent kept."""
+        for kept in self._root.glob(f"{descriptor.profile_id}-*"):
+            if kept.is_dir() and not kept.is_symlink():
+                shutil.rmtree(kept, ignore_errors=True)
+
+    def _sweep(self) -> None:
+        """Remove what a check killed mid-run left: its servers, their sockets, its folder.
+
+        A service stopped harder than its stop budget never reaches a check's `finally`. Only
+        run folders under this root are swept, and only the servers they list, so a second
+        checker on another root (a test beside the service) is never touched."""
+        for run in self._root.glob("run-*"):
+            listed = run / _SERVERS
+            names = listed.read_text(encoding="utf-8").split() if listed.is_file() else []
+            for name in names:
+                if name.startswith(_SERVER_PREFIX):
+                    _Server(self._tmux, name, run).remove()
+            shutil.rmtree(run, ignore_errors=True)
+            _LOG.warning("removed a screen check left behind in %s", run)
+
 
 class _Server:
     """A tmux server of the check's own, configured by nothing but `_TMUX_CONF`."""
 
     def __init__(self, tmux: str, name: str, run: Path) -> None:
         self._tmux = tmux
-        self._name = name
+        self.name = name
         self._conf = run / "tmux.conf"
-        self._conf.write_text(_TMUX_CONF, encoding="utf-8")
-        self._socket: Path | None = None
+        self._pane_pid: int | None = None
         # The client never inherits the caller's tmux: a `TMUX` variable would point it at the
         # server the caller runs in.
         self._environment = {
@@ -236,17 +324,20 @@ class _Server:
         }
 
     def tmux(self, *argv: str, data: str | None = None) -> str:
-        completed = subprocess.run(
-            [self._tmux, "-u", "-L", self._name, "-f", str(self._conf), *argv],
-            input=data,
-            capture_output=True,
-            text=True,
-            timeout=_TMUX_SECONDS,
-            env=self._environment,
-            check=False,
-        )
+        try:
+            completed = subprocess.run(
+                [self._tmux, "-u", "-L", self.name, "-f", str(self._conf), *argv],
+                input=data,
+                capture_output=True,
+                text=True,
+                timeout=_TMUX_SECONDS,
+                env=self._environment,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise _Unavailable(f"tmux {argv[0]} did not run: {error}") from error
         if completed.returncode != 0:
-            raise _Failed("idle", f"tmux {argv[0]} failed: {completed.stderr.strip()}")
+            raise _Unavailable(f"tmux {argv[0]} failed: {completed.stderr.strip()}")
         return completed.stdout
 
     def start(self, argv: list[str], project: Path) -> None:
@@ -254,12 +345,10 @@ class _Server:
             "new-session", "-d", "-s", _SESSION, "-x", str(_WIDTH), "-y", str(_HEIGHT),
             "-c", str(project), *argv,
         )  # fmt: skip
-        self._socket = Path(self.tmux("display-message", "-p", "#{socket_path}").strip())
-
-    def restart(self, argv: list[str], project: Path) -> None:
-        self.tmux("kill-session", "-t", _SESSION)
-        self.remove()
-        self.start(argv, project)
+        try:
+            self._pane_pid = int(self.tmux("display-message", "-p", "#{pane_pid}").strip())
+        except ValueError:
+            self._pane_pid = None
 
     def paste(self, text: str) -> None:
         buffer = "ra-screen-check"
@@ -267,19 +356,43 @@ class _Server:
         self.tmux("paste-buffer", "-d", "-p", "-r", "-b", buffer, "-t", _SESSION)
 
     def remove(self) -> None:
+        """Stop the server, wait for its agent to go, and unlink the socket tmux 3.4 leaves.
+
+        Ending its one session stops the server: tmux exits when no session is left. (The way
+        `feature_probe` ends its own private server; this module names no command that could
+        stop a server it was not given.)"""
         try:
             subprocess.run(
-                [self._tmux, "-L", self._name, "kill-server"],
+                [self._tmux, "-L", self.name, "kill-session", "-t", _SESSION],
                 capture_output=True,
                 timeout=_TMUX_SECONDS,
                 env=self._environment,
                 check=False,
             )
         except (OSError, subprocess.SubprocessError):
-            _LOG.exception("could not stop the screen-check tmux server %s", self._name)
-        # tmux 3.4 leaves its socket file behind after `kill-server`.
-        if self._socket is not None:
-            self._socket.unlink(missing_ok=True)
+            _LOG.exception("could not stop the screen-check tmux server %s", self.name)
+        if self._pane_pid is not None and not _exited(self._pane_pid, _EXIT_SECONDS):
+            _LOG.warning("the screen-check agent %d outlived its server", self._pane_pid)
+        self._pane_pid = None
+        _socket_path(self.name).unlink(missing_ok=True)
+
+
+def _socket_path(name: str) -> Path:
+    """Where tmux puts the socket of `-L name`: `$TMUX_TMPDIR/tmux-<uid>/name`, `/tmp` default."""
+    return Path(os.environ.get("TMUX_TMPDIR") or "/tmp") / f"tmux-{os.getuid()}" / name
+
+
+def _exited(pid: int, seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+        time.sleep(0.05)
+    return False
 
 
 def _fill(text: str, home: Path, project: Path) -> str:
@@ -319,6 +432,7 @@ def _agent_argv(recipe: ScreenCheck, executable: Path, home: Path, project: Path
 
 
 def _save(captures: Path, step: str, capture: str) -> None:
+    """The step's last screen, styled (what the patterns read) and plain (what the owner reads)."""
     (captures / f"{step}.ansi").write_text(capture, encoding="utf-8")
     (captures / f"{step}.txt").write_text(unstyled(capture), encoding="utf-8")
 
@@ -398,5 +512,8 @@ class JsonScreenCheckLedger:
         }
         self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         temporary = self._path.with_name(f".{self._path.name}.{secrets.token_hex(4)}")
-        temporary.write_text(json.dumps(document, indent=2, sort_keys=True), encoding="utf-8")
-        os.replace(temporary, self._path)
+        try:
+            temporary.write_text(json.dumps(document, indent=2, sort_keys=True), encoding="utf-8")
+            os.replace(temporary, self._path)
+        finally:
+            temporary.unlink(missing_ok=True)

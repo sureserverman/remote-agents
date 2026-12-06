@@ -45,7 +45,7 @@ class ScreenCheck:
     """Environment variables set beside the home and XDG folders the check always sets."""
     arguments: tuple[str, ...] = ()
     """Arguments after the agent's executable."""
-    shell: bool = False
+    shell_mode: bool = False
     """Whether to check shell mode too: `!` and a pasted line read back as a shell command."""
 
 
@@ -72,7 +72,7 @@ class ScreenCheckResult:
     reason: str | None = None
     """Why a FAIL or NOT_CHECKED came out, in words fit for the owner."""
     step: str | None = None
-    """The step a FAIL stopped at: `idle`, `draft` or `shell`."""
+    """The step a FAIL stopped at: `idle`, `draft`, `shell-start` or `shell-paste`."""
     captures: Path | None = None
     """The folder a FAIL's captures were kept in; None otherwise."""
 
@@ -84,6 +84,10 @@ class ScreenChecker(Protocol):
         """Start `executable` in a throwaway home, read its screens, and remove every trace.
 
         Blocking, and bounded: a caller on the event loop runs it in a thread."""
+        ...
+
+    def cancel(self) -> None:
+        """End a running check at its next poll and refuse later ones: the service is stopping."""
         ...
 
 

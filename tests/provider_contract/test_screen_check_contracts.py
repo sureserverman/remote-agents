@@ -9,6 +9,7 @@ own login or configuration.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -20,6 +21,10 @@ from remote_agents.ports.screen_check import ScreenCheck
 #: Names of files that hold a real login. A recipe may write a dummy `auth.json` only inside
 #: the throwaway home, as a relative path; it may never name the owner's copy.
 _CREDENTIAL_NAMES = (".credentials.json", "auth.json")
+
+
+#: An absolute path: a `/` at the start of a value or after a quote, `=` or space.
+_ABSOLUTE = re.compile(r"""(?:^|(?<=[\s"'=]))/[^\s"']*""")
 
 
 def _fill(text: str, home: Path, project: Path) -> str:
@@ -50,7 +55,9 @@ def test_every_declared_file_lands_inside_the_throwaway_home(descriptor, tmp_pat
         assert (home / relative).resolve().is_relative_to(home.resolve()), relative
     for value in _values(recipe):
         filled = _fill(value, home, project)
-        assert filled == value or str(home) in filled or str(project) in filled, value
+        # Every absolute path a recipe writes or passes is one it was given: none of its own.
+        for path in _ABSOLUTE.findall(filled):
+            assert path.startswith((str(home), str(project))), f"{path} in {value!r}"
 
 
 def test_no_declared_value_names_the_owners_home_or_a_real_login(descriptor) -> None:
@@ -85,12 +92,12 @@ def test_the_declared_checks_are_the_three_measured_agents() -> None:
         "claude",
         "opencode",
     }
-    assert declared["codex"].shell and declared["claude"].shell
-    assert not declared["opencode"].shell
+    assert declared["codex"].shell_mode and declared["claude"].shell_mode
+    assert not declared["opencode"].shell_mode
 
 
 @pytest.mark.parametrize("profile", ["codex", "claude"])
 def test_a_shell_check_is_declared_only_where_a_shell_pattern_is(profile) -> None:
     (descriptor,) = [d for d in provider_descriptors() if str(d.profile_id) == profile]
-    assert descriptor.screen_check.shell
+    assert descriptor.screen_check.shell_mode
     assert descriptor.composer is not None and descriptor.composer.shell is not None

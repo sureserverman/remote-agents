@@ -938,11 +938,18 @@ async def _check_screens_periodically(
     composition: ServiceComposition, first: float, interval: float
 ) -> None:
     """Check new agent versions' screens `first` seconds in, then every `interval` -- never
-    raising into the serving loop."""
+    raising into the serving loop.
+
+    A check runs in a thread, which cancelling this task cannot stop: the pass is told to end it
+    at its next poll, so the stop does not wait out a minute-long check and SIGKILL skip its
+    clean-up (the unit's stop budget is 30 s)."""
     await asyncio.sleep(first)
     while True:
         try:
             await composition.screen_check_pass.run_once()
+        except asyncio.CancelledError:
+            composition.screen_check_pass.cancel()
+            raise
         except Exception:
             _LOG.exception("the screen-check pass failed; it will be retried")
         if composition.screen_check_notifier is not None:

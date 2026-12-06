@@ -73,6 +73,7 @@ async def test_a_newer_failure_replaces_the_older_message() -> None:
     (message,) = chat.content_messages
     assert "0.176.0" in message.text
     await notifier.notify(_alert("0.177.0"))
+    await notifier.pass_once()
     (message,) = chat.content_messages
     assert "0.177.0" in message.text
 
@@ -86,3 +87,41 @@ async def test_a_refused_send_is_retried_on_the_next_pass() -> None:
     chat.bot.send_error = None
     await notifier.pass_once()
     assert len(chat.content_messages) == 1
+
+
+async def test_an_alert_offered_every_pass_is_sent_once() -> None:
+    chat, notifier = _rig()
+    notifier.attach(chat.bot)
+    for _ in range(3):
+        await notifier.notify(_alert())
+        await notifier.pass_once()
+    assert len(chat.content_messages) == 1
+
+
+async def test_after_a_restart_a_sent_alert_is_not_repeated_and_a_lost_one_is_sent() -> None:
+    """The service restarts several times a day. The store outlives it; the held queue does not."""
+    from remote_agents.adapters.telegram.expiring_notices import InMemoryExpiringNoticeStore
+    from remote_agents.adapters.telegram.screen_check_notifications import ScreenCheckNotifier
+
+    chat, first = _rig()
+    store = InMemoryExpiringNoticeStore()
+    first = ScreenCheckNotifier(view=first._view, notices=store)
+    first.attach(chat.bot)
+    await first.notify(_alert())
+    await first.notify(_alert("2.1.400", profile="claude", name="Claude"))
+    (sent_codex, _) = chat.content_messages
+
+    unsent = ScreenCheckNotifier(view=first._view, notices=store)
+    await unsent.notify(_alert("1.20.0", profile="opencode", name="OpenCode"))  # never attached
+
+    restarted = ScreenCheckNotifier(view=first._view, notices=store)
+    restarted.attach(chat.bot)
+    await restarted.notify(_alert())
+    await restarted.notify(_alert("1.20.0", profile="opencode", name="OpenCode"))
+    texts = [message.text for message in chat.content_messages]
+    assert len(texts) == 3, texts
+    assert chat.content_messages[0].message_id == sent_codex.message_id
+    assert texts[2].startswith("⚠ OpenCode 1.20.0")
+
+    await restarted.resolve("codex")
+    assert all(not text.startswith("⚠ Codex") for text in (m.text for m in chat.content_messages))

@@ -1,23 +1,34 @@
 """The screen check on a real tmux, with harmless fake agents standing in for the real ones.
 
-The check starts an agent in a throwaway home on a tmux server of its own, reads three
-screens -- idle, a typed draft, a pasted `!` line -- and never presses `Enter`. These drive it
-end to end: what a readable agent, an unreadable one and one that dies at once come out as,
-and that nothing is left behind and nothing of the owner's is touched.
+The check starts an agent in a throwaway home on a tmux server of its own, reads its screens --
+idle, a typed draft, a pasted `!` line on a second start -- and never presses `Enter`. These
+drive it end to end: what a readable agent, an unreadable one and one that dies at once come out
+as; that a tmux that fails or a stop learns nothing rather than failing the agent; and that
+nothing is left behind and nothing of the owner's is touched.
+
+Each test gives its checker a server prefix of its own, so what it asserts about servers and
+sockets is about its own checks and never about another worker's running beside it.
 """
 
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
-from remote_agents.adapters.tmux.screen_check import TmuxScreenChecker
+from remote_agents.adapters.tmux import screen_check
+from remote_agents.adapters.tmux.screen_check import (
+    NOT_ON_THIS_PLATFORM,
+    STOPPED,
+    TmuxScreenChecker,
+)
 from remote_agents.domain.models import ProfileId
 from remote_agents.ports.provider_descriptor import ComposerScreen, ProviderDescriptor
 from remote_agents.ports.screen_check import ScreenCheck, ScreenCheckOutcome
@@ -25,6 +36,7 @@ from remote_agents.ports.screen_check import ScreenCheck, ScreenCheckOutcome
 pytestmark = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is not installed")
 
 _FAKE = Path(__file__).resolve().parents[2] / "e2e" / "fake_agents" / "screen_check_agent.py"
+_MARK = ".screen-check-fake"
 
 #: Files a real login lives in; the check must leave every one as it found it. Not
 #: `~/.claude.json`: it holds settings, not the token, and every running Claude Code rewrites it
@@ -34,6 +46,14 @@ _LOGINS = (
     Path.home() / ".claude" / ".credentials.json",
     Path.home() / ".local" / "share" / "opencode" / "auth.json",
 )
+
+
+@pytest.fixture
+def prefix(monkeypatch) -> str:
+    """This test's own server prefix, under the one the sweep and the clean-up recognise."""
+    mine = f"ra-screen-check-t{secrets.token_hex(3)}-"
+    monkeypatch.setattr(screen_check, "_SERVER_PREFIX", mine)
+    return mine
 
 
 def _descriptor(mode: str) -> ProviderDescriptor:
@@ -46,25 +66,29 @@ def _descriptor(mode: str) -> ProviderDescriptor:
             placeholders=(r"Type here",),
             shell=r"^! [^\n]*\n-- shell --\Z",
         ),
-        screen_check=ScreenCheck(arguments=(str(_FAKE), mode), shell=True),
+        screen_check=ScreenCheck(arguments=(str(_FAKE), mode), shell_mode=True),
     )
 
 
-def _checker(root: Path) -> TmuxScreenChecker:
-    return TmuxScreenChecker(root, idle_seconds=6.0, step_seconds=4.0)
+def _checker(root: Path, **overrides) -> TmuxScreenChecker:
+    return TmuxScreenChecker(root, **({"idle_seconds": 6.0, "step_seconds": 4.0} | overrides))
 
 
-def _sockets() -> set[str]:
-    folder = Path(os.environ.get("TMUX_TMPDIR", "/tmp")) / f"tmux-{os.getuid()}"
-    return {path.name for path in folder.glob("ra-screen-check-*")}
+def _tmux_folder() -> Path:
+    return Path(os.environ.get("TMUX_TMPDIR") or "/tmp") / f"tmux-{os.getuid()}"
 
 
-def _owner_sessions() -> str:
+def _sockets(prefix: str) -> list[str]:
+    return sorted(path.name for path in _tmux_folder().glob(f"{prefix}*"))
+
+
+def _sessions(*socket: str) -> str:
     completed = subprocess.run(
-        ["tmux", "-L", "remote-agents", "list-sessions", "-F", "#{session_name}"],
+        ["tmux", *socket, "list-sessions", "-F", "#{session_name}"],
         capture_output=True,
         text=True,
         timeout=5,
+        env={key: value for key, value in os.environ.items() if key != "TMUX"},
     )
     return completed.stdout
 
@@ -73,29 +97,52 @@ def _mtimes() -> dict[Path, int | None]:
     return {path: path.stat().st_mtime_ns if path.exists() else None for path in _LOGINS}
 
 
-def test_a_readable_agent_passes(tmp_path) -> None:
-    before = _sockets()
-    result = _checker(tmp_path).check(_descriptor("readable"), Path(sys.executable), "1.0")
+def _check(root: Path, mode: str, version: str = "1.0", **overrides):
+    return _checker(root, **overrides).check(_descriptor(mode), Path(sys.executable), version)
+
+
+def test_a_readable_agent_passes_and_leaves_nothing(tmp_path, prefix) -> None:
+    result = _check(tmp_path, "readable")
     assert result.outcome is ScreenCheckOutcome.PASS, result
     assert result.captures is None
-    assert _sockets() == before
-    assert list(tmp_path.iterdir()) == [] or not any(tmp_path.glob("run-*"))
+    assert _sockets(prefix) == []
+    assert list(tmp_path.iterdir()) == []
 
 
-def test_an_unreadable_agent_fails_at_the_idle_step_and_keeps_its_capture(tmp_path) -> None:
-    result = _checker(tmp_path).check(_descriptor("unknown"), Path(sys.executable), "9.9")
+def test_an_unreadable_agent_fails_at_the_idle_step_and_keeps_its_capture(tmp_path, prefix):
+    result = _check(tmp_path, "unknown", "9.9")
     assert result.outcome is ScreenCheckOutcome.FAIL, result
     assert result.step == "idle"
     assert result.captures == tmp_path / "fake-9.9"
     kept = "".join(path.read_text() for path in sorted(result.captures.glob("*.txt")))
     assert "A layout nothing reads." in kept
+    assert "step: idle" in (result.captures / "result.txt").read_text()
     assert not any(tmp_path.glob("run-*"))
+    assert _sockets(prefix) == []
 
 
-def test_an_agent_that_exits_at_once_fails_without_waiting_out_the_bound(tmp_path) -> None:
-    checker = TmuxScreenChecker(tmp_path, idle_seconds=60.0, step_seconds=4.0)
+def test_a_pass_retires_the_captures_an_earlier_failure_kept(tmp_path, prefix) -> None:
+    assert _check(tmp_path, "unknown", "9.9").outcome is ScreenCheckOutcome.FAIL
+    assert _check(tmp_path, "readable", "9.9").outcome is ScreenCheckOutcome.PASS
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_missing_shell_mode_fails_at_the_paste_on_a_second_server(tmp_path, prefix) -> None:
+    result = _check(tmp_path, "noshell")
+    assert result.outcome is ScreenCheckOutcome.FAIL, result
+    assert result.step == "shell-paste"
+    assert {path.stem for path in result.captures.glob("*.txt")} >= {
+        "idle",
+        "draft",
+        "shell-start",
+        "shell-paste",
+    }
+    assert _sockets(prefix) == []
+
+
+def test_an_agent_that_exits_at_once_fails_without_waiting_out_the_bound(tmp_path, prefix):
     start = time.monotonic()
-    result = checker.check(_descriptor("exit"), Path(sys.executable), "1.0")
+    result = _check(tmp_path, "exit", idle_seconds=60.0)
     assert time.monotonic() - start < 20
     assert result.outcome is ScreenCheckOutcome.FAIL, result
     assert result.step == "idle"
@@ -103,6 +150,77 @@ def test_an_agent_that_exits_at_once_fails_without_waiting_out_the_bound(tmp_pat
     kept = "".join(path.read_text() for path in sorted(result.captures.glob("*.txt")))
     assert "refusing to start" in kept
     assert not any(tmp_path.glob("run-*"))
+
+
+@pytest.mark.parametrize("tmux", ["false", "/nonexistent/tmux"])
+def test_a_tmux_that_fails_learns_nothing_and_is_not_a_failure(tmp_path, prefix, tmux) -> None:
+    result = _check(tmp_path, "readable", tmux=tmux)
+    assert result.outcome is ScreenCheckOutcome.NOT_CHECKED, result
+    assert "tmux new-session" in (result.reason or "")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_another_platform_is_not_checked(tmp_path, prefix) -> None:
+    result = _check(tmp_path, "readable", platform="darwin")
+    assert result == screen_check.ScreenCheckResult(
+        ScreenCheckOutcome.NOT_CHECKED, NOT_ON_THIS_PLATFORM
+    )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_stop_ends_a_running_check_and_cleans_up(tmp_path, prefix) -> None:
+    checker = _checker(tmp_path, idle_seconds=60.0)
+    results = []
+    worker = threading.Thread(
+        target=lambda: results.append(
+            checker.check(_descriptor("unknown"), Path(sys.executable), "1.0")
+        )
+    )
+    worker.start()
+    deadline = time.monotonic() + 10
+    while not _sockets(prefix) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert _sockets(prefix), "the check never started its server"
+    started = time.monotonic()
+    checker.cancel()
+    worker.join(timeout=15)
+    assert not worker.is_alive()
+    assert time.monotonic() - started < 10
+    assert results[0].outcome is ScreenCheckOutcome.NOT_CHECKED
+    assert results[0].reason == STOPPED
+    assert _sockets(prefix) == []
+    assert list(tmp_path.iterdir()) == []
+    assert checker.check(_descriptor("readable"), Path(sys.executable), "1.0").reason == STOPPED
+
+
+def test_what_a_killed_check_left_is_removed_before_the_next(tmp_path, prefix) -> None:
+    """A service killed past its stop budget leaves its run folder and server; the next check
+    sweeps both, and only the servers that folder lists."""
+    left = tmp_path / "run-leftover"
+    left.mkdir()
+    name = f"{prefix}left"
+    subprocess.run(
+        ["tmux", "-L", name, "-f", "/dev/null", "new-session", "-d", "-s", "check", "sleep", "300"],
+        check=True,
+        timeout=5,
+        env={key: value for key, value in os.environ.items() if key != "TMUX"},
+    )
+    (left / "servers").write_text(name + "\n")
+    try:
+        assert _sessions("-L", name)
+        assert _check(tmp_path, "readable").outcome is ScreenCheckOutcome.PASS
+        assert _sessions("-L", name) == ""
+        assert _sockets(prefix) == []
+        assert list(tmp_path.iterdir()) == []
+    finally:
+        subprocess.run(
+            ["tmux", "-L", name, "kill-session", "-t", "check"],
+            capture_output=True,
+            timeout=5,
+            env={key: value for key, value in os.environ.items() if key != "TMUX"},
+            check=False,
+        )
+        (_tmux_folder() / name).unlink(missing_ok=True)
 
 
 def test_no_recipe_is_not_checked(tmp_path) -> None:
@@ -115,13 +233,35 @@ def test_no_recipe_is_not_checked(tmp_path) -> None:
     assert list(tmp_path.iterdir()) == []
 
 
-def test_the_owner_server_and_logins_are_untouched(tmp_path) -> None:
-    sessions, mtimes, sockets = _owner_sessions(), _mtimes(), _sockets()
-    for mode in ("readable", "unknown"):
-        _checker(tmp_path).check(_descriptor(mode), Path(sys.executable), "1.0")
-    assert _owner_sessions() == sessions
-    assert _mtimes() == mtimes
-    assert _sockets() == sockets
+def test_the_owner_server_and_logins_are_untouched(tmp_path, prefix, monkeypatch) -> None:
+    """Run as if from inside the owner's tmux: `TMUX` names a sentinel server, which the check
+    must neither reach nor change. The agent writes into the home it was given, which must not
+    be the owner's. The real `remote-agents` server's sessions and the login files stay as
+    they were."""
+    sentinel = f"remote-agents-test-{secrets.token_hex(4)}"
+    environment = {key: value for key, value in os.environ.items() if key != "TMUX"}
+    subprocess.run(
+        ["tmux", "-L", sentinel, "-f", "/dev/null", "new-session", "-d", "-s", "owner"],
+        check=True,
+        timeout=5,
+        env=environment,
+    )
+    try:
+        socket = _tmux_folder() / sentinel
+        monkeypatch.setenv("TMUX", f"{socket},1,0")
+        owner, logins = _sessions("-L", "remote-agents"), _mtimes()
+        for mode in ("readable", "unknown"):
+            _check(tmp_path, mode)
+        assert _sessions("-L", sentinel) == "owner\n"
+        assert _sessions("-L", "remote-agents") == owner
+        assert _mtimes() == logins
+        assert not (Path.home() / _MARK).exists()
+        assert _sockets(prefix) == []
+    finally:
+        subprocess.run(
+            ["tmux", "-L", sentinel, "kill-server"], timeout=5, env=environment, check=False
+        )
+        (_tmux_folder() / sentinel).unlink(missing_ok=True)
 
 
 @pytest.mark.parametrize(

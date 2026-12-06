@@ -675,10 +675,20 @@ they press `Enter`:
 
 1. **idle**: the empty composer reads IDLE;
 2. **draft**: a fixed text typed key by key reads as a draft that may be sent;
-3. **shell** (Codex and Claude): after a fresh start, a pasted `!true …` line reads as shell mode.
+3. **shell-start**, **shell-paste** (Codex and Claude): after a fresh start on a fresh tmux
+   server, a pasted `!true …` line reads as shell mode.
 
-`Enter` is never pressed, so no turn runs, no quota is spent and no login is read. The server and
-the run folder are removed at the end. Cursor is not checked: it needs a login (OD-1).
+`Enter` is never pressed, so no turn runs and no quota is spent. The dummy key may be sent at
+start and is refused (Claude shows a 401 notice); the owner's logins are never read. The servers,
+their sockets and the run folder are removed at the end, and anything a killed service left
+behind is removed before the next check. A check that fails is run once more at once before it
+counts, so a slow start is not news.
+
+**Linux only.** `env -i` hides the owner's logins on Linux: they live in files under the home it
+replaces, and no keyring is reachable without the session's D-Bus address. On macOS the Keychain
+answers whatever the environment says, so no agent is checked there until that is measured;
+`doctor` shows `not checked: measured on Linux only`. Cursor is not checked anywhere: it needs a
+login (OD-1).
 
 **What you see.** Nothing, when the screens read. When one does not, one Telegram message:
 
@@ -690,13 +700,16 @@ The message is deleted when a later check of that agent reads PASS. That happens
 remote-agents upgrade (a new version re-checks every agent) or after the agent updates again.
 
 **Reading the captures.** The folder holds one `<step>.txt` per step reached (and `.ansi`, the
-styled capture the patterns read), plus `result.txt` naming the failed step and why. The last
+styled capture the patterns read), plus `result.txt` naming the failed step and why. A later PASS
+of that agent deletes the folder with the message. The last
 file is the screen nobody could read: compare it with `tests/fixtures/panes/<agent>/` to see
 what changed, add it there as a fixture, and fix the agent's `ComposerScreen`.
 
 **Checking by hand.** `remote-agents doctor` prints `screen_checks`, one line per agent: the
 version, `PASS` or `FAIL at <step> (<why>); screens in <folder>`, and when it was checked. It
-also shows `not checked yet` before the first pass, and `not checked: needs a login` for Cursor.
+also shows `not checked yet` before the first pass, `not checked: needs a login` for Cursor, and
+`not checked: <why>` when tmux itself failed or the service stopped mid-check; that one is tried
+again on the next pass.
 The record is `~/.local/state/remote-agents/screen-checks.json`. Deleting it makes the next
 pass check every agent again. Running the check yourself, from a checkout:
 

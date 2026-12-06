@@ -56,15 +56,21 @@ class Ledger:
 
 
 class Checker:
-    def __init__(self, results: dict[str, ScreenCheckResult | Exception]) -> None:
+    def __init__(self, results: dict[str, ScreenCheckResult | Exception | list]) -> None:
         self.results = results
         self.calls: list[tuple[str, str]] = []
+        self.cancelled = False
+
+    def cancel(self) -> None:
+        self.cancelled = True
 
     def check(self, descriptor, executable, version):
         self.calls.append((str(descriptor.profile_id), version))
         result = self.results.get(
             str(descriptor.profile_id), ScreenCheckResult(ScreenCheckOutcome.PASS)
         )
+        if isinstance(result, list):
+            result = result.pop(0)
         if isinstance(result, Exception):
             raise result
         return result
@@ -92,7 +98,10 @@ class Rig:
         self.resolved.append(profile)
 
     async def run(self) -> None:
-        await ScreenCheckPass(
+        await self.build().run_once()
+
+    def build(self) -> ScreenCheckPass:
+        return ScreenCheckPass(
             descriptors=DESCRIPTORS,
             installed=self.installed,
             checker=self.checker,
@@ -101,7 +110,7 @@ class Rig:
             notify=self.notify,
             resolve=self.resolve,
             now=lambda: NOW,
-        ).run_once()
+        )
 
 
 _FAIL = ScreenCheckResult(
@@ -131,19 +140,51 @@ async def test_a_remote_agents_version_change_checks_again() -> None:
     assert rig.checker.calls == [("codex", "0.174.0"), ("codex", "0.174.0")]
 
 
-async def test_a_failure_is_told_once_and_a_later_pass_resolves_it() -> None:
+async def test_a_failure_is_confirmed_once_then_offered_each_pass_until_resolved() -> None:
+    """Checked twice before it is news; then offered to the notifier on every pass (which tells
+    once, so a notice a restart lost is still sent) without running the agent again."""
     checker = Checker({"codex": _FAIL})
     rig = Rig(checker, {"codex": "0.175.0"})
     await rig.run()
-    assert rig.alerts == [ScreenCheckAlert("codex", "Codex", "0.175.0", "0.77.0", Path("/c"))]
+    assert checker.calls == [("codex", "0.175.0")] * 2, "a FAIL is confirmed by one re-run"
+    alert = ScreenCheckAlert("codex", "Codex", "0.175.0", "0.77.0", Path("/c"))
+    assert rig.alerts == [alert]
     assert rig.resolved == []
     await rig.run()
-    assert len(rig.alerts) == 1, "a second pass over the same key sends nothing"
+    assert len(checker.calls) == 2, "a confirmed FAIL is not checked again for the same key"
+    assert rig.alerts == [alert, alert]
     checker.results.pop("codex")
     rig.own = "0.77.1"
     await rig.run()
     assert rig.resolved == ["codex"]
-    assert len(rig.alerts) == 1
+    assert len(rig.alerts) == 2
+
+
+async def test_a_failure_the_re_run_does_not_confirm_is_not_news() -> None:
+    passed = ScreenCheckResult(ScreenCheckOutcome.PASS)
+    rig = Rig(Checker({"codex": [_FAIL, passed]}), {"codex": "0.175.0"})
+    await rig.run()
+    assert rig.alerts == []
+    assert rig.ledger.records["codex"].outcome is ScreenCheckOutcome.PASS
+
+
+async def test_not_checked_is_recorded_without_a_notice_and_tried_again() -> None:
+    result = ScreenCheckResult(ScreenCheckOutcome.NOT_CHECKED, "tmux new-session failed")
+    checker = Checker({"codex": result})
+    rig = Rig(checker, {"codex": "1"})
+    await rig.run()
+    assert rig.ledger.records["codex"].outcome is ScreenCheckOutcome.NOT_CHECKED
+    assert rig.alerts == [] and rig.resolved == []
+    checker.results.pop("codex")
+    await rig.run()
+    assert len(checker.calls) == 2, "nothing was learned, so the next pass checks again"
+    assert rig.ledger.records["codex"].outcome is ScreenCheckOutcome.PASS
+
+
+def test_a_stop_cancels_the_running_check() -> None:
+    rig = Rig(Checker({}), {})
+    rig.build().cancel()
+    assert rig.checker.cancelled
 
 
 async def test_a_check_that_raises_is_logged_and_the_next_agent_still_checked(caplog) -> None:
@@ -160,14 +201,6 @@ async def test_cursor_is_never_checked_and_an_uninstalled_agent_is_skipped() -> 
     await rig.run()
     assert rig.checker.calls == []
     assert rig.ledger.records == {}
-
-
-async def test_not_checked_is_recorded_without_a_notice() -> None:
-    result = ScreenCheckResult(ScreenCheckOutcome.NOT_CHECKED, "declares no composer")
-    rig = Rig(Checker({"codex": result}), {"codex": "1"})
-    await rig.run()
-    assert rig.ledger.records["codex"].outcome is ScreenCheckOutcome.NOT_CHECKED
-    assert rig.alerts == [] and rig.resolved == []
 
 
 @pytest.mark.parametrize("captures", [Path("/s/codex-0.175.0"), None])
