@@ -69,6 +69,7 @@ from remote_agents.application.resume_flow import resume_capable
 from remote_agents.application.rollover import RolloverPass, RolloverReport
 from remote_agents.application.rollover_destinations import RolloverDestinations
 from remote_agents.application.schedules import SchedulePass
+from remote_agents.application.screen_checks import ScreenCheckPass
 from remote_agents.application.services import ResumeOutcome, SessionService
 from remote_agents.application.session_actions import notifiable
 from remote_agents.application.session_folders import live_folder
@@ -149,6 +150,12 @@ _ROLLOVER_POLL_SECONDS = 30.0
 _THREAD_BINDING_POLL_SECONDS = 3.0
 #: The same beat as the binding it follows, and the spacing the pass keeps between its two tries.
 _PERMISSION_APPLY_POLL_SECONDS = RETRY_SECONDS
+#: When the screen check first runs, and how often after. Two minutes leaves the start's own
+#: launches and nudges their head start; an hour finds an agent update on the day it lands
+#: (Codex updated under a running service on 2026-12-04), and a pass over unchanged versions
+#: costs three `--version` calls.
+_SCREEN_CHECK_FIRST_SECONDS = 120.0
+_SCREEN_CHECK_POLL_SECONDS = 3600.0
 #: How often `serve` looks for a session worktree it may remove (BL-116). Nothing waits on a
 #: removal: a merged, ended folder that stays a minute longer costs disk, never work.
 _WORKTREE_POLL_SECONDS = 60.0
@@ -337,6 +344,15 @@ class ServiceComposition:
     The bot's composition only, as `rollover_pass` is: the TUI never runs it, so one process
     per host removes folders, and its claims are given back by that process alone.
     """
+
+    screen_check_pass: ScreenCheckPass | None = None
+    """The pass that checks each new agent version's screens in a throwaway home, or None.
+
+    The bot's composition only: it tells the owner on Telegram, and one process per host is
+    enough to start agents for it."""
+
+    screen_check_notifier: object | None = None
+    """Where that pass's alert goes, retried after each pass while one is held, or None."""
 
     limit_stop_outcomes: LimitStopOutcomes | None = None
     """What became of each limit stop, pruned once a day after `OUTCOME_RETENTION`, or None."""
@@ -661,6 +677,16 @@ async def _serve_with_reconciliation(
                 _watch_worktrees_periodically(composition, worktree_interval, after=resuming)
             )
         )
+    if composition.screen_check_pass is not None:
+        # Its own task and clock: a check runs real agents for up to a minute or two, and that
+        # must never hold up anything else.
+        periodic.append(
+            asyncio.create_task(
+                _check_screens_periodically(
+                    composition, _SCREEN_CHECK_FIRST_SECONDS, _SCREEN_CHECK_POLL_SECONDS
+                )
+            )
+        )
     # Not another periodic task, and the difference is the point: the loops above each poll
     # something on a clock of their own, while this *subscribes* to a watcher that already
     # polls. Subscribing is what starts it (`StoreWatch.subscribe`), so there is no task to
@@ -906,6 +932,25 @@ async def _apply_permissions_periodically(composition: ServiceComposition, inter
             await composition.permission_apply.run_once()
         except Exception:
             _LOG.exception("the permission pass failed; it will be retried")
+
+
+async def _check_screens_periodically(
+    composition: ServiceComposition, first: float, interval: float
+) -> None:
+    """Check new agent versions' screens `first` seconds in, then every `interval` -- never
+    raising into the serving loop."""
+    await asyncio.sleep(first)
+    while True:
+        try:
+            await composition.screen_check_pass.run_once()
+        except Exception:
+            _LOG.exception("the screen-check pass failed; it will be retried")
+        if composition.screen_check_notifier is not None:
+            try:
+                await composition.screen_check_notifier.pass_once()
+            except Exception:
+                _LOG.exception("a held screen-check notice could not be resent")
+        await asyncio.sleep(interval)
 
 
 async def _bind_threads_periodically(composition: ServiceComposition, interval: float) -> None:

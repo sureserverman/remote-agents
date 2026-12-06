@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from functools import partial
 from pathlib import Path
 
+from remote_agents import __version__
 from remote_agents.adapters.agents.registry import (
     adopt_templates,
     profile_composers,
@@ -43,6 +44,11 @@ from remote_agents.adapters.sqlite.standing_notification_store import (
 from remote_agents.adapters.sqlite.trust_notifications import SQLiteTrustNotificationStore
 from remote_agents.adapters.telegram import FRONTEND
 from remote_agents.adapters.telegram.service import build_private_bot
+from remote_agents.adapters.tmux.screen_check import (
+    JsonScreenCheckLedger,
+    TmuxScreenChecker,
+    installed_agents,
+)
 from remote_agents.adapters.workflow.roots import acceptable_root
 from remote_agents.application.activity import CodexApprovalWatcher
 from remote_agents.application.limit_lifts import LimitLiftWatcher
@@ -53,6 +59,7 @@ from remote_agents.application.reconcile import ReconciliationService, SessionLo
 from remote_agents.application.rollover import rollover_notice_settled
 from remote_agents.application.schedule_times import host_zone
 from remote_agents.application.schedules import SchedulePass, limit_stopped_in, still_working_in
+from remote_agents.application.screen_checks import ScreenCheckPass
 from remote_agents.application.session_folders import SessionFolders
 from remote_agents.composition.backend import (
     ProjectCatalogueProvider,
@@ -69,7 +76,11 @@ from remote_agents.composition.service import (
     build_worktree_cleanup,
     live_session_check,
 )
-from remote_agents.composition.tui import _console_composer, _local_runtime
+from remote_agents.composition.tui import (
+    _console_composer,
+    _local_runtime,
+    _resolve_profile_executable,
+)
 from remote_agents.config import (
     TelegramSecrets,
     read_claude_limits_source,
@@ -390,6 +401,21 @@ def _private_boundary(
         # it on. A note rollover is walked whatever it says: the owner's press asked for it.
         thread_binder=thread_binder,
         binding_notifier=boundary.binding_notifier,
+        # The screen check (2026-12-06): each new agent version is started in a throwaway home
+        # with no login and its screens read; the alert is the bot's own notice.
+        screen_check_pass=ScreenCheckPass(
+            descriptors=descriptors,
+            installed=partial(
+                installed_agents,
+                lambda executable: _resolve_profile_executable(executable, paths.home),
+            ),
+            checker=TmuxScreenChecker(paths.state_directory / "screen-checks"),
+            ledger=JsonScreenCheckLedger(paths.state_directory / "screen-checks.json"),
+            own_version=__version__,
+            notify=boundary.screen_check_notifier.notify,
+            resolve=boundary.screen_check_notifier.resolve,
+        ),
+        screen_check_notifier=boundary.screen_check_notifier,
         permission_apply=permission_apply,
         rollover_pass=(
             None

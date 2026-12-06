@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
@@ -45,6 +46,14 @@ class ScreenCheck:
     """Whether to check shell mode too: `!` and a pasted line read back as a shell command."""
 
 
+@dataclass(frozen=True, slots=True)
+class InstalledAgent:
+    """An agent found on this host, and the version its `--version` printed."""
+
+    executable: Path
+    version: str
+
+
 class ScreenCheckOutcome(Enum):
     PASS = "pass"
     """Every step read the way the relay and the binder need before they press `Enter`."""
@@ -72,4 +81,31 @@ class ScreenChecker(Protocol):
         """Start `executable` in a throwaway home, read its screens, and remove every trace.
 
         Blocking, and bounded: a caller on the event loop runs it in a thread."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class ScreenCheckRecord:
+    """The last check of one agent, and the versions it was made for.
+
+    The service checks again only when `agent_version` or `remote_agents_version` changes: the
+    screens are the agent's, and the patterns reading them are remote-agents'."""
+
+    profile: str
+    agent_version: str
+    remote_agents_version: str
+    outcome: ScreenCheckOutcome
+    checked_at: datetime
+    reason: str | None = None
+    step: str | None = None
+    captures: str | None = None
+
+
+class ScreenCheckLedger(Protocol):
+    def read(self) -> Mapping[str, ScreenCheckRecord]:
+        """The last record of each agent checked, by profile; empty when none is kept."""
+        ...
+
+    def write(self, record: ScreenCheckRecord) -> None:
+        """Keep `record` as its profile's last, replacing the one before."""
         ...

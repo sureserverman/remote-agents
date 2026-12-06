@@ -1136,3 +1136,51 @@ def test_only_the_bot_composition_builds_or_runs_the_worktree_pass() -> None:
     assert found["worktree_cleanup="], "the sweep found nothing to mean anything"
     for name, modules in found.items():
         assert modules <= allowed[name], (name, modules - allowed[name])
+
+
+async def test_the_screen_check_pass_waits_then_repeats_and_survives_a_failure() -> None:
+    """First after `first` seconds, then on its interval; a pass that raises costs one pass, and
+    the notifier's held alert is retried after each."""
+    from remote_agents.composition.service import _check_screens_periodically
+
+    class _Pass:
+        def __init__(self) -> None:
+            self.passes = 0
+
+        async def run_once(self) -> None:
+            self.passes += 1
+            if self.passes == 1:
+                raise RuntimeError("tmux is having a moment")
+
+    class _Notifier:
+        def __init__(self) -> None:
+            self.flushes = 0
+
+        async def pass_once(self) -> None:
+            self.flushes += 1
+
+    checks, notifier = _Pass(), _Notifier()
+    composition = SimpleNamespace(screen_check_pass=checks, screen_check_notifier=notifier)
+    task = asyncio.create_task(_check_screens_periodically(composition, 0.2, 0.01))
+    try:
+        await asyncio.sleep(0.1)
+        assert checks.passes == 0, "the first check must wait for `first`"
+        async with asyncio.timeout(5):
+            while checks.passes < 3:
+                await asyncio.sleep(0.01)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert checks.passes >= 3, "the loop stopped after a pass raised"
+    assert notifier.flushes >= 2
+
+
+async def test_the_serve_loop_starts_the_screen_check_pass() -> None:
+    """Read from the loop's own source, as the binding and permission passes are."""
+    import inspect
+    import re
+
+    from remote_agents.composition import service
+
+    source = inspect.getsource(service._serve_with_reconciliation)
+    assert re.search(r"_check_screens_periodically\(\s*composition", source)

@@ -18,6 +18,7 @@ first copies its captures to `<root>/<profile>-<version>/` for the owner to read
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -27,7 +28,8 @@ import shutil
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from datetime import datetime
 from pathlib import Path
 
 from remote_agents.adapters.tmux.composer import (
@@ -37,8 +39,16 @@ from remote_agents.adapters.tmux.composer import (
     shell_line_refusal,
     unstyled,
 )
+from remote_agents.adapters.tmux.profiles import probe_profiles
+from remote_agents.domain.profiles import closed_profiles
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
-from remote_agents.ports.screen_check import ScreenCheck, ScreenCheckOutcome, ScreenCheckResult
+from remote_agents.ports.screen_check import (
+    InstalledAgent,
+    ScreenCheck,
+    ScreenCheckOutcome,
+    ScreenCheckRecord,
+    ScreenCheckResult,
+)
 
 _LOG = logging.getLogger(__name__)
 
@@ -310,3 +320,70 @@ def _agent_argv(recipe: ScreenCheck, executable: Path, home: Path, project: Path
 def _save(captures: Path, step: str, capture: str) -> None:
     (captures / f"{step}.ansi").write_text(capture, encoding="utf-8")
     (captures / f"{step}.txt").write_text(unstyled(capture), encoding="utf-8")
+
+
+def installed_agents(resolve: Callable[[str], Path | None]) -> dict[str, InstalledAgent]:
+    """Each curated agent found by `resolve`, with the version its `--version` prints.
+
+    Blocking (each probe is bounded at 5 s); an agent not found, or whose version cannot be
+    read, is left out, and so is not checked."""
+    found: dict[str, InstalledAgent] = {}
+    for definition in closed_profiles():
+        executable = resolve(definition.executable)
+        if executable is None:
+            continue
+        (probed,) = probe_profiles((definition,), resolve=lambda _name, path=executable: path)
+        if probed.version is not None:
+            found[str(definition.profile_id)] = InstalledAgent(executable, probed.version)
+    return found
+
+
+class JsonScreenCheckLedger:
+    """`ports.screen_check.ScreenCheckLedger` in one JSON file, written whole and replaced."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def read(self) -> Mapping[str, ScreenCheckRecord]:
+        try:
+            document = json.loads(self._path.read_text(encoding="utf-8"))
+            return {
+                profile: ScreenCheckRecord(
+                    profile=profile,
+                    agent_version=entry["agent_version"],
+                    remote_agents_version=entry["remote_agents_version"],
+                    outcome=ScreenCheckOutcome(entry["outcome"]),
+                    checked_at=datetime.fromisoformat(entry["checked_at"]),
+                    reason=entry.get("reason"),
+                    step=entry.get("step"),
+                    captures=entry.get("captures"),
+                )
+                for profile, entry in document.items()
+            }
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            # Unreadable is the same as empty: every agent is checked again, which is the safe
+            # side of a lost record.
+            _LOG.warning("the screen-check record %s is unreadable; starting afresh", self._path)
+            return {}
+
+    def write(self, record: ScreenCheckRecord) -> None:
+        records = dict(self.read())
+        records[record.profile] = record
+        document = {
+            profile: {
+                "agent_version": entry.agent_version,
+                "remote_agents_version": entry.remote_agents_version,
+                "outcome": entry.outcome.value,
+                "checked_at": entry.checked_at.isoformat(),
+                "reason": entry.reason,
+                "step": entry.step,
+                "captures": entry.captures,
+            }
+            for profile, entry in records.items()
+        }
+        self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        temporary = self._path.with_name(f".{self._path.name}.{secrets.token_hex(4)}")
+        temporary.write_text(json.dumps(document, indent=2, sort_keys=True), encoding="utf-8")
+        os.replace(temporary, self._path)

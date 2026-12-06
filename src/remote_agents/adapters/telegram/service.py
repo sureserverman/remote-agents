@@ -70,6 +70,7 @@ from remote_agents.adapters.telegram.schedules import (
     ScheduleState,
 )
 from remote_agents.adapters.telegram.screen import reply_arguments as _reply_arguments
+from remote_agents.adapters.telegram.screen_check_notifications import ScreenCheckNotifier
 from remote_agents.adapters.telegram.sessions import _RELAY_REASON_WORDS as _RELAY_REASON_WORDS
 from remote_agents.adapters.telegram.sessions import SessionListState, SessionScreens
 from remote_agents.adapters.telegram.sessions import git_facts as git_facts
@@ -447,6 +448,9 @@ class PrivateBotBoundary:
     binding_notifier: BindingNotifier | None = None
     """Says, once per restart, which interrupted sessions came back (DEC-127), or None where the
     backend has no sessions. Bot-only, like the rollover notices."""
+    screen_check_notifier: ScreenCheckNotifier | None = None
+    """Says an agent update changed a screen remote-agents cannot read, and deletes that once a
+    later check reads it. Bot-only, like the rollover notices: it is about no one session."""
     schedule_notifier: ScheduleNotifier | None = None
     """Says what each scheduled fire came to, or None where nothing manages schedules.
 
@@ -2371,6 +2375,11 @@ def build_private_bot(
                 flood=bot.flood,
             ),
         )
+    object.__setattr__(
+        bot,
+        "screen_check_notifier",
+        ScreenCheckNotifier(view=bot.view, notices=notice_store, flood=bot.flood),  # type: ignore[arg-type]
+    )
     if bot.backend.schedules is not None:
         object.__setattr__(
             bot,
@@ -2468,6 +2477,9 @@ async def run_private_bot(
     # And to the unbound notices, which answer no update either.
     if boundary.binding_notifier is not None:
         boundary.binding_notifier.attach(application.bot)
+    # And to the screen-check alert, which answers no update either.
+    if boundary.screen_check_notifier is not None:
+        boundary.screen_check_notifier.attach(application.bot)
     try:
         await _sync_owner_metadata(
             application.bot, secrets.owner_chat_id, owner_commands(boundary.backend)

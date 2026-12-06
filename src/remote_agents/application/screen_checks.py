@@ -1,0 +1,134 @@
+"""Check each new agent version's screens, and tell the owner when remote-agents can't read them.
+
+Codex 0.174 changed its screen on 2026-12-04 and every message to it was refused until the owner
+tried the bot. This pass finds that on the day it happens: it reads each agent's version, and
+for a (agent, agent version, remote-agents version) it has not seen, runs one screen check
+(`ports.screen_check`). A FAIL is told once, naming the agent and version; a later PASS for that
+agent removes the message. It reports and never gates (DEC-002): no launch waits on it and no
+agent is marked unavailable by it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from remote_agents.ports.provider_descriptor import ProviderDescriptor
+from remote_agents.ports.screen_check import (
+    InstalledAgent,
+    ScreenChecker,
+    ScreenCheckLedger,
+    ScreenCheckOutcome,
+    ScreenCheckRecord,
+)
+
+_LOG = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class ScreenCheckAlert:
+    """One agent version whose screens remote-agents could not read."""
+
+    profile: str
+    name: str
+    version: str
+    own_version: str
+    captures: Path | None
+
+
+def screen_check_notice(alert: ScreenCheckAlert) -> str:
+    """The owner's message, plain text: the sender escapes it once (DEC-014)."""
+    text = (
+        f"⚠ {alert.name} {alert.version} changed its screen. remote-agents {alert.own_version} "
+        f"can't read it, so messages to {alert.name} sessions will be refused until "
+        "remote-agents is updated."
+    )
+    if alert.captures is not None:
+        text += f" Screens saved in {alert.captures}."
+    return text
+
+
+class ScreenCheckPass:
+    """One pass over the agents; the service runs it soon after start and then hourly."""
+
+    def __init__(
+        self,
+        *,
+        descriptors: tuple[ProviderDescriptor, ...],
+        installed: Callable[[], Mapping[str, InstalledAgent]],
+        checker: ScreenChecker,
+        ledger: ScreenCheckLedger,
+        own_version: str,
+        notify: Callable[[ScreenCheckAlert], Awaitable[None]],
+        resolve: Callable[[str], Awaitable[None]],
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._descriptors = descriptors
+        self._installed = installed
+        self._checker = checker
+        self._ledger = ledger
+        self._own_version = own_version
+        self._notify = notify
+        self._resolve = resolve
+        self._now = now
+        #: One check at a time, even if two passes overlap.
+        self._running = asyncio.Lock()
+
+    async def run_once(self) -> None:
+        async with self._running:
+            installed = await asyncio.to_thread(self._installed)
+            for descriptor in self._descriptors:
+                profile = str(descriptor.profile_id)
+                agent = installed.get(profile)
+                if descriptor.screen_check is None or agent is None:
+                    continue
+                try:
+                    await self._check(descriptor, profile, agent)
+                except Exception:
+                    # One agent, logged; the next is still checked, and this one is tried
+                    # again next pass because nothing was recorded for it.
+                    _LOG.exception("the screen check of %s %s failed", profile, agent.version)
+
+    async def _check(
+        self, descriptor: ProviderDescriptor, profile: str, agent: InstalledAgent
+    ) -> None:
+        last = (await asyncio.to_thread(self._ledger.read)).get(profile)
+        if (
+            last is not None
+            and last.agent_version == agent.version
+            and last.remote_agents_version == self._own_version
+        ):
+            return
+        result = await asyncio.to_thread(
+            self._checker.check, descriptor, agent.executable, agent.version
+        )
+        record = ScreenCheckRecord(
+            profile=profile,
+            agent_version=agent.version,
+            remote_agents_version=self._own_version,
+            outcome=result.outcome,
+            checked_at=self._now(),
+            reason=result.reason,
+            step=result.step,
+            captures=None if result.captures is None else str(result.captures),
+        )
+        await asyncio.to_thread(self._ledger.write, record)
+        _LOG.info(
+            "screen check of %s %s: %s%s",
+            profile,
+            agent.version,
+            result.outcome.value,
+            "" if result.reason is None else f" ({result.step}: {result.reason})",
+        )
+        if result.outcome is ScreenCheckOutcome.FAIL:
+            await self._notify(
+                ScreenCheckAlert(
+                    profile, descriptor.name, agent.version, self._own_version, result.captures
+                )
+            )
+        elif result.outcome is ScreenCheckOutcome.PASS:
+            await self._resolve(profile)

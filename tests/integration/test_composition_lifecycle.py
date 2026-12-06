@@ -1648,3 +1648,49 @@ async def test_the_backend_sweep_keeps_every_session_that_has_not_ended(tmp_path
         "failed-one.json",
         "running-one.json",
     ]
+
+
+def test_the_bot_composition_wires_the_screen_check_pass(tmp_path: Path, monkeypatch) -> None:
+    """The pass checks every agent the registry declares, keeps its record and captures under
+    the state directory, and tells the owner through the bot's own screen-check notifier."""
+    from remote_agents import __version__
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+    from remote_agents.adapters.tmux.screen_check import JsonScreenCheckLedger, TmuxScreenChecker
+    from remote_agents.application.screen_checks import ScreenCheckPass
+    from remote_agents.bootstrap import _private_boundary
+    from remote_agents.config import AppConfig, load_secrets
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.setenv("REMOTE_AGENTS_TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_USER_ID", "7")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_CHAT_ID", "11")
+    home = tmp_path / "home"
+    paths = ProductionPaths.for_home(home)
+    paths.ensure_directories()
+    (home / "dev").mkdir()
+    config = AppConfig(home / "dev", home / "registry.yaml", paths.database_path, 40, 10, 30)
+    connection = open_database(paths.database_path, migrations=MIGRATIONS)
+    try:
+        composition = _private_boundary(
+            config, connection, paths, load_secrets(), ui_connection=_ui(paths)
+        )
+    finally:
+        connection.close()
+
+    checks = composition.screen_check_pass
+    assert isinstance(checks, ScreenCheckPass)
+    assert {str(d.profile_id) for d in checks._descriptors} == {
+        "claude",
+        "codex",
+        "opencode",
+        "cursor-agent",
+    }
+    assert isinstance(checks._checker, TmuxScreenChecker)
+    assert checks._checker._root == paths.state_directory / "screen-checks"
+    assert isinstance(checks._ledger, JsonScreenCheckLedger)
+    assert checks._ledger._path == paths.state_directory / "screen-checks.json"
+    assert checks._own_version == __version__
+    notifier = composition.boundary.screen_check_notifier
+    assert composition.screen_check_notifier is notifier
+    assert checks._notify == notifier.notify and checks._resolve == notifier.resolve
