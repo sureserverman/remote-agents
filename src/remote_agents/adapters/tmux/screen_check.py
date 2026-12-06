@@ -68,7 +68,7 @@ _LOG = logging.getLogger(__name__)
 DRAFT_TEXT = "remote agents screen check"
 #: What step 3 pastes, the way the thread binder pastes its own `!` line.
 SHELL_LINE = "!" + shlex.join(["true", "remote-agents", "screen", "check"])
-#: Why a host other than Linux is not checked; see the module docstring.
+#: Why a host other than Linux is not checked; see the module docstring and BL-150.
 NOT_ON_THIS_PLATFORM = "measured on Linux only"
 #: Why a check stopped with the service learned nothing.
 STOPPED = "stopped with the service"
