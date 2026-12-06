@@ -1680,7 +1680,11 @@ class TmuxTerminal:
             # Nothing left for review in this folder is the proof the reviewed set was trusted.
             if await dialog.current_set(folder, 0) is not None:
                 return HookAnswer.TRUSTED
-            return HookAnswer.TRUSTED_OTHER
+            # The card's own set still pending: Codex trusted the versions it froze, and the
+            # files changed before the card read them. Any other reading proves nothing.
+            if await dialog.current_set(folder, review.count) == current:
+                return HookAnswer.TRUSTED_OTHER
+            return HookAnswer.UNCERTAIN
         except (RuntimeError, OSError):
             pass
         return HookAnswer.UNCERTAIN

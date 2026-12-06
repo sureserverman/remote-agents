@@ -15,7 +15,7 @@ class HookReview:
 class HookAnswer(StrEnum):
     TRUSTED = "trusted"
     TRUSTED_OTHER = "trusted_other"
-    """Codex trusted and continued, but still lists hooks for review: the files changed."""
+    """Codex trusted and continued, but still lists the card's set: the files changed."""
     DECLINED = "declined"
     CHANGED = "changed"
     UNCERTAIN = "uncertain"

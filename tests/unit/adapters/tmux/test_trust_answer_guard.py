@@ -200,7 +200,7 @@ class HookPane(PromptPane):
         return await super().run(*argv)
 
 
-def hook_terminal(pane, reported=(), *, left_pending=False):
+def hook_terminal(pane, reported=(), *, left_pending=False, unreadable_after=False):
     """`reported` scripts the review's own set reads; after a trust Codex is asked again with
     a count of 0, which reads as a set only when nothing is left pending."""
     from .test_owner_dialogs import _terminal
@@ -210,9 +210,15 @@ def hook_terminal(pane, reported=(), *, left_pending=False):
     codex = terminal._composers["codex"]
     script = list(reported)
 
+    entered = False
+
     async def read(folder, count):
         if count == 0:
-            return None if left_pending else "nothing-pending"
+            nonlocal entered
+            entered = True
+            return None if left_pending or unreadable_after else "nothing-pending"
+        if entered and unreadable_after:
+            return None
         return script.pop(0) if script else "configured-set"
 
     current = AsyncMock(side_effect=read)
@@ -261,6 +267,18 @@ async def test_a_trust_codex_did_not_apply_to_the_current_files_says_so():
     assert (
         await terminal.answer_hook_review(pane.session_id, review.identity, trust=True)
     ).value == "trusted_other"
+    assert pane.keys == ["Down", "Enter"]
+
+
+async def test_a_read_back_that_fails_is_not_reported_as_changed_files():
+    """Unreadable after Enter (daemon gone, a hash form not yet read): unverified, not
+    "the hook files have changed"."""
+    pane = HookPane()
+    terminal = hook_terminal(pane, unreadable_after=True)
+    review = await terminal.hook_review(pane.session_id)
+    assert (
+        await terminal.answer_hook_review(pane.session_id, review.identity, trust=True)
+    ).value == "uncertain"
     assert pane.keys == ["Down", "Enter"]
 
 
