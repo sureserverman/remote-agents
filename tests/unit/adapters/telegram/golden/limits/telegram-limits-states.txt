@@ -1,0 +1,15 @@
+*Limits* · read 22:36
+
+*claude* · via status line · as of 3h
+`5h █░░░░░░░   4%`
+`wk ████░░░░  49%`
+
+*codex*
+`5h ████████ full  ↻ 41m`
+`wk ██████░░  71%  ↻ 3d  ▲ 14 over`
+Banked resets unavailable
+
+*cursor-agent* · off in Settings
+
+*opencode*
+`wk ██░░░░░░  22%  ↻ 5d  ▼ 8 under`

@@ -35,6 +35,7 @@ What this file pins, in the order the owner meets it:
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import UTC, datetime
 
 import pytest
@@ -117,13 +118,26 @@ def _context(host_remote_control: object | None = None) -> TuiContext:
     )
 
 
+def _header_words(app: RemoteAgentsTui) -> dict[str, str]:
+    """The Remote Control words the dashboard's header drew (R15), by provider.
+
+    The header reads `<counts>   Remote Control  claude <word> · codex <word>`; the title goes
+    first where the line is too narrow for it, so it is found by the providers, not the title.
+    """
+    text = _status(app)
+    match = re.search(r"(?:Remote Control\s+)?claude (.+?) · codex (.+?)\s*$", text)
+    assert match, f"no Remote Control words in the header: {text!r}"
+    return {"claude": match.group(1), "codex": match.group(2)}
+
+
 def _host_row(app: RemoteAgentsTui) -> str:
-    """The host toggle's line as the limits pane actually drew it."""
+    """The host reading as the dashboard header drew it, in the line's own wording."""
+    return f"{HOST_REMOTE_CONTROL_TITLE} · {_header_words(app)['codex']}"
+
+
+def _limit_pane_lines(app: RemoteAgentsTui) -> list[str]:
     pane = app.screen.query_one("#limits-pane", OptionList)
-    rows = [str(pane.get_option_at_index(index).prompt) for index in range(pane.option_count)]
-    matching = [row for row in rows if HOST_REMOTE_CONTROL_TITLE in row]
-    assert len(matching) == 1, f"expected exactly one host line, drew {rows}"
-    return matching[0]
+    return [str(pane.get_option_at_index(index).prompt) for index in range(pane.option_count)]
 
 
 # --- The render -----------------------------------------------------------------------
@@ -187,7 +201,7 @@ def test_a_stopped_daemon_is_not_reported_as_off() -> None:
     assert not absent.endswith("· off")
 
 
-async def test_the_dashboard_limits_pane_draws_the_line() -> None:
+async def test_the_dashboard_header_draws_the_line() -> None:
     app = RemoteAgentsTui(_context(FakeHostRemoteControl(HostConnection.DISABLED)))
     async with app.run_test() as pilot:
         await pilot.pause()
@@ -195,13 +209,13 @@ async def test_the_dashboard_limits_pane_draws_the_line() -> None:
         assert _host_row(app) == f"{HOST_REMOTE_CONTROL_TITLE} · off"
 
 
-async def test_the_console_limits_pane_draws_the_line_too() -> None:
-    """The console's own pane, which is the surface the owner reads under console hosting."""
+async def test_the_console_limits_pane_no_longer_draws_the_line() -> None:
+    """R15: the words live in the header and the console bar, not in the limits pane."""
     app = RemoteAgentsTui(_context(FakeHostRemoteControl(HostConnection.CONNECTED)))
     async with app.run_test() as pilot:
         await app.push_screen(LimitsPaneScreen())
         await pilot.pause()
-        assert _host_row(app) == f"{HOST_REMOTE_CONTROL_TITLE} · on"
+        assert not any("Remote Control" in line for line in _limit_pane_lines(app))
 
 
 async def test_a_host_with_no_toggle_wired_still_draws_the_line() -> None:
@@ -211,19 +225,16 @@ async def test_a_host_with_no_toggle_wired_still_draws_the_line() -> None:
         assert _host_row(app) == f"{HOST_REMOTE_CONTROL_TITLE} · unavailable"
 
 
-async def test_the_line_is_redrawn_by_the_reload_the_timer_drives() -> None:
-    """The pane's own reload re-reads the host, so the line rides the existing cadence.
+async def test_the_header_is_redrawn_by_the_reload_the_timer_drives() -> None:
+    """The pane's own reload re-reads the host, so the words ride the existing cadence.
 
     Asserted against `_reload_limits` rather than by waiting out the interval: Textual's
-    pilot has no clock to advance, so a test that slept for sixty seconds would be the
-    slowest test in the suite and would still only prove the timer fires. What is worth
-    pinning is that the method the timer calls re-reads the host — and, separately, that the
-    interval this pane installs is the sixty-second one the limits already use.
+    pilot has no clock to advance. What is worth pinning is that the method the timer calls
+    re-reads the host and redraws the header -- and that the interval is the sixty-second one.
     """
     control = FakeHostRemoteControl(HostConnection.DISABLED)
     app = RemoteAgentsTui(_context(control))
     async with app.run_test() as pilot:
-        await app.push_screen(LimitsPaneScreen())
         await pilot.pause()
         assert _host_row(app).endswith("· off")
         control.connection = HostConnection.CONNECTED
@@ -877,15 +888,8 @@ def _bar_context(control, stored, bar: _BarWords) -> TuiContext:
 
 
 def _drawn_words(app: RemoteAgentsTui) -> dict[str, str]:
-    """The two Remote Control lines' state words, as the pane drew them."""
-    pane = app.screen.query_one("#limits-pane", OptionList)
-    rows = [str(pane.get_option_at_index(index).prompt) for index in range(pane.option_count)]
-    words = {}
-    for row in rows:
-        if "Remote Control · " in row:
-            title, word = row.split(" · ", 1)
-            words[title.split()[0].lower()] = word
-    return words
+    """The two Remote Control readings as the dashboard header drew them (R15)."""
+    return _header_words(app)
 
 
 async def _settle(app: RemoteAgentsTui, pilot) -> None:
@@ -916,7 +920,15 @@ async def test_the_limits_pane_publishes_the_words_it_draws_for_every_reading() 
             await app.screen._reload_limits()
             await _settle(app, pilot)
             marks, _palette = bar.published[-1]
-            seen.append(({m.provider: m.word for m in marks}, _drawn_words(app), marks))
+            # The header is the dashboard's: read it from there, then come back to the pane
+            # that publishes, so one reading is seen on both surfaces.
+            await app.pop_screen()
+            await app.screen._reload_limits()
+            await _settle(app, pilot)
+            drawn = _drawn_words(app)
+            await app.push_screen(LimitsPaneScreen())
+            await _settle(app, pilot)
+            seen.append(({m.provider: m.word for m in marks}, drawn, marks))
 
     for published, drawn, _marks in seen:
         assert published == drawn, (published, drawn)
@@ -985,7 +997,7 @@ async def test_a_theme_switch_publishes_the_words_again_in_the_new_colours() -> 
     assert palettes[-1] == status_bar_palette(THEMES[1])
 
 
-# --- console facelift sub-plan 3 Task 2.1: under console hosting the rows leave Plan limits ---
+# --- console facelift sub-plan 3 Task 2.1, redesign R15: the Remote Control rows leave Limits ---
 
 
 def _pane_rows(app: RemoteAgentsTui) -> list[str]:
@@ -993,7 +1005,7 @@ def _pane_rows(app: RemoteAgentsTui) -> list[str]:
     return [str(pane.get_option_at_index(index).prompt) for index in range(pane.option_count)]
 
 
-async def test_under_console_hosting_the_rows_leave_limits_and_the_bar_hears_them() -> None:
+async def test_under_console_hosting_the_header_is_the_counts_and_the_bar_hears_the_words() -> None:
     from dataclasses import replace
 
     from remote_agents.domain.remote_control import RemoteControlDefault
@@ -1004,25 +1016,29 @@ async def test_under_console_hosting_the_rows_leave_limits_and_the_bar_hears_the
 
     bare = RemoteAgentsTui(_bar_context(control, stored, bare_bar))
     async with bare.run_test() as pilot:
+        await _settle(bare, pilot)
+        bare_header = _status(bare)
         await bare.push_screen(LimitsPaneScreen())
         await _settle(bare, pilot)
-        bare_rows = _pane_rows(bare)
         bare_marks, _ = bare_bar.published[-1]
 
     console = RemoteAgentsTui(
         replace(_bar_context(control, stored, console_bar), console_hosted=True)
     )
     async with console.run_test() as pilot:
+        await _settle(console, pilot)
+        console_header = _status(console)
         await console.push_screen(LimitsPaneScreen())
         await _settle(console, pilot)
-        console_rows = _pane_rows(console)
+        console_rows = _limit_pane_lines(console)
         console_marks, _ = console_bar.published[-1]
 
-    assert any("Remote Control" in row for row in bare_rows), "bare tui keeps both rows"
+    assert "Remote Control" in bare_header, "bare tui keeps the words in its header"
+    assert "Remote Control" not in console_header, console_header
     assert not any("Remote Control" in row for row in console_rows), console_rows
     assert [(m.provider, m.word) for m in console_marks] == [
         (m.provider, m.word) for m in bare_marks
-    ], "the bar hears the same readings the bare pane draws"
+    ], "the bar hears the same readings the bare header draws"
 
 
 async def test_settings_keeps_the_full_remote_control_wording_under_console_hosting() -> None:

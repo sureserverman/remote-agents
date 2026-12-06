@@ -350,7 +350,7 @@ async def test_the_sessions_list_reports_this_machine_under_the_plan_limits(sess
     text = (await bot.sessions._sessions_reply()).text
 
     assert f"{HOST_REMOTE_CONTROL_TITLE} · on (Paisleys-Blender)" in text
-    assert text.index("Plan limits") < text.index(HOST_REMOTE_CONTROL_TITLE)
+    assert text.index("Limits") < text.index(HOST_REMOTE_CONTROL_TITLE)
 
 
 async def test_a_host_with_no_toggle_leaves_the_sessions_list_as_it_was() -> None:
@@ -361,7 +361,7 @@ async def test_a_host_with_no_toggle_leaves_the_sessions_list_as_it_was() -> Non
     text = (await bot.sessions._sessions_reply()).text
 
     assert HOST_REMOTE_CONTROL_TITLE not in text
-    assert "Plan limits" in text
+    assert "Limits" in text
 
 
 # --- Pairing ---------------------------------------------------------------------------

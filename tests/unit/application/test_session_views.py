@@ -42,6 +42,7 @@ from remote_agents.application.session_views import (
     StateGroup,
     _window_phrase,
     context_gauge,
+    expiry_label,
     group_counts,
     group_emoji,
     is_pooled,
@@ -60,6 +61,7 @@ from remote_agents.application.session_views import (
     session_row_parts,
     state_emoji,
     state_group,
+    summary_window,
     with_project_names,
 )
 from remote_agents.domain.models import (
@@ -77,6 +79,8 @@ from remote_agents.ports.agent_usage import (
     ContextWindow,
     LimitsAbsence,
     LimitsNote,
+    ResetGrant,
+    ResetInventory,
     UsagePart,
     UsageWindow,
 )
@@ -1978,3 +1982,95 @@ async def test_a_rollover_that_timed_out_on_a_hook_review_says_which_on_the_row(
     marks = await rollover_marks(RolloverBook(rollover_store), (predecessor, successor))
 
     assert "waiting on a hook review timed out" in _notes((predecessor,), marks)[1]
+
+
+def test_a_row_carries_its_read_age_whether_or_not_it_is_stale() -> None:
+    now = datetime.now(UTC)
+    live, stale, unread = limit_rows(
+        (
+            _account("claude", UsageWindow("5h", 3.0), observed=now - timedelta(minutes=4)),
+            _account("codex", UsageWindow("5h", 3.0), observed=now - timedelta(hours=3)),
+            _account("cursor-agent", UsageWindow("5h", 3.0)),
+        )
+    )
+
+    assert (live.read, live.stale_for) == ("4m", None)
+    assert (stale.read, stale.stale_for) == ("3h", "3h")
+    assert unread.read is None
+
+
+def test_expiry_labels_carry_the_hour_only_when_near_and_the_year_only_when_far() -> None:
+    now = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
+    local = now.astimezone().tzinfo
+    near = datetime(2026, 12, 6, 4, 49, tzinfo=local)
+    month = datetime(2026, 12, 26, 9, 0, tzinfo=local)
+    far = datetime(2027, 12, 26, 9, 0, tzinfo=local)
+
+    assert expiry_label(near, True, now) == "6 Dec 04:49"
+    assert expiry_label(month, True, now) == "26 Dec"
+    assert expiry_label(far, True, now) == "26 Dec 2027"
+    assert expiry_label(None, True, now) == "no expiry"
+    assert expiry_label(None, False, now) == "unknown"
+
+
+def test_banked_keeps_the_inventory_grouping_order_and_counts_as_data() -> None:
+    now = datetime.now(UTC)
+    first, second = now + timedelta(days=21, hours=1), now + timedelta(days=28)
+    inventory = ResetInventory(
+        now - timedelta(hours=2),
+        "account API",
+        3,
+        (
+            ResetGrant("Full  reset", 1, second, True, usable=False),
+            ResetGrant("Full reset", 1, first, True),
+        ),
+        complete=False,
+    )
+    (row,) = limit_rows((AgentLimits(ProfileId("codex"), (), inventory=inventory),))
+
+    banked = row.banked
+    assert banked is not None
+    assert [(g.kind, g.quantity, g.unusable) for g in banked.grants] == [
+        ("Full reset", 1, 0),
+        ("Full reset", 1, 1),
+    ]
+    assert (banked.total, banked.detailed, banked.unusable) == (3, 2, 1)
+    assert (banked.next_in, banked.source, banked.age, banked.unavailable) == (
+        "21d",
+        "account API",
+        "2h",
+        False,
+    )
+
+
+def test_banked_is_unavailable_only_for_a_provider_that_reports_inventories() -> None:
+    reports, silent = limit_rows(
+        (
+            AgentLimits(
+                ProfileId("codex"), (UsageWindow("5h", 3.0),), reports_reset_inventory=True
+            ),
+            _account("claude", UsageWindow("5h", 3.0)),
+        )
+    )
+
+    assert reports.banked is not None and reports.banked.unavailable
+    assert silent.banked is None
+
+
+def test_the_summary_window_is_the_fullest_or_a_pooled_rows_first_pool() -> None:
+    claude, tie, cursor, silent = limit_rows(
+        (
+            _account("claude", UsageWindow("5h", 34.0), UsageWindow("week", 61.0)),
+            _account("codex", UsageWindow("5h", 40.0), UsageWindow("week", 40.0)),
+            _account(
+                "cursor-agent",
+                _cycle(9.0, 2.0, left=timedelta(days=25), length=timedelta(days=30)),
+            ),
+        ),
+        (ProfileId("claude"), ProfileId("codex"), ProfileId("cursor-agent"), ProfileId("opencode")),
+    )
+
+    assert summary_window(claude).label == "week"
+    assert summary_window(tie).label == "5h"
+    assert summary_window(cursor) is cursor.windows[0]
+    assert summary_window(silent) is None

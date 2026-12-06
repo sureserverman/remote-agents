@@ -280,7 +280,7 @@ press cannot be repeated into a second launch.
 A session's detail also reports what its agent has spent: the context window it is currently
 carrying. **The rate-limit windows are not there**, and deliberately — they belong to the whole
 agent rather than to any one session, so they are reported once per agent instead: under the
-counts on the Sessions list in Telegram, and in the local terminal's own Plan limits pane. Both are read from the working
+counts on the Sessions list in Telegram, and in the local terminal's own Limits pane. Both are read from the working
 files the provider itself writes — nothing is asked of the agent, and nothing leaves the host.
 The providers publish very different amounts, and the screen says which case it is in rather
 than filling a gap: codex reports its context against a stated window and both its rate limits;
@@ -296,36 +296,33 @@ are separate processes and the dashboard is not one of them.
 **The terminal's pane carries one row per agent that publishes rate limits at all** — today
 Claude, Codex and Cursor; OpenCode publishes none, ever, so it gets no row rather than a
 permanent line saying nothing will appear there. Cursor's row reads *off in Settings* until its
-switch is on. Cursor meters its month as two pools, each a percent of its own pool: its own
-models' pool is drawn under the five-hour column and every other model's under the weekly one,
-each with the month's countdown, and where the pane stacks the two lines say `Cursor` and
-`other`. The month's total is not drawn. Every other window is keyed by its kind, so a weekly
-window is always under the weekly column and never under somebody else's five-hour one.
+switch is on. Cursor meters its month as two pools, each a percent of its own pool. Its row
+gets a header line of its own, `Cursor pool` and `other pool`, and the month's one countdown is
+drawn once. The month's total is not drawn. Every other window is keyed by its kind, so a weekly
+window is always under the weekly column. A window an agent did not publish is a dotted track,
+not an empty bar, and an agent with no figure is its name and a phrase, with no bars at all.
 
 **The week carries its pace.** Where a weekly (or daily) window has a live reading and a reset
 time, the pane shows where an even spend would stand today. A `┃` tick sits in the week bar at
 that point: fill past it is overspend. Where the pane is wide enough for one line per agent, a
-header row names the columns, and a `vs pace` column follows the week (`on pace`,
-`▲ 14 over` or `▼ 7 under`). Where the pane stacks, the week bar's line also gives the
-even-spend share: `↻ 6d · exp 14%  ▼ 7 under`. If the pane is too narrow for
-those words beside the bar, they take a line of their own under it. A five-hour window has
-no pace, and neither does a stale reading. From 70 cells wide the week bar doubles to sixteen
-cells, unless that would cut an agent's name the eight-cell bar leaves room for. The pane's
-bottom border explains the tick.
+header row names the columns, `↻` marks the countdown column, and the slot after the bars
+says `on pace`, `▲ 14 over` or `▼ 7 under`. Where the pane stacks, each agent's name has a line
+of its own with the same words at its end. A five-hour window has no pace, and neither does a
+stale reading. From 70 cells wide the week bar doubles to sixteen cells. F1 explains the tick.
+The slot says `■ at limit` instead when a window is `full`, and `as of 3h` when the reading is
+stale: that row's bars dim and lose their countdown. At 80×24 the dashboard shows one line per
+agent. The border says when the pane last read, `read 22:36`.
 
-**One dim line under the rows says where each reading came from and how old it is**: for
-example `claude · status line · as of 4m        codex · live`. A stale reading's date lives
-there rather than on its row, so a row never shows both a countdown and a date.
+**Enter opens a row.** It shows the week's figures beside an even spend, how old the reading is
+and where it came from (`read  4m ago · via status-line cache`), and each banked reset with its
+expiry. Closed, banked resets are one line per agent: `codex · 3 banked resets · next expires
+in 21d · 1 unusable`.
 
-**The bot's block carries the same facts, laid out for a phone.** Under `Plan limits` on the
-Sessions list each agent's name stands over one line per window: its label, bar, percent,
-`↻` countdown and, where the window has pace, `▲ 8 over`, `▼ 3 under` or `on pace`. The
-five-hour and weekly windows are always drawn, and one the agent did not publish is an empty
-bar. Cursor's month is two lines, `Cursor` and `other`, each with its pool's bar, percent and
-the month's countdown. The agent's last line says where the reading came from and how old it is:
-`via status-line cache · live`. The block has no `┃` tick, no `expected` figure and no colour.
-An agent with no figure keeps its name and says which silence it is, and a read that fails
-marks every agent *unreadable* instead of removing the block.
+**The bot's Sessions block is one line per agent** under `Limits`: `codex    wk ██████░░ 71% ↻
+3d  ▲14`, showing the agent's fullest window. `/limits` carries the detail: the read time, each
+window on its own line with `↻` and pace words, the source on the agent's name line, and banked
+resets as plain text. The bot has no `┃` tick, no `expected` figure and no colour. A read that
+fails marks every agent *unreadable* instead of removing the block.
 
 A reporting agent with no figure keeps its row and says which silence it is rather than
 leaving a blank: *no reading yet* (it does publish limits and none was found — including a
@@ -744,7 +741,7 @@ ends a session from one that reads it.
 
 #### Codex Remote Control, for the whole machine
 
-Beside `Plan limits` the terminal shows this computer's Codex Remote Control — `on`, `off`,
+In the dashboard's header the terminal shows this computer's Codex Remote Control — `on`, `off`,
 `connecting`, `no daemon`, `link broken` or `unreachable` — and `h` toggles it. Its subject is
 the machine rather than a row, which is why it sits with the host facts and not on the sessions
 list: turning it on enrols this host with OpenAI's relay so a paired phone can drive the Codex
@@ -761,7 +758,7 @@ starting would exit, so the toggle waits for one, and a launch pressed during a 
 to launch again in a moment. Every Codex session now lives in the daemon. If one you started
 before turning it on is not visible to your phone, restart it.
 
-In Telegram the same fact appears under `Plan limits` in `/sessions`, and `/remote` opens the
+In Telegram the same fact appears under `Limits` in `/sessions`, and `/remote` opens the
 toggle and the `Pair a phone` button. Both surfaces confirm the toggle and neither confirms the
 reading.
 

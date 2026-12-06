@@ -1881,7 +1881,7 @@ class PrivateBotBoundary:
     async def _host_remote_block(self) -> str:
         """This machine's reading for the sessions list, or nothing at all.
 
-        Placed under `Plan limits` and for the same reason that block sits where it does: it is
+        Placed under `Limits` and for the same reason that block sits where it does: it is
         a statement about the host rather than about any row, so it must not read as the state
         of whichever session it happens to sit beside.
 

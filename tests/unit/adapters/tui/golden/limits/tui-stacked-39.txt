@@ -1,0 +1,11 @@
+claude                         ▲ 8 over
+  5h ███░░░░░  34%  ↻ 2h
+  wk ████┃░░░  61%  ↻ 3d
+codex                         ▲ 14 over
+  5h █░░░░░░░  12%  ↻ 4h
+  wk █████┃░░  71%  ↻ 3d
+cursor-agent                   ▲ 2 over
+  Cursor █████┃░░  62%
+  other  ██░░░┃░░  18%  ↻ 12d
+opencode                 no reading yet
+codex · 3 resets · next 21d

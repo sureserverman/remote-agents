@@ -128,6 +128,8 @@ from remote_agents.ports.agent_usage import (
     ContextWindow,
     LimitsAbsence,
     LimitsNote,
+    ResetGrant,
+    ResetInventory,
     UsagePart,
     UsageWindow,
 )
@@ -1036,6 +1038,75 @@ def _stale_claude_paced_codex_reader():
     return read
 
 
+def _opened_row_reader():
+    """The stale-Claude, paced-Codex pair, Codex with banked resets of every shape (R12).
+
+    Expiries are the two undated shapes (`no expiry`, `unknown`) so the captured block does not
+    change with the day it is run.
+    """
+
+    async def read() -> tuple[AgentLimits, ...]:
+        claude, codex = await _stale_claude_paced_codex_reader()()
+        grants = (
+            ResetGrant("Full reset (Weekly + 5 hr)", 2, None, True),
+            ResetGrant("Full reset (Weekly + 5 hr)", 1, None, False, False),
+        )
+        inventory = ResetInventory(datetime.now(UTC), "account API", 3, grants, True)
+        return (claude, replace(codex, inventory=inventory))
+
+    return read
+
+
+def _exceptions_reader():
+    """The exceptions mockup: a stale row, a full window, a switched-off agent, a lone week."""
+
+    async def read() -> tuple[AgentLimits, ...]:
+        later = datetime.now(UTC) + timedelta(days=3, hours=1)
+        return (
+            AgentLimits(
+                ProfileId("claude"),
+                (UsageWindow("5h", 4.0), UsageWindow("week", 49.0)),
+                observed_at=datetime.now(UTC) - timedelta(hours=3),
+                stale_source="status line",
+            ),
+            AgentLimits(
+                ProfileId("codex"),
+                (
+                    UsageWindow("5h", 100.0, resets_at=datetime.now(UTC) + timedelta(minutes=41)),
+                    UsageWindow("week", 71.0, resets_at=later),
+                ),
+            ),
+            AgentLimits(
+                ProfileId("cursor-agent"), absence=LimitsAbsence.NOT_REPORTED, note=LimitsNote.OFF
+            ),
+            AgentLimits(
+                ProfileId("opencode"),
+                (
+                    UsageWindow(
+                        "week", 22.0, resets_at=datetime.now(UTC) + timedelta(days=5, hours=1)
+                    ),
+                ),
+            ),
+        )
+
+    return read
+
+
+async def _to_opened_row(app: RemoteAgentsTui, pilot) -> None:
+    """Open Codex's row the way the owner does: down onto it, Enter (R12)."""
+    from textual.widgets import OptionList
+
+    from remote_agents.adapters.tui.screens import LimitsPaneScreen
+
+    await app.push_screen(LimitsPaneScreen())
+    await pilot.pause()
+    pane = app.screen.query_one("#limits-pane", OptionList)
+    pane.focus()
+    pane.highlighted = pane.get_option_index("limits:row:codex")
+    await pilot.press("enter")
+    await pilot.pause()
+
+
 def _cursor_reader(cursor: AgentLimits):
     """The stale-Claude, paced-Codex pair with Cursor's answer under them."""
 
@@ -1092,6 +1163,18 @@ _STATES = (
         "LIMITS_PANE_STALE_CLAUDE",
         "LIMITS_PANE",
         lambda: _context(limits=_stale_claude_paced_codex_reader()),
+        _to_limits_pane,
+    ),
+    _State(
+        "LIMITS_PANE_EXPANDED",
+        "LIMITS_PANE",
+        lambda: _context(limits=_opened_row_reader()),
+        _to_opened_row,
+    ),
+    _State(
+        "LIMITS_PANE_STATES",
+        "LIMITS_PANE",
+        lambda: _context(limits=_exceptions_reader(), cursor=True),
         _to_limits_pane,
     ),
     _State(
@@ -1220,6 +1303,14 @@ def _neutral_colour_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """Render as if no colour-forcing variable were set, whatever the developer exports."""
     for name in ("NO_COLOR", "FORCE_COLOR"):
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _frozen_limits_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The limits border says `read HH:MM` (R5): the one time-of-day the baselines carry."""
+    from remote_agents.adapters.tui.screens import dashboard
+
+    monkeypatch.setattr(dashboard, "_read_clock", lambda: "22:36")
 
 
 @pytest.mark.parametrize("step", _POSITIONS)

@@ -1,0 +1,8 @@
+              5h               ↻  week                     ↻  vs pace
+claude        ███░░░░░  34%   2h  ████████┃█░░░░░░  61%   3d  ▲ 8 over
+codex         █░░░░░░░  12%   4h  █████████┃██░░░░  71%   3d  ▲ 14 over
+              Cursor pool         other pool               ↻
+cursor-agent  █████┃░░  62%       ███░░░░░░░┃░░░░░  18%  12d  ▲ 2 over
+opencode      no reading yet
+
+codex · 3 banked resets · next expires in 21d · 1 unusable

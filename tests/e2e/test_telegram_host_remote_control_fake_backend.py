@@ -119,7 +119,7 @@ async def test_the_sessions_screen_reports_this_machine_beneath_the_plan_limits(
 
     text = chat.content_messages[0].text
     assert f"{HOST_REMOTE_CONTROL_TITLE} · on (Paisleys-Blender)" in text, text
-    assert text.index("Plan limits") < text.index(HOST_REMOTE_CONTROL_TITLE)
+    assert text.index("Limits") < text.index(HOST_REMOTE_CONTROL_TITLE)
 
 
 async def test_help_names_the_host_toggle_only_where_this_composition_wired_one() -> None:

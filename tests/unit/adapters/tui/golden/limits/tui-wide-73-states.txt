@@ -1,0 +1,7 @@
+              5h               ↻  week                     ↻  vs pace
+claude        █░░░░░░░   4%       ████████░░░░░░░░  49%       as of 3h
+codex         ████████ full  41m  █████████┃██░░░░  71%   3d  ■ at limit
+cursor-agent  off in Settings
+opencode      ········            ████░┃░░░░░░░░░░  22%   5d  ▼ 8 under
+
+codex · banked resets unavailable

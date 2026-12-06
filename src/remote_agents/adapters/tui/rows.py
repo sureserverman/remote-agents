@@ -1,6 +1,6 @@
 """How the local surface draws a row: a glyph, aligned columns, colour through theme variables.
 
-Every list on this surface -- sessions, projects, plan limits, the feed -- is an `OptionList`
+Every list on this surface -- sessions, projects, limits, the feed -- is an `OptionList`
 whose rows are `Content`. `Content` rather than a string because a row is coloured per field
 (the state word in its group's colour, the age muted, the gauge's fill in `$primary`), and rather
 than `rich.text.Text` because a Rich style names a concrete colour while a Content style may
@@ -27,27 +27,34 @@ from __future__ import annotations
 
 import math
 import re
-import textwrap
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
+from rich.cells import cell_len
 from textual.content import Content
 
 from remote_agents.application.session_views import (
     FIXED_LIMIT_WINDOWS,
     LimitRow,
+    LimitWindow,
     SessionRowParts,
     StateGroup,
     countdown,
     group_counts,
+    is_pooled,
     pace_cell,
     percent_gauge,
+    summary_window,
 )
 from remote_agents.domain.models import SessionRecord
 from remote_agents.ports.agent_activity import ActivityKind
 
 MUTED = "$text-muted"
+TEXT = "$foreground"
+"""Default text, stated: a disabled option line is drawn `$text-muted`, so a segment the spec
+draws in the default colour on such a line has to name it. The theme's foreground, not `$text`,
+which Textual resolves to a contrast white or black."""
 DIM = "$text-dim"
 
 GROUP_STYLE: dict[StateGroup, str] = {
@@ -347,19 +354,26 @@ def project_row_content(
     )
 
 
-# --- plan limits --------------------------------------------------------------------------
+# --- limits -------------------------------------------------------------------------------
+#
+# The limits pane, in three layouts (SPEC R6, R13, R14): **wide**, one line per agent, where the
+# table fits the pane with its eight-cell week bar; **stacked**, a line for the agent and one per
+# window, where it does not; and **compact**, one line per agent, for the dashboard's region when
+# it is too short for the stacked rows. Which of the first two is decided once per render, from
+# the column set and the width, so no reading can flip it as it ages.
+#
+# Every line is first built as `(text, style)` segments, because three things have to be done to
+# a line as a whole -- cut with an ellipsis, wrapped under a hanging indent, trimmed of trailing
+# blanks -- and each is a statement about cells, which a `Content` would have to be taken apart
+# to answer. The segments become a `Content` at the end (`_content`).
 
-
-def _percent_style(percent: int) -> str:
-    if percent < 50:
-        return "$success"
-    if percent <= 85:
-        return "$warning"
-    return "$error"
-
+_Segments = list[tuple[str, str | None]]
 
 _WINDOW_LABELS = {"week": "wk"}
 """The provider's `week` is this surface's `wk`: the pane is a third of a column wide."""
+
+_SUMMARY_LABELS = {"week": "wk", "day": "1d"}
+"""The compact layout's labels (the bot's own table, so the two one-line summaries agree)."""
 
 LIMIT_COLUMNS = FIXED_LIMIT_WINDOWS
 """The window kinds every limits row draws, in this order, whatever any row published.
@@ -406,12 +420,43 @@ _WIDE_WEEK_GAUGE = 16
 #: The pace tick: where an even spend would stand today, drawn inside the bar it measures.
 PACE_TICK = "┃"
 
-#: Which cell the wide layout's trailing `vs pace` column carries is `session_views.pace_cell`'s
-#: rule (the week, or a pooled row's Cursor pool), not this surface's. Every paced cell keeps its
-#: tick; the column holds one per row. There is no `expected` column beside it: the tick already
-#: marks the even-spend share, and its ten cells kept the console's 73-column pane from one line
-#: per agent (the owner's choice, 2026-10-17).
+#: What F1 says about the two glyphs the pane draws without naming them. It lived on the pane's
+#: bottom border until the redesign moved it to help (R5), so the border can carry the read time.
+LIMITS_LEGEND = f"{PACE_TICK} where an even spend would be today · ↻ time until the window resets"
+
+#: A figure that is not drawn: an unpublished window's track, so that no data is not zero (R8).
+_NO_DATA = "·"
+
+#: The slot after the bars is headed `vs pace` whenever any row fills it.
 _PACE_HEADING = "vs pace"
+
+#: The narrowest the profile column is squeezed to *to keep the wide layout*: six cells,
+#: `claude`'s length, which leaves `curso…` and `openc…` told apart. Above the stacked floor on
+#: purpose -- there the alternative to a short name is three lines per agent where there was one.
+_ONE_LINE_PROFILE_FLOOR = 6
+
+#: The gap between the profile and its first window, and between one window and the next. Two
+#: rather than `_GUTTER`'s one, deliberately: it marks a group boundary against the single
+#: spaces inside a window cell.
+_GROUP_GUTTER = 2
+
+#: What a fixed window's percent column is: `100%` and `full` are both four cells.
+_PERCENT_CELLS = 4
+
+#: A row opened with Enter indents its facts by this much, and its banked resets' column.
+_FACT_INDENT = 10
+
+#: The width a layout is built to when the pane has not been laid out yet: nothing is cut,
+#: wrapped or shed, and the real width redraws it after the first refresh.
+_UNBOUNDED = 10_000
+
+
+def _percent_style(percent: int) -> str:
+    if percent < 50:
+        return "$success"
+    if percent <= 85:
+        return "$warning"
+    return "$error"
 
 
 def pace_text(delta: int) -> str:
@@ -434,9 +479,178 @@ def pace_style(delta: int) -> str:
     return "$error"
 
 
+# --- segments: cutting, wrapping, trimming ------------------------------------------------
+
+
+def _width(line: _Segments) -> int:
+    return sum(cell_len(text) for text, _style in line)
+
+
+def _merged(cells: Iterable[tuple[str, str | None]]) -> _Segments:
+    out: _Segments = []
+    for char, style in cells:
+        if out and out[-1][1] == style:
+            out[-1] = (out[-1][0] + char, style)
+        else:
+            out.append((char, style))
+    return out
+
+
+def _trim(line: _Segments) -> _Segments:
+    """The line without its trailing blanks, which align nothing and only inflate its length."""
+    out = list(line)
+    while out:
+        text, style = out[-1]
+        stripped = text.rstrip()
+        if stripped:
+            out[-1] = (stripped, style)
+            break
+        out.pop()
+    return out
+
+
+def _cut(line: _Segments, width: int) -> _Segments:
+    """A line too wide for its pane ends in an ellipsis, as the widget would end it."""
+    if _width(line) <= width:
+        return line
+    out: _Segments = []
+    room = width - 1
+    for text, style in line:
+        head = ""
+        for char in text:
+            step = cell_len(char)
+            if step > room:
+                room = 0
+                break
+            head += char
+            room -= step
+        if head:
+            out.append((head, style))
+        if room <= 0:
+            break
+    return [*out, ("…", out[-1][1] if out else None)]
+
+
+def _wrap(line: _Segments, width: int, indent: int) -> list[_Segments]:
+    """Break a line at spaces to fit `width`, continuing under a hanging indent."""
+    if _width(line) <= width:
+        return [line]
+    indent = min(indent, width // 2)
+    cells = [(char, style) for text, style in line for char in text]
+    rows: list[list[tuple[str, str | None]]] = []
+    while sum(cell_len(char) for char, _style in cells) > width:
+        fit, used = 0, 0
+        for char, _style in cells:
+            if used + cell_len(char) > width:
+                break
+            used += cell_len(char)
+            fit += 1
+        at = next((i for i in range(fit, indent, -1) if cells[i][0] == " "), fit)
+        head, cells = cells[:at], cells[at:]
+        while cells and cells[0][0] == " ":
+            cells = cells[1:]
+        rows.append(head)
+        cells = [(" ", None)] * indent + cells
+    rows.append(cells)
+    return [_merged(row) for row in rows]
+
+
+def _content(line: _Segments) -> Content:
+    return Content.assemble(*_trim(line))
+
+
+# --- one window's pieces ------------------------------------------------------------------
+
+
+def _gauge(percent: int, cells: int, expected: int | None, fill: str | None = None) -> _Segments:
+    """A window's bar as segments, with the pace tick in it when `expected` is given.
+
+    The tick sits at `round(expected/100 * cells)`, clamped to the last cell so a spent window
+    still draws it inside. It replaces the cell it lands on rather than widening the bar, and it
+    is `$text`; the fill keeps its threshold colour on both sides of it and the track stays
+    `$secondary`, so the glyph alone marks where an even spend would be (DEC-010).
+    """
+    bar = percent_gauge(percent, cells)
+    filled = len(bar.rstrip("░"))
+    colour = fill or _percent_style(percent)
+    tick = None if expected is None else min(cells - 1, max(0, round(expected / 100 * cells)))
+    return _merged(
+        (PACE_TICK, "$text")
+        if index == tick
+        else (char, colour if index < filled else "$secondary")
+        for index, char in enumerate(bar)
+    )
+
+
+def limit_gauge_content(
+    percent: int, cells: int, expected: int | None, *, fill: str | None = None
+) -> Content:
+    """`_gauge` as a `Content`. `fill` overrides the threshold colour (a stale reading's)."""
+    return Content.assemble(*_gauge(percent, cells, expected, fill))
+
+
+def _percent_text(window: LimitWindow) -> str:
+    """R8: a spent window says `full`, four cells like `100%`."""
+    return "full" if window.percent >= 100 else f"{window.percent}%"
+
+
+def _reset(row: LimitRow, window: LimitWindow) -> str:
+    """`session_views.countdown`: none when the provider published none or the reading is stale.
+
+    A countdown on a stale number is a claim about the present made from the past, which is why
+    a stale row draws none and dates itself in its slot (`_slot`).
+    """
+    return countdown(row, window) or ""
+
+
+def _window_gauge(
+    row: LimitRow, window: LimitWindow, cells: int, *, tick: bool = True
+) -> _Segments:
+    """A window's bar. A stale reading's is muted and has no tick: it is a picture of the past."""
+    if row.stale_for is not None:
+        return _gauge(window.percent, cells, None, MUTED)
+    return _gauge(window.percent, cells, window.expected_percent if tick else None)
+
+
+def _slot(row: LimitRow) -> _Segments:
+    """R9: the one slot after a row's bars. A stale date, else a hit limit, else today's pace.
+
+    Words and a glyph in every case, so each state is told in monochrome (DEC-010). A row
+    with no windows has nothing to say here: its absence phrase is its line.
+    """
+    if not row.windows:
+        return []
+    if row.stale_for is not None:
+        return [(f"as of {row.stale_for}", MUTED)]
+    if any(window.percent >= 100 for window in row.windows):
+        return [("■ at limit", "$error")]
+    paced = pace_cell(row)
+    return [] if paced is None else [(pace_text(paced.pace_delta), pace_style(paced.pace_delta))]
+
+
+def _window_label(window: LimitWindow) -> str:
+    """The word a stacked line starts with: a pool's own name, else its column's (`wk`)."""
+    return window.name or _WINDOW_LABELS.get(window.label, window.label)
+
+
+def _name(row: LimitRow, room: int) -> str:
+    """The profile, ellipsised into `room` cells when the name is what does not fit."""
+    if cell_len(row.profile) <= room:
+        return row.profile
+    return row.profile[: max(room - 1, 0)] + "…"
+
+
+def openable(row: LimitRow) -> bool:
+    """Whether Enter has anything to open on this row: a reading or an inventory (R12)."""
+    return bool(row.windows) or row.banked is not None
+
+
+# --- the column set -----------------------------------------------------------------------
+
+
 @dataclass(frozen=True, slots=True)
 class _LimitColumns:
-    """The column widths of one limits render, measured across every row in it.
+    """The column widths of one wide render, measured across every row in it.
 
     Measured across the **set**, never from the first row, for the reason `session_contents`
     already takes its maxima across the whole listing: the widths are a property of the table,
@@ -446,88 +660,43 @@ class _LimitColumns:
     """
 
     profile: int
-    label: int
-    percent: int
     reset: int
+    """The countdown column: the widest countdown in the render, three cells at least."""
     labels: tuple[str, ...] = LIMIT_COLUMNS
     """Which window kinds the table has a column for, left to right: `_column_labels`.
 
-    A column is a *window kind*, not a position. Positional layout was BL-046: an agent that
-    published only a weekly window had it drawn in the column its neighbour used for five
-    hours, so the grid invited the owner to read one agent's week against another's afternoon,
-    with both labels truthful. Every row draws every one of these columns. Cursor's two pools
-    are placed in them by `limit_rows`, so they need no exception here.
+    A column is a *window kind*, not a position (BL-046): an agent that published only a weekly
+    window is drawn in the week's column, never the one its neighbour uses for five hours.
+    Cursor's two pools are placed in the fixed columns by `limit_rows`.
     """
     week_gauge: int = _GAUGE_WIDTH
-    """How many cells the week column's bar is drawn in: `_WIDE_WEEK_GAUGE` on a wide pane."""
-    pace: int = len(_PACE_HEADING)
-    """The `vs pace` column: the widest of its heading and every row's pace words."""
+    """How many cells the week column's bar is drawn in: `_WIDE_WEEK_GAUGE` where the table fits."""
+    slot: int = 0
+    """The slot after the bars: the widest of `vs pace` and every row's words, 0 if none."""
+
+    def cells(self, label: str) -> int:
+        return self.week_gauge if label == "week" else _GAUGE_WIDTH
+
+    def cell(self, label: str) -> int:
+        """One window's cell: bar, one space, the percent, two spaces, the countdown."""
+        return self.cells(label) + 1 + _PERCENT_CELLS + 2 + self.reset
 
 
-#: The narrowest the profile column is ever squeezed to before the name is ellipsised rather
-#: than the data. Three cells is `a…`-plus-one: enough that the rows are still told apart,
-#: little enough that the gauge survives a pane far narrower than any this app is drawn in.
-#:
-#: It exists because the profile column is a **max across every row**, so without a cap one
-#: oddly-named profile degrades every row in the render: a 23-character
-#: `claude-personal-max-20x` at a 40-cell pane produced 45-cell lines, and the widget's
-#: `text-overflow: ellipsis` then ate the gauge outright, leaving a column of names with no
-#: readable figure beside any of them. `columns()` has always had the equivalent guard one
-#: function over -- it abandons padding below `room < 4` -- and this path had none.
-_MINIMUM_PROFILE_COLUMN = 3
-
-#: The narrowest the profile column is squeezed to *to keep the one-line layout*: six cells,
-#: `claude`'s length, which leaves `curso…` and `openc…` told apart. Above the stacked floor on
-#: purpose -- there the alternative to a short name is a cut gauge, here it is only three lines
-#: per agent where there was one.
-_ONE_LINE_PROFILE_FLOOR = 6
-
-#: The gap between the profile and its first window, and between one window and the next. Two
-#: rather than `_GUTTER`'s one, deliberately: it marks a group boundary against the single
-#: spaces inside a window cell. Named because the stacked layout's indent has to agree with it,
-#: and two literal `2`s that must match are two chances to change one of them.
-_GROUP_GUTTER = 2
+def _table_width(columns: _LimitColumns) -> int:
+    """How wide the table is: the profile and every column, at their widths, and the slot."""
+    windows = sum(_GROUP_GUTTER + columns.cell(label) for label in columns.labels)
+    return columns.profile + windows + ((_GROUP_GUTTER + columns.slot) if columns.slot else 0)
 
 
 def _limit_columns(rows: Sequence[LimitRow], width: int | None = None) -> _LimitColumns:
-    """The four column widths, measured across every row, with the profile capped to fit.
-
-    The `default=0` fallbacks are not for an empty `rows` -- `limit_rows_content` returns early
-    on that one level up -- but for a row that has *windows of its own* and none in the render
-    at all, which `limit_rows` can still hand us.
-    """
+    """The column widths, measured across every row, with the profile narrowed to fit."""
     windows = [(row, window) for row in rows for window in row.windows]
     labels = _column_labels(window.label for _row, window in windows)
-    # A pool's name labels its stacked line (`_window_label`), so it is measured with the
-    # kinds: on a pane holding Cursor's row the column is `Cursor` wide for every row, and the
-    # bars still start in one column. A pane without one keeps the kinds' two cells.
-    label = max(
-        (
-            *(len(_WINDOW_LABELS.get(kind, kind)) for kind in labels),
-            *(len(window.name) for _row, window in windows if window.name),
-        )
-    )
-    percent = max((len(f"{window.percent}%") for _row, window in windows), default=0)
-    reset = max((len(_reset_text(row, window)) for row, window in windows), default=0)
+    reset = max([3, *(len(_reset(row, window)) for row, window in windows)])
     profile = max((len(row.profile) for row in rows), default=0)
-    # The absence phrase is deliberately *not* measured into any column width. It trails the
-    # row's last column, so nothing is drawn after it and it aligns nothing.
-    paces = [pace_cell(row) for row in rows]
-    pace = max(
-        (len(pace_text(window.pace_delta)) for window in paces if window is not None),
-        default=0,
-    )
-    pace_line = max(
-        (_pace_line(row, window).cell_length for row, window in zip(rows, paces) if window),
-        default=0,
-    )
+    slot = max((_width(_slot(row)) for row in rows), default=0)
     columns = _LimitColumns(
-        profile=0,
-        label=label,
-        percent=percent,
-        reset=reset,
-        labels=labels,
-        pace=max(len(_PACE_HEADING), pace),
+        profile=0, reset=reset, labels=labels, slot=max(slot, len(_PACE_HEADING)) if slot else 0
     )
     # **The doubled bar never costs a name its room.** Where the table fits at eight cells with
     # every name whole but not at sixteen, doubling only ellipsised the names: `cursor-agent`
@@ -541,7 +710,6 @@ def _limit_columns(rows: Sequence[LimitRow], width: int | None = None) -> _Limit
         plain_stacks = _ONE_LINE_PROFILE_FLOOR + _table_width(columns) > width
         if fits_wide or plain_stacks:
             columns = wide
-    week_gauge = columns.week_gauge
     # **A long name gives way before the table stacks.** The profile column is the widest name,
     # and `cursor-agent` is twice `claude`: its six extra cells took a 76-cell pane from one
     # line per agent to three. So where the table would fit with a narrower name column, the
@@ -551,436 +719,446 @@ def _limit_columns(rows: Sequence[LimitRow], width: int | None = None) -> _Limit
     rest = _table_width(columns)
     if width is not None and _ONE_LINE_PROFILE_FLOOR + rest <= width < profile + rest:
         profile = width - rest
-    return replace(
-        columns,
-        profile=_capped_profile(
-            profile,
-            width,
-            label=label,
-            gauge=week_gauge,
-            percent=percent,
-            reset=reset,
-            pace_line=pace_line,
+    return replace(columns, profile=profile)
+
+
+def _fits_wide(rows: Sequence[LimitRow], columns: _LimitColumns, width: int) -> bool:
+    """Whether the wide table fits `width`: from the columns and the names, not from a reading.
+
+    A silent row is a name and a phrase, and a phrase too long for the pane stacks it too
+    (`sign in to cursor-agent` is the one that does at 70).
+    """
+    if not any(row.windows for row in rows):
+        return False
+    silent = max(
+        (
+            columns.profile + _GROUP_GUTTER + cell_len(row.absence or "")
+            for row in rows
+            if not row.windows
         ),
+        default=0,
     )
+    return max(_table_width(columns), silent) <= width
 
 
-def _gauge_cells(label: str, columns: _LimitColumns) -> int:
-    return columns.week_gauge if label == "week" else _GAUGE_WIDTH
+# --- banked resets: the summary (R11) and the opened row (R12) ----------------------------
 
 
-def limit_gauge_content(percent: int, cells: int, expected: int | None) -> Content:
-    """A window's bar, with the pace tick in it when `expected` is given.
+def _banked_lines(rows: Sequence[LimitRow], width: int, expanded: str | None) -> list[_Segments]:
+    """R11: one line per agent that holds resets or whose inventory could not be read.
 
-    The tick sits at `round(expected/100 * cells)`, clamped to the last cell so a spent window
-    still draws it inside. It replaces the cell it lands on rather than widening the bar, and it
-    is `$text`; the fill keeps its threshold colour on both sides of it and the track stays
-    `$secondary`, so the glyph alone marks where an even spend would be (DEC-010).
+    An opened row says it in full, so it has no summary line, and a verified zero is said only
+    there and on `/limits`. A line sheds its last part until it fits the pane, and wraps under
+    a two-cell indent only when its shortest form still does not.
     """
-    bar = percent_gauge(percent, cells)
-    filled = len(bar.rstrip("░"))
-    fill = _percent_style(percent)
-    if expected is None:
-        return Content.assemble((bar[:filled], fill), (bar[filled:], "$secondary"))
-    tick = min(cells - 1, max(0, round(expected / 100 * cells)))
-    parts = []
-    for start, end in ((0, min(tick, filled)), (min(tick, filled), tick)):
-        if end > start:
-            parts.append((bar[start:end], fill if start < filled else "$secondary"))
-    parts.append((PACE_TICK, "$text"))
-    rest = bar[tick + 1 :]
-    after = max(0, filled - tick - 1)
-    parts.append((rest[:after], fill))
-    parts.append((rest[after:], "$secondary"))
-    return Content.assemble(*(part for part in parts if part[0]))
-
-
-def _capped_profile(
-    profile: int,
-    width: int | None,
-    *,
-    label: int,
-    gauge: int,
-    percent: int,
-    reset: int,
-    pace_line: int = 0,
-) -> int:
-    """Shrink the profile column until one whole window fits beside it, never below the floor.
-
-    The window is the row's payload and the name is its handle, so when the two cannot both
-    have what they want it is the name that gives way -- the same order of preference
-    `activity_text` applies when a session's display name and an agent's words compete for a
-    message budget.
-
-    `gauge` is the widest bar a window draws -- the week's, which widens on a wide pane
-    (DEC-106) -- so the window that fits is the widest one, not the eight-cell one.
-
-    `pace_line` is the widest line the stacked layout starts under the bars -- a paced week's
-    pace line -- which can outrun the window above it, so it gets the same room. Only a name
-    longer than the two this pane grew up with reaches it.
-    """
-    if width is None or width <= 0:
-        return profile
-    window = label + 1 + gauge + 1 + percent + (1 + reset if reset else 0)
-    room = width - _GROUP_GUTTER - max(window, label + 1 + pace_line if pace_line else 0)
-    return max(_MINIMUM_PROFILE_COLUMN, min(profile, room))
-
-
-def _window_label(window) -> str:
-    """The word a stacked cell starts with: a pool's own name, else its column's (`wk`)."""
-    return window.name or _WINDOW_LABELS.get(window.label, window.label)
-
-
-def _reset_text(row: LimitRow, window) -> str:
-    """`↻ 2h`, or nothing when the provider published no reset or the reading is stale.
-
-    A countdown on a stale number is a claim about the present made from the past, which is why
-    a stale row draws none, and its date is on the source stamp line (`limit_stamp_content`).
-    """
-    left = countdown(row, window)
-    return "" if left is None else f"↻ {left}"
-
-
-def _window_content(
-    row: LimitRow,
-    window,
-    columns: _LimitColumns,
-    *,
-    last: bool,
-    labelled: bool = True,
-    reset: bool = True,
-) -> Content:
-    """`5h ███░░░░░  34% ↻ 2h` -- one window's cell, laid out to the table's columns.
-
-    Dated instead of counted down when stale. The space after the arrow is deliberate:
-    terminal fonts draw `↻` wider than one cell and it overlapped the digit that followed.
-
-    **Three fields are padded and each is padded the way its content is read.** The label is
-    left-aligned, because `5h`, `wk` and `day` are names; the percent is **right**-aligned,
-    because `3%`, `34%` and `100%` are figures and a column of figures is compared down its
-    right edge; the reset keeps its own width so the window that follows starts where the one
-    above it did. Without the percent padding the gauges could align and the cell after them
-    still be pushed apart, which is the defect one column over rather than the defect fixed.
-
-    `last` suppresses the reset field's trailing pad on the final window of a row. Nothing
-    follows it, so the padding buys no alignment — and it would count toward the row's
-    `cell_length`, tipping a row that fits into the narrow branch on the strength of spaces
-    the owner cannot see.
-
-    `labelled=False` is the one-line layout's cell: its header row names the column once, so
-    the cell starts at its bar. `reset=False` is the stacked week cell whose reset moved onto
-    its pace line.
-    """
-    label = [(_window_label(window).ljust(columns.label), MUTED), (" ", None)] if labelled else []
-    cell = Content.assemble(
-        *label,
-        limit_gauge_content(
-            window.percent, _gauge_cells(window.label, columns), window.expected_percent
-        ),
-        (f" {f'{window.percent}%'.rjust(columns.percent)}", None),
-    )
-    if not columns.reset:
-        return cell
-    countdown = _reset_text(row, window) if reset else ""
-    padded = countdown if last else countdown.ljust(columns.reset)
-    if not padded:
-        return cell
-    return cell + Content.assemble((f" {padded}", MUTED))
-
-
-def _empty_window_content(
-    label: str, columns: _LimitColumns, *, last: bool, labelled: bool = True
-) -> Content:
-    """A window this row did not publish: its label and an empty bar, the figures left blank.
-
-    Blank at their widths rather than dropped, so the next column starts where it does on
-    every other row. DEC-010: the missing figure is told by the absent percent, not a colour.
-    """
-    named = [(_WINDOW_LABELS.get(label, label).ljust(columns.label), MUTED), (" ", None)]
-    cell = Content.assemble(
-        *(named if labelled else []),
-        (percent_gauge(0, _gauge_cells(label, columns)), "$secondary"),
-        (" " * (1 + columns.percent), None),
-    )
-    if columns.reset and not last:
-        cell = cell + Content(" " * (1 + columns.reset))
-    return cell
-
-
-def _row_windows(row: LimitRow) -> dict[str, object]:
-    """This row's windows, keyed by the column each one belongs in."""
-    return {window.label: window for window in row.windows}
-
-
-def _absence_cell(row: LimitRow, columns: _LimitColumns) -> Content:
-    """A row's silence, after its bars (`_note`), muted and in words.
-
-    Words rather than a colour or a dash, per DEC-010: the pane is read in monochrome by
-    someone who has never been told a convention, and a dash would be a fourth thing meaning
-    none of DEC-061's three. Not padded to a cell width -- nothing follows it, and padding
-    would only inflate the row's measured length.
-    """
-    return Content.assemble((row.absence or "", MUTED))
-
-
-def _name(row: LimitRow, columns: _LimitColumns) -> Content:
-    """The profile, padded to the column -- or ellipsised into it when the name is the thing
-    that does not fit. `truncate` both pads and cuts, which is what `columns()` uses one
-    function over for exactly this."""
-    return text(row.profile, None).truncate(columns.profile, ellipsis=True, pad=True)
-
-
-def _one_line(row: LimitRow, columns: _LimitColumns) -> Content:
-    """The row, laid out against the table's columns rather than against its own windows.
-
-    Walking `columns.labels` rather than `row.windows` is the whole of BL-046's fix: a window
-    is drawn in the column its *kind* owns. Every row that reaches here walks every column
-    (0.46.0): a kind this row did not publish is drawn as its label and an empty bar. What the
-    row says after its bars is `_note`'s, added by `limit_row_content`.
-    """
-    line = _name(row, columns)
-    published = _row_windows(row)
-    for label in columns.labels:
-        window = published.get(label)
-        if window is None:
-            cell = _empty_window_content(label, columns, last=False, labelled=False)
+    lines: list[_Segments] = []
+    for row in rows:
+        banked = row.banked
+        if banked is None or row.profile == expanded or banked.total == 0:
+            continue
+        name: tuple[str, str | None] = (row.profile, TEXT)
+        if banked.unavailable:
+            forms = [
+                [name, (" · banked resets unavailable", MUTED)],
+                [name, (" · resets unavailable", MUTED)],
+            ]
+        elif banked.total is None:
+            forms = [
+                [name, (" · banked resets · total unknown", MUTED)],
+                [name, (" · resets · total unknown", MUTED)],
+            ]
         else:
-            cell = _window_content(row, window, columns, last=False, labelled=False)
-        line = line + Content(" " * _GROUP_GUTTER) + cell
-    # The pace column (DEC-106): blank at its width for a row with no pace cell (`pace_cell`).
-    paced = pace_cell(row)
-    gutter = " " * _GROUP_GUTTER
-    if paced is not None:
-        line = line + Content.assemble(
-            (gutter, None),
-            (pace_text(paced.pace_delta), pace_style(paced.pace_delta)),
-        )
-    # Trailing blanks align nothing, and they would count toward the length that decides
-    # whether the note fits beside the bars.
-    return line.rstrip()
-
-
-def _pace_line(row: LimitRow, window) -> Content:
-    """`↻ 6d · exp 14%  ▼ 7 under`: the stacked layout's pace words, beside a paced week bar
-    where they fit and on a line under it where they do not."""
-    reset = _reset_text(row, window)
-    muted = (
-        f"{reset} · exp {window.expected_percent}%" if reset else f"exp {window.expected_percent}%"
-    )
-    return Content.assemble(
-        (muted, MUTED),
-        ("  ", None),
-        (pace_text(window.pace_delta), pace_style(window.pace_delta)),
-    )
-
-
-def _cell_width(label: str, columns: _LimitColumns) -> int:
-    """One window's cell in the one-line layout, unlabelled: bar, percent and reset."""
-    cell = _gauge_cells(label, columns) + 1 + columns.percent
-    if columns.reset:
-        cell += 1 + columns.reset
-    return cell
-
-
-def _header_line(columns: _LimitColumns) -> Content:
-    """The one-line layout's column names: `5h`, `week` and `vs pace`, muted.
-
-    Named once over the table rather than in every row: two agents' rows repeating `5h` and
-    `wk` said the same thing twice, and the pace column needs a name somewhere.
-    """
-    parts = [" " * columns.profile]
-    for label in columns.labels:
-        parts.append(" " * _GROUP_GUTTER + label.ljust(_cell_width(label, columns)))
-    parts.append(" " * _GROUP_GUTTER + _PACE_HEADING)
-    return Content.assemble(("".join(parts), MUTED))
-
-
-def _table_width(columns: _LimitColumns) -> int:
-    """How wide one row's bars can be: the profile and every column, at their widths.
-
-    What the stack decision is made from, and nothing else (0.46.0). Every row draws every
-    column, so this is a property of the table; what a row says *after* its bars -- a stale
-    date, an absence phrase -- takes a line of its own when it does not fit, rather than
-    flipping the whole pane between layouts as a reading ages.
-    """
-    windows = sum(_GROUP_GUTTER + _cell_width(label, columns) for label in columns.labels)
-    pace = _GROUP_GUTTER + columns.pace
-    return columns.profile + windows + pace
-
-
-def _note(row: LimitRow, columns: _LimitColumns) -> tuple[Content, Content]:
-    """What a row says after its bars, as (separator, words): its silence, or its age.
-
-    DEC-061's absences trail the bars rather than replacing them, so a row with no reading
-    still draws every column. The borrowed-source stamp DEC-061 asks for is not drawn here --
-    it cost the console's 73-column pane its one-line row (removed 2026-09-03 on the owner's
-    ask) -- but under the rows, on the source stamp line (`limit_stamp_content`, R3).
-    """
-    # A row saying *no reading yet* must not also say *· as of 3d*: the date is a reading's,
-    # so beside a phrase denying there is one it contradicts the row it trails. Reachable --
-    # Codex stamps `observed_at` from the rollout record even when every window in it has
-    # lapsed, which is the ordinary idle host.
-    if row.absence:
-        return Content(" " * _GROUP_GUTTER), _absence_cell(row, columns)
-    # A stale reading's date is the source stamp's since R3 (`limit_stamp_content`), so a row
-    # never carries both a countdown and a date.
-    return Content(""), Content("")
-
-
-def limit_row_content(
-    row: LimitRow, columns: _LimitColumns, width: int | None, *, stack: bool | None = None
-) -> list[Content]:
-    """`profile  5h ███░░░░░  34% ↻ 2h  wk █████░░░  61% ↻ 3d`, or one line per window when narrow.
-
-    The gauge's fill takes the threshold colour -- under half `$success`, up to 85 `$warning`,
-    past it `$error` -- and its empty track `$secondary`. The reset countdown is muted; a
-    reading older than the staleness bound draws no countdown, because a countdown on a stale
-    number is a claim about the present made from the past. Its date, and a borrowed figure's
-    source (DEC-061), are on the source stamp line under the rows (`limit_stamp_content`).
-
-    One grid row where the pane is wide enough for it; where it is not -- the dashboard's right
-    column at 100 columns is 38 cells, and two windows with countdowns run to 46 -- each window
-    takes a line of its own under the profile, and the row's note (`_note`) a line of its own
-    when it does not fit beside the last bar, so a gauge is never broken across two rows and a
-    stale date or an absence phrase is never the part that falls off. The pane draws these
-    `nowrap`, so what this returns *is* the rows.
-
-    **Every field is padded to a width measured across the whole render** (`columns`), so the
-    Nth window of every agent begins in the same column and the pane reads as one table rather
-    than as one sentence per agent. That is what the sessions pane has always done through
-    `session_contents`, and this list is the one in the surface that did not. Cursor's row is
-    no exception: `limit_rows` places its pools in the fixed columns.
-    """
-    if stack is None:
-        stack = width is not None and width > 0 and _table_width(columns) > width
-    published = _row_windows(row)
-    indent = Content(" " * (columns.profile + _GROUP_GUTTER))
-    if stack:
-        # Every column, one per line, in `columns.labels` order -- a window this row did not
-        # publish is its label and an empty bar here too. Each cell is built unpadded: the next
-        # window is on the next line, so a reset pad would align nothing and only inflate the
-        # length that decides whether the note fits beside the last one.
-        cells = [
-            (
-                _empty_window_content(label, columns, last=True)
-                if published.get(label) is None
-                else _window_content(row, published[label], columns, last=True)
-            ).rstrip()
-            for label in columns.labels
-        ]
-        paced = pace_cell(row)
-        at = None if paced is None else columns.labels.index(paced.label)
-        paced_beside = False
-        if paced is not None:
-            # The pace cell's reset (the week's, or Cursor's pool's) moves onto its pace line, so
-            # the bar's own line stays short enough for the dashboard's 39-cell right region
-            # (DEC-106). Where the pace words fit beside the bar -- the console's 73-cell pane --
-            # they stay on its line, as a moved reset or the row's note does.
-            cells[at] = _window_content(row, paced, columns, last=True, reset=False).rstrip()
-            beside = cells[at] + Content(" ") + _pace_line(row, paced)
-            if width is None or width <= 0 or indent.cell_length + beside.cell_length <= width:
-                cells[at] = beside
-                paced_beside = True
-        # Any other cell too wide for the pane moves its reset onto a line of its own under the
-        # bar, as the pace cell's does: a `Cursor` label is four cells wider than `5h`, and at
-        # the dashboard's 28-cell region that is what a two-digit day count would cost.
-        moved: dict[int, str] = {}
-        unbounded = width is None or width <= 0
-        for index, label in enumerate(columns.labels):
-            window = published.get(label)
-            reset = "" if window is None or index == at else _reset_text(row, window)
-            if reset and not unbounded and indent.cell_length + cells[index].cell_length > width:
-                cells[index] = _window_content(row, window, columns, last=True, reset=False)
-                cells[index] = cells[index].rstrip()
-                moved[index] = reset
-        gauge = Content(" " * (columns.profile + _GROUP_GUTTER + columns.label + 1))
-        lines = []
-        for index, cell in enumerate(cells):
-            lead = _name(row, columns) + Content(" " * _GROUP_GUTTER) if index == 0 else indent
-            lines.append(lead + cell)
-            if index == at and not paced_beside:
-                lines.append(gauge + _pace_line(row, paced))
-            elif index in moved:
-                lines.append(gauge + Content.assemble((moved[index], MUTED)))
-    else:
-        lines = [_one_line(row, columns)]
-    separator, words = _note(row, columns)
-    if words:
-        if width is None or width <= 0 or (lines[-1] + separator + words).cell_length <= width:
-            lines[-1] = lines[-1] + separator + words
-        else:
-            lines.append(indent + words)
+            plural = "" if banked.total == 1 else "s"
+            long = (f" · {banked.total} banked reset{plural}", MUTED)
+            short = (f" · {banked.total} reset{plural}", MUTED)
+            nxt = [(f" · next expires in {banked.next_in}", MUTED)] if banked.next_in else []
+            nxt_short = [(f" · next {banked.next_in}", MUTED)] if banked.next_in else []
+            bad = [(f" · {banked.unusable} unusable", "$warning")] if banked.unusable else []
+            forms = [
+                [name, long, *nxt, *bad],
+                [name, long, *nxt],
+                [name, short, *nxt_short],
+                [name, short],
+            ]
+        fitting = next((form for form in forms if _width(form) <= width), None)
+        lines += [fitting] if fitting else _wrap(forms[-1], width, 2)
     return lines
 
 
-#: The gap between two agents on the source stamp line, as the handoff draws it.
-_STAMP_GAP = 8
+def _opened(row: LimitRow, width: int) -> list[_Segments]:
+    """The opened row (R12): the facts the resting pane no longer says, wrapped to the pane.
 
-#: What the wide limits pane's bottom border says, so the tick and the arrow are explained once.
-LIMITS_BORDER_FOOTER = f"{PACE_TICK} where an even spend would be today · ↻ resets in"
-
-
-def limits_border_footer(width: int | None) -> str | None:
-    """The border footer for a pane `width` cells wide: only where the week bar has its tick
-    resolution (`_WIDE_PANE`), and None below it."""
-    return LIMITS_BORDER_FOOTER if width is not None and width >= _WIDE_PANE else None
-
-
-def _stamp_entry(row: LimitRow) -> str:
-    source = f" · {row.borrowed}" if row.borrowed else ""
-    age = "live" if row.stale_for is None else f"as of {row.stale_for}"
-    return f"{row.profile}{source} · {age}"
-
-
-def limit_stamp_content(rows: Sequence[LimitRow], width: int | None = None) -> list[Content]:
-    """Where each reading came from and how old it is: `claude · status line · as of 4m`.
-
-    One dim line under the rows (R3, amending DEC-100's trailer clause). It carries what the
-    per-row `· as of` trailer did, and the borrowed source DEC-061 asks presentation to name,
-    which the rows lost in 2026-09-03 for want of room. A row with no reading has nothing to
-    stamp -- its own absence phrase says so. The entries share a line where they fit and take
-    one each where they do not, so a date is never the part the pane cuts off.
-
-    On the one-line layout a blank line sets the stamp off from the table, as the handoff draws
-    it; a stacked pane is short of rows and spends none on it.
+    Every line wraps at a space under a hanging indent: ten cells for a fact, and the kind's
+    own column for a banked reset. Labels are muted; pace words and `unusable now` keep their
+    own colours.
     """
-    entries = [_stamp_entry(row) for row in rows if row.windows]
-    if not entries:
-        return []
-    joined = (" " * _STAMP_GAP).join(entries)
-    if width is None or width <= 0 or Content(joined).cell_length <= width:
-        lines = [Content.assemble((joined, DIM))]
-    else:
-        lines = [Content.assemble((entry, DIM)) for entry in entries]
-    stacked = width is not None and width > 0 and _table_width(_limit_columns(rows, width)) > width
-    return lines if stacked else [Content(""), *lines]
+    lines: list[tuple[_Segments, int]] = []
+
+    def fact(label: str, *segments: tuple[str, str | None]) -> None:
+        lines.append(([(f"  {label:<6}  ", MUTED), *segments], _FACT_INDENT))
+
+    paced = pace_cell(row)
+    if paced is not None:
+        pooled = is_pooled(row)
+        span = "month" if pooled else paced.label
+        delta = paced.pace_delta
+        words = (
+            "on pace with an even spend"
+            if delta == 0
+            else f"{abs(delta)} points {'over' if delta > 0 else 'under'} an even spend"
+        )
+        fact(
+            _window_label(paced) if pooled else paced.label,
+            (f"{paced.percent}% used · {paced.expected_percent}% of the {span} gone · ", None),
+            (words, pace_style(delta)),
+        )
+    if row.read or row.borrowed:
+        said = " · ".join(
+            part
+            for part in (
+                f"{row.read} ago" if row.read else None,
+                f"via {row.borrowed}" if row.borrowed else None,
+            )
+            if part
+        )
+        fact("read", (said, None))
+    banked = row.banked
+    if banked is not None:
+        if banked.unavailable:
+            fact("banked", ("unavailable", MUTED))
+        elif banked.total == 0:
+            fact("banked", ("none", None))
+        else:
+            head = (
+                "total unknown"
+                if banked.total is None
+                else f"{banked.total} reset{'' if banked.total == 1 else 's'}"
+            )
+            segments: list[tuple[str, str | None]] = [(head, None)]
+            if banked.unusable:
+                segments.append((f" · {banked.unusable} unusable now", "$warning"))
+            origin = ", ".join(
+                part
+                for part in (
+                    f"via {banked.source}" if banked.source else None,
+                    f"read {banked.age} ago" if banked.age else None,
+                )
+                if part
+            )
+            if origin:
+                segments.append((f" · {origin}", MUTED))
+            fact("banked", *segments)
+            when_w = max((cell_len(grant.when) for grant in banked.grants), default=0)
+            hang = min(12 + when_w, max(_FACT_INDENT, width // 2))
+            for grant in banked.grants:
+                line: _Segments = [
+                    (" " * _FACT_INDENT + grant.when.rjust(when_w) + "  ", MUTED),
+                    (grant.kind + (f" × {grant.quantity}" if grant.quantity > 1 else ""), None),
+                ]
+                if grant.unusable:
+                    line.append(
+                        (
+                            "   "
+                            + (
+                                "unusable now"
+                                if grant.unusable == grant.quantity
+                                else f"{grant.unusable} unusable now"
+                            ),
+                            "$warning",
+                        )
+                    )
+                lines.append((line, hang))
+            if banked.total is not None and banked.total > banked.detailed:
+                more = f"{banked.total - banked.detailed} more without details"
+                lines.append(([(" " * hang + more, MUTED)], hang))
+    return [part for line, indent in lines for part in _wrap(line, width, indent)]
 
 
-def limit_rows_content(rows: Sequence[LimitRow], width: int | None = None) -> list[Content]:
-    """Every agent's windows, with the label, gauge, percent and reset columns aligned across
-    them — the limits pane's answer to `session_contents`."""
+# --- the three layouts --------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class LimitLine:
+    """One drawn line of the limits pane, and what Enter on it opens.
+
+    `profile` is set on an agent's first line when there is something to open (R12). `block` is
+    set on every line of an opened row's block, naming the row it belongs to: those lines are
+    reachable so a long inventory can be scrolled to in a pane tmux cannot grow, and Enter on
+    one closes the row. Every other line is None in both, and drawn disabled.
+    """
+
+    content: Content
+    profile: str | None = None
+    block: str | None = None
+
+
+class _Sheet:
+    """Lines under construction, each with the profile Enter on it would open, if any."""
+
+    def __init__(self) -> None:
+        self.lines: list[tuple[_Segments, str | None, str | None]] = []
+
+    def add(self, line: _Segments, row: LimitRow | None = None) -> None:
+        key = row.profile if row is not None and openable(row) else None
+        self.lines.append((line, key, None))
+
+    def extend(self, lines: Iterable[_Segments], block: str | None = None) -> None:
+        self.lines.extend((line, None, block) for line in lines)
+
+    def lines_of(self) -> list[LimitLine]:
+        return [LimitLine(_content(line), key, block) for line, key, block in self.lines]
+
+
+def _wide(
+    rows: Sequence[LimitRow], columns: _LimitColumns, width: int, expanded: str | None
+) -> _Sheet:
+    """R6-R8: the table. Name, then a cell per window kind, then the slot."""
+    sheet = _Sheet()
+    name_w = columns.profile
+    headed: tuple[bool, tuple[str, ...]] | None = None
+
+    def header(titles: tuple[str, ...], pooled: bool) -> _Segments:
+        line: _Segments = [(" " * (name_w + _GROUP_GUTTER), None)]
+        for index, (label, title) in enumerate(zip(columns.labels, titles, strict=True)):
+            if index:
+                line.append((" " * _GROUP_GUTTER, None))
+            # The `↻` is drawn once, over the countdown column; a pooled row's one countdown is
+            # in its second cell only, so the header marks only that one.
+            mark = "↻" if not pooled or index == 1 else ""
+            line.append(
+                (
+                    title.ljust(columns.cell(label) - columns.reset) + mark.rjust(columns.reset),
+                    MUTED,
+                )
+            )
+        if columns.slot and not pooled:
+            line.append((" " * _GROUP_GUTTER + _PACE_HEADING, MUTED))
+        return line
+
+    def titles_of(row: LimitRow) -> tuple[bool, tuple[str, ...]]:
+        pooled = is_pooled(row)
+        published = {window.label: window for window in row.windows}
+        return pooled, tuple(
+            (
+                f"{published[label].name} pool"
+                if label in published and published[label].name
+                else ""
+            )
+            if pooled
+            else label
+            for label in columns.labels
+        )
+
+    # The first header goes above every row, silent ones included: a silent agent that happens
+    # to be first (Claude's cache aged out) must not leave the columns to be named under it.
+    first = next((row for row in rows if row.windows), None)
+    if first is not None:
+        headed = titles_of(first)
+        sheet.add(header(headed[1], headed[0]))
+    for row in rows:
+        if not row.windows:  # R8: a phrase, not two empty bars
+            name = _name(row, name_w).ljust(name_w + _GROUP_GUTTER)
+            sheet.add([(name, MUTED), (row.absence or "", MUTED)], row)
+            if expanded == row.profile:
+                sheet.extend(_opened(row, width), row.profile)
+            continue
+        pooled, titles = titles_of(row)
+        published = {window.label: window for window in row.windows}
+        if headed != (pooled, titles):  # R7: a header whenever the columns change meaning
+            headed = (pooled, titles)
+            sheet.add(header(titles, pooled))
+        stale = row.stale_for is not None
+        line: _Segments = [(_name(row, name_w).ljust(name_w + _GROUP_GUTTER), None)]
+        for index, label in enumerate(columns.labels):
+            window = published.get(label)
+            if index:
+                line.append((" " * _GROUP_GUTTER, None))
+            if window is None:  # R8: no data is not zero
+                cells = columns.cells(label)
+                line += [
+                    (_NO_DATA * cells, DIM),
+                    (" " * (1 + _PERCENT_CELLS + 2 + columns.reset), None),
+                ]
+                continue
+            line += _window_gauge(row, window, columns.cells(label))
+            line.append(
+                (" " + _percent_text(window).rjust(_PERCENT_CELLS), MUTED if stale else None)
+            )
+            left = "" if pooled and index != 1 else _reset(row, window)
+            line.append((" " * _GROUP_GUTTER + left.rjust(columns.reset), MUTED))
+        slot = _slot(row)
+        if slot:
+            line += [(" " * _GROUP_GUTTER, None), *slot]
+        sheet.add(line, row)
+        if expanded == row.profile:
+            sheet.extend(_opened(row, width), row.profile)
+    summary = _banked_lines(rows, width, expanded)
+    if summary:
+        sheet.extend([[], *summary])
+    return sheet
+
+
+def _stacked(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _Sheet:
+    """R13: a line for the agent, with the slot right-aligned, and a line per published window."""
+    sheet = _Sheet()
+    for row in rows:
+        slot = _slot(row) if row.windows else [(row.absence or "", MUTED)]
+        style = None if row.windows else MUTED
+        name = row.profile
+        if cell_len(name) + 1 + _width(slot) <= width:
+            gap = width - cell_len(name) - _width(slot)
+            sheet.add([(name, style), (" " * gap, None), *slot], row)
+        elif row.windows:  # a long name gives way to the slot, never the other way round
+            sheet.add([*_cut([(name, style)], width - 1 - _width(slot)), (" ", None), *slot], row)
+        else:  # a phrase too long to sit beside the name takes the next line
+            sheet.add(_cut([(name, style)], width), row)
+            sheet.extend(_wrap([("  ", None), *slot], width, 2))
+        labels = [_window_label(window) for window in row.windows]
+        label_w = max((cell_len(label) for label in labels), default=0)  # within the agent
+        pooled = is_pooled(row)
+        stale = row.stale_for is not None
+        for index, (label, window) in enumerate(zip(labels, row.windows, strict=True)):
+            line: _Segments = [
+                ("  " + label.ljust(label_w) + " ", MUTED),
+                *_window_gauge(row, window, _GAUGE_WIDTH),
+                (" " + _percent_text(window).rjust(_PERCENT_CELLS), MUTED if stale else TEXT),
+            ]
+            left = _reset(row, window) if (not pooled or index == len(labels) - 1) else ""
+            if left:  # a pooled row's one reset ends its last pool line
+                pad = "  " if _width(line) + 4 + len(left) <= width else " "
+                line.append((f"{pad}↻ {left}", MUTED))
+            sheet.extend([line])
+        if expanded == row.profile:
+            sheet.extend(_opened(row, width), row.profile)
+    sheet.extend(_banked_lines(rows, width, expanded))
+    return sheet
+
+
+def _short_pace(row: LimitRow, shown: LimitWindow) -> tuple[str, str] | None:
+    """The compact layout's pace: `▲8`, `▼42`, `=`, or `■` for a full window."""
+    if row.stale_for is not None:
+        return None
+    if shown.percent >= 100:
+        return "■", "$error"
+    paced = pace_cell(row)
+    if paced is None or paced is not shown:  # pace is said only about the window on the line
+        return None
+    delta = paced.pace_delta
+    word = "=" if delta == 0 else f"▲{delta}" if delta > 0 else f"▼{-delta}"
+    return word, pace_style(delta)
+
+
+def _compact(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _Sheet:
+    """R14: one line per agent. A live reading is a bar; a stale one or a silence is words,
+    because a bar is a picture of the present. To fit, a render sheds its countdown column
+    first and its window label second, for every line at once."""
+    sheet = _Sheet()
+    live = [row for row in rows if row.windows and row.stale_for is None]
+    shown = {
+        row.profile: window
+        for row in rows
+        if row.windows and (window := summary_window(row)) is not None
+    }
+    marks = {row.profile: _short_pace(row, shown[row.profile]) for row in live}
+    resets = {row.profile: _reset(row, shown[row.profile]) for row in live}
+    mark_w = max([0, *(len(mark[0]) for mark in marks.values() if mark)])
+    reset_w = max([0, *(len(text) for text in resets.values())])
+    pct_w = max([0, *(len(_percent_text(shown[row.profile])) for row in live)])
+    longest = max([0, *(len(row.profile) for row in rows)])
+    name_w = min(8, longest)
+    with_reset = 1 + reset_w if reset_w else 0
+
+    def fixed(label: bool) -> int:
+        return 2 + (3 if label else 0) + _GAUGE_WIDTH + 1 + pct_w + (1 + mark_w if mark_w else 0)
+
+    show_reset, show_label = bool(reset_w), True
+    if name_w + fixed(True) + with_reset > width:
+        name_w = max(_ONE_LINE_PROFILE_FLOOR, min(name_w, width - fixed(True) - with_reset))
+    if name_w + fixed(True) + with_reset > width:
+        show_reset = False
+        name_w = max(_ONE_LINE_PROFILE_FLOOR, min(8, width - fixed(True), longest))
+    if name_w + fixed(True) > width:
+        show_label = False
+    for row in rows:
+        name = row.profile if len(row.profile) <= name_w else row.profile[: name_w - 1] + "…"
+        name = name.ljust(name_w) + "  "
+        if not row.windows:
+            sheet.add(_cut([(name + (row.absence or ""), MUTED)], width), row)
+        else:
+            window = shown[row.profile]
+            label = "mo" if is_pooled(row) else _SUMMARY_LABELS.get(window.label, window.label)
+            if row.stale_for is not None:
+                said = f"{name}{label} {_percent_text(window)} as of {row.stale_for}"
+                sheet.add(_cut([(said, MUTED)], width), row)
+            else:
+                line: _Segments = [(name, None)]
+                if show_label:
+                    line.append((label.ljust(2) + " ", MUTED))
+                line += [
+                    *_window_gauge(row, window, _GAUGE_WIDTH),
+                    (" " + _percent_text(window).rjust(pct_w), None),
+                ]
+                left, mark = resets[row.profile], marks[row.profile]
+                if show_reset and (left or mark):
+                    body = left.ljust(reset_w)
+                    line.append((" " + (body if mark else body.rstrip()), MUTED))
+                if mark:
+                    line.append((" " + mark[0], mark[1]))
+                sheet.add(line, row)
+        if expanded == row.profile:
+            sheet.extend(_opened(row, width), row.profile)
+    return sheet
+
+
+def limit_rows_lines(
+    rows: Sequence[LimitRow],
+    width: int | None = None,
+    *,
+    expanded: str | None = None,
+    compact: bool = False,
+) -> list[LimitLine]:
+    """Every agent's limits as drawn lines: wide where the table fits, stacked where it does
+    not, compact when the caller says its region is too short for the stacked rows (R14).
+
+    `expanded` is the profile whose row is open (R12). **Decided once, for the whole render**:
+    asking each row whether it fits produced a band of widths where a short row stayed on one
+    line while a longer one stacked, so the layout is a property of the table and not of a row.
+    Made from the column set and the width alone (`_fits_wide`), so no row's data can flip it.
+    A `width` of None is a pane not laid out yet: the wide table, nothing cut or wrapped.
+    """
     if not rows:
         return []
-    columns = _limit_columns(rows, width)
-    # **Decided once, for the whole render.** Asking each row whether it fits produced a band
-    # of widths -- seven columns wide, between a pane that stacks everything and one that
-    # stacks nothing -- where a short row stayed on one line while a longer one stacked, so
-    # one agent's second window sat at column 30 and another's at column 8. That is this
-    # stage's own goal failing inside a single render, and the reason is that the layout is a
-    # property of the table rather than of the row. The routine case is exactly the one that
-    # hits it: Claude's borrowed reading goes stale behind a thirty-minute fence while Codex's
-    # does not, so one row carries countdowns and the other carries a date. Since 0.46.0 it is
-    # made from the column set alone (`_table_width`), so no row's data can flip it.
-    stack = width is not None and width > 0 and _table_width(columns) > width
-    lines = [line for row in rows for line in limit_row_content(row, columns, width, stack=stack)]
-    result = lines if stack else [_header_line(columns), *lines]
-    for row in rows:
-        if row.inventory_lines:
-            heading, *details = row.inventory_lines
-            for line in (f"{row.profile} · {heading}", *details):
-                wrapped = textwrap.wrap(line, width=width) if width and width > 0 else [line]
-                result.extend(Content(part) for part in wrapped)
-    return result
+    room = width if width is not None and width > 0 else None
+    if compact:
+        return _compact(rows, room or _UNBOUNDED, expanded).lines_of()
+    columns = _limit_columns(rows, room)
+    if room is None:
+        return _wide(rows, columns, _UNBOUNDED, expanded).lines_of()
+    if _fits_wide(rows, columns, room):
+        return _wide(rows, columns, room, expanded).lines_of()
+    return _stacked(rows, room, expanded).lines_of()
+
+
+def stacked_height(rows: Sequence[LimitRow], width: int) -> int:
+    """How many lines the stacked layout needs for `rows` at `width`, with every row closed.
+
+    What the dashboard's region compares its height against to decide on the compact layout
+    (R14): a region with fewer rows than this cannot show the stacked pane without scrolling.
+    """
+    return len(_stacked(rows, width, None).lines) if rows else 0
+
+
+def limit_rows_content(
+    rows: Sequence[LimitRow],
+    width: int | None = None,
+    *,
+    expanded: str | None = None,
+    compact: bool = False,
+) -> list[Content]:
+    """`limit_rows_lines`' contents alone, for a caller that needs only what is drawn."""
+    return [
+        line.content for line in limit_rows_lines(rows, width, expanded=expanded, compact=compact)
+    ]
 
 
 # --- feed ---------------------------------------------------------------------------------

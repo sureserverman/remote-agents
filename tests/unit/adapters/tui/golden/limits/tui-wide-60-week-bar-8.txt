@@ -1,0 +1,5 @@
+        5h               ↻  week             ↻  vs pace
+claude  ███░░░░░  34%   2h  ████┃░░░  61%   3d  ▲ 8 over
+codex   █░░░░░░░  12%   4h  █████┃░░  71%   3d  ▲ 14 over
+
+codex · 3 banked resets · next expires in 21d · 1 unusable

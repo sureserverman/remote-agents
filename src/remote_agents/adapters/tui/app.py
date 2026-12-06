@@ -49,6 +49,7 @@ from remote_agents.adapters.tui.preferences import (
     write_project_order,
     write_theme,
 )
+from remote_agents.adapters.tui.rows import LIMITS_LEGEND
 from remote_agents.adapters.tui.screens import (
     ALL_SCREENS,
     AreasScreen,
@@ -318,6 +319,12 @@ class RemoteAgentsTui(App[AttachRequest | None]):
     SessionsPaneScreen #choices > .option-list--option-highlighted,
     SessionsPaneScreen #choices:focus > .option-list--option-highlighted {
         text-style: none; background: $selection;
+    }
+    /* The limits list too (redesign R12): an opened row is its own colours on `$selection`,
+       not the cursor's bold and contrast text. */
+    ChoiceScreen #limits-pane > .option-list--option-highlighted,
+    ChoiceScreen #limits-pane:focus > .option-list--option-highlighted {
+        text-style: none; color: $foreground; background: $selection;
     }
     /* The filter as a flat bar: no box, a rule beneath, the surface's own ground. Two rows
        high because the rule is the second of them. */
@@ -1915,11 +1922,12 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         except NoMatches:
             if self.services.console_present_overlay is not None:
                 self._help_origin = await self.services.console_present_overlay()
+            panel = HelpPanel()
+            await self.screen.mount(panel)
+            legend = f"Limits: {LIMITS_LEGEND}"
             if self.services.console_prefix is None:
-                self.action_show_help_panel()
+                await panel.mount(Static(legend, markup=False), before=0)
             else:
-                panel = HelpPanel()
-                await self.screen.mount(panel)
                 prefix = await self.services.console_prefix()
                 await panel.mount(
                     Static(
@@ -1927,7 +1935,8 @@ class RemoteAgentsTui(App[AttachRequest | None]):
                         f"{prefix}, then F2  Native provider F2\n"
                         "Sessions: i  Inspect   d  Details   r  Rename\n"
                         "F8 / F9 stop the displayed session, or the selected row on Projects.\n"
-                        "Detail actions apply to the session named in the detail.",
+                        "Detail actions apply to the session named in the detail.\n"
+                        f"{legend}",
                         markup=False,
                     ),
                     before=0,

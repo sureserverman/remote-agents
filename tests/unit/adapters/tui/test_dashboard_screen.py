@@ -22,9 +22,6 @@ from tui_feedback import announcements
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens.dashboard import (
-    _CLAUDE_REMOTE_CONTROL_ROW,
-    _HOST_REMOTE_CONTROL_ROW,
-    _LIMITS_STAMP_PREFIX,
     NO_LIMITS,
     DashboardScreen,
 )
@@ -303,29 +300,9 @@ def _limits_reader(*entries: AgentLimits):
     return read
 
 
-#: The rows at the foot of the pane that are not about the account, by id.
-#:
-#: Two of them now. This machine's Codex Remote Control is a fact about the *host*, and Claude's
-#: stored default is a fact about what the next pane launched here will come up as; neither is a
-#: plan limit, and both are asserted where they belong -- `test_tui_host_remote_control.py` and
-#: `test_limits_pane_grid.py`. A set rather than a chain of `!=` because the pane will keep
-#: gaining these faster than this file gains reasons to care about them.
-_NOT_A_LIMIT = frozenset({_HOST_REMOTE_CONTROL_ROW, _CLAUDE_REMOTE_CONTROL_ROW})
-
-
 def _limit_lines(pane: OptionList) -> list[str]:
-    """The pane's rows, without the lines that are not about the account.
-
-    Filtered by row id rather than by text, so each assertion in this file keeps saying exactly
-    what it was written to say -- and so a limits row that accidentally rendered one of those
-    sentences would still be caught here rather than silently dropped.
-    """
-    return [
-        str(pane.get_option_at_index(index).prompt)
-        for index in range(pane.option_count)
-        if pane.get_option_at_index(index).id not in _NOT_A_LIMIT
-        and not (pane.get_option_at_index(index).id or "").startswith(_LIMITS_STAMP_PREFIX)
-    ]
+    """The pane's lines, as drawn, in order."""
+    return [str(pane.get_option_at_index(index).prompt) for index in range(pane.option_count)]
 
 
 async def test_the_limits_pane_sits_between_the_sessions_and_the_notifications() -> None:
@@ -450,22 +427,18 @@ async def test_the_limits_pane_draws_one_row_per_answering_agent() -> None:
         pane = app.screen.query_one("#limits-pane", OptionList)
         drawn = _limit_lines(pane)
 
-        # The redesign's grid: the profile padded to the widest, then each window as a muted
-        # label, an eight-cell gauge and the share -- `week` abbreviated to `wk`.
+        # The stacked layout, at the dashboard's narrow region (R13): the agent on a line to
+        # itself, then one line per window *it published* -- Codex's `5h` is not drawn as an
+        # empty bar, and Claude's `wk` is not either (R8: no data is not zero).
         #
-        # The share is padded to the widest share in the render, which is why `2%` carries a
-        # leading space here: `61%` is three cells, so the two figures end in the same column.
-        # A column of percentages is compared down its right edge, and until 2026-09-06 this
-        # pane was the one list in the surface that did not align them (the sessions pane has
-        # measured its columns across the whole listing since it was written).
-        #
-        # Every agent draws every column since 0.46.0, stacked at this width: Codex's `5h`
-        # is its label and an empty bar, and its `wk` sits in the `wk` column.
+        # The percent is right-aligned in four cells, so `2%` carries leading spaces and `61%`
+        # one: a column of percentages is compared down its right edge, and until 2026-09-06
+        # this pane was the one list in the surface that did not align them.
         assert drawn == [
-            "claude  5h █░░░░░░░  2%",
-            "        wk ░░░░░░░░",
-            "codex   5h ░░░░░░░░",
-            "        wk █████░░░ 61%",
+            "claude",
+            "  5h █░░░░░░░   2%",
+            "codex",
+            "  wk █████░░░  61%",
         ]
 
         # And the property behind the literal, so a future edit cannot quietly return to
@@ -473,11 +446,12 @@ async def test_the_limits_pane_draws_one_row_per_answering_agent() -> None:
         assert len({line.index("%") for line in drawn if "%" in line}) == 1
 
 
-async def test_every_row_in_the_limits_pane_is_disabled() -> None:
-    """It reports a fact and offers no action, so the cursor must not come to rest on it.
+async def test_only_an_agents_first_line_in_the_limits_pane_is_enabled() -> None:
+    """Enter opens an agent's row (R12), so that line is a row; every other line is disabled.
 
-    The same reason `#feed-pane`'s empty row is disabled: a highlighted row on a pane with
-    nothing to open answers Enter with silence, which reads as a broken key.
+    The old pane disabled all of them for a reason this still honours: a highlighted row that
+    answers Enter with silence reads as a broken key. The first line of an agent with a reading
+    or an inventory now has an answer; a header, a window line and a summary still have none.
     """
     app = RemoteAgentsTui(
         _context(
@@ -488,7 +462,12 @@ async def test_every_row_in_the_limits_pane_is_disabled() -> None:
         await pilot.pause()
         pane = app.screen.query_one("#limits-pane", OptionList)
 
-        assert all(pane.get_option_at_index(i).disabled for i in range(pane.option_count))
+        options = [pane.get_option_at_index(i) for i in range(pane.option_count)]
+        assert [(option.id, option.disabled) for option in options] == [
+            ("limits:0", True),  # claude, which has no reading and nothing to open
+            ("limits:row:codex", False),
+            ("limits:2", True),
+        ]
 
 
 async def test_a_raising_read_before_any_figures_says_unreadable_not_pending() -> None:
@@ -510,11 +489,10 @@ async def test_a_raising_read_before_any_figures_says_unreadable_not_pending() -
         await pilot.pause()
         pane = app.screen.query_one("#limits-pane", OptionList)
 
-        assert _limit_lines(pane) == [
-            "claude  5h ░░░░░░░░",
-            "        wk ░░░░░░░░",
-            "        unreadable",
-        ]
+        # A name and its silence: no bars, nothing that reads as zero percent used.
+        (line,) = _limit_lines(pane)
+        assert line.startswith("claude") and line.endswith("unreadable"), line
+        assert "░" not in line and "%" not in line
 
 
 async def test_the_limits_pane_rides_the_tick_the_other_two_panes_ride() -> None:
@@ -560,7 +538,7 @@ async def test_a_read_that_finds_nothing_withdraws_the_figures_it_last_drew() ->
     async with app.run_test() as pilot:
         await pilot.pause()
         pane = app.screen.query_one("#limits-pane", OptionList)
-        assert _limit_lines(pane) == ["claude  5h █░░░░░░░ 2%", "        wk ░░░░░░░░"]
+        assert _limit_lines(pane) == ["claude", "  5h █░░░░░░░   2%"]
 
         screen = app.screen
         assert isinstance(screen, DashboardScreen)
@@ -568,14 +546,11 @@ async def test_a_read_that_finds_nothing_withdraws_the_figures_it_last_drew() ->
 
         # Withdrawn, and the row stays. The figure going away is the point of this test and
         # is unchanged; what changed on 2026-09-08 is that the agent keeps its place in the
-        # grid and says why the cell is empty, instead of the whole pane collapsing to a
-        # sentence about every provider.
-        assert _limit_lines(pane) == [
-            "claude  5h ░░░░░░░░",
-            "        wk ░░░░░░░░",
-            "        no reading yet",
-        ]
-        assert "2%" not in "".join(_limit_lines(pane))
+        # grid and says why, instead of the whole pane collapsing to a sentence about every
+        # provider -- and, since the redesign, says it as a phrase with no bars (R8).
+        (line,) = _limit_lines(pane)
+        assert line.startswith("claude") and line.endswith("no reading yet"), line
+        assert "2%" not in line and "░" not in line
 
 
 async def test_a_failed_read_still_leaves_the_last_figures_standing() -> None:
@@ -597,7 +572,7 @@ async def test_a_failed_read_still_leaves_the_last_figures_standing() -> None:
         await screen._reload_limits()
 
         pane = screen.query_one("#limits-pane", OptionList)
-        assert _limit_lines(pane) == ["claude  5h █░░░░░░░ 2%", "        wk ░░░░░░░░"]
+        assert _limit_lines(pane) == ["claude", "  5h █░░░░░░░   2%"]
 
 
 @pytest.mark.parametrize("width", [60, 73, 74, 75, 86, 87, 100, 120])
@@ -713,9 +688,6 @@ async def test_the_limits_pane_fits_every_column_at_ordinary_terminal_sizes(
             if not line.startswith(" ") and line.split()[0] in ("claude", "codex")
         ]
         assert agents == ["claude", "codex"], _limit_lines(pane)
-        # The source stamp (R3) is drawn whenever an agent has a reading, and fits too.
-        stamped = any(entry.windows for entry in readings())
-        assert any(_stamp_lines(pane)) is stamped, _stamp_lines(pane)
 
         assert pane.max_scroll_y == 0, (
             f"at {size} the pane scrolls by {pane.max_scroll_y} row(s) that no key can reach:\n"
@@ -1225,7 +1197,7 @@ async def test_the_dashboard_pane_stops_listening_while_another_screen_is_on_top
         assert events.listeners, "and must take the subscription back on the way in"
 
 
-# --- the source stamp and the border footer (R3, DEC-106) ----------------------------------
+# --- the border says when the figures were read (R5), and where the legend went -------------
 
 
 def _stale_claude_live_codex():
@@ -1241,49 +1213,152 @@ def _stale_claude_live_codex():
     )
 
 
-def _stamp_lines(pane: OptionList) -> list[str]:
-    return [
-        str(pane.get_option_at_index(index).prompt)
-        for index in range(pane.option_count)
-        if (pane.get_option_at_index(index).id or "").startswith(_LIMITS_STAMP_PREFIX)
-    ]
+@pytest.fixture
+def read_at(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Freeze the border's clock: the one thing about the pane that depends on the time."""
+    from remote_agents.adapters.tui.screens import dashboard
+
+    stamps = ["22:36"]
+    monkeypatch.setattr(dashboard, "_read_clock", lambda: stamps[-1])
+    return stamps
 
 
-async def test_the_limits_pane_draws_the_source_stamp_under_its_rows() -> None:
-    app = RemoteAgentsTui(_context(limits=_stale_claude_live_codex()))
-    async with app.run_test(size=(200, 50)) as pilot:
-        await pilot.pause()
-        await pilot.pause()
-        pane = app.screen.query_one("#limits-pane", OptionList)
-        assert _stamp_lines(pane) == ["", "claude · status line · as of 3h        codex · live"]
-        assert not any("as of" in line for line in _limit_lines(pane)), _limit_lines(pane)
-
-
-@pytest.mark.parametrize(("size", "footer"), [((200, 50), True), ((100, 30), False)])
-async def test_the_limits_border_footer_is_drawn_only_on_a_wide_pane(size, footer: bool) -> None:
+@pytest.mark.parametrize("size", [(200, 50), (100, 30)])
+async def test_the_border_subtitle_is_the_time_of_the_last_read(size, read_at) -> None:
+    """R5: `read HH:MM` at every width, where the legend used to sit on a wide pane only."""
     app = RemoteAgentsTui(_context(limits=_stale_claude_live_codex()))
     async with app.run_test(size=size) as pilot:
         await pilot.pause()
         await pilot.pause()
         pane = app.screen.query_one("#limits-pane", OptionList)
-        width = pane.scrollable_content_region.width
-        assert (width >= 70) is footer, width
-        expected = "┃ where an even spend would be today · ↻ resets in" if footer else ""
-        assert str(pane.border_subtitle or "") == expected
+        assert str(pane.border_subtitle) == "read 22:36"
+        assert "even spend" not in str(pane.border_subtitle), "the legend is F1's now"
 
 
-async def test_the_limits_border_footer_goes_when_the_pane_empties() -> None:
-    """Wide with readings, then a redraw with no agents: the footer must not outlive its tick."""
+async def test_a_reload_that_raises_leaves_the_figures_and_their_time(read_at) -> None:
+    """The time is the figures': a read that failed did not make them newer."""
+    answers = [_stale_claude_live_codex()]
+
+    async def then_failing():
+        if answers:
+            return await answers.pop(0)()
+        raise RuntimeError("the provider changed its layout under an upgrade")
+
+    app = RemoteAgentsTui(_context(limits=then_failing))
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        pane = app.screen.query_one("#limits-pane", OptionList)
+        assert str(pane.border_subtitle) == "read 22:36"
+
+        read_at.append("23:10")
+        await app.screen._reload_limits()
+        await pilot.pause()
+        assert str(pane.border_subtitle) == "read 22:36", "a failed read moved the time"
+        assert _limit_lines(pane), "the figures stayed"
+
+
+async def test_a_successful_reload_moves_the_time(read_at) -> None:
+    app = RemoteAgentsTui(_context(limits=_stale_claude_live_codex()))
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        read_at.append("23:10")
+        await app.screen._reload_limits()
+        await pilot.pause()
+        pane = app.screen.query_one("#limits-pane", OptionList)
+        assert str(pane.border_subtitle) == "read 23:10"
+
+
+async def test_the_border_subtitle_goes_when_the_pane_empties(read_at) -> None:
+    """Readings, then a redraw with no agents: the time must not outlive the figures."""
     app = RemoteAgentsTui(_context(limits=_stale_claude_live_codex()))
     async with app.run_test(size=(200, 50)) as pilot:
         await pilot.pause()
         await pilot.pause()
         pane = app.screen.query_one("#limits-pane", OptionList)
-        assert str(pane.border_subtitle or ""), "precondition: the wide footer is drawn"
+        assert str(pane.border_subtitle or ""), "precondition: the time is drawn"
         app.screen._limit_rows = ()
         app.screen._draw_limits()
         await pilot.pause()
         assert str(pane.border_subtitle or "") == ""
+
+
+async def test_enter_opens_a_row_and_the_border_names_the_key_that_closes_it(read_at) -> None:
+    """R12 and R5: one row at a time; the subtitle leads with `enter collapse` while one is open."""
+    app = RemoteAgentsTui(_context(limits=_stale_claude_live_codex()))
+    async with app.run_test(size=(200, 50)) as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        screen = app.screen
+        pane = screen.query_one("#limits-pane", OptionList)
+        before = pane.option_count
+
+        await screen.choose("limits:row:claude")
+        await pilot.pause()
+        assert str(pane.border_subtitle) == "enter collapse · read 22:36"
+        assert pane.option_count > before, "the opened row adds its lines"
+        assert any("read    3h ago · via status line" in line for line in _limit_lines(pane))
+
+        await screen.choose("limits:row:codex")
+        await pilot.pause()
+        assert screen._expanded == "codex", "one row is open at a time"
+
+        await screen.choose("limits:row:codex")
+        await pilot.pause()
+        assert str(pane.border_subtitle) == "read 22:36"
+        assert pane.option_count == before
+
+
+async def test_an_open_row_stays_open_across_the_reload_and_keeps_the_cursor(read_at) -> None:
+    app = RemoteAgentsTui(_context(limits=_stale_claude_live_codex()))
+    async with app.run_test(size=(200, 50)) as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        pane = app.screen.query_one("#limits-pane", OptionList)
+        await pilot.press("tab")
+        pane.focus()
+        pane.highlighted = pane.get_option_index("limits:row:codex")
+        await app.screen.choose("limits:row:codex")
+        await pilot.pause()
+
+        await app.screen._reload_limits()
+        await pilot.pause()
+        assert app.screen._expanded == "codex"
+        assert pane.get_option_at_index(pane.highlighted).id == "limits:row:codex"
+
+
+async def test_the_dashboard_goes_compact_where_its_region_is_too_short(read_at) -> None:
+    """R14: at 80x24 the region has fewer rows than the stacked layout needs, so one line per
+    agent -- and at 120x60 it does not, so the stacked rows are drawn."""
+    from remote_agents.ports.agent_usage import ResetGrant, ResetInventory
+
+    later = datetime.now(UTC) + timedelta(days=3)
+    inventory = ResetInventory(
+        datetime.now(UTC), "fixture", 1, (ResetGrant("Full reset", 1, later, True),), True
+    )
+
+    def windows(week: float) -> tuple[UsageWindow, ...]:
+        return (UsageWindow("5h", 4.0, resets_at=later), UsageWindow("week", week, resets_at=later))
+
+    async def drawn(size) -> list[str]:
+        reader = _limits_reader(
+            AgentLimits(ProfileId("claude"), windows(49.0), inventory=inventory),
+            AgentLimits(ProfileId("codex"), windows(61.0), inventory=inventory),
+        )
+        app = RemoteAgentsTui(_every_agent(limits=reader))
+        async with app.run_test(size=size) as pilot:
+            await pilot.pause()
+            await pilot.pause()
+            return _limit_lines(app.screen.query_one("#limits-pane", OptionList))
+
+    small, large = await drawn((80, 24)), await drawn((120, 60))
+    assert len(small) == 4, small
+    assert small[0].startswith("claude") and " wk " in small[0] and small[0].endswith("▼8"), small
+    assert small[2].startswith("opencode") and small[2].endswith("no reading yet"), small
+    assert all(len(line) <= 28 for line in small), small
+    assert len(large) == 10, large
+    assert large[0].startswith("claude") and large[1].startswith("  5h "), large
 
 
 # --- the four console panes carry their titles on round borders (sub-plan 3 Task 1.3) --------
@@ -1301,7 +1376,7 @@ _TITLED_PANES = {
     # pane app, the widget its border is on, the title as the handoff README spells it
     "projects": ("ProjectsPane", "#choices", "Projects 2 · recent first"),
     "sessions": ("SessionsPane", "#choices", "Sessions 1 · ● 1 running"),
-    "limits": ("LimitsPane", "#limits-pane", "Plan limits · account-wide"),
+    "limits": ("LimitsPane", "#limits-pane", "Limits"),
     "feed": ("FeedPane", "#feed-pane", "Feed · ~ guessed · newest first · enter expands"),
 }
 

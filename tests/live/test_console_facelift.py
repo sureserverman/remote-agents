@@ -8,6 +8,7 @@ Sub-plan 3 of the console-facelift master plan; the budget is the handoff README
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -84,12 +85,12 @@ def _settled(console: Drill, width: int, height: int) -> dict[str, tuple[int, in
     Stable-for-a-second alone is not settled: straight after start the limits process may not
     have drawn yet, and a pane that has not drawn holds still at whatever share the layout gave
     it. Measured: one run in four read 15 limits rows that way, where the pane fits to 7 once
-    it has drawn. So the pane must show its stamp line first, then hold still.
+    it has drawn. So the pane must show its read time first, then hold still.
     """
     console.resize(width, height)
 
     def drawn() -> bool:
-        return "live" in "\n".join(_limits_screen(console))
+        return re.search(r"read \d\d:\d\d", "\n".join(_limits_screen(console))) is not None
 
     assert wait(drawn, bound=30.0), _limits_screen(console)
 
@@ -112,7 +113,7 @@ def test_cell_budget_at_200x50(console: Drill) -> None:
     assert geometry["sessions"][0] == geometry["limits"][0] == geometry["feed"][0] == 80, geometry
     assert geometry["sessions"][1] == 19, geometry
     limits = _limits_screen(console)
-    assert limits[0].startswith("╭─ Plan limits") and limits[-1].startswith("╰"), limits
+    assert limits[0].startswith("╭─ Limits") and limits[-1].startswith("╰"), limits
     assert not any(line.strip("│ ") == "" for line in limits[1:-1][-1:]), (
         f"the limits pane ends in a blank row, so it is taller than what it draws: {limits}"
     )
@@ -127,10 +128,10 @@ def test_cell_budget_at_100x30(console: Drill) -> None:
     assert geometry["surface"][0] == 59, geometry
     assert geometry["sessions"][0] == 40, geometry
     limits = _limits_screen(console)
-    assert limits[0].startswith("╭─ Plan limits") and limits[-1].startswith("╰"), limits
+    assert limits[0].startswith("╭─ Limits") and limits[-1].startswith("╰"), limits
     drawn = "\n".join(limits)
-    assert "claude" in drawn and "live" in drawn, (
-        f"the limits pane is clipped: its stamp line is not on screen: {limits}"
+    assert "claude" in drawn and re.search(r"read \d\d:\d\d", limits[-1]), (
+        f"the limits pane is clipped: its rows or its border are not on screen: {limits}"
     )
     console.resize(200, 50)
 
@@ -160,9 +161,7 @@ def test_one_key_row(console: Drill) -> None:
     """In the 200x50 capture the function keys are a row once, on the bar, and nowhere else."""
     _settled(console, 200, 50)
     screen = wait(
-        lambda: (lambda s: s if "Plan limits" in s and "12 projects" in s else None)(
-            console.screen()
-        ),
+        lambda: (lambda s: s if "─ Limits" in s and "12 projects" in s else None)(console.screen()),
         bound=20.0,
     )
     assert screen, console.screen()
@@ -178,8 +177,8 @@ def test_one_key_row(console: Drill) -> None:
 
 
 def test_pace_survives_chrome(console: Drill) -> None:
-    """The limits pane, inside its border, still shows its header, `vs pace`, and the source
-    stamp."""
+    """The limits pane, inside its border, still shows its header, `vs pace`, and its read
+    time."""
     _settled(console, 200, 50)
     limits = wait(
         lambda: (lambda lines: lines if "vs pace" in "\n".join(lines) else None)(
@@ -189,9 +188,9 @@ def test_pace_survives_chrome(console: Drill) -> None:
     )
     assert limits, _limits_screen(console)
     drawn = "\n".join(limits)
-    assert limits[0].startswith("╭─ Plan limits"), limits
+    assert limits[0].startswith("╭─ Limits"), limits
     assert "vs pace" in drawn, limits
-    assert "claude · status line" in drawn and "live" in drawn, limits
+    assert re.search(r"read \d\d:\d\d", limits[-1]), limits
 
 
 def test_the_narrow_console_is_captured(console: Drill) -> None:

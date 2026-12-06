@@ -98,9 +98,9 @@ async def _capture(socket: str) -> list[str]:
 
 
 def _limits(lines: list[str]) -> list[str]:
-    """The Plan limits pane's inner lines, between its two side borders."""
+    """The Limits pane's inner lines, between its two side borders."""
     plain = [_ANSI.sub("", line) for line in lines]
-    top = next(index for index, line in enumerate(plain) if "Plan limits" in line)
+    top = next(index for index, line in enumerate(plain) if "╭─ Limits " in line)
     column = plain[top].index("╭")
     body = []
     for line in plain[top + 1 :]:
@@ -178,14 +178,19 @@ async def test_a_wide_limits_pane_draws_the_pace_and_the_tick_at_200x50(tmp_path
     week = [match for match in _BAR.finditer(claude)][1]
     assert len(week.group()) == 16, text
     assert week.group().index("┃") == 2, text
-    assert "claude · status line · live" in text, text
+    # The source stamp line is gone; source and age are in the opened row (0.76 redesign).
+    assert " · live" not in text, text
 
 
-async def test_a_stacked_limits_pane_draws_the_pace_line_at_100x30(tmp_path: Path) -> None:
+async def test_a_stacked_limits_pane_draws_the_pace_on_the_name_line_at_100x30(
+    tmp_path: Path,
+) -> None:
     limits = await _drawn_limits(tmp_path, 100, 30)
     text = "\n".join(limits)
     assert "vs pace" not in text, f"the pane should stack at 100x30:\n{text}"
+    claude = next(line for line in limits if line.split()[:1] == ["claude"])
+    assert claude.rstrip().endswith("▼ 7 under"), text
     week = next(index for index, line in enumerate(limits) if " wk " in line)
     assert "┃" in limits[week], text
-    assert "↻" not in limits[week], text
-    assert "↻ 6d · exp 14%  ▼ 7 under" in limits[week + 1], text
+    assert "↻ 6d" in limits[week], text
+    assert "exp" not in text, text

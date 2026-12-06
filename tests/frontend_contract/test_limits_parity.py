@@ -1,24 +1,29 @@
-"""Every fact the terminal's limits pane draws is also in the bot's limits block.
+"""Every fact the terminal's limits detail draws is also on the bot's `/limits`, and both
+one-line summaries carry the same window.
 
 One `limit_rows` result is handed to both renderers, so the two cannot differ in what they
-were told, only in what they chose to say. The facts are read off that result: a profile's
-row, an absence's phrase, a window's label, bar and whole percent, its reset countdown, its
-pace direction and points, its source and age, and each pool of Cursor's month, which
-`limit_rows` places in the fixed columns: its bar and percent on both surfaces, and its own name
-on the bot's line. The terminal's one-line layout names the column in its header instead, and
-its stacked layout names the pool (`test_limits_pane_narrow.py`).
+were told, only in what they chose to say. Since the 0.76 limits redesign each surface has two
+views, and the contract follows that split:
 
-**Each fact is asked of both surfaces.** The terminal's half is the premise: a fact the pane
-does not draw is not owed by the bot, and a contract that only ever read the bot would keep
-passing after the pane stopped drawing something. The wording stays each surface's own
-(DEC-043), so a fact is matched by its figures and glyphs, never by a shared sentence.
+**The detail views carry every fact.** The terminal's is the pane with each row opened in turn
+(Enter, R12); the bot's is `limits_pages`, the `/limits` screen. The facts are read off the
+rows: a profile's row, an absence's phrase, each published window's label, bar and whole
+percent (`full` at 100 or more), its reset countdown, its pace direction and points, the
+borrowed source DEC-061 asks to be named, a stale reading's age, and each pool of Cursor's
+month. The bot's half is asked of the agent's own section -- its bold name line and the lines
+under it -- so a fact one agent shows cannot stand in for the same fact missing from another.
 
-**The bot's half is asked of the agent's own lines**, the ones between its name and the next
-name, so a fact one agent shows cannot stand in for the same fact missing from another.
+**The summaries carry `summary_window`.** The terminal's compact layout (R14) and the bot's
+Sessions block (R16) are one line per agent, in row order, each with the same window's figures
+and pace only when that window is the row's `pace_cell`.
 
-**Three things the pane draws are not owed by the bot**, and the last test here asserts it
-withholds the first two: the `┃` pace tick, the `expected` figure, and colour (DEC-106 as
-amended 2026-09-30). The pace direction and points are owed.
+**No reading is not zero.** Neither surface draws a bar for a window an agent did not publish,
+or for an agent with no reading (DEC-100 as amended by the redesign).
+
+**Three things the pane draws are not owed by the bot**, and a test here asserts it withholds
+the first two: the `┃` pace tick, the `expected` figure, and colour (DEC-106 as amended
+2026-09-30). The wording stays each surface's own (DEC-043), so a fact is matched by its
+figures and glyphs, never by a shared sentence.
 """
 
 from __future__ import annotations
@@ -31,16 +36,17 @@ from html import unescape
 import pytest
 from surfaces import surface_pairs
 
-from remote_agents.adapters.telegram.limits_block import limits_block
-from remote_agents.adapters.tui.rows import limit_rows_content, limit_stamp_content
+from remote_agents.adapters.telegram.limits_block import limits_block, limits_pages
+from remote_agents.adapters.tui.rows import limit_rows_content, openable
 from remote_agents.application.session_views import (
-    FIXED_LIMIT_WINDOWS,
     LimitRow,
+    LimitWindow,
     countdown,
     is_pooled,
     limit_rows,
     pace_cell,
     percent_gauge,
+    summary_window,
 )
 from remote_agents.domain.models import ProfileId
 from remote_agents.ports.agent_usage import (
@@ -186,48 +192,70 @@ def _absences() -> tuple[LimitRow, ...]:
     )
 
 
+def _spent() -> tuple[LimitRow, ...]:
+    """A five-hour window at its limit beside a paced week: `full`, and no pace in the slot."""
+    return limit_rows(
+        (
+            AgentLimits(
+                ProfileId("codex"),
+                (
+                    UsageWindow("5h", 100.0, _in(timedelta(minutes=41))),
+                    UsageWindow("week", 71.0, _in(timedelta(days=3))),
+                ),
+            ),
+        ),
+        (ProfileId("codex"),),
+    )
+
+
 def _plain(markup: str) -> str:
     return unescape(re.sub(r"<[^>]+>", "", markup))
 
 
 def _telegram(rows: tuple[LimitRow, ...], width: int) -> str:
-    """The bot's block as the owner reads it: markup removed, entities decoded."""
-    return _plain(limits_block(rows))
+    """The bot's `/limits` as the owner reads it: markup removed, entities decoded."""
+    return _plain("\n".join(limits_pages(rows)))
 
 
 def _telegram_groups(rows: tuple[LimitRow, ...]) -> dict[str, str]:
-    """Each agent's own lines in the bot's block, keyed by the name that stands over them.
+    """Each agent's own section on `/limits`, keyed by its bold name.
 
-    A name is a line outside `<code>`; the lines under it, up to the next name, are its group.
+    A section is the bold name's line (its notes follow the name) and the lines under it, up to
+    the next bold name.
     """
     groups: dict[str, list[str]] = {}
     current: list[str] | None = None
-    for line in limits_block(rows).split("\n")[1:]:
-        if line.startswith("<code>"):
+    for line in "\n".join(limits_pages(rows)).split("\n"):
+        named = re.match(r"<b>([^<]+)</b>", line)
+        if named:
+            current = groups.setdefault(unescape(named.group(1)), [])
+            current.append(_plain(line))
+        elif line.strip():
             assert current is not None, f"a line with no agent over it: {line}"
             current.append(_plain(line))
-        else:
-            current = groups.setdefault(_plain(line), [])
     return {name: "\n".join(lines) for name, lines in groups.items()}
 
 
 def _tui(rows: tuple[LimitRow, ...], width: int) -> str:
-    contents = [*limit_rows_content(rows, width), *limit_stamp_content(rows, width)]
-    return "\n".join(content.plain for content in contents)
+    """The pane closed, then once with each row it can open opened."""
+    renders = [limit_rows_content(rows, width)] + [
+        limit_rows_content(rows, width, expanded=row.profile) for row in rows if openable(row)
+    ]
+    return "\n".join(content.plain for contents in renders for content in contents)
 
 
 SURFACES = surface_pairs(telegram=_telegram, tui=_tui)
 
 
-def _figure(percent: int) -> str:
-    return rf"(?<!\d){percent}%"
+def _figure(window: LimitWindow) -> str:
+    return "full" if window.percent >= 100 else rf"(?<!\d){window.percent}%"
 
 
 def _facts(rows: tuple[LimitRow, ...]) -> Iterator[tuple[str, str, dict[str, str]]]:
     """Each fact in `rows`, as (its agent, what it is, the pattern that finds it per surface).
 
-    The bot's pattern is searched in that agent's own lines, and is stricter where the plan
-    fixes its line: a window is its label, its bar, then its whole percent.
+    The bot's pattern is searched in that agent's own section, and is stricter where the spec
+    fixes its line: a window is its label, its bar, then its percent.
     """
 
     def both(pattern: str) -> dict[str, str]:
@@ -236,20 +264,11 @@ def _facts(rows: tuple[LimitRow, ...]) -> Iterator[tuple[str, str, dict[str, str
     for row in rows:
         if row.absence:
             yield row.profile, f"{row.absence!r}", both(re.escape(row.absence))
-        published = {window.label for window in row.windows}
-        if row.windows:
-            for label in FIXED_LIMIT_WINDOWS:
-                if label not in published:
-                    # The terminal's one-line layout names the column once, in its header.
-                    empty = percent_gauge(0)
-                    yield (
-                        row.profile,
-                        f"an empty {label} bar",
-                        {
-                            "telegram": rf"(?m)^{_kind(label)} +{empty}\s*$",
-                            "tui": rf"(?<![█░┃│]){empty}(?![█░┃│])",
-                        },
-                    )
+        if row.borrowed is not None:
+            yield row.profile, f"via {row.borrowed}", both(re.escape(f"via {row.borrowed}"))
+        if row.stale_for is not None:
+            yield row.profile, f"as of {row.stale_for}", both(re.escape(f"as of {row.stale_for}"))
+        pooled = is_pooled(row)
         for window in row.windows:
             where = window.label if window.name is None else f"{window.name} pool"
             label = _kind(window.label) if window.name is None else re.escape(window.name)
@@ -258,15 +277,23 @@ def _facts(rows: tuple[LimitRow, ...]) -> Iterator[tuple[str, str, dict[str, str
                 f"{where}: label, bar and {window.percent}%",
                 {
                     "telegram": (
-                        rf"(?m)^{label} +{percent_gauge(window.percent)} +"
-                        rf"{_figure(window.percent)}"
+                        rf"(?m)^{label} +{percent_gauge(window.percent)} +{_figure(window)}"
                     ),
-                    "tui": _figure(window.percent),
+                    "tui": _figure(window),
                 },
             )
             left = countdown(row, window)
             if left is not None:
-                yield row.profile, f"{where}: resets in {left}", both(f"↻ {left}")
+                # The bot says a pooled row's one shared reset on its name line (DEC-117); the
+                # pane's wide table puts it under the header's `↻`, its stacked layout after `↻ `.
+                yield (
+                    row.profile,
+                    f"{where}: resets in {left}",
+                    {
+                        "telegram": re.escape(f"resets in {left}" if pooled else f"↻ {left}"),
+                        "tui": rf"(?<![\w]){re.escape(left)}(?![\w])",
+                    },
+                )
             if window.pace_delta is None:
                 continue
             if window.pace_delta == 0:
@@ -275,35 +302,24 @@ def _facts(rows: tuple[LimitRow, ...]) -> Iterator[tuple[str, str, dict[str, str
                 arrow = "▲" if window.pace_delta > 0 else "▼"
                 said = f"pace {arrow} {abs(window.pace_delta)}"
                 points = rf"{arrow} {abs(window.pace_delta)}\b"
-            # The terminal words the pace of the row's one pace cell (`pace_cell`: the week, or a
-            # pooled row's Cursor pool); every other paced cell is its tick alone.
+            # The terminal words the pace of the row's one pace cell -- in its slot, or in the
+            # opened row when `■ at limit` holds the slot (R9) -- and every other paced cell is
+            # its tick alone.
+            if window.pace_delta == 0:
+                worded = "on pace"
+            else:
+                over = "over" if window.pace_delta > 0 else "under"
+                worded = rf"(?:{points}|\b{abs(window.pace_delta)} points {over}\b)"
             yield (
                 row.profile,
                 f"{where}: {said}",
-                {"telegram": points, "tui": points if window == pace_cell(row) else "┃"},
-            )
-        if row.windows:
-            left = countdown(row, row.windows[0])
-            shared_reset = re.escape(f" · ↻ {left}") if is_pooled(row) and left else ""
-            age = "live" if row.stale_for is None else f"as of {row.stale_for}"
-            source = "" if row.borrowed is None else f"{row.borrowed} · "
-            yield (
-                row.profile,
-                f"stamped {source}{age}",
-                {
-                    # A pooled row's one shared reset ends its stamp line (DEC-117); no other
-                    # row's stamp may carry one.
-                    "telegram": rf"(?m)^{re.escape(f'via {source}' if source else '')}"
-                    rf"{re.escape(age)}{shared_reset}$",
-                    "tui": re.escape(f"{row.profile} · {source}{age}"),
-                },
+                {"telegram": points, "tui": worded if window == pace_cell(row) else "┃"},
             )
 
 
 def _missing(rows: tuple[LimitRow, ...], surface: str, text: str) -> list[str]:
     """Every fact `surface` does not show, named by its agent."""
     if surface != "telegram":
-        # The terminal ellipsises a long name into a narrow pane's name column.
         absent = [
             f"{row.profile}: its row"
             for row in rows
@@ -336,6 +352,7 @@ SCENARIOS = {
     "pools beside": _pools_beside,
     "cursor paced": _cursor_paced,
     "absences": _absences,
+    "spent": _spent,
 }
 
 #: The terminal's stacked layout and its one-line layout. The bot has one layout, so the width
@@ -369,7 +386,6 @@ def test_limits_parity_the_scenarios_carry_every_kind_of_fact() -> None:
         "'no reading yet'",
         "'unreadable'",
         "'off in Settings'",
-        "an empty 5h bar",
         "resets in",
         "week: pace ▲",
         "week: pace ▼",
@@ -380,25 +396,33 @@ def test_limits_parity_the_scenarios_carry_every_kind_of_fact() -> None:
         "Cursor pool: pace ▲",
         "other pool: pace ▼",
         "month: label, bar and 73%",
-        "stamped status-line cache · live",
-        "codex: stamped live",
-        "codex: stamped rollout file · as of 2h",
-        "cursor-agent: stamped Cursor API · as of 2h",
+        "5h: label, bar and 100%",
+        "claude: via status-line cache",
+        "codex: via rollout file",
+        "codex: as of 2h",
+        "cursor-agent: as of 2h",
     ):
         assert any(kind in name for name in names), f"no scenario carries: {kind}"
 
 
 def test_limits_parity_a_fact_on_one_agent_does_not_stand_in_for_another() -> None:
-    """The bot's half is row-scoped: a block that drops one agent's stamp is caught."""
+    """The bot's half is section-scoped: a page that drops one agent's source is caught."""
     rows = _readings()
-    block = limits_block(rows)
-    assert block.count("<code>live</code>") == 1
-    dropped = block.replace("\n<code>live</code>", "")
+    pages = "\n".join(limits_pages(rows))
+    assert pages.count("via Cursor API") == 1
+    dropped = pages.replace(" · via Cursor API", "")
 
-    groups_before = _telegram_groups(rows)
-    assert re.search(r"(?m)^live$", groups_before["codex"])
-    assert re.search(r"(?m)^live$", _plain(dropped)) is None
-    assert re.search(r"\blive\b", _plain(dropped)), "the other agents' stamps still say live"
+    assert "via Cursor API" in _telegram_groups(rows)["cursor-agent"]
+    groups = {}
+    current = None
+    for line in dropped.split("\n"):
+        named = re.match(r"<b>([^<]+)</b>", line)
+        if named:
+            current = groups.setdefault(named.group(1), [])
+        if current is not None:
+            current.append(_plain(line))
+    assert "via" not in "\n".join(groups["cursor-agent"])
+    assert "via status-line cache" in "\n".join(groups["claude"])
 
 
 @pytest.mark.parametrize("surface, render", SURFACES)
@@ -412,29 +436,78 @@ def test_limits_parity_neither_surface_says_what_the_other_withholds(
     assert "│" not in readings, "the pools are still drawn as one split bar"
     stale = render(_stale(), width)
     assert "88%" not in stale, "the pooled window's total is drawn"
-    assert re.search("[↻▲▼┃]", stale) is None, "a stale reading still counts down or paces"
+    # The wide table's header marks its countdown column with `↻` whatever the rows hold.
+    assert re.search(r"↻ \S|[▲▼┃]", stale) is None, "a stale reading still counts down or paces"
+    assert re.search(r"(?<!\w)(?:3d|12d)(?!\w)", stale) is None, "a stale reading counts down"
     assert "opencode" not in render(_absences(), width), "a provider with no limits has a row"
+
+
+@pytest.mark.parametrize("surface, render", SURFACES)
+@pytest.mark.parametrize("width", WIDTHS)
+@pytest.mark.parametrize("scenario", SCENARIOS)
+def test_limits_parity_no_reading_draws_no_bar(scenario: str, width: int, surface: str, render):
+    """An unpublished window and an agent with no figure are never an empty bar (R8)."""
+    text = render(SCENARIOS[scenario](), width)
+
+    assert re.search(rf"(?<![█░┃]){percent_gauge(0)}(?![█░┃])", text) is None, text
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS)
 def test_limits_parity_the_bot_draws_no_tick_and_no_expected_figure(scenario: str) -> None:
     """The carve-out, asserted: the phone line has room for the direction and the points."""
-    block = _telegram(SCENARIOS[scenario](), 0)
+    rows = SCENARIOS[scenario]()
+    for text in (_telegram(rows, 0), _plain(limits_block(rows))):
+        assert "┃" not in text and re.search(r"\bexp\b|% of the", text) is None, text
 
-    assert "┃" not in block and "exp" not in block, block
+
+# --- the summaries: one line per agent, `summary_window`'s figures on both ----------------
+
+
+def _summary_lines(rows: tuple[LimitRow, ...], surface: str) -> list[str]:
+    if surface == "telegram":
+        return [_plain(line) for line in limits_block(rows).split("\n")[1:]]
+    return [content.plain for content in limit_rows_content(rows, 34, compact=True)]
+
+
+@pytest.mark.parametrize("surface", ("telegram", "tui"))
+@pytest.mark.parametrize("scenario", SCENARIOS)
+def test_each_summary_line_carries_its_summary_window(scenario: str, surface: str) -> None:
+    rows = SCENARIOS[scenario]()
+    lines = _summary_lines(rows, surface)
+
+    assert len(lines) == len(rows), lines
+    for row, line in zip(rows, lines, strict=True):
+        shown = summary_window(row)
+        if shown is None:
+            assert row.absence is not None and row.absence[:5] in line, line
+            continue
+        assert re.search(_figure(shown), line), (row.profile, line)
+        others = [w for w in row.windows if w is not shown and w.percent != shown.percent]
+        assert not any(re.search(_figure(w), line) for w in others), (row.profile, line)
+        if row.stale_for is not None:
+            assert f"as of {row.stale_for}" in line and percent_gauge(shown.percent) not in line
+            continue
+        paced = pace_cell(row)
+        if shown.percent >= 100:
+            assert "■" in line, line
+        elif paced is shown:
+            delta = shown.pace_delta
+            mark = "=" if delta == 0 else f"{'▲' if delta > 0 else '▼'}{abs(delta)}"
+            assert line.rstrip().endswith(mark), (row.profile, line)
+        else:
+            assert re.search("[▲▼=■]", line) is None, (row.profile, line)
 
 
 def test_banked_inventory_groups_reach_both_surfaces_even_without_windows(monkeypatch):
     import time
 
-    from remote_agents.adapters.telegram.limits_block import limits_pages
     from remote_agents.ports.agent_usage import ResetGrant, ResetInventory
 
     monkeypatch.setenv("TZ", "America/New_York")
     time.tzset()
     try:
         today = datetime.now(UTC)
-        first = datetime(2027, 1, 1, 2, tzinfo=UTC)
+        first = today + timedelta(days=20)
         second = first + timedelta(days=1)
         grants = (
             ResetGrant("Weekly", 1, second, True),
@@ -448,19 +521,13 @@ def test_banked_inventory_groups_reach_both_surfaces_even_without_windows(monkey
         pages = limits_pages(rows, budget=150)
         assert len(pages) > 1
         assert all(len(page.encode("utf-16-le")) // 2 <= 150 for page in pages)
-        for text in (_plain("\n".join(pages)), _tui(rows, 75)):
-            for words in (
-                "Weekly × 3",
-                "31 Dec 2026, 21:00 EST",
-                "01 Jan 2027, 21:00 EST",
-                "no expiry",
-                "expiry unknown",
-                "6 of 7",
-                "as of",
-            ):
-                assert words in text
-            assert text.index("Weekly × 3") < text.index("Weekly × 1") < text.index("no expiry")
-        assert "expiry unknown" in _tui(rows, 30)
+        first_day = first.astimezone().strftime("%b")
+        # A narrow pane wraps an opened row at its spaces (R12), so words are read across lines.
+        for raw in (_plain("\n".join(pages)), _tui(rows, 75), _tui(rows, 30)):
+            text = " ".join(raw.split())
+            for words in ("Weekly × 3", first_day, "no expiry", "unknown", "1 more"):
+                assert words in text, (words, text)
+            assert text.index("Weekly × 3") < text.index("no expiry") < text.index("unknown")
     finally:
         monkeypatch.undo()
         time.tzset()

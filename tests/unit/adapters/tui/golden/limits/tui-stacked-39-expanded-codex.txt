@@ -1,0 +1,22 @@
+claude                         ▲ 8 over
+  5h ███░░░░░  34%  ↻ 2h
+  wk ████┃░░░  61%  ↻ 3d
+codex                         ▲ 14 over
+  5h █░░░░░░░  12%  ↻ 4h
+  wk █████┃░░  71%  ↻ 3d
+  week    71% used · 57% of the week
+          gone · 14 points over an even
+          spend
+  read    40s ago
+  banked  3 resets · 1 unusable now ·
+          via account API, read 2h ago
+          26 Dec  Full reset (Weekly +
+                  5 hr)
+           2 Jan  Full reset (Weekly +
+                  5 hr)   unusable now
+                  1 more without
+                  details
+cursor-agent                   ▲ 2 over
+  Cursor █████┃░░  62%
+  other  ██░░░┃░░  18%  ↻ 12d
+opencode                 no reading yet

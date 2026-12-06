@@ -22,7 +22,7 @@ from remote_agents.adapters.telegram.labels import (
     _ROLLOVER_EMOJI,
     action_button_label,
 )
-from remote_agents.adapters.telegram.limits_block import limits_block, limits_pages
+from remote_agents.adapters.telegram.limits_block import TITLE, limits_block, limits_pages
 from remote_agents.adapters.telegram.navigation import _button_rows, _page_number, notice_line
 from remote_agents.adapters.telegram.presenters import (
     UNIFORM_ROW_WIDTH,
@@ -228,6 +228,15 @@ def _first_line(text: str) -> str:
     if len(line) > _QUEUED_LINE_WIDTH:
         return line[: _QUEUED_LINE_WIDTH - 1] + "…"
     return line
+
+
+def read_time() -> datetime:
+    """The instant a limits read lands, stamped on `/limits` as local `HH:MM`.
+
+    A module function, looked up at each call, because the bot builds `SessionScreens` afresh
+    on every access: a test replaces this one name to freeze the stamp.
+    """
+    return datetime.now(UTC)
 
 
 @dataclass
@@ -1217,7 +1226,10 @@ class SessionScreens(ScreenActions):
         return rows
 
     async def limits_reply(self, page: int = 1) -> RenderedMessage:
-        pages = limits_pages(await self._account_rows())
+        rows = await self._account_rows()
+        # Taken as the read lands, so the stamp is the read's and not the render's.
+        read = read_time().astimezone().strftime("%H:%M")
+        pages = limits_pages(rows)
         page = min(max(1, page), len(pages))
         self.mark_screen("limits")
         buttons = []
@@ -1227,7 +1239,8 @@ class SessionScreens(ScreenActions):
         if page < len(pages):
             buttons.append(Button("Next", self._callback("limits.page", str(page + 1))))
         count = f" · {page}/{len(pages)}" if len(pages) > 1 else ""
-        return self._message(f"<b>Limits{count}</b>\n{pages[page - 1]}", (tuple(buttons),))
+        heading = f"<b>{TITLE}</b> · read {read}{count}"
+        return self._message(f"{heading}\n\n{pages[page - 1]}", (tuple(buttons),))
 
     async def _usage(self, record: SessionRecord) -> tuple[bool, AgentUsage | None]:
         """Ask the provider what this session has spent, and never let the answer cost a screen.

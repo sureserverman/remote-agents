@@ -28,6 +28,7 @@ import asyncio
 import logging
 from collections.abc import Callable, Iterable
 from dataclasses import replace
+from datetime import datetime
 
 from textual import events
 from textual.app import ComposeResult
@@ -37,15 +38,15 @@ from textual.content import Content
 from textual.message import Message
 from textual.timer import Timer
 from textual.widgets import Footer, Header, Input, OptionList, Static, TextArea
-from textual.widgets.option_list import Option
+from textual.widgets.option_list import Option, OptionDoesNotExist
 
 from remote_agents.adapters.tui.model import _BACK, LaunchSelection
 from remote_agents.adapters.tui.rows import (
-    limit_rows_content,
-    limit_stamp_content,
-    limits_border_footer,
+    limit_rows_lines,
+    openable,
     session_contents,
     session_counts_content,
+    stacked_height,
 )
 from remote_agents.adapters.tui.screens.base import (
     NEVER_EMPTY,
@@ -76,7 +77,6 @@ from remote_agents.application.remote_control_default import (
     UNAVAILABLE as _HOST_UNAVAILABLE,
 )
 from remote_agents.application.remote_control_default import (
-    remote_control_default_line,
     remote_control_default_word,
 )
 from remote_agents.application.session_views import LimitRow, limit_rows
@@ -119,21 +119,16 @@ _EMPTY_LIMITS_ROW = "limits:none"
 """A stable id for the empty row, so a redraw can tell it from an agent's row."""
 
 _LIMITS_ROW_PREFIX = "limits:"
+"""A line of the pane that opens nothing: the header, a continuation, a summary. Disabled."""
 
-_LIMITS_STAMP_PREFIX = "limits-stamp:"
-"""The blank line and the source stamp under the rows (R3): about the rows, not an agent's row."""
+_LIMITS_OPEN_PREFIX = "limits:row:"
+"""An agent's first line when it has a reading or an inventory: Enter opens it (R12)."""
 
-LIMITS_TITLE = "Plan limits[$text-muted] · account-wide[/]"
+_LIMITS_BLOCK_PREFIX = "limits:block:"
+"""A line of the open row's block: reachable, so a long inventory can be scrolled to in a pane
+tmux cannot grow, and Enter on it closes the row -- an answer, not silence."""
 
-#: A stable id for the host toggle's line, so a redraw can tell it from an agent's row and a
-#: test can find it without counting from the bottom of a list whose length is a provider's.
-_HOST_REMOTE_CONTROL_ROW = "limits:host-remote-control"
-
-#: And a stable id for Claude's stored default, the line directly above it. Its own constant
-#: rather than a variant of that one because the two rows are two capabilities: a host can wire
-#: either without the other, so a redraw -- and a test -- has to be able to find one when the
-#: other is absent.
-_CLAUDE_REMOTE_CONTROL_ROW = "limits:claude-remote-control"
+LIMITS_TITLE = "Limits"
 
 HOST_REMOTE_CONTROL_KEY = "h"
 
@@ -266,7 +261,7 @@ _HOST_CONNECTION_EXPLANATIONS: dict[HostConnection, str] = {
 
 
 def host_remote_control_line(status: HostRemoteControlStatus | None) -> str:
-    """The limits pane's one line about this machine's host Remote Control.
+    """The one line about this machine's host Remote Control, where there is room for it.
 
     Module-level and named so the render can be asserted across all six connections without
     driving a Textual app to reach each one -- the same reason `remote_control_entries` is a
@@ -341,6 +336,15 @@ class HostRemoteControlAction(Message):
     and this is its required shape: the handler `on_host_remote_control_action` runs on the
     screen's own pump, which is where every confirmation in this tree is raised from.
     """
+
+
+def _read_clock() -> str:
+    """The local time of a successful limits read, as the border says it (`read 22:36`).
+
+    A function of its own so a test can freeze it: nothing else about the pane depends on the
+    clock.
+    """
+    return datetime.now().astimezone().strftime("%H:%M")
 
 
 DASHBOARD_HINT = "enter open · d detail · / filter · o order"
@@ -476,6 +480,9 @@ class LimitsRegion:
                     )
             else:
                 self._limit_rows = limit_rows(entries, self._agent_profiles())
+                # Only a read that succeeded dates the figures (R5): a reload that raises
+                # leaves the drawn figures and, with them, the time they were read.
+                self._limits_read_at = _read_clock()
         self._draw_limits()
 
     def _seed_options(self) -> tuple[Option, ...]:
@@ -608,38 +615,39 @@ class LimitsRegion:
     #: claim about what the next pane will come up as either.
     _claude_default: RemoteControlDefault | None = None
 
+    #: When the figures drawn were last read successfully, as `HH:MM` in local time. `None`
+    #: until a read has succeeded, which is also what a host with no limits reader stays at.
+    _limits_read_at: str | None = None
+
+    #: The profile whose row is open (R12), or `None`. One row at a time, held here so a redraw
+    #: -- the sixty-second reload, a resize -- keeps it open.
+    _expanded: str | None = None
+
+    #: A row to put the cursor on at the next draw, when the one it was on has gone (a closed
+    #: block's line). Consumed by that draw.
+    _limits_cursor: str | None = None
+
     def _draw_limits(self) -> None:
-        """Draw the rows last read, as the grid `rows.limit_row_content` lays out.
+        """Draw the rows last read, as the layouts `rows.limit_rows_lines` lays out.
 
-        The host toggle's line is drawn **last and always**, under whatever the plan limits
-        say, including under the empty sentence: it is a fact about this machine rather than
-        about the account, so an account with nothing to report says nothing about whether the
-        phone can reach this host.
+        **Remote Control has no lines here any more** (R15). Both facts -- this machine's host
+        toggle and Claude's stored default -- are host facts. Under console hosting the bar
+        carries them from the words `_publish_remote_control` hands it, which is why that publish
+        runs first and runs regardless; on bare `remote-agents tui` the dashboard's header
+        carries them beside the running count (`_redraw_header`). Settings keeps the full wording.
 
-        Claude's stored default sits directly above it, on the same argument one step further
-        in: it is a fact about neither the account nor the machine, but about what the next
-        pane launched here will come up as. Above rather than below, so the two Remote Control
-        lines read from the intention down to the observation, and so the pane's last line goes
-        on being the one it has always been.
-
-        **Under console hosting neither line is drawn** (R10, the console facelift): both are
-        host facts, and the console's status bar carries them at its right end from the words
-        `_publish_remote_control` hands it -- which is why that publish runs first and runs
-        regardless. Settings keeps the full wording. Bare `remote-agents tui` has no bar, so it
-        keeps both lines here.
+        The border's bottom-right says when the figures were read, and which key closes the row
+        that is open (R5). The tick-and-arrow legend that used to sit there is F1's.
         """
         self._publish_remote_control()
         found = self.query("#limits-pane")
         if not found:
             return
         pane = found.first(OptionList)
+        held_id, self._limits_cursor = self._limits_cursor or held_option_id(pane), None
         pane.clear_options()
-        host_line = Content(host_remote_control_line(self._host_status))
-        claude_line = Content(remote_control_default_line(self._claude_default))
-        # The rows a bare surface appends, and none on a console, where the bar has them.
-        remote_control = () if self.services.console_hosted else (claude_line, host_line)
+        self._redraw_header()
         rows = self._limit_rows
-        # The wide footer explains the tick; with nothing drawn it has nothing to explain.
         self.set_pane_subtitle(pane, "")
         if not rows:
             # Reached only by a host that offers no agents at all -- the one state in which
@@ -653,10 +661,7 @@ class LimitsRegion:
             # that raised. The raising read leaves the last figures drawn, up in
             # `_reload_limits`; this branch is the other one.
             pane.add_option(Option(NO_LIMITS, id=_EMPTY_LIMITS_ROW, disabled=True))
-            self._add_remote_control_rows(pane, remote_control)
-            _fit_to_content(
-                pane, (Content(NO_LIMITS), *remote_control), on_measured=self._fit_own_pane
-            )
+            _fit_to_content(pane, (Content(NO_LIMITS),), on_measured=self._fit_own_pane)
             return
         width = row_width(pane)
         if width <= 0:
@@ -664,21 +669,61 @@ class LimitsRegion:
             # for an unknown width now and rebuilt for the real one after the first refresh --
             # the same deferral `_fit_to_content` makes for its measurement.
             pane.call_after_refresh(self._draw_limits)
-        contents = limit_rows_content(rows, width or None)
-        # A long inventory must remain reachable even when tmux cannot give the
-        # limits pane any more space. Its rows accept navigation but have no action.
-        scrollable = any(row.inventory_lines for row in rows)
-        for index, content in enumerate(contents):
-            pane.add_option(
-                Option(content, id=f"{_LIMITS_ROW_PREFIX}{index}", disabled=not scrollable)
-            )
-        stamp = limit_stamp_content(rows, width or None)
-        if stamp:
-            for index, content in enumerate(stamp):
-                pane.add_option(Option(content, id=f"{_LIMITS_STAMP_PREFIX}{index}", disabled=True))
-        self.set_pane_subtitle(pane, limits_border_footer(width or None) or "")
-        self._add_remote_control_rows(pane, remote_control)
-        _fit_to_content(pane, (*contents, *stamp, *remote_control), on_measured=self._fit_own_pane)
+        if self._expanded not in {row.profile for row in rows if openable(row)}:
+            self._expanded = None
+        lines = limit_rows_lines(
+            rows,
+            width or None,
+            expanded=self._expanded,
+            compact=self._limits_are_compact(pane, rows, width),
+        )
+        for index, line in enumerate(lines):
+            if line.profile is not None:
+                # An agent's first line, when it has a reading or an inventory: Enter opens it.
+                option = Option(line.content, id=f"{_LIMITS_OPEN_PREFIX}{line.profile}")
+            elif line.block is not None:
+                option = Option(line.content, id=f"{_LIMITS_BLOCK_PREFIX}{line.block}:{index}")
+            else:
+                option = Option(line.content, id=f"{_LIMITS_ROW_PREFIX}{index}", disabled=True)
+            pane.add_option(option)
+        if held_id is not None:
+            try:
+                held = pane.get_option_index(held_id)
+            except OptionDoesNotExist:
+                held = None
+            if held is not None:
+                pane.highlighted = held
+        read = f"read {self._limits_read_at}" if self._limits_read_at else ""
+        if self._expanded is not None:
+            read = f"enter collapse · {read}" if read else "enter collapse"
+        self.set_pane_subtitle(pane, read)
+        _fit_to_content(pane, [line.content for line in lines], on_measured=self._fit_own_pane)
+
+    def _limits_are_compact(self, pane: OptionList, rows: tuple[LimitRow, ...], width: int) -> bool:
+        """Whether this region is too short for the stacked rows (R14). Never, by default."""
+        return False
+
+    def _redraw_header(self) -> None:
+        """Nothing: only bare `tui`'s dashboard has a header to put the Remote Control words in."""
+
+    async def open_limits_row(self, key: str) -> None:
+        """Enter on an agent's line opens its row, or closes it if it is the one open (R12).
+
+        Opening mutates nothing -- it only draws what the row already holds -- so it needs no
+        confirmation, busy interlock or policy, which is the reason `LimitsPaneScreen` can still
+        say it takes no mutating key. One row is open at a time. The redraw refits the pane's
+        height (`_fit_to_content`), and `_fit_own_pane` asks tmux for the rows when the console
+        hosts it.
+        """
+        if key.startswith(_LIMITS_BLOCK_PREFIX):
+            # Enter on a line of the open block closes its row, and the cursor goes back to it.
+            profile = key.removeprefix(_LIMITS_BLOCK_PREFIX).rsplit(":", 1)[0]
+            self._expanded = None
+            self._limits_cursor = f"{_LIMITS_OPEN_PREFIX}{profile}"
+        else:
+            profile = key.removeprefix(_LIMITS_OPEN_PREFIX)
+            self._expanded = None if self._expanded == profile else profile
+        self._draw_limits()
 
     def _fit_own_pane(self, height: int) -> None:
         """What the limits list measured, for a surface that sizes its own tmux pane.
@@ -686,34 +731,6 @@ class LimitsRegion:
         Nothing here: the dashboard's region lives inside a Textual layout. The console's
         limits pane overrides it.
         """
-
-    def _add_remote_control_rows(self, pane: OptionList, lines: tuple[Content, ...]) -> None:
-        """Claude's default, then the host line, when this surface draws them at all."""
-        if lines:
-            claude_line, host_line = lines
-            self._add_claude_row(pane, claude_line)
-            self._add_host_row(pane, host_line)
-
-    def _add_host_row(self, pane: OptionList, line: Content) -> None:
-        """The host line, disabled like every other row here.
-
-        Disabled although it is the one row in this pane that *does* something, and that is
-        deliberate: what acts is the key, not the row. Every row in this pane reports a fact
-        and none of them opens on Enter, so a cursor able to rest on exactly one of them would
-        answer Enter with silence on the other four -- which reads as a broken key rather than
-        as a pane that never had anything to open.
-        """
-        pane.add_option(Option(line, id=_HOST_REMOTE_CONTROL_ROW, disabled=True))
-
-    def _add_claude_row(self, pane: OptionList, line: Content) -> None:
-        """Claude's stored default, disabled for the reason `_add_host_row` gives in full.
-
-        Its own method rather than an inline `add_option` because both branches of
-        `_draw_limits` draw it, and a row whose `disabled=` was stated twice is a row that can
-        end up stated two ways. Nothing here acts on Enter: this pane reports, and the settings
-        screen is where the default is changed.
-        """
-        pane.add_option(Option(line, id=_CLAUDE_REMOTE_CONTROL_ROW, disabled=True))
 
 
 class ProjectsPaneScreen(ProjectsScreen):
@@ -843,9 +860,10 @@ class LimitsPaneScreen(LimitsRegion, ChoiceScreen):
     — and its choice list is composed and hidden, because `ChoiceScreen`'s machinery queries
     `#filter`, `#choices` and `#output` by id and must find what it expects.
 
-    It offers no flow and takes no keys of its own. Every limit here is a *read*: nothing on
-    this pane mutates anything, which is why it is the one console pane that needs no
-    confirmation, no busy interlock and no policy.
+    It offers no flow and takes no mutating key of its own. Every limit here is a *read*:
+    nothing on this pane mutates anything, which is why it is the one console pane that needs
+    no confirmation, no busy interlock and no policy. Enter opens an agent's row to show what
+    it holds (R12), which draws and changes nothing, so that holds too.
 
     **That still holds now the pane carries the host toggle's line, and it is why the key is
     not here.** The line is a reading like every other row, drawn by the shared region; the
@@ -887,7 +905,7 @@ class LimitsPaneScreen(LimitsRegion, ChoiceScreen):
        put a word in it. Hidden outright rather than left to collapse when empty, which
        `ChoiceScreen #status` now also does. */
     LimitsPaneScreen #status { display: none; }
-    /* A round `$secondary` border with `Plan limits · account-wide` on it, like the other three
+    /* A round `$secondary` border with `Limits` on it, like the other three
        panes (the console facelift). It was dropped once because a title cost two rows on a pane
        with no header either; with the Textual chrome gone from console panes (R9), the pane can
        afford its border back, and the README's cell budget counts it.
@@ -897,6 +915,7 @@ class LimitsPaneScreen(LimitsRegion, ChoiceScreen):
        which is where the border's two rows are counted. */
     LimitsPaneScreen #limits-pane {
         height: 1fr; max-height: 100%; border: round $secondary;
+        border-subtitle-color: $text-muted;
         text-wrap: nowrap; text-overflow: ellipsis;
     }
     /* And no hint row, which is also why this pane does not advertise the session-key layer even
@@ -974,6 +993,12 @@ class LimitsPaneScreen(LimitsRegion, ChoiceScreen):
 
     def on_resize(self, event: events.Resize) -> None:
         self._draw_limits()
+
+    async def choose(self, key: str) -> None:
+        if key.startswith((_LIMITS_OPEN_PREFIX, _LIMITS_BLOCK_PREFIX)):
+            await self.open_limits_row(key)
+            return
+        await super().choose(key)
 
     async def populate(self) -> None:
         self.hide_entry()
@@ -1090,6 +1115,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
     }
     DashboardScreen #limits-pane {
         max-height: 58%; border: round $secondary; margin-top: 1;
+        border-subtitle-color: $text-muted;
         text-wrap: nowrap; text-overflow: ellipsis;
     }
     DashboardScreen #feed-pane {
@@ -1113,6 +1139,86 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         """Nothing: the dashboard's status is the sessions' counts (`_draw_session_rows`), and
         its hint names every pane's keys at once. The project count and order moved to the
         projects pane's own title, where `render_projects` writes them for every position."""
+
+    #: What the header's count half last said, so a redraw of the Remote Control half does not
+    #: have to re-read the sessions. `None` before the first draw.
+    _header_counts: Content | str | None = None
+
+    def _limits_are_compact(self, pane: OptionList, rows: tuple[LimitRow, ...], width: int) -> bool:
+        """R14: whether this region has fewer rows than the stacked layout needs.
+
+        The region's room is what its own CSS caps the pane at (`max-height`, a share of the
+        right column), less the pane's border -- not what the pane is drawn at, which
+        `_fit_to_content` sets from the very content this decides, so the answer cannot flip
+        between draws. Unknown before the first layout, and then the stacked rows are drawn.
+        The console's own pane never asks: it sizes itself to what it draws.
+        """
+        cap = pane.styles.max_height
+        right = self.query("#dashboard-right")
+        if cap is None or not right or width <= 0:
+            return False
+        room = right.first().content_size
+        if room.height <= 0:
+            return False
+        available = int(cap.resolve(room, room)) - pane.gutter.height
+        return available < stacked_height(rows, width)
+
+    def _header_content(self, counts: Content | str) -> Content:
+        """R15: the running count, with this machine's Remote Control words beside it.
+
+        The words are the ones the console bar hears (`remote_control_marks`), so the two cannot
+        disagree (DEC-084/DEC-085): `Remote Control  claude on · codex off`, right-aligned in
+        the status line. Where the counts and the whole phrase do not fit one line, the phrase
+        loses its title; where they still do not, the counts are cut and the words are not.
+        Under console hosting the header is the counts alone: the bar has the words.
+        """
+        base = Content(counts) if isinstance(counts, str) else counts
+        if self.services.console_hosted:
+            return base
+        marks = remote_control_marks(self._host_status, self._claude_default)
+        tones = {
+            RemoteControlTone.ON: "$success",
+            RemoteControlTone.BROKEN: "$error",
+            RemoteControlTone.UNKNOWN: "$warning",
+        }
+        words = Content("")
+        for index, mark in enumerate(marks):
+            if index:
+                words = words + Content(" · ")
+            words = words + Content.assemble(
+                (f"{mark.provider} ", "$text-muted"), (mark.word, tones.get(mark.tone))
+            )
+        found = self.query("#status")
+        width = found.first().scrollable_content_region.width if found else 0
+        gap = 2
+        title = Content.assemble(("Remote Control  ", "$text-muted"))
+        for tail in (title + words, words):
+            if width <= 0:
+                return base + Content(" " * gap) + tail
+            if base.cell_length + gap + tail.cell_length <= width:
+                pad = width - base.cell_length - tail.cell_length
+                return base + Content(" " * pad) + tail
+        room = max(width - words.cell_length - gap, 0)
+        return base.truncate(room, ellipsis=True, pad=True) + Content(" " * gap) + words
+
+    def _redraw_header(self) -> None:
+        """Put the Remote Control words back beside the count, as read now.
+
+        Only while the status line still says the count: any other sentence on it -- a refusal,
+        a failure's next step -- is not this method's to overwrite.
+        """
+        found = self.query("#status")
+        if self._header_counts is None or not found:
+            return
+        shown = found.first(Static).content
+        counts = self._header_counts
+        wanted = counts if isinstance(counts, str) else counts.plain
+        if isinstance(shown, str):
+            current = shown
+        else:
+            current = getattr(shown, "plain", str(shown))
+        if current.startswith(wanted):
+            self.set_status(self._header_content(self._header_counts))
 
     def on_resize(self, event: events.Resize) -> None:
         """Every pane lays its columns out to a measured width; re-measure all four."""
@@ -1152,9 +1258,9 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
                     # an absent capability and on a raising read, so an unseeded pane would
                     # answer both with an empty box instead of the sentence DEC-009 requires.
                     #
-                    # Every row is disabled. The pane reports a fact and offers no action, so a
-                    # cursor resting here would answer Enter with silence -- which reads as a
-                    # broken key rather than as a pane that never had anything to open.
+                    # An agent's first line is an enabled row once it has a reading or an
+                    # inventory: Enter opens it (R12), so a cursor resting here has an answer.
+                    # Every other line stays disabled, and the seed's one row with them.
                     limits = OptionList(
                         *self._seed_options(),
                         id="limits-pane",
@@ -1185,6 +1291,9 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         """
         if key.startswith(_SESSION_KEY_PREFIX):
             await self.tui._open_or_leave(key.removeprefix(_SESSION_KEY_PREFIX))
+            return
+        if key.startswith((_LIMITS_OPEN_PREFIX, _LIMITS_BLOCK_PREFIX)):
+            await self.open_limits_row(key)
             return
         await super().choose(key)
 
@@ -1560,12 +1669,14 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         pane.border_title = sessions_title(records)
         if not records:
             pane.add_option(Option(_NO_SESSIONS, id="empty", disabled=True))
-            self.set_status(_NO_SESSIONS, hint=DASHBOARD_HINT)
+            self._header_counts = _NO_SESSIONS
+            self.set_status(self._header_content(_NO_SESSIONS), hint=DASHBOARD_HINT)
             return
         # The status is the counts and the hint is the keymap, both written here because the
         # sessions are what the counts describe and this is the one place they are drawn from
         # (one read, never two).
-        self.set_status(session_counts_content(records), hint=DASHBOARD_HINT)
+        self._header_counts = session_counts_content(records)
+        self.set_status(self._header_content(self._header_counts), hint=DASHBOARD_HINT)
         parts = [self.tui.row_parts(record) for record in records]
         contents = session_contents(parts, row_width(pane) or None)
         for record, content in zip(records, contents, strict=True):
@@ -1636,12 +1747,11 @@ def _fit_to_content(
         width = row_width(pane)
         if width <= 0:
             return
-        # A lost row here would be unreachable rather than untidy: every option is disabled, so
-        # the highlight never moves and no key scrolls to it -- which is why the rows are
-        # broken to the width *before* they are counted, and never wrapped by the widget.
-        # One row per line: `limit_row_content` has already broken each agent's windows into
-        # lines that fit the pane, and the pane draws them `nowrap`, so a line longer than the
-        # pane (a single window wider than the whole column) is ellipsised rather than wrapped.
+        # A lost row here would be unreachable rather than untidy: the lines under an open row
+        # are disabled, so no key scrolls to them -- which is why the rows are broken to the
+        # width *before* they are counted, and never wrapped by the widget.
+        # One row per line: `limit_rows_lines` has already cut and wrapped every line to the
+        # pane, and the pane draws them `nowrap`, so what it returns *is* the rows.
         rows_high = len(rows)
         # The widget's own gutter, not a literal 2. It *was* a literal, and it meant "the
         # border this list draws" -- true of both panes sharing this render until the console's

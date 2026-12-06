@@ -1034,6 +1034,20 @@ def pace_cell(row: LimitRow) -> LimitWindow | None:
     return window
 
 
+def summary_window(row: LimitRow) -> LimitWindow | None:
+    """The one window a one-line summary shows, shared by both surfaces; None with no windows.
+
+    A pooled row shows its first pool, the cell `pace_cell` chooses; any other row its fullest
+    window, the earlier column winning a tie. A summary states pace only when this is the
+    row's `pace_cell`.
+    """
+    if not row.windows:
+        return None
+    if is_pooled(row):
+        return row.windows[0]
+    return max(row.windows, key=lambda window: window.percent)
+
+
 def countdown(row: LimitRow, window: LimitWindow) -> str | None:
     """How long until `window` resets, or None when no surface may draw a countdown.
 
@@ -1099,12 +1113,78 @@ class LimitRow:
     because a populated row genuinely has nothing to say here -- the two are exclusive.
     """
 
-    inventory_lines: tuple[str, ...] = ()
+    banked: BankedView | None = None
+    """The reset inventory as parts each surface lays out; None when the provider reports none."""
+
+    read: str | None = None
+    """How long ago the figure was read (`age_short`), whenever the reading says, stale or not.
+
+    `stale_for` still decides everything staleness decides; this is the age a detail view
+    states for a live reading too.
+    """
 
 
-def _inventory_lines(inventory: ResetInventory | None, supported: bool) -> tuple[str, ...]:
+@dataclass(frozen=True, slots=True)
+class GrantView:
+    """One group of banked resets: one kind, one expiry, as `_banked` groups them."""
+
+    when: str
+    """`expiry_label` of the group's expiry."""
+    kind: str
+    """The provider's words, whitespace collapsed, 80 characters at most."""
+    quantity: int
+    unusable: int
+    """How many of `quantity` the provider marks unusable now."""
+
+
+@dataclass(frozen=True, slots=True)
+class BankedView:
+    """A row's banked-reset inventory as data, so each surface words and lays it out itself."""
+
+    total: int | None
+    grants: tuple[GrantView, ...] = ()
+    next_in: str | None = None
+    """`until` the earliest known expiry, e.g. "21d"; None when no grant states one."""
+    source: str | None = None
+    age: str | None = None
+    """How old the inventory is, only once that is news (`_stale_for`'s bound)."""
+    unavailable: bool = False
+    """The provider reports inventories and this read had none."""
+
+    @property
+    def detailed(self) -> int:
+        return sum(grant.quantity for grant in self.grants)
+
+    @property
+    def unusable(self) -> int:
+        return sum(grant.unusable for grant in self.grants)
+
+
+_EXPIRY_WITH_TIME = timedelta(hours=48)
+_EXPIRY_WITHOUT_YEAR = timedelta(days=300)
+
+
+def expiry_label(instant: datetime | None, known: bool, now: datetime | None = None) -> str:
+    """A banked reset's expiry in the local time zone, as short as it can be without doubt.
+
+    The hour only under 48 hours away, the year only beyond 300 days. Both surfaces use it.
+    """
+    if instant is None:
+        return "no expiry" if known else "unknown"
+    local = instant.astimezone()
+    away = instant - (now or datetime.now(UTC))
+    label = f"{local.day} {local:%b}"
+    if away < _EXPIRY_WITH_TIME:
+        return f"{label} {local:%H:%M}"
+    if away > _EXPIRY_WITHOUT_YEAR:
+        return f"{label} {local:%Y}"
+    return label
+
+
+def _banked(inventory: ResetInventory | None, supported: bool) -> BankedView | None:
+    """A reset inventory grouped by (expiry, known, kind) and ordered by expiry, as data."""
     if inventory is None:
-        return ("Banked resets unavailable",) if supported else ()
+        return BankedView(total=None, unavailable=True) if supported else None
     groups: dict[tuple[datetime | None, bool, str], int] = {}
     unusable: dict[tuple[datetime | None, bool, str], int] = {}
     for grant in inventory.grants:
@@ -1113,31 +1193,24 @@ def _inventory_lines(inventory: ResetInventory | None, supported: bool) -> tuple
         groups[key] = groups.get(key, 0) + grant.quantity
         if grant.usable is False:
             unusable[key] = unusable.get(key, 0) + grant.quantity
-    total = inventory.total
-    summary = "total unknown" if total is None else f"{total} held"
-    if not inventory.complete:
-        coverage = sum(groups.values())
-        summary += (
-            f" · details for {coverage}"
-            if total is None
-            else f" · details for {coverage} of {total}"
-        )
-    lines = [f"Banked resets · {summary}", f"via {inventory.source}{_dated(inventory.observed_at)}"]
 
     def order(key: tuple[datetime | None, bool, str]):
         instant, known, kind = key
         return instant is None, not known, instant, kind.casefold()
 
-    for key in sorted(groups, key=order):
-        instant, known, kind = key
-        expiry = "no expiry" if known else "expiry unknown"
-        if instant is not None:
-            expiry = instant.astimezone().strftime("expires %d %b %Y, %H:%M %Z")
-        line = f"{kind} × {groups[key]} · {expiry}"
-        if key in unusable:
-            line += f" · {unusable[key]} currently unusable"
-        lines.append(line)
-    return tuple(lines)
+    now = datetime.now(UTC)
+    keys = sorted(groups, key=order)
+    expiries = [key[0] for key in keys if key[0] is not None]
+    return BankedView(
+        total=inventory.total,
+        grants=tuple(
+            GrantView(expiry_label(key[0], key[1], now), key[2], groups[key], unusable.get(key, 0))
+            for key in keys
+        ),
+        next_in=until(min(expiries)) if expiries else None,
+        source=inventory.source,
+        age=_stale_for(inventory.observed_at),
+    )
 
 
 NOT_REPORTED = "never reported"
@@ -1300,9 +1373,10 @@ def limit_rows(
                 borrowed=entry.stale_source if entry is not None else None,
                 stale_for=stale_for,
                 absence=absence,
-                inventory_lines=_inventory_lines(entry.inventory, entry.reports_reset_inventory)
-                if entry
-                else (),
+                banked=_banked(entry.inventory, entry.reports_reset_inventory) if entry else None,
+                read=age_short(entry.observed_at)
+                if entry is not None and entry.observed_at is not None
+                else None,
             )
         )
     return tuple(rows)

@@ -20,12 +20,14 @@ as the thing that would catch a divergence, and it is not (DEC-019).
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import UTC, datetime
 
 import pytest
 from backends import FakeHostRemoteControl, SessionUseCaseDouble, backend_for
 from stop_results import a_clean_stop, a_verified_force_stop
 from textual.widgets import OptionList, TextArea
+from tui_feedback import status
 from tui_positions import position
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
@@ -42,7 +44,6 @@ from remote_agents.application.commands import (
     RemoteControlCommand,
     ResumeCommand,
 )
-from remote_agents.application.host_remote_control import HOST_REMOTE_CONTROL_TITLE
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.services import ResumeOutcome
@@ -360,9 +361,10 @@ async def _probe_host_remote_control(app, launcher, pilot) -> None:
     """
     del launcher
     await pilot.pause()
-    pane = app.screen.query_one("#limits-pane", OptionList)
-    rows = [str(pane.get_option_at_index(index).prompt) for index in range(pane.option_count)]
-    assert any(HOST_REMOTE_CONTROL_TITLE in row for row in rows), rows
+    # The reading is the dashboard header's since the limits redesign (R15), worded as the
+    # console bar words it: `Remote Control  claude <word> · codex <word>`.
+    header = status(app)
+    assert re.search(r"codex \S", header), header
 
     pressing = asyncio.create_task(pilot.press(HOST_REMOTE_CONTROL_KEY))
     dismissing = None

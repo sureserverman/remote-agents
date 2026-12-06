@@ -123,10 +123,26 @@ async def test_controls_keep_the_neighbor_alive_through_a_guarded_replacement(tm
         async with app.run_test(size=(100, 32)) as pilot:
             await pilot.pause()
             pane = app.screen.query_one("#limits-pane", OptionList)
-            painted = "\n".join(pane.render_line(i).text.rstrip() for i in range(pane.size.height))
-        for fact in ("Weekly × 2", "Session × 1", "no expiry"):
-            assert fact in painted and fact in phone
-        print("TUI pane", painted.strip(), sep="\n")
+
+            def paint() -> str:
+                return "\n".join(pane.render_line(i).text.rstrip() for i in range(pane.size.height))
+
+            closed = paint()
+            # Closed, an agent's inventory is one summary line; Enter on its row opens the
+            # grants (R11, R12).
+            row = f"limits:row:{profile}"
+            pane.focus()
+            pane.highlighted = pane.get_option_index(row)
+            await pilot.press("enter")
+            await pilot.pause()
+            painted = paint()
+        assert "3 banked resets" in closed
+        for fact in ("Weekly × 2", "Session", "no expiry", "3 resets"):
+            assert fact in painted
+        # The phone words a grant of one without the count: `• no expiry — Session`.
+        for fact in ("Weekly × 2", "no expiry — Session", "3 banked resets"):
+            assert fact in phone
+        print("TUI pane", closed.strip(), painted.strip(), sep="\n")
         print("Telegram Limits", phone, sep="\n")
         await press("Return to input")
         await bot.text(chat.message_update("Work in progress"), None)

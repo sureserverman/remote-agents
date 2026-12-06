@@ -88,17 +88,14 @@ async def test_the_bot_draws_one_group_per_reporting_profile_from_the_real_reade
     assert f"<b>{TITLE}</b>" in text, text
     block = text.split(f"<b>{TITLE}</b>\n", 1)[1].split("\n\n", 1)[0]
     lines = block.split("\n")
-    headings = [line for line in lines if not line.startswith("<code>")]
-    assert headings == [row.profile for row in expected], (headings, expected)
+    # One `<code>` line per agent, in row order, its name cut to the summary's column (R16).
+    assert all(line.startswith("<code>") for line in lines), lines
+    monospace = [unescape(line.removeprefix("<code>").removesuffix("</code>")) for line in lines]
+    assert len(monospace) == len(expected), (monospace, expected)
+    for row, line in zip(expected, monospace, strict=True):
+        name = line.split()[0]
+        assert row.profile.startswith(name.removesuffix("…")), (row.profile, line)
     assert {row.profile for row in expected} <= {str(profile) for profile in profiles}
-    for row in expected:
-        group = lines[lines.index(row.profile) + 1 :]
-        assert group and group[0].startswith("<code>"), f"{row.profile} has a name and no line"
-    monospace = [
-        unescape(line.removeprefix("<code>").removesuffix("</code>"))
-        for line in lines
-        if line.startswith("<code>")
-    ]
     assert all(len(line) <= WIDTH for line in monospace), monospace
     assert re.search(r"Traceback|Error\b|Exception|\bNone\b", block) is None, block
     for token in _tokens():

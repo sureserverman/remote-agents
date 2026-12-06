@@ -2981,7 +2981,7 @@ async def test_the_limits_block_carries_the_claude_default_line_for_every_state(
     assert text.index(HOST_REMOTE_CONTROL_TITLE) < text.index(REMOTE_CONTROL_DEFAULT_TITLE), (
         "the Claude line belongs under the Codex host reading, not above it"
     )
-    assert text.index("Plan limits") < text.index(REMOTE_CONTROL_DEFAULT_TITLE)
+    assert text.index("<b>Limits</b>") < text.index(REMOTE_CONTROL_DEFAULT_TITLE)
 
 
 async def test_the_limits_block_redraws_on_the_floor_with_one_edit_a_pass() -> None:
@@ -3019,7 +3019,7 @@ async def test_the_limits_block_redraws_on_the_floor_with_one_edit_a_pass() -> N
     assert first is True
     assert calls == ["edit_message_text"], calls
     assert reads == 2, "one read for the command and one for the redraw"
-    assert "<code>wk █████░░░ 61%</code>" in chat.content_messages[-1].text
+    assert "<code>codex  wk █████░░░ 61%</code>" in chat.content_messages[-1].text
 
     second = await boundary.redraw_sessions_if_open(chat.bot)
 
@@ -3071,7 +3071,8 @@ async def test_the_limits_block_and_a_full_page_stay_inside_one_message() -> Non
     await boundary.sessions_command(chat.message_update("/sessions"), None)
 
     text = chat.content_messages[0].text
-    assert text.count("<code>via ") == 3 and "▲ 14 over" in text, text
+    # One `<code>` line per agent: the block no longer carries a source line or pace words.
+    assert text.count("↻ 23h ■</code>") == 4 and "<code>via " not in text, text
     units = len(text.encode("utf-16-le")) // 2
     assert units < MAX_TELEGRAM_TEXT_UNITS // 2, units
 
@@ -3122,7 +3123,7 @@ async def test_the_limits_block_carries_the_claude_default_line_with_no_limits_a
         text = chat.content_messages[0].text
         expected = escape(remote_control_default_line(RemoteControlDefault.ON))
         assert f"<code>{expected}</code>" in text, text
-        assert "Plan limits" not in text
+        assert "<b>Limits</b>" not in text
         assert HOST_REMOTE_CONTROL_TITLE not in text
 
 
@@ -3148,7 +3149,7 @@ async def test_a_limits_block_whose_claude_default_read_raises_still_lists_the_s
     assert claude.reads == 1, "the block asked once and swallowed what came back"
     assert REMOTE_CONTROL_DEFAULT_TITLE not in text, text
     assert "Demo" in text, "the session rows survived a boundary that would not answer"
-    assert "Plan limits" in text
+    assert "<b>Limits</b>" in text
 
 
 # --- the Send message flow, end to end (DEC-099) ----------------------------------------------

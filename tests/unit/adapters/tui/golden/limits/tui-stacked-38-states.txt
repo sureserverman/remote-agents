@@ -1,0 +1,10 @@
+claude                        as of 3h
+  5h █░░░░░░░   4%
+  wk ████░░░░  49%
+codex                       ■ at limit
+  5h ████████ full  ↻ 41m
+  wk █████┃░░  71%  ↻ 3d
+cursor-agent           off in Settings
+opencode                     ▼ 8 under
+  wk ██┃░░░░░  22%  ↻ 5d
+codex · banked resets unavailable

@@ -2,18 +2,25 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from html import unescape
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for
 
-from remote_agents.adapters.telegram.limits_block import WIDTH, limits_block
+from remote_agents.adapters.telegram.limits_block import WIDTH, limits_block, limits_pages
 from remote_agents.adapters.telegram.presenters import MAX_TELEGRAM_TEXT_UNITS
 from remote_agents.adapters.telegram.service import PrivateBotBoundary, build_private_bot
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
-from remote_agents.application.session_views import LimitRow, LimitWindow, percent_gauge
+from remote_agents.application.session_views import (
+    BankedView,
+    GrantView,
+    LimitRow,
+    LimitWindow,
+    percent_gauge,
+)
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -183,18 +190,12 @@ async def test_the_sessions_screen_carries_a_group_of_lines_per_agent() -> None:
         )
     ).sessions._sessions_reply()
 
-    # The `Plan limits` block: each agent's name over one `<code>` line per window, the fixed
-    # 5h and week kinds always drawn, then the borrowed source and the age (DEC-061).
+    # The `Limits` block: one `<code>` line per agent, its fullest window (R3). The per-window
+    # detail and the borrowed source live on `/limits`.
     assert rendered.text.endswith(
-        "\n\n<b>Plan limits</b>\n"
-        "claude\n"
-        "<code>5h █░░░░░░░  2%</code>\n"
-        "<code>wk ░░░░░░░░</code>\n"
-        "<code>via status-line cache · live</code>\n"
-        "codex\n"
-        "<code>5h ░░░░░░░░</code>\n"
-        "<code>wk █████░░░ 61%</code>\n"
-        "<code>live</code>"
+        "\n\n<b>Limits</b>\n"
+        "<code>claude  5h █░░░░░░░  2%</code>\n"
+        "<code>codex   wk █████░░░ 61%</code>"
     )
 
 
@@ -214,7 +215,7 @@ async def test_an_empty_list_still_carries_the_agents_limits() -> None:
     text = (await empty.sessions._sessions_reply()).text
 
     assert "Nothing is running." in text
-    assert "codex\n<code>5h ░░░░░░░░</code>\n<code>wk █████░░░ 61%</code>" in text
+    assert "<code>codex   wk █████░░░ 61%</code>" in text
 
 
 @pytest.mark.asyncio
@@ -249,7 +250,7 @@ async def test_a_limits_reader_that_raises_marks_every_agent_unreadable() -> Non
     assert "Sessions" in rendered.text
     assert rendered.keyboard
     assert rendered.text.endswith(
-        "\n\n<b>Plan limits</b>\nclaude\n<code>unreadable</code>\ncodex\n<code>unreadable</code>"
+        "\n\n<b>Limits</b>\n<code>claude  unreadable</code>\n<code>codex   unreadable</code>"
     )
     # Without it, a guard that swallowed the exception and then rendered the exception's own
     # words in its place passed here -- proven by mutation.
@@ -269,7 +270,7 @@ async def test_an_agent_that_answered_nothing_keeps_its_row_and_names_its_silenc
         ).sessions._sessions_reply()
     ).text
 
-    assert text.endswith("\n\n<b>Plan limits</b>\nclaude\n<code>no reading yet</code>")
+    assert text.endswith("\n\n<b>Limits</b>\n<code>claude  no reading yet</code>")
 
 
 @pytest.mark.asyncio
@@ -277,7 +278,7 @@ async def test_no_heading_is_promised_when_there_is_nothing_under_it() -> None:
     """The heading is part of the block, so it goes when the block does.
 
     Reached on a host whose every agent publishes no limits at all: none has a row, and a bare
-    "Plan limits" over nothing promises a block and delivers none.
+    "Limits" over nothing promises a block and delivers none.
     """
     rendered = await build_private_bot(
         OWNER,
@@ -292,7 +293,7 @@ async def test_no_heading_is_promised_when_there_is_nothing_under_it() -> None:
         profiles=(ProfileAvailability("opencode", True, None),),
     ).sessions._sessions_reply()
 
-    assert "Plan limits" not in rendered.text
+    assert "<b>Limits</b>" not in rendered.text
 
 
 # --- the block on a phone ------------------------------------------------------------------
@@ -387,25 +388,22 @@ def test_the_limits_block_fits_a_phone_line(layout: str) -> None:
     assert not too_wide, too_wide
 
 
-def test_the_limits_block_at_its_widest_is_a_line_of_exactly_the_phone_width() -> None:
-    """The bound is met and not merely approached, so `WIDTH` cannot drift above the layout."""
-    assert "<code>wk ░░░░░░░░   0% ↻ 23h ▼ 100 under</code>" in limits_block((_FULL, _UNDER))
-    assert len("wk ░░░░░░░░   0% ↻ 23h ▼ 100 under") == WIDTH
+def test_the_limits_block_is_one_line_per_agent() -> None:
+    """The sessions block shrinks to one `<code>` line each; the detail is `/limits`'."""
+    lines = limits_block((_FULL, _UNDER, _POOLS, _ABSENT[3])).split("\n")
+
+    assert lines[0] == "<b>Limits</b>"
+    assert len(lines) == 5
+    assert all(line.startswith("<code>") and line.endswith("</code>") for line in lines[1:])
 
 
-def test_cursors_pools_are_two_lines_labelled_by_pool() -> None:
-    """`Cursor` and `other`, never `5h` and `wk`: a monthly pool is not a five-hour figure."""
-    block = limits_block((_FULL, _UNDER, _POOLS))
-
-    assert "cursor-agent\n<code>Cursor ████████ 100%</code>\n" in block, block
-    assert "<code>other  ████████ 100%</code>\n<code>via Cursor API · live · ↻ 29d</code>" in block
-    assert "│" not in block
+def test_a_spent_window_says_full_and_a_square_and_no_pace() -> None:
+    """O2: a full window shows `■` where its pace words would be."""
+    assert "<code>claude  5h ████████ full ↻ 59m ■</code>" in limits_block((_FULL,))
 
 
-def test_cursors_pools_each_say_their_pace_and_share_one_reset_on_the_stamp_line() -> None:
-    """The owner's pick (2026-10-07): pace words on both pool lines. The pools share one reset,
-    so it is said once, on the stamp line -- which is what keeps a paced pool line inside a
-    phone's width (DEC-117)."""
+def test_cursors_summary_line_shows_its_first_pool_and_its_shared_reset() -> None:
+    """O1: the pooled row's line is `mo`, its first pool, with that pool's pace."""
     pools = LimitRow(
         "cursor-agent",
         (
@@ -415,32 +413,27 @@ def test_cursors_pools_each_say_their_pace_and_share_one_reset_on_the_stamp_line
         borrowed="Cursor API",
         stale_for=None,
     )
-    lines = limits_block((pools,)).split("\n")
 
-    assert lines[1:] == [
-        "cursor-agent",
-        f"<code>Cursor {percent_gauge(29)} 29% ▲ 12 over</code>",
-        f"<code>other  {percent_gauge(2)}  2% ▼ 15 under</code>",
-        "<code>via Cursor API · live · ↻ 25d</code>",
-    ], lines
+    assert limits_block((pools,)).split("\n")[1:] == [
+        f"<code>cursor…  mo {percent_gauge(29)} 29% ↻ 25d ▲12</code>"
+    ]
 
 
-def test_a_stale_pooled_row_says_no_reset_on_its_stamp_line() -> None:
-    """A countdown on a stale figure is a claim about the present; the stamp dates it instead."""
+def test_a_stale_row_is_words_and_no_bar() -> None:
+    """A bar is a picture of the present: a dated figure is said, with its age."""
     stale = LimitRow(
         "cursor-agent",
         (LimitWindow("5h", 62, "4d", name="Cursor"), LimitWindow("week", 18, "4d", name="other")),
         borrowed="Cursor API",
         stale_for="2h",
     )
-    assert limits_block((stale,)).split("\n")[-1] == "<code>via Cursor API · as of 2h</code>"
+    assert limits_block((stale,)).split("\n")[1:] == ["<code>cursor-…  mo 62% as of 2h</code>"]
 
 
-def test_a_cursor_row_costs_no_other_agent_its_phone_width() -> None:
-    """The label column is padded within each agent's block, so `Cursor` widens only its own."""
-    assert "<code>wk ░░░░░░░░   0% ↻ 23h ▼ 100 under</code>" in limits_block(
-        (_FULL, _UNDER, _POOLS)
-    )
+def test_a_pooled_row_costs_no_other_agent_its_phone_width() -> None:
+    """Every line is one layout: a long pool name or agent name never widens another's line."""
+    for line in limits_block((_FULL, _UNDER, _POOLS)).split("\n")[1:]:
+        assert len(unescape(line.removeprefix("<code>").removesuffix("</code>"))) <= WIDTH
 
 
 def test_the_limits_block_of_four_agents_leaves_the_message_its_room() -> None:
@@ -450,18 +443,21 @@ def test_the_limits_block_of_four_agents_leaves_the_message_its_room() -> None:
     assert len(block.encode("utf-16-le")) // 2 < MAX_TELEGRAM_TEXT_UNITS // 8
 
 
-def test_the_limits_block_escapes_every_string_it_did_not_write() -> None:
-    """A stray `<` in a name, a label or a source would cost the whole sessions message.
+def test_the_limits_block_and_screen_escape_every_string_they_did_not_write() -> None:
+    """A stray `<` in a name, a label, a source or a grant would cost the whole message.
 
-    Telegram refuses a message whose HTML does not parse, and this block is on the one screen
+    Telegram refuses a message whose HTML does not parse, and the block is on the one screen
     that is the only way to reach a session (DEC-014).
     """
     rows = (
         LimitRow(
-            "a<b>&gent",
-            (LimitWindow("5<h", 10, "2h"), LimitWindow("week", 20, "3d")),
+            "a<b>&g",
+            (LimitWindow("5<h", 90, "2h"), LimitWindow("week", 20, "3d")),
             borrowed="cache & <file>",
             stale_for=None,
+            banked=BankedView(
+                total=1, grants=(GrantView("1 Jan", "Re<set> & more", 1, 0),), next_in="3d"
+            ),
         ),
         LimitRow(
             "pool<ed",
@@ -473,18 +469,34 @@ def test_the_limits_block_escapes_every_string_it_did_not_write() -> None:
     )
 
     block = limits_block(rows)
+    screen = "\n\n".join(limits_pages(rows))
 
-    ours = block.replace("<b>Plan limits</b>", "").replace("<code>", "").replace("</code>", "")
-    assert "<" not in ours and ">" not in ours, ours
-    assert not [part for part in ours.split("&")[1:] if not part.startswith(("lt;", "gt;", "amp;"))]
-    for written in (
-        "a&lt;b&gt;&amp;gent",
-        "5&lt;h",
-        "via cache &amp; &lt;file&gt; · live",
-        "pool&lt;ed",
-        "o&lt;ther&gt; █",
-        "&amp;       █",
-        "absent&amp;",
-        "sign in to &lt;absent&amp;&gt;",
+    for html, written in (
+        (
+            block,
+            (
+                "5&lt;h █",
+                "pool&lt;ed  mo █",
+                "absent&amp;  sign in to &lt;absent&amp;&gt;",
+            ),
+        ),
+        (
+            screen,
+            (
+                "<b>a&lt;b&gt;&amp;g</b> · via cache &amp; &lt;file&gt;",
+                "5&lt;h ",
+                "o&lt;ther&gt; █",
+                "&amp;       █",
+                "<b>pool&lt;ed</b>",
+                "1 Jan — Re&lt;set&gt; &amp; more",
+                "sign in to &lt;absent&amp;&gt;",
+            ),
+        ),
     ):
-        assert written in block, written
+        ours = re.sub(r"</?(?:b|code)>", "", html)
+        assert "<" not in ours and ">" not in ours, ours
+        assert not [
+            part for part in ours.split("&")[1:] if not part.startswith(("lt;", "gt;", "amp;"))
+        ]
+        for text in written:
+            assert text in html, text

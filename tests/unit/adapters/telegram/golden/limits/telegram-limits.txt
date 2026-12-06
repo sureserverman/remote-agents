@@ -1,0 +1,20 @@
+*Limits* · read 22:36
+
+*claude* · via status-line cache
+`5h ███░░░░░  34%  ↻ 2h`
+`wk █████░░░  61%  ↻ 3d  ▲ 8 over`
+No banked resets
+
+*codex*
+`5h █░░░░░░░  12%  ↻ 4h`
+`wk ██████░░  71%  ↻ 3d  ▲ 14 over`
+3 banked resets · next expires 26 Dec (21d)
+• 26 Dec — Full reset (Weekly + 5 hr)
+• 2 Jan — Full reset (Weekly + 5 hr), unusable now
+• 1 more, no details
+
+*cursor-agent* · via Cursor API · resets in 12d
+`Cursor █████░░░  62%  ▲ 2 over`
+`other  ██░░░░░░  18%  ▼ 42 under`
+
+*opencode* · no reading yet

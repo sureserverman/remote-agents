@@ -167,7 +167,7 @@ async def test_the_feed_holds_still_an_arrival_takes_the_cursor_and_limits_keep_
             text = "\n".join(await _capture(socket))
             # The glyph cell is two wide: the kind glyph, then `~` for an inferred row or a
             # space (sub-plan 3, Task 3.2), so a reported row reads `✓  finished`.
-            return "Plan limits" in text and re.search(r"✓[ ~] +finished", text) is not None
+            return "─ Limits" in text and re.search(r"✓[ ~] +finished", text) is not None
 
         assert await _until(drawn, 40.0), "\n".join(await _capture(socket))
         # Let the mount-time reloads (limits, feed, sessions) all land before the still pair.
@@ -193,40 +193,22 @@ async def test_the_feed_holds_still_an_arrival_takes_the_cursor_and_limits_keep_
         assert backgrounds[0], "the arrival is not the highlighted row"
         assert not any(backgrounds[1:]), f"more than one row is highlighted: {backgrounds}"
 
-        # 3. Every limits row draws `5h` then `wk`, whatever it read (here: nothing). On the
-        #    one-line layout the header row names the columns once (DEC-106), so there the
-        #    header carries `5h` then `week` and every row carries both bars under them.
+        # 3. No reading is not zero: a row that read nothing is its name and its phrase, with
+        #    no bars (the 0.76 limits redesign, amending DEC-100), on either layout.
         limits = [
-            _ANSI.sub("", _inner(line)) for line in _region(await _capture(socket), "Plan limits")
+            _ANSI.sub("", _inner(line)) for line in _region(await _capture(socket), "─ Limits")
         ]
         text = "\n".join(limits)
-        header = next((line for line in limits if "vs pace" in line), None)
-        if header is not None:
-            assert header.index("5h") < header.index("week"), text
-            # Inventory headings follow the usage table and have no gauges.
-            rows = [
-                line
-                for line in limits
-                if line.split()[:1] in (["claude"], ["codex"]) and " · " not in line
-            ]
-            assert [row.split()[0] for row in rows] == ["claude", "codex"], text
-            for row in rows:
-                bars = [match.start() for match in re.finditer(r"[█░┃]+", row)]
-                assert bars == [header.index("5h"), header.index("week")], f"{row}\n{text}"
-            return
-        # Each agent's own block: from its name to the next line that starts a new row (a name
-        # or a Remote Control line), so one agent's labels cannot satisfy another's check.
-        starts = [i for i, line in enumerate(limits) if line.strip() and not line.startswith("  ")]
-        blocks = {
-            limits[start].split()[0]: "\n".join(limits[start:end])
-            for start, end in zip(starts, [*starts[1:], len(limits)], strict=True)
-        }
-        agents = [name for name in ("claude", "codex") if name in blocks]
-        assert agents, text
-        for agent in agents:
-            block = blocks[agent]
-            assert "5h" in block and "wk" in block, f"{agent}:\n{text}"
-            assert block.index("5h") < block.index("wk"), f"{agent}:\n{text}"
+        # An agent's row, not its banked-resets summary line (`claude · banked resets …`).
+        rows = [
+            line
+            for line in limits
+            if line.split()[:1] in (["claude"], ["codex"]) and " · " not in line
+        ]
+        assert [row.split()[0] for row in rows] == ["claude", "codex"], text
+        for row in rows:
+            assert re.search(r"[█░┃·]", row) is None, f"{row}\n{text}"
+            assert "no reading yet" in row or "unreadable" in row, f"{row}\n{text}"
     finally:
         try:
             await _run("tmux", "-L", socket, "kill-server")
