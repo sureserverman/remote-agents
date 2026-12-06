@@ -61,10 +61,15 @@ def _chat():
 def _pass(
     tmp_path, notifier, descriptors, installed, own_version="0.77.0", idle_seconds=60.0
 ) -> ScreenCheckPass:
+    # `platform="linux"` on every host: the guard is for the real agents' logins (BL-150); the
+    # real-agent test below skips off Linux instead.
+    checker = TmuxScreenChecker(
+        tmp_path / "screen-checks", idle_seconds=idle_seconds, platform="linux"
+    )
     return ScreenCheckPass(
         descriptors=descriptors,
         installed=installed,
-        checker=TmuxScreenChecker(tmp_path / "screen-checks", idle_seconds=idle_seconds),
+        checker=checker,
         ledger=JsonScreenCheckLedger(tmp_path / "screen-checks.json"),
         own_version=own_version,
         notify=notifier.notify,
@@ -73,6 +78,8 @@ def _pass(
 
 
 async def test_installed_agents_pass_quietly(tmp_path) -> None:
+    if not sys.platform.startswith("linux"):
+        pytest.skip("BLOCKED: the check is measured on Linux only (BL-150)")
     installed = installed_agents(lambda name: _resolve_profile_executable(name, Path.home()))
     missing = [profile for profile in _CHECKED if profile not in installed]
     if missing:

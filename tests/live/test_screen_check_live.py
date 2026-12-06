@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -44,6 +45,8 @@ def _owner() -> tuple[str, dict[Path, int | None]]:
 def test_the_installed_agent_reads_pass(profile, tmp_path) -> None:
     if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1":
         pytest.skip("BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled")
+    if not sys.platform.startswith("linux"):
+        pytest.skip("BLOCKED: the check is measured on Linux only (BL-150)")
     (descriptor,) = [d for d in provider_descriptors() if str(d.profile_id) == profile]
     executable = shutil.which(profile)
     if executable is None:

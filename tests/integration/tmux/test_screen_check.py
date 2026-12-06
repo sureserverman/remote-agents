@@ -71,7 +71,10 @@ def _descriptor(mode: str) -> ProviderDescriptor:
 
 
 def _checker(root: Path, **overrides) -> TmuxScreenChecker:
-    return TmuxScreenChecker(root, **({"idle_seconds": 6.0, "step_seconds": 4.0} | overrides))
+    """`platform="linux"` on every host: the platform guard is for the real agents' logins
+    (the macOS Keychain, BL-150), and the fake agent reads none, so macOS CI runs these too."""
+    defaults = {"idle_seconds": 6.0, "step_seconds": 4.0, "platform": "linux"}
+    return TmuxScreenChecker(root, **(defaults | overrides))
 
 
 def _tmux_folder() -> Path:
