@@ -96,9 +96,9 @@ def descriptor(
         # form is told by the navigation hint.
         composer=ComposerScreen(
             composer=(
-                r"^  → (?P<draft>[^\n]*(?:\n    [^\n]*)*?)"
-                # Build2026.10.22 draws a block separator between composer and status.
-                r"\n(?:[ \t]*[▄▀]+[ \t]*\n)?"
+                r"^  → (?P<draft>[^\n]*(?:\n    [^\n]*)*?)\n"
+                # Build2026.10.22's half-block band between composer and status is one of
+                # `decorations` below, removed before this is matched.
                 r"(?:  (?! )[^\n]*\n){0,3}  (?! )[^\n]*·[^\n]*\Z"
             ),
             placeholders=(r"Plan, search, build anything", r"Add a follow-up"),
