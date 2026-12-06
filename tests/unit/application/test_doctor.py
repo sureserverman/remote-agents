@@ -648,3 +648,73 @@ def test_no_opencode_plugin_line_omits_the_key() -> None:
     )
 
     assert "opencode_plugin" not in report
+
+
+def test_doctor_reports_each_screen_check_state_without_moving_the_verdict() -> None:
+    """One line per agent: checked and read, checked and not read (with its captures), never
+    checked yet, and Cursor not checked with its reason (OD-1). A report, never a gate (DEC-002)."""
+    from datetime import UTC, datetime
+    from pathlib import Path
+
+    from remote_agents.application.doctor import screen_check_lines
+    from remote_agents.ports.screen_check import ScreenCheckOutcome, ScreenCheckRecord
+
+    when = datetime(2026, 12, 6, 17, 40, tzinfo=UTC)
+    records = {
+        "codex": ScreenCheckRecord("codex", "0.174.0", "0.77.0", ScreenCheckOutcome.PASS, when),
+        "claude": ScreenCheckRecord(
+            "claude",
+            "2.1.400",
+            "0.77.0",
+            ScreenCheckOutcome.FAIL,
+            when,
+            "never showed an empty composer within 60 s",
+            "idle",
+            str(Path("/s/claude-2.1.400")),
+        ),
+    }
+    lines = screen_check_lines(
+        records,
+        checkable=("claude", "codex", "opencode"),
+        unchecked={"cursor-agent": "needs a login"},
+    )
+    assert lines == {
+        "claude": (
+            "2.1.400: FAIL at idle (never showed an empty composer within 60 s);"
+            " screens in /s/claude-2.1.400 · checked 2026-12-06 17:40 UTC by remote-agents 0.77.0"
+        ),
+        "codex": "0.174.0: PASS · checked 2026-12-06 17:40 UTC by remote-agents 0.77.0",
+        "opencode": "not checked yet",
+        "cursor-agent": "not checked: needs a login",
+    }
+
+    bare = _healthy_doctor()
+    reported = _healthy_doctor(screen_checks=lines)
+    assert "screen_checks" not in bare
+    assert reported["screen_checks"] == lines
+    assert reported["healthy"] == bare["healthy"]
+
+
+def test_the_installed_doctor_reads_the_screen_check_record(tmp_path) -> None:
+    """Read through the same ledger the service writes, and Cursor named by its descriptor."""
+    from datetime import UTC, datetime
+
+    from remote_agents.adapters.tmux.screen_check import JsonScreenCheckLedger
+    from remote_agents.bootstrap import _screen_check_lines
+    from remote_agents.ports.screen_check import ScreenCheckOutcome, ScreenCheckRecord
+    from remote_agents.production import ProductionPaths
+
+    paths = ProductionPaths.for_home(tmp_path)
+    JsonScreenCheckLedger(paths.state_directory / "screen-checks.json").write(
+        ScreenCheckRecord(
+            "codex",
+            "0.174.0",
+            "0.77.0",
+            ScreenCheckOutcome.PASS,
+            datetime(2026, 12, 6, 17, 40, tzinfo=UTC),
+        )
+    )
+    lines = _screen_check_lines(paths)
+    assert lines["codex"].startswith("0.174.0: PASS")
+    assert lines["claude"] == lines["opencode"] == "not checked yet"
+    assert lines["cursor-agent"] == "not checked: needs a login"

@@ -1,12 +1,15 @@
 """Technology-neutral health reporting for configured core dependencies."""
 
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC
 from typing import Literal
 
 from remote_agents.application.health import health_report
 from remote_agents.domain.conversations import ProfileResumeCapability
 from remote_agents.domain.profiles import ProfileCompatibility
+from remote_agents.ports.screen_check import ScreenCheckOutcome, ScreenCheckRecord
 from remote_agents.ports.service_supervisor import LivenessMeaning, SupervisorKind
 
 #: Whose label decides whether a pane can start a sandbox, in the order the fixes must run:
@@ -135,6 +138,7 @@ def production_doctor(
     permission_failures: int | None = None,
     sandbox: tuple[SandboxReading, ...] | None = None,
     opencode_plugin: str | None = None,
+    screen_checks: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """Render the installed service's non-secret dependency health report.
 
@@ -321,8 +325,47 @@ def production_doctor(
         # composition root (DEC-015). A folder git could not be asked about is its own row,
         # `git: ...`; None -- the store unreadable, or the listing past its bound -- omits it.
         report["worktrees"] = [" · ".join(row) for row in worktrees]
+    if screen_checks is not None:
+        # Whether remote-agents can read each installed agent's screens, as the service last
+        # checked them (`application/screen_checks.py`). A report, never a verdict (DEC-002): an
+        # agent that failed still launches, and only messages to it are refused.
+        report["screen_checks"] = dict(screen_checks)
     report.update(profile_doctor(profiles))
     return report
+
+
+def screen_check_lines(
+    records: Mapping[str, ScreenCheckRecord],
+    *,
+    checkable: tuple[str, ...],
+    unchecked: Mapping[str, str],
+) -> dict[str, str]:
+    """One line per agent: what its last screen check read, or why there is none.
+
+    `checkable` names the agents that declare a check, `unchecked` the others with the reason.
+    """
+    lines: dict[str, str] = {}
+    for profile in checkable:
+        record = records.get(profile)
+        if record is None:
+            lines[profile] = "not checked yet"
+            continue
+        if record.outcome is ScreenCheckOutcome.PASS:
+            verdict = "PASS"
+        elif record.outcome is ScreenCheckOutcome.FAIL:
+            verdict = f"FAIL at {record.step} ({record.reason})"
+            if record.captures is not None:
+                verdict += f"; screens in {record.captures}"
+        else:
+            verdict = f"not checked: {record.reason}"
+        when = record.checked_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+        lines[profile] = (
+            f"{record.agent_version}: {verdict} · checked {when} "
+            f"by remote-agents {record.remote_agents_version}"
+        )
+    for profile, reason in unchecked.items():
+        lines[profile] = f"not checked: {reason}"
+    return lines
 
 
 _SANDBOX_FIXES: dict[str, tuple[str, str]] = {

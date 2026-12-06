@@ -656,6 +656,57 @@ arrive after its turn ends. The automated drill is
 `REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest tests/live/test_prompt_relay.py -q -ra`, on a
 scratch tmux server. It spends a few short agent turns, so a plain run skips it.
 
+## Screen checks after an agent update
+
+An agent update can change its screen so remote-agents no longer reads it. Codex 0.174 did on
+2026-12-04: every message to it was refused with "the agent's screen wasn't recognised" until
+the owner tried the bot. The service now checks for this itself.
+
+**What runs.** Two minutes after `serve` starts, then hourly, the service reads each agent's
+`--version`. For an agent version, or a remote-agents version, it has not checked, it starts
+that agent in a throwaway folder under `~/.local/state/remote-agents/screen-checks/run-*/`:
+
+- its own home, with a dummy key or none and, where the agent asks, the project marked trusted;
+- `env -i` with only `PATH`, `TERM`, `HOME`, the XDG folders and the agent's own variables;
+- a tmux server of its own (`ra-screen-check-*`), never `remote-agents`.
+
+It then reads three screens with the same checks the relay and the thread binder use before
+they press `Enter`:
+
+1. **idle**: the empty composer reads IDLE;
+2. **draft**: a fixed text typed key by key reads as a draft that may be sent;
+3. **shell** (Codex and Claude): after a fresh start, a pasted `!true …` line reads as shell mode.
+
+`Enter` is never pressed, so no turn runs, no quota is spent and no login is read. The server and
+the run folder are removed at the end. Cursor is not checked: it needs a login (OD-1).
+
+**What you see.** Nothing, when the screens read. When one does not, one Telegram message:
+
+> ⚠ Codex 0.175.0 changed its screen. remote-agents 0.77.0 can't read it, so messages to Codex
+> sessions will be refused until remote-agents is updated. Screens saved in
+> ~/.local/state/remote-agents/screen-checks/codex-0.175.0.
+
+The message is deleted when a later check of that agent reads PASS. That happens after a
+remote-agents upgrade (a new version re-checks every agent) or after the agent updates again.
+
+**Reading the captures.** The folder holds one `<step>.txt` per step reached (and `.ansi`, the
+styled capture the patterns read), plus `result.txt` naming the failed step and why. The last
+file is the screen nobody could read: compare it with `tests/fixtures/panes/<agent>/` to see
+what changed, add it there as a fixture, and fix the agent's `ComposerScreen`.
+
+**Checking by hand.** `remote-agents doctor` prints `screen_checks`, one line per agent: the
+version, `PASS` or `FAIL at <step> (<why>); screens in <folder>`, and when it was checked. It
+also shows `not checked yet` before the first pass, and `not checked: needs a login` for Cursor.
+The record is `~/.local/state/remote-agents/screen-checks.json`. Deleting it makes the next
+pass check every agent again. Running the check yourself, from a checkout:
+
+```bash
+REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest -q tests/live/test_screen_check_live.py
+```
+
+A failed check is an alert, never a gate (DEC-002, DEC-155): the agent still launches, and
+only messages to it are refused, as they would be anyway.
+
 ## Scheduled sessions
 
 Schedules are rows in the domain store (`schedules`, migration 17). Only the bot's service fires

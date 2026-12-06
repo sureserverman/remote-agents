@@ -122,3 +122,22 @@ def test_the_owner_server_and_logins_are_untouched(tmp_path) -> None:
     assert _owner_sessions() == sessions
     assert _mtimes() == mtimes
     assert _sockets() == sockets
+
+
+@pytest.mark.parametrize(
+    ("printed", "version"),
+    [
+        ("codex-cli 0.174.0", "0.174.0"),
+        ("2.1.337 (Claude Code)", "2.1.337"),
+        ("1.19.3", "1.19.3"),
+        ("2026.12.04-3564be9", "2026.12.04-3564be9"),
+    ],
+)
+def test_an_installed_agent_is_known_by_its_version_number(printed, version) -> None:
+    """The alert says `Codex 0.175.0`, not `Codex codex-cli 0.175.0`."""
+    from remote_agents.adapters.tmux.screen_check import installed_agents
+
+    found = installed_agents(
+        lambda name: Path(f"/bin/{name}"), run_version=lambda argv: printed + "\n"
+    )
+    assert {agent.version for agent in found.values()} == {version}

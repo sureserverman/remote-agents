@@ -1001,7 +1001,30 @@ def _doctor_report(paths: ProductionPaths, config, drift: dict[str, object]) -> 
         claude_limits_source=_claude_limits_source_line(config),
         cursor_limits_source=_cursor_limits_source_line(config),
         schedule_zone=schedule_zone_line(),
+        screen_checks=_screen_check_lines(paths),
     )
+
+
+def _screen_check_lines(paths: ProductionPaths) -> dict[str, str] | None:
+    """What the service's screen check last read for each agent, from the record it keeps.
+
+    Read only: `doctor` never runs a check itself, because a check starts real agents for up to
+    a minute each. A record that cannot be read costs this line and never the report."""
+    from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.adapters.tmux.screen_check import JsonScreenCheckLedger
+    from remote_agents.application.doctor import screen_check_lines
+    from remote_agents.ports.screen_check import NO_RECIPE
+
+    try:
+        descriptors = provider_descriptors()
+        return screen_check_lines(
+            JsonScreenCheckLedger(paths.state_directory / "screen-checks.json").read(),
+            checkable=tuple(str(d.profile_id) for d in descriptors if d.screen_check is not None),
+            unchecked={str(d.profile_id): NO_RECIPE for d in descriptors if d.screen_check is None},
+        )
+    except Exception:
+        _LOG.exception("could not read the screen-check record")
+        return None
 
 
 def _claude_limits_source_line(config) -> str:

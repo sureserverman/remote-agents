@@ -22,6 +22,9 @@ if TYPE_CHECKING:
 
 _NOTHING: Mapping[str, str] = MappingProxyType({})
 
+NO_RECIPE = "needs a login"
+"""What a descriptor declaring no `ScreenCheck` means, in the owner's words."""
+
 
 @dataclass(frozen=True, slots=True)
 class ScreenCheck:

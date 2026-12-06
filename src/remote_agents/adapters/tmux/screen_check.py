@@ -43,6 +43,7 @@ from remote_agents.adapters.tmux.profiles import probe_profiles
 from remote_agents.domain.profiles import closed_profiles
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.screen_check import (
+    NO_RECIPE,
     InstalledAgent,
     ScreenCheck,
     ScreenCheckOutcome,
@@ -99,7 +100,7 @@ class TmuxScreenChecker:
     ) -> ScreenCheckResult:
         recipe = descriptor.screen_check
         if recipe is None:
-            return ScreenCheckResult(ScreenCheckOutcome.NOT_CHECKED, "needs a login")
+            return ScreenCheckResult(ScreenCheckOutcome.NOT_CHECKED, NO_RECIPE)
         if descriptor.composer is None:
             return ScreenCheckResult(ScreenCheckOutcome.NOT_CHECKED, "declares no composer")
         self._root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -322,8 +323,16 @@ def _save(captures: Path, step: str, capture: str) -> None:
     (captures / f"{step}.txt").write_text(unstyled(capture), encoding="utf-8")
 
 
-def installed_agents(resolve: Callable[[str], Path | None]) -> dict[str, InstalledAgent]:
-    """Each curated agent found by `resolve`, with the version its `--version` prints.
+#: The version number in a `--version` line: `codex-cli 0.174.0`, `2.1.337 (Claude Code)`.
+_VERSION_NUMBER = re.compile(r"\d+(?:\.\d+)+[\w.+-]*")
+
+
+def installed_agents(
+    resolve: Callable[[str], Path | None],
+    *,
+    run_version: Callable[[tuple[str, ...]], str] | None = None,
+) -> dict[str, InstalledAgent]:
+    """Each curated agent found by `resolve`, with the version number its `--version` prints.
 
     Blocking (each probe is bounded at 5 s); an agent not found, or whose version cannot be
     read, is left out, and so is not checked."""
@@ -332,9 +341,13 @@ def installed_agents(resolve: Callable[[str], Path | None]) -> dict[str, Install
         executable = resolve(definition.executable)
         if executable is None:
             continue
-        (probed,) = probe_profiles((definition,), resolve=lambda _name, path=executable: path)
+        (probed,) = probe_profiles(
+            (definition,), resolve=lambda _name, path=executable: path, run_version=run_version
+        )
         if probed.version is not None:
-            found[str(definition.profile_id)] = InstalledAgent(executable, probed.version)
+            number = _VERSION_NUMBER.search(probed.version)
+            version = probed.version if number is None else number.group(0)
+            found[str(definition.profile_id)] = InstalledAgent(executable, version)
     return found
 
 
