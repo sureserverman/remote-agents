@@ -132,4 +132,7 @@ def descriptor(
         adopt_template=None,
         # Never measured writing a handoff note where asked (BL-119), so not offered.
         note_rollover=False,
+        # 2026.12.04 refuses a dummy `CURSOR_API_KEY` ("The provided API key is invalid") and
+        # asks for a login without one (2026-12-06), so its screens are never checked (OD-1).
+        screen_check=None,
     )

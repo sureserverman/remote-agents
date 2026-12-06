@@ -13,6 +13,7 @@ from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
 from remote_agents.adapters.agents.claude.usage_api import ClaudeUsageApiReader
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.ports.provider_descriptor import ComposerScreen, ProviderDescriptor, TrustDialog
+from remote_agents.ports.screen_check import ScreenCheck
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
 
@@ -164,4 +165,19 @@ def descriptor(
         # Asked to write a handoff note at a path, then to read one (BL-119); measured by
         # Sub-plan 5 Task 2.6 on a real session.
         note_rollover=True,
+        # Measured 2026-12-06 on 2.1.337: onboarding done, the dummy key's last 20 characters
+        # approved and the project trusted reach the composer, under a 401 notice about remote
+        # managed settings. Nothing is submitted, so the key is never sent.
+        screen_check=ScreenCheck(
+            files={
+                ".claude.json": (
+                    '{"hasCompletedOnboarding": true, '
+                    '"customApiKeyResponses": '
+                    '{"approved": ["00000000000000000000"], "rejected": []}, '
+                    '"projects": {"{project}": {"hasTrustDialogAccepted": true}}}\n'
+                ),
+            },
+            environment={"ANTHROPIC_API_KEY": "sk-ant-screen-check-00000000000000000000"},
+            shell=True,
+        ),
     )

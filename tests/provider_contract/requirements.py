@@ -64,6 +64,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "thread_permissions": (UNSUPPORTED, "no permission presets; the registry declares None"),
         "daemon": (UNSUPPORTED, "turns run in the pane; the registry declares None"),
         "action_required_title": (UNSUPPORTED, "its hooks see every ask; draws no approval title"),
+        "screen_check": (SUPPORTED, "dummy key approved, project trusted; 2.1.337, 2026-12-06"),
     },
     "codex": {
         "permission_presets": (SUPPORTED, "four closed permission presets, applied after launch"),
@@ -85,6 +86,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "thread_permissions": (SUPPORTED, "thread/settings/update on the shared daemon"),
         "daemon": (SUPPORTED, "the shared app-server daemon, named by its pid file"),
         "action_required_title": (SUPPORTED, "the approval title its watcher infers asks from"),
+        "screen_check": (SUPPORTED, "dummy auth.json, project trusted; 0.174.0, 2026-12-06"),
     },
     "opencode": {
         "permission_presets": (UNSUPPORTED, "no curated permission preset mapping"),
@@ -112,6 +114,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "thread_permissions": (UNSUPPORTED, "no permission presets; the registry declares None"),
         "daemon": (UNSUPPORTED, "turns run in the pane; the registry declares None"),
         "action_required_title": (UNSUPPORTED, "its hooks see every ask; draws no approval title"),
+        "screen_check": (SUPPORTED, "reaches its composer with no login; 1.19.3, 2026-12-06"),
     },
     "cursor-agent": {
         "permission_presets": (UNSUPPORTED, "no curated permission preset mapping"),
@@ -136,5 +139,6 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "thread_permissions": (UNSUPPORTED, "no permission presets; the registry declares None"),
         "daemon": (UNSUPPORTED, "turns run in the pane; the registry declares None"),
         "action_required_title": (UNSUPPORTED, "its hooks see every ask; draws no approval title"),
+        "screen_check": (UNSUPPORTED, "needs a login (OD-1); the registry declares None"),
     },
 }

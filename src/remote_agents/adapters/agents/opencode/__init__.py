@@ -17,6 +17,7 @@ from remote_agents.ports.provider_descriptor import (
     ComposerScreen,
     ProviderDescriptor,
 )
+from remote_agents.ports.screen_check import ScreenCheck
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
 
@@ -99,4 +100,7 @@ def descriptor() -> ProviderDescriptor:
         adopt_template=None,
         # Never measured writing a handoff note where asked (BL-119), so not offered.
         note_rollover=False,
+        # Measured 2026-12-06 on 1.19.3: it reaches its composer with no login at all. Its
+        # shell mode was never measured (`composer.shell` is None), so only the draft is read.
+        screen_check=ScreenCheck(),
     )

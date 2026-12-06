@@ -77,6 +77,10 @@ import typing
 #: It did not move on 2026-11-20 for the same plan's Task 3.1 (BL-146): `owner_dialogs`, the
 #: dialogs only the owner may answer, is a field of `ComposerScreen`, beside the `dialogs` each
 #: of them must also be; it is pinned in `test_dialog_wordings_live_in_their_verticals.py`.
+#: It moved 18 -> 19 on 2026-12-06 by the plan `2026-12-06-screen-change-hardening-plan.md`
+#: (Task 2.1), which grew the capability half: `screen_check` is how to start the agent with no
+#: login, so the service can read a new version's screens before the owner meets them. A real
+#: `None`: Cursor refuses a dummy key and asks for a login, so it is never checked (OD-1).
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
@@ -92,6 +96,7 @@ _CAPABILITY_FIELDS = (
     "thread_permissions",
     "daemon",
     "action_required_title",
+    "screen_check",
 )
 _RESERVATION_FIELDS = ("reserved_keys",)
 _FLAG_FIELDS = ("note_rollover",)

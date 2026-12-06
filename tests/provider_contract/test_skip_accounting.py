@@ -61,7 +61,11 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # claude, opencode and cursor-agent, whose turns run in the pane (BL-147, DEC-140).
     # 16 -> 19 on 2026-11-20: `action_required_title` joined the capability set, declared
     # unsupported for claude, opencode and cursor-agent, whose hooks see every ask (BL-131).
-    assert expected_skips() == 19, (
+    # 19 -> 20 on 2026-12-06: `screen_check` joined the capability set, declared unsupported
+    # for cursor-agent, which needs a login (OD-1; Task 2.1 of the screen-change-hardening plan).
+    # The live run, re-summed that day, reported 24 SKIPPED tests from these 20 declarations:
+    # opencode's `trust_dialog` skips two tests and cursor-agent's `screen_check` four.
+    assert expected_skips() == 20, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

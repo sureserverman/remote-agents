@@ -27,6 +27,7 @@ from remote_agents.ports.provider_descriptor import (
     ProviderDescriptor,
     TrustDialog,
 )
+from remote_agents.ports.screen_check import ScreenCheck
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
 
@@ -196,4 +197,16 @@ def descriptor() -> ProviderDescriptor:
         # Asked to write a handoff note at a path, then to read one (BL-119); measured by
         # Sub-plan 5 Task 2.6 on a real session.
         note_rollover=True,
+        # Measured 2026-12-06 on 0.174.0: a dummy key and a trusted project reach the idle
+        # composer; with the daemon off, the pane runs its own app server and nothing outlives
+        # it. Nothing is submitted, so the key is never sent.
+        screen_check=ScreenCheck(
+            files={
+                ".codex/auth.json": '{"OPENAI_API_KEY": "sk-screen-check-not-a-key"}\n',
+                ".codex/config.toml": '[projects."{project}"]\ntrust_level = "trusted"\n',
+            },
+            environment={"CODEX_HOME": "{home}/.codex"},
+            arguments=("-c", "features.daemon_auto_start=false"),
+            shell=True,
+        ),
     )

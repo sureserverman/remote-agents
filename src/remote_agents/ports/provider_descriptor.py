@@ -39,6 +39,7 @@ from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
 from remote_agents.ports.limit_screen import LimitScreen
+from remote_agents.ports.screen_check import ScreenCheck
 from remote_agents.ports.thread_permissions import ThreadPermissions
 
 
@@ -548,6 +549,13 @@ class ProviderDescriptor:
     Codex's alone (BL-034, DEC-063): its hooks see no native local approval, so the title watcher
     infers the ask from this title. Matched from the start of the title. Terminal metadata, not
     an upstream contract: a later release that drops it yields no inferred activity (BL-131)."""
+
+    screen_check: ScreenCheck | None = None
+    """How to start the agent with no login so a new version's screens can be checked, or None
+    when it cannot reach its composer without one.
+
+    Codex, Claude and OpenCode reach it with a dummy key or none (measured 2026-12-06); Cursor
+    refuses a dummy key and asks for a login, so it declares None and is never checked (OD-1)."""
 
     reserved_keys: frozenset[str] = frozenset()
     """The tmux key names this provider's own agent binds, which a console must pass through.
