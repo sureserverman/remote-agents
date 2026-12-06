@@ -255,9 +255,10 @@ class ThreadBinder:
         # Refused means nothing was typed, so this try must not count. Minted and left, it
         # read after a restart as a line that may have landed: two upgrades while a session
         # sat on Codex's hook review used up both tries without typing once (triz, 2026-12-06).
+        # Forgotten first: whatever the record now holds, the next line is minted afresh.
+        attempt.nonce = None
         try:
             await asyncio.to_thread(self._bindings.release, key, retry=attempt.retry)
-            attempt.nonce = None
         except Exception:
             _LOG.exception("could not record that %s typed nothing", session_id)
         if delivery.reason in (PromptReason.BUSY, PromptReason.BUSY_ON_SCREEN):
