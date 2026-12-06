@@ -42,6 +42,8 @@ _SHELL_MODE = {
     "codex/composed_shell_mode",
     "codex/composed_shell_mode_0158",
     "codex/composed_shell_mode_0169_wrapped",
+    "codex/composed_shell_mode_0174",
+    "codex/composed_shell_mode_0174_wrapped",
 }
 
 
@@ -200,6 +202,26 @@ def test_codex_may_submit_a_whole_shell_line_over_a_wrapped_footer() -> None:
         " --nonce abc"
     )
 
+    assert shell_line_refusal(screen, _descriptor("codex"), line) is None
+
+
+def test_codex_reads_a_draft_back_over_its_0174_rule() -> None:
+    """0.174 draws a rule between the draft and the footer (`idle_0174.md`)."""
+    screen = (_PANES / "codex" / "composed_0174_wrapped.txt").read_text(encoding="utf-8")
+
+    assert composer_draft(screen, _descriptor("codex")) == "first line of a draft\nsecond line"
+
+
+@pytest.mark.parametrize("name", ["composed_shell_mode_0174", "composed_shell_mode_0174_wrapped"])
+def test_codex_may_submit_a_whole_shell_line_over_its_0174_rule(name: str) -> None:
+    """The binder's line on 0.174, whole on one row and wrapped over two."""
+    screen = (_PANES / "codex" / f"{name}.txt").read_text(encoding="utf-8")
+    line = (
+        "!/usr/bin/true bind-thread --activity-dir /tmp/a/very/long/path/to/the/activity/"
+        "directory/of/remote-agents --session 95f007f9 --nonce abc"
+    )
+
+    assert in_shell_mode(screen, _descriptor("codex"))
     assert shell_line_refusal(screen, _descriptor("codex"), line) is None
 
 

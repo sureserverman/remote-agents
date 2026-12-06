@@ -1,0 +1,44 @@
+
+  >_ OpenAI Codex (v0.174.0)
+     ~/dev/ai-tools/triz
+
+  To get started, describe a task or try one of these commands:
+
+  /init - create an AGENTS.md file with instructions for Codex
+  /status - show current session configuration
+  /permissions - choose what Codex is allowed to do
+  /model - choose what model and reasoning effort to use
+  /review - review any changes and find issues
+
+⚠ Heads up, you have less than 25% of your weekly limit left. Run /status for a breakdown.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                      ⚠ weekly limit: 14% left · resets at 7:59 AM on 10 Dec · /status
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-6.2-Astra high · ~/dev/ai-tools/triz · Ready · Read Only · Ask for approval · Context 0% used · 5h 100% left · weekly 14% left
+  ← for agents · ? for shortcuts                                                                                                                              ⚠ 1 warning · f2 to view

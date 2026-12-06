@@ -1,0 +1,24 @@
+
+  >_ OpenAI Codex (v0.174.0)
+     /tmp/claude-1000/s/209417037616/scratchpad/drill174/out/w-80/…/narrow/work
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+! /usr/bin/true bind-thread --activity-dir /tmp/a/very/long/path/to/the/
+  activity/directory/of/remote-agents --session 95f007f9 --nonce abc
+────────────────────────────────────────────────────────────────────────────────
+  GPT-6.2-Sol default · /tmp/claude-1000/s/209417037616/scratchpad/drill174/out/
+  w-80/the/longer/path/so/the/footer/wraps/when/narrow/work
+                                                                     Shell mode
