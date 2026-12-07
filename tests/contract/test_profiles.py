@@ -329,7 +329,15 @@ def _captures() -> dict[str, str]:
 CURRENT_DIALOG_CAPTURES = {
     "claude": frozenset({"panes/claude/dialog_trust.txt"}),
     "codex": frozenset({"trust_dialogs/codex.txt"}),
-    "cursor-agent": frozenset({"trust_dialogs/cursor-agent.txt", "panes/cursor/dialog_trust.txt"}),
+    "cursor-agent": frozenset(
+        {
+            "trust_dialogs/cursor-agent.txt",
+            "panes/cursor/dialog_trust.txt",
+            # Cursor 2026.12.04's dialog at full width. Its 50-column twin wraps the box and
+            # reads as no dialog, which `grok_migration/terminal.json` records as UNKNOWN.
+            "grok_migration/current_trust_100.txt",
+        }
+    ),
 }
 
 
