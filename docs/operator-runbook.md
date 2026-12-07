@@ -437,6 +437,17 @@ desktop exported its display has none to give, and a session launched earlier ke
 `systemctl --user restart remote-agents.service`, then launch a new session. With a display set,
 a tool may open a browser or a dialog on the desktop instead of printing a link.
 
+#### Files an agent creates are readable only by the owner
+
+**Symptom.** In a managed session `umask` prints `0077`. A file the agent creates is `0600` and a
+folder is `0700`, so a build, a package or another account cannot read them, and a test that
+expects an ordinary file mode fails only there. Older versions let the agent inherit the
+service's `UMask=0077`.
+
+The session runner now sets `0022` just before it starts the agent (DEC-159). The service keeps
+`0077`, so its own files stay owner-only. A session launched earlier keeps `0077`: close it and
+launch or resume it again. The console's own panes are not agents and keep `0077`.
+
 ### Health checks — macOS
 
 ```bash

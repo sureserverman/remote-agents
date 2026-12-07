@@ -11,6 +11,16 @@ from typing import NoReturn
 from remote_agents.domain.models import ProfileId, SessionId
 from remote_agents.ports.argv_text import NonEchoingArgumentParser
 
+#: The file mode mask an agent starts with (DEC-159).
+#:
+#: The service runs under 0077 so that the bot's own files are owner-only, and a pane inherits
+#: the mask of the service that started the tmux server. An agent does the owner's work in the
+#: owner's projects, and there 0077 is wrong: a checkout, a build tree or a package it creates
+#: cannot be read by anything but the owner, and a test that expects an ordinary file mode
+#: fails only inside a managed session. 0022 is what a terminal opened by hand gives. It is set
+#: here, in the last process before the agent, so nothing the service itself writes is widened.
+_AGENT_UMASK = 0o022
+
 
 @dataclass(frozen=True, slots=True)
 class LaunchIntent:
@@ -68,6 +78,7 @@ def run_session(session_id: SessionId, intent_directory: Path) -> NoReturn:
     """Replace this fixed runner with the validated profile executable and argv."""
     intent = load_intent(session_id, intent_directory)
     os.chdir(intent.cwd)
+    os.umask(_AGENT_UMASK)
     os.execvpe(intent.executable, intent.argv, intent.environment)
     raise AssertionError("execvpe must not return")
 
