@@ -1,0 +1,33 @@
+
+  /fixture/workspace                                                        0 / 256k │ [Dashboard]
+
+
+     ❯ Reply with only the word offline.                                                11:09 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   ⠹ Connection failed | Retrying (attempt 7)… 27s                                    2m45s [stop]
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                            │
+  ╰────────────────────────────────────────────────────────────── Grok 4.7 (high) · auto-review ─╯
+
+  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts                                  [unified]

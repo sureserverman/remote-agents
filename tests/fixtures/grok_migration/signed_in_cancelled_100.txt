@@ -1,0 +1,33 @@
+
+  /fixture/workspace                                                      17k / 256k │ [Dashboard]
+
+
+     ❯ Write the integers from 1 to 400, each on its own line, with no other text.      11:05 PM
+
+                                                  ▲
+     241
+     242
+     243
+     244
+     245
+     246
+     247
+     248
+     249
+     250
+     251
+     252
+     253
+     254
+     255
+
+     256                                                                                11:05 PM
+
+     Turn cancelled by user in 5.0s.
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                            │
+  ╰──────────────────────────────────────────────────────────────────────────── Grok 4.7 (high) ─╯
+
+  Shift+Tab:mode  │  Ctrl+x:shortcuts                                                    [unified]

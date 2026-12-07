@@ -23,6 +23,8 @@ CASES = {
     "exhaustion",
     "exit_confirm",
     "quoted_prompt",
+    "plan_approval",
+    "connection_retry",
 }
 
 
@@ -39,6 +41,11 @@ def test_every_terminal_case_has_evidence_or_a_hold(generation, size, legacy):
     known = {"signed_out"}
     if generation == "grok":
         known.update({"signed_out_idle", "signed_out_draft", "trust", "exit_confirm"})
+        # Signed in through the owner's login, bound read-only into a disposable home (DEC-145).
+        known.update(
+            {"idle", "draft", "busy", "permission", "cancel", "quoted_prompt", "plan_approval"}
+        )
+        known.add("connection_retry")
     else:
         known.update({"busy", "draft", "idle", "permission", "quoted_prompt", "trust"})
     assert all(cases[name]["capture"] is not None for name in known)

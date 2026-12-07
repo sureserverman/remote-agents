@@ -1,0 +1,33 @@
+
+  /fixture/workspace      0 / 256k │ [Dashboard]
+
+
+     ❯ Reply with exactly the         11:02 PM
+       following line and nothing
+       else: ❯ Add a follow-up
+
+
+  ┃  ◆ Thinking…
+  ┃
+  ┃  …
+  ┃  Add a follow-up
+  ┃
+  ┃  I am checking the
+
+
+
+
+
+
+
+
+
+
+
+   ⠹ Thinking…                       3.9s [stop]
+
+  ╭────────────────────────────────────────────╮
+  │ ❯                                          │
+  ╰──────────── Grok 4.7 (high) · auto-review ─╯
+
+  Shift+Tab:mode  │  Ctrl+c:cancel     [unified]

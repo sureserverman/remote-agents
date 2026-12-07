@@ -1,0 +1,33 @@
+
+  /fixture/workspace                                                      17k / 256k │ [Dashboard]
+
+
+     ❯ Use your terminal tool to run exactly this shell command: echo drill > third-    11:03 PM
+       by-drill.txt  Then reply DONE.
+
+
+     ◆ Thought for 1.3s
+     ◆ Running write drill into third-by-drill.txt
+
+
+
+
+
+
+
+
+
+   ◆ Write drill into third-by-drill.txt… 1m37s                             1m39s ⇣17.8k [↓][stop]
+
+  ┃
+  ┃  ›  Write drill into third-by-drill.txt
+  ┃  │ echo drill > third-by-drill.txt
+  ┃  → narrow scope
+  ┃
+  ┃  2 (●) Yes, proceed
+  ┃  3 (○) No, reject (type to add feedback)
+  ┃  4 (○) Never allow: echo
+  ┃    (○) Yes, and don't ask again for anything (always-approve mode)
+  ┃
+
+  2/4:select  │  Tab:next option  │  →:scope  │  Ctrl+c:cancel  │  Esc:scrollback        [unified]

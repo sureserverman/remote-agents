@@ -1,0 +1,33 @@
+
+  ╭─ plan.md ──────────────────────────── [↗] ─╮
+  │1 Subagent addition                         │
+  │2                                           │
+  │3 Plan mode cannot start a subagent. After  │
+  │  you confirm and switch to Agent mode:     │
+  │4                                           │
+  │5 • Call the Task tool once, with a general-│
+  │  purpose subagent and no model override.   │
+  │6 • Ask it only: what is 17 plus 25?        │
+  │7 • Reply with nothing except the subagent's│
+  │  numeric answer (42).                      │
+  │                                            │
+  │                                            │
+  │                                            │
+  │                                            │
+  │                                            │
+  │                                            │
+  │                                            │
+  │                                            │
+  │                                            │
+  │                                            │
+  │                                            │
+  │                                            │
+  │                                            │
+  │────────────────────────────────────────────│
+  │      a approve  |  s request changes       │
+  ╰────────────────────────────────────────────╯
+  ╭────────────────────────────────────────────╮
+  │ ❯ Build anything                           │
+  ╰────────── Grok 4.7 (high) · plan approval ─╯
+
+  c:comment  │  y:copy plan            [unified]

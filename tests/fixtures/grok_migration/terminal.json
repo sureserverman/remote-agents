@@ -112,6 +112,20 @@
         ],
         "action": "read only the final composer",
         "legacy_state": "IDLE"
+      },
+      "plan_approval": {
+        "build": "2026.12.04-3564be9",
+        "width": 100,
+        "origin": "unobserved",
+        "action": "withhold queue release",
+        "capture": null
+      },
+      "connection_retry": {
+        "build": "2026.12.04-3564be9",
+        "width": 100,
+        "origin": "unobserved",
+        "action": "withhold queue release",
+        "capture": null
       }
     },
     "narrow": {
@@ -226,6 +240,20 @@
         ],
         "action": "read only the final composer",
         "legacy_state": "IDLE"
+      },
+      "plan_approval": {
+        "build": "2026.12.04-3564be9",
+        "width": 50,
+        "origin": "unobserved",
+        "action": "withhold queue release",
+        "capture": null
+      },
+      "connection_retry": {
+        "build": "2026.12.04-3564be9",
+        "width": 50,
+        "origin": "unobserved",
+        "action": "withhold queue release",
+        "capture": null
       }
     }
   },
@@ -274,37 +302,55 @@
       "idle": {
         "build": "2.0.13",
         "width": 100,
-        "origin": "unobserved",
-        "action": "withhold prompt submission",
-        "capture": null
+        "origin": "Private Linux tmux, signed in via read-only owner login (DEC-145), 2026-12-07",
+        "capture": "grok_migration/signed_in_idle_100.txt",
+        "markers": [
+          "Welcome to the new Grok Build",
+          "auto-review"
+        ],
+        "action": "type only after an idle composer read-back"
       },
       "draft": {
         "build": "2.0.13",
         "width": 100,
-        "origin": "unobserved",
-        "action": "preserve draft",
-        "capture": null
+        "origin": "Private Linux tmux, signed in via read-only owner login (DEC-145), 2026-12-07",
+        "capture": "grok_migration/signed_in_draft_100.txt",
+        "markers": [
+          "draft marker only"
+        ],
+        "action": "preserve draft"
       },
       "busy": {
         "build": "2.0.13",
         "width": 100,
-        "origin": "unobserved",
-        "action": "withhold queue release",
-        "capture": null
+        "origin": "Private Linux tmux, signed in via read-only owner login (DEC-145), 2026-12-07",
+        "capture": "grok_migration/signed_in_busy_100.txt",
+        "markers": [
+          "Ctrl+c:cancel",
+          "[stop]"
+        ],
+        "action": "withhold queue release; the composer still accepts input mid-turn"
       },
       "permission": {
         "build": "2.0.13",
         "width": 100,
-        "origin": "unobserved",
-        "action": "withhold automatic reply",
-        "capture": null
+        "origin": "Private Linux tmux, signed in via read-only owner login (DEC-145), 2026-12-07",
+        "capture": "grok_migration/signed_in_permission_100.txt",
+        "markers": [
+          "Yes, proceed",
+          "No, reject"
+        ],
+        "action": "owner permission decision; a reject ends the turn with StopCancelled"
       },
       "cancel": {
         "build": "2.0.13",
         "width": 100,
-        "origin": "unobserved",
-        "action": "withhold queue release",
-        "capture": null
+        "origin": "Private Linux tmux, signed in via read-only owner login (DEC-145), 2026-12-07",
+        "capture": "grok_migration/signed_in_cancelled_100.txt",
+        "markers": [
+          "Turn cancelled by user"
+        ],
+        "action": "withhold queue release; one Ctrl+C on an empty prompt cancelled the turn"
       },
       "exhaustion": {
         "build": "2.0.13",
@@ -326,9 +372,33 @@
       "quoted_prompt": {
         "build": "2.0.13",
         "width": 100,
-        "origin": "unobserved",
-        "action": "withhold prompt submission",
-        "capture": null
+        "origin": "Private Linux tmux, signed in via read-only owner login (DEC-145), 2026-12-07",
+        "capture": "grok_migration/signed_in_quoted_prompt_100.txt",
+        "markers": [
+          "\u276f Add a follow-up"
+        ],
+        "action": "classify by the final composer, never by a quoted marker"
+      },
+      "plan_approval": {
+        "build": "2.0.13",
+        "width": 100,
+        "origin": "Private Linux tmux, signed in via read-only owner login (DEC-145), 2026-12-07",
+        "capture": "grok_migration/signed_in_plan_approval_100.txt",
+        "markers": [
+          "plan approval"
+        ],
+        "action": "withhold queue release while the plan approval card holds the keyboard; Stop end_turn fired with it open"
+      },
+      "connection_retry": {
+        "build": "2.0.13",
+        "width": 100,
+        "origin": "Private Linux tmux, signed in via read-only owner login (DEC-145), 2026-12-07",
+        "capture": "grok_migration/signed_in_connection_retry_100.txt",
+        "markers": [
+          "Connection failed",
+          "[stop]"
+        ],
+        "action": "withhold queue release; offline turns retry while busy and fired no StopFailure in 2.5 minutes"
       }
     },
     "narrow": {
@@ -375,37 +445,55 @@
       "idle": {
         "build": "2.0.13",
         "width": 50,
-        "origin": "unobserved",
-        "action": "withhold prompt submission",
-        "capture": null
+        "origin": "Private Linux tmux, signed in via read-only owner login (DEC-145), 2026-12-07",
+        "capture": "grok_migration/signed_in_idle_50.txt",
+        "markers": [
+          "Welcome to the new Grok Build",
+          "auto-review"
+        ],
+        "action": "type only after an idle composer read-back"
       },
       "draft": {
         "build": "2.0.13",
         "width": 50,
-        "origin": "unobserved",
-        "action": "preserve draft",
-        "capture": null
+        "origin": "Private Linux tmux, signed in via read-only owner login (DEC-145), 2026-12-07",
+        "capture": "grok_migration/signed_in_draft_50.txt",
+        "markers": [
+          "draft marker only"
+        ],
+        "action": "preserve draft"
       },
       "busy": {
         "build": "2.0.13",
         "width": 50,
-        "origin": "unobserved",
-        "action": "withhold queue release",
-        "capture": null
+        "origin": "Private Linux tmux, signed in via read-only owner login (DEC-145), 2026-12-07",
+        "capture": "grok_migration/signed_in_busy_50.txt",
+        "markers": [
+          "Ctrl+c:cancel",
+          "[stop]"
+        ],
+        "action": "withhold queue release; the composer still accepts input mid-turn"
       },
       "permission": {
         "build": "2.0.13",
         "width": 50,
-        "origin": "unobserved",
-        "action": "withhold automatic reply",
-        "capture": null
+        "origin": "Private Linux tmux, signed in via read-only owner login (DEC-145), 2026-12-07",
+        "capture": "grok_migration/signed_in_permission_50.txt",
+        "markers": [
+          "Yes, proceed",
+          "No, reject"
+        ],
+        "action": "owner permission decision; a reject ends the turn with StopCancelled"
       },
       "cancel": {
         "build": "2.0.13",
         "width": 50,
-        "origin": "unobserved",
-        "action": "withhold queue release",
-        "capture": null
+        "origin": "Private Linux tmux, signed in via read-only owner login (DEC-145), 2026-12-07",
+        "capture": "grok_migration/signed_in_cancelled_50.txt",
+        "markers": [
+          "Turn cancelled by user"
+        ],
+        "action": "withhold queue release; one Ctrl+C on an empty prompt cancelled the turn"
       },
       "exhaustion": {
         "build": "2.0.13",
@@ -427,9 +515,33 @@
       "quoted_prompt": {
         "build": "2.0.13",
         "width": 50,
-        "origin": "unobserved",
-        "action": "withhold prompt submission",
-        "capture": null
+        "origin": "Private Linux tmux, signed in via read-only owner login (DEC-145), 2026-12-07",
+        "capture": "grok_migration/signed_in_quoted_prompt_50.txt",
+        "markers": [
+          "\u276f Add a follow-up"
+        ],
+        "action": "classify by the final composer, never by a quoted marker"
+      },
+      "plan_approval": {
+        "build": "2.0.13",
+        "width": 50,
+        "origin": "Private Linux tmux, signed in via read-only owner login (DEC-145), 2026-12-07",
+        "capture": "grok_migration/signed_in_plan_approval_50.txt",
+        "markers": [
+          "plan approval"
+        ],
+        "action": "withhold queue release while the plan approval card holds the keyboard; Stop end_turn fired with it open"
+      },
+      "connection_retry": {
+        "build": "2.0.13",
+        "width": 50,
+        "origin": "Private Linux tmux, signed in via read-only owner login (DEC-145), 2026-12-07",
+        "capture": "grok_migration/signed_in_connection_retry_50.txt",
+        "markers": [
+          "Connection failed",
+          "[stop]"
+        ],
+        "action": "withhold queue release; offline turns retry while busy and fired no StopFailure in 2.5 minutes"
       }
     }
   }

@@ -41,6 +41,7 @@ Grok completion delivery and queued submissions remain on hold.
 | --- | --- | --- |
 | Cursor `2026.12.04-3564be9`, 100 and 50 columns | Sign-in, trust, idle, draft, busy, permission and quoted-placeholder captures. The narrow trust screen classified as unknown. | Attach for narrow trust. Preserve any existing draft and use the final composer to identify idle. |
 | Grok Build `2.0.13`, 100 and 50 columns | Esc reached signed-out operation on a default launch. An explicit session-ID launch stayed on the sign-in screen. Trust offered y/n. A draft remained visible after ❯. Ctrl+D twice from empty signed-out idle exited. | Treat sign-in and signed-out operation as manual. Hold automatic trust, input and exit until signed-in controls are qualified. |
+| Grok Build `2.0.13` signed in, 100 and 50 columns | Captured: idle, draft, busy, permission, cancelled, plan approval and offline retry. The composer stays open during a turn. Busy screens show `Ctrl+c:cancel` and `[stop]`. One Esc does not clear a draft. Two Esc presses within 800 ms clear it, and so does one idle Ctrl+C. One Ctrl+C on an empty prompt cancelled a running turn. The second Ctrl+D quit only when sent promptly after the "press again" notice. Shift+Tab cycled auto-review, always-approve, an unlabelled mode, plan and ask. | Identify idle by the final composer and the absence of `Ctrl+c:cancel`. An empty ❯ composer alone is not idle. Read the screen back between the two Ctrl+D presses. |
 | Grok idle quit | Three simultaneous fixture roots in one workspace had distinct session IDs at startup. Exiting B, unmanaged U, then A produced Stop and SessionEnd for each root's own ID. Each Stop had a reason and lacked status. | Withhold completion and queue release on these events. |
 | Native hook installation | Grok's inspector found one owned grouped Stop alongside an enabled Claude Stop. It did not list the flat Cursor Stop in this configuration. Removing the Grok entry preserved both other files. | Use the explicit Grok installer only for qualification. Keep the legacy hooks for surviving Cursor panes. |
 | Limits and rollback | This host enables Cursor's usage API. A disposable copy of the legacy CLI required sign-in before its channel updater would switch. | Preserve the enabled quota view. Rehearse the forward and inverse switch with the signed-in canary before live cutover. |
@@ -52,11 +53,10 @@ The pinned Linux x86-64 Grok binary reported commit `c886b8920efa` and matched t
 unified feed reported 2.0.13 at the time of measurement.
 
 The concurrency drill used two fixture-labelled tmux roots and a third without a managed
-session variable. Production supervisor binding, restart recovery, parent versus child
-completion, queue delivery, and the signed-in permission, cancellation and exhaustion
-cases still require evidence. The operator supplies the normal local Grok sign-in.
-The migration executor owns the remaining matrix checks. An unavailable exhaustion
-case keeps automatic draft resubmission on hold.
+session variable. The signed-in drill ran the owner's login read-only in a disposable home
+(DEC-145); the owner's file was unchanged after every run. Exhaustion was not observed, so
+automatic draft resubmission stays on hold. Production supervisor binding, restart recovery
+of the real service and queue delivery are qualified by later tasks.
 
 **Claude's** Remote Control — the *pane* action — is available only for a live managed
 `claude` pane. Enable and Disable each require confirmation and use the qualified in-pane

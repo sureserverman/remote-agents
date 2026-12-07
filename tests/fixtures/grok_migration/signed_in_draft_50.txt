@@ -1,0 +1,33 @@
+
+  /fixture/workspace      0 / 256k │ [Dashboard]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭────────────────────────────────────────────╮
+  │ ❯ draft marker only, do not send           │
+  ╰──────────── Grok 4.7 (high) · auto-review ─╯
+
+  Enter:send  │  Alt+Enter:newline     [unified]
