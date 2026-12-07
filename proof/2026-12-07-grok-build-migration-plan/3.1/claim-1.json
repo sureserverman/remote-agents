@@ -1,0 +1,35 @@
+{
+ "baseline": {
+  "elapsed_s": 0.9,
+  "exit": 0,
+  "tail": ".........                                                                [100%]\n9 passed in 0.37s"
+ },
+ "break_patch": "--- a/src/remote_agents/adapters/agents/hook_settings.py\n+++ b/src/remote_agents/adapters/agents/hook_settings.py\n@@ -565,8 +565,6 @@\n         return False\n     return all(\n         isinstance(entry, dict)\n-        and set(entry) == {\"command\", \"type\"}\n-        and entry[\"type\"] == \"command\"\n         and isinstance(entry[\"command\"], str)\n         and _runs_our_command(entry[\"command\"], provider)\n         for entry in entries\n",
+ "build": null,
+ "created": "2026-12-07T19:12:59+00:00",
+ "fingerprint": "bfb1d3d17c506bd3116f70907c7c35d96d5d063259b0bc7cdb38f0a79cb0ffc8",
+ "index": 1,
+ "kind": "claim",
+ "named_break": null,
+ "no_build_reason": "The Python tests import the source directly.",
+ "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-07-grok-build-migration-plan.md",
+ "red": {
+  "elapsed_s": 0.9,
+  "exit": 1,
+  "tail": "E         -     \"Stop\": [\nE         -       {...\nE         \nE         ...Full output truncated (10 lines hidden), use '-vv' to show\n\ntests/unit/adapters/agents/cursor/test_grok_hooks.py:94: AssertionError\n_____ test_remove_preserves_owner_entries_with_a_matching_command[fields2] _____\n\ntmp_path = PosixPath('/tmp/pytest-of-user/pytest-255/test_remove_preserves_owner_en2')\nfields = {'type': 'command', 'timeout': 30}\n\n    @pytest.mark.parametrize(\"fields\", [{}, {\"type\": \"http\"}, {\"type\": \"command\", \"timeout\": 30}])\n    def test_remove_preserves_owner_entries_with_a_matching_command(tmp_path, fields):\n        path = tmp_path / \"hooks.json\"\n        entry = {\n            **fields,\n            \"command\": registry.agent_event_command(Path(sys.executable), provider=\"grok\"),\n        }\n        original = json.dumps({\"hooks\": {\"Stop\": [{\"hooks\": [entry]}]}}, indent=2) + \"\\n\"\n        path.write_text(original)\n        registry.install_agent_hooks(path, provider=\"grok\")\n        registry.remove_agent_hooks(path, provider=\"grok\")\n>       assert path.read_text() == original\nE       assert '{}\\n' == '{\\n  \"hooks\"...  ]\\n  }\\n}\\n'\nE         \nE         - {\nE         + {}\nE         ?  +\nE         -   \"hooks\": {\nE         -     \"Stop\": [\nE         -       {...\nE         \nE         ...Full output truncated (11 lines hidden), use '-vv' to show\n\ntests/unit/adapters/agents/cursor/test_grok_hooks.py:94: AssertionError\n=========================== short test summary info ============================\nFAILED tests/unit/adapters/agents/cursor/test_grok_hooks.py::test_remove_preserves_owner_entries_with_a_matching_command[fields0]\nFAILED tests/unit/adapters/agents/cursor/test_grok_hooks.py::test_remove_preserves_owner_entries_with_a_matching_command[fields1]\nFAILED tests/unit/adapters/agents/cursor/test_grok_hooks.py::test_remove_preserves_owner_entries_with_a_matching_command[fields2]\n3 failed, 6 passed in 0.42s"
+ },
+ "schema": 2,
+ "shell": "bash",
+ "task": "3.1",
+ "test": ".venv/bin/pytest -q tests/unit/adapters/agents/cursor/test_grok_hooks.py",
+ "text": "Install twice, upgrade, remove twice and simulate a partial write in a disposable home with foreign Grok, Claude and flat Cursor hooks. Verify the native grouped hook appears once in `grok inspect --json`, doctor detects a missing or unusable entry, legacy hooks still work, and uninstall preserves unrelated bytes and permissions. Test symlinks, malformed config and paths with spaces.",
+ "touched": [
+  "src/remote_agents/adapters/agents/hook_settings.py"
+ ],
+ "touched_blobs": {
+  "src/remote_agents/adapters/agents/hook_settings.py": "76a2f5e067e0d381c9f09aa723e9711db2cf1ec0"
+ },
+ "witness_blobs": {
+  "tests/unit/adapters/agents/cursor/test_grok_hooks.py": "76cbd1dd1744e4b3d6dcd2b768c9fbb0247d4b00"
+ }
+}
