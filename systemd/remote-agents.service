@@ -12,9 +12,6 @@ RestartSec=5s
 TimeoutStopSec=30s
 KillMode=process
 UMask=0077
-NoNewPrivileges=yes
-RestrictSUIDSGID=yes
-LockPersonality=yes
 
 [Install]
 WantedBy=default.target

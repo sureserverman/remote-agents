@@ -74,7 +74,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.78.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.79.1"
 remote-agents onboard --install-daemon
 ```
 
@@ -186,7 +186,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.78.0 bash
+  | REMOTE_AGENTS_VERSION=v0.79.1 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -412,6 +412,41 @@ remote-agents doctor   # its 'sandbox' entry reads: 'line': 'sandbox: ok'
 ```
 
 Re-enter the console afterwards so its surface panes are drawn again.
+
+#### `sudo` and setgid files in a managed session
+
+**Symptom.** In a managed session `sudo` fails with `The "no new privileges" flag is set`, or a
+`chmod` that sets a setgid bit is refused. `grep NoNewPrivs /proc/self/status` prints `1` there.
+Older units set `NoNewPrivileges=`, `RestrictSUIDSGID=` and `LockPersonality=` on the service, and
+every pane inherited them through the dedicated tmux server. The unit no longer sets them.
+
+**The fix.** Re-run `remote-agents onboard --install-daemon` to write the current unit. A pane
+gets the change only from a tmux server started after that, so do the restart above. In a new
+session `grep NoNewPrivs /proc/self/status` then prints `0`.
+
+#### The user bus, the keyring, the display and the SSH agent in a managed session
+
+**Symptom.** In a managed session `systemctl --user` fails with `Failed to connect to bus`, `gh`
+cannot read its token from the keyring, a password dialog never appears on the desktop, or `ssh`
+finds no agent. Older versions gave an agent six variables and none of the login session's.
+
+An agent now also gets `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`,
+`WAYLAND_DISPLAY`, `XAUTHORITY` and `SSH_AUTH_SOCK`, each only when the process that launched it
+has one (DEC-158). The values are read when that process started. A service started before the
+desktop exported its display has none to give, and a session launched earlier keeps what it got:
+`systemctl --user restart remote-agents.service`, then launch a new session. With a display set,
+a tool may open a browser or a dialog on the desktop instead of printing a link.
+
+#### Files an agent creates are readable only by the owner
+
+**Symptom.** In a managed session `umask` prints `0077`. A file the agent creates is `0600` and a
+folder is `0700`, so a build, a package or another account cannot read them, and a test that
+expects an ordinary file mode fails only there. Older versions let the agent inherit the
+service's `UMask=0077`.
+
+The session runner now sets `0022` just before it starts the agent (DEC-159). The service keeps
+`0077`, so its own files stay owner-only. A session launched earlier keeps `0077`: close it and
+launch or resume it again. The console's own panes are not agents and keep `0077`.
 
 ### Health checks — macOS
 

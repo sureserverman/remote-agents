@@ -50,3 +50,33 @@ def test_nothing_outside_the_allowlist_reaches_the_agent() -> None:
     )
 
     assert set(curated) == {"HOME", "TERM"}
+
+
+_LOGIN_SESSION = {
+    "XDG_RUNTIME_DIR": "/run/user/1000",
+    "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
+    "DISPLAY": ":0",
+    "WAYLAND_DISPLAY": "wayland-0",
+    "XAUTHORITY": "/run/user/1000/.mutter-Xwaylandauth.ABC123",
+    "SSH_AUTH_SOCK": "/run/user/1000/keyring/ssh",
+}
+
+
+def test_the_owners_login_session_reaches_the_agent_by_address() -> None:
+    """Without these a pane had no user bus, no keyring, no desktop dialog and no SSH agent.
+
+    `systemctl --user` failed with "Failed to connect to bus", and `gh` could not read its
+    token, in a session whose service had every one of these variables. Each is the address of
+    a socket or file the owner's user can already open, which is why it may pass and a
+    credential may not.
+    """
+    curated = _curated_environment({"HOME": "/home/owner", **_LOGIN_SESSION})
+
+    assert {name: curated[name] for name in _LOGIN_SESSION} == _LOGIN_SESSION
+
+
+def test_a_login_session_address_is_never_invented() -> None:
+    """A composer started before the desktop exported its display has none to pass on."""
+    curated = _curated_environment({"HOME": "/home/o", "SSH_AUTH_SOCK": "/tmp/agent.sock"})
+
+    assert set(curated) == {"HOME", "TERM", "SSH_AUTH_SOCK"}

@@ -81,10 +81,8 @@ def test_a_unit_hardened_like_the_service_can_start_bwrap(tmp_path: Path) -> Non
 
     (artifact,) = SystemdSupervisor(home=tmp_path).artifacts()
     properties = _confinement_properties(artifact.content)
-    # The three that must stay are in the set, so this cannot pass by reading nothing.
-    assert {"NoNewPrivileges=yes", "RestrictSUIDSGID=yes", "LockPersonality=yes"} <= set(
-        properties
-    ), properties
+    # The one that stays is in the set, so this cannot pass by reading nothing.
+    assert "UMask=0077" in properties, properties
 
     command = ["systemd-run", "--user", "--wait", "--collect", "--quiet", "--pipe"]
     for prop in properties:
@@ -103,4 +101,43 @@ def test_a_unit_hardened_like_the_service_can_start_bwrap(tmp_path: Path) -> Non
     assert completed.returncode == 0, (
         f"bwrap could not start under {properties}: "
         f"exit {completed.returncode}, stderr {completed.stderr.strip()!r}"
+    )
+
+
+def test_a_unit_set_up_like_the_service_keeps_sudo_and_setgid_usable(tmp_path: Path) -> None:
+    """A pane inherits the service's process attributes, so the unit must leave these two alone.
+
+    `NoNewPrivs` set on the service stops `sudo` in every managed session, and a seccomp filter
+    from `RestrictSUIDSGID=` refuses a `chmod` that sets a setgid bit. The contract test names
+    the three directives known to do this; this one asks the kernel, so a different directive
+    that implies `NoNewPrivs` in a user unit turns it red too.
+    """
+    if not _user_manager_answers():
+        pytest.skip("no systemd user manager answers here (needs XDG_RUNTIME_DIR and a login)")
+
+    (artifact,) = SystemdSupervisor(home=tmp_path).artifacts()
+    properties = _confinement_properties(artifact.content)
+    assert "UMask=0077" in properties, properties
+
+    probe = (
+        'grep "^NoNewPrivs:" /proc/self/status; d=$(mktemp -d) && '
+        'if chmod 2755 "$d"; then echo setgid:ok; else echo setgid:refused; fi; rmdir "$d"'
+    )
+    command = ["systemd-run", "--user", "--wait", "--collect", "--quiet", "--pipe"]
+    for prop in properties:
+        command += ["-p", prop]
+    command += ["sh", "-c", probe]
+    completed = subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+        env=os.environ.copy(),
+        stdin=subprocess.DEVNULL,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.split() == ["NoNewPrivs:", "0", "setgid:ok"], (
+        f"under {properties}: {completed.stdout!r} {completed.stderr.strip()!r}"
     )

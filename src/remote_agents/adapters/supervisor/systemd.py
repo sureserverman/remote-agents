@@ -106,6 +106,12 @@ delete on the strength of a claim that this project once installed it.
 #: DEC-140). In a user unit each needs a user namespace, and on Ubuntu that puts the service in
 #: AppArmor's `unprivileged_userns` profile, which every pane inherits -- so Codex's `bwrap`
 #: sandbox could not start. Putting either back brings that failure back.
+#:
+#: `NoNewPrivileges`, `RestrictSUIDSGID` and `LockPersonality` were dropped on purpose too. The
+#: dedicated tmux server is the service's child, so every pane inherited them: `sudo` could not
+#: work in a managed session, and `RestrictSUIDSGID` refused a `chmod` that sets a setgid bit.
+#: All three go together, because in a user unit each of the last two sets `NoNewPrivs` by
+#: itself (measured on systemd 255 with transient `systemd-run --user` units).
 _UNIT_TEMPLATE = """\
 [Unit]
 Description=Remote Agents private Telegram control plane
@@ -121,9 +127,6 @@ RestartSec=5s
 TimeoutStopSec=30s
 KillMode=process
 UMask=0077
-NoNewPrivileges=yes
-RestrictSUIDSGID=yes
-LockPersonality=yes
 
 [Install]
 WantedBy=default.target
