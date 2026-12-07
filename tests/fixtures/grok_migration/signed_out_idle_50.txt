@@ -1,0 +1,33 @@
+
+  /fixture/workspace
+
+
+
+                  ⠀⠀⠀⠀⢀⣠⣴⣦⣄⡀⠀⠀⠀⠀
+                  ⠀⣀⣤⣶⣿⣿⣿⣿⣿⣿⣶⣤⣀⠀
+                  ⠀⣿⣶⣤⣀⠀⠀⠀⠀⠀⠀⢠⣿⠀
+                  ⠀⣿⣿⣿⣿⣷⣦⠀⠀⠀⣰⣿⣿⠀
+                  ⠀⣿⣿⣿⣿⣿⣿⠀⠀⣰⣿⣿⣿⠀
+                  ⠀⠉⠛⠿⣿⣿⣿⠀⣼⣿⠿⠛⠉⠀
+                  ⠀⠀⠀⠀⠈⠙⠻⠞⠋⠁⠀⠀⠀⠀
+
+
+ Signed out: /feedback works, and /login signs in.
+
+  Resume session                          ctrl+r
+  New worktree                            ctrl+w
+  Changelog
+  Quit                                    ctrl+q
+
+
+
+
+
+
+
+
+  ╭────────────────────────────────────────────╮
+  │ ❯                                          │
+  ╰─────────────────────── Auto · auto-review ─╯
+
+                    Grok Build  2.0.13 [unified]

@@ -1,0 +1,13 @@
+
+  Cursor Agent
+  v2026.12.04-3564be9
+  Tip: Cursor CLI is now Grok Build! Run `cursor-agent update` to switch.
+
+
+
+
+  → fixture draft
+
+
+  Auto
+  /tmp/workspace · main

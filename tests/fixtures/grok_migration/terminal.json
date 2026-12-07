@@ -1,0 +1,436 @@
+{
+  "cursor": {
+    "normal": {
+      "signed_out": {
+        "build": "2026.12.04-3564be9",
+        "width": 100,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/legacy_signed_out_100.txt",
+        "markers": [
+          "Press any key to log in"
+        ],
+        "action": "hold for owner login"
+      },
+      "signed_out_idle": {
+        "build": "2026.12.04-3564be9",
+        "width": 100,
+        "origin": "unobserved",
+        "action": "hold input",
+        "capture": null
+      },
+      "signed_out_draft": {
+        "build": "2026.12.04-3564be9",
+        "width": 100,
+        "origin": "unobserved",
+        "action": "preserve draft",
+        "capture": null
+      },
+      "trust": {
+        "build": "2026.12.04-3564be9",
+        "width": 100,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/current_trust_100.txt",
+        "markers": [
+          "Trust this workspace"
+        ],
+        "action": "hold for owner trust",
+        "legacy_state": "DIALOG"
+      },
+      "idle": {
+        "build": "2026.12.04-3564be9",
+        "width": 100,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/current_idle_100.txt",
+        "markers": [
+          "Plan, search, build anything"
+        ],
+        "action": "read empty composer",
+        "legacy_state": "IDLE"
+      },
+      "draft": {
+        "build": "2026.12.04-3564be9",
+        "width": 100,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/current_draft_100.txt",
+        "markers": [
+          "fixture draft"
+        ],
+        "action": "preserve draft",
+        "legacy_state": "COMPOSING"
+      },
+      "busy": {
+        "build": "2026.12.04-3564be9",
+        "width": 100,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/current_busy_100.txt",
+        "markers": [
+          "ctrl+c to stop"
+        ],
+        "action": "withhold queue release",
+        "legacy_state": "BUSY"
+      },
+      "permission": {
+        "build": "2026.12.04-3564be9",
+        "width": 100,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/current_permission_100.txt",
+        "markers": [
+          "Run this command?"
+        ],
+        "action": "hold for owner approval",
+        "legacy_state": "DIALOG"
+      },
+      "cancel": {
+        "build": "2026.12.04-3564be9",
+        "width": 100,
+        "origin": "unobserved",
+        "action": "withhold queue release",
+        "capture": null
+      },
+      "exhaustion": {
+        "build": "2026.12.04-3564be9",
+        "width": 100,
+        "origin": "unobserved",
+        "action": "withhold draft resubmission",
+        "capture": null
+      },
+      "exit_confirm": {
+        "build": "2026.12.04-3564be9",
+        "width": 100,
+        "origin": "unobserved",
+        "action": "withhold automatic exit",
+        "capture": null
+      },
+      "quoted_prompt": {
+        "build": "2026.12.04-3564be9",
+        "width": 100,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/current_quoted_prompt_100.txt",
+        "markers": [
+          "\u2192 Plan, search, build anything",
+          "\u2192 Add a follow-up"
+        ],
+        "action": "read only the final composer",
+        "legacy_state": "IDLE"
+      }
+    },
+    "narrow": {
+      "signed_out": {
+        "build": "2026.12.04-3564be9",
+        "width": 50,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/legacy_signed_out_50.txt",
+        "markers": [
+          "Press any key to log in"
+        ],
+        "action": "hold for owner login"
+      },
+      "signed_out_idle": {
+        "build": "2026.12.04-3564be9",
+        "width": 50,
+        "origin": "unobserved",
+        "action": "hold input",
+        "capture": null
+      },
+      "signed_out_draft": {
+        "build": "2026.12.04-3564be9",
+        "width": 50,
+        "origin": "unobserved",
+        "action": "preserve draft",
+        "capture": null
+      },
+      "trust": {
+        "build": "2026.12.04-3564be9",
+        "width": 50,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/current_trust_50.txt",
+        "markers": [
+          "Trust this workspace"
+        ],
+        "action": "withhold automatic trust",
+        "legacy_state": "UNKNOWN"
+      },
+      "idle": {
+        "build": "2026.12.04-3564be9",
+        "width": 50,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/current_idle_50.txt",
+        "markers": [
+          "Plan, search, build anything"
+        ],
+        "action": "read empty composer",
+        "legacy_state": "IDLE"
+      },
+      "draft": {
+        "build": "2026.12.04-3564be9",
+        "width": 50,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/current_draft_50.txt",
+        "markers": [
+          "fixture draft"
+        ],
+        "action": "preserve draft",
+        "legacy_state": "COMPOSING"
+      },
+      "busy": {
+        "build": "2026.12.04-3564be9",
+        "width": 50,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/current_busy_50.txt",
+        "markers": [
+          "ctrl+c to stop"
+        ],
+        "action": "withhold queue release",
+        "legacy_state": "BUSY"
+      },
+      "permission": {
+        "build": "2026.12.04-3564be9",
+        "width": 50,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/current_permission_50.txt",
+        "markers": [
+          "Run this command?"
+        ],
+        "action": "hold for owner approval",
+        "legacy_state": "DIALOG"
+      },
+      "cancel": {
+        "build": "2026.12.04-3564be9",
+        "width": 50,
+        "origin": "unobserved",
+        "action": "withhold queue release",
+        "capture": null
+      },
+      "exhaustion": {
+        "build": "2026.12.04-3564be9",
+        "width": 50,
+        "origin": "unobserved",
+        "action": "withhold draft resubmission",
+        "capture": null
+      },
+      "exit_confirm": {
+        "build": "2026.12.04-3564be9",
+        "width": 50,
+        "origin": "unobserved",
+        "action": "withhold automatic exit",
+        "capture": null
+      },
+      "quoted_prompt": {
+        "build": "2026.12.04-3564be9",
+        "width": 50,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/current_quoted_prompt_50.txt",
+        "markers": [
+          "\u2192 Plan, search, build anything",
+          "\u2192 Add a follow-up"
+        ],
+        "action": "read only the final composer",
+        "legacy_state": "IDLE"
+      }
+    }
+  },
+  "grok": {
+    "normal": {
+      "signed_out": {
+        "build": "2.0.13",
+        "width": 100,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/signed_out_100.txt",
+        "markers": [
+          "Sign in with Cursor"
+        ],
+        "action": "hold for owner login"
+      },
+      "signed_out_idle": {
+        "build": "2.0.13",
+        "width": 100,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/signed_out_idle_100.txt",
+        "markers": [
+          "Signed out"
+        ],
+        "action": "hold for owner login"
+      },
+      "signed_out_draft": {
+        "build": "2.0.13",
+        "width": 100,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/signed_out_draft_100.txt",
+        "markers": [
+          "fixture draft"
+        ],
+        "action": "preserve draft"
+      },
+      "trust": {
+        "build": "2.0.13",
+        "width": 100,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/trust_100.txt",
+        "markers": [
+          "Yes, proceed"
+        ],
+        "action": "owner trust decision"
+      },
+      "idle": {
+        "build": "2.0.13",
+        "width": 100,
+        "origin": "unobserved",
+        "action": "withhold prompt submission",
+        "capture": null
+      },
+      "draft": {
+        "build": "2.0.13",
+        "width": 100,
+        "origin": "unobserved",
+        "action": "preserve draft",
+        "capture": null
+      },
+      "busy": {
+        "build": "2.0.13",
+        "width": 100,
+        "origin": "unobserved",
+        "action": "withhold queue release",
+        "capture": null
+      },
+      "permission": {
+        "build": "2.0.13",
+        "width": 100,
+        "origin": "unobserved",
+        "action": "withhold automatic reply",
+        "capture": null
+      },
+      "cancel": {
+        "build": "2.0.13",
+        "width": 100,
+        "origin": "unobserved",
+        "action": "withhold queue release",
+        "capture": null
+      },
+      "exhaustion": {
+        "build": "2.0.13",
+        "width": 100,
+        "origin": "unobserved",
+        "action": "withhold draft resubmission",
+        "capture": null
+      },
+      "exit_confirm": {
+        "build": "2.0.13",
+        "width": 100,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/exit_confirm_100.txt",
+        "markers": [
+          "again to quit"
+        ],
+        "action": "withhold automatic exit"
+      },
+      "quoted_prompt": {
+        "build": "2.0.13",
+        "width": 100,
+        "origin": "unobserved",
+        "action": "withhold prompt submission",
+        "capture": null
+      }
+    },
+    "narrow": {
+      "signed_out": {
+        "build": "2.0.13",
+        "width": 50,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/signed_out_50.txt",
+        "markers": [
+          "Sign in with Cursor"
+        ],
+        "action": "hold for owner login"
+      },
+      "signed_out_idle": {
+        "build": "2.0.13",
+        "width": 50,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/signed_out_idle_50.txt",
+        "markers": [
+          "Signed out"
+        ],
+        "action": "hold for owner login"
+      },
+      "signed_out_draft": {
+        "build": "2.0.13",
+        "width": 50,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/signed_out_draft_50.txt",
+        "markers": [
+          "fixture draft"
+        ],
+        "action": "preserve draft"
+      },
+      "trust": {
+        "build": "2.0.13",
+        "width": 50,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/trust_50.txt",
+        "markers": [
+          "Yes, proceed"
+        ],
+        "action": "owner trust decision"
+      },
+      "idle": {
+        "build": "2.0.13",
+        "width": 50,
+        "origin": "unobserved",
+        "action": "withhold prompt submission",
+        "capture": null
+      },
+      "draft": {
+        "build": "2.0.13",
+        "width": 50,
+        "origin": "unobserved",
+        "action": "preserve draft",
+        "capture": null
+      },
+      "busy": {
+        "build": "2.0.13",
+        "width": 50,
+        "origin": "unobserved",
+        "action": "withhold queue release",
+        "capture": null
+      },
+      "permission": {
+        "build": "2.0.13",
+        "width": 50,
+        "origin": "unobserved",
+        "action": "withhold automatic reply",
+        "capture": null
+      },
+      "cancel": {
+        "build": "2.0.13",
+        "width": 50,
+        "origin": "unobserved",
+        "action": "withhold queue release",
+        "capture": null
+      },
+      "exhaustion": {
+        "build": "2.0.13",
+        "width": 50,
+        "origin": "unobserved",
+        "action": "withhold draft resubmission",
+        "capture": null
+      },
+      "exit_confirm": {
+        "build": "2.0.13",
+        "width": 50,
+        "origin": "Private Linux tmux, 2026-12-07",
+        "capture": "grok_migration/exit_confirm_50.txt",
+        "markers": [
+          "again to quit"
+        ],
+        "action": "withhold automatic exit"
+      },
+      "quoted_prompt": {
+        "build": "2.0.13",
+        "width": 50,
+        "origin": "unobserved",
+        "action": "withhold prompt submission",
+        "capture": null
+      }
+    }
+  }
+}

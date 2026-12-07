@@ -1,0 +1,33 @@
+  Tip: Cursor CLI is now Grok Build! Run
+  `cursor-agent update` to switch.
+
+
+  Cursor Agent
+  v2026.12.04-3564be9
+  Tip: Cursor CLI is now Grok Build! Run `cursor-a
+gent update` to switch.
+
+
+
+  [fixture text redacted]
+  [fixture text redacted]
+
+
+
+  [fixture text redacted]
+  [fixture text redacted]
+
+
+ ⠀⠞ Working
+    Tip: Cursor CLI is now Grok Build! Run
+  `cursor-agent update` to switch.
+
+
+
+  → Add a follow-up
+                                  ctrl+c to stop
+
+
+
+  Auto
+  /tmp/workspace · main

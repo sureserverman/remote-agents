@@ -31,6 +31,33 @@ otherwise carries force alone.
 | `opencode` | `opencode` | executable must be present; local auth/trust stays local | `session list --format json`; enabled only after its JSON contract succeeds | `Ask anything...` interactive UI | Ctrl-C |
 | `cursor-agent` | `cursor-agent` | executable must be present; local auth/trust stays local | disabled: `ls` is interactive and has no structured safe identifier catalogue | `/quit` command selection and submit | `/quit`, Enter, Enter |
 
+### Cursor to Grok Build qualification, December 7, 2026
+
+The service currently launches the legacy Cursor generation. The migration branch has a
+separate native Grok hook installer. Its doctor result reports whether the entry is installed.
+Grok completion delivery and queued submissions remain on hold.
+
+| Fixture or operation | Observed result | Operator action |
+| --- | --- | --- |
+| Cursor `2026.12.04-3564be9`, 100 and 50 columns | Sign-in, trust, idle, draft, busy, permission and quoted-placeholder captures. The narrow trust screen classified as unknown. | Attach for narrow trust. Preserve any existing draft and use the final composer to identify idle. |
+| Grok Build `2.0.13`, 100 and 50 columns | Esc reached signed-out operation on a default launch. An explicit session-ID launch stayed on the sign-in screen. Trust offered y/n. A draft remained visible after ❯. Ctrl+D twice from empty signed-out idle exited. | Treat sign-in and signed-out operation as manual. Hold automatic trust, input and exit until signed-in controls are qualified. |
+| Grok idle quit | Three simultaneous fixture roots in one workspace had distinct session IDs at startup. Exiting B, unmanaged U, then A produced Stop and SessionEnd for each root's own ID. Each Stop had a reason and lacked status. | Withhold completion and queue release on these events. |
+| Native hook installation | Grok's inspector found one owned grouped Stop alongside an enabled Claude Stop. It did not list the flat Cursor Stop in this configuration. Removing the Grok entry preserved both other files. | Use the explicit Grok installer only for qualification. Keep the legacy hooks for surviving Cursor panes. |
+| Limits and rollback | This host enables Cursor's usage API. A disposable copy of the legacy CLI required sign-in before its channel updater would switch. | Preserve the enabled quota view. Rehearse the forward and inverse switch with the signed-in canary before live cutover. |
+
+The terminal matrix records each width, build, source, action and missing observation in
+`tests/fixtures/grok_migration/terminal.json`. Fixture text and paths were redacted.
+The pinned Linux x86-64 Grok binary reported commit `c886b8920efa` and matched the vendor SHA-256
+`1f7bb5405f8f23ccaa306f0333b5f2320edbd36177f6954befb5236f6d59879d`. The public
+unified feed reported 2.0.13 at the time of measurement.
+
+The concurrency drill used two fixture-labelled tmux roots and a third without a managed
+session variable. Production supervisor binding, restart recovery, parent versus child
+completion, queue delivery, and the signed-in permission, cancellation and exhaustion
+cases still require evidence. The operator supplies the normal local Grok sign-in.
+The migration executor owns the remaining matrix checks. An unavailable exhaustion
+case keeps automatic draft resubmission on hold.
+
 **Claude's** Remote Control — the *pane* action — is available only for a live managed
 `claude` pane. Enable and Disable each require confirmation and use the qualified in-pane
 interaction; a stale or unclassifiable capture fails closed. No other profile has a Remote

@@ -1,0 +1,32 @@
+
+  Cursor Agent
+  v2026.12.04-3564be9
+  Tip: Cursor CLI is now Grok Build! Run
+  `cursor-agent update` to switch.
+
+
+  [fixture text redacted]
+  [fixture text redacted]
+
+
+  → Plan, search, build anything
+
+
+  [fixture text redacted]
+  [fixture text redacted]
+
+
+  [fixture text redacted]
+
+  $ [command] Waiting for approval...
+
+──────────────────────────────────────────────────
+ $  [command] in .
+
+ Run this command?
+ Not in allowlist: [command]
+  → Run (once) (y)
+    Add Shell([command]) to allowlist? (tab)
+    Run Everything (shift+tab)
+    Skip & tell the agent what to do instead (esc
+  or n)

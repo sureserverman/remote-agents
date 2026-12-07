@@ -1,0 +1,33 @@
+
+  /fixture/workspace  [Dashboard]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭────────────────────────────────────────────╮
+  │ ❯ fixture draft                            │
+  ╰─────────────────────── Auto · auto-review ─╯
+
+  Enter:send  │  Alt+Enter:newline     [unified]

@@ -1,0 +1,33 @@
+
+  /fixture/workspace
+
+
+                  ⠀⠀⠀⠀⢀⣠⣴⣦⣄⡀⠀⠀⠀⠀
+                  ⠀⣀⣤⣶⣿⣿⣿⣿⣿⣿⣶⣤⣀⠀
+                  ⠀⣿⣶⣤⣀⠀⠀⠀⠀⠀⠀⢠⣿⠀
+                  ⠀⣿⣿⣿⣿⣷⣦⠀⠀⠀⣰⣿⣿⠀
+                  ⠀⣿⣿⣿⣿⣿⣿⠀⠀⣰⣿⣿⣿⠀
+                  ⠀⠉⠛⠿⣿⣿⣿⠀⣼⣿⠿⠛⠉⠀
+                  ⠀⠀⠀⠀⠈⠙⠻⠞⠋⠁⠀⠀⠀⠀
+
+
+   Do you trust the contents of this directory?
+        /fixture/workspace
+
+Grok Build may run or modify contents in this dire
+              posing security risks.
+
+          Yes, proceed                 y
+          No, quit                     n
+
+
+
+
+
+
+
+
+
+
+
+                    Grok Build  2.0.13 [unified]
