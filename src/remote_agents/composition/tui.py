@@ -70,7 +70,19 @@ class LocalRuntime:
 #:
 #: Deliberately tiny: the agent is launched through `os.execvpe`, which *replaces* the
 #: environment rather than adding to it, so this tuple is the whole world the process gets.
-_INHERITED_ENVIRONMENT = ("HOME", "LANG", "LC_ALL", "PATH", "TERM", "COLORTERM")
+#:
+#: The second row is the owner's login session, by address only: the user bus (`systemctl
+#: --user`, the keyring), the display (a password dialog on the desktop) and the SSH agent.
+#: Without them an agent could reach none of these, while a shell the owner opened by hand
+#: could (DEC-158). Each names a socket or a file this user can already open, so none is a
+#: secret. A composer that has no such variable passes none on, as with `COLORTERM`. The
+#: values are the composer's own, read when it started: a service started before the desktop
+#: session exported its display has none to give.
+_INHERITED_ENVIRONMENT = (
+    "HOME", "LANG", "LC_ALL", "PATH", "TERM", "COLORTERM",
+    "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
+    "SSH_AUTH_SOCK",
+)  # fmt: skip
 
 #: What `TERM` becomes when the composing process has none, and the values that count as none.
 #:

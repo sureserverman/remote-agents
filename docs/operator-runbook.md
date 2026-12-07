@@ -424,6 +424,19 @@ every pane inherited them through the dedicated tmux server. The unit no longer 
 gets the change only from a tmux server started after that, so do the restart above. In a new
 session `grep NoNewPrivs /proc/self/status` then prints `0`.
 
+#### The user bus, the keyring, the display and the SSH agent in a managed session
+
+**Symptom.** In a managed session `systemctl --user` fails with `Failed to connect to bus`, `gh`
+cannot read its token from the keyring, a password dialog never appears on the desktop, or `ssh`
+finds no agent. Older versions gave an agent six variables and none of the login session's.
+
+An agent now also gets `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`,
+`WAYLAND_DISPLAY`, `XAUTHORITY` and `SSH_AUTH_SOCK`, each only when the process that launched it
+has one (DEC-158). The values are read when that process started. A service started before the
+desktop exported its display has none to give, and a session launched earlier keeps what it got:
+`systemctl --user restart remote-agents.service`, then launch a new session. With a display set,
+a tool may open a browser or a dialog on the desktop instead of printing a link.
+
 ### Health checks — macOS
 
 ```bash
