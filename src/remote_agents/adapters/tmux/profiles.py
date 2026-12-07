@@ -48,6 +48,18 @@ _READINESS_MARKERS = {
     "opencode": "Ask anything",
     "cursor-agent": "Cursor",
 }
+#: Banners that prove the same start for a profile naming two programs. The `cursor-agent`
+#: alias runs Grok Build once the vendor's channel switch repoints it, and Grok draws
+#: `Grok Build` where Cursor drew `Cursor` (`tests/fixtures/grok_migration/`, 2026-12-07).
+_OTHER_READINESS_MARKERS = {
+    "cursor-agent": ("Grok Build",),
+}
+#: Fixed variables a profile's own launch adds, never read from anywhere. Grok Build also
+#: runs Claude- and Codex-format hooks, and this switch was measured to stop it running the
+#: Claude ones (Stage 1 handoff). Legacy Cursor ignores it.
+_PROFILE_ENVIRONMENT = {
+    "cursor-agent": {"GROK_CLAUDE_HOOKS_ENABLED": "0"},
+}
 #: The one readiness blocker: claude's *pre-trust* line, spelled here as a readiness fact.
 #:
 #: A readiness blocker is a string whose presence alone **answers** the launch: an agent that
@@ -210,12 +222,15 @@ def build_launch_profile(
     return LaunchProfile(
         str(executable),
         argv,
-        _with_session_identity(environment, session_id),
+        _with_session_identity(
+            environment | _PROFILE_ENVIRONMENT.get(str(definition.profile_id), {}), session_id
+        ),
         _READINESS_MARKERS[str(definition.profile_id)],
         definition.graceful_keys,
         _PRE_TRUST_SCREENS.get(str(definition.profile_id), ()),
         _TRUST_SETTLE_SECONDS.get(str(definition.profile_id), 0.0),
         _HANDSHAKE_MARKERS.get(str(definition.profile_id)),
+        _OTHER_READINESS_MARKERS.get(str(definition.profile_id), ()),
     )
 
 
@@ -292,7 +307,9 @@ def build_resume_profile(
     return LaunchProfile(
         str(executable),
         argv,
-        _with_session_identity(environment, session_id),
+        _with_session_identity(
+            environment | _PROFILE_ENVIRONMENT.get(str(definition.profile_id), {}), session_id
+        ),
         # A resumed agent never reprints the banner in _READINESS_MARKERS, so requiring one
         # here marked every resumed session failed once its startup window elapsed, while
         # its pane carried on working. Blockers still apply: those are drawn on resume too.

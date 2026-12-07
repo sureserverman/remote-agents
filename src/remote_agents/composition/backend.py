@@ -25,6 +25,7 @@ from remote_agents.adapters.agents.registry import (
     profiles_that_roll_over,
     profiles_that_roll_over_with_a_note,
     provider_descriptors,
+    read_cli_generation,
     usage_readers,
 )
 from remote_agents.adapters.agents.thread_binding import FileThreadBindings
@@ -33,6 +34,7 @@ from remote_agents.adapters.projects.registry import load_registry
 from remote_agents.adapters.projects.registry_writer import RegistryProjectRecorder
 from remote_agents.adapters.projects.workspace import FilesystemProjectWorkspace
 from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
+from remote_agents.adapters.sqlite.cli_generations import SQLiteCliGenerations
 from remote_agents.adapters.sqlite.database import watched_paths
 from remote_agents.adapters.sqlite.folder_bindings import SQLiteFolderBindings
 from remote_agents.adapters.sqlite.permission_bindings import SQLitePermissionBindings
@@ -42,6 +44,7 @@ from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.sqlite.worktree_store import SQLiteWorktreeStore
 from remote_agents.adapters.workflow.roots import acceptable_root
 from remote_agents.application.backend import Backend
+from remote_agents.application.cli_generations import GenerationBinder
 from remote_agents.application.conversations import ConversationService
 from remote_agents.application.hook_roster import HookRosterPublisher
 from remote_agents.application.host_remote_control import HostRemoteControlService
@@ -199,6 +202,17 @@ def _binding_requester(
             bindings.request(str(session_id))
 
     return request
+
+
+def generation_binder(connection, terminal) -> GenerationBinder:
+    """Bind `cursor-agent` sessions to the program their live pane runs (Stage 2).
+
+    One per composition that launches or reconciles. Each keeps its own memory of which panes
+    read as unverified; the binding itself is in the shared domain store.
+    """
+    return GenerationBinder(
+        SQLiteCliGenerations(connection), terminal.live_process_id, read_cli_generation
+    )
 
 
 def worktree_parts(connection) -> WorktreeParts:
@@ -598,6 +612,7 @@ def compose_backend(
             remote_control_defaults=dict.fromkeys(claude_default.profiles, claude_default),
             daemon_guards=dict.fromkeys(daemon_profiles, daemon_guard),
             before_pane=hook_roster.publish,
+            after_launch=generation_binder(connection, runtime.terminal).bind_launched,
             binding_verified=binding_verified,
             request_binding=_binding_requester(descriptors, paths.activity_directory),
             worktrees=worktrees.store if worktrees is not None else None,

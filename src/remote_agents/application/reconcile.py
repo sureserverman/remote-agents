@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -90,6 +91,8 @@ _ConfirmReady = Callable[[SessionId, ProfileId], Awaitable[TerminalObservation]]
 #: to the next pass. Short on purpose: a lock held longer than this belongs to a mutation that
 #: is either mid-flight (in which case this pass must not write anyway) or wedged (in which
 #: case waiting is how one stuck session takes the whole reconciliation loop with it).
+_LOG = logging.getLogger(__name__)
+
 _REPAIR_LOCK_TIMEOUT_SECONDS = 1.0
 
 #: The states whose pane showing a trust dialog leaves the record exactly where it is.
@@ -110,8 +113,13 @@ class ReconciliationService:
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         confirm_ready: _ConfirmReady | None = None,
         locks: SessionLocks | None = None,
+        after_pass: Callable[[tuple[TerminalObservation, ...]], Awaitable[None]] | None = None,
     ) -> None:
         self._store = store
+        # Offered every pass's observations once the pass has written its repairs: the CLI
+        # generation binder reads a live pane that has no binding yet (after a restart, or a
+        # row older than migration 29). Its failure is logged and never ends the pass.
+        self._after_pass = after_pass
         self._settle_after = settle_after
         self._now = now
         self._confirm_ready = confirm_ready
@@ -139,6 +147,11 @@ class ReconciliationService:
             event = await self._event_for(record, result)
             if event is not None:
                 await self._record_if_unchanged(record, event)
+        if self._after_pass is not None:
+            try:
+                await self._after_pass(observations)
+            except Exception:
+                _LOG.exception("the pass's follow-up failed")
         return results
 
     async def _record_if_unchanged(self, record: SessionRecord, event: LifecycleEvent) -> None:

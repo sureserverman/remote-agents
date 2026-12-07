@@ -1,0 +1,221 @@
+"""The CLI generation a `cursor-agent` session was verified to run (migration 29).
+
+Its own table, never a field on `sessions` (DEC-115's reason), immutable once written, and
+additive: a row from before the migration has no generation and reads as unverified.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import UTC, datetime
+
+import pytest
+
+from remote_agents.adapters.sqlite.cli_generations import SQLiteCliGenerations
+from remote_agents.adapters.sqlite.database import open_database
+from remote_agents.adapters.sqlite.migrations import MIGRATIONS, apply_migrations, current_version
+from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+from remote_agents.domain.cli_generation import CliGeneration, GenerationSource
+from remote_agents.domain.models import (
+    ProfileId,
+    ProjectId,
+    SessionDisplayIdentity,
+    SessionId,
+    SessionRecord,
+    SessionState,
+)
+
+
+def _record(session_id: SessionId, profile: str = "cursor-agent") -> SessionRecord:
+    return SessionRecord(
+        session_id,
+        ProjectId("opaque-editor"),
+        ProfileId(profile),
+        SessionDisplayIdentity("opaque-editor", profile, "regular", 1),
+        SessionState.RUNNING,
+        datetime.now(UTC),
+    )
+
+
+def _insert_raw(connection: sqlite3.Connection, session_id: SessionId) -> None:
+    with connection:
+        connection.execute(
+            "INSERT INTO sessions(session_id, project_id, profile_id, display_identity, state,"
+            " created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                str(session_id),
+                "opaque-editor",
+                "cursor-agent",
+                "opaque-editor · cursor-agent · regular · #1",
+                SessionState.RUNNING.value,
+                datetime.now(UTC).isoformat(),
+            ),
+        )
+
+
+def test_migration_29_adds_the_generation_table(tmp_path) -> None:
+    path = tmp_path / "sessions.sqlite3"
+    before = open_database(path, migrations=MIGRATIONS[:28])
+    assert current_version(before) == 28
+    before.close()
+
+    connection = open_database(path)
+
+    assert current_version(connection) == 29
+    assert connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_cli_generations'"
+    ).fetchone()
+
+
+async def test_a_bound_generation_is_read_back_and_carried_on_the_record(tmp_path) -> None:
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    store = SQLiteSessionStore(connection)
+    generations = SQLiteCliGenerations(connection)
+    grok, legacy = SessionId.new(), SessionId.new()
+    await store.save(_record(grok))
+    await store.save(_record(legacy))
+
+    assert await generations.bind(grok, CliGeneration.GROK, GenerationSource.LAUNCH) is (
+        CliGeneration.GROK
+    )
+    assert await generations.bind(legacy, CliGeneration.CURSOR, GenerationSource.RECOVERED) is (
+        CliGeneration.CURSOR
+    )
+
+    assert await generations.generation_of(grok) is CliGeneration.GROK
+    got = await store.get(grok)
+    assert got is not None and got.cli_generation is CliGeneration.GROK
+    listed = {record.session_id: record.cli_generation for record in await store.list()}
+    assert listed == {grok: CliGeneration.GROK, legacy: CliGeneration.CURSOR}
+
+
+async def test_a_second_bind_never_replaces_the_first(tmp_path) -> None:
+    """A pane's program cannot change, so a later, different reading is not believed."""
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    store = SQLiteSessionStore(connection)
+    generations = SQLiteCliGenerations(connection)
+    session_id = SessionId.new()
+    await store.save(_record(session_id))
+    await generations.bind(session_id, CliGeneration.CURSOR, GenerationSource.LAUNCH)
+
+    kept = await generations.bind(session_id, CliGeneration.GROK, GenerationSource.RECOVERED)
+
+    assert kept is CliGeneration.CURSOR
+    assert await generations.generation_of(session_id) is CliGeneration.CURSOR
+
+
+def test_the_table_refuses_an_update_and_an_unknown_value(tmp_path) -> None:
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    session_id = SessionId.new()
+    _insert_raw(connection, session_id)
+    with connection:
+        connection.execute(
+            "INSERT INTO session_cli_generations(session_id, generation, source)"
+            " VALUES (?, 'cursor', 'launch')",
+            (str(session_id),),
+        )
+
+    with pytest.raises(sqlite3.IntegrityError), connection:
+        connection.execute(
+            "UPDATE session_cli_generations SET generation = 'grok' WHERE session_id = ?",
+            (str(session_id),),
+        )
+    other = SessionId.new()
+    _insert_raw(connection, other)
+    with pytest.raises(sqlite3.IntegrityError), connection:
+        connection.execute(
+            "INSERT INTO session_cli_generations(session_id, generation, source)"
+            " VALUES (?, 'cursor-next', 'launch')",
+            (str(other),),
+        )
+
+
+async def test_a_row_written_before_the_migration_reads_as_unverified(tmp_path) -> None:
+    path = tmp_path / "sessions.sqlite3"
+    session_id = SessionId.new()
+    old = open_database(path, migrations=MIGRATIONS[:28])
+    _insert_raw(old, session_id)
+    old.close()
+
+    connection = open_database(path)
+
+    got = await SQLiteSessionStore(connection).get(session_id)
+    assert got is not None and got.cli_generation is None
+    assert await SQLiteCliGenerations(connection).generation_of(session_id) is None
+
+
+async def test_the_previous_release_still_reads_a_migrated_store(tmp_path) -> None:
+    """Rollback: the build before this one knows 28 migrations and never names the table."""
+    path = tmp_path / "sessions.sqlite3"
+    connection = open_database(path)
+    session_id = SessionId.new()
+    await SQLiteSessionStore(connection).save(_record(session_id))
+    await SQLiteCliGenerations(connection).bind(
+        session_id, CliGeneration.GROK, GenerationSource.LAUNCH
+    )
+    connection.close()
+
+    rolled_back = sqlite3.connect(path)
+    apply_migrations(rolled_back, MIGRATIONS[:28])
+    row = rolled_back.execute(
+        "SELECT session_id, profile_id, state FROM sessions WHERE session_id = ?",
+        (str(session_id),),
+    ).fetchone()
+
+    assert row == (str(session_id), "cursor-agent", SessionState.RUNNING.value)
+    assert current_version(rolled_back) == 29, "the older build leaves the newer schema alone"
+
+
+async def test_a_value_this_build_does_not_know_reads_as_unverified(tmp_path) -> None:
+    """A downgraded or hand-edited row fails closed rather than costing every session."""
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    session_id = SessionId.new()
+    _insert_raw(connection, session_id)
+    connection.execute("DROP TRIGGER session_cli_generations_immutable")
+    connection.execute("CREATE TABLE loose AS SELECT * FROM session_cli_generations WHERE 0")
+    connection.execute("DROP TABLE session_cli_generations")
+    connection.execute("ALTER TABLE loose RENAME TO session_cli_generations")
+    with connection:
+        connection.execute(
+            "INSERT INTO session_cli_generations(session_id, generation, source)"
+            " VALUES (?, 'grok-3', 'launch')",
+            (str(session_id),),
+        )
+
+    got = await SQLiteSessionStore(connection).get(session_id)
+    assert got is not None and got.cli_generation is None
+    assert await SQLiteCliGenerations(connection).generation_of(session_id) is None
+
+
+async def test_every_positional_rebuild_in_the_store_keeps_the_generation(tmp_path) -> None:
+    """`record_event`, `set_label` and `set_remote_control_state` rebuild the record by
+    position; an appended field is exactly what such a rebuild drops (`grep -n
+    'SessionRecord(' src/remote_agents/adapters/sqlite/session_store.py`)."""
+    from remote_agents.domain.remote_control import RemoteControlState
+    from remote_agents.domain.state_machine import LifecycleEvent
+
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    store = SQLiteSessionStore(connection)
+    session_id = SessionId.new()
+    record = _record(session_id)
+    await store.save(
+        SessionRecord(
+            record.session_id,
+            record.project_id,
+            record.profile_id,
+            record.display,
+            SessionState.STARTING,
+            record.created_at,
+        )
+    )
+    await SQLiteCliGenerations(connection).bind(
+        session_id, CliGeneration.GROK, GenerationSource.LAUNCH
+    )
+
+    assert (await store.record_event(session_id, LifecycleEvent.READY)).cli_generation is (
+        CliGeneration.GROK
+    )
+    assert (await store.set_label(session_id, "canary")).cli_generation is CliGeneration.GROK
+    assert (
+        await store.set_remote_control_state(session_id, RemoteControlState.UNKNOWN)
+    ).cli_generation is CliGeneration.GROK

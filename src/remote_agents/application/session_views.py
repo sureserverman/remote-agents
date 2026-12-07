@@ -31,6 +31,7 @@ from typing import Protocol
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.relative_time import age, age_short, until
 from remote_agents.application.session_actions import state_word
+from remote_agents.domain.cli_generation import generation_label
 from remote_agents.domain.models import (
     OrphanProvenance,
     ProfileId,
@@ -77,7 +78,12 @@ def session_row(record: SessionRecord) -> str:
     label, which is most of them, so it is pinned by a test rather than left to inspection.
     """
     word = state_word(record.state, record.orphan_provenance)
-    return f"{record.display.rendered} · {word} · {age(record.created_at)}"
+    rendered = record.display.rendered
+    generation = generation_label(record.profile_id, record.cli_generation)
+    if generation is not None:
+        named = f"{record.display.project_slug} · {record.display.agent_label}"
+        rendered = rendered.replace(named, f"{named} ({generation})", 1)
+    return f"{rendered} · {word} · {age(record.created_at)}"
 
 
 class StateGroup(Enum):
@@ -180,6 +186,11 @@ def session_identity(record: SessionRecord) -> str:
     """
     display = record.display
     named = f"{display.project_slug} · {display.agent_label}"
+    # `cursor-agent` names two programs since the vendor's channel switch; which one this
+    # pane runs is said beside it on both surfaces, and an unread one says so (Stage 2).
+    generation = generation_label(record.profile_id, record.cli_generation)
+    if generation is not None:
+        named = f"{named} ({generation})"
     return f"{named} · {display.custom_label}" if display.custom_label else named
 
 

@@ -1,0 +1,197 @@
+"""Binding a `cursor-agent` session to the CLI generation its live pane was verified to run.
+
+At launch, and again after a restart for a live session with no binding yet (an old row, or
+a launch the service did not finish recording). A pane whose program cannot be verified
+stays unbound, so it reads as unverified on both surfaces and is left for manual attach.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+
+from remote_agents.adapters.sqlite.cli_generations import SQLiteCliGenerations
+from remote_agents.adapters.sqlite.database import open_database
+from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+from remote_agents.application.cli_generations import GenerationBinder
+from remote_agents.domain.cli_generation import CliGeneration
+from remote_agents.domain.models import (
+    ProfileId,
+    ProjectId,
+    SessionDisplayIdentity,
+    SessionId,
+    SessionRecord,
+    SessionState,
+)
+from remote_agents.ports.terminal import TerminalObservation
+
+
+class _Host:
+    """Live panes by session, and what each PID's program reads as."""
+
+    def __init__(self) -> None:
+        self.pids: dict[SessionId, int] = {}
+        self.programs: dict[int, CliGeneration | None] = {}
+        self.reads: list[int] = []
+
+    async def live_process_id(self, session_id: SessionId) -> int | None:
+        return self.pids.get(session_id)
+
+    def read(self, pid: int) -> CliGeneration | None:
+        self.reads.append(pid)
+        return self.programs.get(pid)
+
+
+@pytest.fixture
+def parts(tmp_path):
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    store = SQLiteSessionStore(connection)
+    generations = SQLiteCliGenerations(connection)
+    host = _Host()
+    binder = GenerationBinder(generations, host.live_process_id, host.read)
+    return store, generations, host, binder
+
+
+async def _saved(store, profile: str = "cursor-agent") -> SessionId:
+    session_id = SessionId.new()
+    await store.save(
+        SessionRecord(
+            session_id,
+            ProjectId("opaque-editor"),
+            ProfileId(profile),
+            SessionDisplayIdentity("opaque-editor", profile, "regular", 1),
+            SessionState.RUNNING,
+            datetime.now(UTC),
+        )
+    )
+    return session_id
+
+
+def _live(session_id: SessionId, profile: str = "cursor-agent") -> TerminalObservation:
+    return TerminalObservation(session_id, True, False, profile_id=ProfileId(profile))
+
+
+async def test_a_launch_binds_what_the_pane_runs(parts) -> None:
+    store, generations, host, binder = parts
+    session_id = await _saved(store)
+    host.pids[session_id] = 100
+    host.programs[100] = CliGeneration.GROK
+
+    assert await binder.bind_launched(session_id, ProfileId("cursor-agent")) is CliGeneration.GROK
+    assert await generations.generation_of(session_id) is CliGeneration.GROK
+
+
+async def test_mixed_panes_keep_their_own_generation_across_a_restart(parts, tmp_path) -> None:
+    """A legacy pane survives the alias repoint; a second pane starts on Grok; restart."""
+    store, generations, host, binder = parts
+    legacy, grok = await _saved(store), await _saved(store)
+    host.pids |= {legacy: 100, grok: 200}
+    host.programs |= {100: CliGeneration.CURSOR, 200: CliGeneration.GROK}
+    await binder.bind_launched(legacy, ProfileId("cursor-agent"))
+    # The alias now points at Grok; the legacy pane's process is unchanged.
+    await binder.bind_launched(grok, ProfileId("cursor-agent"))
+
+    restarted = GenerationBinder(
+        SQLiteCliGenerations(open_database(tmp_path / "sessions.sqlite3")),
+        host.live_process_id,
+        host.read,
+    )
+    host.reads.clear()
+    await restarted.recover((_live(legacy), _live(grok)))
+
+    assert host.reads == [], "a bound session is never read again"
+    records = {r.session_id: r for r in await store.list()}
+    assert records[legacy].profile_id == records[grok].profile_id == ProfileId("cursor-agent")
+    assert records[legacy].cli_generation is CliGeneration.CURSOR
+    assert records[grok].cli_generation is CliGeneration.GROK
+
+
+async def test_recovery_binds_an_old_row_from_its_live_pane(parts) -> None:
+    store, generations, host, binder = parts
+    old = await _saved(store)
+    host.pids[old] = 300
+    host.programs[300] = CliGeneration.CURSOR
+
+    await binder.recover((_live(old),))
+
+    assert await generations.generation_of(old) is CliGeneration.CURSOR
+
+
+async def test_an_ambiguous_pane_stays_unverified_and_is_not_read_twice(parts) -> None:
+    store, generations, host, binder = parts
+    unknown = await _saved(store)
+    host.pids[unknown] = 400
+    host.programs[400] = None
+
+    await binder.recover((_live(unknown),))
+    await binder.recover((_live(unknown),))
+
+    assert await generations.generation_of(unknown) is None
+    assert host.reads == [400]
+
+
+async def test_a_dead_or_missing_pane_is_not_read(parts) -> None:
+    store, generations, host, binder = parts
+    gone, dead = await _saved(store), await _saved(store)
+    host.pids[dead] = 500
+    host.programs[500] = CliGeneration.GROK
+
+    await binder.recover((_live(gone), TerminalObservation(dead, False, True)))
+
+    assert host.reads == []
+    assert await generations.generation_of(gone) is None
+    assert await generations.generation_of(dead) is None
+
+
+async def test_a_pid_that_changed_during_the_read_is_not_bound(parts) -> None:
+    """A stale PID: the pane's process changed between finding it and reading it."""
+    store, generations, host, binder = parts
+    session_id = await _saved(store)
+    host.pids[session_id] = 600
+    original = host.read
+
+    def read_then_replace(pid: int) -> CliGeneration | None:
+        host.pids[session_id] = 601
+        return original(pid) or CliGeneration.GROK
+
+    binder = GenerationBinder(generations, host.live_process_id, read_then_replace)
+
+    assert await binder.bind_launched(session_id, ProfileId("cursor-agent")) is None
+    assert await generations.generation_of(session_id) is None
+
+
+async def test_other_profiles_are_never_read(parts) -> None:
+    store, generations, host, binder = parts
+    claude = await _saved(store, profile="claude")
+    host.pids[claude] = 700
+
+    assert await binder.bind_launched(claude, ProfileId("claude")) is None
+    await binder.recover((_live(claude, profile="claude"),))
+
+    assert host.reads == []
+
+
+async def test_a_session_the_store_does_not_know_is_not_bound(parts) -> None:
+    _store, generations, host, binder = parts
+    stranger = SessionId.new()
+    host.pids[stranger] = 800
+    host.programs[800] = CliGeneration.GROK
+
+    await binder.recover((_live(stranger),))
+
+    assert await generations.generation_of(stranger) is None
+
+
+async def test_a_failing_reader_costs_the_binding_never_the_pass(parts) -> None:
+    store, generations, host, _binder = parts
+    session_id = await _saved(store)
+    host.pids[session_id] = 900
+
+    def broken(pid: int) -> CliGeneration | None:
+        raise OSError("proc unreadable")
+
+    binder = GenerationBinder(generations, host.live_process_id, broken)
+
+    await binder.recover((_live(session_id),))
+    assert await binder.bind_launched(session_id, ProfileId("cursor-agent")) is None

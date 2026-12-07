@@ -93,6 +93,7 @@ from remote_agents.adapters.agents.claude.usage_api import USAGE_API_DESCRIPTION
 from remote_agents.adapters.agents.codex.account_limits import CodexAccountLimitsReader
 from remote_agents.adapters.agents.codex.hooks import PROVIDER as _CODEX
 from remote_agents.adapters.agents.codex.launch_lock import CodexLaunchLock
+from remote_agents.adapters.agents.cursor.generation import read_process_generation
 from remote_agents.adapters.agents.cursor.hooks import GROK_PROVIDER
 from remote_agents.adapters.agents.cursor.hooks import PROVIDER as _CURSOR
 from remote_agents.adapters.agents.cursor.usage import CursorUsageReader
@@ -910,6 +911,10 @@ CLAUDE_USAGE_API_DESCRIPTION = USAGE_API_DESCRIPTION
 
 #: The same for Cursor's opt-in source, in its own API module's words.
 CURSOR_USAGE_API_DESCRIPTION = _CURSOR_USAGE_API_DESCRIPTION
+
+#: Which program a live `cursor-agent` pane runs, legacy Cursor or Grok Build, read off its
+#: process (Stage 2). Re-exported for the composition root for the same reason (ARCH-04).
+read_cli_generation = read_process_generation
 
 
 def claude_status_line_hop_installed(settings_path: Path) -> bool:

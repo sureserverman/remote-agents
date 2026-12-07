@@ -8,6 +8,7 @@ from collections.abc import Collection, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+from remote_agents.adapters.sqlite.cli_generations import generation_from_row
 from remote_agents.domain.models import (
     OrphanProvenance,
     ProfileId,
@@ -173,7 +174,10 @@ class SQLiteSessionStore:
             """
             SELECT session_id, project_id, profile_id, display_identity, state, created_at,
                    resume_profile_id, resume_source_id, terminal_reason, orphan_provenance,
-                   remote_control_state
+                   remote_control_state, (
+                       SELECT generation FROM session_cli_generations g
+                       WHERE g.session_id = sessions.session_id
+                   )
             FROM sessions WHERE session_id = ?
             """,
             (str(session_id),),
@@ -187,7 +191,10 @@ class SQLiteSessionStore:
             """
             SELECT session_id, project_id, profile_id, display_identity, state, created_at,
                    resume_profile_id, resume_source_id, terminal_reason, orphan_provenance,
-                   remote_control_state
+                   remote_control_state, (
+                       SELECT generation FROM session_cli_generations g
+                       WHERE g.session_id = sessions.session_id
+                   )
             FROM sessions
             WHERE resume_profile_id = ? AND resume_source_id = ? AND state <> ?
             """,
@@ -227,7 +234,8 @@ class SQLiteSessionStore:
         query = (
             "SELECT session_id, project_id, profile_id, display_identity, state, created_at, "
             "resume_profile_id, resume_source_id, terminal_reason, orphan_provenance, "
-            "remote_control_state "
+            "remote_control_state, (SELECT generation FROM session_cli_generations g "
+            "WHERE g.session_id = sessions.session_id) "
             "FROM sessions"
         )
         values: tuple[str, ...] = ()
@@ -281,6 +289,7 @@ class SQLiteSessionStore:
             terminal_reason,
             orphan_provenance,
             current.remote_control_state,
+            cli_generation=current.cli_generation,
         )
         with self._connection:
             self._append_event(str(session_id), event)
@@ -415,6 +424,7 @@ class SQLiteSessionStore:
             current.terminal_reason,
             current.orphan_provenance,
             current.remote_control_state,
+            cli_generation=current.cli_generation,
         )
         with self._connection:
             self._connection.execute(
@@ -454,6 +464,7 @@ class SQLiteSessionStore:
             current.terminal_reason,
             current.orphan_provenance,
             stored,
+            cli_generation=current.cli_generation,
         )
         with self._connection:
             self._connection.execute(
@@ -538,6 +549,7 @@ def _record_from_row(
         str | None,
         str | None,
         str | None,
+        str | None,
     ],
 ) -> SessionRecord:
     """Rebuild a validated domain record from one trusted SQLite projection row."""
@@ -563,6 +575,7 @@ def _record_from_row(
         row[8],
         _provenance_from_row(row[9]),
         _remote_control_from_row(row[10]),
+        cli_generation=generation_from_row(row[11]),
     )
 
 

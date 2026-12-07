@@ -288,14 +288,31 @@ class LaunchProfile:
     handshake that follows exits the TUI (BL-037). Where this is set, a launch, a resume and a
     trust answer each wait for it, so the daemon guard held around them covers the window."""
 
+    other_readiness_markers: tuple[str, ...] = ()
+    """Further banners that each prove the same start, for a profile naming two programs.
+
+    `cursor-agent` runs legacy Cursor or Grok Build, whichever the alias points at when the
+    pane starts, and Grok never draws `Cursor` (Stage 2 premise 4). Appended last so every
+    positional construction keeps its meaning.
+    """
+
     def __post_init__(self) -> None:
         if (
             not Path(self.executable).is_absolute()
             or not self.argv
             or self.argv[0] != self.executable
             or self.readiness_marker == ""
+            or "" in self.other_readiness_markers
         ):
             raise ValueError("profile executable and argv must be fixed and absolute")
+
+    def shows_ready(self, capture: str) -> bool:
+        """Whether this capture carries a banner proving the agent started (or none is asked)."""
+        if self.readiness_marker is None:
+            return True
+        return any(
+            marker in capture for marker in (self.readiness_marker, *self.other_readiness_markers)
+        )
 
 
 _FOOTER_LINES = 4
@@ -683,7 +700,7 @@ class TmuxTerminal:
         which a host that has not re-run the installer already writes. Neither ever fails a
         session: without them this is the marker alone, as it always was.
         """
-        if profile.readiness_marker is None or profile.readiness_marker in capture:
+        if profile.shows_ready(capture):
             return True
         session = str(session_id)
         if self._started_marks is not None and self._started_marks.exists(session):
@@ -1984,6 +2001,21 @@ class TmuxTerminal:
     async def server_started_at(self) -> datetime | None:
         """When the dedicated tmux server started, or None (`TmuxGateway.server_started_at`)."""
         return await self._gateway.server_started_at()
+
+    async def live_process_id(self, session_id: SessionId) -> int | None:
+        """The process a session's live pane runs, for reading which program it is, or None.
+
+        None for a dead or preserved pane, whose PID may already belong to something else, and
+        for a server that cannot be read: the caller then reads nothing, which is unverified.
+        """
+        try:
+            inventory = await self._gateway.inventory()
+        except RuntimeError:
+            return None
+        for pane in inventory.managed:
+            if pane.session_id == session_id and pane.live and not pane.preserved:
+                return pane.process_id
+        return None
 
     async def managed_process_roots(self) -> tuple[int, ...]:
         """Expose trusted dedicated-pane roots solely for external-process exclusion."""

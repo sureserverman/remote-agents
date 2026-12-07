@@ -275,8 +275,13 @@ class SessionService:
         folder_bindings: FolderBindings | None = None,
         permissions: SessionPermissions | None = None,
         project_paths: Mapping[ProjectId, Path] | None = None,
+        after_launch: Callable[[SessionId, ProfileId], Awaitable[object]] | None = None,
     ) -> None:
         self._store = store
+        # Asked once a launch reports its pane up, before the launch's own event is recorded,
+        # so the record a launch answers with already names what the pane runs (the CLI
+        # generation binder). A failure costs that answer, never the launch.
+        self._after_launch = after_launch
         self._permissions = permissions
         self._project_paths = project_paths
         # Sessions bound to a folder outside their project (DEC-131): a launch naming a folder
@@ -741,6 +746,11 @@ class SessionService:
                     remote_control=remote_control,
                     **({"permissions": preset} if preset is not None else {}),
                 )
+                if observation.live and self._after_launch is not None:
+                    try:
+                        await self._after_launch(session_id, command.profile_id)
+                    except Exception:
+                        _LOG.exception("could not read what %s runs", session_id)
                 if (
                     command.mode == "worktree"
                     and observation.detail in _BEFORE_ANY_PANE

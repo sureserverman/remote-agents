@@ -609,6 +609,25 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         );
         """,
     ),
+    (
+        29,
+        # Which program a `cursor-agent` session was verified to run, legacy Cursor or Grok
+        # Build (`domain/cli_generation.py`). Its own table, never a field on `sessions`
+        # (DEC-115's reason: a row rebuilt by position). Immutable, because a pane cannot
+        # change its program. Additive and never backfilled: a session with no row is
+        # unverified until its live pane is read. An older build never names the table and
+        # still reads every session.
+        """
+        CREATE TABLE session_cli_generations (
+            session_id TEXT PRIMARY KEY REFERENCES sessions(session_id),
+            generation TEXT NOT NULL CHECK (generation IN ('cursor', 'grok')),
+            source TEXT NOT NULL CHECK (source IN ('launch', 'recovered'))
+        );
+        CREATE TRIGGER session_cli_generations_immutable
+        BEFORE UPDATE ON session_cli_generations
+        BEGIN SELECT RAISE(ABORT, 'a session cli generation is immutable'); END;
+        """,
+    ),
 )
 """Migration 14 takes the surface's bookkeeping out of the watched store.
 

@@ -64,6 +64,7 @@ from remote_agents.application.session_folders import SessionFolders
 from remote_agents.composition.backend import (
     ProjectCatalogueProvider,
     compose_backend,
+    generation_binder,
     require_frontend_capabilities,
     worktree_parts,
 )
@@ -326,7 +327,13 @@ def _private_boundary(
         # service and writes `record_event` directly, so without a lock in common it would
         # overwrite the state of a session whose graceful stop is between its own two writes.
         # Constructing two SessionLocks here would type-check, run, and fix nothing.
-        ReconciliationService(store, confirm_ready=terminal.confirm_ready, locks=locks),
+        ReconciliationService(
+            store,
+            confirm_ready=terminal.confirm_ready,
+            locks=locks,
+            # A live `cursor-agent` pane with no generation yet is read after a restart.
+            after_pass=generation_binder(connection, terminal).recover,
+        ),
         # The profiles whose licence declares a pane-title watch beside the hook (DEC-063).
         CodexApprovalWatcher(
             store, terminal.pane_title, watched_profiles=profiles_watched_by_title(descriptors)

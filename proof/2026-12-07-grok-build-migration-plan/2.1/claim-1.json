@@ -1,0 +1,38 @@
+{
+ "baseline": {
+  "elapsed_s": 2.2,
+  "exit": 0,
+  "tail": ".....................................                                    [100%]\n37 passed in 1.77s"
+ },
+ "break_patch": "diff --git a/src/remote_agents/adapters/sqlite/session_store.py b/src/remote_agents/adapters/sqlite/session_store.py\nindex 210295f8..f0f6d54b 100644\n--- a/src/remote_agents/adapters/sqlite/session_store.py\n+++ b/src/remote_agents/adapters/sqlite/session_store.py\n@@ -575,7 +575,7 @@ def _record_from_row(\n         row[8],\n         _provenance_from_row(row[9]),\n         _remote_control_from_row(row[10]),\n-        cli_generation=generation_from_row(row[11]),\n+        cli_generation=None,\n     )\n \n \n",
+ "build": null,
+ "created": "2026-12-07T23:43:30+00:00",
+ "fingerprint": "e0f5dcb42c98ab6fb3a856febffe412dd5dd47e7734e67693e87087d120fe415",
+ "index": 1,
+ "kind": "claim",
+ "named_break": null,
+ "no_build_reason": "python package; tests import the source tree directly",
+ "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-07-grok-build-migration-plan.md",
+ "red": {
+  "elapsed_s": 2.1,
+  "exit": 1,
+  "tail": "tmp_path = PosixPath('/tmp/pytest-of-user/pytest-292/test_every_positional_rebuild_0')\n\n    async def test_every_positional_rebuild_in_the_store_keeps_the_generation(tmp_path) -> None:\n        \"\"\"`record_event`, `set_label` and `set_remote_control_state` rebuild the record by\n        position; an appended field is exactly what such a rebuild drops (`grep -n\n        'SessionRecord(' src/remote_agents/adapters/sqlite/session_store.py`).\"\"\"\n        from remote_agents.domain.remote_control import RemoteControlState\n        from remote_agents.domain.state_machine import LifecycleEvent\n    \n        connection = open_database(tmp_path / \"sessions.sqlite3\")\n        store = SQLiteSessionStore(connection)\n        session_id = SessionId.new()\n        record = _record(session_id)\n        await store.save(\n            SessionRecord(\n                record.session_id,\n                record.project_id,\n                record.profile_id,\n                record.display,\n                SessionState.STARTING,\n                record.created_at,\n            )\n        )\n        await SQLiteCliGenerations(connection).bind(\n            session_id, CliGeneration.GROK, GenerationSource.LAUNCH\n        )\n    \n>       assert (await store.record_event(session_id, LifecycleEvent.READY)).cli_generation is (\n            CliGeneration.GROK\n        )\nE       AssertionError: assert None is <CliGeneration.GROK: 'grok'>\nE        +  where None = SessionRecord(session_id=SessionId(value=UUID('8719915e-1918-4a31-a8da-3f7f31ed86f9')), project_id=ProjectId(value='op...e, resume_source_id=None, terminal_reason=None, orphan_provenance=None, remote_control_state=None, cli_generation=None).cli_generation\nE        +  and   <CliGeneration.GROK: 'grok'> = CliGeneration.GROK\n\ntests/integration/sqlite/test_cli_generations.py:215: AssertionError\n=========================== short test summary info ============================\nFAILED tests/unit/application/test_cli_generations.py::test_mixed_panes_keep_their_own_generation_across_a_restart\nFAILED tests/integration/sqlite/test_cli_generations.py::test_a_bound_generation_is_read_back_and_carried_on_the_record\nFAILED tests/integration/sqlite/test_cli_generations.py::test_every_positional_rebuild_in_the_store_keeps_the_generation\n3 failed, 34 passed in 1.74s"
+ },
+ "schema": 2,
+ "shell": "bash",
+ "task": "2.1",
+ "test": ".venv/bin/pytest -q tests/unit/application/test_cli_generations.py tests/integration/sqlite/test_cli_generations.py tests/integration/test_cli_generation_wiring.py tests/unit/adapters/agents/cursor/test_generation.py",
+ "text": "With a legacy pane still running, repoint a disposable alias to Grok, launch a second pane and restart the supervisor. Both retain the stable `cursor-agent` profile ID and their own labels, argv and controls on both surfaces. Cover old rows without a generation, missing binaries, stale PIDs, unrecognized versions and rollback. Use verified pane evidence or manual attach for ambiguous historical rows. Test any new nullable metadata against a copy of the prior schema and previous-release rollback.",
+ "touched": [
+  "src/remote_agents/adapters/sqlite/session_store.py"
+ ],
+ "touched_blobs": {
+  "src/remote_agents/adapters/sqlite/session_store.py": "210295f85569b21944614b283f58ee495ac9e9dd"
+ },
+ "witness_blobs": {
+  "tests/integration/sqlite/test_cli_generations.py": "9ace8d8cbbef89adf1200c7a45da2fb35ec37697",
+  "tests/integration/test_cli_generation_wiring.py": "3bc0a7794bec773112892a44514efb8734ce1be5",
+  "tests/unit/adapters/agents/cursor/test_generation.py": "b9d2b7f3f48178727bd790002c6039d9a4317b76",
+  "tests/unit/application/test_cli_generations.py": "118ae3a0bb8af799d95e921cf4246a315b9bcfce"
+ }
+}

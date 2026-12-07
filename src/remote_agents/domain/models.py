@@ -9,6 +9,7 @@ from enum import StrEnum
 from string import ascii_lowercase, digits
 from uuid import UUID, uuid4
 
+from remote_agents.domain.cli_generation import CliGeneration
 from remote_agents.domain.remote_control import RemoteControlState
 
 MAX_LABEL_LENGTH = 40
@@ -251,6 +252,16 @@ class SessionRecord:
     Deliberately not authoritative. It records what a toggle *returned*; a pane can be
     changed from inside the session without this service seeing it. So it is grounds for
     hiding the action that would do nothing, never a claim about the pane right now.
+    """
+    cli_generation: CliGeneration | None = None
+    """Which program a `cursor-agent` session's pane was verified to run, or `None`.
+
+    Read from the live process and kept in `session_cli_generations` (migration 29), never
+    from the alias, which the vendor's channel switch repoints underneath a surviving pane.
+    `None` is *unverified*: a row older than the migration, a pane not yet read, a reading
+    that matched neither program, a value this build does not know, or any other profile.
+    Appended last, and copied by every positional rebuild in the store, for the reason the
+    field above gives.
     """
 
     def __post_init__(self) -> None:
