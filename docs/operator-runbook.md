@@ -413,6 +413,17 @@ remote-agents doctor   # its 'sandbox' entry reads: 'line': 'sandbox: ok'
 
 Re-enter the console afterwards so its surface panes are drawn again.
 
+#### `sudo` and setgid files in a managed session
+
+**Symptom.** In a managed session `sudo` fails with `The "no new privileges" flag is set`, or a
+`chmod` that sets a setgid bit is refused. `grep NoNewPrivs /proc/self/status` prints `1` there.
+Older units set `NoNewPrivileges=`, `RestrictSUIDSGID=` and `LockPersonality=` on the service, and
+every pane inherited them through the dedicated tmux server. The unit no longer sets them.
+
+**The fix.** Re-run `remote-agents onboard --install-daemon` to write the current unit. A pane
+gets the change only from a tmux server started after that, so do the restart above. In a new
+session `grep NoNewPrivs /proc/self/status` then prints `0`.
+
 ### Health checks — macOS
 
 ```bash

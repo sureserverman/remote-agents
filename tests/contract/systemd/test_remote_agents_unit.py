@@ -23,8 +23,6 @@ def test_user_unit_has_private_paths_bounded_restart_and_tmux_survival() -> None
     assert "TimeoutStopSec=30s" in contents
     assert "KillMode=process" in contents
     assert "UMask=0077" in contents
-    assert "NoNewPrivileges=yes" in contents
-    assert "RestrictSUIDSGID=yes" in contents
     assert "ProtectHome=" not in contents
     assert "PrivateTmp=" not in contents
 
@@ -47,9 +45,27 @@ def test_user_unit_leaves_user_namespaces_usable(tmp_path: Path) -> None:
     ):
         assert "ProtectControlGroups=" not in contents, name
         assert "ProtectKernelTunables=" not in contents, name
-        assert "NoNewPrivileges=yes" in contents, name
-        assert "RestrictSUIDSGID=yes" in contents, name
-        assert "LockPersonality=yes" in contents, name
+
+
+def test_user_unit_leaves_panes_their_privileges(tmp_path: Path) -> None:
+    """A pane inherits whatever the unit sets on the service, through the dedicated tmux server.
+
+    `NoNewPrivileges=` stops `sudo` in every managed session, and `RestrictSUIDSGID=` refuses a
+    `chmod` that sets a setgid bit. `LockPersonality=` is listed with them because in a user unit
+    it sets `NoNewPrivs` by itself, as `RestrictSUIDSGID=` does. Both the rendered template and
+    the checked-in mirror are read, as above.
+    """
+    from remote_agents.adapters.supervisor.systemd import SystemdSupervisor
+
+    (artifact,) = SystemdSupervisor(home=tmp_path).artifacts()
+    for name, contents in (
+        ("rendered template", artifact.content),
+        ("checked-in mirror", UNIT.read_text(encoding="utf-8")),
+    ):
+        assert "UMask=0077" in contents, name
+        assert "NoNewPrivileges=" not in contents, name
+        assert "RestrictSUIDSGID=" not in contents, name
+        assert "LockPersonality=" not in contents, name
 
 
 def test_user_unit_contains_no_secret_literal() -> None:
