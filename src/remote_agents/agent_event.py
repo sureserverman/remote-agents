@@ -38,13 +38,12 @@ if TYPE_CHECKING:
 NOT_MANAGED = 3
 
 HOOK_PROVIDERS = ("claude", "codex", "opencode", "cursor")
-"""The `--provider` names `agent-event` and `install-agent-hooks` accept: one per hook installer.
+"""Hook names on the currently launchable profile descriptors (including shell identity)."""
 
-Spelled here, not read off the registry, because this module must stay importable without the
-adapters (see the module docstring). `bootstrap` asks this tuple for both of its parsers, and
-tests hold it equal to the registry's installers and to the descriptors' `hooks` names, so none
-of them can drift apart.
-"""
+
+# Grok's installer can be qualified independently. It has no event licence until a signed-in
+# parent turn can be distinguished from idle quit and attributed to its originating session.
+HOOK_COMMAND_PROVIDERS = (*HOOK_PROVIDERS, "grok")
 
 
 def spool_from_stdin(activity_directory: Path | None, *, provider: str = "claude") -> int:
@@ -95,7 +94,7 @@ def run_agent_event(argv: list[str] | None = None) -> int:
     # drove `bootstrap.main`, which is not the path the console script takes.
     parser = NonEchoingArgumentParser(prog="remote-agents agent-event")
     parser.add_argument("--activity-dir", type=Path)
-    parser.add_argument("--provider", choices=HOOK_PROVIDERS, default="claude")
+    parser.add_argument("--provider", choices=HOOK_COMMAND_PROVIDERS, default="claude")
     arguments = parser.parse_args(argv)
     return spool_from_stdin(arguments.activity_dir, provider=arguments.provider)
 

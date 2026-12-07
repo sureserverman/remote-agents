@@ -23,6 +23,17 @@ PROVIDER = _HookProvider(
 )
 
 
+# The unified CLI scans individual JSON files. Keep its settings separate from the legacy
+# Cursor file, including while both generations are running. No Grok event is licensed yet.
+GROK_PROVIDER = _HookProvider(
+    "grok",
+    Path(".grok/hooks/remote-agents.json"),
+    ("Stop",),
+    root_variable="GROK_HOME",
+    dedicated_file=True,
+)
+
+
 def _completed(document: Mapping[str, object]) -> bool:
     """An `aborted` or `error` stop is not a turn that finished, so it records nothing."""
     return document.get("status") == "completed"

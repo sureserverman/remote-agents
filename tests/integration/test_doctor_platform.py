@@ -605,3 +605,16 @@ def test_doctor_names_the_cursor_limits_source_and_what_it_costs(
     assert report["claude_limits_source"] == _SOURCE_STATUS_LINE
     assert report["healthy"] is True
     assert "cursor_limits_source" not in report["components"]
+
+
+@pytest.mark.parametrize("malformed, expected", [(False, "missing"), (True, "unusable")])
+def test_doctor_reports_the_grok_hook_independently_of_delivery(
+    tmp_path, monkeypatch, capsys, malformed, expected
+):
+    _arrange(tmp_path, monkeypatch, _SYSTEMD, liveness_exit_zero=True)
+    path = default_settings_path(tmp_path, provider="grok")
+    if malformed:
+        path.parent.mkdir(parents=True)
+        path.write_text("broken json")
+    assert main(["doctor", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["grok_hook"] == expected

@@ -93,6 +93,7 @@ from remote_agents.adapters.agents.claude.usage_api import USAGE_API_DESCRIPTION
 from remote_agents.adapters.agents.codex.account_limits import CodexAccountLimitsReader
 from remote_agents.adapters.agents.codex.hooks import PROVIDER as _CODEX
 from remote_agents.adapters.agents.codex.launch_lock import CodexLaunchLock
+from remote_agents.adapters.agents.cursor.hooks import GROK_PROVIDER
 from remote_agents.adapters.agents.cursor.hooks import PROVIDER as _CURSOR
 from remote_agents.adapters.agents.cursor.usage import CursorUsageReader
 from remote_agents.adapters.agents.cursor.usage_api import (
@@ -104,6 +105,8 @@ from remote_agents.adapters.agents.hook_settings import (
     _foreign_variant_note,
     _holds_our_status_line,
     _HookProvider,
+    _is_our_group,
+    _mentions_our_subcommand,
     _read_settings,
     _refuse_a_planted_plugin_path,
     _refuse_a_spool_others_can_reach,
@@ -849,7 +852,9 @@ see the comment on Claude's licence (``claude/hooks.py`` ``_RECORD``) for what t
 """
 
 
-_PROVIDERS = {provider.name: provider for provider in (_CLAUDE, _CODEX, _OPENCODE, _CURSOR)}
+_PROVIDERS = {
+    provider.name: provider for provider in (_CLAUDE, _CODEX, _OPENCODE, _CURSOR, GROK_PROVIDER)
+}
 
 
 def _provider(name: str) -> _HookProvider:
@@ -984,13 +989,15 @@ def default_settings_path(
     """
     selected = _provider(provider)
     relative = selected.configuration_relative_path
+    resolved = os.environ if environment is None else environment
+    if selected.root_variable and (root := resolved.get(selected.root_variable)):
+        return Path(root).absolute().joinpath(*relative.parts[1:])
     if relative.parts and relative.parts[0] == ".config":
         # Resolved here rather than bound as a default at import: `os.environ` as a default
         # argument is a live mapping and so reads correctly for `monkeypatch.setenv`, but it
         # freezes the *object*, which a test replacing `os.environ` wholesale would not see.
         # Passing `{}` is also how a caller says "answer about this home, not this shell" --
         # which two tests needed and did not have.
-        resolved = os.environ if environment is None else environment
         configured = resolved.get("XDG_CONFIG_HOME")
         if configured and Path(configured).is_absolute():
             return Path(configured).joinpath(*relative.parts[1:])
@@ -1053,6 +1060,44 @@ def _plugin_path(settings_path: Path, provider: _HookProvider) -> Path:
     return settings_path.parent / provider.plugin.relative_path
 
 
+def _check_dedicated_hook_path(path: Path, *, create_directory: bool = False) -> None:
+    if path.is_symlink() or any(parent.is_symlink() for parent in path.absolute().parents):
+        raise HookInstallError(f"refusing a symlink at the hook path {path}")
+    if path.exists() and (not path.is_file() or path.stat().st_size > 1024 * 1024):
+        raise HookInstallError(f"expected a regular hook file of at most 1 MiB at {path}")
+    if create_directory and not path.parent.exists():
+        try:
+            path.parent.mkdir(mode=0o700, exist_ok=True)
+        except OSError as error:
+            raise HookInstallError(f"cannot create hook directory at {path.parent}") from error
+
+
+def grok_hook_state(path: Path) -> str:
+    """Report the owned entry separately from qualification of the events it receives."""
+    try:
+        _check_dedicated_hook_path(path)
+        if not path.exists():
+            return "missing"
+        doc = _read_settings(path, GROK_PROVIDER).document
+        groups = doc.get("hooks", {}).get("Stop", [])
+        owned = [group for group in groups if _is_our_group(group, GROK_PROVIDER)]
+        if any(_mentions_our_subcommand(group, GROK_PROVIDER) for group in groups):
+            return "unusable"
+        if not owned:
+            return "missing"
+        if len(owned) != 1 or len(owned[0]["hooks"]) != 1:
+            return "unusable"
+        entry = owned[0]["hooks"][0]
+        binary = Path(shlex.split(entry["command"])[0])
+        if binary != Path(sys.executable) or not binary.is_file():
+            return "unusable"
+        if not os.access(binary, os.X_OK):
+            return "unusable"
+        return "installed; turn delivery unqualified"
+    except (OSError, ValueError, TypeError, AttributeError, HookInstallError):
+        return "unusable"
+
+
 def install_agent_hooks(
     settings_path: Path,
     *,
@@ -1063,6 +1108,8 @@ def install_agent_hooks(
     """Add one group per event — or one plugin entry — replacing any left behind previously."""
     _refuse_a_spool_others_can_reach(activity_directory)
     selected = _provider(provider)
+    if selected.dedicated_file:
+        _check_dedicated_hook_path(settings_path, create_directory=True)
     if selected.plugin is not None:
         # Before the settings file is even read: this refusal is about where generated code
         # would land, and an operator with a link standing at that name should hear about the
@@ -1130,7 +1177,9 @@ def install_agent_hooks(
         # file just gained.
         if _draws_a_status_line(selected) and installed.get("statusLine") != base.get("statusLine"):
             summary += " and wrapped the statusLine in the status-line hop"
-    _write_atomically(settings_path, content, settings.mode)
+    _write_atomically(
+        settings_path, content, settings.mode, follow_symlink=not selected.dedicated_file
+    )
     return HookInstallOutcome(settings_path, True, summary + note)
 
 
@@ -1148,6 +1197,8 @@ def remove_agent_hooks(settings_path: Path, *, provider: str = "claude") -> Hook
     invariant that makes install's ordering safe; it is implemented here rather than assumed.
     """
     selected = _provider(provider)
+    if selected.dedicated_file:
+        _check_dedicated_hook_path(settings_path)
     our_plugin = _plugin_path(settings_path, selected) if selected.plugin is not None else None
     if not settings_path.exists():
         # Not an error: uninstalling from a machine that was never installed to, and from one
@@ -1184,7 +1235,9 @@ def remove_agent_hooks(settings_path: Path, *, provider: str = "claude") -> Hook
         # over. `test_a_removal_that_cannot_write_the_config_has_not_yet_deleted_the_plugin`
         # caught a first draft of this repair doing precisely that.
         _refuse_if_changed_since_it_was_read(settings_path, settings.content)
-        _write_atomically(settings_path, content, settings.mode)
+        _write_atomically(
+            settings_path, content, settings.mode, follow_symlink=not selected.dedicated_file
+        )
     # The entry first, the file second -- the mirror of install's order, and safe for the same
     # reason. An adversarial review found this the other way round and demonstrated the cost: a
     # removal that deleted the file and then failed to write the config left an entry naming a

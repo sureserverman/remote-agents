@@ -92,6 +92,12 @@ class _HookProvider:
     machinery names no provider (the instances live with the installer).
     """
 
+    root_variable: str | None = None
+    """An environment override for the first component of the settings path."""
+
+    dedicated_file: bool = False
+    """This installer owns the file name inside a provider hook directory."""
+
     flat: bool = False
     """Whether each event lists hook entries directly, `{"command": ...}`, rather than groups.
 
@@ -559,7 +565,9 @@ def _is_our_group(group: Any, provider: _HookProvider) -> bool:
         return False
     return all(
         isinstance(entry, dict)
-        and isinstance(entry.get("command"), str)
+        and set(entry) == {"command", "type"}
+        and entry["type"] == "command"
+        and isinstance(entry["command"], str)
         and _runs_our_command(entry["command"], provider)
         for entry in entries
     )

@@ -21,6 +21,7 @@ from remote_agents.adapters.agents.registry import (
     HookInstallError,
     claude_status_line_hop_installed,
     default_settings_path,
+    grok_hook_state,
     install_agent_hooks,
     opencode_plugin_state,
     profiles_bound_by_thread,
@@ -58,7 +59,7 @@ if TYPE_CHECKING:
     from remote_agents.adapters.tui.context import TuiContext
     from remote_agents.adapters.tui.model import AttachRequest
 from remote_agents.adapters.sqlite.store_split import split_stores
-from remote_agents.agent_event import HOOK_PROVIDERS, run_session_id, spool_from_stdin
+from remote_agents.agent_event import HOOK_COMMAND_PROVIDERS, run_session_id, spool_from_stdin
 from remote_agents.application.console import CloseOutcome
 from remote_agents.application.doctor import (
     SandboxReading,
@@ -177,7 +178,7 @@ def main(
     subcommands.add_parser("upgrade-sessions")
     agent_event_parser = subcommands.add_parser("agent-event")
     agent_event_parser.add_argument("--activity-dir", type=Path)
-    agent_event_parser.add_argument("--provider", choices=HOOK_PROVIDERS, default="claude")
+    agent_event_parser.add_argument("--provider", choices=HOOK_COMMAND_PROVIDERS, default="claude")
     # The calling tool shell's managed session, for a handoff writer (DEC-128).
     session_id_parser = subcommands.add_parser("session-id")
     session_id_parser.add_argument("--activity-dir", type=Path)
@@ -224,7 +225,9 @@ def main(
     upgrade_parser.add_argument("--repository", type=str, default=DEFAULT_REPOSITORY)
     upgrade_parser.add_argument("--check", action="store_true")
     install_hooks_parser = subcommands.add_parser("install-agent-hooks")
-    install_hooks_parser.add_argument("--provider", choices=HOOK_PROVIDERS, default="claude")
+    install_hooks_parser.add_argument(
+        "--provider", choices=HOOK_COMMAND_PROVIDERS, default="claude"
+    )
     install_hooks_parser.add_argument("--settings", type=Path)
     install_hooks_parser.add_argument("--activity-dir", type=Path)
     install_hooks_parser.add_argument("--remove", action="store_true")
@@ -994,6 +997,7 @@ def _doctor_report(paths: ProductionPaths, config, drift: dict[str, object]) -> 
         liveness_meaning=supervisor.liveness_meaning,
         release=_release_state(),
         claude_limits=_claude_limits_state(paths),
+        grok_hook=grok_hook_state(default_settings_path(paths.home, provider="grok")),
         opencode_plugin=_opencode_plugin_state(paths),
         claude_limits_source=_claude_limits_source_line(config),
         cursor_limits_source=_cursor_limits_source_line(config),

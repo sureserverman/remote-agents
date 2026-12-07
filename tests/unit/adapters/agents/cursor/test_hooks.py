@@ -134,9 +134,9 @@ def test_cursor_default_and_cli_provider(tmp_path: Path) -> None:
 def test_the_cli_accepts_exactly_the_registrys_installers() -> None:
     """One name list for `agent-event` and `install-agent-hooks`, held to the installers."""
     from remote_agents.adapters.agents.registry import _PROVIDERS
-    from remote_agents.agent_event import HOOK_PROVIDERS
+    from remote_agents.agent_event import HOOK_COMMAND_PROVIDERS
 
-    assert set(HOOK_PROVIDERS) == set(_PROVIDERS)
+    assert set(HOOK_COMMAND_PROVIDERS) == set(_PROVIDERS)
     assert "cursor" in _PROVIDERS
 
 

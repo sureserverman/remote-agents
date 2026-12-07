@@ -134,6 +134,7 @@ def production_doctor(
     unbound_sessions: int | None = None,
     permission_failures: int | None = None,
     sandbox: tuple[SandboxReading, ...] | None = None,
+    grok_hook: str | None = None,
     opencode_plugin: str | None = None,
     screen_checks: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
@@ -300,6 +301,8 @@ def production_doctor(
         # A count, and never a verdict: the session works, on its agent's own configuration,
         # and nothing automatic is typed into it until its preset is applied.
         report["permission_failures"] = permission_failures
+    if grok_hook is not None:
+        report["grok_hook"] = grok_hook
     if opencode_plugin is not None:
         # One sentence, already worded by the caller: whether the installed OpenCode plugin is
         # this build's. Never a verdict: a stale one still reports activity, and only a restart

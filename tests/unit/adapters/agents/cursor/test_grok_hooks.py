@@ -1,0 +1,118 @@
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+
+from remote_agents.adapters.agents import registry
+from remote_agents.bootstrap import main
+
+
+def test_grok_native_hook_round_trip(tmp_path):
+    path = tmp_path / "directory with spaces" / "hooks.json"
+    path.parent.mkdir()
+    foreign = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "true"}]}]}}
+    original = json.dumps(foreign, indent=2) + "\n"
+    path.write_text(original)
+    path.chmod(0o640)
+    args = ["install-agent-hooks", "--provider", "grok", "--settings", str(path)]
+    assert registry.grok_hook_state(path) == "missing"
+    assert main(args) == 0
+    first = path.read_bytes()
+    assert main(args) == 0
+    assert first == path.read_bytes()
+    assert registry.grok_hook_state(path) == "installed; turn delivery unqualified"
+    assert len(json.loads(first)["hooks"]["Stop"]) == 2
+    assert main([*args, "--remove"]) == 0
+    assert main([*args, "--remove"]) == 0
+    assert path.read_text() == original
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+
+
+def test_upgrade_and_interrupted_write_preserve_owned_and_foreign_files(tmp_path, monkeypatch):
+    path = tmp_path / "hooks.json"
+    sibling = tmp_path / "foreign.json"
+    sibling.write_bytes(b"{}\n")
+    registry.install_agent_hooks(path, executable=Path("/retired/python"), provider="grok")
+    assert registry.grok_hook_state(path) == "unusable"
+    before = path.read_bytes()
+    with monkeypatch.context() as patch:
+
+        def interrupted(*args):
+            raise OSError("interrupted replace")
+
+        patch.setattr(os, "replace", interrupted)
+        with pytest.raises(registry.HookInstallError, match="interrupted replace"):
+            registry.install_agent_hooks(path, provider="grok")
+    assert path.read_bytes() == before
+    registry.install_agent_hooks(path, provider="grok")
+    assert "/retired/python" not in path.read_text()
+    assert sys.executable in path.read_text()
+    assert sibling.read_bytes() == b"{}\n"
+
+
+def test_link_and_bad_json_are_never_replaced(tmp_path):
+    target = tmp_path / "foreign.json"
+    target.write_text("broken json")
+    link = tmp_path / "hooks.json"
+    link.symlink_to(target)
+    for path in (link, target):
+        assert registry.grok_hook_state(path) == "unusable"
+        with pytest.raises(registry.HookInstallError):
+            registry.install_agent_hooks(path, provider="grok")
+    assert link.is_symlink()
+    assert target.read_text() == "broken json"
+
+
+@pytest.mark.parametrize("linked", [".grok", ".grok/hooks"])
+def test_grok_rejects_ancestor_links_without_creating_files(tmp_path, linked):
+    elsewhere = tmp_path / "unrelated"
+    elsewhere.mkdir()
+    link = tmp_path / linked
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(elsewhere, target_is_directory=True)
+    path = registry.default_settings_path(tmp_path, provider="grok")
+    assert registry.grok_hook_state(path) == "unusable"
+    with pytest.raises(registry.HookInstallError, match="symlink"):
+        registry.install_agent_hooks(path, provider="grok")
+    assert list(elsewhere.iterdir()) == []
+
+
+@pytest.mark.parametrize("fields", [{}, {"type": "http"}, {"type": "command", "timeout": 30}])
+def test_remove_preserves_owner_entries_with_a_matching_command(tmp_path, fields):
+    path = tmp_path / "hooks.json"
+    entry = {
+        **fields,
+        "command": registry.agent_event_command(Path(sys.executable), provider="grok"),
+    }
+    original = json.dumps({"hooks": {"Stop": [{"hooks": [entry]}]}}, indent=2) + "\n"
+    path.write_text(original)
+    registry.install_agent_hooks(path, provider="grok")
+    registry.remove_agent_hooks(path, provider="grok")
+    assert path.read_text() == original
+
+
+def test_native_grok_stop_has_no_licensed_effect_in_a_managed_pane(tmp_path):
+    import subprocess
+
+    spool = tmp_path / "activity"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "remote_agents",
+            "agent-event",
+            "--provider",
+            "grok",
+            "--activity-dir",
+            str(spool),
+        ],
+        input=b'{"hook_event_name":"Stop","session_id":"root","status":"completed"}',
+        capture_output=True,
+        env={**os.environ, "REMOTE_AGENTS_SESSION_ID": "managed-root"},
+        timeout=5,
+    )
+    assert result.returncode == 0, result.stderr
+    assert not list(spool.rglob("*"))
