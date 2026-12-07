@@ -1061,7 +1061,10 @@ def _plugin_path(settings_path: Path, provider: _HookProvider) -> Path:
 
 
 def _check_dedicated_hook_path(path: Path, *, create_directory: bool = False) -> None:
-    if path.is_symlink() or any(parent.is_symlink() for parent in path.absolute().parents):
+    # Only what this installer owns is checked: the file, its hook directory and the Grok
+    # root above it. A link higher up (a symlinked `/tmp`, `/var` or home) is the host's.
+    absolute = path.absolute()
+    if any(part.is_symlink() for part in (absolute, absolute.parent, absolute.parent.parent)):
         raise HookInstallError(f"refusing a symlink at the hook path {path}")
     if path.exists() and (not path.is_file() or path.stat().st_size > 1024 * 1024):
         raise HookInstallError(f"expected a regular hook file of at most 1 MiB at {path}")
@@ -1069,7 +1072,9 @@ def _check_dedicated_hook_path(path: Path, *, create_directory: bool = False) ->
         try:
             path.parent.mkdir(mode=0o700, exist_ok=True)
         except OSError as error:
-            raise HookInstallError(f"cannot create hook directory at {path.parent}") from error
+            raise HookInstallError(
+                f"cannot create hook directory at {path.parent}: {error.strerror}"
+            ) from error
 
 
 def grok_hook_state(path: Path) -> str:
@@ -1079,7 +1084,8 @@ def grok_hook_state(path: Path) -> str:
         if not path.exists():
             return "missing"
         doc = _read_settings(path, GROK_PROVIDER).document
-        groups = doc.get("hooks", {}).get("Stop", [])
+        declared = doc.get("hooks", {})
+        groups = [g for event in GROK_PROVIDER.installed_events for g in declared.get(event, [])]
         owned = [group for group in groups if _is_our_group(group, GROK_PROVIDER)]
         if any(_mentions_our_subcommand(group, GROK_PROVIDER) for group in groups):
             return "unusable"

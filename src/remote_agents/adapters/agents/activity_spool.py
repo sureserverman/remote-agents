@@ -197,6 +197,10 @@ def spool_agent_event(
         # looked up before either. Accepted cost: a vertical that fails to load no longer ends
         # the marker its turn started; the screen read ends it, as DEC-104 allows.
         found = licence()
+        if found is not None and found.foreign is not None and found.foreign(fields):
+            # Another agent's event in this provider's format, whatever pane it ran in: it is
+            # nobody's turn here, so it neither moves the marker nor writes a record.
+            return 0
         # Past the session gate, where the licence lookup has loaded the descriptor port anyway.
         from remote_agents.ports.provider_descriptor import TurnEdge
 
@@ -286,8 +290,9 @@ def _document(raw: bytes) -> dict | None:
 _DECODER = json.JSONDecoder()
 _BLANK = re.compile(r"[ \t\n\r]*")
 #: What the marker step reads from a payload: the event, the agent's own id for its session, and
-#: the folder its turn runs in -- which a rostered hook needs to name its session at all.
-_MARKER_FIELDS = ("hook_event_name", "session_id", "cwd")
+#: the folder its turn runs in -- which a rostered hook needs to name its session at all -- plus
+#: the camel-case event name another agent may add, which a licence's `foreign` rule reads.
+_MARKER_FIELDS = ("hook_event_name", "session_id", "cwd", "hookEventName")
 
 
 def _fields_in_prefix(raw: bytes, names: tuple[str, ...]) -> dict[str, object]:

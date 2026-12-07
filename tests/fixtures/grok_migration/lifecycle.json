@@ -1,7 +1,7 @@
 {
  "build": "2.0.13",
  "origin": "Private Linux tmux, signed in via read-only owner login (DEC-145), 2026-12-07",
- "note": "Allowlisted fields only: event names, reason words, and identity labels derived by equality of hashed ids. No prompt, transcript, tool input or credential.",
+ "note": "Allowlisted fields only: event names, reason and status words, and identity labels. `session` and `turn` are labels assigned by equality of hashed sessionId and promptId: rows with the same `turn` carried the same promptId. `prompt_id` says whether one was present. No prompt, transcript, tool input or credential.",
  "compat_off_pane": "C",
  "offline_pane": "F",
  "events": [
@@ -15,7 +15,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -27,7 +29,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -39,7 +43,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "success-quoted"
+   "turn": "success-quoted",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -51,55 +57,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "success-quoted"
-  },
-  {
-   "source": "grok",
-   "pane": "a",
-   "pane_managed_as": "A",
-   "event": "Stop",
-   "reason": "end_turn",
-   "cancelled_by": "absent",
-   "notification": "absent",
-   "subagent": false,
-   "session": "A",
-   "turn": "success-quoted"
-  },
-  {
-   "source": "claude-settings",
-   "pane": "a",
-   "pane_managed_as": "A",
-   "event": "Stop",
-   "reason": "end_turn",
-   "cancelled_by": "absent",
-   "notification": "absent",
-   "subagent": false,
-   "session": "A",
-   "turn": "success-quoted"
-  },
-  {
-   "source": "grok",
-   "pane": "a",
-   "pane_managed_as": "A",
-   "event": "UserPromptSubmit",
-   "reason": "absent",
-   "cancelled_by": "absent",
-   "notification": "absent",
-   "subagent": false,
-   "session": "A",
-   "turn": "success-auto-review-tool"
-  },
-  {
-   "source": "claude-settings",
-   "pane": "a",
-   "pane_managed_as": "A",
-   "event": "UserPromptSubmit",
-   "reason": "absent",
-   "cancelled_by": "absent",
-   "notification": "absent",
-   "subagent": false,
-   "session": "A",
-   "turn": "success-auto-review-tool"
+   "turn": "success-quoted",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -111,7 +71,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "success-auto-review-tool"
+   "turn": "success-quoted",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -123,7 +85,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "success-auto-review-tool"
+   "turn": "success-quoted",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -135,7 +99,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "success-read-only-tool"
+   "turn": "success-auto-review-tool",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -147,7 +113,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "success-read-only-tool"
+   "turn": "success-auto-review-tool",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -159,7 +127,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "success-read-only-tool"
+   "turn": "success-auto-review-tool",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -171,7 +141,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "success-read-only-tool"
+   "turn": "success-auto-review-tool",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -183,7 +155,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "permission-rejected"
+   "turn": "success-read-only-tool",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -195,7 +169,65 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "permission-rejected"
+   "turn": "success-read-only-tool",
+   "prompt_id": true,
+   "status": "absent"
+  },
+  {
+   "source": "grok",
+   "pane": "a",
+   "pane_managed_as": "A",
+   "event": "Stop",
+   "reason": "end_turn",
+   "cancelled_by": "absent",
+   "notification": "absent",
+   "subagent": false,
+   "session": "A",
+   "turn": "success-read-only-tool",
+   "prompt_id": true,
+   "status": "absent"
+  },
+  {
+   "source": "claude-settings",
+   "pane": "a",
+   "pane_managed_as": "A",
+   "event": "Stop",
+   "reason": "end_turn",
+   "cancelled_by": "absent",
+   "notification": "absent",
+   "subagent": false,
+   "session": "A",
+   "turn": "success-read-only-tool",
+   "prompt_id": true,
+   "status": "absent"
+  },
+  {
+   "source": "grok",
+   "pane": "a",
+   "pane_managed_as": "A",
+   "event": "UserPromptSubmit",
+   "reason": "absent",
+   "cancelled_by": "absent",
+   "notification": "absent",
+   "subagent": false,
+   "session": "A",
+   "turn": "permission-rejected",
+   "prompt_id": true,
+   "status": "absent"
+  },
+  {
+   "source": "claude-settings",
+   "pane": "a",
+   "pane_managed_as": "A",
+   "event": "UserPromptSubmit",
+   "reason": "absent",
+   "cancelled_by": "absent",
+   "notification": "absent",
+   "subagent": false,
+   "session": "A",
+   "turn": "permission-rejected",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -207,7 +239,9 @@
    "notification": "permission_prompt",
    "subagent": false,
    "session": "A",
-   "turn": "permission-rejected"
+   "turn": "permission-rejected",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -219,7 +253,9 @@
    "notification": "permission_prompt",
    "subagent": false,
    "session": "A",
-   "turn": "permission-rejected"
+   "turn": "permission-rejected",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -231,7 +267,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -243,7 +281,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "permission-rejected"
+   "turn": "permission-rejected",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -255,7 +295,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "interrupt"
+   "turn": "interrupt",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -267,7 +309,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "interrupt"
+   "turn": "interrupt",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -279,7 +323,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "interrupt"
+   "turn": "interrupt",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -291,7 +337,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "success-plan-approval-open"
+   "turn": "success-plan-approval-open",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -303,7 +351,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "success-plan-approval-open"
+   "turn": "success-plan-approval-open",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -315,7 +365,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "success-plan-approval-open"
+   "turn": "success-plan-approval-open",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -327,7 +379,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "success-plan-approval-open"
+   "turn": "success-plan-approval-open",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -339,7 +393,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "parent-with-child"
+   "turn": "parent-with-child",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -351,7 +407,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "parent-with-child"
+   "turn": "parent-with-child",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -363,7 +421,9 @@
    "notification": "absent",
    "subagent": true,
    "session": "A",
-   "turn": "parent-with-child"
+   "turn": "parent-with-child",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -375,7 +435,9 @@
    "notification": "absent",
    "subagent": true,
    "session": "A-child",
-   "turn": "child"
+   "turn": "child",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -387,7 +449,9 @@
    "notification": "absent",
    "subagent": true,
    "session": "A-child",
-   "turn": "child"
+   "turn": "child",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -399,7 +463,9 @@
    "notification": "absent",
    "subagent": true,
    "session": "A-child",
-   "turn": "child"
+   "turn": "child",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -411,7 +477,9 @@
    "notification": "absent",
    "subagent": true,
    "session": "A-child",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -423,7 +491,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "parent-with-child"
+   "turn": "parent-with-child",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -435,7 +505,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": "parent-with-child"
+   "turn": "parent-with-child",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -447,7 +519,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "B",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -459,7 +533,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "U",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -471,7 +547,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "B",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -483,7 +561,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "U",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -495,7 +575,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "U",
-   "turn": "success-unmanaged"
+   "turn": "success-unmanaged",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -507,7 +589,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "U",
-   "turn": "success-unmanaged"
+   "turn": "success-unmanaged",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -519,7 +603,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "U",
-   "turn": "success-unmanaged"
+   "turn": "success-unmanaged",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -531,7 +617,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "U",
-   "turn": "success-unmanaged"
+   "turn": "success-unmanaged",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -543,7 +631,9 @@
    "notification": "idle_prompt",
    "subagent": false,
    "session": "A",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -555,7 +645,9 @@
    "notification": "idle_prompt",
    "subagent": false,
    "session": "A",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -567,7 +659,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "B",
-   "turn": "success-B"
+   "turn": "success-B",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -579,7 +673,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "B",
-   "turn": "success-B"
+   "turn": "success-B",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -591,7 +687,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "B",
-   "turn": "success-B"
+   "turn": "success-B",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -603,7 +701,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "B",
-   "turn": "success-B"
+   "turn": "success-B",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -615,7 +715,9 @@
    "notification": "idle_prompt",
    "subagent": false,
    "session": "U",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -627,7 +729,9 @@
    "notification": "idle_prompt",
    "subagent": false,
    "session": "U",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -639,7 +743,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "B",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -651,7 +757,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "B",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -663,7 +771,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "B",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -675,7 +785,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "B",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -687,7 +799,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "B",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -699,7 +813,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "B",
-   "turn": "success-after-resume"
+   "turn": "success-after-resume",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -711,7 +827,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "B",
-   "turn": "success-after-resume"
+   "turn": "success-after-resume",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -723,7 +841,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "B",
-   "turn": "success-after-resume"
+   "turn": "success-after-resume",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -735,7 +855,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "B",
-   "turn": "success-after-resume"
+   "turn": "success-after-resume",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -747,7 +869,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "C",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -759,7 +883,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "C",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -771,7 +897,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "C",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -783,7 +911,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "F",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -795,7 +925,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "F",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -807,7 +939,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "F",
-   "turn": "offline-then-interrupt"
+   "turn": "offline-then-interrupt",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -819,7 +953,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "F",
-   "turn": "offline-then-interrupt"
+   "turn": "offline-then-interrupt",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -831,7 +967,9 @@
    "notification": "idle_prompt",
    "subagent": false,
    "session": "B",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -843,7 +981,9 @@
    "notification": "idle_prompt",
    "subagent": false,
    "session": "B",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -855,7 +995,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "F",
-   "turn": "offline-then-interrupt"
+   "turn": "offline-then-interrupt",
+   "prompt_id": true,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -867,7 +1009,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -879,7 +1023,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -891,7 +1037,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "U",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -903,7 +1051,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "U",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -915,7 +1065,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "B",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -927,7 +1079,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "B",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -939,7 +1093,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "F",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "grok",
@@ -951,7 +1107,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "F",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -963,7 +1121,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "A",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -975,7 +1135,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "U",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -987,7 +1149,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "B",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   },
   {
    "source": "claude-settings",
@@ -999,7 +1163,9 @@
    "notification": "absent",
    "subagent": false,
    "session": "F",
-   "turn": null
+   "turn": null,
+   "prompt_id": false,
+   "status": "absent"
   }
  ]
 }

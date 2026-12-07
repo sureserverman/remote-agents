@@ -48,7 +48,7 @@ def test_every_terminal_case_has_evidence_or_a_hold(generation, size, legacy):
         known.add("connection_retry")
     else:
         known.update({"busy", "draft", "idle", "permission", "quoted_prompt", "trust"})
-    assert all(cases[name]["capture"] is not None for name in known)
+    assert known == {name for name, row in cases.items() if row["capture"] is not None}
     for case, row in cases.items():
         assert row["build"] and row["origin"] and row["action"]
         assert (row["width"] == 50) if size == "narrow" else (row["width"] >= 80)
@@ -76,6 +76,8 @@ def test_a_quoted_cursor_placeholder_does_not_open_a_grok_composer(legacy):
 
 
 # Signed-in lifecycle trace (Task 1.2): allowlisted fields and identity labels only.
+# These replay the recorded evidence, not production code: they pin the decision table that
+# Task 3.2's Grok licence must reproduce when it replays the same fixture.
 LIFECYCLE = FIXTURES / "grok_migration" / "lifecycle.json"
 COMPLETED_TURNS = {
     "success-quoted",
@@ -105,10 +107,23 @@ def _completes_parent_turn(row):
 
 
 def test_end_turn_stop_completes_each_parent_turn_once_and_nothing_else():
-    rows = [row for row in _trace() if _completes_parent_turn(row)]
+    native = [row for row in _trace() if row["source"] == "grok"]
+    rows = [row for row in native if _completes_parent_turn(row)]
+    assert all(row["turn"] is not None and row["prompt_id"] for row in rows)
     turns = [row["turn"] for row in rows]
     assert sorted(turns) == sorted(COMPLETED_TURNS)
     assert not NOT_COMPLETED_TURNS & set(turns)
+    # Each completing Stop carries the promptId of its own turn's submit.
+    submits = {row["turn"] for row in native if row["event"] == "UserPromptSubmit"}
+    assert set(turns) <= submits
+    quits = [row for row in native if row["event"] == "Stop" and row["reason"] == "shutdown"]
+    assert quits and not any(_completes_parent_turn(row) for row in quits)
+    assert not any(row["prompt_id"] for row in quits)
+    # No status field was ever sent; Cursor's `status == "completed"` cannot carry over.
+    assert {row["status"] for row in native} == {"absent"}
+    # A child never sent a Stop (it ends with SubagentStop), so the subagent clause is a
+    # documented guard, not a measured case.
+    assert not any(row["event"] == "Stop" and row["subagent"] for row in native)
 
 
 def test_every_negative_case_ends_without_an_end_turn_stop():

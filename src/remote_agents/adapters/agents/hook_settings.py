@@ -548,6 +548,9 @@ def _is_our_group(group: Any, provider: _HookProvider) -> bool:
     construction not one it wrote -- and claiming it deleted an operator's deliberate
     narrowing on removal, or silently dropped it on reinstall, which is the same
     unrecoverable outcome the paragraph above exists to prevent.
+
+    In a dedicated file (Grok's), each entry must also be exactly ``type`` and ``command``:
+    the file name is ours, so an entry an operator has added a field to is theirs.
     """
     if provider.flat:
         # The entry is the group: ours carries `command` and nothing else, so one holding a
@@ -565,9 +568,13 @@ def _is_our_group(group: Any, provider: _HookProvider) -> bool:
         return False
     return all(
         isinstance(entry, dict)
-        and set(entry) == {"command", "type"}
-        and entry["type"] == "command"
-        and isinstance(entry["command"], str)
+        # A dedicated file is ours by name, so an entry there is ours only exactly as written;
+        # in a shared settings file an operator's `timeout` on our command stays ours.
+        and (
+            not provider.dedicated_file
+            or (set(entry) == {"command", "type"} and entry["type"] == "command")
+        )
+        and isinstance(entry.get("command"), str)
         and _runs_our_command(entry["command"], provider)
         for entry in entries
     )

@@ -136,6 +136,18 @@ def _paused_on_background_work(document: Mapping[str, object]) -> bool:
     return isinstance(pending, list) and bool(pending)
 
 
+def _sent_by_grok(document: Mapping[str, object]) -> bool:
+    """Whether Grok Build, not Claude, sent this payload through the Claude-format hook.
+
+    Grok runs the hooks in `~/.claude/settings.json` by default and names every event twice:
+    Claude's spelling in `hook_event_name` and its own in `hookEventName`, a key Claude's
+    payloads never carry. Measured 2026-12-07 on Grok 2.0.13: its session-end `Stop`
+    (`reason: "shutdown"`) reached this hook in every pane that quit, which read as a finished
+    Claude turn (`tests/fixtures/grok_migration/lifecycle.json`).
+    """
+    return "hookEventName" in document
+
+
 #: Only the reasons that answer "why did it stop". Every other value -- authentication_failed,
 #: and whatever upstream adds next -- is absent on purpose, and a `StopFailure` carrying one
 #: writes no record. (Moved here from `application.activity._STOP_FAILURES`, BL-131.)
@@ -221,6 +233,7 @@ HOOK_LICENCE = HookLicence(
         }
     ),
     paused=_paused_on_background_work,
+    foreign=_sent_by_grok,
     started_event="SessionStart",
 )
 """What Claude's activity hook may record (BL-050); the descriptor's `activity` is this value."""

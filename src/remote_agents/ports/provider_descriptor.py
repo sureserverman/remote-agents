@@ -372,6 +372,12 @@ class HookLicence:
     """A predicate over the whole payload, checked after the event is admitted; None admits
     every listed event. Codex's reviewer rule (DEC-112) and Cursor's `status == "completed"`."""
 
+    foreign: Callable[[Mapping[str, object]], bool] | None = None
+    """A predicate naming a payload another agent sent through this provider's hook format, or
+    None for none. Such a payload starts, ends and records nothing: it is dropped before the
+    turn marker is touched. Claude's alone: Grok Build runs the Claude-format hooks too.
+    """
+
     identity: HookIdentity = HookIdentity.ENVIRONMENT
     """Where the hook learns its session: the pane's environment, or its payload (DEC-126).
 

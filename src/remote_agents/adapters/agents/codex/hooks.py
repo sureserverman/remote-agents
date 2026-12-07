@@ -45,6 +45,17 @@ _ROLLOUT_CHUNK_BYTES = 1024 * 1024
 _ROLLOUT_SCAN_BYTES = 64 * 1024 * 1024
 
 
+def _sent_by_grok(document: Mapping[str, object]) -> bool:
+    """Whether Grok Build, not Codex, sent this payload through the Codex-format hook.
+
+    Grok scans Codex's hooks when present, and names every event twice: the compatible
+    spelling in `hook_event_name` and its own in `hookEventName`, a key Codex never sends
+    (Grok 2.0.13, 2026-12-07). The roster normally drops such a payload already (its session
+    id is no Codex thread); this holds when no roster has been written.
+    """
+    return "hookEventName" in document
+
+
 def _the_owner_answers(document: Mapping[str, object]) -> bool:
     """Whether this payload is one the owner, not Codex's own reviewer, will answer.
 
@@ -222,6 +233,7 @@ HOOK_LICENCE = HookLicence(
     # it, not a claim this licence makes about the hook.
     reports=frozenset({ActivityKind.COMPLETED, ActivityKind.NEEDS_ANSWER}),
     admits=_the_owner_answers,
+    foreign=_sent_by_grok,
     # Codex runs every turn, and so every hook, in its per-home app-server daemon. The daemon
     # carries the environment of whichever pane started it, so the variable names the wrong
     # session -- measured 2026-10-13 on codex-cli 0.162.1 (DEC-126).

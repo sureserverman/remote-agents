@@ -1640,3 +1640,71 @@ def test_names_another_provider_spells_mark_no_turn_under_this_licence(tmp_path:
     _run(_stream(_SUBMIT_PAYLOAD), directory, licence=lambda: licence)
 
     assert not (directory / "turns").exists()
+
+
+# Grok Build runs the Claude-format hooks in `~/.claude/settings.json` too, and spells each
+# event in both cases (measured 2026-12-07 on 2.0.13, `tests/fixtures/grok_migration/
+# lifecycle.json`). Its session-end `Stop` carries `reason: "shutdown"`, so read through
+# Claude's licence it would be a finished turn in whichever managed pane Grok ran in.
+_GROK_COMMON: dict[str, Any] = {
+    "hookEventName": "stop",
+    "sessionId": "553aef2f-4607-4cac-a93a-753031f4a376",
+    "session_id": "553aef2f-4607-4cac-a93a-753031f4a376",
+    "cwd": "/tmp/scratch",
+    "workspaceRoot": "/tmp/scratch",
+    "permissionMode": "default",
+    "permission_mode": "default",
+    "timestamp": "2026-12-07T23:10:00Z",
+}
+
+
+def _grok(event: str, **fields: Any) -> dict[str, Any]:
+    camel = event[0].lower() + "".join("_" + c.lower() if c.isupper() else c for c in event[1:])
+    return {**_GROK_COMMON, "hookEventName": camel, "hook_event_name": event, **fields}
+
+
+def test_a_claude_stop_still_records_a_completion(tmp_path):
+    """The positive control for the Grok cases below: same hook, Claude's own payload."""
+    directory = _spool(tmp_path)
+    _run(_stream(_STOP_PAYLOAD), directory)
+    assert _record(directory)["kind"] == "completed"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        _grok("Stop", reason="shutdown", stopHookActive=False, stop_hook_active=False),
+        _grok("Stop", reason="end_turn", promptId="p-1", lastAssistantMessage="done"),
+        _grok("Notification", notification_type="idle_prompt", notificationType="idle_prompt"),
+        _grok("SessionStart"),
+    ],
+    ids=["quit-stop", "turn-stop", "idle-notification", "session-start"],
+)
+def test_a_grok_payload_through_the_claude_hook_records_nothing(tmp_path, payload):
+    directory = _spool(tmp_path)
+    _run(_stream(payload), directory)
+    assert _records(directory) == []
+    assert FileTurnMarkers(directory).started_at("s-42") is None
+
+
+def test_a_grok_submit_through_the_claude_hook_starts_no_turn(tmp_path):
+    directory = _spool(tmp_path)
+    _run(_stream(_grok("UserPromptSubmit", promptId="p-1", prompt="hello")), directory)
+    assert FileTurnMarkers(directory).started_at("s-42") is None
+
+
+def test_a_grok_stop_does_not_end_a_claude_turn_even_past_the_payload_bound(tmp_path):
+    directory = _spool(tmp_path)
+    _run(_stream({**_STOP_PAYLOAD, "hook_event_name": "UserPromptSubmit"}), directory)
+    started = FileTurnMarkers(directory).started_at("s-42")
+    assert started is not None
+    huge = _grok("Stop", reason="end_turn", lastAssistantMessage="x" * MAXIMUM_PAYLOAD_BYTES)
+    _run(_stream(huge), directory)
+    assert FileTurnMarkers(directory).started_at("s-42") == started
+    assert _records(directory) == []
+
+
+def test_a_grok_stop_through_the_codex_hook_without_a_roster_records_nothing(tmp_path):
+    directory = _spool(tmp_path)
+    _run(_stream(_grok("Stop", reason="shutdown")), directory, provider="codex")
+    assert _records(directory) == []

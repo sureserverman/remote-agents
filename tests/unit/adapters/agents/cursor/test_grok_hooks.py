@@ -51,19 +51,40 @@ def test_upgrade_and_interrupted_write_preserve_owned_and_foreign_files(tmp_path
     assert "/retired/python" not in path.read_text()
     assert sys.executable in path.read_text()
     assert sibling.read_bytes() == b"{}\n"
+    assert not list(tmp_path.glob("*.tmp")) and not list(tmp_path.glob(".*.tmp"))
 
 
-def test_link_and_bad_json_are_never_replaced(tmp_path):
+def test_a_linked_hook_file_is_never_followed(tmp_path):
     target = tmp_path / "foreign.json"
-    target.write_text("broken json")
+    target.write_text('{"hooks": {}}\n')
     link = tmp_path / "hooks.json"
     link.symlink_to(target)
-    for path in (link, target):
-        assert registry.grok_hook_state(path) == "unusable"
-        with pytest.raises(registry.HookInstallError):
-            registry.install_agent_hooks(path, provider="grok")
+    assert registry.grok_hook_state(link) == "unusable"
+    with pytest.raises(registry.HookInstallError, match="symlink"):
+        registry.install_agent_hooks(link, provider="grok")
     assert link.is_symlink()
-    assert target.read_text() == "broken json"
+    assert target.read_text() == '{"hooks": {}}\n'
+
+
+def test_bad_json_is_never_replaced(tmp_path):
+    path = tmp_path / "hooks.json"
+    path.write_text("broken json")
+    assert registry.grok_hook_state(path) == "unusable"
+    with pytest.raises(registry.HookInstallError):
+        registry.install_agent_hooks(path, provider="grok")
+    assert path.read_text() == "broken json"
+
+
+def test_a_link_above_the_grok_root_is_allowed(tmp_path):
+    """A symlinked `/tmp`, `/var` or home sits above the root this installer owns."""
+    real = tmp_path / "real home"
+    (real / ".grok").mkdir(parents=True)
+    alias = tmp_path / "alias"
+    alias.symlink_to(real, target_is_directory=True)
+    path = registry.default_settings_path(alias, provider="grok", environment={})
+    registry.install_agent_hooks(path, provider="grok")
+    assert registry.grok_hook_state(path) == "installed; turn delivery unqualified"
+    registry.remove_agent_hooks(path, provider="grok")
 
 
 @pytest.mark.parametrize("linked", [".grok", ".grok/hooks"])
@@ -115,4 +136,41 @@ def test_native_grok_stop_has_no_licensed_effect_in_a_managed_pane(tmp_path):
         timeout=5,
     )
     assert result.returncode == 0, result.stderr
-    assert not list(spool.rglob("*"))
+    assert not list(spool.rglob("*.json"))
+    # The positive control: the same hook machinery, Claude's licence, Claude's own payload.
+    control = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "remote_agents",
+            "agent-event",
+            "--provider",
+            "claude",
+            "--activity-dir",
+            str(spool),
+        ],
+        input=b'{"hook_event_name":"Stop","session_id":"root","last_assistant_message":"ok"}',
+        capture_output=True,
+        env={**os.environ, "REMOTE_AGENTS_SESSION_ID": "managed-root"},
+        timeout=5,
+    )
+    assert control.returncode == 0, control.stderr
+    assert [json.loads(p.read_text())["kind"] for p in spool.glob("*.json")] == ["completed"]
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+def test_a_grouped_providers_own_entry_with_a_hand_added_timeout_is_still_ours(tmp_path, provider):
+    """The exact-entry rule binds the dedicated Grok file only, not Claude's or Codex's."""
+    path = registry.default_settings_path(tmp_path, provider=provider, environment={})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    registry.install_agent_hooks(path, provider=provider)
+    document = json.loads(path.read_text())
+    for groups in document["hooks"].values():
+        for group in groups:
+            for entry in group["hooks"]:
+                entry["timeout"] = 30
+    path.write_text(json.dumps(document))
+    registry.install_agent_hooks(path, provider=provider)
+    assert path.read_text().count("agent-event") == json.dumps(document).count("agent-event")
+    registry.remove_agent_hooks(path, provider=provider)
+    assert "agent-event" not in path.read_text()
