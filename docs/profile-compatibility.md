@@ -46,6 +46,26 @@ Grok completion delivery and queued submissions remain on hold.
 | Native hook installation | Grok's inspector found one owned grouped Stop alongside an enabled Claude Stop. It did not list the flat Cursor Stop in this configuration. Removing the Grok entry preserved both other files. | Use the explicit Grok installer only for qualification. Keep the legacy hooks for surviving Cursor panes. |
 | Limits and rollback | This host enables Cursor's usage API. A disposable copy of the legacy CLI required sign-in before its channel updater would switch. | Preserve the enabled quota view. Rehearse the forward and inverse switch with the signed-in canary before live cutover. |
 
+#### Grok lifecycle decision table, signed in, December 7
+
+`tests/fixtures/grok_migration/lifecycle.json` holds the allowlisted trace: event names,
+reason words and identity labels derived by comparing hashed ids. Five panes ran in one
+workspace: managed A and B, unmanaged U, C with Claude-format hooks turned off, and F offline.
+B was quit and resumed as B2 with `--resume`.
+
+| Case | Native events | Decision | Owner of the withheld action |
+| --- | --- | --- | --- |
+| Turn completed, including after tools, with a plan card open, after a child, after resume | `Stop` with `reason: end_turn`, no `subagentType`, the turn's `promptId` | Completed parent turn: the only positive signal | Task 3.2 licence |
+| Idle quit | `Stop` with `reason: shutdown`, no `promptId`; `SessionEnd` in either order | Not a completion | Task 3.2 |
+| Ctrl+C interrupt, also during offline retry | `StopCancelled` with `user_interrupt`; no `Stop` | Not a completion | Task 3.2 |
+| Permission rejected | `PermissionDenied`, then `StopCancelled` with `permission_rejected` | Not a completion | Task 3.2 |
+| Child turn | `SubagentStart`; child's own session id, `UserPromptSubmit`, `SubagentStop`, `SessionEnd`; all carry `subagentType` | Not a parent completion | Task 3.2 |
+| Plan approval card open at turn end | `Stop` with `end_turn` | Completion is real, but the pane is not ready for input | Task 3.2 queue release reads the screen back |
+| API failure | Not observed: offline turns kept retrying for 2.5 minutes | `StopFailure` unlicensed | Task 3.2 |
+| Claude-format hooks in `~/.claude/settings.json` | Grok ran them for every event they register, including the quit `Stop` with `shutdown`. The legacy Claude licence records every `Stop` as completed. With `GROK_CLAUDE_HOOKS_ENABLED=0` in the pane, none ran. | Unsafe on this host until Grok panes launch with that variable | Tasks 2.1 and 3.1 |
+| Flat Cursor `stop` in `~/.cursor/hooks.json` | Never ran | No effect | none |
+| Identity | Each pane ran its own process. Each hook carried its own pane's environment and its own session id. `active_sessions.json` maps each process id to its session id. Resume kept the session id. | Pane environment and payload id agree | Task 2.1 binding |
+
 The terminal matrix records each width, build, source, action and missing observation in
 `tests/fixtures/grok_migration/terminal.json`. Fixture text and paths were redacted.
 The pinned Linux x86-64 Grok binary reported commit `c886b8920efa` and matched the vendor SHA-256

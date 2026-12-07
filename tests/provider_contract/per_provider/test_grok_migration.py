@@ -73,3 +73,75 @@ def test_a_quoted_cursor_placeholder_does_not_open_a_grok_composer(legacy):
     screen = (FIXTURES / "grok_migration" / "signed_out_draft_50.txt").read_text()
     transcript = "Earlier output quoted this prompt marker:\n → Add a follow-up\n"
     assert classify(transcript + screen, legacy) is not PaneState.IDLE
+
+
+# Signed-in lifecycle trace (Task 1.2): allowlisted fields and identity labels only.
+LIFECYCLE = FIXTURES / "grok_migration" / "lifecycle.json"
+COMPLETED_TURNS = {
+    "success-quoted",
+    "success-auto-review-tool",
+    "success-read-only-tool",
+    "success-plan-approval-open",
+    "parent-with-child",
+    "success-unmanaged",
+    "success-B",
+    "success-after-resume",
+}
+NOT_COMPLETED_TURNS = {"permission-rejected", "interrupt", "child", "offline-then-interrupt"}
+
+
+def _trace():
+    return json.loads(LIFECYCLE.read_text())["events"]
+
+
+def _completes_parent_turn(row):
+    """The measured discriminator: a native Stop that ended a turn, outside any subagent."""
+    return (
+        row["source"] == "grok"
+        and row["event"] == "Stop"
+        and row["reason"] == "end_turn"
+        and not row["subagent"]
+    )
+
+
+def test_end_turn_stop_completes_each_parent_turn_once_and_nothing_else():
+    rows = [row for row in _trace() if _completes_parent_turn(row)]
+    turns = [row["turn"] for row in rows]
+    assert sorted(turns) == sorted(COMPLETED_TURNS)
+    assert not NOT_COMPLETED_TURNS & set(turns)
+
+
+def test_every_negative_case_ends_without_an_end_turn_stop():
+    native = [row for row in _trace() if row["source"] == "grok"]
+    ends = {
+        row["turn"]: (row["event"], row["reason"])
+        for row in native
+        if row["event"] in ("Stop", "StopCancelled", "StopFailure", "SubagentStop") and row["turn"]
+    }
+    assert ends["interrupt"] == ("StopCancelled", "user_interrupt")
+    assert ends["offline-then-interrupt"] == ("StopCancelled", "user_interrupt")
+    assert ends["permission-rejected"] == ("StopCancelled", "permission_rejected")
+    assert ends["child"][0] == "SubagentStop"
+    quits = [row for row in native if row["event"] == "Stop" and row["turn"] is None]
+    assert quits and all(row["reason"] == "shutdown" for row in quits)
+    # StopFailure was not observed: offline turns retried while busy. It stays unlicensed.
+    assert not any(row["event"] == "StopFailure" for row in native)
+
+
+def test_each_pane_hook_carries_its_own_pane_and_session():
+    for row in _trace():
+        if row["pane_managed_as"] is None:
+            assert row["pane"] == "u" and row["session"] == "U"
+            continue
+        assert row["session"].split("-")[0] == row["pane_managed_as"]
+    resumed = {row["session"] for row in _trace() if row["pane"] == "b2"}
+    assert resumed == {"B"}
+
+
+def test_claude_settings_hooks_run_in_grok_panes_unless_disabled():
+    """The hazard Stage 3 must close: the session-end Stop reaches Claude-format hooks too."""
+    claude = [row for row in _trace() if row["source"] == "claude-settings"]
+    assert any(row["event"] == "Stop" and row["reason"] == "shutdown" for row in claude)
+    assert not any(row["event"] == "StopCancelled" for row in claude)
+    assert not any(row["pane"] == "c" for row in claude)
+    assert not any(row["source"] == "cursor-flat" for row in _trace())
