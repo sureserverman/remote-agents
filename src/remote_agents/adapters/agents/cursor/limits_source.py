@@ -16,6 +16,14 @@ may read without the owner's say, which is `NOT_REPORTED`; the note says a switc
 that, which the bare answer from `CursorUsageReader` never claims.
 
 A session's usage is not a question the switch bears on: `read` goes to the constant reader.
+
+**After the channel switch, the Cursor API first and then Grok (OD-1, owner 2026-12-08).**
+Once `cursor-agent` runs Grok Build nothing renews the Cursor CLI's login, so the API reading
+lapses at that login's expiry. With the switch on, an API answer that says the login is
+unusable (`LimitsNote.SIGN_IN`) is handed to the `fallback`: `GrokUsageReader`, which asks
+Grok's own CLI with Grok's own login. It answers `None` when the alias does not run Grok, and
+then the Cursor answer stands, whose "sign in" is the right advice before the switch. Any
+other API fault -- the network, a body -- is not the login lapsing and falls back to nothing.
 """
 
 from __future__ import annotations
@@ -43,6 +51,10 @@ class LimitsReader(Protocol):
     def limits(self) -> AgentLimits: ...
 
 
+class FallbackReader(Protocol):
+    def limits(self) -> AgentLimits | None: ...
+
+
 class SessionReader(Protocol):
     def read(self, query: UsageQuery) -> AgentUsage | None: ...
 
@@ -59,10 +71,13 @@ class CursorLimitsSource:
         read_switch: Callable[[], str],
         api_reader: LimitsReader,
         session_reader: SessionReader,
+        *,
+        fallback: FallbackReader | None = None,
     ) -> None:
         self._read_switch = read_switch
         self._api = api_reader
         self._sessions = session_reader
+        self._fallback = fallback
 
     def read(self, query: UsageQuery) -> AgentUsage | None:
         return self._sessions.read(query)
@@ -73,7 +88,11 @@ class CursorLimitsSource:
         except Exception:  # noqa: BLE001 -- a switch that cannot be read is off, never a screen down
             chosen = None
         if isinstance(chosen, str) and chosen == USAGE_API:
-            return self._api.limits()
+            answer = self._api.limits()
+            if self._fallback is None or answer.note is not LimitsNote.SIGN_IN:
+                return answer
+            second = self._fallback.limits()
+            return answer if second is None else second
         return AgentLimits(
             self.limits_profile, absence=LimitsAbsence.NOT_REPORTED, note=LimitsNote.OFF
         )

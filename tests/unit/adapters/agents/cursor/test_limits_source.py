@@ -277,3 +277,115 @@ def test_cursor_limits_source_each_composition_root_hands_cursor_its_own_switch(
 
     write_limits_key(config_file, "cursor_limits_source", "usage-api")
     assert cursor_switch() == "usage-api"  # type: ignore[operator]
+
+
+# --- After the switch: the Cursor API first, then Grok's own usage (OD-1, 2026-12-08) ------
+
+
+@dataclass
+class FakeFallback:
+    """Stands in for `GrokUsageReader`: None when the alias does not run Grok."""
+
+    answer: AgentLimits | None
+    calls: int = 0
+
+    def limits(self) -> AgentLimits | None:
+        self.calls += 1
+        return self.answer
+
+
+GROK_READING = AgentLimits(CURSOR, (), stale_source="Grok usage", live=True)
+GROK_SIGNED_OUT = AgentLimits(
+    CURSOR, absence=LimitsAbsence.UNREADABLE, stale_source="Grok usage", note=LimitsNote.SIGN_IN
+)
+
+
+def _with_window(answer: AgentLimits) -> AgentLimits:
+    from remote_agents.ports.agent_usage import UsageWindow
+
+    return AgentLimits(
+        answer.profile_id,
+        (UsageWindow("month", 9.9, datetime(2027, 1, 1, tzinfo=UTC)),),
+        stale_source=answer.stale_source,
+        live=True,
+    )
+
+
+@dataclass
+class FakeApi:
+    answer: AgentLimits
+    calls: int = 0
+
+    def limits(self) -> AgentLimits:
+        self.calls += 1
+        return self.answer
+
+
+CURSOR_SIGN_IN = AgentLimits(
+    CURSOR, absence=LimitsAbsence.UNREADABLE, stale_source="Cursor API", note=LimitsNote.SIGN_IN
+)
+CURSOR_DOWN = AgentLimits(CURSOR, absence=LimitsAbsence.UNREADABLE, stale_source="Cursor API")
+
+
+def chained(api: AgentLimits, grok: AgentLimits | None, switch: str = "usage-api"):
+    first, second = FakeApi(api), FakeFallback(grok)
+    source = CursorLimitsSource(lambda: switch, first, CursorUsageReader(), fallback=second)
+    return source, first, second
+
+
+def test_cursor_limits_source_a_usable_cursor_login_never_asks_grok(tmp_path: Path) -> None:
+    reading = _with_window(AgentLimits(CURSOR, stale_source="Cursor API"))
+    source, api, grok = chained(reading, _with_window(GROK_READING))
+
+    assert source.limits() == reading
+    assert (api.calls, grok.calls) == (1, 0)
+
+
+def test_cursor_limits_source_an_unusable_cursor_login_falls_to_grok() -> None:
+    grok_reading = _with_window(GROK_READING)
+    source, api, grok = chained(CURSOR_SIGN_IN, grok_reading)
+
+    assert source.limits() == grok_reading
+    assert (api.calls, grok.calls) == (1, 1)
+
+
+def test_cursor_limits_source_keeps_cursors_sign_in_when_the_alias_does_not_run_grok() -> None:
+    """Before the switch the sign-in hint is the Cursor CLI's, and it is the right advice."""
+    source, _, grok = chained(CURSOR_SIGN_IN, None)
+
+    assert source.limits() == CURSOR_SIGN_IN
+    assert grok.calls == 1
+
+
+def test_cursor_limits_source_a_failing_grok_answers_in_grok_s_words() -> None:
+    """After the switch, signing in to `cursor-agent` signs Grok in: its own hint is right."""
+    source, _, _ = chained(CURSOR_SIGN_IN, GROK_SIGNED_OUT)
+
+    assert source.limits() == GROK_SIGNED_OUT
+
+
+def test_cursor_limits_source_a_cursor_fault_that_is_not_the_login_does_not_fall_back() -> None:
+    """A network or body fault is not the login lapsing: no second source answers for it."""
+    source, _, grok = chained(CURSOR_DOWN, _with_window(GROK_READING))
+
+    assert source.limits() == CURSOR_DOWN
+    assert grok.calls == 0
+
+
+@pytest.mark.parametrize("value", ["off", "", None])
+def test_cursor_limits_source_off_asks_neither_source(value: object) -> None:
+    source, api, grok = chained(CURSOR_SIGN_IN, _with_window(GROK_READING), switch=value)  # type: ignore[arg-type]
+
+    assert source.limits() == OFF
+    assert (api.calls, grok.calls) == (0, 0)
+
+
+def test_cursor_limits_source_the_descriptor_wires_grok_behind_the_cursor_api(
+    tmp_path: Path,
+) -> None:
+    from remote_agents.adapters.agents.cursor.grok_usage import GrokUsageReader
+
+    usage = cursor.descriptor(limits_switch=lambda: "usage-api", home=tmp_path).usage
+
+    assert isinstance(usage, CursorLimitsSource)
+    assert isinstance(usage._fallback, GrokUsageReader)

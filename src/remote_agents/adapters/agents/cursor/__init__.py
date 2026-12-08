@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from remote_agents.adapters.agents.cursor.grok_usage import GrokUsageReader
 from remote_agents.adapters.agents.cursor.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.cursor.limit_screen import LIMIT_SCREEN
 from remote_agents.adapters.agents.cursor.limits_source import CursorLimitsSource
@@ -43,7 +44,14 @@ def _usage(
     constant = CursorUsageReader()
     if limits_switch is None:
         return constant
-    return CursorLimitsSource(limits_switch, CursorUsageApiReader(home=home), constant)
+    return CursorLimitsSource(
+        limits_switch,
+        CursorUsageApiReader(home=home),
+        constant,
+        # After the channel switch nothing renews the API's login; Grok's own usage answers
+        # when it lapses (OD-1).
+        fallback=GrokUsageReader(home=home),
+    )
 
 
 def descriptor(

@@ -22,11 +22,12 @@ model). Each part is a percentage of its own pool, so the two do not add up to t
 The window carries the cycle's start as well as its end, so its pace is measured over the
 cycle's real length (DEC-117).
 
-**Every failure is `UNREADABLE`, never an invented window, and `limits` never raises.** There
-is no second source to fall back on. A missing or refused login also carries
-`LimitsNote.SIGN_IN`. One answer is not a failure and not a window: a 200 whose billing cycle
-has already ended is `NO_READING`. Every answer is stamped `"Cursor API"` (DEC-061: every
-answer says where it came from).
+**Every failure is `UNREADABLE`, never an invented window, and `limits` never raises.** A missing,
+refused or expired login also carries `LimitsNote.SIGN_IN`; a login past its own `exp` claim
+is not sent at all. Falling back to Grok's own usage on such a login is the router's job
+(`limits_source`, OD-1), not this reader's. One answer is not a failure and not a window: a
+200 whose billing cycle has already ended is `NO_READING`. Every answer is stamped
+`"Cursor API"` (DEC-061: every answer says where it came from).
 
 **At most one request a minute, whatever the answer.** Once a request has been sent, its
 answer -- a window, a failure, a refused login -- stands for a minute, and callers arriving
@@ -39,6 +40,7 @@ The host and the credential path are spelled in this module and nowhere else (DE
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import http.client
 import logging
@@ -91,7 +93,10 @@ _STAMP = "Cursor API"
 
 #: How `doctor` names this source, worded with its cost, and the one place those words live:
 #: the login file and the host are spelled in this module and nowhere else in the code.
-USAGE_API_DESCRIPTION = "usage API (reads ~/.config/cursor/auth.json and calls api2.cursor.sh)"
+USAGE_API_DESCRIPTION = (
+    "usage API (reads ~/.config/cursor/auth.json and calls api2.cursor.sh; once that login "
+    "is unusable and cursor-agent runs Grok, runs `cursor-agent usage --json` instead)"
+)
 
 _WINDOW_LABEL = "month"
 
@@ -246,6 +251,10 @@ class CursorUsageApiReader:
         token = document.get("accessToken")
         if not isinstance(token, str) or not _header_safe(token):
             raise _Fault("Cursor API: no credential", sign_in=True, asked=False)
+        if _expired(token, _moment(self._now)):
+            # After the switch to Grok nothing renews this login (2026-12-08, stage 4): a token
+            # its own claim says is dead is not sent anywhere. The router then asks Grok (OD-1).
+            raise _Fault("Cursor API: login expired", sign_in=True, asked=False)
         return token
 
     def _limits_from(self, body: bytes, asked_at: datetime) -> AgentLimits:
@@ -307,6 +316,27 @@ def _header_safe(token: str) -> bool:
     value it refused.
     """
     return bool(token) and token.isascii() and token.isprintable() and " " not in token
+
+
+def _expired(token: str, now: datetime) -> bool:
+    """Whether the token's own `exp` claim (epoch seconds) is at or before `now`.
+
+    Read locally from the token's middle part and nowhere else. A token whose claims cannot be
+    read, or that states no usable `exp`, is not known to be expired and is sent as before:
+    the server stays the judge of a login this reader cannot read.
+    """
+    parts = token.split(".")
+    if len(parts) != 3:
+        return False
+    try:
+        claims = _loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+    except (ValueError, TypeError):
+        return False
+    expiry = claims.get("exp") if isinstance(claims, dict) else None
+    if isinstance(expiry, bool) or not isinstance(expiry, int | float) or not _finite(expiry):
+        return False
+    instant = _instant(expiry)
+    return instant is not None and instant <= now
 
 
 def _epoch_millis(value: object) -> datetime | None:

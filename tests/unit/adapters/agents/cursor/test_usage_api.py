@@ -409,6 +409,61 @@ def test_a_missing_credential_says_to_sign_in_without_calling_out(
     assert opener.calls == [], "no credential means no request"
 
 
+def jwt(**claims: object) -> str:
+    """A token shaped like Cursor's (three base64url parts), synthetic and unsigned."""
+    import base64
+
+    def part(document: object) -> str:
+        return base64.urlsafe_b64encode(json.dumps(document).encode()).decode().rstrip("=")
+
+    return f"{part({'alg': 'none'})}.{part(claims)}.c2lnLW5vdC1yZWFs"
+
+
+def test_a_login_past_its_expiry_says_to_sign_in_and_sends_nothing(tmp_path: Path) -> None:
+    """After the switch nothing renews this login (stage-4 Premise 3); a dead token stays home."""
+    write_auth(tmp_path, auth_document(jwt(exp=int(NOW.timestamp()) - 1)))
+    opener = ok_opener()
+
+    assert reader(tmp_path, opener).limits() == SIGN_IN
+    assert opener.calls == []
+
+
+def test_a_login_expiring_this_very_second_is_not_sent(tmp_path: Path) -> None:
+    write_auth(tmp_path, auth_document(jwt(exp=int(NOW.timestamp()))))
+    opener = ok_opener()
+
+    assert reader(tmp_path, opener).limits() == SIGN_IN
+    assert opener.calls == []
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"exp": 4_102_444_800},
+        {"iss": "https://authentication.cursor.sh"},
+        {"exp": "soon"},
+        {"exp": True},
+        {"exp": 1e400},
+    ],
+    ids=["future", "no-exp", "text-exp", "bool-exp", "infinite-exp"],
+)
+def test_a_login_not_known_to_be_expired_is_sent(tmp_path: Path, claims: dict[str, object]) -> None:
+    write_auth(tmp_path, auth_document(jwt(**claims)))
+    opener = ok_opener()
+
+    assert reader(tmp_path, opener).limits().windows
+    assert len(opener.calls) == 1
+
+
+@pytest.mark.parametrize("token", ["a.%%%.c", "a.bm90LWpzb24.c", "a.W10.c", "x.y"])
+def test_a_token_whose_claims_cannot_be_read_is_sent_as_before(tmp_path: Path, token: str) -> None:
+    write_auth(tmp_path, auth_document(token))
+    opener = ok_opener()
+
+    assert reader(tmp_path, opener).limits().windows
+    assert len(opener.calls) == 1
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a mode-0 file regardless")
 def test_an_unreadable_auth_file_says_to_sign_in_without_calling_out(tmp_path: Path) -> None:
     auth = write_auth(tmp_path, auth_document())

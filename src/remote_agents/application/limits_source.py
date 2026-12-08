@@ -85,7 +85,10 @@ CURSOR_LIMITS_CONFIRM_QUESTION = (
     "Turn on Cursor limits?\n"
     "This service will read the login token the Cursor CLI keeps on this machine and send it "
     "to Cursor's server to ask for your usage, at most once a minute from each surface. "
-    "It never changes or refreshes that token. Nothing is read or sent while this is off."
+    "It never changes or refreshes that token. Once that login is unusable, it runs "
+    "`cursor-agent --version`, and if that is Grok, `cursor-agent usage --json`, which uses "
+    "and may renew Grok's own login. "
+    "Nothing is read or sent while this is off."
 )
 
 #: The confirm row's label. It names the direction, so the row reads alone.

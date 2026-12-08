@@ -1,0 +1,38 @@
+{
+ "baseline": {
+  "elapsed_s": 23.3,
+  "exit": 0,
+  "tail": "........................................................................ [ 35%]\n........................................................................ [ 71%]\n.........................................................                [100%]\n201 passed in 22.46s"
+ },
+ "break_patch": "--- a/src/remote_agents/adapters/agents/cursor/limits_source.py\n+++ b/src/remote_agents/adapters/agents/cursor/limits_source.py\n@@ -87,7 +87,7 @@\n             chosen = self._read_switch()\n         except Exception:  # noqa: BLE001 -- a switch that cannot be read is off, never a screen down\n             chosen = None\n-        if isinstance(chosen, str) and chosen == USAGE_API:\n+        if True:\n             answer = self._api.limits()\n             if self._fallback is None or answer.note is not LimitsNote.SIGN_IN:\n                 return answer\n",
+ "build": null,
+ "created": "2026-12-08T08:15:10+00:00",
+ "fingerprint": "32fe2669535a199ee836a2bd0ba7af880fbcf843d20bf2b4bf31fb84c297b06d",
+ "index": 1,
+ "kind": "claim",
+ "named_break": null,
+ "no_build_reason": "The Python tests import the source directly.",
+ "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-07-grok-build-migration-plan.md",
+ "red": {
+  "elapsed_s": 24.2,
+  "exit": 1,
+  "tail": "\ntests/unit/adapters/agents/cursor/test_limits_source.py:379: AssertionError\n___________ test_cursor_limits_source_off_asks_neither_source[None] ____________\n\nvalue = None\n\n    @pytest.mark.parametrize(\"value\", [\"off\", \"\", None])\n    def test_cursor_limits_source_off_asks_neither_source(value: object) -> None:\n        source, api, grok = chained(CURSOR_SIGN_IN, _with_window(GROK_READING), switch=value)  # type: ignore[arg-type]\n    \n>       assert source.limits() == OFF\nE       AssertionError: assert AgentLimits(p...ne, live=True) == AgentLimits(p...>, live=False)\nE         \nE         Omitting 4 identical items, use -vv to show\nE         Differing attributes:\nE         ['windows', 'absence', 'stale_source', 'note', 'live']\nE         \nE         Drill down into differing attribute windows:\nE           windows: (UsageWindow(label='month', used_percent=9.9, resets_at=datetime.datetime(2027, 1, 1, 0, 0, tzinfo=datetime.timezone.utc), parts=(), starts_at=None),) != ()...\nE         \nE         ...Full output truncated (14 lines hidden), use '-vv' to show\n\ntests/unit/adapters/agents/cursor/test_limits_source.py:379: AssertionError\n=========================== short test summary info ============================\nFAILED tests/unit/adapters/agents/cursor/test_limits_source.py::test_cursor_limits_source_off_makes_no_call_and_opens_no_credential\nFAILED tests/unit/adapters/agents/cursor/test_limits_source.py::test_cursor_limits_source_reads_any_value_but_the_one_literal_as_off[]\nFAILED tests/unit/adapters/agents/cursor/test_limits_source.py::test_cursor_limits_source_reads_any_value_but_the_one_literal_as_off[status-line]\nFAILED tests/unit/adapters/agents/cursor/test_limits_source.py::test_cursor_limits_source_reads_any_value_but_the_one_literal_as_off[Usage-Api]\nFAILED tests/unit/adapters/agents/cursor/test_limits_source.py::test_cursor_limits_source_reads_any_value_but_the_one_literal_as_off[on]\nFAILED tests/unit/adapters/agents/cursor/test_limits_source.py::test_cursor_limits_source_reads_any_value_but_the_one_literal_as_off[None]\nFAILED tests/unit/adapters/agents/cursor/test_limits_source.py::test_cursor_limits_source_reads_any_value_but_the_one_literal_as_off[1]\nFAILED tests/unit/adapters/agents/cursor/test_limits_source.py::test_cursor_limits_source_reads_any_value_but_the_one_literal_as_off[True]\nFAILED tests/unit/adapters/agents/cursor/test_limits_source.py::test_cursor_limits_source_switch_that_raises_is_off\nFAILED tests/unit/adapters/agents/cursor/test_limits_source.py::test_cursor_limits_source_flip_needs_no_restart\nFAILED tests/unit/adapters/agents/cursor/test_limits_source.py::test_cursor_limits_source_follows_the_config_file_through_the_descriptor\nFAILED tests/unit/adapters/agents/cursor/test_limits_source.py::test_cursor_limits_source_is_not_switched_on_by_claudes_switch_in_the_registry\nFAILED tests/unit/adapters/agents/cursor/test_limits_source.py::test_cursor_limits_source_off_asks_neither_source[off]\nFAILED tests/unit/adapters/agents/cursor/test_limits_source.py::test_cursor_limits_source_off_asks_neither_source[]\nFAILED tests/unit/adapters/agents/cursor/test_limits_source.py::test_cursor_limits_source_off_asks_neither_source[None]\n15 failed, 186 passed in 23.33s"
+ },
+ "schema": 2,
+ "shell": "bash",
+ "task": "4.1",
+ "test": ".venv/bin/pytest -q tests/unit/adapters/agents/cursor/test_grok_usage.py tests/unit/adapters/agents/cursor/test_limits_source.py tests/unit/adapters/agents/cursor/test_usage_api.py tests/integration/test_doctor_platform.py",
+ "text": "With the switch off, prove zero token reads and zero quota requests. With it on, verify the supported account type, intended credential/endpoint pair, windows, resets and plan pools against an owner-visible source. Cover expired credentials, network failure, stale cache and the on-screen limit stop. If unsupported, label it explicitly on both surfaces, retain manual recovery, and record the existing enabled behavior lost before the owner decides cutover. Never manufacture exhaustion or submit a saved draft as a probe.",
+ "touched": [
+  "src/remote_agents/adapters/agents/cursor/limits_source.py"
+ ],
+ "touched_blobs": {
+  "src/remote_agents/adapters/agents/cursor/limits_source.py": "c95d998643174a5ff3ef6d988a626d8f58cdebe1"
+ },
+ "witness_blobs": {
+  "tests/integration/test_doctor_platform.py": "c890f788de1e297312a67241590f2167ea46cead",
+  "tests/unit/adapters/agents/cursor/test_grok_usage.py": "85b2dba7d818983b218f25e207caca946dcb0c26",
+  "tests/unit/adapters/agents/cursor/test_limits_source.py": "c297b7b7f1ebc918db83b5528a89da91ec6ac6ce",
+  "tests/unit/adapters/agents/cursor/test_usage_api.py": "6b91ac8d8f7620abf02d185c57896f2bbdcceb7d"
+ }
+}

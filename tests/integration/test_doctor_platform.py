@@ -579,7 +579,8 @@ def test_doctor_names_the_claude_limits_source_and_what_it_costs(
         pytest.param("off", "off", id="off"),
         pytest.param(
             "usage-api",
-            "usage API (reads ~/.config/cursor/auth.json and calls api2.cursor.sh)",
+            "usage API (reads ~/.config/cursor/auth.json and calls api2.cursor.sh; once that login "
+            "is unusable and cursor-agent runs Grok, runs `cursor-agent usage --json` instead)",
             id="usage-api",
         ),
     ],
