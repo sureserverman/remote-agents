@@ -389,6 +389,17 @@ class HookLicence:
     turn marker is touched. Claude's alone: Grok Build runs the Claude-format hooks too.
     """
 
+    once_per_turn_field: str | None = None
+    """The payload field naming a turn, when an ending event may complete each turn only once.
+
+    Grok's alone (`promptId`). Its `Stop` carries no field that tells a parent turn from a
+    nested `grok` a tool started in the same pane, which inherits the pane's variable. So an
+    end records only when its `session_id` is the session's conversation (the agent whose own
+    submit recorded it), and the first time this field's value ends a turn. A child's end and a
+    duplicate, however late, record nothing. It does not depend on the turn marker, which the
+    screen read may end first during a long silent tool call.
+    """
+
     identity: HookIdentity = HookIdentity.ENVIRONMENT
     """Where the hook learns its session: the pane's environment, or its payload (DEC-126).
 

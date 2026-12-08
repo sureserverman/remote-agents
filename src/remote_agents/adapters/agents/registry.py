@@ -1102,28 +1102,34 @@ def _check_dedicated_hook_path(path: Path, *, create_directory: bool = False) ->
 
 
 def grok_hook_state(path: Path) -> str:
-    """Report the owned entry separately from qualification of the events it receives."""
+    """Whether the owned entry is there for every event the Grok licence reads, and runnable."""
     try:
         _check_dedicated_hook_path(path)
         if not path.exists():
             return "missing"
         doc = _read_settings(path, GROK_PROVIDER).document
         declared = doc.get("hooks", {})
-        groups = [g for event in GROK_PROVIDER.installed_events for g in declared.get(event, [])]
-        owned = [group for group in groups if _is_our_group(group, GROK_PROVIDER)]
-        if any(_mentions_our_subcommand(group, GROK_PROVIDER) for group in groups):
-            return "unusable"
+        owned = []
+        for event in GROK_PROVIDER.installed_events:
+            groups = declared.get(event, [])
+            if any(_mentions_our_subcommand(group, GROK_PROVIDER) for group in groups):
+                return "unusable"
+            mine = [group for group in groups if _is_our_group(group, GROK_PROVIDER)]
+            if len(mine) > 1 or any(len(group["hooks"]) != 1 for group in mine):
+                return "unusable"
+            owned.extend(mine)
         if not owned:
             return "missing"
-        if len(owned) != 1 or len(owned[0]["hooks"]) != 1:
+        # A turn that never starts, ends or cancels in the spool: a partial entry is unusable.
+        if len(owned) != len(GROK_PROVIDER.installed_events):
             return "unusable"
-        entry = owned[0]["hooks"][0]
-        binary = Path(shlex.split(entry["command"])[0])
-        if binary != Path(sys.executable) or not binary.is_file():
-            return "unusable"
-        if not os.access(binary, os.X_OK):
-            return "unusable"
-        return "installed; turn delivery unqualified"
+        for group in owned:
+            binary = Path(shlex.split(group["hooks"][0]["command"])[0])
+            if binary != Path(sys.executable) or not binary.is_file():
+                return "unusable"
+            if not os.access(binary, os.X_OK):
+                return "unusable"
+        return "installed"
     except (OSError, ValueError, TypeError, AttributeError, HookInstallError):
         return "unusable"
 

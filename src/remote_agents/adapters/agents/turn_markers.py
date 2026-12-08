@@ -25,10 +25,14 @@ interrupted turn fires no `Stop`, so if the owner interrupts, `/clear`s and subm
 service has ended the stale marker on the screen's evidence, the new conversation's agent does
 not own the turn and the mark keeps the previous conversation. No hook payload tells that
 submit from a nested agent's, which must never win.
+
+`FileFinishedTurns`, under `<activity directory>/finished/`, records which turns of a provider
+that names them (Grok's `promptId`) have already ended, so each completes once.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 import stat
 from datetime import UTC, datetime
@@ -40,6 +44,7 @@ from remote_agents.ports.session_identity import safe_session_id
 TURNS_DIRECTORY = "turns"
 CONVERSATIONS_DIRECTORY = "conversations"
 STARTED_DIRECTORY = "started"
+FINISHED_DIRECTORY = "finished"
 
 #: Non-blocking, both: a read-only open of a FIFO planted at a marker's name waits for a writer,
 #: and a hook waiting there hangs the owner's live session. On a regular file it changes nothing.
@@ -375,6 +380,52 @@ def _is_regular(entry: os.DirEntry[str]) -> bool:
         return entry.is_file(follow_symlinks=False)
     except OSError:
         return False
+
+
+#: A finished-turn entry older than this is pruned; no duplicate `Stop` arrives a week late.
+_FINISHED_KEPT_SECONDS = 7 * 24 * 3600
+
+
+class FileFinishedTurns:
+    """Which turns have already ended, one empty 0600 file per turn, for Grok's `promptId`.
+
+    Under `<activity directory>/finished/`, named after the session and a digest of the turn
+    id, so the provider's id is never stored. `first` creates that file exclusively: of two
+    hooks ending the same turn, exactly one is first. Every `OSError` answers "not first", so
+    a failure costs a completion, never a second one. Entries older than a week are pruned.
+    """
+
+    def __init__(self, activity_directory: Path) -> None:
+        self._directory = activity_directory / FINISHED_DIRECTORY
+
+    def first(self, session_id: str, turn_id: object) -> bool:
+        name = safe_session_id(session_id)
+        if name is None or not isinstance(turn_id, str) or not turn_id or len(turn_id) > 256:
+            return False
+        directory = open_private_directory(self._directory)
+        if directory is None:
+            return False
+        digest = hashlib.sha256(turn_id.encode("utf-8", "replace")).hexdigest()[:32]
+        try:
+            descriptor = os.open(directory / f"{name}.{digest}", _CREATE | os.O_EXCL, 0o600)
+        except OSError:
+            return False
+        os.close(descriptor)
+        self._prune(directory)
+        return True
+
+    def _prune(self, directory: Path) -> None:
+        cutoff = datetime.now(UTC).timestamp() - _FINISHED_KEPT_SECONDS
+        try:
+            entries = list(os.scandir(directory))
+        except OSError:
+            return
+        for entry in entries:
+            try:
+                if _is_regular(entry) and entry.stat(follow_symlinks=False).st_mtime < cutoff:
+                    os.unlink(entry.path)
+            except OSError:
+                continue
 
 
 class FileStartedMarks:

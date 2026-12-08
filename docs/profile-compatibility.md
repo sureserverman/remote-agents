@@ -34,8 +34,13 @@ otherwise carries force alone.
 ### Cursor to Grok Build qualification, December 7, 2026
 
 The service currently launches the legacy Cursor generation. The migration branch has a
-separate native Grok hook installer. Its doctor result reports whether the entry is installed.
-Grok completion delivery and queued submissions remain on hold.
+separate native Grok hook installer (`install-agent-hooks --provider grok`). It registers
+`UserPromptSubmit`, `Stop` and `StopCancelled`, and doctor's `grok_hook` reports `missing`,
+`installed` or `unusable` (an entry missing for any of the three is unusable). A completion is
+a `Stop` with `reason: end_turn` and a `promptId`, from the session's conversation (the agent
+whose own `UserPromptSubmit` recorded it), counted once per `promptId`. A quit, a cancel, a
+child agent and a duplicate record nothing. A completion releases a queued message only after the pane
+reads idle with an empty composer.
 
 | Fixture or operation | Observed result | Operator action |
 | --- | --- | --- |
@@ -43,7 +48,7 @@ Grok completion delivery and queued submissions remain on hold.
 | Grok Build `2.0.13`, 100 and 50 columns | Esc reached signed-out operation on a default launch. An explicit session-ID launch stayed on the sign-in screen. Trust offered y/n. A draft remained visible after ❯. Ctrl+D twice from empty signed-out idle exited. | Treat sign-in and signed-out operation as manual. Hold automatic trust, input and exit until signed-in controls are qualified. |
 | Grok Build `2.0.13` signed in, 100 and 50 columns | Captured: idle, draft, busy, permission, cancelled, plan approval and offline retry. The composer stays open during a turn. Busy screens show `Ctrl+c:cancel` and `[stop]`. One Ctrl+C on an empty prompt cancelled a running turn (`signed_in_cancelled_*.txt`). Observed live, with no replayable capture: one Esc does not clear a draft, while two Esc presses within 800 ms or one idle Ctrl+C do; the second Ctrl+D quit only when sent promptly after the "press again" notice; Shift+Tab cycled auto-review, always-approve, an unlabelled mode, plan and ask. | Identify idle by the final composer, no `Ctrl+c:cancel`, and no permission or plan-approval card (the plan card shows no cancel hint). An empty ❯ composer alone is not idle. Read the screen back between the two Ctrl+D presses. Task 2.2 must capture the keystroke cases before relying on them. |
 | Grok idle quit, signed out | In the earlier signed-out drill (not in a fixture), three simultaneous roots in one workspace had distinct session IDs at startup. Exiting B, unmanaged U, then A produced Stop and SessionEnd for each root's own ID. Each Stop had a reason and lacked status. The signed-in trace below confirms this. | Withhold completion and queue release on these events. |
-| Native hook installation | Grok's inspector found one owned grouped Stop alongside an enabled Claude Stop. It did not list the flat Cursor Stop in this configuration. Removing the Grok entry preserved both other files. | Use the explicit Grok installer only for qualification. Keep the legacy hooks for surviving Cursor panes. |
+| Native hook installation | Grok's inspector lists the three owned entries (`user_prompt_submit`, `stop`, `stop_cancelled`) alongside an enabled Claude Stop. It did not list the flat Cursor Stop in this configuration. Removing the Grok entry preserved both other files. | Install the Grok hook for Grok panes. Keep the legacy hooks for surviving Cursor panes. |
 | Limits and rollback | This host enables Cursor's usage API. A disposable copy of the legacy CLI required sign-in before its channel updater would switch. | Preserve the enabled quota view. Rehearse the forward and inverse switch with the signed-in canary before live cutover. |
 
 #### Grok lifecycle decision table, signed in, December 7

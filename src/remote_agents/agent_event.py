@@ -41,8 +41,8 @@ HOOK_PROVIDERS = ("claude", "codex", "opencode", "cursor")
 """Hook names on the currently launchable profile descriptors (including shell identity)."""
 
 
-# Grok's installer can be qualified independently. It has no event licence until a signed-in
-# parent turn can be distinguished from idle quit and attributed to its originating session.
+# Grok's hook is no profile descriptor's: the cursor-agent profile runs either generation, and
+# its descriptor keeps Cursor's licence. `hook_licences` maps this name to Grok's own.
 HOOK_COMMAND_PROVIDERS = (*HOOK_PROVIDERS, "grok")
 
 

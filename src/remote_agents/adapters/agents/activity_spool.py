@@ -44,6 +44,7 @@ from typing import IO, TYPE_CHECKING
 from remote_agents.adapters.agents.hook_identity import read_roster, resolve, roster_path
 from remote_agents.adapters.agents.turn_markers import (
     FileConversationMarks,
+    FileFinishedTurns,
     FileStartedMarks,
     FileTurnMarkers,
 )
@@ -227,6 +228,15 @@ def spool_agent_event(
                 turns.end_if_owned_by(session_id, owner)
             except Exception:
                 pass
+            if found is not None and found.once_per_turn_field is not None:
+                if document is None or entry is None or entry.kind is None:
+                    return 0
+                if found.admits is not None and not found.admits(document):
+                    return 0
+                if not _first_end_of_parent_turn(
+                    activity_directory, session_id, owner, document.get(found.once_per_turn_field)
+                ):
+                    return 0
         if document is None:
             return 0
         # The agent's word that it came up, and nothing it said (DEC-135).
@@ -261,6 +271,23 @@ def spool_agent_event(
         # disk - costs one activity record and nothing more.
         return 0
     return 0
+
+
+def _first_end_of_parent_turn(
+    activity_directory: Path, session_id: str, agent: object, turn: object
+) -> bool:
+    """Whether `agent` is the session's conversation and `turn` has not ended before.
+
+    The conversation is checked first, so a child's end never uses up its parent's turn. Any
+    failure answers no: a lost completion leaves the message queued, and a false one may type.
+    """
+    try:
+        mine = safe_session_id(agent)
+        if mine is None or FileConversationMarks(activity_directory).latest(session_id) != mine:
+            return False
+        return FileFinishedTurns(activity_directory).first(session_id, turn)
+    except Exception:
+        return False
 
 
 def _observed_event(

@@ -23,7 +23,7 @@ def test_grok_native_hook_round_trip(tmp_path):
     first = path.read_bytes()
     assert main(args) == 0
     assert first == path.read_bytes()
-    assert registry.grok_hook_state(path) == "installed; turn delivery unqualified"
+    assert registry.grok_hook_state(path) == "installed"
     assert len(json.loads(first)["hooks"]["Stop"]) == 2
     assert main([*args, "--remove"]) == 0
     assert main([*args, "--remove"]) == 0
@@ -83,7 +83,7 @@ def test_a_link_above_the_grok_root_is_allowed(tmp_path):
     alias.symlink_to(real, target_is_directory=True)
     path = registry.default_settings_path(alias, provider="grok", environment={})
     registry.install_agent_hooks(path, provider="grok")
-    assert registry.grok_hook_state(path) == "installed; turn delivery unqualified"
+    assert registry.grok_hook_state(path) == "installed"
     registry.remove_agent_hooks(path, provider="grok")
 
 
@@ -202,7 +202,7 @@ def test_grok_install_and_removal_preserve_claude_and_keep_legacy_cursor_working
     assert registry.grok_hook_state(paths["grok"]) == "missing"
     for _ in range(2):
         registry.install_agent_hooks(paths["grok"], provider="grok")
-    assert registry.grok_hook_state(paths["grok"]) == "installed; turn delivery unqualified"
+    assert registry.grok_hook_state(paths["grok"]) == "installed"
     assert [len(g["hooks"]) for g in json.loads(paths["grok"].read_text())["hooks"]["Stop"]] == [1]
     for _ in range(2):
         registry.remove_agent_hooks(paths["grok"], provider="grok")
@@ -220,3 +220,17 @@ def test_grok_install_and_removal_preserve_claude_and_keep_legacy_cursor_working
     )
     assert result.returncode == 0, result.stderr
     assert [json.loads(p.read_text())["kind"] for p in spool.glob("*.json")] == ["completed"]
+
+
+def test_the_installed_grok_hook_sends_every_event_its_licence_reads(tmp_path):
+    from remote_agents.adapters.agents.hook_licences import hook_licence
+
+    path = registry.default_settings_path(tmp_path, provider="grok", environment={})
+    path.parent.parent.mkdir()
+    registry.install_agent_hooks(path, provider="grok")
+    installed = json.loads(path.read_text())["hooks"]
+    assert set(installed) == set(hook_licence("grok").events)
+    assert registry.grok_hook_state(path) == "installed"
+    del installed["UserPromptSubmit"]
+    path.write_text(json.dumps({"hooks": installed}))
+    assert registry.grok_hook_state(path) == "unusable"

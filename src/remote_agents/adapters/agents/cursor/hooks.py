@@ -24,11 +24,12 @@ PROVIDER = _HookProvider(
 
 
 # The unified CLI scans individual JSON files. Keep its settings separate from the legacy
-# Cursor file, including while both generations are running. No Grok event is licensed yet.
+# Cursor file, including while both generations are running. The events are the ones
+# `grok_hooks.HOOK_LICENCE` reads: a turn starts, ends, or is cancelled.
 GROK_PROVIDER = _HookProvider(
     "grok",
     Path(".grok/hooks/remote-agents.json"),
-    ("Stop",),
+    ("UserPromptSubmit", "Stop", "StopCancelled"),
     root_variable="GROK_HOME",
     dedicated_file=True,
 )
