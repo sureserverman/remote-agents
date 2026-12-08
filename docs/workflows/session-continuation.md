@@ -145,7 +145,7 @@ qualification remains an independent final gate.
      (`restart_resumable`), even with no catalogue. A provider that declares
      `confirm_resume` is asked first whether it still holds that conversation for the
      session's folder. `cursor-agent` declares it: the alias must run Grok, and Grok's own
-     session record must name that folder. Otherwise the session is skipped as
+     session record must name that folder and no other. Otherwise the session is skipped as
      `no-conversation` and nothing launches. An unknown id would open Grok's picker, and
      Grok reopens an id in its own recorded folder (measured on 2.0.13, 2026-12-08).
 - **Postconditions:** A continuation stays under its attributable project, surviving

@@ -541,6 +541,9 @@ class InterruptedResumePass:
                     decision.conversation_id,
                     outside if worktree is None else worktree.path,
                 )
+            except KeyError:
+                # No folder to ask about: the resume would refuse it the same way, once.
+                return await self._decide(decision, f"{SKIPPED}:folder_unavailable")
             except Exception:
                 _LOG.exception("could not confirm the conversation of %s", record.session_id)
                 return ResumeReport(record, DEFERRED)
@@ -635,7 +638,8 @@ def resume_checks(
     A profile with no check is confirmed. One with a check is asked off the event loop, about
     the folder the resume will use: the recorded one, or else the session-folder lookup's
     answer (`SessionFolders.folder_for`, the registered root for a regular session). No folder
-    to ask about is not confirmed.
+    to ask about raises `KeyError`, as the lookup does for an unavailable one: the pass then
+    skips it as `folder_unavailable`, the resume's own refusal, rather than asking every start.
     """
 
     async def confirm(
@@ -648,7 +652,7 @@ def resume_checks(
             folder if folder is not None else await folder_of(record.session_id, record.project_id)
         )
         if where is None:
-            return False
+            raise KeyError("session folder unavailable")
         return await asyncio.to_thread(check, conversation.value, where)
 
     return confirm

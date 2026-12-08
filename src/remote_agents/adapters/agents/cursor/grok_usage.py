@@ -41,14 +41,15 @@ from __future__ import annotations
 import contextlib
 import os
 import re
-import shutil
 import signal
 import subprocess
 import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 
+from remote_agents.adapters.agents.executables import resolve_profile_executable
 from remote_agents.domain.models import ProfileId
 from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence, LimitsNote
 from remote_agents.ports.agent_usage_support import _instant, _loads, _moment, _window
@@ -84,8 +85,10 @@ _PERIODS = {"monthly": "month"}
 Runner = Callable[[tuple[str, ...], float, dict[str, str]], tuple[int, bytes, bytes]]
 
 
-def _locate() -> str | None:
-    found = shutil.which(_ALIAS)
+def _locate(home: Path) -> str | None:
+    """The file a `cursor-agent` launch would run (`resolve_profile_executable`), realpath'd
+    once so `--version` and `usage` run the same file."""
+    found = resolve_profile_executable(_ALIAS, home)
     return os.path.realpath(found) if found is not None else None
 
 
@@ -137,7 +140,7 @@ class GrokUsageReader:
         now: object = None,
     ) -> None:
         self._home = home if home is not None else Path.home()
-        self._locate = locate if locate is not None else _locate
+        self._locate = locate if locate is not None else partial(_locate, self._home)
         self._run = run if run is not None else _run
         self._now = now
         self._remembered: tuple[datetime, AgentLimits | None] | None = None
@@ -146,8 +149,9 @@ class GrokUsageReader:
         self._lock = threading.Lock()
 
     def limits(self) -> AgentLimits | None:
-        asked_at = _moment(self._now)
         with self._lock:
+            # Read under the lock, so an answer that landed meanwhile is never "from the future".
+            asked_at = _moment(self._now)
             if self._remembered is not None:
                 remembered_at, answer = self._remembered
                 if timedelta(0) <= asked_at - remembered_at < timedelta(seconds=_MEMO_SECONDS):
@@ -175,7 +179,8 @@ class GrokUsageReader:
         finally:
             with self._lock:
                 if answered:
-                    self._remembered = (asked_at, answer)
+                    # Stamped when it landed, so a slow run is served for the whole memo.
+                    self._remembered = (_moment(self._now), answer)
                 self._running = None
 
     def _ask(self, asked_at: datetime) -> AgentLimits | None:

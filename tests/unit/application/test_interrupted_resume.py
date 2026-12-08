@@ -808,6 +808,25 @@ async def test_a_confirmation_that_fails_is_deferred_not_decided(tmp_path: Path)
     assert commands == []
 
 
+async def test_a_session_with_no_folder_to_confirm_is_skipped_once_not_deferred(
+    tmp_path: Path,
+) -> None:
+    """`SessionFolders.folder_for` raises `KeyError` for an unavailable outside folder. Before
+    the confirm, the resume refused that as `folder_unavailable`, once; it must not now defer
+    it to every start (Stage 4 review, 2026-12-08)."""
+    record = _record(profile=CURSOR, resume_source_id="conv-a")
+
+    async def confirm(_rec: SessionRecord, _conversation: object, _folder: Path | None) -> bool:
+        raise KeyError("saved folder unavailable")
+
+    resume_pass, commands = _confirming_pass(_Outcomes(), confirm, folder=tmp_path)
+
+    (report,) = await resume_pass.run(_snapshot(_lost(record), resumable=frozenset({CURSOR})))
+
+    assert report.outcome == "skipped:folder_unavailable"
+    assert commands == []
+
+
 async def test_resume_checks_ask_only_profiles_that_declare_one(tmp_path: Path) -> None:
     from remote_agents.application.interrupted_resume import resume_checks
 
@@ -835,7 +854,8 @@ async def test_resume_checks_ask_only_profiles_that_declare_one(tmp_path: Path) 
     assert asked[-1] == ("conv-a", root), "no recorded folder: the session-folder lookup's"
 
     no_root = resume_checks({str(CURSOR): grok_check}, nowhere)
-    assert await no_root(cursor_record, ProviderConversationId("conv-a"), None) is False
+    with pytest.raises(KeyError):
+        await no_root(cursor_record, ProviderConversationId("conv-a"), None)
 
 
 def test_a_restart_resume_needs_reopening_and_not_a_catalogue() -> None:

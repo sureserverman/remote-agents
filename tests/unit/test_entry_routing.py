@@ -646,3 +646,28 @@ def test_a_projects_surface_that_hangs_still_attaches() -> None:
 
     assert code == 0
     assert calls == ["tmux"]
+
+
+def test_doctor_profiles_reports_the_file_a_launch_would_run(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`~/.local/bin` before PATH, as launches resolve it (Stage 4 review, 2026-12-08)."""
+    import json
+    from pathlib import Path
+
+    local = tmp_path / ".local" / "bin"
+    local.mkdir(parents=True)
+    on_path = tmp_path / "bin"
+    on_path.mkdir()
+    for folder, version in ((local, "2026.12.04-3564be9"), (on_path, "grok 2.0.13 (x)")):
+        program = folder / "cursor-agent"
+        program.write_text(f'#!/bin/sh\necho "{version}"\n', encoding="utf-8")
+        program.chmod(0o700)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setenv("PATH", f"{on_path}:/usr/bin:/bin")
+
+    assert bootstrap.main(["doctor", "--profiles", "--json"]) == 0
+
+    out = capsys.readouterr().out
+    assert str(local / "cursor-agent") in out or "2026.12.04" in out, out
+    assert "grok 2.0.13" not in json.dumps(json.loads(out))

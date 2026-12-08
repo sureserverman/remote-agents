@@ -5,13 +5,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import shutil
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
+from remote_agents.adapters.agents.executables import resolve_profile_executable
 from remote_agents.adapters.agents.registry import (
     profile_composers,
     profile_trust_dialogs,
@@ -652,11 +652,4 @@ def _resume_profile_factory(definition, executable: Path, environment: dict[str,
 
 
 def _resolve_profile_executable(executable: str, home: Path) -> Path | None:
-    for candidate in (
-        home / ".local" / "bin" / executable,
-        *sorted((home / ".nvm" / "versions" / "node").glob(f"*/bin/{executable}")),
-    ):
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return candidate
-    resolved = shutil.which(executable)
-    return Path(resolved) if resolved is not None else None
+    return resolve_profile_executable(executable, home)

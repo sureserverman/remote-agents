@@ -10,11 +10,24 @@ Measured on Grok 2.0.13 on 2026-12-08 (sandboxed home, private tmux, no prompt s
   picker in the pane rather than failing. A nudge typed after the resume would land in its
   search box.
 
+Measured again at the Stage 4 gate (`proof/.../stage-4/drill_mark.py`): a plain launch, with
+no `--session-id`, records through the native hook a conversation mark equal to the directory
+name of Grok's one session record, and `--resume <mark>` reopens it in that folder, no picker.
+
 So a restart resume of a managed Grok session (Task 4.2) goes ahead only when all three hold:
 the `cursor-agent` alias runs Grok now, the id is a lower-case UUID, and Grok's own record of
-that id names the folder the session is resumed in. Anything else -- a legacy alias, a
-missing or unreadable record, a record that names another folder or another id, a linked
-file -- is "not held", and the session is skipped with nothing launched.
+that id names exactly one folder, absolute, and it is the folder the session is resumed in. A
+record naming several folders is not held: only a one-folder record was measured, and Grok
+would reopen it in a folder of its choosing.
+
+The alias is the file a launch would run (`resolve_profile_executable`), asked at most every
+`_ALIAS_MEMO_SECONDS`. The answer is for that moment: an alias switched between the check and
+the launch is not seen. The worst case is the legacy CLI given `--resume <uuid>`, which shows
+its own error or picker in the pane; nothing is resumed into another folder.
+
+Anything else -- a legacy alias, a missing or unreadable record, a record that names another
+folder, several folders, a relative one or another id, a linked file -- is "not held", and
+the session is skipped with nothing launched.
 
 The record is opened without following a final link, as a regular file, bounded, and only
 its two fields are read. Nothing is written.
@@ -26,6 +39,8 @@ import json
 import os
 import re
 import stat
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -41,6 +56,10 @@ _MAX_RECORD_BYTES = 64 * 1024
 
 _VERSION_SECONDS = 2.0
 
+#: A capability read (the Telegram launch menu, doctor, the restart snapshot) asks the alias;
+#: a switch is rare, and each ask may take up to `_VERSION_SECONDS`.
+_ALIAS_MEMO_SECONDS = 30.0
+
 
 class GrokConversations:
     """Grok's own record of its sessions under `home`, read for one question at a time."""
@@ -50,13 +69,26 @@ class GrokConversations:
     ):
         self._home = home if home is not None else Path.home()
         self._alias_is_grok = alias_is_grok
+        self._known: tuple[float, bool] | None = None
+        self._lock = threading.Lock()
 
     def alias_is_grok(self) -> bool:
-        """Whether `cursor-agent` on the service's PATH says it is Grok, right now."""
+        """Whether the `cursor-agent` a launch would run says it is Grok, as of the last
+        `_ALIAS_MEMO_SECONDS`."""
         if self._alias_is_grok is not None:
             return self._alias_is_grok()
+        with self._lock:
+            known = self._known
+        if known is not None and 0 <= time.monotonic() - known[0] < _ALIAS_MEMO_SECONDS:
+            return known[1]
+        answer = self._ask_alias()
+        with self._lock:
+            self._known = (time.monotonic(), answer)
+        return answer
+
+    def _ask_alias(self) -> bool:
         try:
-            program = _locate()
+            program = _locate(self._home)
             if program is None:
                 return False
             code, out, _ = _run(
@@ -79,11 +111,13 @@ class GrokConversations:
         if not isinstance(record, dict) or record.get("sessionId") != conversation_id:
             return False
         paths = record.get("workspacePaths")
-        if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
+        if not isinstance(paths, list) or len(paths) != 1 or not isinstance(paths[0], str):
+            return False
+        recorded = Path(paths[0])
+        if not recorded.is_absolute():
             return False
         try:
-            wanted = folder.resolve()
-            return any(Path(path).resolve() == wanted for path in paths)
+            return recorded.resolve() == folder.resolve()
         except (OSError, RuntimeError, ValueError):
             return False
 

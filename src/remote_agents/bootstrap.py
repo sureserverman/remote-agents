@@ -284,7 +284,14 @@ def main(
             return 1
     if arguments.command == "doctor":
         if arguments.profiles:
-            result = profile_doctor(probe_profiles(closed_profiles()))
+            # The files a launch runs (`resolve_profile_executable`), not PATH's: Stage 4 review.
+            home = Path.home()
+            result = profile_doctor(
+                probe_profiles(
+                    closed_profiles(),
+                    resolve=lambda executable: _resolve_profile_executable(executable, home),
+                )
+            )
             print(json.dumps(result, sort_keys=True) if arguments.json else result)
             return 0
         if arguments.history is not None:

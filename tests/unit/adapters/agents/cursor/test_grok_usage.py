@@ -229,6 +229,27 @@ def test_an_answer_is_remembered_for_a_minute_then_asked_for_again() -> None:
     assert len(run.calls) == 4
 
 
+def test_a_slow_answer_is_remembered_for_a_minute_from_when_it_landed() -> None:
+    """Stamped with the landing time, not the ask (Stage 4 review, 2026-12-08): a 40 s run
+    stamped at its ask would expire 20 s after it landed and send the next reader waiting."""
+    clock = Clock()
+
+    class Slow(FakeRun):
+        def __call__(self, argv, timeout, env):
+            if argv[1:] == ("usage", "--json"):
+                clock.step(40)
+            return super().__call__(argv, timeout, env)
+
+    run = Slow()
+    grok = reader(run, now=clock)
+
+    grok.limits()
+    clock.step(50)
+    grok.limits()
+
+    assert len(run.calls) == 2, "50 s after it landed, the answer still serves"
+
+
 def test_a_failure_and_a_not_grok_answer_are_remembered_for_a_minute_too() -> None:
     clock = Clock()
     failing = FakeRun(usage=(1, b"", b"boom"))
@@ -371,6 +392,23 @@ def test_the_alias_is_found_on_the_path_and_its_target_is_what_runs(
         ["--version"],
         ["usage", "--json"],
     ]
+
+
+def test_the_alias_a_launch_would_run_is_the_one_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`~/.local/bin` before PATH, as `resolve_profile_executable` launches it."""
+    local = tmp_path / ".local" / "bin"
+    local.mkdir(parents=True)
+    (local / "cursor-agent").write_text('#!/bin/sh\necho "2026.12.04-3564be9"\n', encoding="utf-8")
+    (local / "cursor-agent").chmod(0o700)
+    on_path = tmp_path / "bin"
+    on_path.mkdir()
+    (on_path / "cursor-agent").write_text('#!/bin/sh\necho "grok 2.0.13 (x)"\n', encoding="utf-8")
+    (on_path / "cursor-agent").chmod(0o700)
+    monkeypatch.setenv("PATH", f"{on_path}:/usr/bin:/bin")
+
+    assert GrokUsageReader(home=tmp_path, now=lambda: NOW).limits() is None
 
 
 def test_no_alias_on_the_path_runs_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

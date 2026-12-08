@@ -565,3 +565,12 @@ def test_banked_inventory_groups_reach_both_surfaces_even_without_windows(monkey
     finally:
         monkeypatch.undo()
         time.tzset()
+
+
+def test_the_bot_names_the_source_that_could_not_be_read() -> None:
+    """Not owed by the contract (an absence has no number to attribute), but said: after the
+    Grok switch it tells the owner which of DEC-160's two sources failed. The terminal shows
+    `unreadable` alone, as it has for `Cursor API` since 2026-09-30."""
+    section = _telegram_groups(_grok_unreadable())["cursor-agent"]
+
+    assert "via Grok usage" in section and "unreadable" in section
