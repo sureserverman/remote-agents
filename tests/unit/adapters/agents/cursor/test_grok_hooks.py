@@ -174,3 +174,49 @@ def test_a_grouped_providers_own_entry_with_a_hand_added_timeout_is_still_ours(t
     assert path.read_text().count("agent-event") == json.dumps(document).count("agent-event")
     registry.remove_agent_hooks(path, provider=provider)
     assert "agent-event" not in path.read_text()
+
+
+def test_grok_install_and_removal_preserve_claude_and_keep_legacy_cursor_working(tmp_path):
+    """A home holding Claude, flat Cursor and a foreign Grok hook keeps all three byte for byte."""
+    import shlex
+    import subprocess
+
+    home = tmp_path / "home with spaces"
+    paths = {
+        p: registry.default_settings_path(home, provider=p, environment={})
+        for p in ("claude", "cursor", "grok")
+    }
+    for provider in ("claude", "cursor"):
+        paths[provider].parent.mkdir(parents=True, exist_ok=True)
+        registry.install_agent_hooks(paths[provider], provider=provider)
+    foreign = paths["grok"].parent / "owner.json"
+    foreign.parent.mkdir(parents=True)
+    foreign.write_text('{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "true"}]}]}}')
+    paths["cursor"].chmod(0o640)
+
+    def kept():
+        files = (paths["claude"], paths["cursor"], foreign)
+        return [(f.read_bytes(), stat.S_IMODE(f.stat().st_mode)) for f in files]
+
+    before = kept()
+    assert registry.grok_hook_state(paths["grok"]) == "missing"
+    for _ in range(2):
+        registry.install_agent_hooks(paths["grok"], provider="grok")
+    assert registry.grok_hook_state(paths["grok"]) == "installed; turn delivery unqualified"
+    assert [len(g["hooks"]) for g in json.loads(paths["grok"].read_text())["hooks"]["Stop"]] == [1]
+    for _ in range(2):
+        registry.remove_agent_hooks(paths["grok"], provider="grok")
+    assert registry.grok_hook_state(paths["grok"]) == "missing"
+    assert kept() == before
+    # Legacy still works: the flat Cursor entry, run as written, records a completed stop.
+    spool = tmp_path / "activity"
+    [entry] = json.loads(paths["cursor"].read_text())["hooks"]["stop"]
+    result = subprocess.run(
+        [*shlex.split(entry["command"]), "--activity-dir", str(spool)],
+        input=b'{"hook_event_name":"stop","status":"completed","conversation_id":"c"}',
+        capture_output=True,
+        env={**os.environ, "REMOTE_AGENTS_SESSION_ID": "legacy-root"},
+        timeout=5,
+    )
+    assert result.returncode == 0, result.stderr
+    assert [json.loads(p.read_text())["kind"] for p in spool.glob("*.json")] == ["completed"]
