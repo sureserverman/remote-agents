@@ -43,7 +43,10 @@ def read_process_generation(
     try:
         result = subprocess.run(  # noqa: S603 -- the pane's own executable, fixed argv
             (str(process / "exe"), "--version"),
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            # Only stdout is read; stderr is not kept, and `/` is no folder anyone works in.
+            stderr=subprocess.DEVNULL,
+            cwd="/",
             timeout=timeout,
             env={},
             stdin=subprocess.DEVNULL,
