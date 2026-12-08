@@ -192,6 +192,35 @@ def _absences() -> tuple[LimitRow, ...]:
     )
 
 
+def _cursor_through_grok() -> tuple[LimitRow, ...]:
+    """After the Grok switch, once the Cursor login is unusable (DEC-160): Grok's own month,
+    with no pool split, named as `Grok usage`, so neither surface passes it off as Cursor's."""
+    return limit_rows(
+        (
+            AgentLimits(
+                ProfileId("cursor-agent"),
+                (UsageWindow("month", 9.9, _in(timedelta(days=20))),),
+                stale_source="Grok usage",
+            ),
+        ),
+        (ProfileId("cursor-agent"),),
+    )
+
+
+def _grok_unreadable() -> tuple[LimitRow, ...]:
+    """Grok's usage could not be read (signed out, timed out, partial): unreadable, no bar."""
+    return limit_rows(
+        (
+            AgentLimits(
+                ProfileId("cursor-agent"),
+                absence=LimitsAbsence.UNREADABLE,
+                stale_source="Grok usage",
+            ),
+        ),
+        (ProfileId("cursor-agent"),),
+    )
+
+
 def _spent() -> tuple[LimitRow, ...]:
     """A five-hour window at its limit beside a paced week: `full`, and no pace in the slot."""
     return limit_rows(
@@ -264,7 +293,9 @@ def _facts(rows: tuple[LimitRow, ...]) -> Iterator[tuple[str, str, dict[str, str
     for row in rows:
         if row.absence:
             yield row.profile, f"{row.absence!r}", both(re.escape(row.absence))
-        if row.borrowed is not None:
+        # DEC-061 names where a number came from; an absence has no number, and the terminal
+        # opens only a row with a reading (R12). The bot may still name the failed source.
+        if row.borrowed is not None and row.windows:
             yield row.profile, f"via {row.borrowed}", both(re.escape(f"via {row.borrowed}"))
         if row.stale_for is not None:
             yield row.profile, f"as of {row.stale_for}", both(re.escape(f"as of {row.stale_for}"))
@@ -353,6 +384,8 @@ SCENARIOS = {
     "cursor paced": _cursor_paced,
     "absences": _absences,
     "spent": _spent,
+    "cursor through grok": _cursor_through_grok,
+    "grok unreadable": _grok_unreadable,
 }
 
 #: The terminal's stacked layout and its one-line layout. The bot has one layout, so the width
@@ -401,6 +434,7 @@ def test_limits_parity_the_scenarios_carry_every_kind_of_fact() -> None:
         "codex: via rollout file",
         "codex: as of 2h",
         "cursor-agent: as of 2h",
+        "cursor-agent: via Grok usage",
     ):
         assert any(kind in name for name in names), f"no scenario carries: {kind}"
 
