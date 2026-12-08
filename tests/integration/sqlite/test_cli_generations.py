@@ -219,3 +219,19 @@ async def test_every_positional_rebuild_in_the_store_keeps_the_generation(tmp_pa
     assert (
         await store.set_remote_control_state(session_id, RemoteControlState.UNKNOWN)
     ).cli_generation is CliGeneration.GROK
+
+
+def test_migration_29_is_frozen_as_production_applied_it() -> None:
+    """Production ran migration 29 on 2026-12-08, before release (a Stage 2 drill's console
+    panes inherited the real HOME). The owner kept it: a database already at 29 never runs
+    this SQL again, so any change here would never reach it. Change the table with
+    migration 30 instead."""
+    import hashlib
+
+    from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+
+    version, sql = next(m for m in MIGRATIONS if m[0] == 29)
+    assert version == 29
+    assert hashlib.sha256(sql.encode()).hexdigest() == (
+        "4d141afec0f171cc9abecc6a31c642c80bfb8c278b38c179d03a16c0ef5f76bc"
+    )
