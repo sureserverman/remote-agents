@@ -925,6 +925,12 @@ class SessionService:
                 command.conversation.provider_conversation_id,
                 **({"permissions": preset} if preset is not None else {}),
             )
+            if observation.live and self._after_launch is not None:
+                # A resumed pane is a new process too, and is typed into by the same rule.
+                try:
+                    await self._after_launch(session_id, command.profile_id)
+                except Exception:
+                    _LOG.exception("could not read what %s runs", session_id)
             record = await self._store.record_event(session_id, _event_for_launch(observation))
             if observation.detail in _BEFORE_ANY_PANE:
                 # Refused before a pane existed, as the bind refusal above is: let go of the

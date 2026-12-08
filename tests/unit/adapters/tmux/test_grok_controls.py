@@ -196,7 +196,7 @@ _WAITS = TerminalWaits(
 )
 
 
-def _terminal(pane: PromptPane, generation: CliGeneration | None) -> TmuxTerminal:
+def _terminal(pane: PromptPane, generation: CliGeneration | None, composers=None) -> TmuxTerminal:
     async def generation_of(session_id):
         assert session_id == pane.session_id
         return generation
@@ -213,7 +213,7 @@ def _terminal(pane: PromptPane, generation: CliGeneration | None) -> TmuxTermina
         {},
         {_PROFILE: profile},
         startup_timeout=0.05,
-        composers=profile_composers(),
+        composers=profile_composers() if composers is None else composers,
         trust_dialogs=profile_trust_dialogs(),
         waits=_WAITS,
         generation_of=generation_of,
@@ -286,9 +286,41 @@ def test_an_unverified_pane_gets_no_key_from_any_control(name) -> None:
     assert pane.typed == []
     assert stop.detail == GENERATION_UNVERIFIED and stop.live
     assert prompt.outcome is PromptOutcome.REFUSED
-    assert prompt.reason is PromptReason.NO_COMPOSER
+    assert prompt.reason is PromptReason.GENERATION_UNVERIFIED
     assert trust.pressed is False
     assert idle is False
+
+
+def test_a_bound_program_without_declared_screens_gets_no_stop_key() -> None:
+    """A Grok binding whose `cursor-agent@grok` screens are missing must not fall back to an
+    unguarded stop (Stage 2 review, pass A: `/quit Enter Enter` reached a busy Grok pane)."""
+    pane = _pane("signed_in_busy_100.txt")
+    composers = {k: v for k, v in profile_composers().items() if k != _GROK}
+
+    stop = asyncio.run(
+        _terminal(pane, CliGeneration.GROK, composers).graceful_stop(pane.session_id, _PROFILE)
+    )
+
+    assert pane.keys == []
+    assert stop.detail == GENERATION_UNVERIFIED
+
+
+@pytest.mark.parametrize(
+    ("generation", "name"),
+    [
+        (CliGeneration.CURSOR, "signed_in_idle_100.txt"),
+        (CliGeneration.CURSOR, "signed_in_idle_50.txt"),
+        (CliGeneration.GROK, "current_idle_100.txt"),
+    ],
+)
+def test_a_stop_onto_the_other_programs_screen_types_nothing(generation, name) -> None:
+    """Bound one way, showing the other program: neither's exit keys go in (pass A, item 4)."""
+    pane = _pane(name)
+
+    stop = asyncio.run(_terminal(pane, generation).graceful_stop(pane.session_id, _PROFILE))
+
+    assert pane.keys == []
+    assert stop.detail == GENERATION_UNVERIFIED
 
 
 def test_a_grok_trust_answer_presses_y_onto_its_own_dialog_only() -> None:

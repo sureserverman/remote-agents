@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable, Iterable
 from typing import Protocol
 
@@ -49,13 +50,20 @@ class GenerationBinder:
         generations: CliGenerations,
         live_process_id: Callable[[SessionId], Awaitable[int | None]],
         read_generation: Callable[[int], CliGeneration | None],
+        *,
+        now: Callable[[], float] = time.monotonic,
+        retry_after: float = 300.0,
     ) -> None:
         self._generations = generations
         self._live_process_id = live_process_id
         self._read = read_generation
-        # The process each unverified session was last read at, so it is not read again
-        # until its pane runs another process.
-        self._unverified: dict[SessionId, int] = {}
+        self._now = now
+        self._retry_after = retry_after
+        # The process each unverified session was last read at, and when. Not read again
+        # until its pane runs another process or `retry_after` has passed: a read that landed
+        # before a launcher script exec'd the agent (same pid), or a probe that timed out, is
+        # not the pane's final answer.
+        self._unverified: dict[SessionId, tuple[int, float]] = {}
 
     async def bind_launched(
         self, session_id: SessionId, profile_id: ProfileId
@@ -87,7 +95,14 @@ class GenerationBinder:
             return None
         try:
             pid = await self._live_process_id(session_id)
-            if pid is None or self._unverified.get(session_id) == pid:
+            if pid is None:
+                return None
+            previous = self._unverified.get(session_id)
+            if (
+                previous is not None
+                and previous[0] == pid
+                and self._now() - previous[1] < self._retry_after
+            ):
                 return None
             generation = await asyncio.to_thread(self._read, pid)
             # The pane must still run the process that was read: a PID that changed while
@@ -95,7 +110,7 @@ class GenerationBinder:
             if await self._live_process_id(session_id) != pid:
                 return None
             if generation is None:
-                self._unverified[session_id] = pid
+                self._unverified[session_id] = (pid, self._now())
                 return None
             bound = await self._generations.bind(session_id, generation, source)
         except Exception:

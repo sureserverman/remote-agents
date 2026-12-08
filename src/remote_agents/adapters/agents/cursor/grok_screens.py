@@ -69,8 +69,10 @@ GROK_COMPOSER = ComposerScreen(
 
 
 def grok_screens(cursor: ProviderDescriptor) -> ProviderDescriptor:
-    """The `cursor-agent` descriptor as a Grok Build pane is read: Grok's composer and trust
-    dialog, and nothing of Cursor's limit screen, which Grok's account does not draw."""
+    """The `cursor-agent` descriptor as a Grok Build pane is typed into: Grok's composer and
+    trust dialog. No limit screen here; the limit watcher still reads every `cursor-agent`
+    pane with Cursor's (`profile_limit_screens`), which is a look that types nothing and does
+    not match a Grok screen. Grok's own exhaustion screen is unmeasured (Stage 1)."""
     return replace(
         cursor,
         name="Grok Build",

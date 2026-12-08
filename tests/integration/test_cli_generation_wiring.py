@@ -43,6 +43,14 @@ class _Terminal:
             session_id, self.live, False, detail="" if self.live else "startup_timeout"
         )
 
+    async def resume(self, session_id, project_id, profile_id, source_id, **_):  # type: ignore[no-untyped-def]
+        return TerminalObservation(
+            session_id, self.live, False, detail="" if self.live else "startup_timeout"
+        )
+
+    async def inventory(self):  # type: ignore[no-untyped-def]
+        return ()
+
 
 def _store(tmp_path: Path) -> SQLiteSessionStore:
     return SQLiteSessionStore(open_database(tmp_path / "sessions.sqlite3"))
@@ -58,6 +66,40 @@ async def test_a_live_launch_asks_for_its_generation_after_the_pane_is_up(tmp_pa
 
     service = SessionService(store, _Terminal(), after_launch=after_launch)  # type: ignore[arg-type]
     outcome = await service.launch(LaunchCommand(PROJECT, CURSOR, "k1"))
+
+    assert asked == [(outcome.record.session_id, CURSOR)]
+
+
+async def test_a_live_resume_asks_for_its_generation_after_the_pane_is_up(tmp_path) -> None:
+    """Pass A and B, Stage 2 review: a resumed pane read as unverified until the next pass."""
+    from remote_agents.application.commands import ResumeCommand
+    from remote_agents.domain.conversations import (
+        ConversationReference,
+        ConversationState,
+        ConversationSummary,
+        ProviderConversationId,
+        ResolvedConversation,
+    )
+
+    store = _store(tmp_path)
+    asked: list[tuple[SessionId, ProfileId]] = []
+
+    async def after_launch(session_id: SessionId, profile_id: ProfileId) -> None:
+        assert (await store.get(session_id)) is not None
+        asked.append((session_id, profile_id))
+
+    conversation = ResolvedConversation(
+        ConversationSummary(
+            ConversationReference("c-" + "a" * 20),
+            CURSOR,
+            PROJECT,
+            ConversationState.RESUMABLE,
+            datetime.now(UTC),
+        ),
+        ProviderConversationId("source-123"),
+    )
+    service = SessionService(store, _Terminal(), after_launch=after_launch)  # type: ignore[arg-type]
+    outcome = await service.resume(ResumeCommand(PROJECT, CURSOR, conversation, "r1"))
 
     assert asked == [(outcome.record.session_id, CURSOR)]
 
@@ -128,6 +170,21 @@ def test_both_surfaces_name_the_generation_of_a_cursor_agent_session() -> None:
     )
 
 
+def test_only_a_live_session_is_called_unverified() -> None:
+    """An ended or failed row is never read again, so "unverified" there is an alarm on
+    history (Stage 2 review, pass B)."""
+    from dataclasses import replace
+
+    for state in (SessionState.ENDED, SessionState.FAILED, SessionState.PRESERVED):
+        ended = replace(_record("cursor-agent", None), state=state)
+        assert session_identity(ended) == "editor · cursor-agent", state
+    grok = replace(_record("cursor-agent", CliGeneration.GROK), state=SessionState.ENDED)
+    assert session_identity(grok) == "editor · cursor-agent (Grok)"
+    for state in (SessionState.STARTING, SessionState.UNTRUSTED, SessionState.STOP_REQUESTED):
+        live = replace(_record("cursor-agent", None), state=state)
+        assert session_identity(live) == "editor · cursor-agent (unverified)", state
+
+
 def test_other_agents_draw_exactly_as_before() -> None:
     assert session_identity(_record("claude", None)) == "editor · claude"
     assert session_row(_record("codex", None)).startswith("editor · codex · regular · #1 · ")
@@ -192,3 +249,15 @@ def test_every_production_runtime_reads_each_pane_by_its_verified_program() -> N
 
     assert len(calls) == 3, calls
     assert all("generation_of" in keywords for _name, keywords in calls), calls
+
+
+def test_a_trust_question_names_the_program_that_asks() -> None:
+    """The owner answers a dialog from this text, so it says Cursor or Grok (pass B, I3)."""
+    from remote_agents.application.session_views import rendered_with_generation
+
+    record = _record("cursor-agent", CliGeneration.GROK)
+    assert rendered_with_generation(record).startswith("editor · cursor-agent (Grok)")
+    assert (
+        rendered_with_generation(_record("claude", None))
+        == _record("claude", None).display.rendered
+    )

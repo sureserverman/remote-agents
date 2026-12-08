@@ -87,12 +87,12 @@ def reconcile(
 
 _ConfirmReady = Callable[[SessionId, ProfileId], Awaitable[TerminalObservation]]
 
+_LOG = logging.getLogger(__name__)
+
 #: How long a repair write waits for a session's lock before giving up and leaving the record
 #: to the next pass. Short on purpose: a lock held longer than this belongs to a mutation that
 #: is either mid-flight (in which case this pass must not write anyway) or wedged (in which
 #: case waiting is how one stuck session takes the whole reconciliation loop with it).
-_LOG = logging.getLogger(__name__)
-
 _REPAIR_LOCK_TIMEOUT_SECONDS = 1.0
 
 #: The states whose pane showing a trust dialog leaves the record exactly where it is.

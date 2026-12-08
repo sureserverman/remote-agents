@@ -195,3 +195,29 @@ async def test_a_failing_reader_costs_the_binding_never_the_pass(parts) -> None:
 
     await binder.recover((_live(session_id),))
     assert await binder.bind_launched(session_id, ProfileId("cursor-agent")) is None
+
+
+async def test_an_unverified_pane_is_read_again_once_the_retry_time_has_passed(parts) -> None:
+    """A read that lands before a launcher script execs the agent, or a probe that timed out,
+    is not the pane's final answer: the same pid keeps the program it execs into (Stage 2
+    review, passes A and B). Read again after `retry_after`, not on every pass."""
+    store, generations, host, _binder = parts
+    clock = [1000.0]
+    binder = GenerationBinder(
+        generations, host.live_process_id, host.read, now=lambda: clock[0], retry_after=300.0
+    )
+    pane = await _saved(store)
+    host.pids[pane] = 500
+    host.programs[500] = None
+
+    await binder.recover((_live(pane),))
+    clock[0] += 299.0
+    await binder.recover((_live(pane),))
+    assert host.reads == [500]
+
+    host.programs[500] = CliGeneration.CURSOR
+    clock[0] += 2.0
+    await binder.recover((_live(pane),))
+
+    assert host.reads == [500, 500]
+    assert await generations.generation_of(pane) is CliGeneration.CURSOR

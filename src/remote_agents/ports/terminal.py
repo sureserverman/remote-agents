@@ -213,6 +213,9 @@ class PromptReason(StrEnum):
     NOT_RUNNING = "not_running"
     NO_COMPOSER = "no_composer"
     """The agent declares no composer, so nothing can tell its idle screen from a turn."""
+    GENERATION_UNVERIFIED = "generation_unverified"
+    """The profile names two programs (`cursor-agent`: legacy Cursor or Grok Build) and which
+    one this pane runs was never verified, so neither's composer may be typed into (Stage 2)."""
     BUSY = "busy"
     """A turn is running, by any reading but the agent's declared running-turn line: its busy
     patterns on screen, its title, or the session's turn marker."""

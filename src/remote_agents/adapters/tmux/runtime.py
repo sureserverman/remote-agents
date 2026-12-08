@@ -735,6 +735,23 @@ class TmuxTerminal:
             for key in controls_keys(profile_id)
         )
 
+    def _shows_other_program(self, profile_id: ProfileId, key: str, capture: str) -> bool:
+        """Whether a pane bound to `key`'s program draws a screen only another program its
+        profile may run would draw: unrecognised under its own controls, recognised under the
+        other's. A look; for a profile with one program, never."""
+        own = self._composers.get(key)
+        if own is None or own.composer is None:
+            return False
+        if classify(capture, own) is not PaneState.UNKNOWN:
+            return False
+        return any(
+            (descriptor := self._composers.get(other)) is not None
+            and descriptor.composer is not None
+            and classify(capture, descriptor) is not PaneState.UNKNOWN
+            for other in controls_keys(profile_id)
+            if other != key
+        )
+
     async def _controls_key(self, session_id: SessionId, profile_id: ProfileId) -> str | None:
         """The controls this pane is typed into with, or None for none (`controls_key`)."""
         if str(profile_id) not in GENERATIONAL_PROFILES or self._generation_of is None:
@@ -871,6 +888,14 @@ class TmuxTerminal:
                 session_id, live=True, preserved=False, detail=GENERATION_UNVERIFIED
             )
         descriptor = self._composers.get(key)
+        if key != str(observation.profile_id) and (
+            descriptor is None or descriptor.composer is None
+        ):
+            # A bound program whose screens were not declared: an unguarded stop would type
+            # the profile's own keys onto whatever it draws (Stage 2 review, pass A).
+            return TerminalObservation(
+                session_id, live=True, preserved=False, detail=GENERATION_UNVERIFIED
+            )
         if descriptor is not None and descriptor.composer is not None:
             if descriptor.composer.exit_confirm is not None:
                 return await self._confirmed_exit(
@@ -878,6 +903,9 @@ class TmuxTerminal:
                     descriptor,
                     GENERATION_GRACEFUL_KEYS.get(key, profile.graceful_keys),
                     only_if_idle=only_if_idle,
+                    other=lambda capture: self._shows_other_program(
+                        observation.profile_id, key, capture
+                    ),
                 )
         # Only a sequence that submits needs the screen checked. `Enter` into a draft submits
         # `<draft>/exit` as a prompt, into shell mode runs it as a command, and into a dialog takes
@@ -890,6 +918,10 @@ class TmuxTerminal:
             # reach an agent mid-turn. No title, deliberately: it only ever adds BUSY.
             if not guarded:
                 return True
+            if self._shows_other_program(observation.profile_id, key, capture):
+                # The pane draws the other program its profile may run: the keys are this
+                # one's, and the other takes them as text (Stage 2 review, pass A).
+                return False
             if in_shell_mode(capture, descriptor) or remote_control_menu_is_open(_plain(capture)):
                 # The Remote Control menu is this project's own, and `Enter` on it selects the
                 # resting Continue: the menu closes and the agent keeps running. Asked of every
@@ -967,6 +999,10 @@ class TmuxTerminal:
                 session_id, live=False, preserved=False, detail=UNKNOWN_SESSION
             )
         if refused is not None and guarded:
+            if self._shows_other_program(observation.profile_id, key, refused):
+                return TerminalObservation(
+                    session_id, live=True, preserved=False, detail=GENERATION_UNVERIFIED
+                )
             # Not sent, and said which (DEC-022): the owner's next step differs.
             # Which one, by what is on the screen: shell mode and a real dialog are exclusive (a
             # dialog replaces the composer row the shell pattern needs). A composer hidden under
@@ -997,6 +1033,7 @@ class TmuxTerminal:
         keys: tuple[str, ...],
         *,
         only_if_idle: bool,
+        other: Callable[[str], bool],
     ) -> TerminalObservation:
         """Stop an agent whose exit is a key pressed again on its own notice (Grok Build's
         `Ctrl+D` twice, `ComposerScreen.exit_confirm`).
@@ -1031,6 +1068,10 @@ class TmuxTerminal:
         if refused is not None:
             if only_if_idle:
                 return TerminalObservation(session_id, live=True, preserved=False, detail=NOT_IDLE)
+            if other(refused):
+                return TerminalObservation(
+                    session_id, live=True, preserved=False, detail=GENERATION_UNVERIFIED
+                )
             state = classify(refused, descriptor)
             detail = {
                 PaneState.BUSY: TURN_RUNNING,
@@ -1207,6 +1248,8 @@ class TmuxTerminal:
         observation = await self.inspect(session_id)
         if observation is None or not observation.live:
             return PromptDelivery(PromptOutcome.REFUSED, PromptReason.NOT_RUNNING)
+        if await self._controls_key(session_id, observation.profile_id) is None:
+            return PromptDelivery(PromptOutcome.REFUSED, PromptReason.GENERATION_UNVERIFIED)
         descriptor = await self._screens(session_id, observation.profile_id)
         refusal = pre_paste_refusal(text, None if descriptor is None else descriptor.composer)
         if refusal is not None:

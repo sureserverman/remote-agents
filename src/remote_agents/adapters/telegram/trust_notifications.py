@@ -35,7 +35,11 @@ from remote_agents.adapters.telegram.presenters import (
 )
 from remote_agents.application.notification_policy import REFUSALS_BEFORE_ABANDONING
 from remote_agents.application.session_actions import notifiable, state_word
-from remote_agents.application.session_views import listed_in_sessions, owner_dialog
+from remote_agents.application.session_views import (
+    listed_in_sessions,
+    owner_dialog,
+    rendered_with_generation,
+)
 from remote_agents.domain.models import SessionId, SessionRecord, SessionState
 from remote_agents.domain.trust import answerable
 from remote_agents.ports.trust_notifications import (
@@ -101,7 +105,7 @@ def render_trust_question(
         # with `parse_mode=HTML`. Every caller of `_message` escapes; moving the wording into
         # a shared renderer moved that responsibility here and it was briefly dropped -- a
         # label containing a tag makes Telegram refuse the send outright.
-        f"{_HEADLINE}\n{escape(record.display.rendered)}\n"
+        f"{_HEADLINE}\n{escape(rendered_with_generation(record))}\n"
         "The agent is asking whether this folder can be trusted. "
         "Nothing runs until you answer.",
         tuple(rows),
@@ -124,11 +128,11 @@ def render_trust_settled(record: SessionRecord, *, open_session: str) -> Rendere
     # still a session to open, or did answering *no* take it away.
     if not listed_in_sessions(record):
         return render_message(
-            f"⛔ <b>Closed without trusting.</b>\n{escape(record.display.rendered)}"
+            f"⛔ <b>Closed without trusting.</b>\n{escape(rendered_with_generation(record))}"
         )
     _validate_callback(open_session)
     return render_message(
-        f"{_settled_headline(record)}\n{escape(record.display.rendered)}",
+        f"{_settled_headline(record)}\n{escape(rendered_with_generation(record))}",
         ((Button(OPEN_LABEL, open_session),),),
     )
 
@@ -617,5 +621,5 @@ def _question_text(record: SessionRecord, waits: str | None = None) -> str:
     about the folder, so the message says what it waits on instead, and carries no answers.
     """
     if waits is not None:
-        return f"{_HEADLINE}\n{escape(record.display.rendered)}\n{escape(waits)}"
+        return f"{_HEADLINE}\n{escape(rendered_with_generation(record))}\n{escape(waits)}"
     return render_trust_question(record, answerable=False, decline="c1_" + "0" * 20).text

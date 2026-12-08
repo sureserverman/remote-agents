@@ -137,6 +137,9 @@ _RELAY_REASON_WORDS: dict[PromptReason, str] = {
     PromptReason.SHELL: "a message starting with ! would run as a shell command",
     PromptReason.NOT_RUNNING: "the session isn't running",
     PromptReason.NO_COMPOSER: "this agent's input can't be read",
+    PromptReason.GENERATION_UNVERIFIED: (
+        "it isn't verified whether this session runs Cursor or Grok; attach to it to type there"
+    ),
     PromptReason.BUSY: "the agent is working",
     PromptReason.BUSY_ON_SCREEN: "the agent is working",
     PromptReason.COMPOSING: "the agent's input already holds text",

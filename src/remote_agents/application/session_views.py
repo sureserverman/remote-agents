@@ -78,12 +78,7 @@ def session_row(record: SessionRecord) -> str:
     label, which is most of them, so it is pinned by a test rather than left to inspection.
     """
     word = state_word(record.state, record.orphan_provenance)
-    rendered = record.display.rendered
-    generation = generation_label(record.profile_id, record.cli_generation)
-    if generation is not None:
-        named = f"{record.display.project_slug} · {record.display.agent_label}"
-        rendered = rendered.replace(named, f"{named} ({generation})", 1)
-    return f"{rendered} · {word} · {age(record.created_at)}"
+    return f"{rendered_with_generation(record)} · {word} · {age(record.created_at)}"
 
 
 class StateGroup(Enum):
@@ -188,7 +183,7 @@ def session_identity(record: SessionRecord) -> str:
     named = f"{display.project_slug} · {display.agent_label}"
     # `cursor-agent` names two programs since the vendor's channel switch; which one this
     # pane runs is said beside it on both surfaces, and an unread one says so (Stage 2).
-    generation = generation_label(record.profile_id, record.cli_generation)
+    generation = _generation_label(record)
     if generation is not None:
         named = f"{named} ({generation})"
     return f"{named} · {display.custom_label}" if display.custom_label else named
@@ -532,6 +527,36 @@ def context_mark(context: ContextWindow | None, threshold: int | None) -> str | 
         return None
     shown = whole_percent(context.used_fraction * 100)
     return f"context {shown}% - roll over?" if shown >= threshold else None
+
+
+#: The states whose pane may still be read: only there is an unbound `cursor-agent` row an
+#: open question. An ended or failed one is never read again, so it is left unlabelled.
+_READABLE_STATES = frozenset(
+    {
+        SessionState.STARTING,
+        SessionState.UNTRUSTED,
+        SessionState.RUNNING,
+        SessionState.STOP_REQUESTED,
+    }
+)
+
+
+def _generation_label(record: SessionRecord) -> str | None:
+    if record.cli_generation is None and record.state not in _READABLE_STATES:
+        return None
+    return generation_label(record.profile_id, record.cli_generation)
+
+
+def rendered_with_generation(record: SessionRecord) -> str:
+    """`display.rendered` with the program a `cursor-agent` session runs beside its agent, as
+    every list row draws it -- for a message that names the session where the owner decides
+    something about it, such as a trust question."""
+    rendered = record.display.rendered
+    generation = _generation_label(record)
+    if generation is not None:
+        named = f"{record.display.project_slug} · {record.display.agent_label}"
+        rendered = rendered.replace(named, f"{named} ({generation})", 1)
+    return rendered
 
 
 def session_row_parts(

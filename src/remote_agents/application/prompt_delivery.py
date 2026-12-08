@@ -41,7 +41,16 @@ _WAITS = frozenset(
     }
 )
 _DIALOGS = frozenset({PromptReason.DIALOG, PromptReason.MENU})
-_REFUSED = frozenset({PromptReason.EMPTY, PromptReason.SHELL, PromptReason.NO_COMPOSER})
+_REFUSED = frozenset(
+    {
+        PromptReason.EMPTY,
+        PromptReason.SHELL,
+        PromptReason.NO_COMPOSER,
+        # Which program the pane runs was never verified (Stage 2): refused, never retried
+        # blind, so a message is not typed into the wrong program's composer.
+        PromptReason.GENERATION_UNVERIFIED,
+    }
+)
 
 
 def delivery_verdict(delivery: PromptDelivery) -> DeliveryVerdict:

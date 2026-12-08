@@ -235,3 +235,17 @@ def test_migration_29_is_frozen_as_production_applied_it() -> None:
     assert hashlib.sha256(sql.encode()).hexdigest() == (
         "4d141afec0f171cc9abecc6a31c642c80bfb8c278b38c179d03a16c0ef5f76bc"
     )
+
+
+def test_the_previous_release_reads_a_migrated_database_as_not_at_its_head(tmp_path) -> None:
+    """v0.79.1 keeps serving a schema-29 database, but its `doctor` and three diagnostics call
+    it not ready, and its restore refuses an older backup (Stage 2 review, pass B). Expected
+    during cutover and after a rollback, not a fault."""
+    from remote_agents.adapters.sqlite.database import database_is_ready, open_database
+    from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+
+    path = tmp_path / "sessions.sqlite3"
+    open_database(path).close()
+
+    assert database_is_ready(path)
+    assert not database_is_ready(path, MIGRATIONS[:28])
