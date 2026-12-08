@@ -94,6 +94,7 @@ from remote_agents.adapters.agents.codex.account_limits import CodexAccountLimit
 from remote_agents.adapters.agents.codex.hooks import PROVIDER as _CODEX
 from remote_agents.adapters.agents.codex.launch_lock import CodexLaunchLock
 from remote_agents.adapters.agents.cursor.generation import read_process_generation
+from remote_agents.adapters.agents.cursor.grok_screens import grok_screens
 from remote_agents.adapters.agents.cursor.hooks import GROK_PROVIDER
 from remote_agents.adapters.agents.cursor.hooks import PROVIDER as _CURSOR
 from remote_agents.adapters.agents.cursor.usage import CursorUsageReader
@@ -123,6 +124,7 @@ from remote_agents.adapters.agents.hook_settings import (
 from remote_agents.adapters.agents.opencode.hooks import PROVIDER as _OPENCODE
 from remote_agents.adapters.agents.opencode.plugin import PLUGIN_MARKER, rendered_by_this_build
 from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
+from remote_agents.domain.cli_generation import GENERATIONAL_PROFILES, CliGeneration, controls_key
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.domain.profiles import closed_profiles
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
@@ -455,6 +457,11 @@ def profile_trust_dialogs(
         dialog = by_provider.get(name) or by_provider.get(executables.get(name, ""))
         if dialog is not None:
             resolved[name] = dialog
+    resolved.update(
+        (key, descriptor.trust_dialog)
+        for key, descriptor in _generation_screens(built).items()
+        if descriptor.trust_dialog is not None
+    )
     return resolved
 
 
@@ -477,7 +484,19 @@ def profile_composers(
         descriptor = by_provider.get(name) or by_provider.get(executables.get(name, ""))
         if descriptor is not None and descriptor.composer is not None:
             resolved[name] = descriptor
+    resolved.update(_generation_screens(built))
     return resolved
+
+
+def _generation_screens(
+    built: tuple[ProviderDescriptor, ...],
+) -> dict[str, ProviderDescriptor]:
+    """The other program a profile's alias may run, keyed like the terminal's controls
+    (`domain.cli_generation.controls_key`): Grok Build, under `cursor-agent@grok`."""
+    cursor = next((d for d in built if str(d.profile_id) in GENERATIONAL_PROFILES), None)
+    if cursor is None:
+        return {}
+    return {controls_key(cursor.profile_id, CliGeneration.GROK) or "": grok_screens(cursor)}
 
 
 def agent_daemons(

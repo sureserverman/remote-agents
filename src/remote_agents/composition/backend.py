@@ -531,7 +531,12 @@ def compose_backend(
         worktrees.folders if worktrees is not None else None,
     )
     runtime = runtime or _local_runtime(
-        config, paths, projects.paths, descriptors, folder_for=folders.folder_for
+        config,
+        paths,
+        projects.paths,
+        descriptors,
+        folder_for=folders.folder_for,
+        generation_of=SQLiteCliGenerations(connection).generation_of,
     )
     registered = {str(descriptor.profile_id) for descriptor in descriptors}
     curated = {definition.executable for definition in closed_profiles()}

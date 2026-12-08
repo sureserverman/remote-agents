@@ -103,6 +103,14 @@ NOT_IDLE = "not_idle"
 """A stop asked to go only onto an idle composer was not sent: under the key lock the keys would
 have gone under, the pane showed a running turn, held text, a dialog, or nothing recognisable.
 The rollover's stop (DEC-115); an owner's stop never asks for it."""
+GENERATION_UNVERIFIED = "generation_unverified"
+"""No key was sent because the pane's profile names two programs (`cursor-agent`: legacy Cursor
+or Grok Build) and which one this pane runs was never verified. Each draws other screens and
+takes other keys, so neither's controls may be typed into it (Stage 2)."""
+TURN_RUNNING = "turn_running"
+"""A stop was not sent because a turn was running or the screen read as nothing known, for an
+agent that may only be stopped from an idle composer (Grok Build's double `Ctrl+D`, which is not
+measured mid-turn)."""
 OWNERSHIP_LOST = "ownership_lost"
 NOT_AWAITING_TRUST = "not_awaiting_trust"
 """A live pane that is no longer sitting on its folder-trust question.

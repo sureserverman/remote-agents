@@ -88,6 +88,11 @@ class TrustDialog:
 
     identifies_by: str
     """The substring only this agent draws, which is what says whose dialog is on screen."""
+    answer_keys: tuple[str, str] | None = None
+    """The key that answers *yes* and the key that answers *no*, for a dialog with no row to
+    move to. Grok Build 2.0.13 draws its two options with nothing marking either and moves
+    nothing on an arrow; `y` trusts and `n` quits (measured 2026-12-07). Such a dialog leaves
+    `cursor` empty. None for every dialog answered by moving its cursor and pressing `Enter`."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,6 +240,12 @@ class ComposerScreen:
     an agent whose exit leaves its turn running. Codex 0.158.0 runs turns in a shared app server,
     so `/exit` mid-turn only disconnects the pane and the server finishes the turn; its `Esc`
     aborts it. Empty for an agent whose exit takes the turn with it."""
+    exit_confirm: str | None = None
+    """A pattern (multiline) the agent draws after the first key of its exit, asking for the
+    next. When set, the exit goes only onto a verified idle composer, and each later key only
+    onto a screen showing this. Grok Build's `Ctrl+D` twice: the first draws
+    `Ctrl+d:press again to quit` for under a second (measured 2026-12-07). None for an agent whose
+    exit is a command it submits."""
 
 
 @dataclass(frozen=True, slots=True)

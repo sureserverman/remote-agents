@@ -105,11 +105,18 @@ _GUARDED: dict[tuple[str, str], tuple[str, str, str]] = {
         "a trust dialog the movement was not planned from (DEC-078/079); the same before each "
         "later key",
     ),
-    ("_confirm_trust_answer", "(TRUST_CONFIRM_KEY,)"): (
+    ("_confirm_trust_answer", "(keys[-1],)"): (
         "on_answer",
         "on_answer",
         "anything but the cursor seen on the chosen answer -- an Enter onto the other row "
-        "answered no, or trusted a declined folder (2026-10-05 live run)",
+        "answered no, or trusted a declined folder (2026-10-05 live run); for a dialog answered "
+        "by its own letter (Grok Build's `y`/`n`), anything but that dialog still asking",
+    ),
+    ("_confirmed_exit", "keys"): (
+        "idle",
+        "noticed",
+        "anything but an idle composer judged under the lock (Grok Build's `Ctrl+D`, never onto "
+        "a turn, a draft or a dialog); between keys, any screen without the exit notice",
     ),
     ("_deliver_binding_line", "_CLEAR_DRAFT_KEYS"): (
         "only_line",

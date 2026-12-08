@@ -10,7 +10,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -49,14 +49,19 @@ from remote_agents.adapters.tmux.remote_control import (
     remote_control_was_enabled,
 )
 from remote_agents.adapters.tmux.trust import (
-    TRUST_CONFIRM_KEY,
     classify_trust_capture,
     plan_trust_keys,
     trust_cursor_on,
 )
+from remote_agents.domain.cli_generation import (
+    GENERATIONAL_PROFILES,
+    CliGeneration,
+    controls_key,
+    controls_keys,
+)
 from remote_agents.domain.conversations import ProviderConversationId
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
-from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.domain.profiles import GENERATION_GRACEFUL_KEYS, PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.trust import TrustState
 from remote_agents.ports.hook_review import HookAnswer, HookReview
@@ -67,12 +72,14 @@ from remote_agents.ports.terminal import (
     AGENT_ASKING,
     COMPOSER_HOLDS_TEXT,
     FOLDER_UNAVAILABLE,
+    GENERATION_UNVERIFIED,
     GRACEFUL_TIMEOUT,
     KEYS_BUSY,
     NOT_AWAITING_TRUST,
     NOT_IDLE,
     OWNERSHIP_LOST,
     TERMINAL_NOT_LIVE,
+    TURN_RUNNING,
     UNKNOWN_SESSION,
     WORKTREE_REMOVED,
     PromptDelivery,
@@ -363,7 +370,13 @@ class TmuxTerminal:
         conversation_marks: ConversationMarks | None = None,
         clock: Callable[[], float] = time.monotonic,
         folder_for: SessionFolderLookup | None = None,
+        generation_of: Callable[[SessionId], Awaitable[CliGeneration | None]] | None = None,
     ) -> None:
+        # Which program a `cursor-agent` pane was verified to run (Stage 2): its controls are
+        # looked up by it (`domain.cli_generation.controls_key`), and an unverified pane gets
+        # none. None only where nothing is bound -- every pane then reads as it did before the
+        # channel switch existed. Both production compositions pass one.
+        self._generation_of = generation_of
         # Which profiles can be asked the folder-trust question, and the dialog to read each
         # one with. **Injected, not imported**: this is an adapter, the answer is a provider
         # fact, and an adapter that imported a provider package would be the exact dependency
@@ -712,9 +725,44 @@ class TmuxTerminal:
 
     def _shows_owner_dialog(self, profile_id: ProfileId, capture: str) -> bool:
         """Whether this capture shows a dialog only the owner may answer, by the agent's own
-        declarations (BL-146). False for an agent that declares none."""
-        descriptor = self._composers.get(str(profile_id))
-        return descriptor is not None and owner_dialog(capture, descriptor) is not None
+        declarations (BL-146). False for an agent that declares none.
+
+        Read with each program the profile may run (`controls_keys`): a look, never a licence
+        to type, so a launch not yet bound to its program still sees Grok's sign-in screen."""
+        return any(
+            (descriptor := self._composers.get(key)) is not None
+            and owner_dialog(capture, descriptor) is not None
+            for key in controls_keys(profile_id)
+        )
+
+    async def _controls_key(self, session_id: SessionId, profile_id: ProfileId) -> str | None:
+        """The controls this pane is typed into with, or None for none (`controls_key`)."""
+        if str(profile_id) not in GENERATIONAL_PROFILES or self._generation_of is None:
+            return str(profile_id)
+        try:
+            generation = await self._generation_of(session_id)
+        except Exception:
+            _LOG.exception("could not read which program %s runs", session_id)
+            return None
+        return controls_key(profile_id, generation)
+
+    async def _screens(
+        self, session_id: SessionId, profile_id: ProfileId | None
+    ) -> ProviderDescriptor | None:
+        """The declarations this pane is typed into with, or None when it may not be."""
+        if profile_id is None:
+            return None
+        key = await self._controls_key(session_id, profile_id)
+        return None if key is None else self._composers.get(key)
+
+    async def _dialog(
+        self, session_id: SessionId, profile_id: ProfileId | None
+    ) -> TrustDialog | None:
+        """The trust dialog this pane is answered with, or None when it may not be."""
+        if profile_id is None:
+            return None
+        key = await self._controls_key(session_id, profile_id)
+        return None if key is None else self._trust_dialogs.get(key)
 
     def _is_awaiting_trust(
         self, profile: LaunchProfile, profile_id: ProfileId, capture: str
@@ -755,10 +803,13 @@ class TmuxTerminal:
         # `test_a_blocker_answers_the_launch_instead_of_waiting_out_the_budget` pins it.
         if any(blocker in capture for blocker in profile.readiness_blockers):
             return True
-        dialog = self._trust_dialogs.get(str(profile_id))
-        if dialog is None:
-            return False
-        return classify_trust_capture(capture, dialog) is TrustState.AWAITING
+        return any(
+            classify_trust_capture(capture, dialog) is TrustState.AWAITING
+            # Each program the profile may run: a look, never a licence to type. The keys go
+            # only with the pane's own verified dialog (`_dialog`).
+            for key in controls_keys(profile_id)
+            if (dialog := self._trust_dialogs.get(key)) is not None
+        )
 
     def _resolved_profile(
         self, session_id: SessionId, profile_id: ProfileId
@@ -812,7 +863,22 @@ class TmuxTerminal:
             return TerminalObservation(
                 session_id, live=False, preserved=False, detail=UNKNOWN_SESSION
             )
-        descriptor = self._composers.get(str(observation.profile_id))
+        key = await self._controls_key(session_id, observation.profile_id)
+        if key is None:
+            # Which program this pane runs was never verified, and the two take other keys:
+            # Cursor's `/quit Enter Enter` would be a prompt in Grok's composer (Stage 2).
+            return TerminalObservation(
+                session_id, live=True, preserved=False, detail=GENERATION_UNVERIFIED
+            )
+        descriptor = self._composers.get(key)
+        if descriptor is not None and descriptor.composer is not None:
+            if descriptor.composer.exit_confirm is not None:
+                return await self._confirmed_exit(
+                    session_id,
+                    descriptor,
+                    GENERATION_GRACEFUL_KEYS.get(key, profile.graceful_keys),
+                    only_if_idle=only_if_idle,
+                )
         # Only a sequence that submits needs the screen checked. `Enter` into a draft submits
         # `<draft>/exit` as a prompt, into shell mode runs it as a command, and into a dialog takes
         # its resting yes option (BL-055); OpenCode's `C-c` does none of those. Every profile whose
@@ -916,6 +982,62 @@ class TmuxTerminal:
                 preserved=False,
                 detail=AGENT_ASKING if asking else COMPOSER_HOLDS_TEXT,
             )
+        deadline = asyncio.get_running_loop().time() + self._startup_timeout
+        while asyncio.get_running_loop().time() < deadline:
+            observation = await self.inspect(session_id)
+            if observation is not None and observation.preserved:
+                return observation
+            await asyncio.sleep(0.01)
+        return TerminalObservation(session_id, live=True, preserved=False, detail=GRACEFUL_TIMEOUT)
+
+    async def _confirmed_exit(
+        self,
+        session_id: SessionId,
+        descriptor: ProviderDescriptor,
+        keys: tuple[str, ...],
+        *,
+        only_if_idle: bool,
+    ) -> TerminalObservation:
+        """Stop an agent whose exit is a key pressed again on its own notice (Grok Build's
+        `Ctrl+D` twice, `ComposerScreen.exit_confirm`).
+
+        The first key goes only onto a verified idle composer, judged under the key lock it is
+        sent under; every later key only onto a fresh screen still showing the notice. Neither
+        stop sends anything else: a running turn is not interrupted for it, because the key was
+        never measured mid-turn, and a draft or dialog is the owner's. A refusal says which,
+        so the owner's next step is plain: wait for the turn, or deal with the screen.
+        """
+        assert descriptor.composer is not None and descriptor.composer.exit_confirm is not None
+        notice = re.compile(descriptor.composer.exit_confirm, re.MULTILINE)
+
+        def idle(capture: str) -> bool:
+            return self._judged(session_id, capture, descriptor, "") is PaneState.IDLE
+
+        def noticed(capture: str) -> bool:
+            return notice.search(_plain(capture)) is not None
+
+        try:
+            refused = await self._gateway.send_keys_when(session_id, keys, idle, between=noticed)
+        except KeysInterrupted:
+            # The first key landed and the notice never showed: nothing more is sent. The pane
+            # may have quit on it; the wait below says.
+            refused = None
+        except KeysBusy:
+            return TerminalObservation(session_id, live=True, preserved=False, detail=KEYS_BUSY)
+        except TerminalTargetMissing:
+            return TerminalObservation(
+                session_id, live=False, preserved=False, detail=UNKNOWN_SESSION
+            )
+        if refused is not None:
+            if only_if_idle:
+                return TerminalObservation(session_id, live=True, preserved=False, detail=NOT_IDLE)
+            state = classify(refused, descriptor)
+            detail = {
+                PaneState.BUSY: TURN_RUNNING,
+                PaneState.DIALOG: AGENT_ASKING,
+                PaneState.COMPOSING: COMPOSER_HOLDS_TEXT,
+            }.get(state, TURN_RUNNING)
+            return TerminalObservation(session_id, live=True, preserved=False, detail=detail)
         deadline = asyncio.get_running_loop().time() + self._startup_timeout
         while asyncio.get_running_loop().time() < deadline:
             observation = await self.inspect(session_id)
@@ -1045,7 +1167,7 @@ class TmuxTerminal:
         observation = await self.inspect(session_id)
         if observation is None or not observation.live:
             return False
-        descriptor = self._composers.get(str(observation.profile_id))
+        descriptor = await self._screens(session_id, observation.profile_id)
         if descriptor is None or descriptor.composer is None:
             return False
         try:
@@ -1085,7 +1207,7 @@ class TmuxTerminal:
         observation = await self.inspect(session_id)
         if observation is None or not observation.live:
             return PromptDelivery(PromptOutcome.REFUSED, PromptReason.NOT_RUNNING)
-        descriptor = self._composers.get(str(observation.profile_id))
+        descriptor = await self._screens(session_id, observation.profile_id)
         refusal = pre_paste_refusal(text, None if descriptor is None else descriptor.composer)
         if refusal is not None:
             return PromptDelivery(PromptOutcome.REFUSED, refusal)
@@ -1157,7 +1279,7 @@ class TmuxTerminal:
         observation = await self.inspect(session_id)
         if observation is None or not observation.live:
             return PromptDelivery(PromptOutcome.REFUSED, PromptReason.NOT_RUNNING)
-        descriptor = self._composers.get(str(observation.profile_id))
+        descriptor = await self._screens(session_id, observation.profile_id)
         if descriptor is None or descriptor.composer is None:
             return PromptDelivery(PromptOutcome.REFUSED, PromptReason.NO_COMPOSER)
         judged: list[PaneState] = []
@@ -1345,7 +1467,7 @@ class TmuxTerminal:
             or observation.profile_id != ProfileId("claude")
         ):
             return RemoteControlState.UNKNOWN
-        descriptor = self._composers.get(str(observation.profile_id))
+        descriptor = await self._screens(session_id, observation.profile_id)
         if descriptor is None:
             # Nothing can tell an idle prompt from a dialog or a running turn, so nothing
             # licenses the `Enter` these sequences end in (BL-055).
@@ -1568,7 +1690,7 @@ class TmuxTerminal:
             observation = await self.inspect(session_id)
             if observation is None or not observation.live:
                 return None
-            descriptor = self._composers.get(str(observation.profile_id))
+            descriptor = await self._screens(session_id, observation.profile_id)
             if descriptor is None:
                 return None
             capture = await self._gateway.capture(session_id, styled=True)
@@ -1579,7 +1701,7 @@ class TmuxTerminal:
         if state in (PaneState.DIALOG, PaneState.UNKNOWN):
             # Some agents leave an answered trust question above the live composer.
             # Identify the type of question only after checking the current input state.
-            dialog = self._trust_dialogs.get(str(observation.profile_id))
+            dialog = await self._dialog(session_id, observation.profile_id)
             if dialog and classify_trust_capture(_plain(capture), dialog) is TrustState.AWAITING:
                 return "Folder trust requested"
             named = owner_dialog(capture, descriptor)
@@ -1600,7 +1722,7 @@ class TmuxTerminal:
         observation = await self.inspect(session_id)
         if observation is None or not observation.live:
             return None
-        descriptor = self._composers.get(str(observation.profile_id))
+        descriptor = await self._screens(session_id, observation.profile_id)
         if (
             descriptor is None
             or descriptor.composer is None
@@ -1618,7 +1740,7 @@ class TmuxTerminal:
         pane = await self._gateway.sole_live_owner(session_id)
         if pane is None:
             return None
-        descriptor = self._composers.get(str(pane.profile_id))
+        descriptor = await self._screens(session_id, pane.profile_id)
         dialog = descriptor.composer.hook_review if descriptor and descriptor.composer else None
         if dialog is None:
             return None
@@ -1689,8 +1811,8 @@ class TmuxTerminal:
             ):
                 return HookAnswer.UNCERTAIN
             capture = await self._gateway.capture(session_id)
-            descriptor = self._composers[str(pane.profile_id)]
-            if classify(capture, descriptor) is not PaneState.IDLE:
+            descriptor = await self._screens(session_id, pane.profile_id)
+            if descriptor is None or classify(capture, descriptor) is not PaneState.IDLE:
                 return HookAnswer.UNCERTAIN
             if not trust:
                 return HookAnswer.DECLINED
@@ -1886,7 +2008,7 @@ class TmuxTerminal:
             return TerminalObservation(
                 session_id, live=True, preserved=False, detail=NOT_AWAITING_TRUST
             )
-        dialog = self._trust_dialogs.get(str(observation.profile_id))
+        dialog = await self._dialog(session_id, observation.profile_id)
         if dialog is not None:
             keys = plan_trust_keys(capture, dialog, accept=False)
             if keys is not None:
@@ -1952,8 +2074,10 @@ class TmuxTerminal:
         def on_answer(now: str) -> bool:
             return trust_cursor_on(_plain(now), dialog, accept=accept)
 
+        # The plan's last key: `Enter` onto a moved cursor, or a dialog's own letter
+        # (`TrustDialog.answer_keys`), which is then the whole plan.
         refused = await self._gateway.send_keys_when(
-            session_id, (TRUST_CONFIRM_KEY,), on_answer, between=on_answer
+            session_id, (keys[-1],), on_answer, between=on_answer
         )
         return refused is None
 
@@ -1972,7 +2096,7 @@ class TmuxTerminal:
         observation = await self.inspect(session_id)
         if observation is None or not observation.live:
             return None
-        dialog = self._trust_dialogs.get(str(observation.profile_id))
+        dialog = await self._dialog(session_id, observation.profile_id)
         if dialog is None:
             return None
         return await self._gateway.capture(session_id), dialog

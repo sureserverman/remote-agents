@@ -63,10 +63,12 @@ from remote_agents.domain.trust import TrustState, answerable
 from remote_agents.ports.terminal import (
     AGENT_ASKING,
     COMPOSER_HOLDS_TEXT,
+    GENERATION_UNVERIFIED,
     GRACEFUL_TIMEOUT,
     KEYS_BUSY,
     NOT_IDLE,
     OWNERSHIP_LOST,
+    TURN_RUNNING,
     UNKNOWN_SESSION,
     RemoteControlRefusal,
     RemoteControlRefused,
@@ -649,6 +651,19 @@ _GRACEFUL_FAILURES: dict[str, tuple[str, str]] = {
         "and the menu's Enter keeps the agent running. Nothing was typed and the session is "
         "still running. Answer the dialog or close the menu (Esc) in the session, then stop "
         "again, or force stop it.",
+    ),
+    GENERATION_UNVERIFIED: (
+        "The stop was not sent: this host could not tell which program the session runs.",
+        "The cursor-agent command now starts either Cursor or Grok Build, and the two take "
+        "different exit keys. Sending the wrong ones would type them into the input as a "
+        "message. Nothing was typed and the session is still running. Attach to it and exit "
+        "by hand, or force stop it.",
+    ),
+    TURN_RUNNING: (
+        "The stop was not sent: the agent is busy, or its screen could not be read.",
+        "Grok Build is stopped only from an empty input with no turn running, and never by "
+        "interrupting a turn. Nothing was typed and the session is still running. Stop it again "
+        "when the turn is done, or force stop it.",
     ),
 }
 """Deliberately worded so no two of them can be mistaken for each other.

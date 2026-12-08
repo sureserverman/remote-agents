@@ -31,6 +31,7 @@ from remote_agents.adapters.agents.turn_markers import (
 from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
 from remote_agents.adapters.sqlite.callback_state_store import SQLiteCallbackStateStore
 from remote_agents.adapters.sqlite.chat_view_store import SQLiteChatViewStore
+from remote_agents.adapters.sqlite.cli_generations import SQLiteCliGenerations
 from remote_agents.adapters.sqlite.expiring_notices import SQLiteExpiringNoticeStore
 from remote_agents.adapters.sqlite.interrupted_resumes import SQLiteInterruptedResumes
 from remote_agents.adapters.sqlite.limit_stop_store import SQLiteLimitStopStore
@@ -156,6 +157,7 @@ def _private_boundary(
         folder_for=SessionFolders(projects.paths, worktrees.store, worktrees.folders).folder_for,
         # The service manages the production server whatever `$TMUX` it inherited (DEC-144).
         socket_name=SOCKET_NAME,
+        generation_of=SQLiteCliGenerations(connection).generation_of,
     )
     terminal = runtime.terminal
     store = SQLiteSessionStore(connection)

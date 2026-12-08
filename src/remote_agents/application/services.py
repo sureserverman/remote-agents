@@ -69,11 +69,13 @@ from remote_agents.ports.terminal import (
     AGENT_ASKING,
     COMPOSER_HOLDS_TEXT,
     FOLDER_UNAVAILABLE,
+    GENERATION_UNVERIFIED,
     INVALID_INTENT,
     KEYS_BUSY,
     NOT_AWAITING_TRUST,
     NOT_IDLE,
     TERMINAL_NOT_LIVE,
+    TURN_RUNNING,
     WORKTREE_REMOVED,
     TerminalObservation,
     TerminalPort,
@@ -113,6 +115,9 @@ _STOP_EVENTS: dict[str, LifecycleEvent] = {
     AGENT_ASKING: LifecycleEvent.GRACEFUL_STOP_NEVER_SENT,
     # Not sent: the rollover's stop goes only onto an idle composer, and this one was not.
     NOT_IDLE: LifecycleEvent.GRACEFUL_STOP_NEVER_SENT,
+    # Not sent: which program the pane runs is unverified, or Grok Build was not idle.
+    GENERATION_UNVERIFIED: LifecycleEvent.GRACEFUL_STOP_NEVER_SENT,
+    TURN_RUNNING: LifecycleEvent.GRACEFUL_STOP_NEVER_SENT,
     GRACEFUL_TIMEOUT: LifecycleEvent.GRACEFUL_STOP_TIMED_OUT,
 }
 

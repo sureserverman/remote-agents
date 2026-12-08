@@ -172,3 +172,23 @@ def test_every_launch_profile_builder_adds_the_profile_variables(monkeypatch) ->
     )
 
     assert resumed.environment["GROK_CLAUDE_HOOKS_ENABLED"] == "0"
+
+
+def test_every_production_runtime_reads_each_pane_by_its_verified_program() -> None:
+    """Task 2.2: a terminal built without the lookup would type Cursor's keys into Grok."""
+    import ast
+    from pathlib import Path
+
+    import remote_agents.composition as composition
+
+    calls = []
+    for path in Path(composition.__file__).parent.glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Call)
+                and getattr(node.func, "id", getattr(node.func, "attr", None)) == "_local_runtime"
+            ):
+                calls.append((path.name, {keyword.arg for keyword in node.keywords}))
+
+    assert len(calls) == 3, calls
+    assert all("generation_of" in keywords for _name, keywords in calls), calls

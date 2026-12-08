@@ -4,8 +4,9 @@ The F-key console binds eleven function keys as tmux **root** bindings on its ow
 a root binding takes that key from every pane on that server. OpenCode binds `F2`
 (`model_cycle_recent`, opencode.ai/docs/keybinds; Shift+F2 is the reverse, and its leader is
 Ctrl+X) -- so a console that bound `F2` for itself would silently remove a keybind from a live
-agent. Claude Code, Codex and `cursor-agent` bind no function key at all (`cursor-agent --help`
-on 2026.09.10 names none and `~/.cursor` carries none), so their panes lose nothing.
+agent. Claude Code, Codex and legacy `cursor-agent` bind no function key at all (`cursor-agent
+--help` on 2026.09.10 names none and `~/.cursor` carries none), so their panes lose nothing.
+Grok Build, which the `cursor-agent` alias may now run, binds `F2`, so that profile reserves it.
 
 `reserved_keys` is how that reaches the forwarding script, and the contracts here are what keep
 it the *only* way it reaches it (DEC-070): the provider that binds the key declares it in its own
@@ -39,7 +40,10 @@ _MEASURED: dict[str, frozenset[str]] = {
     "claude": frozenset(),
     "codex": frozenset(),
     "opencode": frozenset({"F2"}),
-    "cursor-agent": frozenset(),
+    # The alias now runs legacy Cursor (no function key) or Grok Build, which binds F2
+    # (docs.grok.com/build/keyboard-shortcuts, read for the Grok migration plan 2026-12-07).
+    # One profile, one reservation: legacy Cursor loses nothing it bound.
+    "cursor-agent": frozenset({"F2"}),
 }
 
 
@@ -124,9 +128,8 @@ def test_the_registry_answers_for_every_curated_profile() -> None:
     for profile, reserved in by_profile.items():
         assert isinstance(reserved, frozenset), f"{profile} answered {type(reserved).__name__}"
     assert by_profile["opencode"] == frozenset({"F2"})
-    assert all(
-        by_profile[profile] == frozenset() for profile in ("claude", "codex", "cursor-agent")
-    )
+    assert by_profile["cursor-agent"] == frozenset({"F2"}), "Grok Build binds F2"
+    assert all(by_profile[profile] == frozenset() for profile in ("claude", "codex"))
 
 
 def test_the_registry_answers_nothing_for_a_profile_no_vertical_declares() -> None:

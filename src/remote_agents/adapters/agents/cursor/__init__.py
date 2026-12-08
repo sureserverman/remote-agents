@@ -135,4 +135,8 @@ def descriptor(
         # 2026.12.04 refuses a dummy `CURSOR_API_KEY` ("The provided API key is invalid") and
         # asks for a login without one (2026-12-06), so its screens are never checked (OD-1).
         screen_check=None,
+        # Grok Build binds F2, and the channel switch makes this profile run it. Reserved so the
+        # console's prefix-F2 forward reaches a cursor-agent pane; legacy Cursor binds no
+        # function key, so it costs that program nothing it had.
+        reserved_keys=frozenset({"F2"}),
     )

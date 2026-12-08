@@ -23,6 +23,7 @@ from remote_agents.adapters.agents.turn_markers import (
     FileTurnMarkers,
 )
 from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
+from remote_agents.adapters.sqlite.cli_generations import SQLiteCliGenerations
 from remote_agents.adapters.tmux.codec import attach_argv
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.profiles import (
@@ -141,6 +142,7 @@ def _local_runtime(
     *,
     folder_for,
     socket_name: str | None = None,
+    generation_of=None,
 ) -> LocalRuntime:
     """Compose the one tmux terminal and profile probe that every surface shares.
 
@@ -150,6 +152,11 @@ def _local_runtime(
     `socket_name` is the server, when the caller is not a surface: the bot passes the
     production one, so a service that inherited a stale test `$TMUX` still manages the
     owner's sessions (DEC-144). Surfaces leave it None and get `_surface_socket()`.
+
+    `generation_of` is which program each `cursor-agent` pane was verified to run (Stage 2):
+    the terminal types into a pane only with that program's controls. Every production
+    caller passes the store's lookup; None leaves every pane read as legacy Cursor, which
+    only a test without a database may want.
     """
     definitions = closed_profiles()
     compatibility = probe_profiles(
@@ -227,6 +234,7 @@ def _local_runtime(
         conversation_marks=FileConversationMarks(paths.activity_directory),
         # Where each pane starts: the session's worktree when it has one (BL-116).
         folder_for=folder_for,
+        generation_of=generation_of,
     )
     return LocalRuntime(terminal, compatibility, gateway)
 
@@ -441,6 +449,7 @@ def local_context(config, connection, paths: ProductionPaths):
         projects.paths,
         descriptors,
         folder_for=SessionFolders(projects.paths, worktrees.store, worktrees.folders).folder_for,
+        generation_of=SQLiteCliGenerations(connection).generation_of,
     )
 
     open_in_console = None

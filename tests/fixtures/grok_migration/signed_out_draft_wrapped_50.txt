@@ -1,0 +1,30 @@
+
+  /fixture/workspace                 [Dashboard]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭────────────────────────────────────────────╮
+  │ ❯ wrap marker alpha beta gamma delta       │
+  │   epsilon zeta eta theta iota kappa lambda │
+  │                                            │
+  ╰─────────────────────── Auto · auto-review ─╯
+
+  Enter:send  │  Alt+Enter:newline     [unified]
+

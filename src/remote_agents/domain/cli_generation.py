@@ -43,3 +43,29 @@ def generation_label(profile_id: str, generation: CliGeneration | None) -> str |
     if str(profile_id) not in GENERATIONAL_PROFILES:
         return None
     return UNVERIFIED_LABEL if generation is None else GENERATION_LABELS[generation]
+
+
+def controls_key(profile_id: str, generation: CliGeneration | None) -> str | None:
+    """Which declared controls a pane is read and typed into with, or None for none at all.
+
+    A profile with one program is its own key. `cursor-agent` is keyed by what its pane was
+    verified to run: legacy Cursor keeps the profile's key, Grok Build reads `cursor-agent@grok`,
+    and an unverified pane has no key, so nothing is typed into it.
+    """
+    if str(profile_id) not in GENERATIONAL_PROFILES:
+        return str(profile_id)
+    if generation is None:
+        return None
+    if generation is CliGeneration.CURSOR:
+        return str(profile_id)
+    return f"{profile_id}@{generation.value}"
+
+
+def controls_keys(profile_id: str) -> tuple[str, ...]:
+    """Every key a profile's panes may be read with -- for a look at a pane whose program is not
+    known yet, such as a launch that has not been bound. Reading only, never typing."""
+    if str(profile_id) not in GENERATIONAL_PROFILES:
+        return (str(profile_id),)
+    return tuple(
+        key for generation in CliGeneration if (key := controls_key(profile_id, generation))
+    )

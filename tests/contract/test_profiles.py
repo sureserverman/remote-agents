@@ -336,6 +336,11 @@ CURRENT_DIALOG_CAPTURES = {
             # Cursor 2026.12.04's dialog at full width. Its 50-column twin wraps the box and
             # reads as no dialog, which `grok_migration/terminal.json` records as UNKNOWN.
             "grok_migration/current_trust_100.txt",
+            # Grok Build's, which the cursor-agent alias may now run. The look reads with both
+            # programs' dialogs; the answer is typed only with the pane's own verified one
+            # (`tests/unit/adapters/tmux/test_grok_controls.py`).
+            "grok_migration/trust_100.txt",
+            "grok_migration/trust_50.txt",
         }
     ),
 }
@@ -375,7 +380,13 @@ def _production_terminal(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, descri
     ).terminal
 
 
+def _profile_of(key: str) -> str:
+    """The profile a registry key belongs to: `cursor-agent@grok` is `cursor-agent`'s."""
+    return key.split("@", 1)[0]
+
+
 def _awaiting(terminal, profile_id: str, capture: str) -> bool:
+    profile_id = _profile_of(profile_id)
     profile = terminal._profile_factories[ProfileId(profile_id)](SessionId.new(), False)
     return terminal._is_awaiting_trust(profile, ProfileId(profile_id), capture)
 
@@ -495,8 +506,9 @@ def test_no_declared_dialog_is_recognised_on_a_capture_of_another_screen(
     terminal = _production_terminal(monkeypatch, tmp_path)
     stray = {}
     for profile_id in profile_trust_dialogs():
-        allowed = CURRENT_DIALOG_CAPTURES.get(profile_id, frozenset()) | KNOWN_DRAWN_TRUST_BOX.get(
-            profile_id, frozenset()
+        owner = _profile_of(profile_id)
+        allowed = CURRENT_DIALOG_CAPTURES.get(owner, frozenset()) | KNOWN_DRAWN_TRUST_BOX.get(
+            owner, frozenset()
         )
         for relative, text in _captures().items():
             if _awaiting(terminal, profile_id, text) and relative not in allowed:

@@ -345,6 +345,40 @@ def test_opencode_settings_and_native_prefix_f2_use_separate_routes(server: _Ser
     assert _received(agent_sink, "F2")
 
 
+def test_a_cursor_agent_pane_gets_native_f2_through_the_prefix_route(server: _Server) -> None:
+    """Grok Build binds F2, and the `cursor-agent` alias may now run it (Stage 2, Task 2.2).
+
+    Read from the registry's own reservations, not this file's table, so the production
+    console's binding is the one pressed.
+    """
+    from remote_agents.adapters.agents.registry import reserved_keys_by_profile
+
+    reserved = reserved_keys_by_profile()
+    projects, agent = server.panes()[0], server.add_pane()
+    projects_sink, agent_sink = server.watch(projects), server.watch(agent)
+    server.mark(projects, slot=ConsolePaneSlot.PROJECTS.value)
+    server.mark(agent, profile="cursor-agent")
+    server.tmux(
+        *console_binding_args(
+            "F2", ConsoleBindingAction.SHOW_SETTINGS, ("true",), reserved_keys=reserved
+        )
+    )
+    server.tmux(
+        *console_binding_args(
+            "F2",
+            ConsoleBindingAction.PROVIDER_KEY,
+            table=ConsoleKeyTable.PREFIX,
+            reserved_keys=reserved,
+        )
+    )
+    server.tmux("select-pane", "-t", agent)
+    client = server.attach()
+    os.write(client, b"\x02" + _SEQUENCES["F2"].encode())
+
+    assert _received(agent_sink, "F2"), "Grok's own F2 never reached the cursor-agent pane"
+    assert not _received(projects_sink, "F2"), "the prefix route opened Settings instead"
+
+
 def test_settings_with_the_projects_pane_parked_runs_the_projects_command_first(
     server: _Server,
 ) -> None:

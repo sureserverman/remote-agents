@@ -52,6 +52,13 @@ _GRACEFUL_KEYS = {
     "opencode": ("C-c",),
     "cursor-agent": ("/quit", "Enter", "Enter"),
 }
+#: The exit of the other program a profile's alias may run, keyed like the terminal's controls
+#: (`domain.cli_generation.controls_key`) and curated on the same authority as the table above.
+#: Grok Build quits on `Ctrl+D` twice, the second after its notice (measured 2026-12-07); the
+#: terminal sends it only from a verified idle composer (`ComposerScreen.exit_confirm`).
+GENERATION_GRACEFUL_KEYS: dict[str, tuple[str, ...]] = {
+    "cursor-agent@grok": ("C-d", "C-d"),
+}
 
 
 @dataclass(frozen=True, slots=True)
