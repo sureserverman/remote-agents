@@ -102,5 +102,9 @@ def descriptor() -> ProviderDescriptor:
         note_rollover=False,
         # Measured 2026-12-06 on 1.19.3: it reaches its composer with no login at all. Its
         # shell mode was never measured (`composer.shell` is None), so only the draft is read.
-        screen_check=ScreenCheck(),
+        # `--standalone` since 2.4.5 (measured 2026-12-08): by default the client starts or
+        # joins a background service on one fixed port, and from the check's own home it
+        # cannot join the owner's, so it dies "port 49374 already in use". A private server
+        # draws the same screens and leaves nothing running, as Codex's daemon-off check does.
+        screen_check=ScreenCheck(arguments=("--standalone",)),
     )
