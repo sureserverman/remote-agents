@@ -51,7 +51,7 @@ OWNER_AUTH = Path.home() / ".grok" / "auth.json"
 PROJECT = ProjectId("drill")
 PROFILE = ProfileId("cursor-agent")
 SCRATCH = Path(sys.argv[1]).resolve()
-SOCKET = f"ra-drill-{uuid4().hex[:8]}"
+SOCKET = f"remote-agents-test-drill-{uuid4().hex[:8]}"
 LOG: list[str] = []
 
 
@@ -229,11 +229,20 @@ class Drill:
             await asyncio.sleep(0.3)
         return False
 
+    def composer_text(self, label: str) -> bool:
+        """Whether the last composer row holds anything after the prompt sign."""
+        rows = [r for r in tmux("capture-pane", "-p", "-t", self.target(label)).splitlines()]
+        rows = [r for r in rows if "\u276f" in r]
+        if not rows:
+            return False
+        after = rows[-1].split("\u276f", 1)[1].replace("\u2502", "").strip()
+        return bool(after)
+
     def marker_counts(self, marker: str) -> dict[str, int]:
         return {label: scrollback(self.target(label)).count(marker) for label in ("A", "B", "U")}
 
 
-SLOW = "List the integers from 1 to 120, one per line, with no other text. Use no tools."
+SLOW = "Write the integers from 1 to 1500 separated by single spaces, with no other text. Use no tools."
 
 
 async def main() -> int:
@@ -250,6 +259,7 @@ async def main() -> int:
         assert await drill.submit("A", "drill-marker-1: reply with only the word ack") == "queued"
         assert await drill.submit("B", "Reply with only the word ok. Use no tools.") == "sent"
         say(f"B completed: {await drill.wait_completions('B', 1, 90)}")
+        say(f"A completions when B completed: {drill.completions.count('A')}")
         say(f"A still pending after B: {drill.relay.pending(drill.ids['A']) is not None}")
         say(f"marker-1 counts after B: {drill.marker_counts('drill-marker-1')}")
         say(f"A first turn completed: {await drill.wait_completions('A', 1, 180)}")
@@ -263,6 +273,7 @@ async def main() -> int:
         tmux("send-keys", "-t", drill.target("U"), "Enter")
         await drill.screen_has("U", "[stop]", 15)
         await asyncio.sleep(15)
+        say(f"U ran its turn (prompt in scrollback): {drill.marker_counts('only the word ok')['U'] >= 1}")
         say(f"completions so far: {drill.completions}")
 
         say("== 3. cancellation: queue for A, Ctrl+C its turn")
@@ -277,11 +288,17 @@ async def main() -> int:
         say(f"marker-2 counts after cancel: {drill.marker_counts('drill-marker-2')}")
 
         say("== 4. idle quit of A with the message still queued")
+        say(f"A composer holds text after the cancel: {drill.composer_text('A')}")
+        if drill.composer_text("A"):
+            tmux("send-keys", "-t", drill.target("A"), "C-c")
+            await asyncio.sleep(1.5)
+            say(f"A composer holds text after clearing: {drill.composer_text('A')}")
         tmux("send-keys", "-t", drill.target("A"), "C-d")
-        await drill.screen_has("A", "again", 5)
+        await asyncio.sleep(0.4)  # measured: the second press must follow the notice promptly
         tmux("send-keys", "-t", drill.target("A"), "C-d")
         await asyncio.sleep(8)
-        say(f"A pane gone: {'ra-' + str(drill.ids['A']) not in tmux('list-sessions')}")
+        dead = tmux("list-panes", "-t", drill.target("A"), "-F", "#{pane_dead}").strip()
+        say(f"A pane exited: {dead in ('', '1')} (pane_dead={dead or 'session gone'})")
         say(f"A completions added by the quit: {drill.completions.count('A') - a_before}")
         say(f"A pending after quit: {drill.relay.pending(drill.ids['A']) is not None}")
         say(f"marker-2 counts in B and U: {drill.marker_counts('drill-marker-2')}")

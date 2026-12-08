@@ -189,15 +189,24 @@ def spool_agent_event(
             session_id = resolve(fields.get("session_id"), fields.get("cwd"), roster)
             if session_id is None:
                 return 0
+        # The licence says which event starts a turn and which ends one (BL-131), so it is
+        # looked up before either. Accepted cost: a vertical that fails to load no longer ends
+        # the marker its turn started; the screen read ends it, as DEC-104 allows.
+        found = licence()
+        if document is None and found is not None and found.oversized is not None:
+            # A provider whose long answer comes before the standard names (Grok's does) says
+            # how to read its own event from the prefix; its result is the whole document the
+            # licence will judge, so nothing else of the payload is kept.
+            recovered = found.oversized(
+                _fields_in_prefix(raw, (*_MARKER_FIELDS, *found.prefix_fields))
+            )
+            if recovered is not None:
+                document = fields = recovered
         event = fields.get("hook_event_name")
         # The agent's own id for its session, not the pane's: an agent started inside a managed
         # pane inherits the pane's id, and only this tells its hooks from its parent's.
         owner = fields.get("session_id")
         turns = FileTurnMarkers(activity_directory) if markers is None else markers
-        # The licence says which event starts a turn and which ends one (BL-131), so it is
-        # looked up before either. Accepted cost: a vertical that fails to load no longer ends
-        # the marker its turn started; the screen read ends it, as DEC-104 allows.
-        found = licence()
         if found is not None and found.foreign is not None and found.foreign(fields):
             # Another agent's event in this provider's format, whatever pane it ran in: it is
             # nobody's turn here, so it neither moves the marker nor writes a record.
@@ -212,10 +221,17 @@ def spool_agent_event(
             # The turn's owner names its own conversation, kept for the resume after a restart.
             # Only the agent that holds the marker after `start` writes it: a nested agent lands
             # on its parent's running turn and never owns it (DEC-104), so it never replaces
-            # the parent's conversation. Guarded on its own: it never costs the marker.
+            # the parent's conversation. A licence naming its own `conversation_event` takes the
+            # conversation from that alone (Grok's `SessionStart`): a child's submit after the
+            # screen read ended the parent's marker would own it. Guarded on its own: it never
+            # costs the marker.
             try:
                 agent = safe_session_id(owner)
-                if agent is not None and turns.owner(session_id) == agent:
+                if (
+                    agent is not None
+                    and found.conversation_event is None
+                    and turns.owner(session_id) == agent
+                ):
                     conversations = FileConversationMarks(activity_directory)
                     conversations.record(session_id, agent)
             except Exception:
@@ -280,6 +296,8 @@ def _first_end_of_parent_turn(
 
     The conversation is checked first, so a child's end never uses up its parent's turn. Any
     failure answers no: a lost completion leaves the message queued, and a false one may type.
+    The turn is taken before its record is written, so a write that then fails loses this
+    completion rather than risking a second one; the queued message waits for the next.
     """
     try:
         mine = safe_session_id(agent)

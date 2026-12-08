@@ -9,9 +9,12 @@ them. Each pane runs its own Grok process, and its hook inherits that pane's env
 the session comes from the variable, as Cursor's does.
 
 A nested `grok` that a tool starts in the pane inherits that variable, and its `Stop` looks like
-its parent's. So a completion counts only from the session's conversation, the agent whose own
-submit recorded it, and once per `promptId` (`once_per_turn_field`). Known limit: a `grok` the
-owner starts by hand in the pane while no turn is running would take the conversation over.
+its parent's. So a completion counts only from the session's conversation, which `SessionStart`
+names while no turn holds the session (at launch, and on `/new`, measured 2026-12-08), and once
+per `promptId` (`once_per_turn_field`). If that conversation was never recorded (its hook
+failed), completions are dropped until the next `SessionStart`: a queued message waits.
+Known limit: a `grok` the owner starts by hand in the pane while no turn is running would take
+the conversation over.
 
 The record keeps the event, the session and the time, and no field of the payload: the prompt,
 answer, transcript path and tool input never leave the hook (DEC-013).
@@ -32,10 +35,42 @@ def _finished_turn(document: Mapping[str, object]) -> bool:
     return document.get("reason") == "end_turn" and isinstance(prompt, str) and bool(prompt)
 
 
+#: Grok's own spelling of each event it is installed for, as `hookEventName` carries it.
+_EVENTS_BY_CAMEL = MappingProxyType(
+    {
+        "session_start": "SessionStart",
+        "user_prompt_submit": "UserPromptSubmit",
+        "stop": "Stop",
+        "stop_cancelled": "StopCancelled",
+    }
+)
+
+
+def _from_prefix(fields: Mapping[str, object]) -> Mapping[str, object] | None:
+    """A payload past the bound, read from Grok's own names before its answer.
+
+    Measured on 2.0.13 (2026-12-08): a `Stop` sends `hookEventName`, `sessionId`, `promptId` and
+    `reason` before `lastAssistantMessage`, and `hook_event_name` and `session_id` after it.
+    """
+    camel = fields.get("hookEventName")
+    event = _EVENTS_BY_CAMEL.get(camel) if isinstance(camel, str) else None
+    session = fields.get("sessionId")
+    if event is None or not isinstance(session, str):
+        return None
+    document: dict[str, object] = {"hook_event_name": event, "session_id": session}
+    for name in ("promptId", "reason"):
+        value = fields.get(name)
+        if isinstance(value, str):
+            document[name] = value
+    return document
+
+
 HOOK_LICENCE = HookLicence(
     events=MappingProxyType(
         {
-            # Starts the marker and names the agent that owns the turn; reads no prompt.
+            # Names the pane's conversation while no turn holds it, at launch and on `/new`.
+            "SessionStart": EventLicence(means_nothing=True),
+            # Starts the marker; reads no prompt.
             "UserPromptSubmit": EventLicence(turn=TurnEdge.STARTS),
             "Stop": EventLicence(kind=ActivityKind.COMPLETED, turn=TurnEdge.ENDS),
             # Ends the turn and means nothing else: it is never a completion.
@@ -46,5 +81,8 @@ HOOK_LICENCE = HookLicence(
     reports=frozenset({ActivityKind.COMPLETED}),
     admits=_finished_turn,
     once_per_turn_field="promptId",
+    conversation_event="SessionStart",
+    oversized=_from_prefix,
+    prefix_fields=("sessionId", "promptId", "reason"),
 )
 """The licence `agent-event --provider grok` records under; no profile descriptor uses it."""

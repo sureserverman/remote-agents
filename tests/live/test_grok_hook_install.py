@@ -56,7 +56,12 @@ def test_native_inspector_discovers_one_owned_hook_alongside_foreign_configs(tmp
     hooks = entries()
     found = [h for h in hooks if h["target"] == expected]
     # One entry per event Grok's licence reads, in Grok's own spelling.
-    assert sorted(h["event"] for h in found) == ["stop", "stop_cancelled", "user_prompt_submit"]
+    assert sorted(h["event"] for h in found) == [
+        "session_start",
+        "stop",
+        "stop_cancelled",
+        "user_prompt_submit",
+    ]
     assert {h["hookType"] for h in found} == {"command"}
     assert {Path(h["source"]["path"]) for h in found} == {native.parent}
     assert any(h.get("vendor") == "claude" for h in hooks)

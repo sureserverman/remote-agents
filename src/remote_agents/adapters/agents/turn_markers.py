@@ -384,15 +384,18 @@ def _is_regular(entry: os.DirEntry[str]) -> bool:
 
 #: A finished-turn entry older than this is pruned; no duplicate `Stop` arrives a week late.
 _FINISHED_KEPT_SECONDS = 7 * 24 * 3600
+_PRUNE_EVERY_SECONDS = 3600
 
 
 class FileFinishedTurns:
     """Which turns have already ended, one empty 0600 file per turn, for Grok's `promptId`.
 
     Under `<activity directory>/finished/`, named after the session and a digest of the turn
-    id, so the provider's id is never stored. `first` creates that file exclusively: of two
-    hooks ending the same turn, exactly one is first. Every `OSError` answers "not first", so
-    a failure costs a completion, never a second one. Entries older than a week are pruned.
+    id: the provider's id is kept only as that digest, for a week. `first` creates that file
+    exclusively: of two hooks ending the same turn, exactly one is first. Every `OSError`
+    answers "not first", so a failure costs a completion, never a second one. Entries older
+    than a week are pruned, at most once an hour (a `.pruned` stamp), so a completion's hook
+    does not scan the directory every time.
     """
 
     def __init__(self, activity_directory: Path) -> None:
@@ -415,7 +418,24 @@ class FileFinishedTurns:
         return True
 
     def _prune(self, directory: Path) -> None:
-        cutoff = datetime.now(UTC).timestamp() - _FINISHED_KEPT_SECONDS
+        now = datetime.now(UTC).timestamp()
+        stamp = directory / ".pruned"
+        try:
+            if now - os.lstat(stamp).st_mtime < _PRUNE_EVERY_SECONDS:
+                return
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return
+        try:
+            descriptor = os.open(stamp, _CREATE, 0o600)
+            try:
+                os.utime(descriptor)
+            finally:
+                os.close(descriptor)
+        except OSError:
+            return
+        cutoff = now - _FINISHED_KEPT_SECONDS
         try:
             entries = list(os.scandir(directory))
         except OSError:

@@ -176,6 +176,8 @@ class Rig:
                     datetime.now(UTC),
                 )
             )
+            # Grok names the pane's conversation as it comes up.
+            self.hook(pane, "SessionStart")
         # One terminal drives both panes, as the service's does: the profile only launches.
         self.terminal = self.terminal_for(self.a)
         self.relay = PromptRelay(

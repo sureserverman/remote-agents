@@ -1,22 +1,22 @@
 {
  "baseline": {
-  "elapsed_s": 8.9,
+  "elapsed_s": 8.6,
   "exit": 0,
-  "tail": "......................................                                   [100%]\n38 passed in 8.34s"
+  "tail": "............................................                             [100%]\n44 passed in 8.09s"
  },
- "break_patch": "--- a/src/remote_agents/adapters/agents/cursor/grok_hooks.py\n+++ b/src/remote_agents/adapters/agents/cursor/grok_hooks.py\n@@ -47,5 +47,4 @@\n     reports=frozenset({ActivityKind.COMPLETED}),\n     admits=_finished_turn,\n-    once_per_turn_field=\"promptId\",\n )\n \"\"\"The licence `agent-event --provider grok` records under; no profile descriptor uses it.\"\"\"\n",
+ "break_patch": "--- a/src/remote_agents/adapters/agents/cursor/grok_hooks.py\n+++ b/src/remote_agents/adapters/agents/cursor/grok_hooks.py\n@@ -80,7 +80,6 @@\n     source=ActivitySource.HOOK_EXCLUSIVE,\n     reports=frozenset({ActivityKind.COMPLETED}),\n     admits=_finished_turn,\n-    once_per_turn_field=\"promptId\",\n     conversation_event=\"SessionStart\",\n     oversized=_from_prefix,\n     prefix_fields=(\"sessionId\", \"promptId\", \"reason\"),\n",
  "build": null,
- "created": "2026-12-08T07:04:06+00:00",
- "fingerprint": "d8de4696e4ba5f6e5f370fbe2fdfe5e681305ca92cfc2f87c045ea7921093bd1",
+ "created": "2026-12-08T07:16:34+00:00",
+ "fingerprint": "f19621657971d54f6bf90aeef29690e28e30212a8c279552d086b862e9baaf74",
  "index": 1,
  "kind": "claim",
  "named_break": null,
  "no_build_reason": "The Python tests import the source directly.",
  "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-07-grok-build-migration-plan.md",
  "red": {
-  "elapsed_s": 6.4,
+  "elapsed_s": 6.5,
   "exit": 1,
-  "tail": "tests/unit/adapters/agents/cursor/test_grok_activity.py:206: AssertionError\n______ test_one_queued_message_reaches_only_the_pane_whose_turn_finished _______\n\nrig = <test_grok_queue_release.Rig object at 0x75cb241c3a10>\n\n    async def test_one_queued_message_reaches_only_the_pane_whose_turn_finished(rig: Rig) -> None:\n        a, b = rig.a, rig.b\n        rig.hook(a, \"UserPromptSubmit\", turn=1)\n        rig.hook(b, \"UserPromptSubmit\", turn=1)\n    \n        queued = await rig.relay.submit(a.session_id, \"marker for A\")\n        assert queued.outcome is RelayOutcome.QUEUED\n    \n        # B finishes its own turn: a completion for B, and nothing typed anywhere.\n        await rig.finish_screen(b)\n        rig.hook(b, \"Stop\", reason=\"end_turn\", turn=1)\n        assert await rig.drain() == [str(b.session_id)]\n        assert rig.relay.pending(a.session_id) is not None\n    \n        # A is cancelled, then starts again: no completion, nothing typed.\n        rig.hook(a, \"StopCancelled\", reason=\"user_interrupt\", turn=1)\n        rig.hook(a, \"UserPromptSubmit\", turn=2)\n        # A nested `grok` a tool started in A ends its own turn: not A's.\n        child = str(uuid4())\n        rig.hook(a, \"UserPromptSubmit\", turn=1, agent=child)\n        rig.hook(a, \"Stop\", reason=\"end_turn\", turn=1, agent=child)\n>       assert await rig.drain() == []\nE       AssertionError: assert ['cda0b0ca-7d...6e7cd495eca3'] == []\nE         \nE         Left contains one more item: 'cda0b0ca-7d2b-452f-9103-6e7cd495eca3'\nE         Use -v to get more diff\n\ntests/e2e/test_grok_queue_release.py:272: AssertionError\n=========================== short test summary info ============================\nFAILED tests/unit/adapters/agents/cursor/test_grok_activity.py::test_a_duplicated_stop_completes_once\nFAILED tests/unit/adapters/agents/cursor/test_grok_activity.py::test_a_stop_before_its_submit_completes_nothing\nFAILED tests/unit/adapters/agents/cursor/test_grok_activity.py::test_a_nested_grok_in_the_pane_never_completes_its_parents_turn\nFAILED tests/unit/adapters/agents/cursor/test_grok_activity.py::test_a_late_duplicate_after_the_next_submit_completes_nothing\nFAILED tests/e2e/test_grok_queue_release.py::test_one_queued_message_reaches_only_the_pane_whose_turn_finished\n5 failed, 33 passed in 5.92s"
+  "tail": "\n    async def test_one_queued_message_reaches_only_the_pane_whose_turn_finished(rig: Rig) -> None:\n        a, b = rig.a, rig.b\n        rig.hook(a, \"UserPromptSubmit\", turn=1)\n        rig.hook(b, \"UserPromptSubmit\", turn=1)\n    \n        queued = await rig.relay.submit(a.session_id, \"marker for A\")\n        assert queued.outcome is RelayOutcome.QUEUED\n    \n        # B finishes its own turn: a completion for B, and nothing typed anywhere.\n        await rig.finish_screen(b)\n        rig.hook(b, \"Stop\", reason=\"end_turn\", turn=1)\n        assert await rig.drain() == [str(b.session_id)]\n        assert rig.relay.pending(a.session_id) is not None\n    \n        # A is cancelled, then starts again: no completion, nothing typed.\n        rig.hook(a, \"StopCancelled\", reason=\"user_interrupt\", turn=1)\n        rig.hook(a, \"UserPromptSubmit\", turn=2)\n        # A nested `grok` a tool started in A ends its own turn: not A's.\n        child = str(uuid4())\n        rig.hook(a, \"UserPromptSubmit\", turn=1, agent=child)\n        rig.hook(a, \"Stop\", reason=\"end_turn\", turn=1, agent=child)\n>       assert await rig.drain() == []\nE       AssertionError: assert ['b7dc29bc-a1...938e0033fa1e'] == []\nE         \nE         Left contains one more item: 'b7dc29bc-a158-42b6-9889-938e0033fa1e'\nE         Use -v to get more diff\n\ntests/e2e/test_grok_queue_release.py:274: AssertionError\n=========================== short test summary info ============================\nFAILED tests/unit/adapters/agents/cursor/test_grok_activity.py::test_a_duplicated_stop_completes_once\nFAILED tests/unit/adapters/agents/cursor/test_grok_activity.py::test_a_stop_before_its_submit_completes_nothing\nFAILED tests/unit/adapters/agents/cursor/test_grok_activity.py::test_a_nested_grok_in_the_pane_never_completes_its_parents_turn\nFAILED tests/unit/adapters/agents/cursor/test_grok_activity.py::test_a_late_duplicate_after_the_next_submit_completes_nothing\nFAILED tests/unit/adapters/agents/cursor/test_grok_activity.py::test_a_nested_grok_starting_during_the_parents_turn_does_not_take_the_pane\nFAILED tests/unit/adapters/agents/cursor/test_grok_activity.py::test_slash_new_moves_the_pane_to_its_new_conversation\nFAILED tests/unit/adapters/agents/cursor/test_grok_activity.py::test_a_stop_whose_answer_passes_the_bound_still_completes_once\nFAILED tests/unit/adapters/agents/cursor/test_grok_activity.py::test_an_oversized_stop_from_a_child_completes_nothing\nFAILED tests/e2e/test_grok_queue_release.py::test_one_queued_message_reaches_only_the_pane_whose_turn_finished\n9 failed, 35 passed in 5.91s"
  },
  "schema": 2,
  "shell": "bash",
@@ -27,11 +27,11 @@
   "src/remote_agents/adapters/agents/cursor/grok_hooks.py"
  ],
  "touched_blobs": {
-  "src/remote_agents/adapters/agents/cursor/grok_hooks.py": "0146b32a32368158d56ce615bc719b08f409ea5b"
+  "src/remote_agents/adapters/agents/cursor/grok_hooks.py": "35e6566278d6247c7642a13b3bd6877c9c425d78"
  },
  "witness_blobs": {
-  "tests/e2e/test_grok_queue_release.py": "7eac710ddad77ae182a67e87c8c57319904f1ccc",
-  "tests/unit/adapters/agents/cursor/test_grok_activity.py": "a965cf73e7d4de75698938274ea27100b8639771",
+  "tests/e2e/test_grok_queue_release.py": "a0125b4265fdda94b1020242fbef9705db153aa3",
+  "tests/unit/adapters/agents/cursor/test_grok_activity.py": "2e7895396fd5c7369dd6e37b1551e2b81fc2df4d",
   "tests/unit/adapters/agents/cursor/test_grok_hooks.py": "2955917ed289a5fd5afaad083d73687eb8645f97"
  }
 }

@@ -3,7 +3,7 @@
 The measured lifecycle (`tests/fixtures/grok_migration/lifecycle.json`, Grok 2.0.13 signed in)
 is replayed through the real spool and drain in the order Grok sent it. A completion is a
 `Stop` with `reason: end_turn` and the turn's `promptId`, sent by the session's conversation
-(the agent whose own `UserPromptSubmit` recorded it), once per `promptId`. Quit, interrupt, a
+(the agent whose `SessionStart` named it), once per `promptId`. Quit, interrupt, a
 rejected permission, a child agent, a duplicate, a first turn's end before its submit and an
 unmanaged pane record nothing.
 """
@@ -84,6 +84,14 @@ def spool(tmp_path: Path) -> Path:
     return directory
 
 
+@pytest.fixture
+def started(spool: Path) -> Path:
+    """Panes A and B came up: Grok's `SessionStart` names each one's conversation."""
+    for pane in "AB":
+        _fire(spool, pane, _payload("SessionStart", pane, source="new"))
+    return spool
+
+
 def test_the_measured_lifecycle_completes_each_parent_turn_once_in_its_own_pane(spool):
     rows = [r for r in json.loads(_FIXTURE.read_text())["events"] if r["source"] == "grok"]
     for row in rows:
@@ -104,7 +112,8 @@ def test_the_measured_lifecycle_completes_each_parent_turn_once_in_its_own_pane(
     assert FileTurnMarkers(spool).sessions() == ()
 
 
-def test_a_duplicated_stop_completes_once(spool):
+def test_a_duplicated_stop_completes_once(started):
+    spool = started
     _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t1"))
     for _ in range(2):
         _fire(spool, "A", _payload("Stop", "A", reason="end_turn", turn="t1"))
@@ -117,7 +126,8 @@ def test_a_stop_before_its_submit_completes_nothing(spool):
     assert _completions(spool) == Counter()
 
 
-def test_a_nested_grok_in_the_pane_never_completes_its_parents_turn(spool):
+def test_a_nested_grok_in_the_pane_never_completes_its_parents_turn(started):
+    spool = started
     """A `grok` a tool starts inside the pane inherits its variable, not its turn."""
     _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="parent"))
     _fire(spool, "A", _payload("UserPromptSubmit", "nested", turn="child"))
@@ -138,7 +148,10 @@ def test_a_nested_grok_in_the_pane_never_completes_its_parents_turn(spool):
         {"event": "SubagentStop", "reason": None},
     ],
 )
-def test_an_end_that_is_not_a_finished_parent_turn_completes_nothing_and_ends_the_turn(spool, end):
+def test_an_end_that_is_not_a_finished_parent_turn_completes_nothing_and_ends_the_turn(
+    started, end
+):
+    spool = started
     _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t1"))
     extra = {k: v for k, v in end.items() if k not in ("event", "reason")}
     _fire(spool, "A", _payload(end["event"], "A", reason=end["reason"], **extra))
@@ -153,7 +166,8 @@ def test_an_unmanaged_pane_records_nothing(spool):
     assert list(spool.iterdir()) == []
 
 
-def test_two_panes_each_complete_only_their_own_turn(spool):
+def test_two_panes_each_complete_only_their_own_turn(started):
+    spool = started
     _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="a1"))
     _fire(spool, "B", _payload("UserPromptSubmit", "B", turn="b1"))
     _fire(spool, "B", _payload("Stop", "B", reason="end_turn", turn="b1"))
@@ -162,7 +176,8 @@ def test_two_panes_each_complete_only_their_own_turn(spool):
     assert _completions(spool) == Counter({"A": 1})
 
 
-def test_a_record_drained_after_a_restart_completes_once(spool):
+def test_a_record_drained_after_a_restart_completes_once(started):
+    spool = started
     """The spool is files: a drain in a new process reads it once, and a second reads nothing."""
     _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t1"))
     _fire(spool, "A", _payload("Stop", "A", reason="end_turn", turn="t1"))
@@ -170,7 +185,8 @@ def test_a_record_drained_after_a_restart_completes_once(spool):
     assert _completions(spool) == Counter()
 
 
-def test_nothing_stored_carries_the_prompt_transcript_tool_or_credentials(spool):
+def test_nothing_stored_carries_the_prompt_transcript_tool_or_credentials(started):
+    spool = started
     secrets = {
         "prompt": "SECRET-PROMPT",
         "lastAssistantMessage": "SECRET-ANSWER",
@@ -190,7 +206,8 @@ def test_nothing_stored_carries_the_prompt_transcript_tool_or_credentials(spool)
     assert _completions(spool) == Counter({"A": 1})
 
 
-def test_a_turn_whose_marker_the_screen_ended_still_completes(spool):
+def test_a_turn_whose_marker_the_screen_ended_still_completes(started):
+    spool = started
     """A long silent tool call can let the screen read end the marker before `Stop` arrives."""
     _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t1"))
     FileTurnMarkers(spool).end(_id("pane-A"))
@@ -198,7 +215,8 @@ def test_a_turn_whose_marker_the_screen_ended_still_completes(spool):
     assert _completions(spool) == Counter({"A": 1})
 
 
-def test_a_late_duplicate_after_the_next_submit_completes_nothing(spool):
+def test_a_late_duplicate_after_the_next_submit_completes_nothing(started):
+    spool = started
     _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t1"))
     _fire(spool, "A", _payload("Stop", "A", reason="end_turn", turn="t1"))
     _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t2"))
@@ -208,7 +226,8 @@ def test_a_late_duplicate_after_the_next_submit_completes_nothing(spool):
     assert _completions(spool) == Counter({"A": 1})
 
 
-def test_a_turn_grok_dequeued_without_a_new_submit_still_completes(spool):
+def test_a_turn_grok_dequeued_without_a_new_submit_still_completes(started):
+    spool = started
     """Grok's own queue may run a second prompt with no second `UserPromptSubmit` seen."""
     _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t1"))
     _fire(spool, "A", _payload("Stop", "A", reason="end_turn", turn="t1"))
@@ -216,7 +235,8 @@ def test_a_turn_grok_dequeued_without_a_new_submit_still_completes(spool):
     assert _completions(spool) == Counter({"A": 2})
 
 
-def test_a_cancelled_turn_leaves_the_next_one_to_complete(spool):
+def test_a_cancelled_turn_leaves_the_next_one_to_complete(started):
+    spool = started
     _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t1"))
     _fire(spool, "A", _payload("StopCancelled", "A", reason="user_interrupt", turn="t1"))
     _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t2"))
@@ -224,7 +244,8 @@ def test_a_cancelled_turn_leaves_the_next_one_to_complete(spool):
     assert _completions(spool) == Counter({"A": 1})
 
 
-def test_the_installed_hook_command_records_across_a_process_boundary(spool):
+def test_the_installed_hook_command_records_across_a_process_boundary(started):
+    spool = started
     """The real `agent-event --provider grok` process writes; a later reader drains it once."""
     import os
     import subprocess
@@ -246,3 +267,110 @@ def test_the_installed_hook_command_records_across_a_process_boundary(spool):
         assert result.returncode == 0 and result.stdout == b"", result.stderr
     assert _completions(spool) == Counter({"A": 1})
     assert _completions(spool) == Counter()
+
+
+def test_a_child_after_the_screen_ended_the_parents_marker_never_takes_its_turns(started):
+    """The screen read may end a marker mid-turn; a child's submit then holds the marker."""
+    spool = started
+    _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t1"))
+    FileTurnMarkers(spool).end(_id("pane-A"))
+    _fire(spool, "A", _payload("UserPromptSubmit", "child", turn="c1"))
+    _fire(spool, "A", _payload("SubagentStop", "child"))
+    _fire(spool, "A", _payload("Stop", "A", reason="end_turn", turn="t1"))
+    assert _completions(spool) == Counter({"A": 1})
+    _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t2"))
+    _fire(spool, "A", _payload("Stop", "A", reason="end_turn", turn="t2"))
+    assert _completions(spool) == Counter({"A": 1})
+
+
+def test_a_nested_grok_starting_during_the_parents_turn_does_not_take_the_pane(started):
+    spool = started
+    _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t1"))
+    _fire(spool, "A", _payload("SessionStart", "nested", source="new"))
+    _fire(spool, "A", _payload("UserPromptSubmit", "nested", turn="n1"))
+    _fire(spool, "A", _payload("Stop", "nested", reason="end_turn", turn="n1"))
+    _fire(spool, "A", _payload("Stop", "A", reason="end_turn", turn="t1"))
+    assert _completions(spool) == Counter({"A": 1})
+
+
+def test_slash_new_moves_the_pane_to_its_new_conversation(started):
+    """Measured on 2.0.13: `/new` fires `SessionStart` (`source: new`) with a new session id."""
+    spool = started
+    _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t1"))
+    _fire(spool, "A", _payload("Stop", "A", reason="end_turn", turn="t1"))
+    _fire(spool, "A", _payload("SessionStart", "A-new", source="new"))
+    _fire(spool, "A", _payload("UserPromptSubmit", "A-new", turn="t2"))
+    _fire(spool, "A", _payload("Stop", "A", reason="end_turn", turn="t9"))
+    _fire(spool, "A", _payload("Stop", "A-new", reason="end_turn", turn="t2"))
+    assert _completions(spool) == Counter({"A": 2})
+
+
+def _measured_stop(session: str, turn: str, answer: str) -> bytes:
+    """A `Stop` in the key order Grok 2.0.13 sent on 2026-12-08: the long answer comes before
+    the snake-case names."""
+    sid = _id(session)
+    pairs = [
+        ("hookEventName", "stop"),
+        ("sessionId", sid),
+        ("cwd", "/work"),
+        ("workspaceRoot", "/work"),
+        ("timestamp", "2026-12-08T07:20:00Z"),
+        ("transcriptPath", "/home/owner/.grok/sessions/x.jsonl"),
+        ("promptId", _id("prompt-" + turn)),
+        ("permissionMode", "default"),
+        ("reason", "end_turn"),
+        ("stopHookActive", False),
+        ("lastAssistantMessage", answer),
+        ("backgroundTasks", []),
+        ("sessionCrons", []),
+        ("hook_event_name", "Stop"),
+        ("session_id", sid),
+        ("transcript_path", "/home/owner/.grok/sessions/x.jsonl"),
+        ("permission_mode", "default"),
+        ("stop_hook_active", False),
+        ("last_assistant_message", answer),
+    ]
+    return ("{" + ",".join(f"{json.dumps(k)}:{json.dumps(v)}" for k, v in pairs) + "}").encode()
+
+
+def test_a_stop_whose_answer_passes_the_bound_still_completes_once(started):
+    spool = started
+    _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t1"))
+    huge = _measured_stop("A", "t1", "SECRET-ANSWER " * 4000)
+    assert len(huge) > 40_000
+    _fire(spool, "A", huge)
+    _fire(spool, "A", huge)
+    stored = b"".join(p.read_bytes() for p in spool.rglob("*") if p.is_file())
+    assert b"SECRET" not in stored
+    assert _completions(spool) == Counter({"A": 1})
+    assert FileTurnMarkers(spool).sessions() == ()
+
+
+def test_an_oversized_stop_from_a_child_completes_nothing(started):
+    spool = started
+    _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t1"))
+    _fire(spool, "A", _measured_stop("child", "c1", "x" * 40_000))
+    assert _completions(spool) == Counter()
+
+
+def test_finished_turns_older_than_a_week_are_pruned_at_most_hourly(tmp_path):
+    import os
+    import time
+
+    from remote_agents.adapters.agents.turn_markers import FileFinishedTurns
+
+    spool = tmp_path / "activity"
+    spool.mkdir(mode=0o700)
+    turns = FileFinishedTurns(spool)
+    assert turns.first("session-a", "p1")
+    old = spool / "finished" / "session-a.old"
+    old.touch()
+    week = time.time() - 8 * 24 * 3600
+    os.utime(old, (week, week))
+    assert turns.first("session-a", "p2")
+    assert old.exists()  # pruned an instant ago: not again within the hour
+    stamp = spool / "finished" / ".pruned"
+    os.utime(stamp, (week, week))
+    assert turns.first("session-a", "p3")
+    assert not old.exists()
+    assert not turns.first("session-a", "p3")

@@ -1130,7 +1130,7 @@ def grok_hook_state(path: Path) -> str:
             if not os.access(binary, os.X_OK):
                 return "unusable"
         return "installed"
-    except (OSError, ValueError, TypeError, AttributeError, HookInstallError):
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, HookInstallError):
         return "unusable"
 
 

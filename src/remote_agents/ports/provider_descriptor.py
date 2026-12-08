@@ -394,11 +394,23 @@ class HookLicence:
 
     Grok's alone (`promptId`). Its `Stop` carries no field that tells a parent turn from a
     nested `grok` a tool started in the same pane, which inherits the pane's variable. So an
-    end records only when its `session_id` is the session's conversation (the agent whose own
-    submit recorded it), and the first time this field's value ends a turn. A child's end and a
-    duplicate, however late, record nothing. It does not depend on the turn marker, which the
-    screen read may end first during a long silent tool call.
+    end records only when its `session_id` is the session's conversation, and the first time
+    this field's value ends a turn (remembered for a week). A child's end and a duplicate
+    record nothing. The conversation comes from `conversation_event`, recorded while no turn
+    holds the session, so a turn marker the screen read ended early costs no completion.
     """
+
+    oversized: Callable[[Mapping[str, object]], Mapping[str, object] | None] | None = None
+    """How to read a payload past the bound from its prefix, or None to record nothing for one.
+
+    Given the top-level fields `_MARKER_FIELDS` and `prefix_fields` name, as far as the cut
+    allows, it returns the document this licence judges, in the standard names, or None.
+    Grok's alone: its answer comes before `hook_event_name` and `session_id`, and its own
+    `hookEventName`, `sessionId`, `promptId` and `reason` come before the answer.
+    """
+
+    prefix_fields: tuple[str, ...] = ()
+    """The fields `oversized` needs from the prefix, beyond the marker's own."""
 
     identity: HookIdentity = HookIdentity.ENVIRONMENT
     """Where the hook learns its session: the pane's environment, or its payload (DEC-126).
