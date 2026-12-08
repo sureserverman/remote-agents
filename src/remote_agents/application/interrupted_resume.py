@@ -32,7 +32,13 @@ from remote_agents.domain.conversations import (
     ProviderConversationId,
     ResolvedConversation,
 )
-from remote_agents.domain.models import ProfileId, SessionId, SessionRecord, SessionState
+from remote_agents.domain.models import (
+    ProfileId,
+    ProjectId,
+    SessionId,
+    SessionRecord,
+    SessionState,
+)
 from remote_agents.domain.rollover import RolloverState
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
 from remote_agents.ports.interrupted_resumes import (
@@ -344,6 +350,8 @@ class InterruptedResumePass:
         folder_of: Callable[[SessionId], Awaitable[Worktree | None]],
         key_claimed: Callable[[str], Awaitable[bool]],
         bound_folder_of: Callable[[SessionId], Awaitable[Path | None]] | None = None,
+        confirm: Callable[[SessionRecord, ProviderConversationId, Path | None], Awaitable[bool]]
+        | None = None,
         send: Callable[[SessionId, str], Awaitable[PromptDelivery]],
         ready: Callable[[SessionId], Awaitable[Readiness]] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -353,6 +361,8 @@ class InterruptedResumePass:
         self._outcomes = outcomes
         self._resume = resume
         self._folder_of = folder_of
+        # Whether the provider still holds the conversation for the folder (`resume_checks`).
+        self._confirm = confirm
         # Retain the exact persisted outside folder; SessionService revalidates its
         # recorded project association and root before starting the resumed pane.
         self._bound_folder_of = bound_folder_of
@@ -522,6 +532,20 @@ class InterruptedResumePass:
             return ResumeReport(record, DEFERRED)
         if worktree is not None and worktree.removed_at is not None:
             return await self._decide(decision, f"{SKIPPED}:worktree_removed")
+        if self._confirm is not None:
+            # Grok opens a picker for an id it no longer holds, and reopens one in its own
+            # folder (Task 4.2): asked before anything is claimed or launched.
+            try:
+                held = await self._confirm(
+                    record,
+                    decision.conversation_id,
+                    outside if worktree is None else worktree.path,
+                )
+            except Exception:
+                _LOG.exception("could not confirm the conversation of %s", record.session_id)
+                return ResumeReport(record, DEFERRED)
+            if not held:
+                return await self._decide(decision, f"{SKIPPED}:{ResumeSkip.NO_CONVERSATION}")
         try:
             command = ResumeCommand(
                 record.project_id,
@@ -600,6 +624,34 @@ class InterruptedResumePass:
             _LOG.warning("interrupted session %s was already decided as %s", session, stored)
             return ResumeReport(decision.record, stored)
         return ResumeReport(decision.record, outcome)
+
+
+def resume_checks(
+    checks: Mapping[str, Callable[[str, Path], bool]],
+    folder_of: Callable[[SessionId, ProjectId], Awaitable[Path | None]],
+) -> Callable[[SessionRecord, ProviderConversationId, Path | None], Awaitable[bool]]:
+    """`InterruptedResumePass`'s `confirm`, over each profile's own check (Task 4.2).
+
+    A profile with no check is confirmed. One with a check is asked off the event loop, about
+    the folder the resume will use: the recorded one, or else the session-folder lookup's
+    answer (`SessionFolders.folder_for`, the registered root for a regular session). No folder
+    to ask about is not confirmed.
+    """
+
+    async def confirm(
+        record: SessionRecord, conversation: ProviderConversationId, folder: Path | None
+    ) -> bool:
+        check = checks.get(str(record.profile_id))
+        if check is None:
+            return True
+        where = (
+            folder if folder is not None else await folder_of(record.session_id, record.project_id)
+        )
+        if where is None:
+            return False
+        return await asyncio.to_thread(check, conversation.value, where)
+
+    return confirm
 
 
 def _resolved(

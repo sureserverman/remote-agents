@@ -117,6 +117,7 @@ _WHY_STOP = {
     "graceful_timeout": "it did not exit in time",
     "composer_holds_text": "its input held text",
     "keys_busy": "something else was typing into it",
+    "generation_unverified": "it was not verified whether it runs Cursor or Grok",
     "agent_asking": "it was asking a question",
     "unknown_session": "its pane could not be found",
 }

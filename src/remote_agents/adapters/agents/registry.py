@@ -528,6 +528,25 @@ def profile_limit_screens(
     return resolved
 
 
+def profile_resume_checks(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[str, Callable[[str, Path], bool]]:
+    """Every curated profile whose vertical confirms a conversation before a restart resume.
+
+    `profile_limit_screens`' fold over `ProviderDescriptor.confirm_resume` (Task 4.2).
+    """
+    built = provider_descriptors() if descriptors is None else descriptors
+    by_provider = {str(descriptor.profile_id): descriptor for descriptor in built}
+    executables = {str(profile.profile_id): profile.executable for profile in closed_profiles()}
+    resolved = {}
+    for profile in closed_profiles():
+        name = str(profile.profile_id)
+        descriptor = by_provider.get(name) or by_provider.get(executables.get(name, ""))
+        if descriptor is not None and descriptor.confirm_resume is not None:
+            resolved[name] = descriptor.confirm_resume
+    return resolved
+
+
 def profiles_keeping_a_draft(
     descriptors: tuple[ProviderDescriptor, ...] | None = None,
 ) -> frozenset[str]:

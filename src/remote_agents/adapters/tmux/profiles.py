@@ -30,6 +30,10 @@ from remote_agents.ports.terminal_text import probe_version_line
 _RESUME_ARGUMENTS = {
     "claude": ("--resume",),
     "codex": ("resume",),
+    # Grok Build, once the channel switch points the alias at it: `--resume <uuid>` reopens that
+    # session in its own recorded folder (2.0.13, measured 2026-12-08). Reached only by a
+    # restart resume `GrokConversations.holds` confirmed; no picker offers this profile.
+    "cursor-agent": ("--resume",),
     "opencode": ("--session",),
 }
 

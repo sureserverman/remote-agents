@@ -5,7 +5,7 @@ import pytest
 from remote_agents.adapters.tmux.profiles import build_resume_profile
 from remote_agents.domain.conversations import ProviderConversationId
 from remote_agents.domain.models import ProfileId, SessionId
-from remote_agents.domain.profiles import ProfileError, closed_profiles
+from remote_agents.domain.profiles import closed_profiles
 
 
 @pytest.mark.parametrize(
@@ -30,15 +30,23 @@ def test_resume_profile_uses_only_closed_provider_argv(profile_id, expected) -> 
     assert profile.argv == (f"/tools/{profile_id}", *expected)
 
 
-def test_cursor_cannot_construct_a_selected_resume_argv() -> None:
+def test_cursor_agent_resumes_grok_s_exact_session_with_its_hooks_kept_apart() -> None:
+    """Grok 2.0.13 reopens `--resume <uuid>` in its own recorded folder (measured 2026-12-08).
+    Only a restart resume that Grok's own record confirms reaches this (`GrokConversations`):
+    no picker offers Cursor, which has no structured catalogue."""
     definition = next(
         profile for profile in closed_profiles() if profile.profile_id == ProfileId("cursor-agent")
     )
-    with pytest.raises(ProfileError, match="no qualified"):
-        build_resume_profile(
-            definition,
-            Path("/tools/cursor-agent"),
-            SessionId.new(),
-            ProviderConversationId("source-123"),
-            {"PATH": "/tools"},
-        )
+    profile = build_resume_profile(
+        definition,
+        Path("/tools/cursor-agent"),
+        SessionId.new(),
+        ProviderConversationId("14a0dfa5-4139-4c13-a3b8-acb22b9eded9"),
+        {"PATH": "/tools"},
+    )
+    assert profile.argv == (
+        "/tools/cursor-agent",
+        "--resume",
+        "14a0dfa5-4139-4c13-a3b8-acb22b9eded9",
+    )
+    assert profile.environment["GROK_CLAUDE_HOOKS_ENABLED"] == "0"

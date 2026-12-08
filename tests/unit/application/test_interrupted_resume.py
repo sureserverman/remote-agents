@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -715,3 +716,137 @@ async def test_a_refusal_other_than_busy_is_unchanged(reason: PromptReason, said
 
     assert report.outcome == f"resumed:{resumed.session_id}; not nudged:{said}"
     assert len(sends) == 1
+
+
+# --- Task 4.2: a provider may confirm it still holds the conversation for that folder ------
+
+
+def _confirming_pass(
+    outcomes: _Outcomes,
+    confirm: object,
+    *,
+    folder: Path | None = None,
+) -> tuple[InterruptedResumePass, list[object]]:
+    commands: list[object] = []
+
+    async def resume(command: object) -> ResumeOutcome:
+        commands.append(command)
+        raise AssertionError("stop after the command was built")
+
+    async def no_worktree(_session: SessionId) -> None:
+        return None
+
+    async def bound(_session: SessionId) -> Path | None:
+        return folder
+
+    async def unclaimed(_key: str) -> bool:
+        return False
+
+    async def send(_session: SessionId, _text: str) -> object:
+        raise AssertionError("nothing is typed")
+
+    return (
+        InterruptedResumePass(
+            outcomes,  # type: ignore[arg-type]
+            resume=resume,
+            folder_of=no_worktree,
+            bound_folder_of=bound,
+            key_claimed=unclaimed,
+            send=send,  # type: ignore[arg-type]
+            confirm=confirm,  # type: ignore[arg-type]
+            now=lambda: REBOOTED,
+        ),
+        commands,
+    )
+
+
+async def test_a_conversation_its_provider_no_longer_holds_is_skipped_and_never_launched(
+    tmp_path: Path,
+) -> None:
+    record = _record(profile=CURSOR, resume_source_id="conv-a")
+    asked: list[tuple[object, ...]] = []
+
+    async def confirm(rec: SessionRecord, conversation: object, folder: Path | None) -> bool:
+        asked.append((rec.session_id, conversation, folder))
+        return False
+
+    outcomes = _Outcomes()
+    resume_pass, commands = _confirming_pass(outcomes, confirm, folder=tmp_path)
+
+    (report,) = await resume_pass.run(_snapshot(_lost(record), resumable=frozenset({CURSOR})))
+
+    assert report.outcome == "skipped:no-conversation"
+    assert commands == []
+    assert asked == [(record.session_id, ProviderConversationId("conv-a"), tmp_path)]
+
+
+async def test_a_confirmed_conversation_goes_on_to_its_resume(tmp_path: Path) -> None:
+    record = _record(profile=CURSOR, resume_source_id="conv-a")
+
+    async def confirm(_rec: SessionRecord, _conversation: object, _folder: Path | None) -> bool:
+        return True
+
+    resume_pass, commands = _confirming_pass(_Outcomes(), confirm, folder=tmp_path)
+
+    await resume_pass.run(_snapshot(_lost(record), resumable=frozenset({CURSOR})))
+
+    assert len(commands) == 1
+
+
+async def test_a_confirmation_that_fails_is_deferred_not_decided(tmp_path: Path) -> None:
+    record = _record(profile=CURSOR, resume_source_id="conv-a")
+
+    async def confirm(_rec: SessionRecord, _conversation: object, _folder: Path | None) -> bool:
+        raise OSError("the provider's records could not be read")
+
+    outcomes = _Outcomes()
+    resume_pass, commands = _confirming_pass(outcomes, confirm, folder=tmp_path)
+
+    (report,) = await resume_pass.run(_snapshot(_lost(record), resumable=frozenset({CURSOR})))
+
+    assert report.outcome == DEFERRED
+    assert commands == []
+
+
+async def test_resume_checks_ask_only_profiles_that_declare_one(tmp_path: Path) -> None:
+    from remote_agents.application.interrupted_resume import resume_checks
+
+    root = tmp_path / "root"
+    asked: list[tuple[str, Path]] = []
+
+    def grok_check(conversation: str, folder: Path) -> bool:
+        asked.append((conversation, folder))
+        return conversation == "conv-a"
+
+    async def folder_of(_session: SessionId, project: ProjectId) -> Path | None:
+        return {PROJECT: root}.get(project)
+
+    async def nowhere(_session: SessionId, _project: ProjectId) -> Path | None:
+        return None
+
+    confirm = resume_checks({str(CURSOR): grok_check}, folder_of)
+    cursor_record = _record(profile=CURSOR)
+    claude_record = _record(profile=CLAUDE)
+
+    assert await confirm(claude_record, ProviderConversationId("anything"), None) is True
+    assert await confirm(cursor_record, ProviderConversationId("conv-a"), tmp_path) is True
+    assert await confirm(cursor_record, ProviderConversationId("conv-b"), tmp_path) is False
+    assert await confirm(cursor_record, ProviderConversationId("conv-a"), None) is True
+    assert asked[-1] == ("conv-a", root), "no recorded folder: the session-folder lookup's"
+
+    no_root = resume_checks({str(CURSOR): grok_check}, nowhere)
+    assert await no_root(cursor_record, ProviderConversationId("conv-a"), None) is False
+
+
+def test_a_restart_resume_needs_reopening_and_not_a_catalogue() -> None:
+    """The pass reopens the session's own marked conversation; listing is for pickers."""
+    from remote_agents.application.resume_flow import restart_resumable, resume_capable
+    from remote_agents.domain.conversations import ProfileResumeCapability
+
+    grok = ProfileResumeCapability(CURSOR, False, True, "structured_catalogue_unavailable")
+    legacy = ProfileResumeCapability(CURSOR, False, False, "structured_catalogue_unavailable")
+    claude = ProfileResumeCapability(CLAUDE, True, True)
+
+    assert restart_resumable(grok) and not resume_capable(grok)
+    assert not restart_resumable(legacy)
+    assert restart_resumable(claude) and resume_capable(claude)

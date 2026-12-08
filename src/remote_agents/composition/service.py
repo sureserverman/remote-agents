@@ -65,7 +65,7 @@ from remote_agents.application.permission_apply import (
     preset_owed,
 )
 from remote_agents.application.reconcile import ReconciliationService
-from remote_agents.application.resume_flow import resume_capable
+from remote_agents.application.resume_flow import restart_resumable
 from remote_agents.application.rollover import RolloverPass, RolloverReport
 from remote_agents.application.rollover_destinations import RolloverDestinations
 from remote_agents.application.schedules import SchedulePass
@@ -78,7 +78,7 @@ from remote_agents.application.thread_binding import LIVE_STATES, ThreadBinder
 from remote_agents.application.worktree_cleanup import WorktreeCleanupPass
 from remote_agents.application.worktrees import main_checkout
 from remote_agents.config import TelegramSecrets
-from remote_agents.domain.conversations import ProfileResumeCapability
+from remote_agents.domain.conversations import ProfileResumeCapability, ProviderConversationId
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -421,6 +421,8 @@ def build_restart_resume(
     resume: Callable[[ResumeCommand], Awaitable[ResumeOutcome]],
     folder_of: Callable[[SessionId], Awaitable[Worktree | None]],
     bound_folder_of: Callable[[SessionId], Awaitable[Path | None]] | None = None,
+    confirm: Callable[[SessionRecord, ProviderConversationId, Path | None], Awaitable[bool]]
+    | None = None,
     enabled: Callable[[], Awaitable[bool]],
     notify: Callable[[tuple[ResumeReport, ...], int], Awaitable[None]] | None,
     stopping: Callable[[], bool],
@@ -475,7 +477,7 @@ def build_restart_resume(
             resumable = frozenset(
                 capability.profile_id
                 for capability in await capabilities()
-                if resume_capable(capability)
+                if restart_resumable(capability)
             )
         except Exception:
             _LOG.exception("what a restart interrupted could not be read; nothing is resumed")
@@ -527,6 +529,7 @@ def build_restart_resume(
             resume=resume,
             folder_of=folder_of,
             bound_folder_of=bound_folder_of,
+            confirm=confirm,
             key_claimed=key_claimed,
             send=send,
             ready=ready,

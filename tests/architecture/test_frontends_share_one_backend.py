@@ -634,8 +634,10 @@ def test_the_shared_use_case_set_is_read_from_its_modules() -> None:
     # Rollover now / Cancel rollover availability and their outcome words (DEC-046, DEC-115).
     # 25 -> 26 on 2026-10-09: `session_actions.remote_control_refusal`, the line both surfaces
     # show for a refused Remote Control press (BL-109, DEC-091).
-    assert len(names) == 26, (
-        f"the shared use-case modules now define {len(names)} public names, not 26. Adding one "
+    # 26 -> 27 on 2026-12-08: `resume_flow.restart_resumable`, which profiles the restart
+    # resume may reopen: Grok reopens an exact id but lists nothing (grok-build-migration 4.2).
+    assert len(names) == 27, (
+        f"the shared use-case modules now define {len(names)} public names, not 27. Adding one "
         "is ordinary; this assertion exists so that adding one is *noticed*, because every "
         "name here is a name no adapter may define."
     )

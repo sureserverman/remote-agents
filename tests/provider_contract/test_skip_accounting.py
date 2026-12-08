@@ -65,7 +65,12 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # for cursor-agent, which needs a login (OD-1; Task 2.1 of the screen-change-hardening plan).
     # The live run, re-summed that day, reported 24 SKIPPED tests from these 20 declarations:
     # opencode's `trust_dialog` skips two tests and cursor-agent's `screen_check` four.
-    assert expected_skips() == 20, (
+    # 20 -> 23 on 2026-12-08: `confirm_resume` joined the capability set, declared unsupported
+    # for claude, codex and opencode, which resume an id their own catalogue listed (Task 4.2
+    # of the grok-build-migration plan). No kit test drives it -- Grok's check is covered by
+    # `tests/unit/adapters/agents/cursor/test_grok_resume.py` -- so these three add no
+    # SKIPPED test: the kit's run reports 12 SKIPPED that day.
+    assert expected_skips() == 23, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

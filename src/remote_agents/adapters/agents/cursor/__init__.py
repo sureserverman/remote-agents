@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from functools import partial
 from pathlib import Path
 
+from remote_agents.adapters.agents.cursor.grok_conversations import GrokConversations
 from remote_agents.adapters.agents.cursor.grok_usage import GrokUsageReader
 from remote_agents.adapters.agents.cursor.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.cursor.limit_screen import LIMIT_SCREEN
@@ -24,12 +26,13 @@ from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
 
 def _sessions(
+    conversations: GrokConversations,
     project_paths: Mapping[ProjectId, Path],  # noqa: ARG001
     worktree_folders: ProjectWorktreeFolders | None = None,  # noqa: ARG001
 ) -> CursorSessionCatalogue:
     # Cursor's catalogue is workspace-blind; the parameters keep the factory contract one
-    # shape for every provider.
-    return CursorSessionCatalogue()
+    # shape for every provider. Grok's own session record answers the resume question.
+    return CursorSessionCatalogue(conversations)
 
 
 def _usage(
@@ -71,11 +74,15 @@ def descriptor(
     The two keyword arguments are the owner's switch for the account read and the home the
     Cursor CLI's login lives under, both handed down by the composition root (DEC-046).
     """
+    conversations = GrokConversations(home)
     return ProviderDescriptor(
         ProfileId("cursor-agent"),
         glyph="🔶",
         name="Cursor Agent",
-        sessions=_sessions,
+        sessions=partial(_sessions, conversations),
+        # A restart resume launches `--resume <id>` only for an id Grok's own record holds for
+        # the session's folder, while the alias runs Grok (Task 4.2, measured 2026-12-08).
+        confirm_resume=conversations.holds,
         usage=_usage(limits_switch, home),
         hooks="cursor",
         activity=HOOK_LICENCE,

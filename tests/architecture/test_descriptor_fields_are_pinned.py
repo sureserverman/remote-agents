@@ -81,6 +81,10 @@ import typing
 #: (Task 2.1), which grew the capability half: `screen_check` is how to start the agent with no
 #: login, so the service can read a new version's screens before the owner meets them. A real
 #: `None`: Cursor refuses a dummy key and asks for a login, so it is never checked (OD-1).
+#: It moved 19 -> 20 on 2026-12-08 by the plan `2026-12-07-grok-build-migration-plan.md`
+#: (Task 4.2), which grew the capability half: `confirm_resume` asks whether the agent still
+#: holds a conversation for a folder before a restart resume launches it. Only Grok needs it:
+#: an unknown id opens its session picker, and it reopens an id in its own recorded folder.
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
@@ -97,6 +101,7 @@ _CAPABILITY_FIELDS = (
     "daemon",
     "action_required_title",
     "screen_check",
+    "confirm_resume",
 )
 _RESERVATION_FIELDS = ("reserved_keys",)
 _FLAG_FIELDS = ("note_rollover",)

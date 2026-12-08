@@ -537,6 +537,11 @@ class ProviderDescriptor:
     turn or a dialog. Typed, like `trust_dialog`, because it carries only strings.
     """
 
+    confirm_resume: Callable[[str, Path], bool] | None = None
+    """Whether this agent still holds conversation `id` for `folder`, asked before a restart
+    resume launches it; None when the agent needs no such check (Task 4.2). Synchronous and
+    may read files or run the agent's `--version`, so callers run it off the event loop."""
+
     limit_screen: LimitScreen | None = None
     """How this agent says a usage limit stopped it, or None when nothing was measured.
 

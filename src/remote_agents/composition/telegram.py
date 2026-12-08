@@ -15,6 +15,7 @@ from remote_agents.adapters.agents.registry import (
     profile_limit_screens,
     profile_names,
     profile_reported_kinds,
+    profile_resume_checks,
     profile_trust_dialogs,
     profiles_keeping_a_draft,
     profiles_that_roll_over_with_a_note,
@@ -52,6 +53,7 @@ from remote_agents.adapters.tmux.screen_check import (
 )
 from remote_agents.adapters.workflow.roots import acceptable_root
 from remote_agents.application.activity import CodexApprovalWatcher
+from remote_agents.application.interrupted_resume import resume_checks
 from remote_agents.application.limit_lifts import LimitLiftWatcher
 from remote_agents.application.limit_resume import LimitResume
 from remote_agents.application.limit_stops import LimitScreenWatcher, LimitStopClassifier
@@ -486,6 +488,11 @@ def _private_boundary(
                 folder_of=worktrees.store.folder_for,
                 bound_folder_of=(
                     None if worktrees.folders is None else worktrees.folders.folder_for
+                ),
+                # Grok reopens only an id its own record holds for that folder (Task 4.2).
+                confirm=resume_checks(
+                    profile_resume_checks(descriptors),
+                    SessionFolders(projects.paths, worktrees.store, worktrees.folders).folder_for,
                 ),
                 enabled=_restart_resume_switch(config.path or paths.config_path),
                 notify=(

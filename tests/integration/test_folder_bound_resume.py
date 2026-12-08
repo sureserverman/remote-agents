@@ -656,6 +656,30 @@ async def test_fresh_launch_keeps_folder_preset_and_durable_identity(rig, outsid
     assert len(await rig.store.list()) == 2
 
 
+@pytest.mark.parametrize("outside", [True, False])
+async def test_fresh_for_a_cursor_agent_session_keeps_its_folder_and_profile(rig, outside):
+    """WF-CONT-008 for the profile the Grok channel switch moves (grok-build-migration 4.2):
+    no permission presets, the same folder, the same `cursor-agent` profile, one launch."""
+    from remote_agents.domain.models import ProfileId
+
+    cursor = ProfileId("cursor-agent")
+    folder = rig.outside if outside else rig.project
+    source = (
+        await rig.service.launch(
+            LaunchCommand(PROJECT, cursor, "plan", folder=folder if outside else None)
+        )
+    ).record
+    assert await rig.service.fresh_folder(source) == folder
+
+    successor = await rig.service.fresh_successor(source.session_id, folder)
+
+    assert successor.session_id != source.session_id
+    assert (successor.project_id, successor.profile_id) == (source.project_id, cursor)
+    assert await rig.service.fresh_folder(successor) == folder
+    assert (await rig.store.get(source.session_id)).state is SessionState.RUNNING
+    assert len(rig.terminal.argv) == 2
+
+
 async def test_fresh_after_an_ended_replacement_with_another_origin_opens_a_new_one(
     rig, monkeypatch
 ):
