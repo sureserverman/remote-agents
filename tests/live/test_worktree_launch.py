@@ -23,6 +23,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from cursor_generation import RUNS_GROK, cursor_agent_runs_grok
 
 from remote_agents.adapters.agents.registry import profile_trust_dialogs
 from remote_agents.adapters.tmux.gateway import TmuxGateway
@@ -98,6 +99,8 @@ async def test_a_worktree_launch_inherits_or_asks_for_trust_as_measured(
     executable = shutil.which(definition.executable)
     if executable is None:
         pytest.skip("BLOCKED: executable_missing")
+    if profile_id == "cursor-agent" and cursor_agent_runs_grok():
+        pytest.skip(RUNS_GROK)
     repository = _trusted_repository(profile_id)
     if repository is None:
         pytest.skip(f"BLOCKED: no repository {profile_id} already trusts")

@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from cursor_generation import RUNS_GROK, cursor_agent_runs_grok
 
 from remote_agents.adapters.agents.registry import profile_trust_dialogs
 from remote_agents.adapters.tmux.gateway import TmuxGateway
@@ -36,6 +37,10 @@ async def test_other_profile_live_lifecycle(
     executable = shutil.which(definition.executable)
     if executable is None:
         pytest.skip("BLOCKED: executable_missing")
+    if profile_id == "cursor-agent" and cursor_agent_runs_grok():
+        # No generation lookup is composed here, so the terminal would use legacy Cursor's
+        # controls on a Grok pane.
+        pytest.skip(RUNS_GROK)
     session_id = SessionId.new()
     project_id = ProjectId("qualification")
     profile = build_launch_profile(

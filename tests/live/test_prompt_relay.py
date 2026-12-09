@@ -46,6 +46,7 @@ from agent_panes import (
     open_to_composer,
 )
 from codex_home import retire_codex_home, short_codex_home
+from cursor_generation import RUNS_GROK, cursor_agent_runs_grok
 from native_isolation import codex_command, owner_codex_login
 
 from remote_agents.adapters.agents.registry import (
@@ -133,6 +134,8 @@ def _requirements(agent: str) -> None:
         pytest.skip("BLOCKED: read-only credential isolation requires Linux bwrap")
     if agent == "cursor-agent" and not (Path.home() / ".config/cursor/auth.json").is_file():
         pytest.skip("BLOCKED: cursor-agent is not logged in")
+    if agent == "cursor-agent" and cursor_agent_runs_grok():
+        pytest.skip(RUNS_GROK)
 
 
 #: The Codex homes this module's panes were given, retired after each test (`codex_home.py`).

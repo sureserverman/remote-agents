@@ -27,6 +27,7 @@ from pathlib import Path
 
 import pytest
 from agent_panes import CLAUDE_OPENING, CLAUDE_READY, open_to_composer
+from cursor_generation import RUNS_GROK, cursor_agent_runs_grok
 
 from remote_agents.adapters.agents.registry import profile_composers
 from remote_agents.adapters.tmux.composer import PaneState, classify
@@ -179,6 +180,8 @@ def test_a_real_cursor_agent_stop_gets_through_its_command_menu(tmp_path: Path) 
     )
     if "Logged in" not in status.stdout + status.stderr:
         pytest.skip("BLOCKED: cursor-agent is not logged in")
+    if cursor_agent_runs_grok():
+        pytest.skip(RUNS_GROK)
     session_id = SessionId.new()
     socket = f"remote-agents-test-keyed-{session_id.value.hex}"
     workspace = tmp_path / "workspace"
