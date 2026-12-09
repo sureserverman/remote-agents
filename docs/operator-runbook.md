@@ -2832,7 +2832,22 @@ still running Grok Build, then `remote-agents install-agent-hooks --provider gro
 An older release knows neither Grok's screens nor its exit keys, so it would type Cursor's
 `/quit` into a surviving Grok pane; and its `agent-event` has no `grok` provider, so the entry
 left behind would fail (exit 2) on every Grok hook event. 0.79.1 runs on the same database
-0.80.0 migrated (schema 29), so no restore is needed for the code rollback.
+0.80.0 migrated (schema 29), so no restore is needed for the code rollback. Its `doctor` then
+reports the store as `database_unavailable` and `healthy: false`, and its kept-worktree,
+permission-failure and unbound-session counts read as unknown: 0.79.1 calls only schema 28
+current. That is expected after this rollback, not a reason to restore.
+
+**The live cutover, 2026-12-09.** Before: remote-agents 0.79.1; `cursor-agent` and `agent` ran
+Cursor 2026.12.04-3564be9; no `grok`. After: remote-agents 0.80.0 (`v0.80.0`, `0bd8b882`); all
+three aliases run Grok Build 2.0.15 (`f5c6f2a85b5a`, sha256 `20ffe0ce67642d8e…`), switched with
+`cursor-agent update --channel grok`. A backup taken just before the release is in
+`~/.local/state/remote-agents-cutover-2026-12-09`. Observed on the installed release: a legacy
+session launched, held on its trust dialog, and completed a turn; a Grok session did the same
+from the console and from Telegram, where a prompt sent mid-turn waited and went in 70 ms after
+the turn's completion; after `systemctl --user restart remote-agents` both panes kept their
+generation and each turn was credited to its own session only. Service and doctor healthy, Grok
+hook installed. **Rollback:** `cursor-agent update --channel cursor`; for the release too, the
+paragraph above, then `remote-agents upgrade --version v0.79.1`.
 **Rolling back below 0.55.0: delete `cursor_limits_source` and `resume_after_limit`
 from the `[limits]` table of `config.toml` first.** Either Settings switch writes its key there
 the first time it is used, and an older version refuses a config with a key it does not know,

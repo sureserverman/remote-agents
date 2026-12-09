@@ -1,0 +1,272 @@
+bringing up nodes...
+bringing up nodes...
+
+........................................................................ [  0%]
+........................................................................ [  1%]
+........................................................................ [  1%]
+........................................................................ [  2%]
+........................................................................ [  3%]
+........................................................................ [  3%]
+........................................................................ [  4%]
+........................................................................ [  4%]
+........................................................................ [  5%]
+........................................................................ [  6%]
+........................................................................ [  6%]
+........................................................................ [  7%]
+........................................................................ [  7%]
+........................................................................ [  8%]
+........................................................................ [  9%]
+........................................................................ [  9%]
+........................................................................ [ 10%]
+........................................................................ [ 10%]
+........................................................................ [ 11%]
+........................................................................ [ 12%]
+......................................s................................. [ 12%]
+........................................................................ [ 13%]
+........................................................................ [ 14%]
+........................................................................ [ 14%]
+...............................sss...................................... [ 15%]
+........................................................................ [ 15%]
+........................................................................ [ 16%]
+........................................................................ [ 17%]
+........................................................................ [ 17%]
+........................................................................ [ 18%]
+........................................................................ [ 18%]
+........................................................................ [ 19%]
+........................................................................ [ 20%]
+........................................................................ [ 20%]
+.................................................................ss..... [ 21%]
+.....................s.sss.ss....s.sss.ss.........................s..... [ 21%]
+...s.ss................................................................. [ 22%]
+...........s...s...s...s.......s...s.................................... [ 23%]
+........................................................................ [ 23%]
+........................................................................ [ 24%]
+........................................................................ [ 25%]
+........................................................................ [ 25%]
+........................................................................ [ 26%]
+........................................................................ [ 26%]
+........................................................................ [ 27%]
+........................................................................ [ 28%]
+........................................................................ [ 28%]
+........................................................................ [ 29%]
+........................................................................ [ 29%]
+........................................................................ [ 30%]
+........................................................................ [ 31%]
+........................................................................ [ 31%]
+........................................................................ [ 32%]
+........................................................................ [ 32%]
+........................................................................ [ 33%]
+........................................................................ [ 34%]
+........................................................................ [ 34%]
+........................................................................ [ 35%]
+........................................................................ [ 36%]
+........................................................................ [ 36%]
+........................................................................ [ 37%]
+........................................................................ [ 37%]
+........................................................................ [ 38%]
+........................................................................ [ 39%]
+........................................................................ [ 39%]
+........................................................................ [ 40%]
+........................................................................ [ 40%]
+........................................................................ [ 41%]
+........................................................................ [ 42%]
+........................................................................ [ 42%]
+........................................................................ [ 43%]
+........................................................................ [ 43%]
+........................................................................ [ 44%]
+........................................................................ [ 45%]
+........................................................................ [ 45%]
+........................................................................ [ 46%]
+........................................................................ [ 46%]
+.................................................s......s............... [ 47%]
+........................................................................ [ 48%]
+........................................................................ [ 48%]
+........................................................................ [ 49%]
+........................................................................ [ 50%]
+........................................................................ [ 50%]
+........................................................................ [ 51%]
+........................................................................ [ 51%]
+........................................................................ [ 52%]
+........................................................................ [ 53%]
+...............s.s..s..ss.s...............s.......s....s.....s.....s.... [ 53%]
+..s....s.....s....s....................s.....s.....................s.... [ 54%]
+........................................................................ [ 54%]
+............ssss........................................................ [ 55%]
+........................................................................ [ 56%]
+........................................................................ [ 56%]
+........................................................................ [ 57%]
+........................................................................ [ 57%]
+........................................................................ [ 58%]
+........................................................................ [ 59%]
+........................................................................ [ 59%]
+........................................................................ [ 60%]
+........................................................................ [ 61%]
+........................................................................ [ 61%]
+........................................................................ [ 62%]
+........................................................................ [ 62%]
+........................................................................ [ 63%]
+........................................................................ [ 64%]
+........................................................................ [ 64%]
+........................................................................ [ 65%]
+.........................ssssssssss...ssssssss.......................... [ 65%]
+..............................sssssssssssssss..ssssssss................. [ 66%]
+........................................................................ [ 67%]
+........................................................................ [ 67%]
+........................................................................ [ 68%]
+........................................................................ [ 68%]
+........................................................................ [ 69%]
+........................................................................ [ 70%]
+........................................................................ [ 70%]
+........................................................................ [ 71%]
+........................................................................ [ 72%]
+........................................................................ [ 72%]
+........................................................................ [ 73%]
+........................................................................ [ 73%]
+........................................................................ [ 74%]
+........................................................................ [ 75%]
+........................................................................ [ 75%]
+...................................ssss................................. [ 76%]
+........................................................................ [ 76%]
+........................................................................ [ 77%]
+........................................................................ [ 78%]
+........................................................................ [ 78%]
+........................................................................ [ 79%]
+........................................................................ [ 79%]
+........................................................................ [ 80%]
+........................................................................ [ 81%]
+.............................................ssss....................... [ 81%]
+........................................................................ [ 82%]
+........................................................................ [ 82%]
+........................................................................ [ 83%]
+........................................................................ [ 84%]
+........................................................................ [ 84%]
+........................................................................ [ 85%]
+........................................................................ [ 86%]
+........................................................................ [ 86%]
+........................................................................ [ 87%]
+.....................ss................................................. [ 87%]
+........................................................................ [ 88%]
+........................................................................ [ 89%]
+........................................................................ [ 89%]
+........................................................................ [ 90%]
+........................................................................ [ 90%]
+........................................................................ [ 91%]
+........................................................................ [ 92%]
+........................................................................ [ 92%]
+........................................................................ [ 93%]
+........................................................................ [ 93%]
+........................................................................ [ 94%]
+........................................................................ [ 95%]
+........................................................................ [ 95%]
+........................................................................ [ 96%]
+...................................................................sssss [ 97%]
+ssssssssssssssssssssssssssssssssss.ssssss.ssssssssssssssssssssssssssssss [ 97%]
+ssssssssssssssssss..ss.................................................. [ 98%]
+........................................................................ [ 98%]
+........................................................................ [ 99%]
+................................................................         [100%]
+=============================== warnings summary ===============================
+tests/unit/adapters/telegram/test_live_view.py: 6 warnings
+tests/unit/adapters/telegram/test_trust_notifier.py: 3 warnings
+tests/unit/adapters/telegram/test_notifications.py: 6 warnings
+tests/e2e/test_telegram_fake_backend.py: 6 warnings
+  /home/user/dev/infra/remote-agents-grok/.venv/lib/python3.14/site-packages/telegram/error.py:243: PTBDeprecationWarning: Deprecated since version v22.2: In a future major version attribute `retry_after` will be of type `datetime.timedelta`. You can opt-in early by setting `PTB_TIMEDELTA=true` or ``PTB_TIMEDELTA=1`` as an environment variable.
+    return get_timedelta_value(  # type: ignore[return-value]
+
+tests/integration/tmux/test_console_close_on_a_real_server.py: 1 warning
+tests/integration/tmux/test_function_key_forwarding.py: 18 warnings
+  /home/user/.local/share/uv/python/cpython-3.14.4-linux-x86_64-gnu/lib/python3.14/pty.py:66: DeprecationWarning: This process (pid=57081) is multi-threaded, use of forkpty() may lead to deadlocks in the child.
+    pid, fd = os.forkpty()
+
+tests/unit/test_config.py::test_independent_setting_writers_preserve_both_updates[limits-resume_after_limit-False]
+tests/unit/test_config.py::test_independent_setting_writers_preserve_both_updates[limits-resume_after_limit-False]
+tests/unit/test_config.py::test_independent_setting_writers_preserve_both_updates[rollover-auto_rollover-True]
+tests/unit/test_config.py::test_independent_setting_writers_preserve_both_updates[rollover-auto_rollover-True]
+tests/unit/test_config.py::test_independent_setting_writers_preserve_both_updates[restart-resume_interrupted-False]
+tests/unit/test_config.py::test_independent_setting_writers_preserve_both_updates[restart-resume_interrupted-False]
+tests/unit/test_config.py::test_independent_setting_writers_preserve_both_updates[codex-default_permissions-ask]
+tests/unit/test_config.py::test_independent_setting_writers_preserve_both_updates[codex-default_permissions-ask]
+  /home/user/.local/share/uv/python/cpython-3.14.4-linux-x86_64-gnu/lib/python3.14/multiprocessing/popen_fork.py:70: DeprecationWarning: This process (pid=57076) is multi-threaded, use of fork() may lead to deadlocks in the child.
+    self.pid = os.fork()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+SKIPPED [1] tests/contract/test_session_row_parity.py:123: ORPHANED is the one state that does not use its own value
+SKIPPED [1] tests/contract/test_native_fixture_isolation.py:165: Codex has not created its per-user daemon lock directory
+SKIPPED [2] tests/contract/test_native_fixture_isolation.py:195: Codex has not created its per-user daemon lock directory
+SKIPPED [1] tests/provider_contract/kit.py:39: unsupported by declaration: no handoff writer ported to opencode (BL-123); the registry declares None [requirements.py]
+SKIPPED [1] tests/provider_contract/kit.py:39: unsupported by declaration: no handoff writer ported to cursor (BL-123); the registry declares None [requirements.py]
+SKIPPED [3] tests/provider_contract/kit.py:39: unsupported by declaration: no permission presets; the registry declares None [requirements.py]
+SKIPPED [3] tests/provider_contract/kit.py:39: unsupported by declaration: turns run in the pane; the registry declares None [requirements.py]
+SKIPPED [3] tests/provider_contract/kit.py:39: unsupported by declaration: its hooks see every ask; draws no approval title [requirements.py]
+SKIPPED [1] tests/provider_contract/kit.py:39: unsupported by declaration: claude's toggle is a pane action, not a host one; the registry declares None [requirements.py]
+SKIPPED [1] tests/provider_contract/kit.py:39: unsupported by declaration: opencode has no remote control; the registry declares None [requirements.py]
+SKIPPED [1] tests/provider_contract/kit.py:39: unsupported by declaration: cursor has no remote control; the registry declares None [requirements.py]
+SKIPPED [1] tests/provider_contract/kit.py:39: unsupported by declaration: no limit sentence measured for opencode; the registry declares None [requirements.py]
+SKIPPED [3] tests/provider_contract/kit.py:39: unsupported by declaration: no curated permission preset mapping [requirements.py]
+SKIPPED [4] tests/provider_contract/kit.py:39: unsupported by declaration: needs a login (OD-1); the registry declares None [requirements.py]
+SKIPPED [2] tests/provider_contract/kit.py:39: unsupported by declaration: opencode raises no folder-trust dialog at all; the registry declares None [requirements.py]
+SKIPPED [2] tests/unit/adapters/tmux/test_grok_controls.py:107: signed_out: recorded without a classifier state
+SKIPPED [22] tests/unit/adapters/tui/test_binding_visibility.py:386: not a modal
+SKIPPED [1] tests/integration/tmux/test_status_bar_probe.py:113: attaches real nested tmux clients; timed redraws run alone
+SKIPPED [1] tests/integration/tmux/test_status_bar_probe.py:124: attaches real nested tmux clients; timed redraws run alone
+SKIPPED [1] tests/integration/tmux/test_status_bar_probe.py:135: attaches real nested tmux clients; timed redraws run alone
+SKIPPED [5] tests/integration/tmux/test_status_bar_probe.py:153: attaches real nested tmux clients; timed redraws run alone
+SKIPPED [1] tests/integration/tmux/test_status_bar_probe.py:165: attaches real nested tmux clients; timed redraws run alone
+SKIPPED [1] tests/integration/tmux/test_status_bar_probe.py:178: attaches real nested tmux clients; timed redraws run alone
+SKIPPED [2] tests/live/test_add_project_and_tui_journey.py:40: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [2] tests/live/test_agent_activity_hooks.py:55: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_agent_activity_hooks.py:157: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [3] tests/live/test_agent_activity_hooks.py:283: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_claude_profiles.py:26: profile was not selected
+SKIPPED [1] tests/live/test_claude_readiness_warnings.py:92: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_claude_readiness_warnings.py:110: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_claude_remote_control_toggle.py:38: BLOCKED: claude_profile_not_selected
+SKIPPED [1] tests/live/test_claude_remote_control_toggle.py:180: BLOCKED: claude_profile_not_selected
+SKIPPED [1] tests/live/test_claude_session_start_hook.py:92: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_claude_session_start_hook.py:120: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_claude_session_start_hook.py:133: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [2] tests/live/test_codex_activity_hooks.py:45: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [4] tests/live/test_codex_permission_presets.py:128: BLOCKED: native acceptance was not requested
+SKIPPED [1] tests/live/test_codex_remote_control_toggle.py:68: BLOCKED: codex_profile_not_selected
+SKIPPED [1] tests/live/test_codex_shared_daemon_attribution.py:139: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_codex_thread_binding_live.py:209: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_codex_thread_binding_live.py:306: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_codex_tool_shell_identity.py:314: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_codex_tool_shell_identity.py:321: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_codex_tool_shell_identity.py:329: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_codex_tool_shell_identity.py:420: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_codex_trust_settle.py:88: profile was not selected
+SKIPPED [1] tests/live/test_console_journey.py:53: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_cursor_limits.py:38: opt-in: run with `-m live_network`
+SKIPPED [2] tests/live/test_first_look_capture.py:71: BLOCKED: not asked for; run with REMOTE_AGENTS_FIRST_LOOK_CAPTURE=1
+SKIPPED [2] tests/live/test_grok_hook_install.py:25: requires live acceptance and an explicitly selected Grok binary
+SKIPPED [1] tests/live/test_grok_migration.py:115: BLOCKED: not asked for; run tests/live/grok_migration_sandbox.sh, which sets REMOTE_AGENTS_LIVE_ACCEPTANCE=1 inside a disposable install
+SKIPPED [1] tests/live/test_keyed_paths_respect_dialogs.py:58: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled (spends agent turns)
+SKIPPED [1] tests/live/test_launchd_lifecycle_drill.py:201: BLOCKED: the launchd drill can only run on macOS
+SKIPPED [1] tests/live/test_launchd_lifecycle_drill.py:251: BLOCKED: the launchd drill can only run on macOS
+SKIPPED [2] tests/live/test_rollover_live.py:301: BLOCKED: not asked for; run with `-m live_acceptance` or REMOTE_AGENTS_LIVE_ACCEPTANCE=1 (a real Claude run, up to 15 minutes)
+SKIPPED [7] tests/live/test_rollover_live.py:410: BLOCKED: native acceptance was not requested
+SKIPPED [5] tests/live/test_opencode_activity_plugin.py:98: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [3] tests/live/test_other_profiles.py:26: profile was not selected
+SKIPPED [1] tests/live/test_pane_addressing.py:58: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_pane_identity.py:70: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_profiles_through_telegram.py:50: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_profiles_through_telegram.py:102: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [10] tests/live/test_prompt_relay.py:124: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled (spends agent turns)
+SKIPPED [2] tests/live/test_restart_resume_live.py:138: BLOCKED: not asked for; run with REMOTE_AGENTS_LIVE_ACCEPTANCE=1 (a real Claude and Codex turn each)
+SKIPPED [2] tests/live/test_rollover_live.py:1073: BLOCKED: native acceptance was not requested
+SKIPPED [1] tests/live/test_rollover_live.py:2129: opt in to the isolated model-free native qualification
+SKIPPED [3] tests/live/test_screen_check_live.py:47: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_swap_console.py:163: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_swap_console.py:221: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_swap_console.py:274: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_swap_console.py:331: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_swap_console.py:381: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_telegram_owner.py:17: BLOCKED: Telegram environment is not loaded
+SKIPPED [44] tests/live/test_three_pane_console.py:67: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [4] tests/live/test_tui_parity.py:80: BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled
+SKIPPED [1] tests/live/test_worktree_launch.py:96: BLOCKED: codex_profile_not_selected
+SKIPPED [1] tests/live/test_worktree_launch.py:96: BLOCKED: cursor-agent_profile_not_selected
+11602 passed, 198 skipped, 48 warnings in 347.59s (0:05:47)
+pytest-exit=0
