@@ -1,0 +1,53 @@
+== before switch
+agent -> ~/.local/share/cursor-agent/versions/2026.12.04-3564be9/cursor-agent | 2026.12.04-3564be9
+grok -> none
+cursor-agent -> ~/.local/share/cursor-agent/versions/2026.12.04-3564be9/cursor-agent | 2026.12.04-3564be9
+cursor agent -> 2026.12.04-3564be9
+hooks.json sha256: 239f89e959b1233a
+cli-config.json keys: ['approvalMode', 'attribution', 'authInfo', 'autoAcceptWebSearch', 'autoReviewAvailabilityCache', 'display', 'editor', 'exploreSubagentModel', 'hasChangedDefaultModel', 'hints', 'maxMode', 'model', 'm
+chats manifest: f80b3497c960c5b3 (12 files)
+opt-out file: present
+switch record files: grok-switch-background.json grok-switch-opt-out.json 
+~/.grok entries: auth.json 
+~/.grok/hooks: 
+versions: 2026.12.04-3564be9 
+legacy pane started: pid 203783
+  fwd| Switching to Grok CLI 2.0.15...
+  fwd| ✓ ████████████████████████ 100%  177.4 MB / 177.4 MB
+  fwd| Switched to Grok CLI 2.0.15. Run `agent` to start it, or `cursor-agent update --channel cursor` to switch back.
+  fwd| EXIT=0
+== after --channel grok
+agent -> ~/.grok/downloads/agent-host-2.0.15-linux-x86_64 | grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]
+grok -> ~/.grok/downloads/agent-host-2.0.15-linux-x86_64 | grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]
+cursor-agent -> ~/.grok/downloads/agent-host-2.0.15-linux-x86_64 | grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]
+cursor agent -> grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]
+hooks.json sha256: 239f89e959b1233a
+cli-config.json keys: ['approvalMode', 'attribution', 'authInfo', 'autoAcceptWebSearch', 'autoReviewAvailabilityCache', 'display', 'editor', 'exploreSubagentModel', 'hasChangedDefaultModel', 'hints', 'maxMode', 'model', 'm
+chats manifest: f80b3497c960c5b3 (12 files)
+opt-out file: absent
+switch record files: grok-switch-background.json grok-switch.json 
+~/.grok entries: auth.json bin downloads runtime 
+~/.grok/hooks: 
+versions: 2026.12.04-3564be9 
+legacy pane alive after switch: yes
+programs running from the copy: 
+  new pane screen word: Grok
+  new pane screen word: Grok
+  new pane screen word: ❯
+  back| Switched back to the Cursor CLI.
+  back| EXIT=0
+== after --channel cursor
+agent -> ~/.local/share/cursor-agent/versions/2026.12.04-3564be9/cursor-agent | 2026.12.04-3564be9
+grok -> none
+cursor-agent -> ~/.local/share/cursor-agent/versions/2026.12.04-3564be9/cursor-agent | 2026.12.04-3564be9
+cursor agent -> 2026.12.04-3564be9
+hooks.json sha256: 239f89e959b1233a
+cli-config.json keys: ['approvalMode', 'attribution', 'authInfo', 'autoAcceptWebSearch', 'autoReviewAvailabilityCache', 'display', 'editor', 'exploreSubagentModel', 'hasChangedDefaultModel', 'hints', 'maxMode', 'model', 'm
+chats manifest: f80b3497c960c5b3 (12 files)
+opt-out file: present
+switch record files: grok-switch-background.json grok-switch-opt-out.json 
+~/.grok entries: CHANGELOG.json CHANGELOG.md active_sessions.json active_sessions.lock agent-host agent-host-version.json agent_id auth.json bin bundled docs downloads logs managed-skills managed_config.lock memory-v2 runtime tip_cursor.json unified-install-counted unified-install-reported unified-install-secret worktrees.db 
+~/.grok/hooks: 
+versions: 2026.12.04-3564be9 
+legacy pane alive after switch back: yes
+owner logins unchanged: yes

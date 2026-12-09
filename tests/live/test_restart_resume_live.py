@@ -258,7 +258,7 @@ def _isolated_home(
 class _Process:
     """One composed service process: what `_private_boundary` wires, minus Telegram."""
 
-    def __init__(self, config, connection, paths: ProductionPaths) -> None:
+    def __init__(self, config, connection, paths: ProductionPaths, *, generation_of=None) -> None:
         self.projects = ProjectCatalogueProvider(config.registry_path)
         self.projects.refresh()
         descriptors = provider_descriptors(
@@ -282,6 +282,9 @@ class _Process:
             self.projects.paths,
             descriptors,
             folder_for=SessionFolders(self.projects.paths, None).folder_for,
+            # Production wires which program each cursor-agent pane runs; None reads every
+            # pane with its profile's own controls, which is all Claude and Codex need.
+            generation_of=generation_of,
         )
         self.terminal = self.runtime.terminal
         self.store = SQLiteSessionStore(connection)

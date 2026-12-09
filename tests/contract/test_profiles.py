@@ -336,6 +336,8 @@ CURRENT_DIALOG_CAPTURES = {
             # Cursor 2026.12.04's dialog at full width. Its 50-column twin wraps the box and
             # reads as no dialog, which `grok_migration/terminal.json` records as UNKNOWN.
             "grok_migration/current_trust_100.txt",
+            # The same dialog under the one-time tip that precedes it (2026-12-08).
+            "grok_migration/legacy_trust_after_tip_100.txt",
             # Grok Build's, which the cursor-agent alias may now run. The look reads with both
             # programs' dialogs; the answer is typed only with the pane's own verified one
             # (`tests/unit/adapters/tmux/test_grok_controls.py`).

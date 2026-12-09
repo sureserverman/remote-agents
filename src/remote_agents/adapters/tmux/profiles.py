@@ -113,12 +113,21 @@ _PRE_TRUST_SCREENS = {
 #: the dialog is where to re-measure. (The measurement covered `claude-remote` too, which was
 #: the same binary under a second curated id and is retired as of 0.41.0.)
 #:
-#: `opencode` and `cursor-agent` are absent rather than zero, because an unmeasured agent and
-#: an agent measured at zero are different things and the `.get` default is where the first
-#: belongs.
+#: `cursor-agent` **measured 2026-12-08 on Cursor 2026.12.04**: the first launch after its
+#: one-time `hasShownAgentCommandTip` flag is unset prints `Tip: You can start the Cursor CLI
+#: with \`agent\`...` -- which holds the `Cursor` marker -- 0.155-0.186 s before the trust
+#: dialog (16 bare launches into fresh git repos; `grok_migration/legacy_tip_before_trust_100.txt`)
+#: and 0.22 s once inside the live migration harness, which recorded that launch RUNNING over
+#: the question. Every other launch drew the dialog first (30 of 30). 0.35 s is Codex's rule,
+#: about 1.6x the worst gap. Grok Build, which the alias may run, raised no trust question in
+#: the copy measured, so its gap is unmeasured; the window covers both programs.
+#:
+#: `opencode` is absent rather than zero, because an unmeasured agent and an agent measured at
+#: zero are different things and the `.get` default is where the first belongs.
 _TRUST_SETTLE_SECONDS = {
     "claude": 0.0,
     "codex": 0.75,
+    "cursor-agent": 0.35,
 }
 
 #: What each agent draws only after its shared daemon has answered, for an agent whose daemon a

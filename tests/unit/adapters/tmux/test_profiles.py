@@ -182,6 +182,16 @@ def test_the_settle_each_agent_gets_is_the_one_that_was_measured_for_it() -> Non
             0.0,
         ),
         ("codex", "codex", ("codex",), ("/exit", "Enter", "Enter"), None, 0.75),
+        # Cursor's one-time startup tip holds its `Cursor` marker and comes 0.155-0.22 s
+        # before the dialog (2026-12-08), hence 0.35 s by Codex's 1.6x rule.
+        (
+            "cursor-agent",
+            "cursor-agent",
+            ("cursor-agent",),
+            ("/quit", "Enter", "Enter"),
+            None,
+            0.35,
+        ),
     ):
         definition = ProfileDefinition(
             ProfileId(profile_id), executable, argv, ("--version",), graceful, variant
@@ -198,9 +208,43 @@ def test_an_unmeasured_agent_is_absent_from_the_table_rather_than_zero_in_it() -
     """The table's stated rationale, enforced: a measured zero is not an unmeasured one."""
     from remote_agents.adapters.tmux.profiles import _TRUST_SETTLE_SECONDS
 
-    assert set(_TRUST_SETTLE_SECONDS) == {"claude", "codex"}
+    assert set(_TRUST_SETTLE_SECONDS) == {"claude", "codex", "cursor-agent"}
     assert "opencode" not in _TRUST_SETTLE_SECONDS
-    assert "cursor-agent" not in _TRUST_SETTLE_SECONDS
+
+
+def test_cursors_one_time_tip_shows_ready_before_its_trust_dialog() -> None:
+    """Why `cursor-agent` has a settle at all, on the frames measured 2026-12-08.
+
+    The first launch after Cursor's `hasShownAgentCommandTip` flag is unset draws only its
+    tip, and the tip names the Cursor CLI: the launch marker is met while nothing yet says the
+    agent will stop. The next frame is the trust dialog, which the launch must still see.
+    """
+    from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.adapters.tmux.trust import classify_trust_capture
+    from remote_agents.domain.trust import TrustState
+
+    fixtures = Path(__file__).parents[3] / "fixtures" / "grok_migration"
+    tip = (fixtures / "legacy_tip_before_trust_100.txt").read_text(encoding="utf-8")
+    dialog = (fixtures / "legacy_trust_after_tip_100.txt").read_text(encoding="utf-8")
+    profile = build_launch_profile(
+        ProfileDefinition(
+            ProfileId("cursor-agent"),
+            "cursor-agent",
+            ("cursor-agent",),
+            ("--version",),
+            ("/quit", "Enter", "Enter"),
+            None,
+        ),
+        Path("/usr/bin/cursor-agent"),
+        SessionId.new(),
+        dict(_CURATED),
+    )
+    (cursor,) = (item for item in provider_descriptors() if str(item.profile_id) == "cursor-agent")
+
+    assert profile.shows_ready(tip)
+    assert classify_trust_capture(tip, cursor.trust_dialog) is not TrustState.AWAITING
+    assert classify_trust_capture(dialog, cursor.trust_dialog) is TrustState.AWAITING
+    assert profile.trust_settle_seconds > 0.22
 
 
 def test_the_settle_is_read_from_one_table_by_both_constructions() -> None:
