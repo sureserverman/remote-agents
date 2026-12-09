@@ -142,3 +142,8 @@ def closed_profiles() -> tuple[ProfileDefinition, ...]:
         )
         for profile_id, (executable, argv, remote_control_argv) in _EXPECTED_LAUNCHES.items()
     )
+
+
+def opencode_session_id(managed_id: str) -> str:
+    """OpenCode 2 accepts a caller-chosen root on first launch and on restart."""
+    return "ses_" + managed_id.replace("-", "")

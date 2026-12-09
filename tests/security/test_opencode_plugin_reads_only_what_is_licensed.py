@@ -97,7 +97,10 @@ def test_the_one_licensed_session_id_is_read_only_at_session_idle() -> None:
     the licence still refuses."""
     code = _code(plugin_source(_COMMAND))
 
-    assert code.count("sessionID") == 1, "the plugin names sessionID outside its one licensed read"
+    legacy, current = code.split("export default {")
+    assert legacy.count("sessionID") == 1
+    assert current.count("sessionID") == 1
+    assert "!types.includes(event.type) || event.data?.sessionID !== root" in current
     assert "properties.sessionID" in _session_idle_branch(code)
 
 
@@ -109,7 +112,7 @@ def test_the_session_id_check_fires_on_a_read_outside_session_idle() -> None:
     )
 
     assert poisoned != code, "the poison found nothing to replace, so it proves nothing"
-    assert poisoned.count("sessionID") > 1
+    assert poisoned.split("export default {")[0].count("sessionID") > 1
 
 
 def test_the_detector_fires_on_a_deliberately_poisoned_source() -> None:

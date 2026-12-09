@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import Protocol
 
 from remote_agents.adapters.agents.catalogue import project_folders, unique_conversations
+from remote_agents.adapters.agents.executables import resolve_profile_executable
 from remote_agents.adapters.agents.protocols import ProtocolError
 from remote_agents.domain.conversations import (
     ConversationCataloguePage,
@@ -29,27 +31,38 @@ _MAX_CATALOGUE_ITEMS = 250
 
 
 class OpenCodeSessionRunner(Protocol):
-    async def list_sessions(self, limit: int) -> str: ...
+    async def list_sessions(self, limit: int, directory: Path) -> str: ...
 
 
 class OpenCodeCliRunner:
     """Run the one reviewed machine-readable OpenCode catalogue argv."""
 
-    async def list_sessions(self, limit: int) -> str:
+    async def list_sessions(self, limit: int, directory: Path) -> str:
         if limit < 1 or limit > _MAX_CATALOGUE_ITEMS:
             raise ValueError("OpenCode catalogue limit is outside the reviewed bound")
+        executable = resolve_profile_executable("opencode", Path.home())
+        if executable is None:
+            raise ProtocolError("OpenCode executable unavailable")
         process = await asyncio.create_subprocess_exec(
-            "opencode",
+            str(executable),
             "session",
             "list",
             "--format",
             "json",
             "--max-count",
             str(limit),
+            cwd=directory,
+            env=os.environ
+            | {"PATH": os.pathsep.join([str(executable.parent), *os.get_exec_path()])},
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, _stderr = await process.communicate()
+        try:
+            stdout, _stderr = await asyncio.wait_for(process.communicate(), timeout=15)
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
         if process.returncode:
             raise ProtocolError("OpenCode session catalogue command failed")
         return stdout.decode("utf-8", errors="replace")
@@ -84,14 +97,27 @@ class OpenCodeSessionCatalogue:
             return ConversationCataloguePage((), page, 1, "profile_not_supported")
         if page < 1 or page_size < 1:
             raise ValueError("catalogue page bounds are invalid")
-        projects = tuple(self._project_paths.items())
+        projects = tuple(
+            (key, path)
+            for key, path in self._project_paths.items()
+            if project_id is None or key == project_id
+        )
         folders = await project_folders(projects, self._worktree_folders)
-        try:
-            payload = json.loads(await self._runner.list_sessions(_MAX_CATALOGUE_ITEMS))
-            entries = _entries(payload, folders, project_id)
-        except (OSError, ProtocolError, ValueError, json.JSONDecodeError):
+        entries: list[ResolvedConversation] = []
+        read_any = False
+        for directory in dict.fromkeys(folder[1] for folder in folders):
+            try:
+                payload = json.loads(
+                    await self._runner.list_sessions(_MAX_CATALOGUE_ITEMS, directory)
+                )
+                entries.extend(_entries(payload, folders, project_id))
+                read_any = True
+            except (OSError, ProtocolError, ValueError):
+                continue
+        if folders and not read_any:
+            self._resolved.clear()
             return ConversationCataloguePage((), page, 1, "catalogue_unavailable")
-        entries = unique_conversations(entries, self._project_paths)
+        entries = unique_conversations(entries, self._project_paths)[:_MAX_CATALOGUE_ITEMS]
         self._resolved = {entry.summary.reference: entry for entry in entries}
         return _page(entries, page, page_size)
 
@@ -126,7 +152,12 @@ def _entries(
         if project_id is not None and mapped_project != project_id:
             continue
         source_value = row.get("id")
-        updated_at = _timestamp(row.get("updatedAt"))
+        updated = row.get("updated")
+        updated_at = (
+            _timestamp(updated, milliseconds=True)
+            if updated is not None
+            else _timestamp(row.get("updatedAt"))
+        )
         if not isinstance(source_value, str) or updated_at is None:
             continue
         try:
@@ -155,10 +186,10 @@ def _project_for(
     return folders.get(Path(value).resolve(strict=False))
 
 
-def _timestamp(value: object) -> datetime | None:
+def _timestamp(value: object, *, milliseconds: bool = False) -> datetime | None:
     if isinstance(value, int) and not isinstance(value, bool):
         try:
-            return datetime.fromtimestamp(value, UTC)
+            return datetime.fromtimestamp(value / 1000 if milliseconds else value, UTC)
         except (OSError, OverflowError, ValueError):
             return None
     if not isinstance(value, str):

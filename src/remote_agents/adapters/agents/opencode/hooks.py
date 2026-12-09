@@ -23,6 +23,7 @@ from types import MappingProxyType
 
 from remote_agents.adapters.agents.hook_settings import _HookProvider, _PluginEntry
 from remote_agents.adapters.agents.opencode.plugin import (
+    LEGACY_PLUGIN_PATH,
     PLUGIN_MARKER,
     PLUGIN_RELATIVE_PATH,
     plugin_source,
@@ -59,9 +60,11 @@ PROVIDER = _HookProvider(
     RETIRED_EVENTS,
     plugin=_PluginEntry(
         key="plugin",
+        native_key="plugins",
         relative_path=PLUGIN_RELATIVE_PATH,
         marker=PLUGIN_MARKER,
         render=plugin_source,
+        legacy_relative_path=LEGACY_PLUGIN_PATH,
     ),
 )
 

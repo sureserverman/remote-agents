@@ -674,6 +674,38 @@ def test_opencode_context_is_the_total_its_own_accounting_gives(
     assert usage.context.used_tokens == 12_952
 
 
+def test_opencode_v2_counts_all_token_classes_for_the_exact_root(tmp_path, workspace):
+    database = tmp_path / "opencode.db"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        "CREATE TABLE session_v2 (id TEXT, directory TEXT, parent_id TEXT);"
+        "CREATE TABLE session_message (session_id TEXT, type TEXT, time_created INTEGER,"
+        " seq INTEGER, data TEXT);"
+    )
+    root = "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    for source in (root, "ses_neighbor"):
+        connection.execute("INSERT INTO session_v2 VALUES (?, ?, NULL)", (source, str(workspace)))
+    for seq, (source, tokens) in enumerate([(root, 5), (root, 0), ("ses_neighbor", 100)]):
+        counts = dict.fromkeys(("input", "output", "reasoning"), tokens)
+        counts["cache"] = {"read": tokens, "write": tokens}
+        connection.execute(
+            "INSERT INTO session_message VALUES (?, 'assistant', 1, ?, ?)",
+            (source, seq, json.dumps({"tokens": counts})),
+        )
+    connection.commit()
+    connection.close()
+    reader = OpenCodeUsageReader(database=database)
+    managed = UsageQuery(
+        ProfileId("opencode"),
+        workspace,
+        LAUNCHED_AT,
+        session_id="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+    )
+    for query in (managed, _query("opencode", workspace, resume=root)):
+        usage = reader.read(query)
+        assert usage.context.used_tokens == 25
+
+
 def test_opencode_publishes_no_rate_limits_and_claims_none(tmp_path: Path, workspace: Path) -> None:
     database = _opencode_database(tmp_path, workspace, {"total": 100})
 

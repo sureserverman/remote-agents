@@ -9,15 +9,17 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from remote_agents.adapters.tmux.runtime import LaunchProfile
 from remote_agents.domain.conversations import ProviderConversationId
-from remote_agents.domain.models import SessionId
+from remote_agents.domain.models import ProfileId, SessionId
 from remote_agents.domain.profiles import (
     ProfileCompatibility,
     ProfileDefinition,
     ProfileError,
+    opencode_session_id,
 )
 from remote_agents.ports.session_identity import (
     HANDOFF_VERSIONS_VARIABLE,
@@ -36,6 +38,27 @@ _RESUME_ARGUMENTS = {
     "cursor-agent": ("--resume",),
     "opencode": ("--session",),
 }
+
+
+@dataclass(frozen=True)
+class _PrivateSession:
+    version: re.Pattern[str]
+    arguments: tuple[str, ...]
+    variable: str
+    new_id: Callable[[str], str]
+
+
+# The shared v2 server outlives its client. The private server inherits only this pane's
+# identity, and its plugin can compare each event to the root chosen here.
+_PRIVATE_SESSIONS = {
+    "opencode": _PrivateSession(
+        re.compile(r"^(?:opencode\s+)?v?2\."),
+        ("--standalone", "--session"),
+        "REMOTE_AGENTS_OPENCODE_SESSION",
+        opencode_session_id,
+    ),
+}
+
 
 _READINESS_MARKERS = {
     "claude": "Claude Code",
@@ -211,6 +234,7 @@ def build_launch_profile(
     environment: dict[str, str],
     *,
     remote_control: bool = False,
+    version: str | None = None,
 ) -> LaunchProfile:
     """Resolve a reviewed definition into a fixed tmux profile for one opaque session.
 
@@ -232,6 +256,9 @@ def build_launch_profile(
         else argument
         for index, argument in enumerate(curated_argv)
     )
+    argv, environment = private_session_launch(
+        definition.profile_id, version, argv, environment, session_id
+    )
     return LaunchProfile(
         str(executable),
         argv,
@@ -245,6 +272,24 @@ def build_launch_profile(
         _HANDSHAKE_MARKERS.get(str(definition.profile_id)),
         _OTHER_READINESS_MARKERS.get(str(definition.profile_id), ()),
     )
+
+
+def private_session_launch(
+    profile_id: ProfileId,
+    version: str | None,
+    argv: tuple[str, ...],
+    environment: dict[str, str],
+    session_id: SessionId,
+    resume_id: str | None = None,
+) -> tuple[tuple[str, ...], dict[str, str]]:
+    """Use a private server and an exact conversation when the installed CLI supports it."""
+    recipe = _PRIVATE_SESSIONS.get(str(profile_id))
+    if recipe and recipe.version.match(version or ""):
+        conversation = resume_id or recipe.new_id(str(session_id))
+        return (argv[0], *recipe.arguments, conversation), environment | {
+            recipe.variable: conversation
+        }
+    return argv, environment
 
 
 def _with_session_identity(environment: dict[str, str], session_id: SessionId) -> dict[str, str]:
@@ -309,6 +354,8 @@ def build_resume_profile(
     session_id: SessionId,
     source_id: ProviderConversationId,
     environment: dict[str, str],
+    *,
+    version: str | None = None,
 ) -> LaunchProfile:
     """Resolve only a curated provider resume argv into a managed launch profile."""
     if not executable.is_absolute():
@@ -317,6 +364,9 @@ def build_resume_profile(
     if arguments is None:
         raise ProfileError("profile has no qualified selected-resume command")
     argv = (str(executable), *arguments, source_id.value)
+    argv, environment = private_session_launch(
+        definition.profile_id, version, argv, environment, session_id, source_id.value
+    )
     return LaunchProfile(
         str(executable),
         argv,

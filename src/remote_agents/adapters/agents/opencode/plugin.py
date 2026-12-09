@@ -9,6 +9,10 @@ two providers: the interpreter that can import this package is known at install 
 reliably on the agent's `PATH`, so it is written into the file rather than resolved at run time.
 A static asset could not carry it.
 
+The directory entrypoint exports both generations. V2 subscribes to successful execution
+and permission requests on a private server. Its own caller-chosen root id filters out
+subagents and unrelated sessions. Only the root id and permission action may reach the spool.
+
 **What it is allowed to read is the acceptance document's licensing section, written as
 JavaScript** (`docs/acceptance-2026-09-06-opencode-activity.md`, measured against
 `opencode 1.18.16` on 2026-09-06):
@@ -46,22 +50,9 @@ import json
 import re
 from pathlib import Path
 
-#: Where the generated file lands, relative to the directory holding `opencode.json`.
-#:
-#: Deliberately **not** under `plugin/`. The config's `plugin` array is meant to be the single
-#: switch that turns this on and off, and a file sitting in a directory a loader might also scan
-#: could be loaded a second way -- which would deliver every event twice and survive a removal
-#: that only edited the config. Keeping it out of that directory means the entry this installer
-#: writes is the only thing that can load it.
-#:
-#: `.mjs`, not `.js`. A plain `.js` file holding `import`/`export` is an ES module only if an
-#: ancestor `package.json` says `"type": "module"` or the loader infers it from the syntax --
-#: which is a loader-version behavior this project has not measured and does not control. The
-#: extension settles it unconditionally, and a `SyntaxError` raised by the loader would happen
-#: *before* any of the generated file's own error handling exists to catch it. A Tier-1 review
-#: found the exposure; writing a `package.json` beside the file was the alternative, and it puts
-#: a second artifact in somebody's config directory to say what one character already says.
-PLUGIN_RELATIVE_PATH = Path("remote-agents/activity-plugin.mjs")
+#: Both generations resolve the package directory to its index module.
+PLUGIN_RELATIVE_PATH = Path("remote-agents-activity/index.mjs")
+LEGACY_PLUGIN_PATH = Path("remote-agents/activity-plugin.mjs")
 
 #: How long the plugin waits for the spool command before giving up on one record.
 #:
@@ -92,7 +83,7 @@ _SOURCE = """// remote-agents activity plugin for OpenCode -- GENERATED FILE, do
 // command with `--remove`. Editing it by hand will not survive a reinstall; the source of truth
 // is `src/remote_agents/adapters/agents/opencode/plugin.py` in that project.
 //
-// It reads exactly four of OpenCode's event types and, from those, exactly the fields
+// The v1 handler reads four of OpenCode's event types and only the fields
 // docs/acceptance-2026-09-06-opencode-activity.md licenses:
 //
 //   session.idle      the occurrence, and properties.sessionID -- OpenCode's own session id;
@@ -110,7 +101,7 @@ _SOURCE = """// remote-agents activity plugin for OpenCode -- GENERATED FILE, do
 // that will not start, will not accept its input, or will not finish in time costs one activity
 // record and nothing else.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 
 const COMMAND = %(command)s;
 const SESSION_VARIABLE = "REMOTE_AGENTS_SESSION_ID";
@@ -212,7 +203,7 @@ function deliver(document) {
   });
 }
 
-export const RemoteAgentsActivity = async () => ({
+const RemoteAgentsActivity = async () => ({
   // The argument is read INSIDE the try, not destructured in the parameter list. Destructuring
   // there runs before the try is entered, so a host calling this against its own documented
   // `({ event })` signature would reject with a TypeError the catch below never sees -- which
@@ -230,6 +221,40 @@ export const RemoteAgentsActivity = async () => ({
     }
   },
 });
+
+export default {
+  id: "remote-agents.activity",
+  server: RemoteAgentsActivity,
+  setup(ctx) {
+    const root = process.env.REMOTE_AGENTS_OPENCODE_SESSION;
+    if (!process.env[SESSION_VARIABLE] || !root || !SESSION_TOKEN.test(root)) return;
+    const controller = new AbortController();
+    const types = ["session.execution.succeeded", "permission.asked"];
+    const consume = async () => {
+      for await (const event of ctx.event.subscribe({types, signal: controller.signal})) {
+        if (!types.includes(event.type) || event.data?.sessionID !== root) continue;
+        let record;
+        if (event.type === "session.execution.succeeded") {
+          record = {hook_event_name: "session.idle", session_id: root};
+        } else {
+          const action = event.data.action;
+          record = typeof action === "string"
+            ? {hook_event_name: "permission.asked", permission: action}
+            : {hook_event_name: "permission.asked"};
+        }
+        // The private server terminates async children as soon as a headless turn ends.
+        // Complete this small local write before yielding that final event back to it.
+        spawnSync(COMMAND[0], COMMAND.slice(1), {
+          input: JSON.stringify(record), stdio: ["pipe", "ignore", "ignore"],
+          timeout: WAIT_MILLISECONDS, killSignal: "SIGKILL",
+        });
+      }
+    };
+    const running = consume().catch(() => {});
+    return () => { controller.abort(); return running; };
+  },
+};
+
 """
 
 

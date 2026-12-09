@@ -90,7 +90,10 @@ def descriptor() -> ProviderDescriptor:
             ),
             placeholders=(r'Ask anything… ".*"',),
             busy=(r"^[ \t]*\S+[ \t]+esc interrupt",),
-            dialogs=(r"△ Permission required", r"Allow once +Allow always +Reject"),
+            dialogs=(
+                r"△ Permission required",
+                r"Allow once +(?:Allow always|Always allow) +Reject",
+            ),
             draft_line=r"^[ \t]*┃",
             # None measured yet; declared so a rule added around the box changes no reading.
             decorations=(HORIZONTAL_RULE,),

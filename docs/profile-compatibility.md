@@ -28,7 +28,7 @@ otherwise carries force alone.
 | --- | --- | --- | --- | --- | --- |
 | `claude` | `claude`, or `claude --remote-control ra-<uuid>` when the stored Remote Control default reads *on* | executable must be present; local auth/trust stays local | documented UUID filenames/project directories plus a bounded generated title or stored resume description; enabled when the catalogue is available | `Claude Code`; a workspace-trust dialog answers the launch as `untrusted` | `/exit`, Enter |
 | `codex` | `codex` plus the selected curated permission flags below | executable must be present; local auth/trust stays local | feature-probed app-server `thread/list` with a bounded provider title or preview when supplied | `/exit` command selection and submit | `/exit`, Enter, Enter |
-| `opencode` | `opencode` | executable must be present; local auth/trust stays local | `session list --format json`; enabled only after its JSON contract succeeds | `Ask anything...` interactive UI | Ctrl-C |
+| `opencode` | v2: `opencode --standalone --session <id>`; v1: `opencode` | executable must be present; local auth/trust stays local | bounded `session list --format json` in the registered project and worktree directories | `Ask anything...` interactive UI | Ctrl-C |
 | `cursor-agent` | `cursor-agent` | executable must be present; local auth/trust stays local | disabled: `ls` is interactive and has no structured safe identifier catalogue. Grok Build's `sessions list` has no `--json` either, so no picker is offered for either generation. After a lost tmux server, a Grok session reopens with `--resume <uuid>` only when the alias runs Grok and Grok's `~/.grok/agent-host/sessions/<uuid>/meta.json` names exactly one folder, absolute, and it is the session's folder (the alias is the file a launch runs, `~/.local/bin` first); legacy Cursor chats are never resumed | `/quit` command selection and submit | `/quit`, Enter, Enter |
 
 ### Cursor to Grok Build qualification, December 7, 2026
@@ -107,6 +107,24 @@ controlled" was the misreading this paragraph now exists to prevent.
 The profile arguments are defined in the closed catalogue. Telegram can select a named
 permission preset; it does not accept an executable, path, raw argument or arbitrary keystroke
 as launch configuration. No preset is ever a launch argument.
+
+## Grok Build migration assessment, 2026-12-07
+
+The legacy Cursor CLI on this host is `2026.12.04-3564be9`. Its help confirms that
+`cursor-agent update --channel grok` switches the existing launch aliases. A separate
+temporary installation reported `grok 2.0.13 [unified]`. Keep the persisted
+`cursor-agent` profile ID for configurations and existing sessions. Detect the unified
+executable/version at launch and choose a Grok-specific display name and terminal
+rules. Managed legacy panes may still be running after a channel switch. The vendor
+requires an administrator to unify plans first for organization-managed teams.
+[Vendor migration and rollback](https://docs.grok.com/build/whats-new)
+
+| Integration | Required verification before switching the live profile |
+| --- | --- |
+| Terminal and prompts | In an isolated 2.0.13 tmux pane, Esc continued signed out. The folder-trust screen offered `y` to proceed and `n` to quit. The composer displayed a draft after `❯`, and double Ctrl+D exited. Use these Grok-specific screens and reserve F2 for Settings. Verify signed-in idle, busy, permission, limit, and queued-prompt behavior before switching. [Keyboard shortcuts](https://docs.grok.com/build/keyboard-shortcuts) |
+| Activity | The existing flat `~/.cursor/hooks.json` stop entry is skipped. With `features.cursor_hook_entries = true`, `grok inspect --json` still rejected it and reported that only flat `preToolUse` entries are supported. Install a native grouped `Stop` hook under `~/.grok/hooks/`. A fixture there received `SessionStart` with both event-name spellings and inherited the managed-session environment variable. Quitting the idle fixture without submitting a prompt also fired a native `Stop` with a `reason` field and no `status`, then `SessionEnd`. Capture the reason for a successful signed-in turn before mapping completion. Exclude idle exit, failed, cancelled and child turns, and check for duplicates with Claude hooks installed. [Terminal hooks](https://docs.grok.com/build/features/hooks) |
+| Resume | `grok --resume <id>` targets a known session. `--session-id` creates a new one. The tested `grok sessions list --limit N` has no JSON option and rejected `--json`. Enable catalogue selection only with a verified structured source and workspace binding. [Sessions](https://docs.grok.com/build/features/sessions) |
+| Limits | Validate the opt-in Cursor token location, intended endpoint and monthly pool semantics for the unified CLI. Also capture its on-screen exhaustion notice. The current API reader uses `~/.config/cursor/auth.json` and `api2.cursor.sh`. |
 
 ## Codex permission presets
 

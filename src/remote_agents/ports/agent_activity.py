@@ -165,6 +165,7 @@ class AskClass(Enum):
 _ASK_CLASSES: dict[str, AskClass] = {
     "Bash": AskClass.SHELL,
     "bash": AskClass.SHELL,
+    "shell": AskClass.SHELL,  # OpenCode 2 permission.asked action
     "apply_patch": AskClass.EDIT,
     "Edit": AskClass.EDIT,
 }

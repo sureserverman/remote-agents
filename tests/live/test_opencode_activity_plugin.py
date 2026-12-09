@@ -51,6 +51,7 @@ from remote_agents.adapters.agents.registry import install_agent_hooks, remove_a
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks
 from remote_agents.application.activity import drain_activity
 from remote_agents.domain.models import SessionId
+from remote_agents.domain.profiles import opencode_session_id
 from remote_agents.ports.agent_activity import ActivityKind, AskClass, ask_class
 from remote_agents.ports.session_identity import SESSION_ID_VARIABLE
 
@@ -134,9 +135,9 @@ def _requirements(tmp_path: Path) -> tuple[Path, Path, dict[str, str], tuple[str
         activity_directory=spool,
         provider="opencode",
     )
-    plugin = settings.parent / "remote-agents" / "activity-plugin.mjs"
+    plugin = settings.parent / "remote-agents-activity" / "index.mjs"
     assert plugin.is_file(), "the drill must exercise a plugin the real installer wrote"
-    assert json.loads(settings.read_text(encoding="utf-8"))["plugin"] == [plugin.as_uri()]
+    assert json.loads(settings.read_text(encoding="utf-8"))["plugin"] == [plugin.parent.as_uri()]
 
     environment = {
         **os.environ,
@@ -147,6 +148,7 @@ def _requirements(tmp_path: Path) -> tuple[Path, Path, dict[str, str], tuple[str
     # not to the disposable child, so inheritance is an explicit opt-in rather than an accidental
     # second managed session -- the same reasoning `test_codex_activity_hooks.py` records.
     environment.pop(SESSION_ID_VARIABLE, None)
+    environment.pop("REMOTE_AGENTS_OPENCODE_SESSION", None)
     return workspace, spool, environment, command
 
 
@@ -186,9 +188,9 @@ def _blocked_reason(environment: dict[str, str], stderr: str = "") -> str | None
 def _refuse_to_blame_the_environment_for_our_own_file(environment: dict[str, str]) -> None:
     """Fail, rather than skip, when the config this installer wrote is what went wrong."""
     settings = Path(environment["XDG_CONFIG_HOME"]) / "opencode" / "opencode.json"
-    plugin = settings.parent / "remote-agents" / "activity-plugin.mjs"
+    plugin = settings.parent / "remote-agents-activity" / "index.mjs"
     document = json.loads(settings.read_text(encoding="utf-8"))
-    assert document.get("plugin") == [plugin.as_uri()], (
+    assert document.get("plugin") == [plugin.parent.as_uri()], (
         "`opencode` did not finish and the config this installer wrote is not the one it wrote; "
         "that is a defect here, not an unavailable model"
     )
@@ -208,9 +210,19 @@ def _run_opencode(
 ) -> None:
     model = environment.get(_MODEL_VARIABLE)
     login_before = _stat(owner_opencode_login())
+    version = subprocess.check_output(
+        [*command, "--version"], cwd=workspace, env=environment, text=True, timeout=15
+    )
+    options: list[str] = []
+    if version.strip().startswith("opencode v2."):
+        options.append("--standalone")
+        if managed := environment.get(SESSION_ID_VARIABLE):
+            root = opencode_session_id(managed)
+            environment = environment | {"REMOTE_AGENTS_OPENCODE_SESSION": root}
+            options.extend(("--session", root))
     try:
         completed = subprocess.run(
-            [*command, "run", *(("--model", model) if model else ()), turn],
+            [*command, "run", *options, *(("--model", model) if model else ()), turn],
             check=False,
             capture_output=True,
             text=True,
@@ -281,7 +293,16 @@ def _opencode_session_ids(data_home: Path) -> set[str]:
     database = data_home / "opencode" / "opencode.db"
     connection = sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)
     try:
-        return {row[0] for row in connection.execute("SELECT id FROM session")}
+        tables = {
+            row[0]
+            for row in connection.execute("SELECT name FROM sqlite_schema WHERE type='table'")
+        }
+        return {
+            row[0]
+            for table in ("session", "session_v2")
+            if table in tables
+            for row in connection.execute(f"SELECT id FROM {table}")
+        }
     finally:
         connection.close()
 
@@ -324,7 +345,7 @@ def test_the_drill_leaves_the_configuration_as_it_found_it(tmp_path: Path) -> No
     """Reversibility asserted against a config a real OpenCode has since loaded and written."""
     workspace, _spool, environment, command = _requirements(tmp_path)
     settings = Path(environment["XDG_CONFIG_HOME"]) / "opencode" / "opencode.json"
-    plugin = settings.parent / "remote-agents" / "activity-plugin.mjs"
+    plugin = settings.parent / "remote-agents-activity" / "index.mjs"
 
     _run_opencode(workspace, command, environment)
     remove_agent_hooks(settings, provider="opencode")
@@ -362,7 +383,7 @@ def test_a_managed_opencode_turn_asking_for_approval_spools_a_named_wait(tmp_pat
     for wait in waits:
         assert wait.session_id == str(session_id)
         assert wait.detail is None, "an OpenCode approval carries no agent words (Codex now does)"
-        assert wait.ask == "bash", f"the measured tool class is `bash`, not {wait.ask!r}"
+        assert wait.ask in {"bash", "shell"}
         assert ask_class(wait.ask) is AskClass.SHELL
     # The literal command the owner was asked to approve, from the real payload's `patterns` and
     # `metadata.command`. Asserted over every record the turn produced, not just the wait.

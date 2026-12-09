@@ -39,6 +39,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -49,7 +50,8 @@ from remote_agents.adapters.tmux.composer import (
     shell_line_refusal,
     unstyled,
 )
-from remote_agents.adapters.tmux.profiles import probe_profiles
+from remote_agents.adapters.tmux.profiles import private_session_launch, probe_profiles
+from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import closed_profiles
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.screen_check import (
@@ -154,7 +156,15 @@ class TmuxScreenChecker:
                 folder.mkdir(mode=0o700)
             (run / "tmux.conf").write_text(_TMUX_CONF, encoding="utf-8")
             _write_files(recipe, home, project)
-            argv = _agent_argv(recipe, executable, home, project)
+            # A shared provider daemon would outlive the throwaway home.
+            command, _ = private_session_launch(
+                descriptor.profile_id,
+                version,
+                (str(executable), *recipe.arguments),
+                {},
+                SessionId.new(),
+            )
+            argv = _agent_argv(replace(recipe, arguments=command[1:]), executable, home, project)
             try:
                 self._steps(run, servers, descriptor, recipe, argv, project, captures)
             except _Failed as failure:

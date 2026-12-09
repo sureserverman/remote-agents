@@ -122,7 +122,11 @@ from remote_agents.adapters.agents.hook_settings import (
     read_settings_document,
 )
 from remote_agents.adapters.agents.opencode.hooks import PROVIDER as _OPENCODE
-from remote_agents.adapters.agents.opencode.plugin import PLUGIN_MARKER, rendered_by_this_build
+from remote_agents.adapters.agents.opencode.plugin import (
+    LEGACY_PLUGIN_PATH,
+    PLUGIN_MARKER,
+    rendered_by_this_build,
+)
 from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
 from remote_agents.domain.cli_generation import GENERATIONAL_PROFILES, CliGeneration, controls_key
 from remote_agents.domain.models import ProfileId, ProjectId
@@ -983,6 +987,16 @@ def opencode_plugin_state(settings_path: Path) -> str | None:
     regular file only, and bounded, so no file at this path can hang or exhaust `doctor`.
     """
     path = _plugin_path(settings_path, _OPENCODE)
+    state = _plugin_file_state(path)
+    if state is None:
+        state = _plugin_file_state(settings_path.parent / LEGACY_PLUGIN_PATH)
+        return "out_of_date" if state == "current" else state
+    return state
+
+
+def _plugin_file_state(path: Path) -> str | None:
+    if path.parent.is_symlink():
+        return "not_ours"
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
@@ -1169,15 +1183,27 @@ def install_agent_hooks(
         # Before the settings file is even read: this refusal is about where generated code
         # would land, and an operator with a link standing at that name should hear about the
         # link rather than about their JSON.
-        _refuse_a_planted_plugin_path(_plugin_path(settings_path, selected))
+        target = _plugin_path(settings_path, selected)
+        _refuse_a_planted_plugin_path(target)
+        if (
+            target.parent.is_dir()
+            and not target.parent.is_symlink()
+            and any(item != target for item in target.parent.iterdir())
+        ):
+            raise HookInstallError(
+                f"foreign files in {target.parent}; refusing to register it as a plugin package"
+            )
     settings = _read_settings(settings_path, selected)
     interpreter = Path(sys.executable) if executable is None else executable
     argv = _agent_event_argv(interpreter, activity_directory, selected)
     our_plugin = _plugin_path(settings_path, selected) if selected.plugin is not None else None
-    ours = our_plugin.as_uri() if our_plugin is not None else shlex.join(argv)
+    ours = our_plugin.parent.as_uri() if our_plugin is not None else shlex.join(argv)
     draws_a_status_line = _draws_a_status_line(selected)
     base = _without_ours(settings.document, selected, our_plugin, draws_a_status_line)
-    installed = _with_ours(base, ours, selected, interpreter if draws_a_status_line else None)
+    plugin_key = selected.plugin.config_key(settings.document) if selected.plugin else None
+    installed = _with_ours(
+        base, ours, selected, interpreter if draws_a_status_line else None, plugin_key
+    )
     _refuse_when_removal_would_not_restore(
         settings, base, installed, selected, our_plugin, draws_a_status_line
     )
@@ -1198,6 +1224,13 @@ def install_agent_hooks(
             selected.plugin.render(argv),
             selected.plugin.marker,
         )
+        if selected.plugin is not None:
+            refreshed = (
+                _remove_plugin(
+                    settings_path.parent / selected.plugin.legacy_relative_path, selected
+                )
+                or refreshed
+            )
         if not refreshed:
             return HookInstallOutcome(
                 settings_path, False, f"agent hooks already current in {settings_path}{note}"
@@ -1235,6 +1268,8 @@ def install_agent_hooks(
     _write_atomically(
         settings_path, content, settings.mode, follow_symlink=not selected.dedicated_file
     )
+    if selected.plugin is not None:
+        _remove_plugin(settings_path.parent / selected.plugin.legacy_relative_path, selected)
     return HookInstallOutcome(settings_path, True, summary + note)
 
 
@@ -1255,11 +1290,21 @@ def remove_agent_hooks(settings_path: Path, *, provider: str = "claude") -> Hook
     if selected.dedicated_file:
         _check_dedicated_hook_path(settings_path)
     our_plugin = _plugin_path(settings_path, selected) if selected.plugin is not None else None
+
+    def remove_files() -> bool:
+        if selected.plugin is None or our_plugin is None:
+            return False
+        deleted = _remove_plugin(our_plugin, selected)
+        return (
+            _remove_plugin(settings_path.parent / selected.plugin.legacy_relative_path, selected)
+            or deleted
+        )
+
     if not settings_path.exists():
         # Not an error: uninstalling from a machine that was never installed to, and from one
         # whose settings file has since been deleted, should look the same and cost nothing --
         # except that the second of those two may still have our plugin file sitting beside it.
-        if our_plugin is not None and _remove_plugin(our_plugin, selected):
+        if remove_files():
             return HookInstallOutcome(
                 settings_path,
                 True,
@@ -1305,7 +1350,7 @@ def remove_agent_hooks(settings_path: Path, *, provider: str = "claude") -> Hook
     # hand-removed entry leaving the file, an interrupted install leaving the file before the
     # entry -- and a removal that only ran when the entry was present would leave executable
     # code in the operator's configuration with nothing left that knows how to take it out.
-    deleted = our_plugin is not None and _remove_plugin(our_plugin, selected)
+    deleted = remove_files()
     # The status line this installer would not touch is named on the way out too: `--remove`
     # is when an operator is looking, and a note that only install carried told them nothing
     # about the entry still standing after it.

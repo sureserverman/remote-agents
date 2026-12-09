@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from remote_agents.adapters.agents.registry import provider_descriptors
-from remote_agents.adapters.tmux.screen_check import TmuxScreenChecker
+from remote_agents.adapters.tmux.screen_check import TmuxScreenChecker, installed_agents
 from remote_agents.ports.screen_check import ScreenCheckOutcome
 
 pytestmark = pytest.mark.live_acceptance
@@ -52,7 +52,8 @@ def test_the_installed_agent_reads_pass(profile, tmp_path) -> None:
     if executable is None:
         pytest.skip(f"BLOCKED: {profile} is not installed")
     before = _owner()
-    result = TmuxScreenChecker(tmp_path).check(descriptor, Path(executable), "live")
+    agent = installed_agents(lambda name: Path(executable) if name == profile else None)[profile]
+    result = TmuxScreenChecker(tmp_path).check(descriptor, agent.executable, agent.version)
     assert _owner() == before, "the check changed the owner's sessions or a login file"
     kept = (
         ""

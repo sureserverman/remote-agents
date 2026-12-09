@@ -1404,28 +1404,20 @@ the expandable quote; that separation is DEC-074's and is unchanged. An approval
 **pane title** says only that something is waiting, because a title carries no tool class and no
 words to read — open the session to find out what.
 
-`opencode` reports through a plugin rather than a hook command, since 2026-09-06. OpenCode
-has no hook-command mechanism at all; what it does publish is a plugin API, so
-`install-agent-hooks --provider opencode` writes a generated `.mjs` file under
-`~/.config/opencode/remote-agents/` and one entry naming it in `opencode.json`'s `plugin`
-array — or under `$XDG_CONFIG_HOME/opencode/` when that variable is set to an absolute path,
-which is where OpenCode itself looks. It reports two of the four kinds — `completed` and `needs_answer` — and **its
-`completed` carries no closing sentence, permanently**: the `session.idle` event it comes from
-has a payload of one field, and that field is OpenCode's own session id
-(`docs/acceptance-2026-09-06-opencode-activity.md`). That is a property of the event, not a
-parser waiting to be widened. Neither limit kind is reported either, for the reason Codex's are
-not: there is no `StopFailure` equivalent to read one from.
+Run `remote-agents install-agent-hooks --provider opencode` after upgrading from the
+single-file activity plugin. It replaces the old entry with a local package at
+`$XDG_CONFIG_HOME/opencode/remote-agents-activity/index.mjs` (by default under
+`~/.config/opencode`). The installer uses the native `plugins` array when present. Otherwise it uses
+`plugin`, which both OpenCode 1.19.3 and 2.4.5 accept. Add `--remove` to unregister the
+package and delete its generated code.
 
-**Like Claude's hook, the plugin loads in every OpenCode session on the host, managed or not** —
-it is a global config entry, not a per-session one, so a plain `opencode` you start from a shell
-loads it too. The accepted cost is not identical to Claude's and is worth reading as its own
-thing: Claude's hook starts a short-lived Python process per event, while this is JavaScript
-loaded into OpenCode's own process for the life of every session. What it does there is bounded
-the same way the hook is — it returns immediately unless the environment carries the session
-identifier this service injects into the panes it launches, it reads two event types and one
-field, and every path is inside a `try` so nothing it does can fail the session it runs in. An
-unmanaged session therefore costs one module load and a comparison per event, and spools
-nothing. `--remove` takes it back out.
+OpenCode 2 managed panes launch with `--standalone --session <id>`. Each private server
+inherits its pane's identity. The plugin matches the root session before reporting
+`session.execution.succeeded` as completion or `permission.asked` as a wait. A shell
+approval carries the class `shell`. The spool keeps the provider conversation ID in
+the resume mark. Commands, resources and transcript text stay out of notifications.
+A plain OpenCode 2 launch has no managed root and creates no subscription. OpenCode 1
+uses the same package's v1 handler for `session.idle` and `permission.asked`.
 
 `install-agent-hooks --provider cursor` adds one `stop` entry to the user-level
 `~/.cursor/hooks.json`, in Cursor's own shape (`{"version": 1, "hooks": {"stop": [{"command":

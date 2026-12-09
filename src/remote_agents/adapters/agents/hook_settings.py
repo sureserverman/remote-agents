@@ -68,6 +68,12 @@ class _PluginEntry:
 
     marker: str
     render: Callable[[list[str]], str]
+    legacy_relative_path: Path
+    native_key: str
+
+    def config_key(self, document: dict[str, Any]) -> str:
+        """Keep native config native, otherwise use the spelling both CLIs accept."""
+        return self.native_key if self.native_key in document else self.key
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,12 +208,12 @@ def _refuse_unmergeable_hooks(
 ) -> None:
     """Reject a settings shape this installer would have to guess at, either kind."""
     if provider.plugin is not None:
-        entries = document.get(provider.plugin.key)
-        if entries is not None and not isinstance(entries, list):
-            raise HookInstallError(
-                f'the "{provider.plugin.key}" key in {path} is not a JSON array; it has been '
-                "left untouched"
-            )
+        for key in (provider.plugin.key, provider.plugin.native_key):
+            entries = document.get(key)
+            if entries is not None and not isinstance(entries, list):
+                raise HookInstallError(
+                    f'the "{key}" key in {path} is not a JSON array; it has been left untouched'
+                )
         return
     hooks = document.get("hooks")
     if hooks is None:
@@ -362,7 +368,7 @@ _PROVIDER_OPTION = "--provider"
 
 
 def _with_our_groups(
-    document: dict[str, Any], ours: str, provider: _HookProvider
+    document: dict[str, Any], ours: str, provider: _HookProvider, plugin_key: str | None
 ) -> dict[str, Any]:
     """Append our own entry, without disturbing any key's position.
 
@@ -371,8 +377,9 @@ def _with_our_groups(
     plugin. One argument rather than two because the two shapes never coexist in one provider.
     """
     if provider.plugin is not None:
-        entries = list(document.get(provider.plugin.key) or ())
-        return {**document, provider.plugin.key: [*entries, ours]}
+        assert plugin_key is not None
+        entries = list(document.get(plugin_key) or ())
+        return {**document, plugin_key: [*entries, ours]}
     command = ours
     hooks = dict(document.get("hooks") or {})
     for event in provider.installed_events:
@@ -410,13 +417,18 @@ def _without_our_groups(
         # matches nothing, so removal silently KEEPS our own entry and reports "no agent hooks" --
         # a guard whose whole purpose is not leaving executable code in an operator's config,
         # failing open. Every argument here is now one a caller has to supply on purpose.
-        entries = document.get(provider.plugin.key)
-        if not isinstance(entries, list):
-            return document
-        kept = [entry for entry in entries if not _is_our_plugin_entry(entry, provider, ours)]
-        if kept:
-            return {**document, provider.plugin.key: kept}
-        return {key: value for key, value in document.items() if key != provider.plugin.key}
+        result = document.copy()
+        for key in (provider.plugin.key, provider.plugin.native_key):
+            entries = document.get(key)
+            if not isinstance(entries, list):
+                continue
+            kept = [entry for entry in entries if not _is_our_plugin_entry(entry, provider, ours)]
+            if len(kept) < len(entries):
+                if kept:
+                    result[key] = kept
+                else:
+                    del result[key]
+        return result
     hooks = document.get("hooks")
     if not isinstance(hooks, dict):
         return document
@@ -780,14 +792,18 @@ def _foreign_status_line_note(base: dict[str, Any]) -> str:
 
 
 def _with_ours(
-    document: dict[str, Any], ours: str, provider: _HookProvider, status_line: Path | None
+    document: dict[str, Any],
+    ours: str,
+    provider: _HookProvider,
+    status_line: Path | None,
+    plugin_key: str | None,
 ) -> dict[str, Any]:
     """Everything an install adds: the groups (or plugin entry), then the status line wrapper.
 
     `status_line` is the interpreter the wrapper names, or `None` for a provider whose agent
     draws no status line -- the installer decides which, and this module names no provider.
     """
-    installed = _with_our_groups(document, ours, provider)
+    installed = _with_our_groups(document, ours, provider, plugin_key)
     if status_line is None:
         return installed
     return _with_our_status_line(installed, status_line)
@@ -849,9 +865,10 @@ def _refuse_when_removal_would_not_restore(
                 "cannot tell which one to leave behind. Delete the null entry and run this "
                 "again — that changes nothing else about your settings."
             )
-        container = f'"{provider.plugin.key}": []' if provider.plugin is not None else '"hooks": {}'
+        plugin_key = provider.plugin.config_key(settings.document) if provider.plugin else None
+        container = f'"{plugin_key}": []' if plugin_key else '"hooks": {}'
         empty = (
-            f'the empty "{provider.plugin.key}" array (or a null in its place)'
+            f'the empty "{plugin_key}" array (or a null in its place)'
             if provider.plugin is not None
             else "the empty block (or the empty list, or a null, under any of "
             f"{', '.join((*provider.installed_events, *provider.retired_events))})"
@@ -868,9 +885,10 @@ def _refuse_when_removal_would_not_restore(
 def _holds_our_groups(document: dict[str, Any], provider: _HookProvider, ours: Path | None) -> bool:
     """Report whether a previous install is present, which is what makes this a reinstall."""
     if provider.plugin is not None:
-        entries = document.get(provider.plugin.key)
-        return isinstance(entries, list) and any(
-            _is_our_plugin_entry(entry, provider, ours) for entry in entries
+        return any(
+            _is_our_plugin_entry(entry, provider, ours)
+            for key in (provider.plugin.key, provider.plugin.native_key)
+            for entry in document.get(key) or ()
         )
     hooks = document.get("hooks")
     if not isinstance(hooks, dict):
@@ -899,14 +917,15 @@ def _foreign_plugin_note(base: dict[str, Any], provider: _HookProvider, ours: Pa
     either came from. The choice stays theirs.
     """
     assert provider.plugin is not None
-    entries = base.get(provider.plugin.key)
-    if not isinstance(entries, list):
-        return ""
     foreign = [
         entry
-        for entry in entries
+        for key in (provider.plugin.key, provider.plugin.native_key)
+        for entry in base.get(key) or ()
         if isinstance(entry, str)
-        and provider.plugin.relative_path.name in entry
+        and (
+            provider.plugin.relative_path.parent.name in entry
+            or provider.plugin.legacy_relative_path.name in entry
+        )
         and not _is_our_plugin_entry(entry, provider, ours)
     ]
     if not foreign:
@@ -939,7 +958,10 @@ def _is_our_plugin_entry(entry: Any, provider: _HookProvider, ours: Path | None)
     Every other spelling is somebody else's -- a bare path, another scheme, a relative entry, an
     npm specifier, an authority component, a query or a fragment. Removing one would be guessing.
     """
-    return _plugin_entry_path(entry, provider) == ours if ours is not None else False
+    if ours is None or provider.plugin is None:
+        return False
+    legacy = ours.parent.parent / provider.plugin.legacy_relative_path
+    return _plugin_entry_path(entry, provider) in (ours.parent, legacy)
 
 
 def _plugin_entry_path(entry: Any, provider: _HookProvider) -> Path | None:
@@ -957,6 +979,8 @@ def _plugin_entry_path(entry: Any, provider: _HookProvider) -> Path | None:
     # literal slash in that segment's name, not a separator, so decoding first would let
     # `remote-agents%2Factivity-plugin.mjs` -- one segment -- read as two.
     parts = [unquote(segment) for segment in PurePosixPath(split.path).parts]
+    if any("/" in segment for segment in parts[1:]):
+        return None
     return Path(*parts)
 
 
@@ -1121,7 +1145,7 @@ def _refuse_a_plugin_file_we_did_not_write(path: Path, marker: str) -> None:
 def _remove_plugin(path: Path, provider: _HookProvider) -> bool:
     """Delete the generated file, and only ever a file that says this project generated it."""
     assert provider.plugin is not None
-    if path.is_symlink() or not path.is_file():
+    if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
         return False
     expected = provider.plugin.marker.encode("utf-8")
     if _head(path, len(expected)) != expected:

@@ -106,7 +106,7 @@ class _Runner:
     def __init__(self, rows: list[dict[str, object]]) -> None:
         self._rows = rows
 
-    async def list_sessions(self, limit: int) -> str:
+    async def list_sessions(self, limit: int, directory: Path) -> str:
         return json.dumps(self._rows)
 
 

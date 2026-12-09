@@ -57,7 +57,7 @@ import * as plugin from "./{module}";
 // One event, or a list of them delivered in order to the same plugin instance.
 const given = JSON.parse(process.argv[2]);
 const events = Array.isArray(given) ? given : [given];
-for (const exported of Object.values(plugin)) {{
+for (const exported of [plugin.default.server]) {{
   if (typeof exported !== "function") continue;
   const hooks = await exported({input});
   if (!hooks || typeof hooks.event !== "function") continue;
@@ -351,7 +351,7 @@ def test_the_handler_called_with_no_argument_does_not_throw(tmp_path: Path) -> N
     harness = tmp_path / "bare.mjs"
     harness.write_text(
         f'import * as plugin from "./{plugin.name}";\n'
-        "for (const exported of Object.values(plugin)) {\n"
+        "for (const exported of [plugin.default.server]) {\n"
         '  if (typeof exported !== "function") continue;\n'
         "  const hooks = await exported({});\n"
         '  if (hooks && typeof hooks.event === "function") await hooks.event();\n'
@@ -368,3 +368,43 @@ def test_the_handler_called_with_no_argument_does_not_throw(tmp_path: Path) -> N
 
     assert finished.returncode == 0, finished.stderr.decode()
     assert b"TypeError" not in finished.stderr
+
+
+def test_v2_subscription_routes_only_the_managed_root(tmp_path):
+    records = tmp_path / "records"
+    command = [
+        sys.executable,
+        "-c",
+        "import sys; open(sys.argv[1], 'ab').write(sys.stdin.buffer.read() + b'\\n')",
+        str(records),
+    ]
+    module = tmp_path / "index.mjs"
+    module.write_text(plugin_source(command))
+    harness = tmp_path / "probe.mjs"
+    harness.write_text("""
+import plugin from "./index.mjs";
+const events = [
+  ["permission.asked", "ses_unrelated"], ["session.execution.succeeded", "ses_child"],
+  ["session.execution.failed", "ses_root"], ["session.execution.succeeded", "ses_root"],
+  ["permission.asked", "ses_root"]
+];
+const ctx = { event: { async *subscribe() {
+  for (const [type, sessionID] of events)
+    yield {type, data: {sessionID, action: "shell", resources: ["private fixture"]}};
+}}};
+const cleanup = plugin.setup(ctx);
+if (cleanup) await cleanup();
+""")
+    env = {"HOME": str(tmp_path), "PATH": "/bin:/usr/bin", "REMOTE_AGENTS_SESSION_ID": "managed"}
+    subprocess.run([_node(), harness], env=env, check=True, timeout=10)
+    assert not records.exists()
+    subprocess.run(
+        [_node(), harness],
+        env=env | {"REMOTE_AGENTS_OPENCODE_SESSION": "ses_root"},
+        check=True,
+        timeout=10,
+    )
+    assert [json.loads(row) for row in records.read_text().splitlines()] == [
+        {"hook_event_name": "session.idle", "session_id": "ses_root"},
+        {"hook_event_name": "permission.asked", "permission": "shell"},
+    ]

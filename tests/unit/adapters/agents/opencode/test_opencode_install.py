@@ -79,7 +79,7 @@ def test_install_adds_one_entry_naming_the_file_it_writes(tmp_path: Path) -> Non
     assert outcome.changed
     plugin = _plugin_path(settings)
     assert plugin.is_file()
-    assert _entries(settings) == [_FOREIGN_PLUGIN, plugin.as_uri()]
+    assert _entries(settings) == [_FOREIGN_PLUGIN, plugin.parent.as_uri()]
     assert "/old/python" in plugin.read_text(encoding="utf-8")
 
 
@@ -452,7 +452,7 @@ def test_an_absent_config_is_created_and_remove_is_a_quiet_no_op(tmp_path: Path)
     assert not remove_agent_hooks(settings, provider="opencode").changed
 
     install_agent_hooks(settings, provider="opencode")
-    assert _entries(settings) == [_plugin_path(settings).as_uri()]
+    assert _entries(settings) == [_plugin_path(settings).parent.as_uri()]
 
     remove_agent_hooks(settings, provider="opencode")
     assert json.loads(settings.read_text(encoding="utf-8")) == {}
@@ -635,7 +635,7 @@ def test_a_removal_that_cannot_write_the_config_has_not_yet_deleted_the_plugin(
         settings.parent.chmod(0o755)
 
     assert plugin.is_file(), "the plugin was deleted before the entry naming it was taken out"
-    assert _entries(settings) == [_FOREIGN_PLUGIN, plugin.as_uri()]
+    assert _entries(settings) == [_FOREIGN_PLUGIN, plugin.parent.as_uri()]
 
     remove_agent_hooks(settings, provider="opencode")
     assert not plugin.exists()
@@ -690,7 +690,7 @@ def test_a_symlink_standing_where_this_installer_creates_its_directory_is_refuse
     settings = _config(tmp_path)
     victim = tmp_path / "victim"
     victim.mkdir()
-    os.symlink(victim, settings.parent / "remote-agents")
+    os.symlink(victim, _plugin_path(settings).parent)
 
     with pytest.raises(HookInstallError, match="symlink"):
         install_agent_hooks(settings, provider="opencode")
@@ -910,3 +910,36 @@ def test_a_fifo_at_the_plugin_path_reads_not_ours_without_blocking(tmp_path: Pat
         reader.join(timeout=5.0)
         pytest.fail("reading a plugin path that is a pipe blocked until a writer came")
     assert answer == ["not_ours"]
+
+
+def test_upgrade_from_single_file_keeps_other_plugins_and_collects_legacy_module(tmp_path):
+    settings = _config(tmp_path)
+    before = settings.read_bytes()
+    legacy = settings.parent / "remote-agents/activity-plugin.mjs"
+    legacy.parent.mkdir()
+    legacy.write_text(PLUGIN_MARKER + "\n// older build\n")
+    document = json.loads(before)
+    document["plugin"].append(legacy.as_uri())
+    settings.write_text(json.dumps(document, indent=2) + "\n")
+    assert opencode_plugin_state(settings) == "out_of_date"
+    install_agent_hooks(settings, provider="opencode")
+    assert _entries(settings) == [_FOREIGN_PLUGIN, _plugin_path(settings).parent.as_uri()]
+    assert not legacy.exists()
+    assert opencode_plugin_state(settings) == "current"
+    remove_agent_hooks(settings, provider="opencode")
+    assert settings.read_bytes() == before
+
+
+def test_v2_native_config_preserves_unrelated_entries_in_both_arrays(tmp_path):
+    settings = _config(tmp_path)
+    document = {"plugins": [{"package": "another", "options": {"enabled": True}}], "plugin": []}
+    before = json.dumps(document, indent=2) + "\n"
+    settings.write_text(before)
+    install_agent_hooks(settings, provider="opencode")
+    install_agent_hooks(settings, provider="opencode")
+    assert json.loads(settings.read_text()) == {
+        **document,
+        "plugins": [*document["plugins"], _plugin_path(settings).parent.as_uri()],
+    }
+    remove_agent_hooks(settings, provider="opencode")
+    assert settings.read_text() == before

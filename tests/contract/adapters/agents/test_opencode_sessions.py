@@ -11,7 +11,7 @@ class FakeOpenCodeRunner:
         self.output = output
         self.limits: list[int] = []
 
-    async def list_sessions(self, limit: int) -> str:
+    async def list_sessions(self, limit: int, directory: Path) -> str:
         self.limits.append(limit)
         return self.output
 
@@ -43,3 +43,37 @@ async def test_opencode_catalogue_fails_closed_on_non_json_output(tmp_path: Path
     ).list_conversations(profile_id=ProfileId("opencode"), project_id=None, page=1, page_size=20)
 
     assert page.unavailable_reason == "catalogue_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_v2_listing_queries_each_project_in_its_own_directory(tmp_path):
+    import json
+    from datetime import UTC, datetime
+
+    class ProjectRunner:
+        def __init__(self):
+            self.directories = []
+
+        async def list_sessions(self, limit, directory):
+            self.directories.append(directory)
+            return json.dumps(
+                [
+                    {
+                        "id": f"ses_{directory.name}",
+                        "updated": 1796595037806,
+                        "directory": str(directory),
+                    }
+                ]
+            )
+
+    projects = {ProjectId(name): tmp_path / name for name in ("first", "second")}
+    runner = ProjectRunner()
+    catalogue = OpenCodeSessionCatalogue(projects, runner)
+    page = await catalogue.list_conversations(
+        profile_id=None, project_id=None, page=1, page_size=10
+    )
+    assert set(runner.directories) == set(projects.values())
+    assert {row.project_id for row in page.conversations} == set(projects)
+    assert {row.updated_at for row in page.conversations} == {
+        datetime.fromtimestamp(1796595037.806, UTC)
+    }

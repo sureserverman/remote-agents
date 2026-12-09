@@ -184,10 +184,10 @@ def _local_runtime(
         if result.available and executable is not None:
             definition = definitions_by_id[result.profile_id]
             profile_factories[result.profile_id] = _profile_factory(
-                definition, executable, allowed_environment
+                definition, executable, allowed_environment, version=result.version
             )
             resume_profile_factories[result.profile_id] = _resume_profile_factory(
-                definition, executable, allowed_environment
+                definition, executable, allowed_environment, version=result.version
             )
     gateway = TmuxGateway(
         socket_name or _surface_socket(),
@@ -631,23 +631,29 @@ def local_context(config, connection, paths: ProductionPaths):
     )
 
 
-def _profile_factory(definition, executable: Path, environment: dict[str, str]):
+def _profile_factory(
+    definition, executable: Path, environment: dict[str, str], *, version: str | None = None
+):
     return lambda session_id, remote_control: build_launch_profile(
         definition,
         executable,
         session_id,
         environment,
         remote_control=remote_control,
+        version=version,
     )
 
 
-def _resume_profile_factory(definition, executable: Path, environment: dict[str, str]):
+def _resume_profile_factory(
+    definition, executable: Path, environment: dict[str, str], *, version: str | None = None
+):
     return lambda session_id, source_id: build_resume_profile(
         definition,
         executable,
         session_id,
         source_id,
         environment,
+        version=version,
     )
 
 

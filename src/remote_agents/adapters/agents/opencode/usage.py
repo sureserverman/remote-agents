@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from datetime import UTC
 from pathlib import Path
 
 from remote_agents.domain.models import ProfileId
+from remote_agents.domain.profiles import opencode_session_id
 from remote_agents.ports.agent_usage import (
     AgentLimits,
     AgentUsage,
@@ -48,7 +50,10 @@ class OpenCodeUsageReader:
         return AgentLimits(self.limits_profile, absence=LimitsAbsence.NOT_REPORTED)
 
     def __init__(self, *, database: Path | None = None, now: object = None) -> None:
-        self._database = database or Path.home() / ".local" / "share" / "opencode" / "opencode.db"
+        data_home = Path(os.environ.get("XDG_DATA_HOME", ""))
+        if not data_home.is_absolute():
+            data_home = Path.home() / ".local" / "share"
+        self._database = database or data_home / "opencode" / "opencode.db"
         self._now = now
 
     def read(self, query: UsageQuery) -> AgentUsage | None:
@@ -69,57 +74,84 @@ class OpenCodeUsageReader:
         (no conversation matched), assistant messages that have *never* carried a total is the
         empty reading (matched, publishes nothing), and anything else is the newest count.
         """
-        documents = self._assistant_messages(query)
-        if not documents:
+        counts = self._assistant_counts(query)
+        if not counts:
             return None
-        total = next(
-            (counted for counted in map(_message_total, documents) if counted is not None),
-            None,
-        )
+        total = next((count for count in counts if count is not None), None)
         if total is None:
             return AgentUsage()
         return AgentUsage(context=ContextWindow(total), observed_at=_moment(self._now))
 
-    def _assistant_messages(self, query: UsageQuery) -> list[dict]:
+    def _assistant_counts(self, query: UsageQuery) -> list[int | None]:
         workspace = str(_resolved(query.workspace))
         floor = int((query.started_at.astimezone(UTC) - _START_TOLERANCE).timestamp() * 1000)
-        statement = (
-            "SELECT m.data FROM message AS m JOIN session AS s ON s.id = m.session_id "
-            "WHERE s.directory = ? AND m.time_created >= ? "
-            "ORDER BY m.time_created DESC LIMIT 40"
-        )
-        parameters: tuple[object, ...] = (workspace, floor)
-        if query.resume_source_id is not None:
-            statement = (
-                "SELECT data FROM message WHERE session_id = ? ORDER BY time_created DESC LIMIT 40"
-            )
-            parameters = (query.resume_source_id,)
         try:
-            connection = sqlite3.connect(f"file:{self._database}?mode=ro", uri=True)
+            connection = sqlite3.connect(self._database.absolute().as_uri() + "?mode=ro", uri=True)
         except sqlite3.Error:
-            return None
+            return []
         try:
-            rows = connection.execute(statement, parameters).fetchall()
+            if connection.execute(
+                "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='session_v2'"
+            ).fetchone():
+                source = query.resume_source_id
+                if source is None and query.session_id:
+                    source = opencode_session_id(query.session_id)
+                if source is not None:
+                    condition = "s.id = ?"
+                    values = (source,)
+                else:
+                    condition = "s.directory = ? AND m.time_created >= ? AND s.parent_id IS NULL"
+                    values = (workspace, floor)
+                counts = connection.execute(
+                    "SELECT json_extract(m.data, '$.tokens') FROM session_message m "
+                    "JOIN session_v2 s ON s.id = m.session_id WHERE m.type = 'assistant' AND "
+                    + condition
+                    + " ORDER BY m.time_created DESC, m.seq DESC LIMIT 40",
+                    values,
+                ).fetchall()
+                if counts:
+                    return [_v2_total(tokens) for (tokens,) in counts]
+                if (
+                    source
+                    and connection.execute(
+                        "SELECT 1 FROM session_v2 WHERE id=?", (source,)
+                    ).fetchone()
+                ):
+                    return []
+            # The same database can still hold v1 conversations.
+            return _legacy_counts(connection, workspace, floor, query.resume_source_id)
         except sqlite3.Error:
-            return None
+            return []
         finally:
             connection.close()
-        documents = []
-        for (data,) in rows:
-            document = _loads(data)
-            if isinstance(document, dict) and document.get("role") == "assistant":
-                documents.append(document)
-        return documents
 
 
-def _message_total(document: dict) -> int | None:
-    """The total this message counted, or None if it counted nothing.
+def _legacy_counts(
+    connection: sqlite3.Connection, workspace: str, floor: int, source: str | None
+) -> list[int | None]:
+    if source is not None:
+        clause, parameters = "m.session_id = ?", (source,)
+    else:
+        clause, parameters = "s.directory = ? AND m.time_created >= ?", (workspace, floor)
+    rows = connection.execute(
+        "SELECT CASE WHEN json_type(m.data, '$.tokens.total') IN ('integer','real') "
+        "THEN json_extract(m.data, '$.tokens.total') END FROM message m "
+        "JOIN session s ON s.id=m.session_id WHERE "
+        + clause
+        + " AND CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.role') END='assistant' "
+        "ORDER BY m.time_created DESC LIMIT 40",
+        parameters,
+    )
+    return [_positive_int(value) for (value,) in rows]
 
-    `None` covers both shapes the placeholder takes -- a `tokens` that is not a mapping, and
-    one that is but has no positive `total` -- because the caller does the same thing with
-    them: keep looking at older messages.
-    """
-    tokens = document.get("tokens")
-    if not isinstance(tokens, dict):
+
+def _v2_total(raw: object) -> int | None:
+    """Mirror OpenCode's TokenUsage.total for one assistant step."""
+    tokens = _loads(raw) if isinstance(raw, str) else None
+    if not isinstance(tokens, dict) or not isinstance(cache := tokens.get("cache"), dict):
         return None
-    return _positive_int(tokens.get("total"))
+    counts = [tokens.get(key) for key in ("input", "output", "reasoning")]
+    counts.extend(cache.get(key) for key in ("read", "write"))
+    if any(type(value) is not int or value < 0 for value in counts):
+        return None
+    return sum(counts) or None

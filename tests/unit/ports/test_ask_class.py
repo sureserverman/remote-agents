@@ -35,6 +35,7 @@ def test_ask_class_recognises_the_tokens_the_measurements_observed() -> None:
     """One per provider, each from its own capture, and nothing either side of them."""
     assert ask_class("Bash") is AskClass.SHELL
     assert ask_class("bash") is AskClass.SHELL
+    assert ask_class("shell") is AskClass.SHELL
 
 
 def test_apply_patch_is_an_edit_ask_rather_than_an_unrecognised_one() -> None:
@@ -91,7 +92,7 @@ def test_no_generated_token_but_the_measured_ones_are_ever_recognised() -> None:
     generated = {
         alphabet[index % len(alphabet)] * (1 + index % 8) + str(index) for index in range(600)
     }
-    measured = {"Bash", "bash", "apply_patch"}
+    measured = {"Bash", "bash", "shell", "apply_patch"}
     generated |= {"Bash".upper(), "Bas", "Bashh", " Bash", "Bash "} | measured
     for token in generated:
         if token in measured:
