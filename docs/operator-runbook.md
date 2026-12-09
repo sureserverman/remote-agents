@@ -1434,6 +1434,14 @@ turn `completed`, and keeps no field of the payload — which carries the accoun
 Cursor reported nothing at all before that measurement; the sentence saying so stood for
 `opencode` too, and in both cases turned out to mean "nobody has looked" (DEC-076).
 
+`install-agent-hooks --provider grok` (0.80.0 and later) writes its own file,
+`~/.grok/hooks/remote-agents.json` (under `$GROK_HOME` when that is set), for Grok Build, which
+the `cursor-agent` alias runs once Cursor's channel switch repoints it. It registers
+`SessionStart`, `UserPromptSubmit`, `Stop` and `StopCancelled`; the file is the installer's alone,
+and the installer refuses a symlink at the file, at `hooks/` or at the Grok root. The legacy Cursor
+entry above stays as it is, so both programs report while panes of both run. `doctor`'s
+`grok_hook` reports `missing`, `installed` or `unusable`. Install it before switching the aliases.
+
 None of these are installed by the unit, by `serve`, by `doctor`, or by `scripts/install.sh`.
 Onboarding's offer of the Claude status-line hop also reaches this installer without the command
 being typed — in a terminal, on an explicit yes (see **Installing** above). It runs the `claude`
@@ -1445,6 +1453,7 @@ uv run --locked remote-agents install-agent-hooks
 uv run --locked remote-agents install-agent-hooks --provider codex
 uv run --locked remote-agents install-agent-hooks --provider opencode
 uv run --locked remote-agents install-agent-hooks --provider cursor
+uv run --locked remote-agents install-agent-hooks --provider grok
 ```
 
 > **Upgrading to 0.45.0 or later: re-run the `claude` line.** Claude gained a
@@ -1643,10 +1652,12 @@ rather than shown (DEC-031, DEC-126). If the store cannot be read, the event is 
 uv run --locked remote-agents install-agent-hooks --remove
 uv run --locked remote-agents install-agent-hooks --provider codex --remove
 uv run --locked remote-agents install-agent-hooks --provider opencode --remove
+uv run --locked remote-agents install-agent-hooks --provider cursor --remove
+uv run --locked remote-agents install-agent-hooks --provider grok --remove
 ```
 
-Use the first command for Claude (the default provider), the second for Codex and the third for
-OpenCode; removal must name the same provider that installed the hooks. Each deletes only the
+Use the first command for Claude (the default provider), the second for Codex, the third for
+OpenCode, and the last two for legacy Cursor and Grok Build; removal must name the same provider that installed the hooks. Each deletes only the
 groups — for OpenCode, the one `plugin` entry — its installer wrote, and
 restores that provider settings file to its pre-install content **byte for byte** — the file's own
 indentation, separators and trailing newline are recovered from its original bytes rather than
@@ -2809,6 +2820,13 @@ group, so it would stay behind. It would be harmless: the older hook records the
 alone, which its drain discards, and never the prompt. Removing it first just leaves nothing
 behind. **Rolling back below 0.68.0: the same, for `SessionStart`.** Remove the hooks while 0.68.0
 is installed. Left behind, the older hook records that event's name and its drain discards it.
+**Rolling back below 0.80.0: first switch the aliases back and remove the Grok hook, while 0.80.0
+is still installed.** Run `cursor-agent update --channel cursor`, stop or let finish every pane
+still running Grok Build, then `remote-agents install-agent-hooks --provider grok --remove`.
+An older release knows neither Grok's screens nor its exit keys, so it would type Cursor's
+`/quit` into a surviving Grok pane; and its `agent-event` has no `grok` provider, so the entry
+left behind would fail (exit 2) on every Grok hook event. 0.79.1 runs on the same database
+0.80.0 migrated (schema 29), so no restore is needed for the code rollback.
 **Rolling back below 0.55.0: delete `cursor_limits_source` and `resume_after_limit`
 from the `[limits]` table of `config.toml` first.** Either Settings switch writes its key there
 the first time it is used, and an older version refuses a config with a key it does not know,

@@ -33,8 +33,8 @@ otherwise carries force alone.
 
 ### Cursor to Grok Build qualification, December 7, 2026
 
-The service currently launches the legacy Cursor generation. The migration branch has a
-separate native Grok hook installer (`install-agent-hooks --provider grok`). It registers
+Since 0.80.0 the service drives whichever program the `cursor-agent` alias runs, legacy Cursor
+or Grok Build, and verifies it per pane. It has a separate native Grok hook installer (`install-agent-hooks --provider grok`). It registers
 `SessionStart`, `UserPromptSubmit`, `Stop` and `StopCancelled`, and doctor's `grok_hook`
 reports `missing`, `installed` or `unusable` (an entry missing for any of the four is
 unusable). A completion is a `Stop` with `reason: end_turn` and a `promptId`, from the
