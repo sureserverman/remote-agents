@@ -39,6 +39,7 @@ _WHY_SKIPPED = {
     "not-adopted": "its rollover had not been accepted; the session it was taking over came back",
     "already-open": "its conversation is already open",
     "no-conversation": "no conversation was recorded for it",
+    "not-held": "the program its profile now runs does not hold its conversation",
     "superseded": "a newer session had already opened its conversation",
     "pane_unavailable": "its existing session pane could not be verified; resume is on hold",
     "folder_unavailable": "its saved folder is unavailable or no longer belongs to its project",

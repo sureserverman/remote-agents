@@ -15,6 +15,7 @@ import pytest
 from remote_agents.adapters.telegram.rollover_notifications import _WHY, rollover_message
 from remote_agents.application import rollover as rollover_module
 from remote_agents.application.rollover import PERMISSIONS_FAILED, RolloverReport
+from remote_agents.application.services import _STOP_EVENTS
 from remote_agents.domain import rollover as domain_rollover
 from remote_agents.domain.models import (
     ProfileId,
@@ -25,7 +26,6 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.rollover import RolloverState
-from remote_agents.ports import terminal
 from remote_agents.ports.handoff_envelopes import FAILURE_CODES
 from remote_agents.ports.rollover_store import Rollover
 
@@ -79,18 +79,10 @@ def _pass_failure_codes() -> set[str]:
     return (own | domain | set(FAILURE_CODES)) - {"stop-unconfirmed"}
 
 
-#: Every code a STOP_FAILED row can carry: the pass's own two and every stop cause the terminal
-#: can answer (`graceful_stop`'s details).
-_STOP_CODES = {
-    "predecessor-not-idle",
-    "stop-unconfirmed",
-    terminal.GRACEFUL_TIMEOUT,
-    terminal.COMPOSER_HOLDS_TEXT,
-    terminal.KEYS_BUSY,
-    terminal.AGENT_ASKING,
-    terminal.UNKNOWN_SESSION,
-    terminal.NOT_IDLE,
-}
+#: Every code a STOP_FAILED row can carry: the pass's own two and every stop cause the services
+#: layer knows (`_STOP_EVENTS`, the graceful stop's details). Derived, not listed: a hand list
+#: missed `generation_unverified` and `turn_running` when Stage 2 added them.
+_STOP_CODES = {"predecessor-not-idle", "stop-unconfirmed"} | set(_STOP_EVENTS)
 
 
 def test_the_sweep_finds_the_pass_codes() -> None:

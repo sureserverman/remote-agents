@@ -1166,9 +1166,12 @@ this. The terminal never does.
   If you interrupt a turn, run `/clear`, or submit a new prompt before the old turn's marker has
   ended, the older conversation can stay marked. A restart then resumes and nudges that one.
 - **What is skipped, and why.** Each skip is listed in the notice:
-  - `not-resumable`: Cursor has no resume.
+  - `not-resumable`: the agent has no resume (`cursor-agent` while its alias runs legacy Cursor).
   - `no-conversation`: no mark and no `resume_source_id`. For example, an OpenCode session that
     never finished a turn, or one whose plugin predates v0.71.0.
+  - `not-held` (0.80.0 and later): a conversation was recorded, but the program the profile now
+    runs does not hold it in that folder. Every legacy Cursor session reads this once the alias
+    runs Grok Build, which cannot reopen Cursor's chats.
   - `handed-off`: a rollover's successor had already accepted the work.
   - `not-adopted`: it was a rollover's successor that had not accepted the work yet. The
     session it was taking over comes back instead, and the rollover then fails.
@@ -1441,6 +1444,9 @@ the `cursor-agent` alias runs once Cursor's channel switch repoints it. It regis
 and the installer refuses a symlink at the file, at `hooks/` or at the Grok root. The legacy Cursor
 entry above stays as it is, so both programs report while panes of both run. `doctor`'s
 `grok_hook` reports `missing`, `installed` or `unusable`. Install it before switching the aliases.
+**Run it, and `doctor`, with `GROK_HOME` unset.** Managed panes never carry `GROK_HOME` (the pane
+environment is a fixed list, DEC-158), so managed Grok always reads `~/.grok`; a hook written under
+another `GROK_HOME` would never fire for them, and doctor would be checking that other file.
 
 None of these are installed by the unit, by `serve`, by `doctor`, or by `scripts/install.sh`.
 Onboarding's offer of the Claude status-line hop also reaches this installer without the command

@@ -104,6 +104,9 @@ class ResumeSkip(StrEnum):
     predecessor holds it and is resumed instead."""
     ALREADY_OPEN = "already-open"
     NO_CONVERSATION = "no-conversation"
+    NOT_HELD = "not-held"
+    """A conversation was recorded, and the program its profile now runs does not hold it in
+    that folder: every legacy Cursor session once the alias runs Grok Build (Task 4.2)."""
     SUPERSEDED = "superseded"
     """A session an earlier start left `resuming` whose conversation a newer session has opened
     since -- the owner resumed it by hand, or the earlier launch got that far. Never relaunched:
@@ -548,7 +551,7 @@ class InterruptedResumePass:
                 _LOG.exception("could not confirm the conversation of %s", record.session_id)
                 return ResumeReport(record, DEFERRED)
             if not held:
-                return await self._decide(decision, f"{SKIPPED}:{ResumeSkip.NO_CONVERSATION}")
+                return await self._decide(decision, f"{SKIPPED}:{ResumeSkip.NOT_HELD}")
         try:
             command = ResumeCommand(
                 record.project_id,

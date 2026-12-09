@@ -775,7 +775,7 @@ async def test_a_conversation_its_provider_no_longer_holds_is_skipped_and_never_
 
     (report,) = await resume_pass.run(_snapshot(_lost(record), resumable=frozenset({CURSOR})))
 
-    assert report.outcome == "skipped:no-conversation"
+    assert report.outcome == "skipped:not-held"
     assert commands == []
     assert asked == [(record.session_id, ProviderConversationId("conv-a"), tmp_path)]
 
