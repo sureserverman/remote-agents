@@ -155,7 +155,12 @@ qualification remains an independent final gate.
   root/preset snapshots; one new pane only when a fresh managed resume is authorized.
 - **Invariants:** Existing presets and source records remain unchanged on refusal. This
   does not reclassify ambiguous tmux server loss or solve surviving-turn restart hardening.
-- **Last verified:** 2026-10-29 against RA `477a83e2`: affected host checks141PASS,
+- **Last verified:** 2026-12-09 against RA `7cdb40b8` (v0.80.0): step 6 by the Stage 5 live
+  matrix (`proof/2026-12-07-grok-build-migration-plan/stage-5/gate-matrix.log`: a Grok session
+  resumed with `--resume <its mark>` and confirmed by Grok's record; a legacy session skipped as
+  `no-conversation`) and `test_a_conversation_its_provider_no_longer_holds_is_skipped_and_never_launched`
+  (`not-held`, nothing launched). Steps 1-5 unchanged since the stamp below.
+  Before: 2026-10-29 against RA `477a83e2`: affected host checks141PASS,
   literal task84PASS with nine expected mutation failures, and the independent public
   TUI/native Codex launch/visible-hold observations retained with their exact source versions.
   That native demonstration does not qualify the complete outside-folder/restart matrix.
