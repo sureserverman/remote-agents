@@ -1427,7 +1427,8 @@ once unless the environment carries the identifier this service gives its panes
 path is inside a `try`, so an unmanaged session spools nothing. **`completed` carries no closing
 sentence, permanently**: OpenCode 1's `session.idle` has one field, its own session id
 (`docs/acceptance-2026-09-06-opencode-activity.md`), and the OpenCode 2 handler reads only the
-session id. Neither limit kind is reported: there is no event to read one from.
+session id. Neither limit kind is reported: OpenCode 1 has no event to read one from, and the
+OpenCode 2 handler subscribes to no limit event.
 
 `install-agent-hooks --provider cursor` adds one `stop` entry to the user-level
 `~/.cursor/hooks.json`, in Cursor's own shape (`{"version": 1, "hooks": {"stop": [{"command":
@@ -2835,7 +2836,8 @@ installed.** Run `remote-agents install-agent-hooks --provider opencode --remove
 opencode`. 0.80.0 recognises only its single-file entry
 (`remote-agents/activity-plugin.mjs` under `plugin`), so it cannot see or remove 0.81.0's package
 entry: installing over it adds a second entry, and its doctor reports the plugin missing. 0.80.0
-drives OpenCode 1 only. Session ids need nothing: they are ordinary `--session` values.
+drives OpenCode 1 only. Session ids need nothing: they are ordinary `--session` values. Going
+below 0.80.0 from 0.81.0, remove the OpenCode plugin the same way first.
 
 **Rolling back below 0.80.0: first switch the aliases back and remove the Grok hook, while 0.80.0
 is still installed.** Run `cursor-agent update --channel cursor`, stop or let finish every pane
