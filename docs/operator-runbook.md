@@ -1419,6 +1419,16 @@ the resume mark. Commands, resources and transcript text stay out of notificatio
 A plain OpenCode 2 launch has no managed root and creates no subscription. OpenCode 1
 uses the same package's v1 handler for `session.idle` and `permission.asked`.
 
+**Like Claude's hook, the plugin loads in every OpenCode session on the host, managed or not.**
+It is a global config entry, so a plain `opencode` you start from a shell loads it too, as
+JavaScript inside OpenCode's own process for the life of the session. Both handlers return at
+once unless the environment carries the identifier this service gives its panes
+(`REMOTE_AGENTS_SESSION_ID`; OpenCode 2 also needs `REMOTE_AGENTS_OPENCODE_SESSION`), and every
+path is inside a `try`, so an unmanaged session spools nothing. **`completed` carries no closing
+sentence, permanently**: OpenCode 1's `session.idle` has one field, its own session id
+(`docs/acceptance-2026-09-06-opencode-activity.md`), and the OpenCode 2 handler reads only the
+session id. Neither limit kind is reported: there is no event to read one from.
+
 `install-agent-hooks --provider cursor` adds one `stop` entry to the user-level
 `~/.cursor/hooks.json`, in Cursor's own shape (`{"version": 1, "hooks": {"stop": [{"command":
 …}]}}`), beside whatever entries are already there; `--remove` takes out only that entry and
@@ -2819,6 +2829,14 @@ group, so it would stay behind. It would be harmless: the older hook records the
 alone, which its drain discards, and never the prompt. Removing it first just leaves nothing
 behind. **Rolling back below 0.68.0: the same, for `SessionStart`.** Remove the hooks while 0.68.0
 is installed. Left behind, the older hook records that event's name and its drain discards it.
+**Rolling back 0.81.0 to 0.80.0: take the OpenCode plugin out first, while 0.81.0 is still
+installed.** Run `remote-agents install-agent-hooks --provider opencode --remove`, then
+`remote-agents upgrade --version v0.80.0`, then `remote-agents install-agent-hooks --provider
+opencode`. 0.80.0 recognises only its single-file entry
+(`remote-agents/activity-plugin.mjs` under `plugin`), so it cannot see or remove 0.81.0's package
+entry: installing over it adds a second entry, and its doctor reports the plugin missing. 0.80.0
+drives OpenCode 1 only. Session ids need nothing: they are ordinary `--session` values.
+
 **Rolling back below 0.80.0: first switch the aliases back and remove the Grok hook, while 0.80.0
 is still installed.** Run `cursor-agent update --channel cursor`, stop or let finish every pane
 still running Grok Build, then `remote-agents install-agent-hooks --provider grok --remove`.
