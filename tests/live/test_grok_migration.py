@@ -37,6 +37,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -102,6 +103,8 @@ _LONG = (
 )
 _FOLLOW_UP = "migration-follow-up: reply with only the word ack"
 _STARTUP_SECONDS = 120.0
+#: What legacy Cursor's `--version` prints (`2026.12.04-3564be9`); Grok prints `grok 2.0.15 (…)`.
+_LEGACY_VERSION = re.compile(r"20\d{2}\.\d{2}\.\d{2}-[0-9a-f]+")
 _TURN_SECONDS = 240.0
 _SWITCH_SECONDS = 600.0
 
@@ -372,7 +375,7 @@ def _changes(frames: list[tuple[float, str]]) -> str:
 
 
 async def _launch(
-    process: _Migration, project, label: str, socket: Path
+    process: _Migration, project, label: str, socket: Path, *, untrusted: bool
 ) -> tuple[SessionId, str | None]:
     """Launched and running, and anything that contradicts it: a record that says running
     while the pane still asks its trust question, with the frames the launch saw."""
@@ -383,6 +386,11 @@ async def _launch(
     )
     session_id = outcome.record.session_id
     launched_as = outcome.record.state
+    if untrusted and launched_as is SessionState.RUNNING:
+        # The program has never trusted this folder: a launch recorded running skipped the
+        # question, whatever a later read says (DEC-081: a read never sets `untrusted` again).
+        await watcher
+        return session_id, f"launch recorded RUNNING in an untrusted folder\n{_changes(frames)}"
     answered = False
     started = time.monotonic()
     while True:
@@ -398,8 +406,12 @@ async def _launch(
         )
         await asyncio.sleep(1.0)
     await watcher
-    # A fresh folder is never trusted, so a launch that did not stop on the question and a
-    # pane that still shows it are the same defect seen twice.
+    if untrusted and not answered:
+        # The question must have been asked and answered through the product's own guarded
+        # path (`_answer_trust`), not merely be absent from the screen now.
+        return session_id, f"{label} never stopped on its trust question\n{_changes(frames)}"
+    # A launch that did not stop on the question and a pane that still shows it are the same
+    # defect seen twice.
     if not answered:
         for _ in range(6):
             if await process.terminal.trust_state(session_id) is TrustState.AWAITING:
@@ -470,6 +482,9 @@ def _scrollback_count(socket: Path, session_id: SessionId, needle: str) -> int:
         timeout=30,
         check=False,
     )
+    # A pane that cannot be read is not a pane that shows nothing: a vanished pane would
+    # otherwise pass every "nothing reached it" row.
+    assert shown.returncode == 0, f"capture of {session_id} failed: {shown.stderr.strip()}"
     return shown.stdout.count(needle)
 
 
@@ -500,8 +515,8 @@ async def test_the_switch_keeps_legacy_working_and_drives_grok_end_to_end(
 
         # 1. Legacy before the switch.
         version = _alias_version()
-        rows.check(ROWS[0], not version.startswith("grok"), version)
-        legacy, contradiction = await _launch(first, project, "legacy", socket)
+        rows.check(ROWS[0], _LEGACY_VERSION.fullmatch(version) is not None, version)
+        legacy, contradiction = await _launch(first, project, "legacy", socket, untrusted=True)
         recorded = await generations.generation_of(legacy)
         rows.check(
             ROWS[1],
@@ -519,7 +534,7 @@ async def test_the_switch_keeps_legacy_working_and_drives_grok_end_to_end(
         rows.check(ROWS[3], code == 0 and version.startswith("grok"), (code, said, version))
 
         # 3. A Grok session beside the surviving legacy one.
-        grok, contradiction = await _launch(first, project, "grok", socket)
+        grok, contradiction = await _launch(first, project, "grok", socket, untrusted=True)
         recorded = await generations.generation_of(grok)
         rows.check(
             ROWS[4],
@@ -552,10 +567,14 @@ async def test_the_switch_keeps_legacy_working_and_drives_grok_end_to_end(
             queued == "queued" and delivered and follow_ups == 1,
             (queued, delivered, follow_ups, first.announced),
         )
-        stray = _scrollback_count(socket, legacy, _FOLLOW_UP) + _scrollback_count(
-            socket, legacy, "1 2 3 4 5"
+        # Read from the legacy pane itself, which must still show its own turn: neither prompt
+        # nor the long turn's output may appear there.
+        own = _scrollback_count(socket, legacy, _SHORT)
+        stray = sum(
+            _scrollback_count(socket, legacy, needle)
+            for needle in (_FOLLOW_UP, _LONG[:40], "1 2 3 4 5")
         )
-        rows.check(ROWS[8], stray == 0, stray)
+        rows.check(ROWS[8], own == 1 and stray == 0, (own, stray))
 
         # 5. The lost server and a fresh `serve`.
         mark = FileConversationMarks(paths.activity_directory).latest(str(grok))
@@ -602,21 +621,29 @@ async def test_the_switch_keeps_legacy_working_and_drives_grok_end_to_end(
         )
         rows.check(
             ROWS[10],
-            outcomes.get(legacy, "").startswith("skipped:"),
+            # Legacy Cursor records no conversation (no mark, no resume source), so this is
+            # the one skip it may get; `not-held` is for a Grok conversation Grok lost.
+            outcomes.get(legacy) == "skipped:no-conversation"
+            and all(record.session_id != legacy for record in resumed),
             outcomes.get(legacy),
         )
 
         # 6. Rollback.
         code, said = _switch("cursor")
         version = _alias_version()
-        rows.check(ROWS[11], code == 0 and not version.startswith("grok"), (code, said, version))
+        rows.check(
+            ROWS[11],
+            code == 0 and _LEGACY_VERSION.fullmatch(version) is not None,
+            (code, said, version),
+        )
         # The restarted process has stopped (`serve` returned and drained its locks): the
         # rollback's launch is a third service start, as the operator's would be.
         connections.append(open_database(paths.database_path, migrations=MIGRATIONS))
         connections.append(open_ui_database(ui_database_path(paths.database_path)))
         third = _Migration(config, connections[4], connections[5], paths)
         drainers.append(asyncio.create_task(third.drain()))
-        fresh, contradiction = await _launch(third, project, "rollback", socket)
+        # Legacy Cursor trusted this folder in step 1.
+        fresh, contradiction = await _launch(third, project, "rollback", socket, untrusted=False)
         assert contradiction is None, contradiction
         sent = await _submit(third, fresh, _SHORT)
         assert sent == "sent", sent

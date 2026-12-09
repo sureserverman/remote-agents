@@ -24,7 +24,14 @@ OUT="$D/out"
 VER=$(basename "$(dirname "$(readlink -f "$REAL/.local/bin/cursor-agent")")")
 case "$VER" in
   20[0-9][0-9].[0-9][0-9].[0-9][0-9]-*) ;;
-  *) echo "refusing: the owner's cursor-agent is not a legacy Cursor build ($VER)" >&2; exit 2 ;;
+  *)
+    # After the cutover the alias runs Grok: the fixture starts from the newest legacy build
+    # Cursor kept on disk, the one `update --channel cursor` goes back to.
+    VER=$(ls "$REAL/.local/share/cursor-agent/versions" 2>/dev/null \
+      | grep -E '^20[0-9]{2}\.[0-9]{2}\.[0-9]{2}-' | sort | tail -1 || true)
+    [ -n "$VER" ] && [ -x "$REAL/.local/share/cursor-agent/versions/$VER/cursor-agent" ] || {
+      echo "refusing: no legacy Cursor build on this host" >&2; exit 2; }
+    ;;
 esac
 
 mkdir -p "$OUT" "$H/.local/share/cursor-agent/versions" "$H/.local/bin" "$H/.cursor" \
@@ -70,6 +77,12 @@ set +e
   tests/live/test_grok_migration.py "$@"
 STATUS=$?
 set -e
-echo "owner logins unchanged: $([ "$BEFORE" = "$(logins)" ] && echo yes || echo NO)"
 [ -f "$OUT/results.json" ] && cat "$OUT/results.json"
+if [ "$BEFORE" = "$(logins)" ]; then
+  echo "owner logins unchanged: yes"
+else
+  # A green matrix that touched the owner's logins is not a pass.
+  echo "owner logins unchanged: NO" >&2
+  exit 3
+fi
 exit $STATUS

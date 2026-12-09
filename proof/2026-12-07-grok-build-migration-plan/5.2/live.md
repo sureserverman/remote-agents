@@ -81,6 +81,20 @@ Times from Grok's own prompt record (types and times only) and the activity tabl
 - No activity row and no new input for any other session; legacy pane `%10` ends on its own "DONE" turn.
 - The only other activity row in the window is this executor's own session (`c3a3a9aa`, 17:16:48), before the canary.
 
+## Guarded stop, both generations (installed console, Stage 5 gate, 17:26-17:27)
+
+From the Sessions surface on a private tmux socket: detail, then "Stop and close", the product's
+graceful stop (Grok: idle-only double `Ctrl+D`, the second only onto its exit notice; legacy:
+Cursor's `/quit`). Both panes were idle.
+
+| Session | stop requested | pane exited | cleanup |
+|---|---|---|---|
+| `653d2399` Grok | 17:26:48.897 | 17:26:49.831 | 17:26:49.842 |
+| `670567b0` legacy | 17:27:12.301 | 17:27:12.672 | 17:27:12.680 |
+
+Afterwards the managed server held exactly what it held before the canaries: six claude panes and
+the four surfaces. The private socket was closed with `kill-session`.
+
 ## Runbook
 
 `docs/operator-runbook.md` records pre/post versions, these outcomes, the backup path, the rollback

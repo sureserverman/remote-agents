@@ -106,7 +106,8 @@ class ResumeSkip(StrEnum):
     NO_CONVERSATION = "no-conversation"
     NOT_HELD = "not-held"
     """A conversation was recorded, and the program its profile now runs does not hold it in
-    that folder: every legacy Cursor session once the alias runs Grok Build (Task 4.2)."""
+    that folder: a Grok conversation Grok has lost or keeps for another folder (Task 4.2).
+    Legacy Cursor sessions record none, so they read `no-conversation`."""
     SUPERSEDED = "superseded"
     """A session an earlier start left `resuming` whose conversation a newer session has opened
     since -- the owner resumed it by hand, or the earlier launch got that far. Never relaunched:

@@ -126,8 +126,13 @@ tear them. The installed release (v0.79.1) and the candidate both open the resto
 ## 3. Rollback revision and recovery points
 
 - **Rollback revision: v0.79.1**, the installed release, on the **same database path**
-  (`~/.local/state/remote-agents/sessions.sqlite3`). It already runs on schema 29, which holds
-  `session_cli_generations`; no down-migration is needed (backup section above).
+  (`~/.local/state/remote-agents/sessions.sqlite3`). 0.79.1's own migrations end at 28; the live
+  database has been at schema 29 (`session_cli_generations`, additive) since the 2026-12-08 drill
+  migrated it, and the installed 0.79.1 ran on it from then until the 0.80.0 upgrade. No
+  down-migration is needed. *(Corrected 2026-12-09 at the Stage 5 gate: the earlier wording said
+  0.79.1 "already runs on schema 29" without the reason. Checked the same day with the v0.79.1
+  code on a copy of the live schema-29 database: it opens it, lists 1319 sessions, leaves it at
+  29, and `database_is_ready` answers False, so its doctor reports the store unavailable.)*
 - **Package** fails or misbehaves: `XDG_RUNTIME_DIR=/run/user/1000 remote-agents upgrade
   --version v0.79.1` (restarts the service since v0.48.0; it prints `restarted: pid A -> B`),
   then respawn the four surface panes.

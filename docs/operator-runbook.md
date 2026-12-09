@@ -1170,8 +1170,9 @@ this. The terminal never does.
   - `no-conversation`: no mark and no `resume_source_id`. For example, an OpenCode session that
     never finished a turn, or one whose plugin predates v0.71.0.
   - `not-held` (0.80.0 and later): a conversation was recorded, but the program the profile now
-    runs does not hold it in that folder. Every legacy Cursor session reads this once the alias
-    runs Grok Build, which cannot reopen Cursor's chats.
+    runs does not hold it in that folder: a Grok conversation Grok no longer has, or keeps for
+    another folder. Legacy Cursor sessions record no conversation, so after the switch they
+    read `no-conversation`; Grok never reopens Cursor's chats.
   - `handed-off`: a rollover's successor had already accepted the work.
   - `not-adopted`: it was a rollover's successor that had not accepted the work yet. The
     session it was taking over comes back instead, and the rollover then fails.
@@ -2838,12 +2839,12 @@ permission-failure and unbound-session counts read as unknown: 0.79.1 calls only
 current. That is expected after this rollback, not a reason to restore.
 
 **The live cutover, 2026-12-09.** Before: remote-agents 0.79.1; `cursor-agent` and `agent` ran
-Cursor 2026.12.04-3564be9; no `grok`. After: remote-agents 0.80.0 (`v0.80.0`, `0bd8b882`); all
-three aliases run Grok Build 2.0.15 (`f5c6f2a85b5a`, sha256 `20ffe0ce67642d8e…`), switched with
+Cursor 2026.12.04-3564be9; no `grok`. After: remote-agents 0.80.0 (`v0.80.0`, `0bd8b882`); `cursor-agent`,
+`agent` and `grok` run Grok Build 2.0.15 (the `cursor` shim is unchanged) (`f5c6f2a85b5a`, sha256 `20ffe0ce67642d8e…`), switched with
 `cursor-agent update --channel grok`. A backup taken just before the release is in
 `~/.local/state/remote-agents-cutover-2026-12-09`. Observed on the installed release: a legacy
 session launched, held on its trust dialog, and completed a turn; a Grok session did the same
-from the console and from Telegram, where a prompt sent mid-turn waited and went in 70 ms after
+from the console and from Telegram, where a prompt sent mid-turn waited and went in 77 ms after
 the turn's completion; after `systemctl --user restart remote-agents` both panes kept their
 generation and each turn was credited to its own session only. Service and doctor healthy, Grok
 hook installed. **Rollback:** `cursor-agent update --channel cursor`; for the release too, the

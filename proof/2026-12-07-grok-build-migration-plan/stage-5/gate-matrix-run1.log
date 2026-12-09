@@ -1,0 +1,19 @@
+.
+1 passed in 104.60s (0:01:44)
+owner logins unchanged: yes
+{
+  "legacy: alias runs legacy Cursor before the switch": "passed",
+  "legacy: launch, guarded trust, recorded generation cursor": "passed",
+  "legacy: one completion for one short turn": "passed",
+  "switch: update --channel grok exits 0 and every alias runs Grok": "passed",
+  "grok: launch, guarded trust, recorded generation grok": "passed",
+  "mixed: the legacy pane survives the switch on its own program": "passed",
+  "grok: one parent completion for the canary turn": "passed",
+  "grok: the queued follow-up is typed once, into its own pane": "passed",
+  "isolation: nothing of either prompt reaches the legacy pane": "passed",
+  "restart: Grok resumed with --resume <its mark>, confirmed by Grok's record": "passed",
+  "restart: the legacy session is skipped, not resumed": "passed",
+  "rollback: update --channel cursor exits 0 and the alias runs legacy Cursor": "passed",
+  "rollback: a fresh legacy session completes a turn": "passed"
+}
+exit=0
