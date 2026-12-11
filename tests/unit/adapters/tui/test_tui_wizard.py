@@ -175,7 +175,7 @@ async def test_the_agent_list_names_every_curated_profile_with_its_blocking_reas
 
     # Back is part of the list now, not decoration: the agent list is the commit position, so
     # it carries the row DEC-007's mitigation rests the cursor on.
-    assert rows == ["claude", "cursor-agent  (unavailable: executable_missing)", "Back"]
+    assert rows == ["claude", "grok  (unavailable: executable_missing)", "Back"]
 
 
 async def test_an_unavailable_agent_cannot_be_chosen() -> None:
@@ -744,7 +744,7 @@ async def test_returning_to_the_project_list_clears_the_filter_and_rests_on_the_
 
         await _choose(app, pilot, "opaque-other")
         await _choose(app, pilot, "launch")
-        assert _rows(app) == ["claude", "cursor-agent  (unavailable: executable_missing)", "Back"]
+        assert _rows(app) == ["claude", "grok  (unavailable: executable_missing)", "Back"]
 
         # Two positions between the rows and home now: the agent list and the chooser.
         await app.action_back()

@@ -10,7 +10,8 @@ columns: Stage 1 Task 1.1 (signed in and signed out) and the wrapped drafts and 
 measured on 2026-12-07 in a disposable, signed-out home.
 
 - **Composer.** A rounded box at the bottom: `│ ❯ <draft>` and `│   <continuation>` rows,
-  closed by `╰─ … <model> · <mode> ─╯`, then at most a hint line and a version line.
+  closed by `╰─ … <model> · <mode> ─╯`, then a hint line, a version line, and any
+  status line the owner configured.
 - **Busy.** `[stop]` at the end of the spinner row, and the `Ctrl+c:cancel` hint, which is
   drawn only while a turn runs (and on the permission card, which is a dialog first).
 - **Dialogs.** The permission card (`N/M:select`), the plan card (`a:approve`), the trust
@@ -48,7 +49,9 @@ _SIGNED_OUT = OwnerDialog(r"^ *Signed out: /feedback works", "a signed-out Grok 
 GROK_COMPOSER = ComposerScreen(
     composer=(
         r"^  │ ❯(?P<draft>[^\n]*(?:\n  │ [^\n]*)*?)\n"
-        r"  ╰[^\n]*╯(?:\n(?!  [╭│╰])[^\n]*){0,2}\Z"
+        # Below the box: the hint and version lines, and a configured `[ui.status_line]`
+        # with its own rows (four lines on the owner's pane, 2026-12-11). Claude's allows 12.
+        r"  ╰[^\n]*╯(?:\n(?!  [╭│╰])[^\n]*){0,12}\Z"
     ),
     # The box's own border and margin, on the first row after `❯` and on every continuation.
     draft_line=r"^\s*│?\s*|\s*│$",

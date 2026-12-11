@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 from string import ascii_lowercase, digits
 from uuid import UUID, uuid4
 
-from remote_agents.domain.cli_generation import CliGeneration
+from remote_agents.domain.cli_generation import CliGeneration, agent_token
 from remote_agents.domain.remote_control import RemoteControlState
 
 MAX_LABEL_LENGTH = 40
@@ -276,6 +276,12 @@ class SessionRecord:
             )
         ):
             raise ValueError("resume source ID must be a bounded visible token")
+        # A verified `cursor-agent` pane is shown as the program it runs (`grok`), on every
+        # surface that prints the identity. Only the stored default token is replaced: a
+        # renamed row already carries the program's.
+        token = agent_token(str(self.profile_id), self.cli_generation)
+        if token is not None and self.display.agent_label == str(self.profile_id):
+            object.__setattr__(self, "display", replace(self.display, agent_label=token))
 
     @property
     def closed(self) -> bool:

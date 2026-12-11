@@ -158,15 +158,16 @@ def _record(profile: str, generation: CliGeneration | None) -> SessionRecord:
 
 
 def test_both_surfaces_name_the_generation_of_a_cursor_agent_session() -> None:
-    assert session_identity(_record("cursor-agent", CliGeneration.GROK)) == (
-        "editor · cursor-agent (Grok)"
-    )
-    assert session_identity(_record("cursor-agent", CliGeneration.CURSOR)) == (
-        "editor · cursor-agent (Cursor)"
-    )
+    # Named for the program the pane runs, not the profile id (owner's ruling, 2026-12-11).
+    assert session_identity(_record("cursor-agent", CliGeneration.GROK)) == "editor · grok"
+    assert session_identity(_record("cursor-agent", CliGeneration.CURSOR)) == "editor · cursor"
     assert session_identity(_record("cursor-agent", None)) == ("editor · cursor-agent (unverified)")
     assert session_row(_record("cursor-agent", CliGeneration.GROK)).startswith(
-        "editor · cursor-agent (Grok) · regular · #1 · "
+        "editor · grok · regular · #1 · "
+    )
+    # Every message that prints the whole identity (confirmations, launch notices) too.
+    assert _record("cursor-agent", CliGeneration.GROK).display.rendered == (
+        "editor · grok · regular · #1"
     )
 
 
@@ -179,7 +180,7 @@ def test_only_a_live_session_is_called_unverified() -> None:
         ended = replace(_record("cursor-agent", None), state=state)
         assert session_identity(ended) == "editor · cursor-agent", state
     grok = replace(_record("cursor-agent", CliGeneration.GROK), state=SessionState.ENDED)
-    assert session_identity(grok) == "editor · cursor-agent (Grok)"
+    assert session_identity(grok) == "editor · grok"
     for state in (SessionState.STARTING, SessionState.UNTRUSTED, SessionState.STOP_REQUESTED):
         live = replace(_record("cursor-agent", None), state=state)
         assert session_identity(live) == "editor · cursor-agent (unverified)", state
@@ -256,7 +257,7 @@ def test_a_trust_question_names_the_program_that_asks() -> None:
     from remote_agents.application.session_views import rendered_with_generation
 
     record = _record("cursor-agent", CliGeneration.GROK)
-    assert rendered_with_generation(record).startswith("editor · cursor-agent (Grok)")
+    assert rendered_with_generation(record).startswith("editor · grok")
     assert (
         rendered_with_generation(_record("claude", None))
         == _record("claude", None).display.rendered

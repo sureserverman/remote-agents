@@ -513,7 +513,7 @@ or restart, reopen the replacement in Sessions. Its card identifies the original
 tells you if it already closed. Retrying from an open original reuses the same live replacement.
 
 Each row's picker button reads `<state> <mark> #<sequence> <project>`, the mark being the agent's own — ✳️ Claude
-(both spellings), 🔷 Codex, 🔺 OpenCode, 🔶 Cursor Agent — so two sessions of different
+(both spellings), 🔷 Codex, 🔺 OpenCode, 🔶 Grok (the `cursor-agent` profile; a row says `grok` or `cursor` for the program its pane runs) — so two sessions of different
 agents in one project are told apart on the keyboard and not only in the row text above it.
 A profile that declares no mark renders the label without one, unchanged. There is no Home screen and
 no Refresh: every

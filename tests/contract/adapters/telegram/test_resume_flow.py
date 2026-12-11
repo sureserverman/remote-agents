@@ -103,7 +103,7 @@ async def test_resume_picker_is_opaque_paginated_and_is_a_single_mutating_press(
     boundary.callbacks.bind_pending(11, 1)
     selection_state = boundary.callbacks.resolve(selection, owner_id=7, chat_id=11, message_id=1)
 
-    assert "Cursor Agent (structured_catalogue_unavailable)" in profiles.text
+    assert "Grok (structured_catalogue_unavailable)" in profiles.text
     assert selection_state is not None and selection_state.action == "resume.confirm"
     assert "provider-private-id" not in catalogue.text + selection
 

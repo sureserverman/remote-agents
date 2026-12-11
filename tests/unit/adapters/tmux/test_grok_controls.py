@@ -232,6 +232,23 @@ def test_a_grok_stop_is_two_ctrl_d_from_verified_idle_after_the_notice() -> None
     assert pane.keys == ["C-d", "C-d"]
 
 
+def test_a_grok_composer_with_a_status_line_below_it_reads_as_idle() -> None:
+    # Grok draws `[ui.status_line]` and the plan progress rows under the box: four lines
+    # where the 2026-12-07 captures had two. Captured from the owner's pane, 2026-12-11.
+    capture = _capture("signed_in_idle_status_line.txt")
+
+    assert composer_draft(capture, profile_composers()[_GROK]) == ""
+    assert classify(capture, profile_composers()[_GROK]) is PaneState.IDLE
+
+
+def test_a_grok_stop_under_a_status_line_sends_ctrl_d() -> None:
+    pane = _pane("signed_in_idle_status_line.txt", "exit_confirm_100.txt", "exit_confirm_100.txt")
+
+    asyncio.run(_terminal(pane, CliGeneration.GROK).graceful_stop(pane.session_id, _PROFILE))
+
+    assert pane.keys == ["C-d", "C-d"]
+
+
 def test_a_grok_stop_without_the_notice_sends_no_second_key() -> None:
     pane = _pane("signed_in_idle_100.txt", "signed_in_idle_100.txt")
 

@@ -65,6 +65,7 @@ from remote_agents.application.project_catalog import (
     CatalogProject,
     search_catalogue,
 )
+from remote_agents.domain.cli_generation import launch_token
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.domain.profiles import PermissionPreset
 
@@ -539,9 +540,9 @@ class ProfilesScreen(ChoiceScreen):
         entries = tuple(
             (
                 profile.profile_id,
-                profile.profile_id
+                launch_token(profile.profile_id)
                 if profile.available
-                else f"{profile.profile_id}  (unavailable: {profile.blocked_reason})",
+                else f"{launch_token(profile.profile_id)}  (unavailable: {profile.blocked_reason})",
             )
             for profile in self.services.profiles
         )

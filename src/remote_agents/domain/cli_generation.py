@@ -37,12 +37,34 @@ GENERATIONAL_PROFILES = frozenset({"cursor-agent"})
 GENERATION_LABELS = {CliGeneration.CURSOR: "Cursor", CliGeneration.GROK: "Grok"}
 UNVERIFIED_LABEL = "unverified"
 
+#: The agent token a session's identity shows for the program its pane was verified to run,
+#: in place of the `cursor-agent` profile id (owner's ruling, 2026-12-11: name it Grok). Display
+#: only: the profile id and every stored key stay `cursor-agent`.
+GENERATION_AGENT_TOKENS = {CliGeneration.CURSOR: "cursor", CliGeneration.GROK: "grok"}
+
+#: What a launch list calls a profile whose alias the switch repointed: the program a new
+#: launch runs today. A launched pane is still read and named per session.
+PROFILE_LAUNCH_TOKENS = {"cursor-agent": "grok"}
+
+
+def agent_token(profile_id: str, generation: CliGeneration | None) -> str | None:
+    """The agent token a verified `cursor-agent` session shows, or None to keep the stored one."""
+    if str(profile_id) not in GENERATIONAL_PROFILES or generation is None:
+        return None
+    return GENERATION_AGENT_TOKENS[generation]
+
+
+def launch_token(profile_id: str) -> str:
+    """What a launch list shows for a profile: its id, or the program its alias now runs."""
+    return PROFILE_LAUNCH_TOKENS.get(str(profile_id), str(profile_id))
+
 
 def generation_label(profile_id: str, generation: CliGeneration | None) -> str | None:
-    """What both surfaces append to the agent's name, or None for a profile with one program."""
-    if str(profile_id) not in GENERATIONAL_PROFILES:
+    """What both surfaces append to the agent's name, or None when nothing is: a profile with
+    one program, or a verified one, whose identity already names its program (`agent_token`)."""
+    if str(profile_id) not in GENERATIONAL_PROFILES or generation is not None:
         return None
-    return UNVERIFIED_LABEL if generation is None else GENERATION_LABELS[generation]
+    return UNVERIFIED_LABEL
 
 
 def controls_key(profile_id: str, generation: CliGeneration | None) -> str | None:

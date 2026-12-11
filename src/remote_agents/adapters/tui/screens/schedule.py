@@ -32,6 +32,7 @@ from remote_agents.application.schedule_times import (
     when_from,
 )
 from remote_agents.application.session_views import fire_words, repeat_words, schedule_lines
+from remote_agents.domain.cli_generation import launch_token
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.ports.schedules import Weekday
 
@@ -96,7 +97,7 @@ class ScheduleScreen(ChoiceScreen):
             return typed
         if self._draft == _Draft():
             return ""
-        return f"a schedule for {self._draft.profile_id} in {self.project.name}"
+        return f"a schedule for {launch_token(self._draft.profile_id or '')} in {self.project.name}"
 
     @property
     def crumb(self) -> str:
@@ -117,7 +118,7 @@ class ScheduleScreen(ChoiceScreen):
             self.hide_entry()
             self.set_status(notice or "Choose the agent to start.")
             entries = tuple(
-                (profile.profile_id, profile.profile_id)
+                (profile.profile_id, launch_token(profile.profile_id))
                 for profile in self.services.profiles
                 if profile.available
             )
@@ -173,7 +174,8 @@ class ScheduleScreen(ChoiceScreen):
             else _REFUSALS["past"]
         )
         first = " ".join(draft.message.split())
-        words = notice or f"{draft.profile_id} · {self.project.name} · {repeat_words(when)} · {nxt}"
+        agent = launch_token(draft.profile_id or "")
+        words = notice or f"{agent} · {self.project.name} · {repeat_words(when)} · {nxt}"
         self.set_status(words, severity="warning" if notice else "information")
         # A time already passed is chosen again, never saved.
         save = (

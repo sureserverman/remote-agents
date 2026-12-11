@@ -78,7 +78,7 @@ def descriptor(
     return ProviderDescriptor(
         ProfileId("cursor-agent"),
         glyph="🔶",
-        name="Cursor Agent",
+        name="Grok",
         sessions=partial(_sessions, conversations),
         # A restart resume launches `--resume <id>` only for an id Grok's own record holds for
         # the session's folder, while the alias runs Grok (Task 4.2, measured 2026-12-08).
