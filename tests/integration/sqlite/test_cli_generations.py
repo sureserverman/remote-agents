@@ -249,3 +249,23 @@ def test_the_previous_release_reads_a_migrated_database_as_not_at_its_head(tmp_p
 
     assert database_is_ready(path)
     assert not database_is_ready(path, MIGRATIONS[:28])
+
+
+async def test_renaming_a_grok_session_stores_the_profile_id_not_the_shown_name(tmp_path) -> None:
+    """The row shows `grok`, but only the display changes (owner's ruling, 2026-12-11): a
+    rename must not write the shown token into `display_identity` (v0.81.1 release review)."""
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    store = SQLiteSessionStore(connection)
+    session_id = SessionId.new()
+    await store.save(_record(session_id))
+    await SQLiteCliGenerations(connection).bind(
+        session_id, CliGeneration.GROK, GenerationSource.LAUNCH
+    )
+
+    renamed = await store.set_label(session_id, "night-run")
+
+    assert renamed.display.rendered == "opaque-editor · grok · regular · #1 · night-run"
+    (stored,) = connection.execute(
+        "SELECT display_identity FROM sessions WHERE session_id = ?", (str(session_id),)
+    ).fetchone()
+    assert stored == "opaque-editor · cursor-agent · regular · #1 · night-run"

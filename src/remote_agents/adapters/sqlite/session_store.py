@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from remote_agents.adapters.sqlite.cli_generations import generation_from_row
+from remote_agents.domain.cli_generation import agent_token
 from remote_agents.domain.models import (
     OrphanProvenance,
     ProfileId,
@@ -405,9 +406,14 @@ class SQLiteSessionStore:
         current = await self.get(session_id)
         if current is None:
             raise KeyError(f"unknown session: {session_id}")
+        # The record shows a verified `cursor-agent` pane's program (`grok`); the row keeps the
+        # profile id, so what is stored never depends on a reading (v0.81.1 release review).
+        agent_label = current.display.agent_label
+        if agent_label == agent_token(str(current.profile_id), current.cli_generation):
+            agent_label = str(current.profile_id)
         display = SessionDisplayIdentity(
             current.display.project_slug,
-            current.display.agent_label,
+            agent_label,
             current.display.mode,
             current.display.sequence,
             label,
