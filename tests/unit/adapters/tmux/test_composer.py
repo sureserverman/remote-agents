@@ -310,6 +310,29 @@ def test_claude_s_dim_suggestion_reads_as_an_idle_composer_only_when_styled() ->
     assert classify(plain, _descriptor("claude")) is PaneState.COMPOSING
 
 
+# --- A named session draws its name into the composer's top rule ---------------------------------
+
+_NAMED = (_PANES / "claude" / "idle_named_session.txt").read_text(encoding="utf-8")
+_NAMED_SUGGESTION = "❯\xa0\x1b[2msuggested follow-up prompt text\x1b[0m"
+
+
+def test_a_named_claude_session_is_read_through_the_name_in_its_top_rule() -> None:
+    """`──── ra-<id> ─` over the composer read UNKNOWN, so the multitor rollover of 2026-12-13
+    waited ten minutes for an idle pane that was idle all along (`predecessor-not-idle`). A typed
+    draft and shell mode must read the same under the name as under a bare rule; shell mode most
+    of all, since a stop types `/exit Enter` into a screen it does not see as shell mode."""
+    assert "─ ra-8cfff524-bd2d-4c69-bdbe-dc4a2218ff63 ─\n" in _NAMED
+    assert _NAMED.count(_NAMED_SUGGESTION) == 1, "the named fixture's composer line moved"
+    typed = _NAMED.replace(_NAMED_SUGGESTION, "❯\xa0a draft I typed myself")
+    shell = _NAMED.replace(_NAMED_SUGGESTION, "!\xa0ls")
+
+    assert classify(_NAMED, _descriptor("claude")) is PaneState.IDLE
+    assert classify(typed, _descriptor("claude")) is PaneState.COMPOSING
+    assert composer_draft(typed, _descriptor("claude")) == "a draft I typed myself"
+    assert in_shell_mode(shell, _descriptor("claude"))
+    assert classify(shell, _descriptor("claude")) is PaneState.UNKNOWN
+
+
 def test_a_draft_in_a_truecolour_is_still_a_draft() -> None:
     """`38;2;r;g;b` carries `2`s that are a colour model and a channel, not the dim attribute.
 

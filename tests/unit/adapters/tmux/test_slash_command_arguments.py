@@ -139,6 +139,7 @@ _SWEEP = {
     "idle_after_turn.txt": None,
     "idle_manual.txt": None,
     "idle_multiline_status.txt": None,
+    "idle_named_session.txt": None,
     "idle_narrow.txt": None,
     "idle_remote_control_disconnected.txt": None,
     "idle_remote_control_enabled.txt": None,

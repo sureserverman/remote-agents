@@ -16,6 +16,12 @@ from remote_agents.ports.provider_descriptor import ComposerScreen, ProviderDesc
 from remote_agents.ports.screen_check import ScreenCheck
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
+#: The composer's top rule. A session whose conversation carries a name draws it into this rule
+#: near its right end (`──── ra-<id> ─`), and `--remote-control ra-<id>` gives it that name: on
+#: 2.1.346 three resumed panes drew it (`idle_named_session.txt`). Every pattern that finds the
+#: box by this rule takes the name too, or a named pane reads UNKNOWN and is never idle.
+_TOP_RULE = r"─{10,}(?: \S[^\n]* ─+)?"
+
 
 def _sessions(
     project_paths: Mapping[ProjectId, Path],
@@ -118,9 +124,11 @@ def descriptor(
         # empty composer stays drawn while a turn runs, so busy is the spinner: a column-0 glyph
         # and an ellipsis (`✽ Puzzling…`); the finished line (`✻ Worked for 7s · done`) has none.
         composer=ComposerScreen(
-            composer=r"^─{10,}\n❯ ?(?P<draft>[^\n]*(?:\n  [^\n]*)*?)\n─{10,}(?:\n[^\n]*){0,12}\Z",
+            composer=r"^"
+            + _TOP_RULE
+            + r"\n❯ ?(?P<draft>[^\n]*(?:\n  [^\n]*)*?)\n─{10,}(?:\n[^\n]*){0,12}\Z",
             # Shell mode puts `!` where `❯` was (`composed_shell_mode.txt`).
-            shell=r"^─{10,}\n![^\n]*(?:\n  [^\n]*)*?\n─{10,}(?:\n[^\n]*){0,12}\Z",
+            shell=r"^" + _TOP_RULE + r"\n![^\n]*(?:\n  [^\n]*)*?\n─{10,}(?:\n[^\n]*){0,12}\Z",
             busy=(r"^[✻✽✶✳✢·*] \S[^\n]*…",),
             # The footer a finished turn leaves, and the line an Esc leaves (it fires no hook);
             # `turn_states/claude/{finished_footer,interrupted}.txt`, Claude 2.1.282. Both are
@@ -142,7 +150,7 @@ def descriptor(
             # match first (`composed_slash.txt`); `Enter` runs that first entry.
             command_menu=(
                 r"^  (?P<first>/(?!remote-control is active\b)\S+)[^\n]*"
-                r"(?:\n(?:  /\S+| {10,}\S)[^\n]*)*\n─{10,}\n[❯!]"
+                r"(?:\n(?:  /\S+| {10,}\S)[^\n]*)*\n" + _TOP_RULE + r"\n[❯!]"
             ),
             # No menu row in the run of rows directly above the composer's top rule: from the
             # last blank row (or the top) down to the rule, no row starts as a menu entry does
@@ -154,7 +162,9 @@ def descriptor(
             # pattern: a fresh pane with no planning band draws it right there (2.1.316).
             menu_absent=(
                 r"(?:\A|\n[ \t\xa0]*\n)"
-                r"(?:(?!  /(?!remote-control is active\b))(?=[^\n]*\S)[^\n]*\n)*─{10,}\n❯"
+                r"(?:(?!  /(?!remote-control is active\b))(?=[^\n]*\S)[^\n]*\n)*"
+                + _TOP_RULE
+                + r"\n❯"
             ),
         ),
         # Read out of the 2.1.284 bundle (`docs/acceptance-2026-09-28-limit-screens.md`). Claude
