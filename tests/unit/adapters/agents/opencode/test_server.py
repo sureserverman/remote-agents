@@ -40,11 +40,13 @@ def _server(
 ) -> OpenCodeServer:
     """A server whose child and probe are fakes, recording every spawn argv."""
     calls = spawned if spawned is not None else []
+    spawned_environment: list[dict[str, str]] = []
     results = list(probe_results or [])
     state = {"left": answers}
 
     async def spawn(argv, folder, environment, log_path):  # noqa: ANN001 - test double
         calls.append(argv)
+        spawned_environment.append(dict(environment))
         log_path.write_text("", encoding="utf-8")
         process = FakeProcess()
         process.returncode = 1 if exit_immediately else None
@@ -59,7 +61,7 @@ def _server(
         state["left"] = max(0, left - 1)
         return left > 0
 
-    return OpenCodeServer(
+    server = OpenCodeServer(
         executable=Path("/usr/bin/opencode"),
         state_directory=tmp_path,
         environment={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
@@ -68,6 +70,8 @@ def _server(
         spawn=spawn,
         probe=probe,
     )
+    server.spawned_environment = spawned_environment  # type: ignore[attr-defined]
+    return server
 
 
 def _record(server: OpenCodeServer, session_id: SessionId, *, pid: int = 4242) -> ServerRecord:
@@ -234,3 +238,16 @@ def test_a_credential_never_prints_through_the_address(tmp_path: Path) -> None:
 
     assert address is not None
     assert address.password not in str(address)
+
+
+def test_the_launch_environment_reaches_the_server(tmp_path: Path) -> None:
+    """An agent's hooks run in the server, so the session's identity must be in its env."""
+    server = _server(tmp_path)
+    identity = {"REMOTE_AGENTS_SESSION_ID": "session-1", "REMOTE_AGENTS_OPENCODE_SESSION": "ses_1"}
+
+    asyncio.run(server.ensure(SessionId.new(), tmp_path, identity))
+
+    assert server.spawned_environment, "the server was never spawned"
+    assert server.spawned_environment[0]["REMOTE_AGENTS_SESSION_ID"] == "session-1"
+    assert server.spawned_environment[0]["REMOTE_AGENTS_OPENCODE_SESSION"] == "ses_1"
+    assert server.spawned_environment[0]["OPENCODE_PASSWORD"]

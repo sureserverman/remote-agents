@@ -44,7 +44,9 @@ async def test_restarted_terminal_recovers_a_resumed_session_from_exact_tmux_own
     )
 
     def resume_profile(
-        _session_id: SessionId, received_source: ProviderConversationId
+        _session_id: SessionId,
+        received_source: ProviderConversationId,
+        _server=None,
     ) -> LaunchProfile:
         return LaunchProfile(
             sys.executable,

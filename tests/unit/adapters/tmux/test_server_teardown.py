@@ -1,0 +1,106 @@
+"""Teardown stops the server a launch started, and only that one.
+
+The launch side needs tmux; the stop side does not, so this pins what is checkable without a
+pane: cleanup and force-stop tell the owned server to stop, a session that never had one is a
+no-op, and the registry offers a server only for the generation this adapter can serve.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+from remote_agents.adapters.agents.registry import profile_servers
+from remote_agents.adapters.tmux.runtime import TmuxTerminal
+from remote_agents.domain.models import ProfileId, SessionId
+
+
+class FakeGateway:
+    def __init__(self, directory: Path) -> None:
+        self.intent_directory = directory
+        self.destroyed: list[SessionId] = []
+
+    async def destroy(self, session_id: SessionId) -> None:
+        self.destroyed.append(session_id)
+
+
+class FakeServers:
+    def __init__(self) -> None:
+        self.stopped: list[SessionId] = []
+
+    async def ensure(self, session_id, folder, environment):  # noqa: ANN001
+        return None
+
+    async def address(self, session_id):  # noqa: ANN001 - test double
+        return None
+
+    async def stop(self, session_id: SessionId) -> None:
+        self.stopped.append(session_id)
+
+
+def _terminal(tmp_path: Path, servers: FakeServers) -> TmuxTerminal:
+    return TmuxTerminal(
+        FakeGateway(tmp_path),
+        {},
+        {},
+        startup_timeout=1.0,
+        servers={"opencode": servers},
+    )
+
+
+def test_cleanup_stops_the_server_that_session_was_launched_onto(tmp_path: Path) -> None:
+    servers = FakeServers()
+    terminal = _terminal(tmp_path, servers)
+    session = SessionId.new()
+    terminal._server_sessions[session] = ProfileId("opencode")
+
+    asyncio.run(terminal.cleanup(session))
+
+    assert servers.stopped == [session], "the server outlived the pane it served"
+    assert session not in terminal._server_sessions
+
+
+def test_cleanup_leaves_a_session_with_no_server_alone(tmp_path: Path) -> None:
+    servers = FakeServers()
+    terminal = _terminal(tmp_path, servers)
+
+    asyncio.run(terminal.cleanup(SessionId.new()))
+
+    assert servers.stopped == []
+
+
+def test_force_stop_stops_the_server_too(tmp_path: Path) -> None:
+    servers = FakeServers()
+    terminal = _terminal(tmp_path, servers)
+    session = SessionId.new()
+    terminal._server_sessions[session] = ProfileId("opencode")
+
+    async def inventory():
+        class Pane:
+            session_id = session
+
+        class Inventory:
+            managed = (Pane(),)
+
+        return Inventory()
+
+    terminal._gateway.inventory = inventory  # type: ignore[attr-defined]
+    asyncio.run(terminal.force_stop(session))
+
+    assert servers.stopped == [session]
+
+
+def test_the_registry_offers_a_server_only_for_the_generation_it_serves(
+    tmp_path: Path,
+) -> None:
+    opencode = ProfileId("opencode")
+    executable = Path("/tools/opencode")
+
+    served = profile_servers({opencode: executable}, {opencode: "opencode v2.5.1"}, tmp_path, {})
+    unserved = profile_servers(
+        {opencode: executable}, {opencode: "opencode v1.18.32"}, tmp_path, {}
+    )
+    absent = profile_servers({}, {}, tmp_path, {})
+
+    assert set(served) == {"opencode"}
+    assert unserved == {} and absent == {}

@@ -12,6 +12,7 @@ is behind it, what it speaks, or how many the host could run; each vertical impl
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -39,8 +40,15 @@ class AgentServerAddress:
 class AgentServers(Protocol):
     """One provider's owned servers, keyed by the managed session that owns them."""
 
-    async def ensure(self, session_id: SessionId, folder: Path) -> AgentServerAddress | None:
+    async def ensure(
+        self, session_id: SessionId, folder: Path, environment: Mapping[str, str]
+    ) -> AgentServerAddress | None:
         """An address listening for this session, starting one when none answers.
+
+        `environment` is the launch's own: the server is where an agent's hooks run, so the
+        identity that tells those hooks which session they belong to has to be in the
+        server's environment, not only in the pane's. It is also where the credential is
+        returned from -- as a value, never a stored secret.
 
         Returns None when no server could be brought up; the caller then launches the pane
         the way it did before this port existed, so a provider that cannot be served still

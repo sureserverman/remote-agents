@@ -26,6 +26,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import secrets
 import signal
 import socket
@@ -60,6 +61,12 @@ STOP_TIMEOUT_SECONDS = 5.0
 PROBE_TIMEOUT_SECONDS = 1.0
 
 _PROBE_INTERVAL_SECONDS = 0.1
+
+#: The generation that has a server this adapter can own. The same predicate the tmux
+#: adapter's `_PRIVATE_SESSIONS` recipe uses, written here because this is where the server
+#: lives and the two are read by different layers -- and duplicated deliberately: a v1 host
+#: must not spawn `opencode serve`, which it does not have.
+SERVABLE_VERSION = re.compile(r"^(?:opencode\s+)?v?2\.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,7 +207,12 @@ class OpenCodeServer:
             return None
         return record.address if await self._answers(record) else None
 
-    async def ensure(self, session_id: SessionId, folder: Path) -> AgentServerAddress | None:
+    async def ensure(
+        self,
+        session_id: SessionId,
+        folder: Path,
+        environment: Mapping[str, str] | None = None,
+    ) -> AgentServerAddress | None:
         async with self._lock(session_id):
             record = self._read(session_id)
             if record is not None and _alive(record.pid) and await self._answers(record):
@@ -210,7 +222,7 @@ class OpenCodeServer:
                 # describes a server this service cannot use. Forget it before starting, so a
                 # failed start leaves nothing that a later ensure would trust.
                 self._forget(session_id)
-            return await self._start(session_id, folder)
+            return await self._start(session_id, folder, environment or {})
 
     async def stop(self, session_id: SessionId) -> None:
         async with self._lock(session_id):
@@ -229,13 +241,17 @@ class OpenCodeServer:
         except Exception:
             return False
 
-    async def _start(self, session_id: SessionId, folder: Path) -> AgentServerAddress | None:
+    async def _start(
+        self, session_id: SessionId, folder: Path, launch_environment: Mapping[str, str]
+    ) -> AgentServerAddress | None:
         if self._directory() is None:
             _LOG.error("the OpenCode server directory is not private; refusing to start one")
             return None
         port = _free_port()
         password = secrets.token_urlsafe(32)
-        environment = dict(self.environment) | {PASSWORD_VARIABLE: password}
+        environment = (
+            dict(self.environment) | dict(launch_environment) | {PASSWORD_VARIABLE: password}
+        )
         log_path = self._path(session_id).with_suffix(".log")
         spawn = self.spawn or _spawn
         try:
@@ -310,3 +326,8 @@ async def _spawn(
             stderr=asyncio.subprocess.STDOUT,
             start_new_session=True,
         )
+
+
+def servable_version(version: str | None) -> bool:
+    """Whether the installed CLI is the generation this server belongs to."""
+    return bool(SERVABLE_VERSION.match(version or ""))

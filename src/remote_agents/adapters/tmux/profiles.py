@@ -21,6 +21,7 @@ from remote_agents.domain.profiles import (
     ProfileError,
     opencode_session_id,
 )
+from remote_agents.ports.agent_server import AgentServerAddress
 from remote_agents.ports.session_identity import (
     HANDOFF_VERSIONS_VARIABLE,
     SESSION_ID_VARIABLE,
@@ -46,6 +47,11 @@ class _PrivateSession:
     arguments: tuple[str, ...]
     variable: str
     new_id: Callable[[str], str]
+    #: The same recipe when this service owns the server: `{server}` is the address it chose,
+    #: and `password_variable` carries the credential it minted. None when the provider has no
+    #: server this adapter can own.
+    served_arguments: tuple[str, ...] | None = None
+    password_variable: str | None = None
 
 
 # The shared v2 server outlives its client. The private server inherits only this pane's
@@ -56,6 +62,8 @@ _PRIVATE_SESSIONS = {
         ("--standalone", "--session"),
         "REMOTE_AGENTS_OPENCODE_SESSION",
         opencode_session_id,
+        served_arguments=("--server", "{server}", "--session"),
+        password_variable="OPENCODE_PASSWORD",
     ),
 }
 
@@ -235,6 +243,7 @@ def build_launch_profile(
     *,
     remote_control: bool = False,
     version: str | None = None,
+    server: AgentServerAddress | None = None,
 ) -> LaunchProfile:
     """Resolve a reviewed definition into a fixed tmux profile for one opaque session.
 
@@ -257,7 +266,7 @@ def build_launch_profile(
         for index, argument in enumerate(curated_argv)
     )
     argv, environment = private_session_launch(
-        definition.profile_id, version, argv, environment, session_id
+        definition.profile_id, version, argv, environment, session_id, server=server
     )
     return LaunchProfile(
         str(executable),
@@ -274,6 +283,12 @@ def build_launch_profile(
     )
 
 
+def supports_private_session(profile_id: ProfileId, version: str | None) -> bool:
+    """Whether the installed CLI is the generation this adapter's recipe was measured on."""
+    recipe = _PRIVATE_SESSIONS.get(str(profile_id))
+    return bool(recipe and recipe.version.match(version or ""))
+
+
 def private_session_launch(
     profile_id: ProfileId,
     version: str | None,
@@ -281,11 +296,28 @@ def private_session_launch(
     environment: dict[str, str],
     session_id: SessionId,
     resume_id: str | None = None,
+    server: AgentServerAddress | None = None,
 ) -> tuple[tuple[str, ...], dict[str, str]]:
-    """Use a private server and an exact conversation when the installed CLI supports it."""
+    """Use an exact conversation, on this service's server when it owns one.
+
+    Without a server the provider's private one is used (`--standalone` for OpenCode 2); with
+    one, the pane is only a client of a server this service started, so its address and the
+    credential minted for it travel in the argv and the environment. The password is a secret:
+    it goes into the pane's environment because that is the only channel the server reads it
+    from, and the intent document that records this launch is written 0600 for that reason.
+    """
     recipe = _PRIVATE_SESSIONS.get(str(profile_id))
     if recipe and recipe.version.match(version or ""):
         conversation = resume_id or recipe.new_id(str(session_id))
+        if server is not None and recipe.served_arguments is not None:
+            arguments = tuple(
+                server.base_url if argument == "{server}" else argument
+                for argument in recipe.served_arguments
+            )
+            served = dict(environment)
+            if recipe.password_variable is not None:
+                served[recipe.password_variable] = server.password
+            return (argv[0], *arguments, conversation), served | {recipe.variable: conversation}
         return (argv[0], *recipe.arguments, conversation), environment | {
             recipe.variable: conversation
         }
@@ -356,6 +388,7 @@ def build_resume_profile(
     environment: dict[str, str],
     *,
     version: str | None = None,
+    server: AgentServerAddress | None = None,
 ) -> LaunchProfile:
     """Resolve only a curated provider resume argv into a managed launch profile."""
     if not executable.is_absolute():
@@ -365,7 +398,13 @@ def build_resume_profile(
         raise ProfileError("profile has no qualified selected-resume command")
     argv = (str(executable), *arguments, source_id.value)
     argv, environment = private_session_launch(
-        definition.profile_id, version, argv, environment, session_id, source_id.value
+        definition.profile_id,
+        version,
+        argv,
+        environment,
+        session_id,
+        source_id.value,
+        server=server,
     )
     return LaunchProfile(
         str(executable),

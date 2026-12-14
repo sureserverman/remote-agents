@@ -1412,13 +1412,20 @@ single-file activity plugin. It replaces the old entry with a local package at
 `plugin`, which both OpenCode 1.19.3 and 2.4.5 accept. Add `--remove` to unregister the
 package and delete its generated code.
 
-OpenCode 2 managed panes launch with `--standalone --session <id>`. Each private server
-inherits its pane's identity. The plugin matches the root session before reporting
-`session.execution.succeeded` as completion or `permission.asked` as a wait. A shell
-approval carries the class `shell`. The spool keeps the provider conversation ID in
-the resume mark. Commands, resources and transcript text stay out of notifications.
-A plain OpenCode 2 launch has no managed root and creates no subscription. OpenCode 1
-uses the same package's v1 handler for `session.idle` and `permission.asked`.
+OpenCode 2 managed panes launch onto a server this service starts: `opencode serve` on a
+loopback port it picked, with a credential it minted, and the pane is `opencode --server
+http://127.0.0.1:<port> --session <id>`. The credential is in the pane's and the server's
+environment (`OPENCODE_PASSWORD`), never in argv; the server's environment also carries the
+session's identity, because the plugin runs inside the server rather than in the pane. The
+service keeps the pid, port and credential in `opencode-servers/<session-id>.json` under its
+state directory, mode 0600, and stops that server when it cleans the session up. If the server
+cannot start, the launch falls back to `--standalone` and behaves as it did before. The plugin
+matches the root session before reporting `session.execution.succeeded` as completion or
+`permission.asked` as a wait; a permission ask carries its class and the command
+(`resources[0]`), a form ask carries its question, and transcript text stays out. The spool
+keeps the provider conversation ID in the resume mark. A plain OpenCode 2 launch has no managed
+root and creates no subscription. OpenCode 1 uses the same package's v1 handler for
+`session.idle` and `permission.asked`.
 
 **Like Claude's hook, the plugin loads in every OpenCode session on the host, managed or not.**
 It is a global config entry, so a plain `opencode` you start from a shell loads it too, as

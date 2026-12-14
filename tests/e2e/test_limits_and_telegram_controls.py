@@ -61,7 +61,7 @@ async def test_controls_keep_the_neighbor_alive_through_a_guarded_replacement(tm
         startup_timeout=5.0,
         composers={"codex": replace(codex, composer=replace(codex.composer, hook_review=hook))},
         profile_factories={
-            profile: lambda sid, remote: LaunchProfile(
+            profile: lambda sid, remote, _server: LaunchProfile(
                 sys.executable,
                 (sys.executable, str(agent), str(flag), str(menu)),
                 {"PATH": os.environ["PATH"]},

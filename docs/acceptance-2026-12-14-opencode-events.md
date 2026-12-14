@@ -81,3 +81,24 @@ unchanged.
 - The metered usage-limits payload (quota reads are opt-in, DEC-110).
 - A terminal `session.execution.failed`, and any screen a failed turn leaves.
 - Whether a v2 pane raises a folder-trust or plugin-trust dialog; none was observed.
+
+## The owned server, measured the same day
+
+`opencode serve --hostname 127.0.0.1 --port <n>` accepts a caller-chosen `OPENCODE_PASSWORD`
+and answers `/api/info` to it; a client launched as `opencode --server <url> --session <id>`
+with that password in its environment attaches to it rather than starting one of its own. The
+server outlived its pane when the pane was killed, so its lifetime has to be this service's.
+
+Two facts that shaped the wiring:
+
+- **The plugin runs in the server.** It reads `REMOTE_AGENTS_SESSION_ID` and
+  `REMOTE_AGENTS_OPENCODE_SESSION` from the process that loads it, so those must be in the
+  server's environment, not only in the pane's. A pane launched onto a server without them
+  spools nothing, which is what the first attempt at this drill showed.
+- **The client authenticates too**, so the same credential is in the pane's environment.
+
+A drill through the generated pieces: `OpenCodeServer.ensure` picked a port and minted a
+password; `build_launch_profile(..., server=address)` produced `--server <url> --session <id>`
+with `OPENCODE_PASSWORD` in the environment; the pane came up on that server, one prompt
+produced `session.execution.succeeded` in the spool, and `stop` left no process and a closed
+port.

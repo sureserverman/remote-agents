@@ -14,6 +14,7 @@ from pathlib import Path
 from remote_agents.adapters.agents.executables import resolve_profile_executable
 from remote_agents.adapters.agents.registry import (
     profile_composers,
+    profile_servers,
     profile_trust_dialogs,
     provider_descriptors,
 )
@@ -189,6 +190,14 @@ def _local_runtime(
             resume_profile_factories[result.profile_id] = _resume_profile_factory(
                 definition, executable, allowed_environment, version=result.version
             )
+    # The servers this service owns, by profile: built by the registry from each vertical's
+    # own declaration, so this root names no provider (see `profile_servers`).
+    servers = profile_servers(
+        executables,
+        {result.profile_id: result.version for result in compatibility},
+        paths.state_directory,
+        allowed_environment,
+    )
     gateway = TmuxGateway(
         socket_name or _surface_socket(),
         AsyncTmuxRunner(),
@@ -222,6 +231,7 @@ def _local_runtime(
         # does not, and both of them were still building a second set while it said so; the gate
         # evaluator found the gap by reading the call sites rather than the claim. What covers
         # them now is `test_every_production_composition_builds_one_descriptor_set`.
+        servers=servers,
         trust_dialogs=profile_trust_dialogs(descriptors),
         # The agents a relayed message may be typed into, and how each draws its composer
         # (DEC-099) -- from the same descriptor set, for the same reason.
@@ -634,26 +644,28 @@ def local_context(config, connection, paths: ProductionPaths):
 def _profile_factory(
     definition, executable: Path, environment: dict[str, str], *, version: str | None = None
 ):
-    return lambda session_id, remote_control: build_launch_profile(
+    return lambda session_id, remote_control, server: build_launch_profile(
         definition,
         executable,
         session_id,
         environment,
         remote_control=remote_control,
         version=version,
+        server=server,
     )
 
 
 def _resume_profile_factory(
     definition, executable: Path, environment: dict[str, str], *, version: str | None = None
 ):
-    return lambda session_id, source_id: build_resume_profile(
+    return lambda session_id, source_id, server: build_resume_profile(
         definition,
         executable,
         session_id,
         source_id,
         environment,
         version=version,
+        server=server,
     )
 
 

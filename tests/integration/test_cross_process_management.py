@@ -200,7 +200,7 @@ def _terminal(gateway: RecordingGateway, executable: Path) -> TmuxTerminal:
         {},
         startup_timeout=1,
         profile_factories={
-            ProfileId("claude"): lambda session_id, remote_control: build_launch_profile(
+            ProfileId("claude"): lambda session_id, remote_control, _server: build_launch_profile(
                 definition,
                 executable,
                 session_id,

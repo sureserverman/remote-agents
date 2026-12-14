@@ -350,3 +350,58 @@ def test_the_identity_command_refuses_a_relative_interpreter(monkeypatch) -> Non
     except ValueError:
         return
     raise AssertionError("a relative interpreter was accepted")
+
+
+def test_an_owned_server_replaces_the_private_one() -> None:
+    """With an address this service chose, the pane is only a client of that server."""
+    from remote_agents.ports.agent_server import AgentServerAddress
+
+    definition = next(p for p in closed_profiles() if str(p.profile_id) == "opencode")
+    address = AgentServerAddress("http://127.0.0.1:41000", "minted-password")
+
+    profile = build_launch_profile(
+        definition,
+        Path("/tools/opencode"),
+        SessionId.new(),
+        {"PATH": "/tools"},
+        version="opencode v2.5.1",
+        server=address,
+    )
+
+    assert profile.argv[1:3] == ("--server", "http://127.0.0.1:41000")
+    assert profile.argv[3] == "--session"
+    assert profile.environment["OPENCODE_PASSWORD"] == "minted-password"
+
+    private = build_launch_profile(
+        definition,
+        Path("/tools/opencode"),
+        SessionId.new(),
+        {"PATH": "/tools"},
+        version="opencode v2.5.1",
+    )
+    assert private.argv[1] == "--standalone"
+    assert "OPENCODE_PASSWORD" not in private.environment
+
+
+def test_a_served_resume_names_its_conversation_and_the_server() -> None:
+    from remote_agents.domain.conversations import ProviderConversationId
+    from remote_agents.ports.agent_server import AgentServerAddress
+
+    definition = next(p for p in closed_profiles() if str(p.profile_id) == "opencode")
+
+    profile = build_resume_profile(
+        definition,
+        Path("/tools/opencode"),
+        SessionId.new(),
+        ProviderConversationId("ses_conversation"),
+        {"PATH": "/tools"},
+        version="opencode v2.5.1",
+        server=AgentServerAddress("http://127.0.0.1:41001", "pw"),
+    )
+
+    assert profile.argv[1:] == (
+        "--server",
+        "http://127.0.0.1:41001",
+        "--session",
+        "ses_conversation",
+    )

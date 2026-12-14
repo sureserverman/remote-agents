@@ -79,7 +79,7 @@ class _Harness:
             {},
             startup_timeout=0.05,
             resume_profile_factories={
-                _CLAUDE: lambda _s, _c: LaunchProfile(
+                _CLAUDE: lambda _s, _c, _server: LaunchProfile(
                     "/usr/bin/claude", ("/usr/bin/claude", "--resume", "x"), {}, None, ("C-c",)
                 )
             },
@@ -283,7 +283,7 @@ async def test_a_successor_of_a_regular_predecessor_launches_in_the_project(tmp_
     from remote_agents.application.commands import LaunchCommand
 
     harness = _Harness(tmp_path)
-    harness.service._terminal._profile_factories[_CLAUDE] = lambda _s, _r: LaunchProfile(
+    harness.service._terminal._profile_factories[_CLAUDE] = lambda _s, _r, _server: LaunchProfile(
         "/usr/bin/claude", ("/usr/bin/claude",), {}, None, ("C-c",)
     )
     predecessor = await harness.resume(None, "11")
@@ -361,7 +361,7 @@ def _git_top_level(path: Path) -> Path:
 
 
 def _launchable(harness: _Harness) -> None:
-    harness.service._terminal._profile_factories[_CLAUDE] = lambda _s, _r: LaunchProfile(
+    harness.service._terminal._profile_factories[_CLAUDE] = lambda _s, _r, _server: LaunchProfile(
         "/usr/bin/claude", ("/usr/bin/claude",), {}, None, ("C-c",)
     )
 

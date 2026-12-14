@@ -374,7 +374,9 @@ async def test_terminal_builds_a_profile_for_the_actual_generated_session(tmp_pa
     session_id = SessionId.new()
     created_for: list[SessionId] = []
 
-    def profile_factory(received_session_id: SessionId, remote_control: bool) -> LaunchProfile:
+    def profile_factory(
+        received_session_id: SessionId, remote_control: bool, _server=None
+    ) -> LaunchProfile:
         del remote_control
         created_for.append(received_session_id)
         return LaunchProfile(
@@ -416,7 +418,9 @@ async def test_the_written_intent_carries_the_session_environment(tmp_path: Path
     """
     session_id = SessionId.new()
 
-    def profile_factory(received_session_id: SessionId, remote_control: bool) -> LaunchProfile:
+    def profile_factory(
+        received_session_id: SessionId, remote_control: bool, _server=None
+    ) -> LaunchProfile:
         del remote_control
         return build_launch_profile(
             ProfileDefinition(
@@ -543,7 +547,9 @@ async def test_a_launch_asks_the_factory_for_the_remote_control_variant(tmp_path
     session_id = SessionId.new()
     asked: list[tuple[SessionId, bool]] = []
 
-    def profile_factory(received_session_id: SessionId, remote_control: bool) -> LaunchProfile:
+    def profile_factory(
+        received_session_id: SessionId, remote_control: bool, _server=None
+    ) -> LaunchProfile:
         asked.append((received_session_id, remote_control))
         argv = [sys.executable, str(agent), f"ra-{received_session_id}"]
         if remote_control:
@@ -599,7 +605,9 @@ async def test_a_launch_that_asks_for_no_remote_control_says_so_to_the_factory(
     session_id = SessionId.new()
     asked: list[tuple[SessionId, bool]] = []
 
-    def profile_factory(received_session_id: SessionId, remote_control: bool) -> LaunchProfile:
+    def profile_factory(
+        received_session_id: SessionId, remote_control: bool, _server=None
+    ) -> LaunchProfile:
         asked.append((received_session_id, remote_control))
         return LaunchProfile(
             sys.executable,

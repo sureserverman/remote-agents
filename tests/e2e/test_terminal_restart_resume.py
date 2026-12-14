@@ -105,7 +105,9 @@ class Rig:
         gateway = TmuxGateway(self.socket, AsyncTmuxRunner(), intent_directory=self.intents)
         environment = {"PATH": os.environ["PATH"]}
 
-        def resume_profile(_session: SessionId, source: ProviderConversationId) -> LaunchProfile:
+        def resume_profile(
+            _session: SessionId, source: ProviderConversationId, _server=None
+        ) -> LaunchProfile:
             return LaunchProfile(
                 sys.executable,
                 (sys.executable, str(agent), "--resume", source.value),
@@ -113,8 +115,12 @@ class Rig:
                 "READY",
             )
 
-        def opencode_resume(session: SessionId, source: ProviderConversationId) -> LaunchProfile:
-            return build_resume_profile(opencode_definition, opencode, session, source, environment)
+        def opencode_resume(
+            session: SessionId, source: ProviderConversationId, server=None
+        ) -> LaunchProfile:
+            return build_resume_profile(
+                opencode_definition, opencode, session, source, environment, server=server
+            )
 
         launch = LaunchProfile(sys.executable, (sys.executable, str(agent)), environment, "READY")
         self.terminal = TmuxTerminal(

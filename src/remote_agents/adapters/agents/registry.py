@@ -132,6 +132,7 @@ from remote_agents.domain.cli_generation import GENERATIONAL_PROFILES, CliGenera
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.domain.profiles import closed_profiles
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
+from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.agent_usage import (
     AgentLimits,
     AgentUsage,
@@ -429,6 +430,32 @@ def trust_dialog_of(profile_id: ProfileId) -> TrustDialog | None:
         return by_provider[name]
     executables = {str(profile.profile_id): profile.executable for profile in closed_profiles()}
     return by_provider.get(executables.get(name, ""))
+
+
+def profile_servers(
+    executables: Mapping[ProfileId, Path],
+    versions: Mapping[ProfileId, str | None],
+    state_directory: Path,
+    environment: Mapping[str, str],
+) -> dict[str, AgentServers]:
+    """Every profile whose turns run in a server this service starts, keyed by profile.
+
+    A profile is present exactly when its vertical declares one *and* the installed program is
+    the generation that declaration was measured on. Nothing here names a provider's version
+    format: each vertical answers that for itself, and a provider with no server is absent
+    rather than present-and-broken, so a caller's `in` is still the whole question.
+    """
+    from remote_agents.adapters.agents.opencode.server import OpenCodeServer, servable_version
+
+    servers: dict[str, AgentServers] = {}
+    executable = executables.get(ProfileId("opencode"))
+    if executable is not None and servable_version(versions.get(ProfileId("opencode"))):
+        servers["opencode"] = OpenCodeServer(
+            executable=executable,
+            state_directory=state_directory,
+            environment=environment,
+        )
+    return servers
 
 
 def profile_trust_dialogs(

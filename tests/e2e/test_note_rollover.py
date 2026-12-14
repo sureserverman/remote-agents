@@ -134,7 +134,7 @@ async def test_a_note_rollover_on_real_tmux(tmp_path: Path, mode: str, short_pat
         {},
         startup_timeout=10.0,
         profile_factories={
-            PROFILE: lambda session_id, _remote_control: LaunchProfile(
+            PROFILE: lambda session_id, _remote_control, _server: LaunchProfile(
                 sys.executable,
                 (sys.executable, str(agent), str(mode_file), str(database), FACT),
                 {"PATH": os.environ["PATH"], SESSION_ID_VARIABLE: str(session_id)},
