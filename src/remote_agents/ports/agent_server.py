@@ -1,0 +1,57 @@
+"""A provider server this service starts for one managed session and owns.
+
+Some agents run their turns in a process outside the pane: Codex in its shared app-server
+daemon, and OpenCode 2 either in the shared background service or in a private server. Where
+the pane is only a client, the pane cannot be asked what the agent is doing, and it cannot be
+told to answer an ask -- both live on the server.
+
+This port is the narrow part of owning one: an address and a credential for a session, kept
+alive across a pane restart and stopped with the session. It says nothing about which program
+is behind it, what it speaks, or how many the host could run; each vertical implements it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+from remote_agents.domain.models import SessionId
+
+
+@dataclass(frozen=True, slots=True)
+class AgentServerAddress:
+    """Where an owned server listens, and the credential that reaches it.
+
+    Both halves are runtime facts, not configuration: the port is chosen when the server starts
+    and the password is minted with it, so neither is ever read from the operator's files. The
+    password is a secret and is never written to a log, a notification or a decision record.
+    """
+
+    base_url: str
+    password: str
+
+    def __str__(self) -> str:
+        """The base URL alone: a str() of this must never leak the credential."""
+        return self.base_url
+
+
+class AgentServers(Protocol):
+    """One provider's owned servers, keyed by the managed session that owns them."""
+
+    async def ensure(self, session_id: SessionId, folder: Path) -> AgentServerAddress | None:
+        """An address listening for this session, starting one when none answers.
+
+        Returns None when no server could be brought up; the caller then launches the pane
+        the way it did before this port existed, so a provider that cannot be served still
+        starts rather than failing the launch.
+        """
+        ...
+
+    async def address(self, session_id: SessionId) -> AgentServerAddress | None:
+        """The address this session already has and that still answers, or None."""
+        ...
+
+    async def stop(self, session_id: SessionId) -> None:
+        """Stop this session's server and forget it; a session with none is a no-op."""
+        ...
