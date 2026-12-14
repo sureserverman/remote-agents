@@ -51,13 +51,17 @@ def test_codex_events_mean_what_the_drain_said_they_meant() -> None:
 
 def test_opencode_and_cursor_events_mean_what_the_drain_said_they_meant() -> None:
     assert OPENCODE.events["session.idle"].kind is ActivityKind.COMPLETED
+    assert OPENCODE.events["session.execution.succeeded"].kind is ActivityKind.COMPLETED
     assert OPENCODE.events["permission.asked"].kind is ActivityKind.NEEDS_ANSWER
+    assert OPENCODE.events["form.created"].kind is ActivityKind.NEEDS_ANSWER
     assert CURSOR.events["stop"].kind is ActivityKind.COMPLETED
-    # Neither marks turns: no event of theirs ends one (DEC-104).
-    assert not OPENCODE.starts_turn_marker
+    # OpenCode marks turns since 2026-12-14 (its v2 stream has both edges); Cursor does not.
+    assert OPENCODE.starts_turn_marker
+    assert OPENCODE.events["session.execution.started"].turn is TurnEdge.STARTS
+    assert OPENCODE.events["session.execution.interrupted"].turn is TurnEdge.ENDS
+    assert OPENCODE.events["session.execution.failed"].turn is TurnEdge.ENDS
     assert not CURSOR.starts_turn_marker
-    for licence in (OPENCODE, CURSOR):
-        assert all(event.turn is None for event in licence.events.values())
+    assert all(event.turn is None for event in CURSOR.events.values())
 
 
 def test_only_codex_draws_an_approval_title() -> None:

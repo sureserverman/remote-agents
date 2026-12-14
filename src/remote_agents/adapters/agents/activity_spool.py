@@ -229,7 +229,7 @@ def spool_agent_event(
                 agent = safe_session_id(owner)
                 if (
                     agent is not None
-                    and found.conversation_event is None
+                    and not found.conversation_events
                     and turns.owner(session_id) == agent
                 ):
                     conversations = FileConversationMarks(activity_directory)
@@ -239,6 +239,19 @@ def spool_agent_event(
             return 0
         # Ending a marker that was never started is a no-op. Guarded on its own, so a marker
         # that cannot be removed never costs the "finished" record.
+        #
+        # An ending that may also name the conversation is read BEFORE the edge moves the
+        # marker: OpenCode's own completion removes its marker, and a nested run that landed in
+        # somebody else's turn must still be told apart afterwards (DEC-127). Two reads, once
+        # per turn ending, and none on any other event.
+        marker_held: bool | None = None
+        marker_owner: str | None = None
+        if edge is TurnEdge.ENDS and found is not None and event in found.conversation_events:
+            try:
+                marker_held = turns.started_at(session_id) is not None
+                marker_owner = turns.owner(session_id)
+            except Exception:
+                marker_held, marker_owner = True, None
         if edge is TurnEdge.ENDS:
             try:
                 turns.end_if_owned_by(session_id, owner)
@@ -259,21 +272,26 @@ def spool_agent_event(
         if found is not None and found.started_event is not None and event == found.started_event:
             FileStartedMarks(activity_directory).mark(session_id)
             return 0
-        if (
-            found is not None
-            and found.conversation_event is not None
-            and event == found.conversation_event
-        ):
+        if found is not None and found.conversation_events and event in found.conversation_events:
             # The agent's own conversation id, for the resume after a restart; it goes into the
             # mark and no record (`_observed` reads only the licence's fields). The owner rule
             # (DEC-127): an agent that keeps no turn marker marks the session only while no
             # other agent's turn holds it -- a nested agent started by a tool inside a parent's
             # turn inherits the pane's session and must not replace the parent's conversation.
+            # Since OpenCode 2 ends its own marker, a session with no marker counts as free, and
+            # a marker still held must name this very conversation; an ownerless one does not,
+            # so a nested run cannot adopt a marker it did not own.
             # Guarded on its own: it never costs the record.
             try:
                 conversation = safe_session_id(fields.get("session_id"))
-                if conversation is not None and turns.started_at(session_id) is None:
-                    FileConversationMarks(activity_directory).record(session_id, conversation)
+                if conversation is not None:
+                    held = marker_held
+                    holder = marker_owner
+                    if held is None:
+                        held = turns.started_at(session_id) is not None
+                        holder = turns.owner(session_id)
+                    if not held or holder == conversation:
+                        FileConversationMarks(activity_directory).record(session_id, conversation)
             except Exception:
                 pass
         observed = _observed(document, session_id, now(), found)

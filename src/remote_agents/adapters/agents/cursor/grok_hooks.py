@@ -81,7 +81,7 @@ HOOK_LICENCE = HookLicence(
     reports=frozenset({ActivityKind.COMPLETED}),
     admits=_finished_turn,
     once_per_turn_field="promptId",
-    conversation_event="SessionStart",
+    conversation_events=("SessionStart",),
     oversized=_from_prefix,
     prefix_fields=("sessionId", "promptId", "reason"),
 )

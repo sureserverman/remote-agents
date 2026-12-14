@@ -112,21 +112,110 @@ def test_the_opencode_field_allow_lists_are_exactly_what_the_measurement_license
     measurement licensed, and a decision nothing asserts is one the next edit makes silently.
     """
     events = HOOK_LICENCE.events
-    assert set(events) == {"session.idle", "permission.asked"}
-    assert all(f.detail_fields == () and not f.detail_from_tool_input for f in events.values())
+    assert set(events) == {
+        "session.execution.started",
+        "session.execution.succeeded",
+        "session.execution.interrupted",
+        "session.execution.failed",
+        "session.idle",
+        "permission.asked",
+        "form.created",
+    }
+    assert all(not f.detail_from_tool_input for f in events.values())
+    assert {event: f.detail_fields for event, f in events.items() if f.detail_fields} == {
+        "permission.asked": ("detail",),
+        "form.created": ("detail",),
+    }
     assert all(f.discriminating_fields == () for f in events.values())
     assert {event: f.ask_fields for event, f in events.items() if f.ask_fields} == {
         "permission.asked": ("permission",)
     }
 
     licensed = {name for f in events.values() for name in f.ask_fields}
-    for refused in ("patterns", "metadata", "always", "tool", "id", "sessionID", "message"):
+    for refused in (
+        "patterns",
+        "metadata",
+        "always",
+        "tool",
+        "id",
+        "sessionID",
+        "message",
+        "save",
+        "resources",
+    ):
         assert refused not in licensed, f"{refused} is not licensed by the measurement"
 
 
+def test_an_ask_carries_the_command_the_owner_is_approving() -> None:
+    """OD-3 (2026-12-13) amends DEC-076: the command is the ask's detail, as for Claude/Codex."""
+    observed = _opencode(
+        {
+            "hook_event_name": "permission.asked",
+            "permission": "shell",
+            "detail": "echo proof",
+        }
+    )
+
+    assert observed is not None
+    assert observed.ask == "shell"
+    assert observed.detail == "echo proof"
+
+
+def test_an_ask_detail_that_is_not_text_is_dropped_rather_than_rendered() -> None:
+    for value in (7, ["echo proof"], {"command": "echo proof"}, None):
+        observed = _opencode(
+            {"hook_event_name": "permission.asked", "permission": "shell", "detail": value}
+        )
+        assert observed is not None, "an unreadable detail must not cost the notification"
+        assert observed.detail is None
+
+
+def test_a_long_ask_detail_is_bounded_on_the_way_to_disk() -> None:
+    observed = _opencode(
+        {"hook_event_name": "permission.asked", "permission": "shell", "detail": "x" * 5000}
+    )
+
+    assert observed is not None and observed.detail is not None
+    assert len(observed.detail) < 5000
+
+
+def test_a_form_ask_carries_its_question_and_no_answer_menu() -> None:
+    observed = _opencode(
+        {"hook_event_name": "form.created", "detail": "Which target should the drill use?"}
+    )
+
+    assert observed is not None
+    assert observed.event == "form.created"
+    assert observed.detail == "Which target should the drill use?"
+    assert observed.ask is None, "a form is not one of the tool classes this table names"
+
+
+def test_the_turn_events_are_admitted_and_write_no_record() -> None:
+    """A start and a non-finishing end move the marker; neither is an observation."""
+    for event in (
+        "session.execution.started",
+        "session.execution.interrupted",
+        "session.execution.failed",
+    ):
+        assert _opencode({"hook_event_name": event}) is None
+
+
 def test_the_admitted_events_are_exactly_the_ones_the_provider_declares() -> None:
-    """The spool and the installed-event declaration are the same two names, or one is wrong."""
+    """Every subscription is admitted under its own wire name, and nothing else is admitted.
+
+    Pinned rather than derived from `INSTALLED_EVENTS` alone: a subscription whose record name
+    drifts out of the licence is admitted by neither and fails open -- silently.
+    """
     assert frozenset(HOOK_LICENCE.events) == frozenset(INSTALLED_EVENTS)
+    assert set(HOOK_LICENCE.events) == {
+        "session.idle",
+        "session.execution.started",
+        "session.execution.succeeded",
+        "session.execution.interrupted",
+        "session.execution.failed",
+        "permission.asked",
+        "form.created",
+    }
 
 
 def test_every_other_event_type_is_refused_at_the_spool_too() -> None:

@@ -91,16 +91,20 @@ def _session_idle_branch(code: str) -> str:
     return code[start:] if following == -1 else code[start:following]
 
 
-def test_the_one_licensed_session_id_is_read_only_at_session_idle() -> None:
-    """The amended licence admits `properties.sessionID` on `session.idle` alone. Named once,
-    inside that branch: a read anywhere else (a `permission.asked` payload, say) is the widening
-    the licence still refuses."""
+def test_the_one_licensed_session_id_is_read_only_at_its_two_admitted_places() -> None:
+    """`sessionID` is licensed twice: on v1's `session.idle` branch, and once in the v2 guard
+    that drops every event belonging to another session. Named anywhere else -- reading a
+    `permission.asked` payload's session, say -- is the widening the licence still refuses."""
     code = _code(plugin_source(_COMMAND))
 
     legacy, current = code.split("export default {")
     assert legacy.count("sessionID") == 1
-    assert current.count("sessionID") == 1
-    assert "!types.includes(event.type) || event.data?.sessionID !== root" in current
+    # Two reads, both in `sessionOf`: the top-level id every admitted event carries, and the
+    # one a form carries inside `form`. The guard calls `sessionOf` rather than reading either.
+    assert current.count("sessionID") == 2
+    assert "return data.form && data.form.sessionID;" in current
+    assert "return data.sessionID;" in current
+    assert "if (sessionOf(event) !== root) continue;" in current
     assert "properties.sessionID" in _session_idle_branch(code)
 
 

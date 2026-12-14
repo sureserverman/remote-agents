@@ -43,9 +43,9 @@ def _event_names() -> set[str]:
         if licence is None:
             continue
         names |= set(licence.events)
-        names |= {
-            name for name in (licence.started_event, licence.conversation_event) if name is not None
-        }
+        names |= set(licence.conversation_events)
+        if licence.started_event is not None:
+            names.add(licence.started_event)
     return names
 
 

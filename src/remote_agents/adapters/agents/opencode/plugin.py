@@ -229,23 +229,76 @@ export default {
     const root = process.env.REMOTE_AGENTS_OPENCODE_SESSION;
     if (!process.env[SESSION_VARIABLE] || !root || !SESSION_TOKEN.test(root)) return;
     const controller = new AbortController();
-    const types = ["session.execution.succeeded", "permission.asked"];
+    // Turn edges, the ask, and the form. Measured 2026-12-14 on 2.5.1
+    // (`docs/acceptance-2026-12-14-opencode-events.md`): `execution.started` and `succeeded`
+    // delimit one turn, `interrupted` and `failed` end one without a completion, a permission
+    // ask names its action class and carries the command in `resources[0]`, and a form ask
+    // carries typed fields. Each record keeps the event's own wire name: the licence admits
+    // installed names, so normalizing here would deliver a name nothing admits.
+    const types = [
+      "session.execution.started",
+      "session.execution.succeeded",
+      "session.execution.interrupted",
+      "session.execution.failed",
+      "permission.asked",
+      "form.created",
+    ];
+    const recordFor = (event) => {
+      const data = event.data;
+      // The event's own wire name is the record's name. Normalizing here would put a name in
+      // the record that no installed event delivers, which the provider contract refuses --
+      // and rightly, since that is how a rename silently stops being admitted.
+      if (event.type === "session.execution.started") {
+        return {hook_event_name: "session.execution.started", session_id: root};
+      }
+      if (event.type === "session.execution.succeeded") {
+        return {hook_event_name: "session.execution.succeeded", session_id: root};
+      }
+      if (event.type === "session.execution.interrupted") {
+        return {hook_event_name: "session.execution.interrupted", session_id: root};
+      }
+      if (event.type === "session.execution.failed") {
+        return {hook_event_name: "session.execution.failed", session_id: root};
+      }
+      if (event.type === "permission.asked") {
+        // `resources[0]` is the command the owner is being asked about; the class stays in
+        // `permission` and is never rendered by the spool. Nothing else on the ask is read.
+        const resources = data.resources;
+        const detail =
+          Array.isArray(resources) && typeof resources[0] === "string" ? resources[0] : undefined;
+        return typeof data.action === "string"
+          ? {hook_event_name: "permission.asked", permission: data.action, detail}
+          : {hook_event_name: "permission.asked", detail};
+      }
+      // `form.created`: the first field's description, else its title. The options are a menu
+      // and stay out, exactly as an `AskUserQuestion`'s options do for Claude.
+      const form = data.form;
+      const fields = form && Array.isArray(form.fields) ? form.fields : [];
+      const first = fields[0] || {};
+      const detail =
+        typeof first.description === "string" && first.description
+          ? first.description
+          : typeof first.title === "string"
+            ? first.title
+            : undefined;
+      return {hook_event_name: "form.created", detail};
+    };
+    // Where each event names its session. A form puts it one level down, inside `form`;
+    // every other admitted event carries it at the top. Measured 2026-12-14.
+    const sessionOf = (event) => {
+      const data = event.data;
+      if (!data) return undefined;
+      if (event.type === "form.created") return data.form && data.form.sessionID;
+      return data.sessionID;
+    };
     const consume = async () => {
       for await (const event of ctx.event.subscribe({types, signal: controller.signal})) {
-        if (!types.includes(event.type) || event.data?.sessionID !== root) continue;
-        let record;
-        if (event.type === "session.execution.succeeded") {
-          record = {hook_event_name: "session.idle", session_id: root};
-        } else {
-          const action = event.data.action;
-          record = typeof action === "string"
-            ? {hook_event_name: "permission.asked", permission: action}
-            : {hook_event_name: "permission.asked"};
-        }
+        if (!types.includes(event.type)) continue;
+        if (sessionOf(event) !== root) continue;
         // The private server terminates async children as soon as a headless turn ends.
         // Complete this small local write before yielding that final event back to it.
         spawnSync(COMMAND[0], COMMAND.slice(1), {
-          input: JSON.stringify(record), stdio: ["pipe", "ignore", "ignore"],
+          input: JSON.stringify(recordFor(event)), stdio: ["pipe", "ignore", "ignore"],
           timeout: WAIT_MILLISECONDS, killSignal: "SIGKILL",
         });
       }

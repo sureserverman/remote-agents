@@ -1144,13 +1144,14 @@ this. The terminal never does.
   `resume <id>` / `--session <id>` of its last conversation, in its worktree if it had one,
   labelled *resumed after restart*. The conversation is the agent's own id, which the hook writes
   at each turn's start to `~/.local/state/remote-agents/activity/conversations/<session>`. With
-  no such mark, the session's `resume_source_id` is used. OpenCode has no turn-start hook: its
-  plugin writes the mark when a turn ends, from OpenCode's own session id; a sub-agent's session
-  is never marked, nor is an `opencode run` started inside another agent's running turn. That
-  needs the plugin from v0.71.0, so run `remote-agents install-agent-hooks` after upgrading;
-  until then `doctor` prints `OpenCode plugin out of date`. Sessions that were in the middle of a
-  turn are then sent the same one-line nudge as a session resumed after a usage limit. Idle ones
-  are resumed and left alone.
+  no such mark, the session's `resume_source_id` is used. OpenCode's plugin writes the mark when
+  a turn ends, from OpenCode's own session id; on OpenCode 2 it also marks the turn's start, so a
+  turn interrupted by a crash is known to have been running. A sub-agent's session is never
+  marked, nor is an `opencode run` started inside another agent's running turn. That needs the
+  plugin this build generates, so run `remote-agents install-agent-hooks` after upgrading; until
+  then `doctor` prints `OpenCode plugin out of date`. Sessions that were in the middle of a turn are
+  then sent the same one-line nudge as a session resumed after a usage limit. Idle ones are
+  resumed and left alone.
   **A turn that survived is left alone (DEC-142).** If tmux alone crashes while a Codex turn
   runs, the turn goes on in Codex's daemon, which every managed Codex shares (DEC-139), and the
   resumed pane shows it running (`• Working (12s • esc to interrupt)`). Nothing is typed into it, and the

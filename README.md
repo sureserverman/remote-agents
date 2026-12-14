@@ -409,7 +409,10 @@ operator runbook's *What each notification means* lists them. `claude`, `codex`,
 the four, through its `stop` hook: it has finished. OpenCode joined
 on 2026-09-06 through a generated plugin rather than a hook command, and reports two of the
 four: it has finished, and it is waiting for an answer. Its completion carries no closing
-sentence, permanently — the event it comes from has no field that could hold one. It speaks
+sentence, permanently — the event it comes from has no field that could hold one. On OpenCode 2
+it also marks a turn at its start and its end, so a restart knows a turn was interrupted and the
+relay knows one is running, and an ask carries what is being approved: a permission ask names
+the command, and a form ask carries its question. v1 keeps what it had.
 only about a session that is still live, and only when
 there is something to do about it: an agent reporting after the owner has already stopped its
 session is telling them their own action back. **One session gets one message, not one per
@@ -452,7 +455,10 @@ OpenCode installs a generated plugin instead of hook commands, with
 the plugin file as well as its `opencode.json` entry. It reports `completed` and `needs_answer`,
 claims neither limit kind for the same reason Codex does not, and its `completed` carries no
 closing sentence — the event has no field that could hold one, so that is permanent rather than
-pending.
+pending. On OpenCode 2 the plugin subscribes to the turn's two edges and both ways a turn ends
+without finishing, and admits the command on a permission ask and the question on a form ask
+(DEC-076 as amended 2026-12-13); an interrupted or failed turn ends its marker and announces
+nothing.
 Cursor Agent installs a `stop` entry into its user-level `~/.cursor/hooks.json` with
 `remote-agents install-agent-hooks --provider cursor`, beside any hooks already there; `--remove`
 takes out only that entry. It reports a finished turn, which is what lets the prompt relay queue a

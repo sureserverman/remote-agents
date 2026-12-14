@@ -358,12 +358,15 @@ class HookLicence:
     and a limit stop is read off its pane instead (`application.limit_stops`).
     """
 
-    conversation_event: str | None = None
-    """The admitted event whose payload `session_id` is the agent's own conversation id, or None.
+    conversation_events: tuple[str, ...] = ()
+    """The admitted events whose payload `session_id` is the agent's own conversation id.
 
-    OpenCode's alone: its plugin sends no turn start, so a turn-start mark is never written for
-    it, and its `session.idle` carries OpenCode's session id instead (BL-134). The spool writes
-    the conversation mark from it, under `safe_session_id`, and keeps it out of the record.
+    Empty for every provider but OpenCode (BL-134) and Grok (`SessionStart`). The spool writes
+    the conversation mark from one, under `safe_session_id`, and keeps it out of the record.
+
+    **A tuple since 2026-12-14**, because OpenCode names the same fact on two events: v1's
+    `session.idle` and v2's `session.execution.succeeded`. One field could only have admitted
+    one of them, and the other generation would have lost its restart handle silently.
     """
 
     started_event: str | None = None
@@ -396,7 +399,7 @@ class HookLicence:
     nested `grok` a tool started in the same pane, which inherits the pane's variable. So an
     end records only when its `session_id` is the session's conversation, and the first time
     this field's value ends a turn (remembered for a week). A child's end and a duplicate
-    record nothing. The conversation comes from `conversation_event`, recorded while no turn
+    record nothing. The conversation comes from `conversation_events`, recorded while no turn
     holds the session, so a turn marker the screen read ended early costs no completion.
     """
 

@@ -385,12 +385,15 @@ def test_v2_subscription_routes_only_the_managed_root(tmp_path):
 import plugin from "./index.mjs";
 const events = [
   ["permission.asked", "ses_unrelated"], ["session.execution.succeeded", "ses_child"],
+  ["session.execution.started", "ses_root"], ["session.execution.interrupted", "ses_root"],
   ["session.execution.failed", "ses_root"], ["session.execution.succeeded", "ses_root"],
-  ["permission.asked", "ses_root"]
+  ["permission.asked", "ses_root"], ["form.created", "ses_root"]
 ];
 const ctx = { event: { async *subscribe() {
   for (const [type, sessionID] of events)
-    yield {type, data: {sessionID, action: "shell", resources: ["private fixture"]}};
+    yield {type, data: type === "form.created"
+      ? {form: {sessionID, fields: [{description: "Which target?", title: "Target"}]}}
+      : {sessionID, action: "shell", resources: ["private fixture"]}};
 }}};
 const cleanup = plugin.setup(ctx);
 if (cleanup) await cleanup();
@@ -405,6 +408,10 @@ if (cleanup) await cleanup();
         timeout=10,
     )
     assert [json.loads(row) for row in records.read_text().splitlines()] == [
-        {"hook_event_name": "session.idle", "session_id": "ses_root"},
-        {"hook_event_name": "permission.asked", "permission": "shell"},
+        {"hook_event_name": "session.execution.started", "session_id": "ses_root"},
+        {"hook_event_name": "session.execution.interrupted", "session_id": "ses_root"},
+        {"hook_event_name": "session.execution.failed", "session_id": "ses_root"},
+        {"hook_event_name": "session.execution.succeeded", "session_id": "ses_root"},
+        {"hook_event_name": "permission.asked", "permission": "shell", "detail": "private fixture"},
+        {"hook_event_name": "form.created", "detail": "Which target?"},
     ]

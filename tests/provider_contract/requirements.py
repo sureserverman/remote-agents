@@ -99,7 +99,10 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             UNSUPPORTED,
             "opencode has no remote control; the registry declares None",
         ),
-        "activity": (SUPPORTED, "hook licence: the plugin's two dotted events"),
+        "activity": (
+            SUPPORTED,
+            "hook licence: v1's two dotted events, v2's turn edges and form ask",
+        ),
         "trust_dialog": (
             UNSUPPORTED,
             "opencode raises no folder-trust dialog at all; the registry declares None",
