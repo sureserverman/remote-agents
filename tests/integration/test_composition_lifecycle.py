@@ -1194,6 +1194,9 @@ async def test_service_shutdown_reports_usage_closed_within_the_bounded_timeout(
         async def managed_observations(self) -> tuple:
             return ()
 
+        async def sweep_servers(self, live) -> None:  # noqa: ANN001 - test double
+            return None
+
     def composition(close_usage_readers):
         boundary = build_private_bot(
             7, 11, backend=backend_for(close_usage_readers=close_usage_readers)
@@ -1396,6 +1399,9 @@ def _held_launch_composition(store, locks, held: asyncio.Event, started: asyncio
         async def managed_observations(self) -> tuple:
             return ()
 
+        async def sweep_servers(self, live) -> None:  # noqa: ANN001 - test double
+            return None
+
     terminal = _HeldTerminal()
     sessions = SessionService(store, terminal, locks=locks)
 
@@ -1535,6 +1541,9 @@ async def test_shutdown_abandons_an_enable_holding_the_codex_lock_after_the_drai
         async def managed_observations(self) -> tuple:
             return ()
 
+        async def sweep_servers(self, live) -> None:  # noqa: ANN001 - test double
+            return None
+
     connection = open_database(tmp_path / "sessions.sqlite3")
     try:
         store = SQLiteSessionStore(connection)
@@ -1600,6 +1609,9 @@ async def test_a_reconciliation_pass_sweeps_the_ended_sessions_usage_records(
     class _Terminal:
         async def managed_observations(self) -> tuple:
             return ()
+
+        async def sweep_servers(self, live) -> None:  # noqa: ANN001 - test double
+            return None
 
     connection = open_database(tmp_path / "sessions.sqlite3")
     try:
