@@ -302,28 +302,6 @@ class SettingsScreens(ScreenActions):
             await pairing.disable()
         return await self.pairing_reply()
 
-    async def pairing_link_reply(self, *, remote: bool = False) -> RenderedMessage:
-        """Mint one link and show it once. Nothing here stores or repeats it."""
-        pairing = self.backend.host_pairing
-        if pairing is None:
-            return self._message("OpenCode pairing is unavailable on this host.")
-        link = await pairing.pair(remote=remote)
-        if link is None:
-            return self._message(
-                "No link was minted — the service refused. Start it, then try again.",
-                back=self._callback("pair.open", "pair"),
-                back_label="‹ Back to pairing",
-            )
-        shown = "It also exposes this machine to the internet." if remote else ""
-        return self._message(
-            "<b>One-time link</b>\n"
-            f"<code>{escape(link.url)}</code>\n"
-            "It works once and expires in five minutes. "
-            f"{escape(shown)}",
-            back=self._callback("pair.open", "pair"),
-            back_label="‹ Back to pairing",
-        )
-
     def pairing_remote_confirm_reply(self) -> RenderedMessage:
         """Ask before exposing the machine, in the words the exposure deserves."""
         return self._message(

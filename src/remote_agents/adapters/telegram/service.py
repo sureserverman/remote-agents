@@ -1323,6 +1323,17 @@ class PrivateBotBoundary:
             if state.action == "host.remote.pair":
                 await self._send_pairing_code(query, token=query.data or "", message_id=message_id)
                 return
+            # The same shape for OpenCode's link, for the same two reasons: `protect_content`
+            # is a `sendMessage` parameter, and a secret must not be edited into the message
+            # this bot keeps rewriting.
+            if state.action in {"pair.link", "pair.remote.yes"}:
+                await self._send_pairing_link(
+                    query,
+                    token=query.data or "",
+                    message_id=message_id,
+                    remote=state.action == "pair.remote.yes",
+                )
+                return
             if state.action in _TEXT_ENTRY_ACTIONS:
                 await self._begin_guided_text_entry(query, state.action, state.entity_id)
                 return
@@ -1410,12 +1421,8 @@ class PrivateBotBoundary:
             return _reply_arguments(await self.settings.pairing_reply())
         if action in {"pair.start", "pair.stop"}:
             return _reply_arguments(await self.settings.pairing_action_reply(action))
-        if action == "pair.link":
-            return _reply_arguments(await self.settings.pairing_link_reply())
         if action == "pair.remote":
             return _reply_arguments(self.settings.pairing_remote_confirm_reply())
-        if action == "pair.remote.yes":
-            return _reply_arguments(await self.settings.pairing_link_reply(remote=True))
         if action == "limits.page":
             return _reply_arguments(await self.sessions.limits_reply(int(entity_id)))
         if action in {"nav.home", "nav.refresh"}:
@@ -1909,6 +1916,65 @@ class PrivateBotBoundary:
         # then it is a live secret sitting in a chat history, so it is released on the owner's
         # next interaction the way a captured document is released when its session leaves the
         # screen -- the same mechanism, for a stronger reason.
+        self._pairing_message = await self.view.send_apart(query.get_bot(), arguments)
+
+    async def _send_pairing_link(self, query, *, token: str, message_id: int, remote: bool) -> None:
+        """Mint one OpenCode link and send it once, apart from every remembered screen.
+
+        The link is a credential for every session the shared service owns, so it follows the
+        Codex code's path exactly: a protected `sendMessage` with no keyboard under it, never
+        an edit of the live view, and no copy in this process after it is sent.
+        """
+        pairing = self.backend.host_pairing
+        if pairing is None:
+            await self._render(query, _reply_arguments(await self.settings.pairing_reply()))
+            return
+        if not self.callbacks.claim_mutation(
+            token,
+            owner_id=self.owner_user_id,
+            chat_id=self.owner_chat_id,
+            message_id=message_id,
+        ):
+            await self._render(
+                query, _reply_arguments(self._message("That action has already run."))
+            )
+            return
+        reading = await pairing.reading()
+        if reading.state.value != "serving":
+            # Nothing is minted against a service that is not answering: the link would reach
+            # nothing, which reads as a broken feature rather than an action never offered.
+            await self._render(query, _reply_arguments(await self.settings.pairing_reply()))
+            return
+        link = await pairing.pair(remote=remote)
+        # The safe screen acknowledges the press first, so the link is the last thing in the
+        # chat and no later redraw pushes it up.
+        await self._render(query, _reply_arguments(await self.settings.pairing_reply()))
+        if link is None:
+            await self.view.send_apart(
+                query.get_bot(),
+                _reply_arguments(
+                    render_message(
+                        "No link was minted — the service refused. Nothing changed.",
+                    )
+                ),
+            )
+            return
+        exposure = (
+            "\nIt also exposes this machine to the internet: anyone who opens it can drive "
+            "every session the service serves until it expires."
+            if remote
+            else ""
+        )
+        arguments = _reply_arguments(
+            render_message(
+                "<b>OpenCode pairing link</b>\n"
+                f"<code>{escape(link.url)}</code>\n\n"
+                "It works once and expires in five minutes. Do not forward it."
+                f"{exposure}\n"
+                "<b>This message removes itself</b> the next time you use this bot.",
+            ),
+            protect_content=True,
+        )
         self._pairing_message = await self.view.send_apart(query.get_bot(), arguments)
 
     async def _host_remote_block(self) -> str:

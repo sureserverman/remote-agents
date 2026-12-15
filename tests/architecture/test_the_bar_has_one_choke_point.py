@@ -44,7 +44,7 @@ _TELEGRAM = _ADAPTERS / "telegram"
 _EXPECTED_CALLS = {
     "notifications.py": (1, "an activity notification is a message, not a screen (DEC-031)"),
     "service.py": (
-        3,
+        5,
         "`_message` itself, which is where the bar is appended; the pending screen, which "
         "drops its keyboard so a wait cannot be pressed into a second launch; and the "
         "pairing-code reply, whose entire content is a live secret -- a keyboard under it "

@@ -33,8 +33,14 @@ _LOG = logging.getLogger(__name__)
 #: one bounded call rather than a stuck surface.
 CALL_TIMEOUT_SECONDS = 10.0
 
-#: The first URL in a command's output: the link, when one was minted.
-_LINK = re.compile(r"https?://[^\s]+")
+#: The connect URL and nothing else. The review's finding was a first-URL parse: any other URL
+#: a newer CLI printed above the link would have been taken for it. The route is the contract.
+_LINK = re.compile(r"https?://[^\s]*/auth/connect/[^\s]+")
+
+#: Any URL at all: `service status` answers with the service's own address when it is up, and
+#: that address is not a connect route. Kept apart from `_LINK` so tightening one cannot make
+#: a running service read as stopped.
+_ANY_URL = re.compile(r"https?://[^\s]+")
 
 
 #: One command's (exit status, stdout+stderr), so a test can answer without a process.
@@ -71,7 +77,7 @@ class OpenCodePairing:
         status, output = await self._run("service", "status")
         if status != 0:
             return PairingReading(PairingState.UNREACHABLE, remote_route)
-        if _LINK.search(output) is not None:
+        if _ANY_URL.search(output) is not None:
             return PairingReading(PairingState.SERVING, remote_route)
         if "stopped" in output.lower():
             return PairingReading(PairingState.STOPPED, remote_route)

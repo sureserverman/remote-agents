@@ -105,3 +105,43 @@ def test_the_two_switches_run_the_service_verbs(tmp_path: Path) -> None:
         ("/tools/opencode", "service", "start"),
         ("/tools/opencode", "service", "stop"),
     ]
+
+
+def test_the_link_is_taken_by_its_route_not_as_the_first_url(tmp_path: Path) -> None:
+    """A newer CLI printing anything above the link must not have that read as the link."""
+    output = f"  Upgrade available: https://example.invalid/download\n\n  {_LINK}\n"
+    pairing, _ = _pairing(tmp_path, pair=(0, output))
+
+    link = asyncio.run(pairing.pair(remote=False))
+
+    assert link is not None and link.url == _LINK
+
+
+def test_output_without_a_connect_route_mints_nothing(tmp_path: Path) -> None:
+    pairing, _ = _pairing(tmp_path, pair=(0, "  http://127.0.0.1:49374/other\n"))
+
+    assert asyncio.run(pairing.pair(remote=False)) is None
+
+
+def test_the_link_never_prints_through_its_own_repr(tmp_path: Path) -> None:
+    pairing, _ = _pairing(tmp_path)
+    link = asyncio.run(pairing.pair(remote=False))
+
+    assert link is not None
+    assert _LINK not in repr(link)
+    assert _LINK not in str(link)
+
+
+def test_minting_and_reading_write_no_log_record_with_the_link(tmp_path: Path, caplog) -> None:
+    import logging
+
+    pairing, _ = _pairing(tmp_path, status=(0, _LINK), pair=(0, _LINK))
+    with caplog.at_level(logging.DEBUG):
+        asyncio.run(pairing.reading())
+        asyncio.run(pairing.pair(remote=True))
+        asyncio.run(pairing.enable())
+        asyncio.run(pairing.disable())
+
+    for record in caplog.records:
+        assert _LINK not in record.getMessage()
+        assert _LINK not in str(record.args or "")

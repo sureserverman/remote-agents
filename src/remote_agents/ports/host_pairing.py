@@ -12,7 +12,7 @@ states the exposure in its own sentence (DEC-043).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Protocol
 
@@ -41,7 +41,8 @@ class PairingReading:
 class PairingLink:
     """A one-time link. It expires by the provider's own rule and is shown once."""
 
-    url: str
+    url: str = field(repr=False)
+    """The link itself: a credential. `repr=False`, so no log line or traceback carries it."""
 
 
 class HostPairing(Protocol):

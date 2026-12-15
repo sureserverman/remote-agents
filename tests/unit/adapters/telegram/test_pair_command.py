@@ -46,6 +46,18 @@ class _Pairing:
         return PairingLink("http://127.0.0.1:49374/auth/connect/redacted")
 
 
+def _record_apart(boundary) -> list[dict]:
+    """Replace the live view's `send_apart` with a recorder; return what it receives."""
+    sent: list[dict] = []
+
+    async def send_apart(_bot: object, arguments: dict) -> int:
+        sent.append(arguments)
+        return 900 + len(sent)
+
+    boundary.view.send_apart = send_apart
+    return sent
+
+
 def _boundary(pairing: object | None):
     return build_private_bot(OWNER, CHAT, backend=replace(backend_for(), host_pairing=pairing))
 
@@ -103,17 +115,25 @@ async def test_starting_the_service_answers_with_the_reading_that_followed() -> 
     assert any("Pair a phone" in label for label in _labels(chat.messages[anchor]))
 
 
-async def test_a_link_is_shown_once_and_names_its_expiry() -> None:
+async def test_a_link_is_sent_once_in_a_protected_message_and_never_draws() -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     pairing = _Pairing(PairingState.SERVING)
     boundary = _boundary(pairing)
+    sent_messages = _record_apart(boundary)
     anchor = await _pair_screen(chat, boundary)
 
     await boundary.callback(chat.press(_token(chat.messages[anchor], "Pair a phone")), None)
 
-    text = unescape(chat.messages[anchor].text)
-    assert "http://127.0.0.1:49374/auth/connect/redacted" in text
-    assert "expires in five minutes" in text
+    links = [item for item in sent_messages if "auth/connect" in item["text"]]
+    assert len(links) == 1, "one press, one link"
+    sent = links[0]
+    assert sent["protect_content"] is True
+    assert "http://127.0.0.1:49374/auth/connect/redacted" in sent["text"]
+    assert not getattr(sent.get("reply_markup"), "inline_keyboard", ()), (
+        "nothing under the link can re-send it"
+    )
+    assert "expires in five minutes" in sent["text"]
+    assert "auth/connect" not in unescape(chat.messages[anchor].text), "the screen never holds it"
     assert pairing.paired == [False], "a local link is minted without the exposure"
 
 
@@ -121,6 +141,7 @@ async def test_the_exposure_is_asked_before_it_is_used() -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     pairing = _Pairing(PairingState.SERVING)
     boundary = _boundary(pairing)
+    sent_messages = _record_apart(boundary)
     anchor = await _pair_screen(chat, boundary)
 
     await boundary.callback(chat.press(_token(chat.messages[anchor], "internet access")), None)
@@ -129,10 +150,14 @@ async def test_the_exposure_is_asked_before_it_is_used() -> None:
     assert "Expose this machine to the internet?" in text
     assert pairing.paired == [], "nothing is exposed by opening the question"
 
+    assert pairing.paired == []
+
     await boundary.callback(chat.press(_token(chat.messages[anchor], "Expose and pair")), None)
 
-    assert pairing.paired == [True]
-    assert "auth/connect/redacted" in unescape(chat.messages[anchor].text)
+    assert pairing.paired[-1] is True
+    links = [item for item in sent_messages if "auth/connect" in item["text"]]
+    assert len(links) == 1
+    assert "exposes this machine to the internet" in links[0]["text"]
 
 
 async def test_a_host_with_no_pairing_says_so() -> None:
