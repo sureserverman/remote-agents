@@ -53,6 +53,7 @@ from remote_agents.adapters.tui.screens import (
     ResumeProfilesScreen,
     ResumeProjectsScreen,
     SessionDetailScreen,
+    SessionFormScreen,
     SessionsPaneScreen,
     SessionsScreen,
     SettingsScreen,
@@ -93,6 +94,7 @@ from remote_agents.domain.models import (
 )
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import PairingCode, RemoteControlState
+from remote_agents.ports.agent_control import FormField, FormOption, PendingForm
 
 _PROJECT = CatalogProject("opaque-existing", "existing", "infra", "Registered")
 _SESSION_ID = SessionId.new()
@@ -147,6 +149,21 @@ async def _save_permission(_preset: PermissionPreset | None) -> None:
     pass
 
 
+def _one_field_form() -> PendingForm:
+    return PendingForm(
+        form_id="frm_chrome",
+        title="Questions",
+        fields=(
+            FormField(
+                key="q0",
+                type="string",
+                title="Target",
+                options=(FormOption("local", "Local machine"),),
+            ),
+        ),
+    )
+
+
 def _context(*, console_hosted: bool) -> TuiContext:
     return replace(
         TuiContext(
@@ -190,6 +207,7 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
     LimitsPaneScreen: LimitsPaneScreen,
     FeedScreen: FeedScreen,
     SessionDetailScreen: lambda: SessionDetailScreen(str(_SESSION_ID)),
+    SessionFormScreen: lambda: SessionFormScreen(str(_SESSION_ID), _one_field_form()),
     RenameScreen: lambda: RenameScreen(str(_SESSION_ID)),
     InspectScreen: lambda: InspectScreen("some output"),
     SettingsScreen: SettingsScreen,

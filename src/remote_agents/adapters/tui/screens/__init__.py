@@ -31,6 +31,7 @@ from remote_agents.adapters.tui.screens.dashboard import (
     ProjectsPaneScreen,
 )
 from remote_agents.adapters.tui.screens.feed import FeedScreen
+from remote_agents.adapters.tui.screens.form import SessionFormScreen
 from remote_agents.adapters.tui.screens.launch import LaunchModeScreen, ProfilesScreen
 from remote_agents.adapters.tui.screens.permissions import PermissionsScreen
 from remote_agents.adapters.tui.screens.project import (
@@ -83,6 +84,7 @@ ALL_SCREENS = (
     ProjectReviewScreen,
     SessionsScreen,
     SessionDetailScreen,
+    SessionFormScreen,
     RenameScreen,
     InspectScreen,
     ResumeProjectsScreen,
@@ -121,6 +123,7 @@ __all__ = [
     "ScheduleScreen",
     "SchedulesScreen",
     "SessionDetailScreen",
+    "SessionFormScreen",
     "SessionsPaneScreen",
     "SessionsScreen",
     "SettingsScreen",

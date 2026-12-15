@@ -61,6 +61,7 @@ from remote_agents.application.session_actions import (
     remote_control_target,
     rollover_outcome,
 )
+from remote_agents.application.session_form import answerable_form
 from remote_agents.application.session_views import (
     SessionGit,
     agent_said,
@@ -2019,6 +2020,7 @@ class SessionDetailScreen(ChoiceScreen):
         said = await self._agent_said(record)
         marked = await self._context_mark(record)
         waits = await owner_dialog(self.services.backend.sessions, record)
+        form = await self._pending_form(record)
         if not self.showing:
             return
         # The name goes to the header and the state's meaning to the status line. They were
@@ -2053,7 +2055,7 @@ class SessionDetailScreen(ChoiceScreen):
             f"State: {record.state.value}. {explain_state(record.state, record.orphan_provenance)}"
             + permission_fact
         )
-        entries = self.detail_entries(record, rollover, git, said, marked, waits)
+        entries = self.detail_entries(record, rollover, git, said, marked, waits, form)
         # The git and agent-said rows are facts: the cursor rests on the first row that does
         # something, so enter on a fresh detail copies the attach command as it always did.
         facts = sum(1 for key, _ in entries if key in FACT_ENTRIES)
@@ -2123,6 +2125,7 @@ class SessionDetailScreen(ChoiceScreen):
         said: str | None = None,
         marked: str | None = None,
         waits: str | None = None,
+        form=None,
     ) -> tuple[tuple[str, str], ...]:
         """The actions this session offers, taken from the policy and not decided here.
 
@@ -2147,6 +2150,11 @@ class SessionDetailScreen(ChoiceScreen):
         # this console shows, and nothing here presses on it. A fact row, the bot's `dialog`.
         if waits is not None:
             entries.append((OWNER_DIALOG_ENTRY, waits))
+        # A question that only a pane can answer is a fact too, in the bot's words: the form is
+        # pending but this project has no measured way to fill it (several values, or nothing
+        # to fill), so the row says so rather than offering a press that would refuse itself.
+        if form is not None and not answerable_form(form):
+            entries.append((FORM_PANE_ENTRY, "waits on a question - answer it in its pane"))
         entries.extend(git_entries(git))
         # Then the agent's own words, under their label (BL-122): the bot draws the same line
         # after its facts. A fact row too; choosing it does nothing.
@@ -2155,6 +2163,11 @@ class SessionDetailScreen(ChoiceScreen):
         # The owner's threshold mark, a fact like the git row (BL-119).
         if marked is not None:
             entries.append((CONTEXT_MARK_ENTRY, marked))
+        # An answerable question, through the shared use case: the bot opens the same form as a
+        # paged flow, and its rows and this one are the same decision (DEC-043). Placed after
+        # the facts so the resting cursor still lands on a row that does something.
+        if form is not None and answerable_form(form):
+            entries.append(("form", "Answer question"))
         entries.append(("attach", "Copy attach"))
         if self.services.backend.capture is not None:
             entries.append(("inspect", "Inspect output"))
@@ -2194,6 +2207,8 @@ class SessionDetailScreen(ChoiceScreen):
     async def choose(self, key: str) -> None:
         if key == _BACK:
             await self.tui.go_back()
+        elif key == "form":
+            await self.show_form()
         elif key == "attach":
             await self.show_attach()
         elif key == "inspect":
@@ -2491,6 +2506,49 @@ class SessionDetailScreen(ChoiceScreen):
                 return
             text = capture_for_pane(captured, self.services.capture_redactions)
             await self.advance_to(InspectScreen(text or "This session has produced no output yet."))
+
+    async def _pending_form(self, record: SessionRecord):
+        """The form this session is blocked on, or None.
+
+        Read only for a running session, as the bot reads it: a session that is not running has
+        no provider conversation for the form to belong to. Total, like the other reads on this
+        detail: a provider that cannot answer costs the row, never the screen.
+        """
+        sessions = self.services.backend.sessions
+        if record.state is not SessionState.RUNNING:
+            return None
+        try:
+            return await sessions.pending_form(record.session_id)
+        except Exception:
+            _LOG.debug("the pending form could not be read", exc_info=True)
+            return None
+
+    async def show_form(self) -> None:
+        """Re-read the session and its form, then open the field-by-field answer screen.
+
+        The read happens before the push, for `show_inspect`'s reason: a session or a form that
+        has gone must be reported onto this detail, not onto a screen the owner would have to
+        leave in order to read why nothing happened.
+        """
+        from remote_agents.adapters.tui.screens.form import SessionFormScreen
+
+        async with self.holding_the_guard():
+            try:
+                record = await self.tui.current_record(self.session_value)
+            except Exception as error:
+                self.tui.report_store_failure(error, self)
+                return
+            if record is None:
+                await self.refuse()
+                return
+            form = await self._pending_form(record)
+            if form is None:
+                await self.refuse("Nothing is waiting for an answer on that session any more.")
+                return
+            if not answerable_form(form):
+                await self.refuse("That question can only be answered in its pane.")
+                return
+            await self.advance_to(SessionFormScreen(self.session_value, form))
 
     def _live_permissions_offered(self, record: SessionRecord) -> bool:
         settings = self.services.backend.permission_presets
@@ -2932,7 +2990,12 @@ CONTEXT_MARK_ENTRY = "\x00mark"
 OWNER_DIALOG_ENTRY = "\x00dialog"
 """The detail's `waits on <dialog> - answer it in its pane` row: a fact row (BL-146)."""
 
-FACT_ENTRIES = frozenset({GIT_ENTRY, AGENT_SAID_ENTRY, CONTEXT_MARK_ENTRY, OWNER_DIALOG_ENTRY})
+FORM_PANE_ENTRY = "\x00form-pane"
+"""A pending form this project has no measured way to fill: a fact row in the bot's words."""
+
+FACT_ENTRIES = frozenset(
+    {GIT_ENTRY, AGENT_SAID_ENTRY, CONTEXT_MARK_ENTRY, OWNER_DIALOG_ENTRY, FORM_PANE_ENTRY}
+)
 """The detail's rows that state something and do nothing; they lead, and the cursor skips them."""
 
 

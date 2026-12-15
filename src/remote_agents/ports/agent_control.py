@@ -54,10 +54,15 @@ class FormOption:
     They are separate on purpose. A surface renders `label` and submits `value`; conflating
     them would send display text as an answer, which the measured provider shape allows and
     which a later form could silently depend on.
+
+    `description` is the provider's own second sentence about the choice, already reduced to
+    one bounded line. It is shown beside the label where a surface has the room and is never
+    part of what is sent: a description that changed is still the same value.
     """
 
     value: str
     label: str
+    description: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

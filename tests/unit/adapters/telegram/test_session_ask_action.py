@@ -420,3 +420,102 @@ async def test_a_field_that_needs_typing_is_answered_in_the_pane() -> None:
     assert "Answer question" in labels
     await boundary.callback(chat.press(_token(chat.messages[anchor], "Answer question")), None)
     assert "answer it in the pane" in unescape(chat.messages[anchor].text)
+
+
+def _custom_form() -> PendingForm:
+    """The measured shape: one field with options *and* the provider's typed route."""
+    return PendingForm(
+        form_id="frm_custom",
+        title="Questions",
+        fields=(
+            FormField(
+                key="q0",
+                type="string",
+                title="Target",
+                description="Which target should the drill use?",
+                options=(
+                    FormOption("local", "Local machine", "this host only"),
+                    FormOption("remote", "Remote host"),
+                ),
+                custom=True,
+            ),
+        ),
+    )
+
+
+async def test_a_custom_field_opens_the_form_rather_than_settling_inline() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    boundary = _boundary(_Sessions(_record(), None, _custom_form()))
+
+    anchor = await _detail(chat, boundary)
+
+    labels = _labels(chat.messages[anchor])
+    assert "Answer question" in labels
+    assert "Local machine" not in labels, "the inline row would decide the typed route away"
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Answer question")), None)
+
+    labels = _labels(chat.messages[anchor])
+    assert "Type your own answer" in labels
+    assert any(label.startswith("Local machine") for label in labels)
+
+
+async def test_an_option_description_is_shown_beside_its_choice() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    boundary = _boundary(_Sessions(_record(), None, _custom_form()))
+    anchor = await _detail(chat, boundary)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Answer question")), None)
+
+    labels = _labels(chat.messages[anchor])
+
+    assert "Local machine — this host only" in labels, labels
+    assert "Remote host" in labels, "an option with no description is just its label"
+
+
+async def test_a_typed_answer_is_reviewed_then_sent_by_its_field_key() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    sessions = _Sessions(_record(), None, _custom_form())
+    boundary = _boundary(sessions)
+    anchor = await _detail(chat, boundary)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Answer question")), None)
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Type your own answer")), None)
+    await boundary.text(chat.message_update("both hosts"), None)
+
+    review = unescape(chat.messages[anchor].text)
+    assert "Review your answers" in review
+    assert "both hosts" in review
+    assert sessions.form_answers == [], "typing an answer is not submitting it"
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Submit answers")), None)
+
+    assert sessions.form_answers == [("frm_custom", {"q0": "both hosts"})]
+
+
+async def test_an_oversized_typed_answer_is_refused_and_nothing_is_sent() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    sessions = _Sessions(_record(), None, _custom_form())
+    boundary = _boundary(sessions)
+    anchor = await _detail(chat, boundary)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Answer question")), None)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Type your own answer")), None)
+
+    await boundary.text(chat.message_update("x" * 1001), None)
+
+    assert sessions.form_answers == []
+    assert "up to 1000 characters" in unescape(chat.messages[anchor].text)
+
+
+async def test_a_typed_answer_is_never_read_as_a_command_or_a_relay() -> None:
+    """The sentence is a field value and nothing else: no shell line, no prompt, no keys."""
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    sessions = _Sessions(_record(), None, _custom_form())
+    boundary = _boundary(sessions)
+    anchor = await _detail(chat, boundary)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Answer question")), None)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Type your own answer")), None)
+
+    await boundary.text(chat.message_update("! rm -rf /tmp/x"), None)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Submit answers")), None)
+
+    assert sessions.form_answers == [("frm_custom", {"q0": "! rm -rf /tmp/x"})]

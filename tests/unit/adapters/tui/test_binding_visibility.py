@@ -48,6 +48,7 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
+from remote_agents.ports.agent_control import FormField, FormOption, PendingForm
 
 #: The three app-level flows that unwind the stack, by action name rather than by key.
 #:
@@ -85,9 +86,28 @@ def _summary() -> ConversationSummary:
     )
 
 
+def _one_field_form() -> PendingForm:
+    return PendingForm(
+        form_id="frm_bindings",
+        title="Questions",
+        fields=(
+            FormField(
+                key="q0",
+                type="string",
+                title="Target",
+                options=(FormOption("local", "Local machine"),),
+            ),
+        ),
+    )
+
+
 @dataclass(slots=True)
 class _Launcher(SessionUseCaseDouble):
     record: SessionRecord = field(default_factory=_record)
+    #: The form the SESSION_FORM arrangement opens on. Left pending for every position, as the
+    #: shared launcher this file has always used: what these tests ask is what a position's
+    #: footer advertises, and an extra fact row on the detail changes no binding.
+    form: PendingForm = field(default_factory=_one_field_form)
 
     async def refresh_readiness(self):
         return (self.record,)
@@ -97,6 +117,9 @@ class _Launcher(SessionUseCaseDouble):
 
     async def copy_attach(self, _session_id):
         return None
+
+    async def pending_form(self, _session_id):
+        return self.form
 
 
 class _Creator:
@@ -174,6 +197,7 @@ def _arrangements():
         ScheduleScreen,
         SchedulesScreen,
         SessionDetailScreen,
+        SessionFormScreen,
         SessionsPaneScreen,
         SessionsScreen,
         SettingsScreen,
@@ -189,6 +213,8 @@ def _arrangements():
 
     async def save_permission(_value) -> None:
         pass
+
+    form = _one_field_form()
 
     return {
         DashboardScreen: None,  # the resting position, already on the stack
@@ -209,6 +235,7 @@ def _arrangements():
         LimitsPaneScreen: LimitsPaneScreen,
         FeedScreen: FeedScreen,
         SessionDetailScreen: lambda: SessionDetailScreen(str(_SESSION_ID)),
+        SessionFormScreen: lambda: SessionFormScreen(str(_SESSION_ID), form),
         RenameScreen: lambda: RenameScreen(str(_SESSION_ID)),
         InspectScreen: lambda: InspectScreen("some output"),
         # Pushed, though one app binding opens it from everywhere: what is asked here is what
@@ -673,6 +700,9 @@ async def test_quit_still_warns_first_where_a_typed_name_is_at_risk() -> None:
 _PROTECTS_WORK = {
     "NameScreen",
     "RenameScreen",
+    # Answers a form by typed value where the provider offers one, and that sentence is work
+    # escape would discard exactly as a name is.
+    "SessionFormScreen",
     "ProjectReviewScreen",
     # Gathers a typed time and the message to send, carried to a review step (DEC-114).
     "ScheduleScreen",

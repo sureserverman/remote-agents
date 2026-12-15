@@ -188,7 +188,13 @@ def _field(raw: object) -> FormField | None:
         value = option.get("value")
         label = option.get("label")
         if isinstance(value, str) and value:
-            options.append(FormOption(value, label if isinstance(label, str) and label else value))
+            options.append(
+                FormOption(
+                    value,
+                    label if isinstance(label, str) and label else value,
+                    bounded_detail_line(option.get("description")),
+                )
+            )
     return FormField(
         key=key,
         type=kind if isinstance(kind, str) and kind else "string",

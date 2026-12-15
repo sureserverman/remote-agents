@@ -73,6 +73,12 @@ from remote_agents.application.session_actions import (
     remote_control_target,
     trust_available,
 )
+from remote_agents.application.session_form import (
+    MAX_ANSWER_CHARS,
+    answerable_form,
+    form_exact,
+    settles_inline,
+)
 from remote_agents.application.session_views import (
     LimitRow,
     RolloverMark,
@@ -145,32 +151,6 @@ class FormProgress:
             index=self.index if index is None else index,
             revision=self.revision + 1,
         )
-
-
-def _form_exact(form) -> tuple:
-    """Everything about a form that an answer is an answer to.
-
-    Keys, types, options -- value and label -- multi-select and custom, in order. A press that
-    finds a different tuple at the server settles nothing.
-    """
-    return (
-        form.form_id,
-        tuple(
-            (
-                field.key,
-                field.type,
-                tuple((option.value, option.label) for option in field.options),
-                field.multiple,
-                field.custom,
-            )
-            for field in form.fields
-        ),
-    )
-
-
-def _answerable_by_buttons(field) -> bool:
-    """Whether this surface can answer a field without typing: one choice, with options."""
-    return bool(field.options) and not field.multiple
 
 
 @dataclass(frozen=True)
@@ -724,12 +704,10 @@ class SessionScreens(ScreenActions):
             # saw must not be settled by the first one.
             if pending_form.question is not None:
                 ask_block = f"\n\n<b>Question</b>\n{escape(pending_form.question)}"
-            single = len(pending_form.fields) == 1 and _answerable_by_buttons(
-                pending_form.fields[0]
-            )
+            single = len(pending_form.fields) == 1 and settles_inline(pending_form.fields[0])
             if single:
                 field = pending_form.fields[0]
-                exact = _form_exact(pending_form)
+                exact = form_exact(pending_form)
                 buttons[:0] = [
                     tuple(
                         Button(
@@ -763,7 +741,7 @@ class SessionScreens(ScreenActions):
                 session_value=session_value,
                 kind="form-cancel",
                 request_id=pending_form.form_id,
-                exact=_form_exact(pending_form),
+                exact=form_exact(pending_form),
             )
             buttons[:0] = [
                 (
@@ -1403,9 +1381,10 @@ class SessionScreens(ScreenActions):
                 back=back,
                 back_label="Back",
             )
-        if not all(_answerable_by_buttons(field) for field in form.fields):
-            # A field that needs typing, or takes several values, is answered in the pane:
-            # this surface will not decide which field a typed sentence belonged to.
+        if not answerable_form(form):
+            # A multi-select field has no single keyed answer, and a field with neither
+            # options nor a typed route has nothing this surface knows how to fill. Both are
+            # answered in the pane rather than guessed at here.
             return self._message(
                 "This question needs typing or several values, so answer it in the pane.",
                 back=back,
@@ -1418,7 +1397,7 @@ class SessionScreens(ScreenActions):
             owner_user_id=self.owner_user_id,
             session_value=session_value,
             form_id=form.form_id,
-            exact=_form_exact(form),
+            exact=form_exact(form),
             answers={},
             index=0,
         )
@@ -1434,7 +1413,7 @@ class SessionScreens(ScreenActions):
         except ValueError:
             return self._message("That action is no longer available.")
         form = await self.backend.sessions.pending_form(session_id)
-        if form is None or _form_exact(form) != progress.exact:
+        if form is None or form_exact(form) != progress.exact:
             self.form_progress.pop(handle, None)
             return self._message("The question changed since this was shown. Nothing was sent.")
         index = max(0, min(progress.index, len(form.fields) - 1))
@@ -1450,11 +1429,30 @@ class SessionScreens(ScreenActions):
         rows: list[tuple[Button, ...]] = []
         for position, option in enumerate(field.options[:8]):
             mark = "• " if chosen == option.value else ""
+            words = option.label
+            if option.description:
+                # Beside the press rather than elsewhere on the page: the explanation belongs
+                # to the choice the owner is about to make, and a line separated from its
+                # button is one the owner can pair with the wrong one.
+                words = f"{words} — {option.description}"
             rows.append(
                 (
                     Button(
-                        f"{mark}{option.label}",
+                        f"{mark}{words}",
                         self._callback(f"session.form.pick.{position}", handle),
+                    ),
+                )
+            )
+        if field.custom:
+            # The provider offered a typed answer for this field, so the surface offers the
+            # route to it. What is typed is bound to *this* field: the text step carries the
+            # handle and the field index, and the answer is re-checked against the form that
+            # is still pending when it arrives.
+            rows.append(
+                (
+                    Button(
+                        "Type your own answer",
+                        self._callback("session.form.type", f"{handle}:{index}"),
                     ),
                 )
             )
@@ -1484,7 +1482,7 @@ class SessionScreens(ScreenActions):
         except ValueError:
             return self._message("That action is no longer available.")
         form = await self.backend.sessions.pending_form(session_id)
-        if form is None or _form_exact(form) != progress.exact:
+        if form is None or form_exact(form) != progress.exact:
             self.form_progress.pop(handle, None)
             return self._message("The question changed since this was shown. Nothing was sent.")
         field = form.fields[progress.index]
@@ -1497,6 +1495,56 @@ class SessionScreens(ScreenActions):
             answers=answers, index=min(progress.index + 1, len(form.fields) - 1)
         )
         return await self._form_review(handle) if last else await self._form_render(handle)
+
+    async def _form_typed(self, payload: str, value: str) -> RenderedMessage:
+        """Record a typed answer for the field the owner was on, if that is still the field.
+
+        The text step carries `handle:index`, and everything is re-checked here: the handle
+        must still be open, the form must still be the one that was shown, the owner must still
+        be on that field, and the field must still declare `custom`. Only then is the typed
+        sentence recorded -- as a value for that one field and nothing else. It is never read
+        as a command, a path, a key or input for the pane.
+        """
+        handle, _, position = payload.rpartition(":")
+        progress = self.form_progress.get(handle)
+        if progress is None:
+            return self._message("That question is no longer open. Refresh the session.")
+        try:
+            index = int(position)
+        except ValueError:
+            return self._message("That action is no longer available.")
+        try:
+            session_id = SessionId.parse(progress.session_value)
+        except ValueError:
+            return self._message("That action is no longer available.")
+        form = await self.backend.sessions.pending_form(session_id)
+        if form is None or form_exact(form) != progress.exact:
+            self.form_progress.pop(handle, None)
+            return self._message("The question changed since this was shown. Nothing was sent.")
+        if index != progress.index or index >= len(form.fields):
+            return self._message("That field is no longer the one on screen. Nothing was sent.")
+        field = form.fields[index]
+        if not field.custom:
+            return self._message("That field does not take a typed answer. Nothing was sent.")
+        answer = value.strip()
+        if not answer:
+            return self._message("An empty answer was not sent.")
+        if len(answer) > MAX_ANSWER_CHARS:
+            return self._message(
+                f"Use an answer of up to {MAX_ANSWER_CHARS} characters. Nothing was sent."
+            )
+        answers = dict(progress.answers)
+        answers[field.key] = answer
+        last = index + 1 == len(form.fields)
+        self.form_progress[handle] = progress.advanced(
+            answers=answers, index=min(index + 1, len(form.fields) - 1)
+        )
+        return await self._form_review(handle) if last else await self._form_render(handle)
+
+    async def _form_landing(self, payload: str) -> RenderedMessage:
+        """Where abandoning a typed answer puts the owner: the field they were on."""
+        handle, _, _position = payload.rpartition(":")
+        return await self._form_render(handle)
 
     async def _form_step(self, handle: str, delta: int) -> RenderedMessage:
         progress = self.form_progress.get(handle)
@@ -1515,7 +1563,7 @@ class SessionScreens(ScreenActions):
         except ValueError:
             return self._message("That action is no longer available.")
         form = await self.backend.sessions.pending_form(session_id)
-        if form is None or _form_exact(form) != progress.exact:
+        if form is None or form_exact(form) != progress.exact:
             self.form_progress.pop(handle, None)
             return self._message("The question changed since this was shown. Nothing was sent.")
         missing = [field for field in form.fields if field.key not in progress.answers]
@@ -1561,7 +1609,7 @@ class SessionScreens(ScreenActions):
                 "That action is no longer available.", back=back, back_label="Back"
             )
         form = await self.backend.sessions.pending_form(session_id)
-        if form is None or _form_exact(form) != progress.exact:
+        if form is None or form_exact(form) != progress.exact:
             return self._message(
                 "The question changed since this was shown. Nothing was sent.",
                 back=back,
@@ -1630,7 +1678,7 @@ class SessionScreens(ScreenActions):
                 "That action is no longer available.", back=back, back_label="Back"
             )
         pending = await self.backend.sessions.pending_form(session_id)
-        if pending is None or _form_exact(pending) != binding.exact:
+        if pending is None or form_exact(pending) != binding.exact:
             return self._message(
                 "The question changed since this was shown. Nothing was sent.",
                 back=back,

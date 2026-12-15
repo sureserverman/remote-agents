@@ -122,6 +122,7 @@ from remote_agents.ports.agent_activity import (
     ActivityKind,
     AgentActivity,
 )
+from remote_agents.ports.agent_control import FormField, FormOption, PendingForm
 from remote_agents.ports.agent_usage import (
     AgentLimits,
     AgentUsage,
@@ -211,6 +212,8 @@ _POSITIONS = (
     "PROJECT_REVIEW",
     "SESSIONS",
     "SESSION_DETAIL",
+    # The console's answer to a pending form: one field per screen, then a review.
+    "SESSION_FORM",
     "RENAME",
     "FORCE_MODAL",
     "FRESH_SESSION_CONFIRM",
@@ -339,6 +342,42 @@ class _Launcher(SessionUseCaseDouble):
 
     async def set_remote_control(self, _command):
         return RemoteControlState.ACTIVE
+
+
+@dataclass(slots=True)
+class _FormLauncher(_Launcher):
+    """`_Launcher` with one form pending, so SESSION_FORM has a question to draw.
+
+    Only the SESSION_FORM position uses this, through `_POSITION_CONTEXTS`: a form left pending
+    on the shared launcher would put an Answer question row on the SESSION_DETAIL baseline and
+    on every modal captured over it, which would be a picture of the fixture rather than of the
+    renderer each of those baselines exists to pin.
+    """
+
+    async def pending_form(self, _session_id):
+        return PendingForm(
+            form_id="frm_snapshot",
+            title="Questions",
+            fields=(
+                FormField(
+                    key="q0",
+                    type="string",
+                    title="Target",
+                    description="Which target should the drill use?",
+                    options=(
+                        FormOption("local", "Local machine", "this host only"),
+                        FormOption("remote", "Remote host"),
+                    ),
+                    custom=True,
+                ),
+                FormField(
+                    key="q1",
+                    type="string",
+                    title="Mode",
+                    options=(FormOption("fast", "Fast"), FormOption("safe", "Safe")),
+                ),
+            ),
+        )
 
 
 @dataclass(slots=True)
@@ -667,13 +706,24 @@ def _sessions_pane_context() -> TuiContext:
     )
 
 
-#: The positions whose capture needs a host `_context` does not build, by name. One today, and
-#: a mapping rather than a branch in the test so that the exception is declared beside the
+def _form_context() -> TuiContext:
+    """The SESSION_FORM position's host: the shared context with a form pending.
+
+    Nothing else in that context changes, so the capture is the form screen drawn by the same
+    launcher the detail positions use.
+    """
+    return _context(launcher=_FormLauncher())
+
+
+#: The positions whose capture needs a host `_context` does not build, by name.
+#:
+#: A mapping rather than a branch in the test so that the exception is declared beside the
 #: reason for it instead of hidden in the driver.
 _POSITION_CONTEXTS: dict[str, Callable[[], TuiContext]] = {
     "SESSIONS_PANE": _sessions_pane_context,
     "SETTINGS": _settings_context,
     "PERMISSIONS": _settings_context,
+    "SESSION_FORM": _form_context,
 }
 
 
@@ -799,9 +849,21 @@ async def _drive(app: RemoteAgentsTui, pilot, step: str) -> asyncio.Task[None] |
     if step == "SESSIONS":
         await app.show_sessions()
         return None
-    if step in {"SESSION_DETAIL", "FORCE_MODAL", "REMOTE_CONTROL_MODAL", "INSPECT", "RENAME"}:
+    if step in {
+        "SESSION_DETAIL",
+        "SESSION_FORM",
+        "FORCE_MODAL",
+        "REMOTE_CONTROL_MODAL",
+        "INSPECT",
+        "RENAME",
+    }:
         await app.show_sessions()
         await app.show_detail(str(_SESSION_ID))
+        if step == "SESSION_FORM":
+            # Through the detail's own row, so the baseline captures the screen the surface
+            # actually builds from the pending form rather than one assembled by the test.
+            await app.screen.choose("form")
+            return None
         if step == "RENAME":
             # Through the detail's own handler, so the baseline captures the entry the Rename
             # row actually opens rather than a screen the test pushed itself.
