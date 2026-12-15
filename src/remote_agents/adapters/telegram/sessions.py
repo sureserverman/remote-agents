@@ -7,7 +7,7 @@ import json
 import logging
 import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from html import escape
 from math import ceil
@@ -119,6 +119,58 @@ from remote_agents.ports.session_store import FreshOrigin
 from remote_agents.ports.terminal import PromptReason, RemoteControlRefused
 
 _LOG = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class FormProgress:
+    """One form being answered, field by field, from a chat.
+
+    Held in memory beside the answer bindings and for the same reason: it describes what the
+    owner has seen and chosen, and a restart forgets it rather than replaying a half-finished
+    form into a session that has moved on.
+    """
+
+    owner_user_id: int
+    session_value: str
+    form_id: str
+    exact: tuple
+    answers: dict[str, str]
+    index: int
+    revision: int = 0
+
+    def advanced(self, *, answers=None, index=None) -> FormProgress:
+        return replace(
+            self,
+            answers=self.answers if answers is None else answers,
+            index=self.index if index is None else index,
+            revision=self.revision + 1,
+        )
+
+
+def _form_exact(form) -> tuple:
+    """Everything about a form that an answer is an answer to.
+
+    Keys, types, options -- value and label -- multi-select and custom, in order. A press that
+    finds a different tuple at the server settles nothing.
+    """
+    return (
+        form.form_id,
+        tuple(
+            (
+                field.key,
+                field.type,
+                tuple((option.value, option.label) for option in field.options),
+                field.multiple,
+                field.custom,
+            )
+            for field in form.fields
+        ),
+    )
+
+
+def _answerable_by_buttons(field) -> bool:
+    """Whether this surface can answer a field without typing: one choice, with options."""
+    return bool(field.options) and not field.multiple
 
 
 @dataclass(frozen=True)
@@ -309,6 +361,7 @@ class SessionScreens(ScreenActions):
     session_page_size: int
     stops: StopController
     ask_bindings: dict[str, AskBinding]
+    form_progress: dict[str, FormProgress]
 
     async def _sessions_reply(
         self,
@@ -666,18 +719,21 @@ class SessionScreens(ScreenActions):
                     )
                 ]
         elif pending_form is not None:
-            # **A form ask, bound the same way.** The first four options are offered as buttons
-            # carrying a handle; the value is fixed here and re-checked when pressed, so an
-            # option that moved cannot be answered by the index it used to hold.
+            # **A form is answered as a whole.** One field that a button can settle keeps its
+            # inline row; anything else opens the paged flow, because a field the owner never
+            # saw must not be settled by the first one.
             if pending_form.question is not None:
                 ask_block = f"\n\n<b>Question</b>\n{escape(pending_form.question)}"
-            options = pending_form.options[:4]
-            if options:
-                exact = (pending_form.form_id, pending_form.field_key, pending_form.options)
+            single = len(pending_form.fields) == 1 and _answerable_by_buttons(
+                pending_form.fields[0]
+            )
+            if single:
+                field = pending_form.fields[0]
+                exact = _form_exact(pending_form)
                 buttons[:0] = [
                     tuple(
                         Button(
-                            label,
+                            option.label,
                             self._bind_callback(
                                 "session.form",
                                 AskBinding(
@@ -686,11 +742,20 @@ class SessionScreens(ScreenActions):
                                     kind="form",
                                     request_id=pending_form.form_id,
                                     exact=exact,
-                                    chosen=(index, value),
+                                    chosen=(index, option.value),
                                 ),
                             ),
                         )
-                        for index, (value, label) in enumerate(options)
+                        for index, option in enumerate(field.options[:4])
+                    )
+                ]
+            else:
+                buttons[:0] = [
+                    (
+                        Button(
+                            "Answer question",
+                            self._callback("session.form.open", session_value),
+                        ),
                     )
                 ]
             cancel = AskBinding(
@@ -698,7 +763,7 @@ class SessionScreens(ScreenActions):
                 session_value=session_value,
                 kind="form-cancel",
                 request_id=pending_form.form_id,
-                exact=(pending_form.form_id, pending_form.field_key, pending_form.options),
+                exact=_form_exact(pending_form),
             )
             buttons[:0] = [
                 (
@@ -1320,8 +1385,238 @@ class SessionScreens(ScreenActions):
             self._message(escape(said), back=back, back_label="Back to session")
         )
 
+    # -- a form, field by field -----------------------------------------------------------
+
+    async def _form_open(self, session_value: str) -> RenderedMessage:
+        """Start answering this session's form, or say why this surface cannot."""
+        back = self._callback("session.detail", session_value)
+        try:
+            session_id = SessionId.parse(session_value)
+        except ValueError:
+            return self._message(
+                "That action is no longer available.", back=back, back_label="Back"
+            )
+        form = await self.backend.sessions.pending_form(session_id)
+        if form is None:
+            return self._message(
+                "Nothing is waiting for an answer on that session any more.",
+                back=back,
+                back_label="Back",
+            )
+        if not all(_answerable_by_buttons(field) for field in form.fields):
+            # A field that needs typing, or takes several values, is answered in the pane:
+            # this surface will not decide which field a typed sentence belonged to.
+            return self._message(
+                "This question needs typing or several values, so answer it in the pane.",
+                back=back,
+                back_label="Back",
+            )
+        if len(self.form_progress) >= _ASK_BINDINGS_MAX:
+            self.form_progress.pop(next(iter(self.form_progress)), None)
+        handle = secrets.token_urlsafe(16)
+        self.form_progress[handle] = FormProgress(
+            owner_user_id=self.owner_user_id,
+            session_value=session_value,
+            form_id=form.form_id,
+            exact=_form_exact(form),
+            answers={},
+            index=0,
+        )
+        return await self._form_render(handle)
+
+    async def _form_render(self, handle: str) -> RenderedMessage:
+        """Draw the field the owner is on, with its options and the way onward."""
+        progress = self.form_progress.get(handle)
+        if progress is None:
+            return self._message("That question is no longer open. Refresh the session.")
+        try:
+            session_id = SessionId.parse(progress.session_value)
+        except ValueError:
+            return self._message("That action is no longer available.")
+        form = await self.backend.sessions.pending_form(session_id)
+        if form is None or _form_exact(form) != progress.exact:
+            self.form_progress.pop(handle, None)
+            return self._message("The question changed since this was shown. Nothing was sent.")
+        index = max(0, min(progress.index, len(form.fields) - 1))
+        field = form.fields[index]
+        lines = [
+            f"<b>Question {index + 1} of {len(form.fields)}</b>",
+        ]
+        if field.title is not None:
+            lines.append(f"<b>{escape(field.title)}</b>")
+        if field.description is not None:
+            lines.append(escape(field.description))
+        chosen = progress.answers.get(field.key)
+        rows: list[tuple[Button, ...]] = []
+        for position, option in enumerate(field.options[:8]):
+            mark = "• " if chosen == option.value else ""
+            rows.append(
+                (
+                    Button(
+                        f"{mark}{option.label}",
+                        self._callback(f"session.form.pick.{position}", handle),
+                    ),
+                )
+            )
+        navigation: list[Button] = []
+        if index > 0:
+            navigation.append(Button("‹ Back", self._callback("session.form.back", handle)))
+        if index + 1 < len(form.fields):
+            navigation.append(Button("Next ›", self._callback("session.form.next", handle)))
+        else:
+            navigation.append(Button("Review", self._callback("session.form.review", handle)))
+        rows.append(tuple(navigation))
+        rows.append((Button("Dismiss question", self._callback("session.form.dismiss", handle)),))
+        return self._message(
+            "\n".join(lines),
+            tuple(rows),
+            back=self._callback("session.detail", progress.session_value),
+            back_label="‹ Back to session",
+        )
+
+    async def _form_pick(self, handle: str, position: int) -> RenderedMessage:
+        """Record one choice for the field on screen, after re-checking the whole form."""
+        progress = self.form_progress.get(handle)
+        if progress is None:
+            return self._message("That question is no longer open. Refresh the session.")
+        try:
+            session_id = SessionId.parse(progress.session_value)
+        except ValueError:
+            return self._message("That action is no longer available.")
+        form = await self.backend.sessions.pending_form(session_id)
+        if form is None or _form_exact(form) != progress.exact:
+            self.form_progress.pop(handle, None)
+            return self._message("The question changed since this was shown. Nothing was sent.")
+        field = form.fields[progress.index]
+        if position >= len(field.options):
+            return await self._form_render(handle)
+        answers = dict(progress.answers)
+        answers[field.key] = field.options[position].value
+        last = progress.index + 1 == len(form.fields)
+        self.form_progress[handle] = progress.advanced(
+            answers=answers, index=min(progress.index + 1, len(form.fields) - 1)
+        )
+        return await self._form_review(handle) if last else await self._form_render(handle)
+
+    async def _form_step(self, handle: str, delta: int) -> RenderedMessage:
+        progress = self.form_progress.get(handle)
+        if progress is None:
+            return self._message("That question is no longer open. Refresh the session.")
+        self.form_progress[handle] = progress.advanced(index=max(0, progress.index + delta))
+        return await self._form_render(handle)
+
+    async def _form_review(self, handle: str) -> RenderedMessage:
+        """Show every answer before anything is sent. A review, not a submission."""
+        progress = self.form_progress.get(handle)
+        if progress is None:
+            return self._message("That question is no longer open. Refresh the session.")
+        try:
+            session_id = SessionId.parse(progress.session_value)
+        except ValueError:
+            return self._message("That action is no longer available.")
+        form = await self.backend.sessions.pending_form(session_id)
+        if form is None or _form_exact(form) != progress.exact:
+            self.form_progress.pop(handle, None)
+            return self._message("The question changed since this was shown. Nothing was sent.")
+        missing = [field for field in form.fields if field.key not in progress.answers]
+        if missing:
+            self.form_progress[handle] = progress.advanced(index=form.fields.index(missing[0]))
+            return await self._form_render(handle)
+        lines = ["<b>Review your answers</b>"]
+        for field in form.fields:
+            value = progress.answers[field.key]
+            label = next((option.label for option in field.options if option.value == value), value)
+            lines.append(f"{escape(field.title or field.key)}: <b>{escape(label)}</b>")
+        return self._message(
+            "\n".join(lines),
+            (
+                (
+                    Button(
+                        "Submit answers",
+                        self._callback("session.form.submit", handle, mutation=True),
+                    ),
+                ),
+                # Back from the review returns to the last field, not one before it: the
+                # review is a step of its own, and stepping back from it must land where the
+                # owner can change what they just answered.
+                (Button("‹ Back", self._callback("session.form.reviewback", handle)),),
+                (Button("Dismiss question", self._callback("session.form.dismiss", handle)),),
+            ),
+            back=self._callback("session.detail", progress.session_value),
+            back_label="‹ Back to session",
+        )
+
+    async def _form_submit(self, handle: str) -> RenderedMessage:
+        """Send every answer at once, if the form is still the one that was reviewed."""
+        progress = self.form_progress.pop(handle, None)
+        if progress is None:
+            return self._message("That question is no longer open. Refresh the session.")
+        back = self._callback("session.detail", progress.session_value)
+        if progress.owner_user_id != self.owner_user_id:
+            return self._message("That answer is not yours.", back=back, back_label="Back")
+        try:
+            session_id = SessionId.parse(progress.session_value)
+        except ValueError:
+            return self._message(
+                "That action is no longer available.", back=back, back_label="Back"
+            )
+        form = await self.backend.sessions.pending_form(session_id)
+        if form is None or _form_exact(form) != progress.exact:
+            return self._message(
+                "The question changed since this was shown. Nothing was sent.",
+                back=back,
+                back_label="Back",
+            )
+        if any(field.key not in progress.answers for field in form.fields):
+            return self._message(
+                "Some fields were left unanswered. Nothing was sent.", back=back, back_label="Back"
+            )
+        answered = await self.backend.sessions.answer_form(
+            session_id, form.form_id, dict(progress.answers)
+        )
+        said = (
+            "Answered." if answered else "The answer was not accepted — that form had already gone."
+        )
+        return self._message(escape(said), back=back, back_label="Back")
+
+    async def _form_dismiss(self, handle: str) -> RenderedMessage:
+        progress = self.form_progress.pop(handle, None)
+        if progress is None:
+            return self._message("That question is no longer open. Refresh the session.")
+        back = self._callback("session.detail", progress.session_value)
+        try:
+            session_id = SessionId.parse(progress.session_value)
+        except ValueError:
+            return self._message(
+                "That action is no longer available.", back=back, back_label="Back"
+            )
+        cancelled = await self.backend.sessions.cancel_form(session_id, progress.form_id)
+        said = "Dismissed the question." if cancelled else "The question had already gone."
+        return self._message(escape(said), back=back, back_label="Back")
+
     async def _answer_form(self, handle: str, action: str) -> RenderedMessage:
         """Settle the form bound to this handle, if it is still the one that was shown."""
+        if action == "session.form.open":
+            return await self._form_open(handle)
+        if action.startswith("session.form.pick."):
+            return await self._form_pick(handle, int(action.rsplit(".", 1)[-1]))
+        if action == "session.form.next":
+            return await self._form_step(handle, 1)
+        if action == "session.form.back":
+            return await self._form_step(handle, -1)
+        if action == "session.form.review":
+            return await self._form_review(handle)
+        if action == "session.form.reviewback":
+            return await self._form_render(handle)
+        if action == "session.form.submit":
+            return await self._form_submit(handle)
+        if action == "session.form.dismiss":
+            return await self._form_dismiss(handle)
+        # The single-field path, and its dismiss, still carry an answer binding.
+        return await self._answer_form_inline(handle)
+
+    async def _answer_form_inline(self, handle: str) -> RenderedMessage:
+        """The single-field path: one option, one answer, settled immediately."""
         binding = self.ask_bindings.pop(handle, None)
         if binding is None:
             return self._message("That answer is no longer available. Refresh the session.")
@@ -1335,9 +1630,7 @@ class SessionScreens(ScreenActions):
                 "That action is no longer available.", back=back, back_label="Back"
             )
         pending = await self.backend.sessions.pending_form(session_id)
-        if pending is None or (
-            (pending.form_id, pending.field_key, pending.options) != binding.exact
-        ):
+        if pending is None or _form_exact(pending) != binding.exact:
             return self._message(
                 "The question changed since this was shown. Nothing was sent.",
                 back=back,

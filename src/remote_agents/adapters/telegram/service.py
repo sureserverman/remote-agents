@@ -332,6 +332,12 @@ class PrivateBotBoundary:
 
     owner_user_id: int
     owner_chat_id: int
+    form_progress: dict = field(default_factory=dict)
+    """Forms being answered field by field, by opaque handle (`sessions.FormProgress`).
+
+    In memory and bounded like the answer bindings: a half-finished form names what the owner
+    saw, and a restart forgets it rather than replaying it into a session that moved on.
+    """
     ask_bindings: dict = field(default_factory=dict)
     """The answers this process has drawn, by opaque handle (`sessions.AskBinding`).
 
@@ -1106,6 +1112,7 @@ class PrivateBotBoundary:
             session_page_size=self.session_page_size,
             stops=self.stops,
             ask_bindings=self.ask_bindings,
+            form_progress=self.form_progress,
         )
 
     @property

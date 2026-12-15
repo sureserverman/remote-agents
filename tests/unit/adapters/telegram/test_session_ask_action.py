@@ -326,3 +326,97 @@ async def test_a_reordered_form_option_is_not_answered_by_its_old_index() -> Non
 
     assert sessions.form_answers == [], "the value, not the position, is what was agreed"
     assert "changed" in unescape(chat.messages[anchor].text)
+
+
+def _two_field_form() -> PendingForm:
+    return PendingForm(
+        form_id="frm_2",
+        title="Questions",
+        fields=(
+            FormField(
+                key="q0",
+                type="string",
+                title="Target",
+                options=(FormOption("local", "Local machine"), FormOption("remote", "Remote host")),
+            ),
+            FormField(
+                key="q1",
+                type="string",
+                title="Mode",
+                options=(FormOption("fast", "Fast"), FormOption("safe", "Safe")),
+            ),
+        ),
+    )
+
+
+async def test_a_multi_field_form_opens_instead_of_settling_its_first_field() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    sessions = _Sessions(_record(), None, _two_field_form())
+    boundary = _boundary(sessions)
+
+    anchor = await _detail(chat, boundary)
+
+    labels = _labels(chat.messages[anchor])
+    assert "Answer question" in labels
+    assert "Local machine" not in labels, "a field the owner has not seen is not a choice"
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Answer question")), None)
+
+    page = unescape(chat.messages[anchor].text)
+    assert "Question 1 of 2" in page and "Target" in page
+    assert sessions.form_answers == [], "opening a form answers nothing"
+
+
+async def test_each_field_is_answered_then_reviewed_then_submitted_together() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    sessions = _Sessions(_record(), None, _two_field_form())
+    boundary = _boundary(sessions)
+    anchor = await _detail(chat, boundary)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Answer question")), None)
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Local machine")), None)
+    assert "Question 2 of 2" in unescape(chat.messages[anchor].text)
+    assert sessions.form_answers == [], "nothing is sent until the review is submitted"
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Safe")), None)
+    review = unescape(chat.messages[anchor].text)
+    assert "Review your answers" in review
+    assert "Target:" in review and "Local machine" in review
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Submit answers")), None)
+
+    assert sessions.form_answers == [("frm_2", {"q0": "local", "q1": "safe"})], (
+        "the wire values are sent, not the labels the owner read"
+    )
+
+
+async def test_back_on_the_review_does_not_submit() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    sessions = _Sessions(_record(), None, _two_field_form())
+    boundary = _boundary(sessions)
+    anchor = await _detail(chat, boundary)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Answer question")), None)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Local machine")), None)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Safe")), None)
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "‹ Back")), None)
+
+    assert sessions.form_answers == []
+    assert "Question 2 of 2" in unescape(chat.messages[anchor].text)
+
+
+async def test_a_field_that_needs_typing_is_answered_in_the_pane() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    form = PendingForm(
+        form_id="frm_3",
+        title="Questions",
+        fields=(FormField(key="q0", type="string", description="Name the release"),),
+    )
+    boundary = _boundary(_Sessions(_record(), None, form))
+
+    anchor = await _detail(chat, boundary)
+
+    labels = _labels(chat.messages[anchor])
+    assert "Answer question" in labels
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Answer question")), None)
+    assert "answer it in the pane" in unescape(chat.messages[anchor].text)
