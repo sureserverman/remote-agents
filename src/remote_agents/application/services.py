@@ -54,6 +54,11 @@ from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlDefault, RemoteControlState
 from remote_agents.domain.state_machine import LifecycleEvent, transition
 from remote_agents.domain.trust import TrustState
+from remote_agents.ports.agent_control import (
+    AgentControl,
+    PendingPermission,
+    PermissionAnswer,
+)
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.hook_review import HookAnswer, HookReview
 from remote_agents.ports.host_remote_control import DaemonGuard
@@ -281,8 +286,13 @@ class SessionService:
         permissions: SessionPermissions | None = None,
         project_paths: Mapping[ProjectId, Path] | None = None,
         after_launch: Callable[[SessionId, ProfileId], Awaitable[object]] | None = None,
+        control: Mapping[ProfileId, AgentControl] | None = None,
     ) -> None:
         self._store = store
+        # Which profiles' asks can be read and answered over their own server. Absent for every
+        # agent that only draws a question in its pane, which is why a surface offers an answer
+        # only where this mapping has an entry.
+        self._control = dict(control or {})
         # Asked once a launch reports its pane up, before the launch's own event is recorded,
         # so the record a launch answers with already names what the pane runs (the CLI
         # generation binder). A failure costs that answer, never the launch.
@@ -1469,6 +1479,40 @@ class SessionService:
             )
         except Exception:
             _LOG.exception("the console could not be rearranged before the stop; stopping anyway")
+
+    async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
+        """The permission request this session is blocked on, when its provider can be asked.
+
+        Read at call time, never cached: the ask exists while the agent waits, and a surface
+        that asked a moment ago may be showing a request that has since been answered.
+        """
+        record = await self._store.get(session_id)
+        if record is None:
+            return None
+        control = self._control.get(record.profile_id)
+        if control is None:
+            return None
+        try:
+            return await control.pending_permission(session_id)
+        except Exception:
+            _LOG.exception("reading the pending permission for %s failed", session_id)
+            return None
+
+    async def answer_permission(
+        self, session_id: SessionId, request_id: str, answer: PermissionAnswer
+    ) -> bool:
+        """Answer one permission request. False when the server refused or it had gone."""
+        record = await self._store.get(session_id)
+        if record is None:
+            return False
+        control = self._control.get(record.profile_id)
+        if control is None:
+            return False
+        try:
+            return await control.answer_permission(session_id, request_id, answer)
+        except Exception:
+            _LOG.exception("answering the pending permission for %s failed", session_id)
+            return False
 
     async def _require_session(self, session_id: SessionId) -> SessionRecord:
         record = await self._store.get(session_id)

@@ -102,6 +102,7 @@ from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.trust import TrustState
 from remote_agents.domain.trust import answerable as trust_answerable
+from remote_agents.ports.agent_control import PermissionAnswer
 from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, ContextWindow, LimitsAbsence
 from remote_agents.ports.hook_review import HookAnswer
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
@@ -116,6 +117,17 @@ from remote_agents.ports.session_store import FreshOrigin
 from remote_agents.ports.terminal import PromptReason, RemoteControlRefused
 
 _LOG = logging.getLogger(__name__)
+
+#: What each answer is called on its button and in the sentence that replaces it -- one word for
+#: both, so a press and its outcome cannot disagree.
+ASK_LABELS = {"once": "Allow once", "always": "Always allow", "reject": "Reject"}
+
+#: The callback actions that settle a pending permission request, and the answer each means.
+ASK_CALLBACKS = {
+    "session.ask.once": PermissionAnswer.ONCE,
+    "session.ask.always": PermissionAnswer.ALWAYS,
+    "session.ask.reject": PermissionAnswer.REJECT,
+}
 
 _GROUP_TITLES: dict[StateGroup, str] = {
     StateGroup.ACTIVE: "ACTIVE",
@@ -571,6 +583,26 @@ class SessionScreens(ScreenActions):
             )
         if relay_row:
             buttons.append(tuple(relay_row))
+        # **A permission request answered from the chat.** Only where the provider's server can
+        # be asked -- a pane-only agent has no route for an answer, and the row would refuse
+        # itself when pressed (DEC-047: the console answers those in the pane it shows). Read
+        # now rather than stored: the answer needs the request's own identifier, and the only
+        # honest source for it is the server at this moment. Mutation tokens, because a
+        # replayed answer would settle whatever ask is pending *next*.
+        pending_permission = None
+        if record.state is SessionState.RUNNING:
+            pending_permission = await self.backend.sessions.pending_permission(record.session_id)
+        if pending_permission is not None:
+            buttons[:0] = [
+                tuple(
+                    Button(label, self._callback(action, session_value, mutation=True))
+                    for label, action in (
+                        (ASK_LABELS["once"], "session.ask.once"),
+                        (ASK_LABELS["always"], "session.ask.always"),
+                        (ASK_LABELS["reject"], "session.ask.reject"),
+                    )
+                )
+            ]
         # Rollover now / Rollover with a note / Cancel rollover (DEC-046, DEC-115, BL-119):
         # exactly what the shared policy
         # offers over the switch and this session's open rollover, read through
@@ -690,6 +722,13 @@ class SessionScreens(ScreenActions):
         # boundary (DEC-014), not a judgement about each string's provenance.
         parts = session_row_parts(record)
         facts: list[tuple[str, str]] = []
+        if pending_permission is not None:
+            said_ask = (
+                f"$ {pending_permission.resource}"
+                if pending_permission.resource is not None
+                else (pending_permission.action or "waiting for an answer")
+            )
+            facts.append(("ask", said_ask))
         if attachable:
             origin = await self.backend.sessions.fresh_origin(record.session_id)
             source = await self.backend.sessions.fresh_source(origin.source) if origin else None
@@ -1165,6 +1204,25 @@ class SessionScreens(ScreenActions):
         return _reply_arguments(
             self._message(escape(said), back=back, back_label="Back to session")
         )
+
+    async def _answer_ask(self, session_value: str, action: str) -> RenderedMessage:
+        """Answer the ask that is pending *now*, and say honestly when there is none."""
+        back = self._callback("session.detail", session_value)
+        try:
+            session_id = SessionId.parse(session_value)
+        except ValueError:
+            return self._message(
+                "That action is no longer available.", back=back, back_label="Back to session"
+            )
+        answer = ASK_CALLBACKS[action]
+        pending = await self.backend.sessions.pending_permission(session_id)
+        if pending is None:
+            said = "Nothing is waiting for an answer on that session any more."
+        elif await self.backend.sessions.answer_permission(session_id, pending.request_id, answer):
+            said = f"Answered: {ASK_LABELS[action.rsplit('.', 1)[-1]]}."
+        else:
+            said = "The answer was not accepted — that request had already gone."
+        return self._message(escape(said), back=back, back_label="Back to session")
 
     def _unqueue_reply(self, session_value: str) -> RenderedMessage:
         session_id = SessionId.parse(session_value)
@@ -1967,6 +2025,9 @@ class SessionScreens(ScreenActions):
 
         if action == "session.unqueue":
             return _reply_arguments(self._unqueue_reply(entity_id))
+
+        if action in ASK_CALLBACKS:
+            return _reply_arguments(await self._answer_ask(entity_id, action))
 
         if action == "session.permissions":
             return _reply_arguments(await self._live_permissions_question(entity_id))

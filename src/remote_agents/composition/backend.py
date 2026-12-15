@@ -20,6 +20,7 @@ from remote_agents.adapters.agents.registry import (
     claude_remote_control_default,
     codex_daemon_guard,
     profile_composers,
+    profile_controls,
     profiles_bound_by_thread,
     profiles_named_by_payload,
     profiles_that_roll_over,
@@ -618,6 +619,9 @@ def compose_backend(
             daemon_guards=dict.fromkeys(daemon_profiles, daemon_guard),
             before_pane=hook_roster.publish,
             after_launch=generation_binder(connection, runtime.terminal).bind_launched,
+            # The same servers the launch used, so an answer reaches the session's own server
+            # and a second owner never trusts a second record.
+            control=profile_controls(runtime.servers),
             binding_verified=binding_verified,
             request_binding=_binding_requester(descriptors, paths.activity_directory),
             worktrees=worktrees.store if worktrees is not None else None,

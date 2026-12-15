@@ -7,7 +7,7 @@ import logging
 import os
 import sys
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
@@ -46,6 +46,7 @@ from remote_agents.composition.backend import (
 from remote_agents.config import read_claude_limits_source, read_cursor_limits_source
 from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import ProfileCompatibility, closed_profiles
+from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.tmux_server import SOCKET_NAME, hosting_socket
 from remote_agents.production import ProductionPaths
 
@@ -66,6 +67,10 @@ class LocalRuntime:
     # console capabilities (client switching) without widening the terminal port for a
     # concern that is presentation, not lifecycle.
     gateway: TmuxGateway
+    # The servers this process owns, by profile. Carried for the same reason as the gateway:
+    # answering an ask reads the same server the launch started, and a second owner would
+    # trust a second set of records.
+    servers: dict[str, AgentServers] = field(default_factory=dict)
 
 
 #: The variables a managed pane inherits from whatever composed the runtime.
@@ -246,7 +251,7 @@ def _local_runtime(
         folder_for=folder_for,
         generation_of=generation_of,
     )
-    return LocalRuntime(terminal, compatibility, gateway)
+    return LocalRuntime(terminal, compatibility, gateway, servers)
 
 
 #: What the console's projects key runs — this program, asking for the surface back.

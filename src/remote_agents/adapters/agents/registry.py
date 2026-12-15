@@ -132,6 +132,7 @@ from remote_agents.domain.cli_generation import GENERATIONAL_PROFILES, CliGenera
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.domain.profiles import closed_profiles
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
+from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.agent_usage import (
     AgentLimits,
@@ -456,6 +457,23 @@ def profile_servers(
             environment=environment,
         )
     return servers
+
+
+def profile_controls(servers: Mapping[str, AgentServers]) -> dict[ProfileId, AgentControl]:
+    """Every profile whose asks can be read and answered without its pane.
+
+    Present exactly when the vertical that owns the profile also owns its server: an agent whose
+    turns run in a pane has no route for an answer, and its absence is what keeps a button off a
+    surface rather than on it and refusing. The answer the fold reads is the vertical's, and
+    this function only names which one it is.
+    """
+    from remote_agents.adapters.agents.opencode.control import OpenCodeControl
+
+    controls: dict[ProfileId, AgentControl] = {}
+    opencode = servers.get("opencode")
+    if opencode is not None:
+        controls[ProfileId("opencode")] = OpenCodeControl(opencode)
+    return controls
 
 
 def profile_trust_dialogs(
