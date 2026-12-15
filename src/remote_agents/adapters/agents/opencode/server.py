@@ -33,7 +33,8 @@ import socket
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Awaitable, Callable, Mapping
+import uuid
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -223,6 +224,29 @@ class OpenCodeServer:
                 # failed start leaves nothing that a later ensure would trust.
                 self._forget(session_id)
             return await self._start(session_id, folder, environment or {})
+
+    async def sweep(self, live: Collection[SessionId], grace: float = 120.0) -> None:
+        """Stop every recorded server whose session is not live, once the record is old.
+
+        A launch starts its server before the pane exists, so a pass that ran in between must
+        not take it for an orphan; the grace period is that window, and it is generous because
+        the cost of missing one pass is another pass.
+        """
+        directory = self._directory()
+        if directory is None:
+            return
+        live_names = {session_id.value.hex for session_id in live}
+        cutoff = time.time() - grace
+        for path in directory.glob("*.json"):
+            try:
+                if path.stat().st_mtime > cutoff:
+                    continue
+                session = SessionId.parse(str(uuid.UUID(path.stem)))
+            except (OSError, ValueError):
+                continue
+            if session.value.hex in live_names:
+                continue
+            await self.stop(session)
 
     async def stop(self, session_id: SessionId) -> None:
         async with self._lock(session_id):

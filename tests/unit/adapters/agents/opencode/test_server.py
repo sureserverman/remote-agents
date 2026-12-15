@@ -13,6 +13,7 @@ import asyncio
 import json
 import os
 import stat
+import time
 from pathlib import Path
 
 import pytest
@@ -251,3 +252,48 @@ def test_the_launch_environment_reaches_the_server(tmp_path: Path) -> None:
     assert server.spawned_environment[0]["REMOTE_AGENTS_SESSION_ID"] == "session-1"
     assert server.spawned_environment[0]["REMOTE_AGENTS_OPENCODE_SESSION"] == "ses_1"
     assert server.spawned_environment[0]["OPENCODE_PASSWORD"]
+
+
+def _record_file(server: OpenCodeServer, session: SessionId, *, age: float) -> None:
+    assert server._write(session, _record(server, session))
+    stamp = time.time() - age
+    os.utime(server._path(session), (stamp, stamp))
+
+
+def test_a_sweep_stops_an_old_record_whose_session_is_not_live(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = _server(tmp_path)
+    orphan = SessionId.new()
+    _record_file(server, orphan, age=600)
+    killed: list[tuple[int, int]] = []
+    alive = {"now": True}
+    monkeypatch.setattr(server_module, "_alive", lambda pid: alive["now"])
+
+    def kill(pid: int, signal: int) -> None:
+        killed.append((pid, signal))
+        alive["now"] = False
+
+    monkeypatch.setattr(server_module.os, "kill", kill)
+
+    asyncio.run(server.sweep({SessionId.new()}))
+
+    assert killed, "an old server with no live session is stopped"
+    assert not server._path(orphan).exists()
+
+
+def test_a_sweep_leaves_a_live_session_and_a_fresh_record_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = _server(tmp_path)
+    live = SessionId.new()
+    fresh = SessionId.new()
+    _record_file(server, live, age=600)
+    _record_file(server, fresh, age=1.0)
+    killed: list[int] = []
+    monkeypatch.setattr(server_module, "_alive", lambda pid: True)
+    monkeypatch.setattr(server_module.os, "kill", lambda pid, signal: killed.append(pid))
+
+    asyncio.run(server.sweep({live}))
+
+    assert killed == [], "a live session's server and a just-started one both survive"

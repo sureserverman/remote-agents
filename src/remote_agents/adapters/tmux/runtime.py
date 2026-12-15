@@ -10,7 +10,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1232,6 +1232,18 @@ class TmuxTerminal:
         self._session_profiles.pop(session_id, None)
         await self._stop_server(session_id)
         (self._gateway.intent_directory / f"{session_id}.json").unlink(missing_ok=True)
+
+    async def sweep_servers(self, live: Collection[SessionId]) -> None:
+        """Stop the owned servers no live session answers for, once per reconcile pass.
+
+        Every provider's owner is asked: one that keeps nothing by that name is a no-op, and a
+        failure costs the pass a sentence rather than the reconciliation it follows.
+        """
+        for servers in self._servers.values():
+            try:
+                await servers.sweep(live)
+            except Exception:
+                _LOG.exception("sweeping the agent servers failed")
 
     async def _stop_server(self, session_id: SessionId) -> None:
         """Stop the server an owned-server launch started, if this terminal started one.

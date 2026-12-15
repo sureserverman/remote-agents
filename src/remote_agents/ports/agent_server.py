@@ -12,7 +12,7 @@ is behind it, what it speaks, or how many the host could run; each vertical impl
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -62,4 +62,13 @@ class AgentServers(Protocol):
 
     async def stop(self, session_id: SessionId) -> None:
         """Stop this session's server and forget it; a session with none is a no-op."""
+        ...
+
+    async def sweep(self, live: Collection[SessionId]) -> None:
+        """Stop servers whose session is not among `live`, after a grace period.
+
+        A crash, a service restart or a stop that failed leaves a server with no pane. The
+        grace period is what keeps a launch's own server, started a moment before its pane
+        exists, out of the sweep.
+        """
         ...

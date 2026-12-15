@@ -37,6 +37,9 @@ class FakeServers:
     async def stop(self, session_id: SessionId) -> None:
         self.stopped.append(session_id)
 
+    async def sweep(self, live) -> None:  # noqa: ANN001 - test double
+        self.swept = sorted(hex(session.value.int) for session in live)
+
 
 def _terminal(tmp_path: Path, servers: FakeServers) -> TmuxTerminal:
     return TmuxTerminal(
@@ -104,3 +107,13 @@ def test_the_registry_offers_a_server_only_for_the_generation_it_serves(
 
     assert set(served) == {"opencode"}
     assert unserved == {} and absent == {}
+
+
+def test_a_reconcile_pass_asks_the_owner_to_sweep(tmp_path: Path) -> None:
+    servers = FakeServers()
+    terminal = _terminal(tmp_path, servers)
+    live = SessionId.new()
+
+    asyncio.run(terminal.sweep_servers({live}))
+
+    assert servers.swept == [hex(live.value.int)]

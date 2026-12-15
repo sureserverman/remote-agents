@@ -1835,10 +1835,21 @@ async def _reconcile_periodically(composition: ServiceComposition, interval: flo
 
 
 async def _reconcile_quietly(composition: ServiceComposition) -> None:
+    live: set[SessionId] = set()
     try:
-        await composition.reconciler.reconcile(await composition.terminal.managed_observations())
+        observations = await composition.terminal.managed_observations()
+        live = {observation.session_id for observation in observations if observation.live}
+        await composition.reconciler.reconcile(observations)
     except Exception:
         _LOG.exception("reconciliation pass failed")
+    # A server whose session is gone out of band -- a crash, a failed stop -- is stopped here,
+    # after the pass that decides which sessions are live. Read from the same observations,
+    # and after them: a launch's own server starts before its pane exists, and only the grace
+    # period inside the sweep tells those apart.
+    try:
+        await composition.terminal.sweep_servers(live)
+    except Exception:
+        _LOG.exception("sweeping the agent servers failed")
     await _forget_usage_records(composition)
 
 
