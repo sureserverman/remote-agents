@@ -621,7 +621,15 @@ def compose_backend(
             after_launch=generation_binder(connection, runtime.terminal).bind_launched,
             # The same servers the launch used, so an answer reaches the session's own server
             # and a second owner never trusts a second record.
-            control=profile_controls(runtime.servers),
+            control=profile_controls(
+                runtime.servers,
+                runtime.executables,
+                runtime.versions,
+                paths.state_directory,
+                runtime.environment,
+                paths.home,
+                paths.activity_directory,
+            ),
             binding_verified=binding_verified,
             request_binding=_binding_requester(descriptors, paths.activity_directory),
             worktrees=worktrees.store if worktrees is not None else None,

@@ -12,6 +12,7 @@ from collections.abc import Mapping
 
 from remote_agents.adapters.agents.opencode.api import OpenCodeApi
 from remote_agents.adapters.agents.opencode.control import OpenCodeControl
+from remote_agents.adapters.agents.turn_markers import FileConversationMarks
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_control import PermissionAnswer
 from remote_agents.ports.agent_server import AgentServerAddress
@@ -36,6 +37,7 @@ def _control(
     *,
     responses: Mapping[tuple[str, str], tuple[int, object]] | None = None,
     seen: list[tuple[str, str, object]] | None = None,
+    activity_directory=None,
 ) -> OpenCodeControl:
     calls = seen if seen is not None else []
 
@@ -49,7 +51,11 @@ def _control(
     def factory(address_value: AgentServerAddress) -> OpenCodeApi:
         return OpenCodeApi(address_value, call=call)
 
-    return OpenCodeControl(servers=FakeServers(address), api_factory=factory)
+    return OpenCodeControl(
+        servers=FakeServers(address),
+        activity_directory=activity_directory,
+        api_factory=factory,
+    )
 
 
 def test_a_pending_permission_is_read_with_its_command() -> None:
@@ -168,3 +174,30 @@ def test_the_request_id_is_not_kept_by_the_adapter() -> None:
 
     rendered = repr(control)
     assert "per_secret_identifier" not in rendered
+
+
+def test_a_resumed_session_is_addressed_by_the_mark_it_left(tmp_path) -> None:
+    """The review's finding: after a resume, the control looked under the new UUID."""
+    session = SessionId.new()
+    directory = tmp_path / "activity"
+    directory.mkdir()
+    FileConversationMarks(directory).record(str(session), "ses_source_conversation")
+    seen: list[tuple[str, str, object]] = []
+    control = _control(seen=seen, activity_directory=directory)
+
+    asyncio.run(control.pending_permission(session))
+
+    paths = [path for _method, path, _body in seen]
+    assert any("ses_source_conversation" in path for path in paths), paths
+    assert not any(str(session).replace("-", "") in path for path in paths), paths
+
+
+def test_a_server_that_does_not_hold_the_conversation_has_nothing_pending() -> None:
+    session = SessionId.new()
+    conversation = "ses_" + str(session).replace("-", "")
+    control = _control(
+        responses={("GET", f"/api/session/{conversation}"): (404, {"_tag": "NotFound"})}
+    )
+
+    assert asyncio.run(control.pending_permission(session)) is None
+    assert asyncio.run(control.pending_form(session)) is None

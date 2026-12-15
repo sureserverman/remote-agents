@@ -13,8 +13,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from remote_agents.adapters.agents.opencode.api import OpenCodeApi
+from remote_agents.adapters.agents.turn_markers import FileConversationMarks
 from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import opencode_session_id
 from remote_agents.ports.agent_activity import bounded_detail_line
@@ -38,9 +40,32 @@ class OpenCodeControl:
     """One host's OpenCode asks, through the servers it already owns."""
 
     servers: AgentServers
+    activity_directory: Path | None = None
+    """Where the plugin writes conversation marks, or None when nothing keeps them.
+
+    The mark is the launch's own answer to "which conversation is this session": a resumed
+    session's is the source id, not the managed UUID the pane is filed under. Reading it here
+    is what stops a resumed session's ask being looked for under a root that never existed.
+    """
     #: How an API is built for an address; a test replaces this with one over a fake transport.
     api_factory: Callable[[AgentServerAddress], OpenCodeApi] = OpenCodeApi
     _apis: dict[str, OpenCodeApi] = field(default_factory=dict)
+
+    def _conversation(self, session_id: SessionId) -> str:
+        """The conversation this session's launch used, from the mark it left.
+
+        A fresh launch derives its root from the managed id; a resume uses the source
+        conversation. The mark holds whichever it was, written by the plugin at the turn's end,
+        so this asks the same record the launch asked rather than re-deriving a guess.
+        """
+        if self.activity_directory is not None:
+            try:
+                marked = FileConversationMarks(self.activity_directory).latest(str(session_id))
+            except Exception:
+                marked = None
+            if marked:
+                return marked
+        return opencode_session_id(str(session_id))
 
     async def _api(self, session_id: SessionId) -> OpenCodeApi | None:
         address = await self.servers.address(session_id)
@@ -57,7 +82,12 @@ class OpenCodeControl:
         api = await self._api(session_id)
         if api is None:
             return None
-        rows = await api.pending_permissions(opencode_session_id(str(session_id)))
+        conversation = self._conversation(session_id)
+        if await api.session_status(conversation) == 404:
+            # The question "is anything pending" only means something on a server that holds
+            # the conversation. A 404 is "not here", never "nothing to answer".
+            return None
+        rows = await api.pending_permissions(conversation)
         if not rows:
             return None
         row = rows[0]
@@ -83,15 +113,16 @@ class OpenCodeControl:
         decision = _DECISIONS.get(answer)
         if decision is None:
             return False
-        return await api.reply_permission(
-            opencode_session_id(str(session_id)), request_id, decision
-        )
+        return await api.reply_permission(self._conversation(session_id), request_id, decision)
 
     async def pending_form(self, session_id: SessionId) -> PendingForm | None:
         api = await self._api(session_id)
         if api is None:
             return None
-        rows = await api.pending_forms(opencode_session_id(str(session_id)))
+        conversation = self._conversation(session_id)
+        if await api.session_status(conversation) == 404:
+            return None
+        rows = await api.pending_forms(conversation)
         if not rows:
             return None
         row = rows[0]
@@ -132,13 +163,13 @@ class OpenCodeControl:
         api = await self._api(session_id)
         if api is None:
             return False
-        return await api.reply_form(opencode_session_id(str(session_id)), form_id, answer)
+        return await api.reply_form(self._conversation(session_id), form_id, answer)
 
     async def cancel_form(self, session_id: SessionId, form_id: str) -> bool:
         api = await self._api(session_id)
         if api is None:
             return False
-        return await api.cancel_form(opencode_session_id(str(session_id)), form_id)
+        return await api.cancel_form(self._conversation(session_id), form_id)
 
 
 def _texts(value: object) -> tuple[str, ...]:

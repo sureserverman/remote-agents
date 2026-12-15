@@ -45,7 +45,7 @@ from remote_agents.composition.backend import (
     worktree_parts,
 )
 from remote_agents.config import read_claude_limits_source, read_cursor_limits_source
-from remote_agents.domain.models import SessionId
+from remote_agents.domain.models import ProfileId, SessionId
 from remote_agents.domain.profiles import ProfileCompatibility, closed_profiles
 from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.tmux_server import SOCKET_NAME, hosting_socket
@@ -74,6 +74,11 @@ class LocalRuntime:
     servers: dict[str, AgentServers] = field(default_factory=dict)
     #: The host pairing a provider declares, when its installed generation has one.
     pairing: object | None = None
+    #: What the probe resolved, kept so the backend can fold the same runtime declarations
+    #: against the same executables, versions and environment the terminal was built with.
+    executables: dict[ProfileId, Path] = field(default_factory=dict)
+    versions: dict[ProfileId, str | None] = field(default_factory=dict)
+    environment: dict[str, str] = field(default_factory=dict)
 
 
 #: The variables a managed pane inherits from whatever composed the runtime.
@@ -262,7 +267,16 @@ def _local_runtime(
         paths.state_directory,
         allowed_environment,
     )
-    return LocalRuntime(terminal, compatibility, gateway, servers, pairing)
+    return LocalRuntime(
+        terminal,
+        compatibility,
+        gateway,
+        servers,
+        pairing,
+        dict(executables),
+        {result.profile_id: result.version for result in compatibility},
+        dict(allowed_environment),
+    )
 
 
 #: What the console's projects key runs — this program, asking for the surface back.

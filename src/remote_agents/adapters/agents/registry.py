@@ -462,6 +462,7 @@ def profile_servers(
     state_directory: Path,
     environment: Mapping[str, str],
     home: Path,
+    activity_directory: Path | None = None,
 ) -> dict[str, AgentServers]:
     """Every provider that declares a server outside its pane, keyed by profile.
 
@@ -480,13 +481,22 @@ def profile_servers(
         )
         if context is None:
             continue
+        context = replace(context, activity_directory=activity_directory)
         built = runtime.servers(context)
         if built is not None:
             servers[str(descriptor.profile_id)] = built
     return servers
 
 
-def profile_controls(servers: Mapping[str, AgentServers]) -> dict[ProfileId, AgentControl]:
+def profile_controls(
+    servers: Mapping[str, AgentServers],
+    executables: Mapping[ProfileId, Path],
+    versions: Mapping[ProfileId, str | None],
+    state_directory: Path,
+    environment: Mapping[str, str],
+    home: Path,
+    activity_directory: Path | None = None,
+) -> dict[ProfileId, AgentControl]:
     """Every profile whose asks can be read and answered over a server it owns."""
     controls: dict[ProfileId, AgentControl] = {}
     for descriptor in provider_descriptors():
@@ -496,7 +506,14 @@ def profile_controls(servers: Mapping[str, AgentServers]) -> dict[ProfileId, Age
         owner = servers.get(str(descriptor.profile_id))
         if owner is None:
             continue
-        controls[descriptor.profile_id] = runtime.control(owner)
+        context = _runtime_context(
+            descriptor, executables, versions, state_directory, environment, home
+        )
+        if context is None:
+            continue
+        controls[descriptor.profile_id] = runtime.control(
+            owner, replace(context, activity_directory=activity_directory)
+        )
     return controls
 
 

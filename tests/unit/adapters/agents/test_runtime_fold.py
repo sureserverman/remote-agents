@@ -61,7 +61,7 @@ def _fake_descriptor(*, servers: bool = True, pairing: bool = True) -> ProviderD
         "Fake",
         runtime=ProviderRuntime(
             servers=build_servers if servers else None,
-            control=(lambda owner: object()) if servers else None,
+            control=(lambda owner, context: object()) if servers else None,
             host_pairing=build_pairing if pairing else None,
         ),
     )
@@ -72,7 +72,9 @@ def _fold(monkeypatch, *descriptors: ProviderDescriptor) -> tuple[dict, dict, ob
     executables = {_FAKE: Path("/tools/fake")}
     versions = {_FAKE: "anything"}
     servers = registry.profile_servers(executables, versions, Path("/state"), {}, Path("/home"))
-    controls = registry.profile_controls(servers)
+    controls = registry.profile_controls(
+        servers, executables, versions, Path("/state"), {}, Path("/home")
+    )
     pairing = registry.profile_pairing(executables, versions, Path("/home"), Path("/state"), {})
     return servers, controls, pairing
 
@@ -122,13 +124,14 @@ def test_a_generation_that_cannot_serve_answers_none(monkeypatch) -> None:
 
 
 def test_opencode_on_the_measured_generation_offers_all_three(monkeypatch) -> None:
-    monkeypatch.setattr(registry, "provider_descriptors", registry.__dict__["provider_descriptors"])
     executable = {_OPENCODE: Path("/tools/opencode")}
 
     servers = registry.profile_servers(
         executable, {_OPENCODE: "opencode v2.5.1"}, Path("/state"), {}, Path("/home")
     )
-    controls = registry.profile_controls(servers)
+    controls = registry.profile_controls(
+        servers, executable, {_OPENCODE: "opencode v2.5.1"}, Path("/state"), {}, Path("/home")
+    )
     pairing = registry.profile_pairing(
         executable, {_OPENCODE: "opencode v2.5.1"}, Path("/home"), Path("/state"), {}
     )

@@ -63,8 +63,8 @@ def _runtime() -> ProviderRuntime:
             environment=context.environment,
         )
 
-    def control(server_owner: AgentServers) -> AgentControl:
-        return OpenCodeControl(server_owner)
+    def control(server_owner: AgentServers, context: RuntimeContext) -> AgentControl:
+        return OpenCodeControl(server_owner, context.activity_directory)
 
     def host_pairing(context: RuntimeContext):
         if not servable_version(context.version):

@@ -44,6 +44,11 @@ class OpenCodeApi:
             return await self.call(method, path, body)
         return await asyncio.to_thread(request_sync, self.address, method, path, body, self.timeout)
 
+    async def session_status(self, conversation: str) -> int:
+        """The status of `GET /api/session/{id}`: 200 when this server holds that session."""
+        status, _ = await self._request("GET", f"/api/session/{conversation}")
+        return status
+
     async def pending_permissions(self, conversation: str) -> list[dict[str, Any]]:
         status, document = await self._request("GET", f"/api/session/{conversation}/permission")
         return _rows(status, document)

@@ -466,6 +466,12 @@ class RuntimeContext:
     home: Path
     environment: Mapping[str, str]
     version: str | None
+    activity_directory: Path | None = None
+    """Where the provider's conversation marks are written, when the host keeps them.
+
+    A control that addresses a conversation reads the mark the agent's own plugin left, so it
+    asks the same question of the same record the launch did.
+    """
     """The probed CLI version, or None when nothing could be probed.
 
     A generation decides what it has: OpenCode 2 owns a server, answers asks through it and
@@ -486,8 +492,12 @@ class ProviderRuntime:
 
     servers: Callable[[RuntimeContext], AgentServers | None] | None = None
     """Starts and owns this provider's per-session server, or None when it needs none."""
-    control: Callable[[AgentServers], AgentControl] | None = None
-    """Reads and answers this provider's asks over that server, or None."""
+    control: Callable[[AgentServers, RuntimeContext], AgentControl] | None = None
+    """Reads and answers this provider's asks over that server, or None.
+
+    It takes the context as well as the server because a resumed session's conversation is not
+    derived from its managed id: the context says where the launch's own record lives.
+    """
     host_pairing: Callable[[RuntimeContext], HostPairing | None] | None = None
     """This host's pairing for the provider, or None when it has none."""
 
