@@ -164,8 +164,9 @@ qualification remains an independent final gate.
 - **Invariants:** Existing presets and source records remain unchanged on refusal. Surviving
   work is never typed into, and an unreadable work answer holds rather than types. An unsent
   draft is **not** preserved across a lost tmux server: OpenCode keeps it in the client, and
-  no native recovery exists. Restoring it would need prompt or keystroke storage, which is a
-  privacy decision this workflow does not make.
+  no native recovery exists. Restoring it would need prompt or keystroke storage, so the owner
+  decided on 2026-12-16 to accept the loss and document it rather than store prompt content:
+  a draft is lost with its pane, and nothing this project keeps can bring it back.
 - **Last verified:** 2026-12-15 against RA `44c4e42b` (0.83.0) for the surviving-work clauses of
   step 5: the disposable probe reproduced the sweep stopping a running server, the pending ask
   surviving reattachment and being answered once, and the draft being lost; the repairs are
