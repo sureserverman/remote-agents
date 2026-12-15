@@ -14,6 +14,7 @@ from pathlib import Path
 from remote_agents.adapters.agents.executables import resolve_profile_executable
 from remote_agents.adapters.agents.registry import (
     profile_composers,
+    profile_pairing,
     profile_servers,
     profile_trust_dialogs,
     provider_descriptors,
@@ -71,6 +72,8 @@ class LocalRuntime:
     # answering an ask reads the same server the launch started, and a second owner would
     # trust a second set of records.
     servers: dict[str, AgentServers] = field(default_factory=dict)
+    #: The host pairing a provider declares, when its installed generation has one.
+    pairing: object | None = None
 
 
 #: The variables a managed pane inherits from whatever composed the runtime.
@@ -251,7 +254,10 @@ def _local_runtime(
         folder_for=folder_for,
         generation_of=generation_of,
     )
-    return LocalRuntime(terminal, compatibility, gateway, servers)
+    pairing = profile_pairing(
+        executables, {result.profile_id: result.version for result in compatibility}, paths.home
+    )
+    return LocalRuntime(terminal, compatibility, gateway, servers, pairing)
 
 
 #: What the console's projects key runs — this program, asking for the surface back.

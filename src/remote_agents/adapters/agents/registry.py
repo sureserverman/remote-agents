@@ -140,6 +140,7 @@ from remote_agents.ports.agent_usage import (
     LimitsAbsence,
     UsageQuery,
 )
+from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.provider_descriptor import (
     AgentDaemon,
@@ -457,6 +458,29 @@ def profile_servers(
             environment=environment,
         )
     return servers
+
+
+def profile_pairing(
+    executables: Mapping[ProfileId, Path],
+    versions: Mapping[ProfileId, str | None],
+    home: Path,
+) -> HostPairing | None:
+    """The host pairing a provider offers, when its installed generation has one.
+
+    One machine, one service: at most one provider declares this today, and the caller refuses
+    a second rather than picking one by iteration order.
+    """
+    from remote_agents.adapters.agents.opencode.pairing import OpenCodePairing
+    from remote_agents.adapters.agents.opencode.server import servable_version
+
+    executable = executables.get(ProfileId("opencode"))
+    if executable is None or not servable_version(versions.get(ProfileId("opencode"))):
+        return None
+    settings = default_settings_path(home, provider="opencode")
+    return OpenCodePairing(
+        executable=executable,
+        settings_path=settings.parent / "service.json",
+    )
 
 
 def profile_controls(servers: Mapping[str, AgentServers]) -> dict[ProfileId, AgentControl]:

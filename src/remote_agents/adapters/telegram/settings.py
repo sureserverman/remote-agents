@@ -64,6 +64,16 @@ from remote_agents.domain.remote_control import (
 )
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
 
+PAIRING_TITLE = "OpenCode Remote Control"
+
+#: What each reading means, in this surface's words.
+PAIRING_READINGS = {
+    "serving": "The service is running; a link can be minted now.",
+    "stopped": "The service is not running, so a link would reach nothing.",
+    "disabled": "The shared service is turned off on this host.",
+    "unreachable": "OpenCode did not answer, so this host cannot say.",
+}
+
 _HOST_CONNECTION_WORDS: dict[HostConnection, str] = {
     HostConnection.CONNECTED: "on",
     HostConnection.CONNECTING: "on, still connecting",
@@ -238,6 +248,100 @@ class SettingsScreens(ScreenActions):
         if status.server_name:
             reading = f"{reading} ({status.server_name})"
         return escape(reading)
+
+    async def pairing_reply(self) -> RenderedMessage:
+        """OpenCode's machine-wide pairing: the reading, and what can be done from here."""
+        pairing = self.backend.host_pairing
+        if pairing is None:
+            return self._message("OpenCode pairing is unavailable on this host.")
+        reading = await pairing.reading()
+        lines = [
+            f"<b>{escape(PAIRING_TITLE)}</b>",
+            f"<code>{escape(PAIRING_READINGS[reading.state.value])}</code>",
+        ]
+        if reading.remote_route:
+            lines.append("A remote route is set up for this host.")
+        rows: list[Button] = []
+        serving = reading.state.value == "serving"
+        if serving:
+            rows.append(
+                Button(
+                    "📱 Pair a phone",
+                    self._callback("pair.link", "pair", mutation=True),
+                )
+            )
+            rows.append(
+                Button(
+                    "Stop the service",
+                    self._callback("pair.stop", "pair", mutation=True),
+                )
+            )
+        elif reading.state.value in {"stopped", "disabled"}:
+            rows.append(
+                Button(
+                    "Start the service",
+                    self._callback("pair.start", "pair", mutation=True),
+                )
+            )
+        rows.append(Button("📡 Pair with internet access", self._callback("pair.remote", "pair")))
+        return self._message(
+            "\n".join(lines),
+            (tuple(rows),),
+            back=self._callback("settings.section", "remote"),
+            back_label="‹ Back to Remote Control",
+        )
+
+    async def pairing_action_reply(self, action: str) -> RenderedMessage:
+        """Start or stop the shared service, then draw the reading that followed."""
+        pairing = self.backend.host_pairing
+        if pairing is None:
+            return self._message("OpenCode pairing is unavailable on this host.")
+        if action == "pair.start":
+            await pairing.enable()
+        elif action == "pair.stop":
+            await pairing.disable()
+        return await self.pairing_reply()
+
+    async def pairing_link_reply(self, *, remote: bool = False) -> RenderedMessage:
+        """Mint one link and show it once. Nothing here stores or repeats it."""
+        pairing = self.backend.host_pairing
+        if pairing is None:
+            return self._message("OpenCode pairing is unavailable on this host.")
+        link = await pairing.pair(remote=remote)
+        if link is None:
+            return self._message(
+                "No link was minted — the service refused. Start it, then try again.",
+                back=self._callback("pair.open", "pair"),
+                back_label="‹ Back to pairing",
+            )
+        shown = "It also exposes this machine to the internet." if remote else ""
+        return self._message(
+            "<b>One-time link</b>\n"
+            f"<code>{escape(link.url)}</code>\n"
+            "It works once and expires in five minutes. "
+            f"{escape(shown)}",
+            back=self._callback("pair.open", "pair"),
+            back_label="‹ Back to pairing",
+        )
+
+    def pairing_remote_confirm_reply(self) -> RenderedMessage:
+        """Ask before exposing the machine, in the words the exposure deserves."""
+        return self._message(
+            "<b>Expose this machine to the internet?</b>\n"
+            "The link works through OpenCode's relay, the traffic is encrypted, and anyone "
+            "who opens the link can drive every session this service serves until it expires.",
+            (
+                (
+                    Button(
+                        "Expose and pair",
+                        self._callback("pair.remote.yes", "pair", mutation=True),
+                    ),
+                ),
+                (Button("Cancel", self._callback("pair.open", "pair")),),
+            ),
+            back=self._callback("pair.open", "pair"),
+            back_label="‹ Back to pairing",
+        )
 
     def _host_unavailable(self) -> RenderedMessage:
         """What a composition that declared no host capability answers, at every door."""

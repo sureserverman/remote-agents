@@ -221,6 +221,13 @@ class Backend:
     a surface that runs no reconciliation never calls it. `None` keeps nothing to drop.
     """
 
+    host_pairing: object | None = None
+    """A provider's host-level pairing (`ports.host_pairing.HostPairing`), or `None`.
+
+    OpenCode's Remote Control is a machine-wide service whose one-time link reaches every
+    session it serves; it is a second subject of the same kind as the host toggle above and is
+    deliberately a field of its own rather than a second owner of that one, which refuses two.
+    """
     host_remote_control: object | None = None
     """The one host-level action (`application.host_remote_control.HostRemoteControlService`).
 

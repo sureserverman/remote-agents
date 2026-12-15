@@ -564,8 +564,10 @@ def test_the_backend_capability_set_is_read_from_the_dataclass() -> None:
     # Twenty-nine since `last_words` joined them (the same plan, Task 1.3): both surfaces draw
     # the agent's last finished-turn words, read once per listing.
     # Thirty since `mark_at` joined them (Task 1.5): both surfaces mark the same rows.
-    assert len(fields) == 30, (
-        f"`Backend` now declares {len(fields)} fields, not 30. That is fine — but it widens "
+    # Thirty-one since `host_pairing` joined them (2026-12-13-opencode-parity...): OpenCode's
+    # machine-wide pairing is a second host subject, beside the toggle that refuses two owners.
+    assert len(fields) == 31, (
+        f"`Backend` now declares {len(fields)} fields, not 31. That is fine — but it widens "
         "what Rule 2 forbids probing for, so confirm the new field is a capability an adapter "
         "should read as a declared field rather than discover."
     )

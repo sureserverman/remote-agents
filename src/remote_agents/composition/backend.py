@@ -639,6 +639,7 @@ def compose_backend(
                 )
             ),
         ),
+        host_pairing=runtime.pairing,
         host_remote_control=_host_remote_control(
             descriptors, store=backend_store, locks=backend_locks, guard=daemon_guard
         ),

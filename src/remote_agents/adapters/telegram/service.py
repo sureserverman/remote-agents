@@ -1050,6 +1050,16 @@ class PrivateBotBoundary:
     async def limits_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await self._destination_command(update, "Limits")
 
+    async def pair_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Open OpenCode's machine-wide pairing, a sibling of Remote Control."""
+        del context
+        if self.permits(update) and update.effective_message is not None:
+            await self._suspend_entry(update.effective_message.get_bot())
+            await self._answer_command(
+                update.effective_message,
+                _reply_arguments(await self.settings.pairing_reply()),
+            )
+
     async def remote_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Open machine-wide Remote Control, a child of Settings."""
         del context
@@ -1387,6 +1397,16 @@ class PrivateBotBoundary:
     ) -> dict[str, object]:
         if action == "resume.open" and self.backend.conversations is None:
             return _reply_arguments(self._message("Resume is unavailable."))
+        if action == "pair.open":
+            return _reply_arguments(await self.settings.pairing_reply())
+        if action in {"pair.start", "pair.stop"}:
+            return _reply_arguments(await self.settings.pairing_action_reply(action))
+        if action == "pair.link":
+            return _reply_arguments(await self.settings.pairing_link_reply())
+        if action == "pair.remote":
+            return _reply_arguments(self.settings.pairing_remote_confirm_reply())
+        if action == "pair.remote.yes":
+            return _reply_arguments(await self.settings.pairing_link_reply(remote=True))
         if action == "limits.page":
             return _reply_arguments(await self.sessions.limits_reply(int(entity_id)))
         if action in {"nav.home", "nav.refresh"}:
@@ -2439,6 +2459,7 @@ async def run_private_bot(
     # is wired: a command a bot does not handle is answered by silence, and an owner who
     # typed it from a menu their other host published deserves the sentence instead.
     application.add_handler(CommandHandler("remote", boundary.remote_command))
+    application.add_handler(CommandHandler("pair", boundary.pair_command))
     application.add_handler(CommandHandler("settings", boundary.settings_command))
     application.add_handler(CallbackQueryHandler(boundary.callback))
     application.add_handler(
