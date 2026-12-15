@@ -48,17 +48,66 @@ class PendingPermission:
 
 
 @dataclass(frozen=True, slots=True)
+class FormOption:
+    """One choice: the value that is sent and the words the owner reads.
+
+    They are separate on purpose. A surface renders `label` and submits `value`; conflating
+    them would send display text as an answer, which the measured provider shape allows and
+    which a later form could silently depend on.
+    """
+
+    value: str
+    label: str
+
+
+@dataclass(frozen=True, slots=True)
+class FormField:
+    """One field of a form, as the provider declared it."""
+
+    key: str
+    type: str
+    title: str | None = None
+    description: str | None = None
+    options: tuple[FormOption, ...] = ()
+    multiple: bool = False
+    custom: bool = False
+    """Whether this field accepts a value the owner types, beyond its options."""
+
+
+@dataclass(frozen=True, slots=True)
 class PendingForm:
-    """One form an agent is blocked on, with the first question and its options."""
+    """One form an agent is blocked on, every field of it.
+
+    **All fields, not the first.** A form is one answer to one question, and a surface that
+    shows only field 0 and calls the result "answered" has decided something the owner never
+    saw. `question`, `field_key` and `options` remain for a surface that has a single-field
+    screen; they are the first field's, never a substitute for the rest.
+    """
 
     form_id: str
     title: str
-    question: str | None
-    #: The field an answer settles, so a surface can build `{key: value}` without knowing the
-    #: question's shape. None when the form's first field carries no key.
-    field_key: str | None
-    options: tuple[tuple[str, str], ...]
-    """Each option as (value, label), in the provider's order: the value is what is sent."""
+    fields: tuple[FormField, ...]
+
+    @property
+    def first(self) -> FormField | None:
+        return self.fields[0] if self.fields else None
+
+    @property
+    def field_key(self) -> str | None:
+        first = self.first
+        return None if first is None else first.key
+
+    @property
+    def question(self) -> str | None:
+        first = self.first
+        if first is None:
+            return None
+        return first.description or first.title
+
+    @property
+    def options(self) -> tuple[tuple[str, str], ...]:
+        first = self.first
+        return () if first is None else tuple((o.value, o.label) for o in first.options)
 
 
 class AgentControl(Protocol):

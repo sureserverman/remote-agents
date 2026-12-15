@@ -11,7 +11,7 @@ the plugin's own marker derive it.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -21,6 +21,8 @@ from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import opencode_session_id
 from remote_agents.ports.agent_activity import bounded_detail_line
 from remote_agents.ports.agent_control import (
+    FormField,
+    FormOption,
     PendingForm,
     PendingPermission,
     PermissionAnswer,
@@ -144,33 +146,16 @@ class OpenCodeControl:
         form_id = row.get("id")
         if not isinstance(form_id, str) or not form_id:
             return None
-        fields = row.get("fields")
-        first = fields[0] if isinstance(fields, list) and fields else {}
-        if not isinstance(first, dict):
-            first = {}
-        question = bounded_detail_line(first.get("description")) or bounded_detail_line(
-            first.get("title")
-        )
-        options: list[tuple[str, str]] = []
-        raw_options = first.get("options")
-        if isinstance(raw_options, list):
-            for option in raw_options:
-                if not isinstance(option, dict):
-                    continue
-                value = option.get("value")
-                label = option.get("label")
-                if not isinstance(value, str) or not value:
-                    continue
-                options.append((value, label if isinstance(label, str) and label else value))
+        raw_fields = row.get("fields")
+        fields: list[FormField] = []
+        for raw in raw_fields if isinstance(raw_fields, list) else ():
+            field = _field(raw)
+            if field is not None:
+                fields.append(field)
+        if not fields:
+            return None
         title = bounded_detail_line(row.get("title")) or "Question"
-        key = first.get("key")
-        return PendingForm(
-            form_id=form_id,
-            title=title,
-            question=question,
-            field_key=key if isinstance(key, str) and key else None,
-            options=tuple(options),
-        )
+        return PendingForm(form_id=form_id, title=title, fields=tuple(fields))
 
     async def answer_form(
         self, session_id: SessionId, form_id: str, answer: dict[str, str]
@@ -185,6 +170,34 @@ class OpenCodeControl:
         if api is None:
             return False
         return await api.cancel_form(self._conversation(session_id), form_id)
+
+
+def _field(raw: object) -> FormField | None:
+    """One declared field, or None when it carries no key to answer it by."""
+    if not isinstance(raw, Mapping):
+        return None
+    key = raw.get("key")
+    if not isinstance(key, str) or not key:
+        return None
+    kind = raw.get("type")
+    options: list[FormOption] = []
+    raw_options = raw.get("options")
+    for option in raw_options if isinstance(raw_options, list) else ():
+        if not isinstance(option, Mapping):
+            continue
+        value = option.get("value")
+        label = option.get("label")
+        if isinstance(value, str) and value:
+            options.append(FormOption(value, label if isinstance(label, str) and label else value))
+    return FormField(
+        key=key,
+        type=kind if isinstance(kind, str) and kind else "string",
+        title=bounded_detail_line(raw.get("title")),
+        description=bounded_detail_line(raw.get("description")),
+        options=tuple(options),
+        multiple=raw.get("multiple") is True,
+        custom=raw.get("custom") is True,
+    )
 
 
 def _texts(value: object) -> tuple[str, ...]:

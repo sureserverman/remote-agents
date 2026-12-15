@@ -143,6 +143,7 @@ def test_a_pending_form_carries_its_question_and_options() -> None:
     assert pending.form_id == "frm_1"
     assert pending.question == "Which target should the drill use?"
     assert pending.options == (("Local", "Local"), ("Remote", "Remote"))
+    assert pending.fields[0].type == "string"
 
 
 def test_a_form_answer_is_sent_by_field_key() -> None:

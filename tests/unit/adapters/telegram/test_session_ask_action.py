@@ -28,6 +28,8 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.ports.agent_control import (
+    FormField,
+    FormOption,
     PendingForm,
     PendingPermission,
     PermissionAnswer,
@@ -204,9 +206,14 @@ def _form() -> PendingForm:
     return PendingForm(
         form_id="frm_1",
         title="Questions",
-        question="Which target should the drill use?",
-        field_key="q0",
-        options=(("Local", "Local"), ("Remote", "Remote")),
+        fields=(
+            FormField(
+                key="q0",
+                type="string",
+                description="Which target should the drill use?",
+                options=(FormOption("Local", "Local"), FormOption("Remote", "Remote")),
+            ),
+        ),
     )
 
 
@@ -306,9 +313,14 @@ async def test_a_reordered_form_option_is_not_answered_by_its_old_index() -> Non
     sessions.form = PendingForm(
         form_id="frm_1",
         title="Questions",
-        question="Which target should the drill use?",
-        field_key="q0",
-        options=(("Remote", "Remote"), ("Local", "Local")),
+        fields=(
+            FormField(
+                key="q0",
+                type="string",
+                description="Which target should the drill use?",
+                options=(FormOption("Remote", "Remote"), FormOption("Local", "Local")),
+            ),
+        ),
     )
     await boundary.callback(chat.press(token), None)
 
