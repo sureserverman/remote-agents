@@ -174,6 +174,10 @@ class SessionUseCaseDouble:
         del session_id
         return None
 
+    async def pending_form(self, session_id: object) -> None:
+        del session_id
+        return None
+
     async def owner_dialog(self, session_id: object) -> None:
         """No dialog only the owner can answer: a double draws no `waits on` line."""
         del session_id

@@ -56,6 +56,7 @@ from remote_agents.domain.state_machine import LifecycleEvent, transition
 from remote_agents.domain.trust import TrustState
 from remote_agents.ports.agent_control import (
     AgentControl,
+    PendingForm,
     PendingPermission,
     PermissionAnswer,
 )
@@ -1512,6 +1513,50 @@ class SessionService:
             return await control.answer_permission(session_id, request_id, answer)
         except Exception:
             _LOG.exception("answering the pending permission for %s failed", session_id)
+            return False
+
+    async def pending_form(self, session_id: SessionId) -> PendingForm | None:
+        """The form this session is blocked on, when its provider can be asked."""
+        record = await self._store.get(session_id)
+        if record is None:
+            return None
+        control = self._control.get(record.profile_id)
+        if control is None:
+            return None
+        try:
+            return await control.pending_form(session_id)
+        except Exception:
+            _LOG.exception("reading the pending form for %s failed", session_id)
+            return None
+
+    async def answer_form(
+        self, session_id: SessionId, form_id: str, answer: dict[str, str]
+    ) -> bool:
+        """Answer a form's fields by their keys. False when refused or gone."""
+        record = await self._store.get(session_id)
+        if record is None:
+            return False
+        control = self._control.get(record.profile_id)
+        if control is None:
+            return False
+        try:
+            return await control.answer_form(session_id, form_id, answer)
+        except Exception:
+            _LOG.exception("answering the pending form for %s failed", session_id)
+            return False
+
+    async def cancel_form(self, session_id: SessionId, form_id: str) -> bool:
+        """Settle a form without answering it."""
+        record = await self._store.get(session_id)
+        if record is None:
+            return False
+        control = self._control.get(record.profile_id)
+        if control is None:
+            return False
+        try:
+            return await control.cancel_form(session_id, form_id)
+        except Exception:
+            _LOG.exception("cancelling the pending form for %s failed", session_id)
             return False
 
     async def _require_session(self, session_id: SessionId) -> SessionRecord:

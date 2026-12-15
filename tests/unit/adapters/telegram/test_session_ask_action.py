@@ -27,7 +27,11 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
-from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
+from remote_agents.ports.agent_control import (
+    PendingForm,
+    PendingPermission,
+    PermissionAnswer,
+)
 
 OWNER = 7
 CHAT = 11
@@ -35,10 +39,18 @@ _SESSION = SessionId(UUID(int=1))
 
 
 class _Sessions(SessionUseCaseDouble):
-    def __init__(self, record: SessionRecord, pending: PendingPermission | None) -> None:
+    def __init__(
+        self,
+        record: SessionRecord,
+        pending: PendingPermission | None,
+        form: PendingForm | None = None,
+    ) -> None:
         self.record = record
         self.pending = pending
+        self.form = form
         self.answers: list[tuple[str, PermissionAnswer]] = []
+        self.form_answers: list[tuple[str, dict[str, str]]] = []
+        self.cancelled: list[str] = []
 
     async def list_sessions(self):
         return [self.record]
@@ -54,6 +66,23 @@ class _Sessions(SessionUseCaseDouble):
         if self.pending is None:
             return False
         self.pending = None
+        return True
+
+    async def pending_form(self, session_id):
+        return self.form
+
+    async def answer_form(self, session_id, form_id, answer):
+        self.form_answers.append((form_id, answer))
+        if self.form is None:
+            return False
+        self.form = None
+        return True
+
+    async def cancel_form(self, session_id, form_id):
+        self.cancelled.append(form_id)
+        if self.form is None:
+            return False
+        self.form = None
         return True
 
 
@@ -164,3 +193,49 @@ async def test_a_press_with_nothing_pending_says_so_and_answers_nothing() -> Non
 
     assert sessions.answers == []
     assert "Nothing is waiting" in unescape(chat.messages[anchor].text)
+
+
+def _form() -> PendingForm:
+    return PendingForm(
+        form_id="frm_1",
+        title="Questions",
+        question="Which target should the drill use?",
+        field_key="q0",
+        options=("Local", "Remote"),
+    )
+
+
+async def test_a_pending_form_offers_its_options_and_names_the_question() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    boundary = _boundary(_Sessions(_record(), None, _form()))
+
+    anchor = await _detail(chat, boundary)
+
+    labels = _labels(chat.messages[anchor])
+    assert "Local" in labels and "Remote" in labels
+    assert "Dismiss question" in labels
+    assert "Which target should the drill use?" in unescape(chat.messages[anchor].text)
+
+
+async def test_choosing_an_option_answers_the_form_by_its_field_key() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    sessions = _Sessions(_record(), None, _form())
+    boundary = _boundary(sessions)
+    anchor = await _detail(chat, boundary)
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Remote")), None)
+
+    assert sessions.form_answers == [("frm_1", {"q0": "Remote"})]
+    assert "Answered: Remote" in unescape(chat.messages[anchor].text)
+
+
+async def test_dismissing_settles_the_form_without_an_answer() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    sessions = _Sessions(_record(), None, _form())
+    boundary = _boundary(sessions)
+    anchor = await _detail(chat, boundary)
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Dismiss question")), None)
+
+    assert sessions.cancelled == ["frm_1"]
+    assert sessions.form_answers == []

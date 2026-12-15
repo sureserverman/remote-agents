@@ -603,6 +603,34 @@ class SessionScreens(ScreenActions):
                     )
                 )
             ]
+        # **A form ask, with one button per option.** A form can carry more than a chat row
+        # should; the first four are offered and the rest stay in the pane. The value each
+        # button carries is an index into the form read again at press time, so a form that
+        # has been answered or replaced answers nothing. Dismissing settles it without an
+        # answer, which the provider's own route supports.
+        pending_form = None
+        if pending_permission is None and record.state is SessionState.RUNNING:
+            pending_form = await self.backend.sessions.pending_form(record.session_id)
+        if pending_form is not None:
+            options = pending_form.options[:4]
+            if options:
+                buttons[:0] = [
+                    tuple(
+                        Button(
+                            label,
+                            self._callback(f"session.form.{index}", session_value, mutation=True),
+                        )
+                        for index, label in enumerate(options)
+                    )
+                ]
+            buttons[:0] = [
+                (
+                    Button(
+                        "Dismiss question",
+                        self._callback("session.form.cancel", session_value, mutation=True),
+                    ),
+                )
+            ]
         # Rollover now / Rollover with a note / Cancel rollover (DEC-046, DEC-115, BL-119):
         # exactly what the shared policy
         # offers over the switch and this session's open rollover, read through
@@ -722,6 +750,8 @@ class SessionScreens(ScreenActions):
         # boundary (DEC-014), not a judgement about each string's provenance.
         parts = session_row_parts(record)
         facts: list[tuple[str, str]] = []
+        if pending_form is not None and pending_form.question is not None:
+            facts.append(("question", pending_form.question))
         if pending_permission is not None:
             said_ask = (
                 f"$ {pending_permission.resource}"
@@ -1204,6 +1234,36 @@ class SessionScreens(ScreenActions):
         return _reply_arguments(
             self._message(escape(said), back=back, back_label="Back to session")
         )
+
+    async def _answer_form(self, session_value: str, action: str) -> RenderedMessage:
+        """Answer the form pending *now* by the option its button named."""
+        back = self._callback("session.detail", session_value)
+        try:
+            session_id = SessionId.parse(session_value)
+        except ValueError:
+            return self._message(
+                "That action is no longer available.", back=back, back_label="Back to session"
+            )
+        pending = await self.backend.sessions.pending_form(session_id)
+        if pending is None:
+            said = "Nothing is waiting for an answer on that session any more."
+        elif action == "session.form.cancel":
+            said = (
+                "Dismissed the question."
+                if await self.backend.sessions.cancel_form(session_id, pending.form_id)
+                else "The question had already gone."
+            )
+        else:
+            index = int(action.rsplit(".", 1)[-1])
+            if pending.field_key is None or index >= len(pending.options):
+                said = "That question can only be answered in its pane."
+            elif await self.backend.sessions.answer_form(
+                session_id, pending.form_id, {pending.field_key: pending.options[index]}
+            ):
+                said = f"Answered: {pending.options[index]}."
+            else:
+                said = "The answer was not accepted — that form had already gone."
+        return self._message(escape(said), back=back, back_label="Back to session")
 
     async def _answer_ask(self, session_value: str, action: str) -> RenderedMessage:
         """Answer the ask that is pending *now*, and say honestly when there is none."""
@@ -2028,6 +2088,9 @@ class SessionScreens(ScreenActions):
 
         if action in ASK_CALLBACKS:
             return _reply_arguments(await self._answer_ask(entity_id, action))
+
+        if action.startswith("session.form."):
+            return _reply_arguments(await self._answer_form(entity_id, action))
 
         if action == "session.permissions":
             return _reply_arguments(await self._live_permissions_question(entity_id))

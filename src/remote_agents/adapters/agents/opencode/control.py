@@ -124,3 +124,9 @@ class OpenCodeControl:
         if api is None:
             return False
         return await api.reply_form(opencode_session_id(str(session_id)), form_id, answer)
+
+    async def cancel_form(self, session_id: SessionId, form_id: str) -> bool:
+        api = await self._api(session_id)
+        if api is None:
+            return False
+        return await api.cancel_form(opencode_session_id(str(session_id)), form_id)

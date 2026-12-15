@@ -47,6 +47,9 @@ class PendingForm:
     form_id: str
     title: str
     question: str | None
+    #: The field an answer settles, so a surface can build `{key: value}` without knowing the
+    #: question's shape. None when the form's first field carries no key.
+    field_key: str | None
     options: tuple[str, ...]
 
 
@@ -71,4 +74,8 @@ class AgentControl(Protocol):
         self, session_id: SessionId, form_id: str, answer: dict[str, str]
     ) -> bool:
         """Answer a form's fields by their keys. False when refused or gone."""
+        ...
+
+    async def cancel_form(self, session_id: SessionId, form_id: str) -> bool:
+        """Settle a form without an answer, when the owner dismisses it."""
         ...

@@ -68,6 +68,10 @@ class OpenCodeApi:
         )
         return status in (200, 204)
 
+    async def cancel_form(self, conversation: str, form_id: str) -> bool:
+        status, _ = await self._request("DELETE", f"/api/session/{conversation}/form/{form_id}")
+        return status in (200, 204)
+
     async def interrupt(self, conversation: str) -> bool:
         status, document = await self._request("POST", f"/api/session/{conversation}/interrupt", {})
         return (
