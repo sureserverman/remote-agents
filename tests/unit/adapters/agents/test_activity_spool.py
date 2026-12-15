@@ -1708,3 +1708,48 @@ def test_a_grok_stop_through_the_codex_hook_without_a_roster_records_nothing(tmp
     directory = _spool(tmp_path)
     _run(_stream(_grok("Stop", reason="shutdown")), directory, provider="codex")
     assert _records(directory) == []
+
+
+def test_a_first_turn_start_leaves_the_conversation_a_restart_resumes(tmp_path) -> None:
+    """Repair 2.3: the start names the conversation, so a turn lost before its end is resumable."""
+    directory = _spool(tmp_path)
+
+    assert (
+        _run(
+            _stream(
+                {
+                    "hook_event_name": "session.execution.started",
+                    "session_id": "ses_first",
+                }
+            ),
+            directory,
+            provider="opencode",
+        )
+        == 0
+    )
+
+    assert FileConversationMarks(directory).latest("s-42") == "ses_first"
+    assert _records(directory) == [], "a start announces nothing"
+
+
+def test_a_start_inside_another_agents_running_turn_marks_no_conversation(tmp_path) -> None:
+    """The owner guard is unchanged: a nested run cannot adopt the parent's conversation."""
+    directory = _spool(tmp_path)
+    FileConversationMarks(directory).record("s-42", "claude-conversation")
+    FileTurnMarkers(directory).start("s-42", owner="claude-owner")
+
+    assert (
+        _run(
+            _stream(
+                {
+                    "hook_event_name": "session.execution.started",
+                    "session_id": "ses_nested",
+                }
+            ),
+            directory,
+            provider="opencode",
+        )
+        == 0
+    )
+
+    assert FileConversationMarks(directory).latest("s-42") == "claude-conversation"

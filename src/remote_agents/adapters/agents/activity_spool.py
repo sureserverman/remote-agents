@@ -227,13 +227,15 @@ def spool_agent_event(
             # costs the marker.
             try:
                 agent = safe_session_id(owner)
-                if (
-                    agent is not None
-                    and not found.conversation_events
-                    and turns.owner(session_id) == agent
-                ):
-                    conversations = FileConversationMarks(activity_directory)
-                    conversations.record(session_id, agent)
+                if agent is not None and turns.owner(session_id) == agent:
+                    # A licence with no conversation event takes the conversation from the
+                    # start itself (Claude's, Codex's). One that names events takes it from
+                    # the event the licence lists -- so a provider whose turn can be lost
+                    # *before* it finishes still leaves a recovery handle, which is what the
+                    # first-turn loss was missing (repair 2.3).
+                    if not found.conversation_events or event in found.conversation_events:
+                        conversations = FileConversationMarks(activity_directory)
+                        conversations.record(session_id, agent)
             except Exception:
                 pass
             return 0

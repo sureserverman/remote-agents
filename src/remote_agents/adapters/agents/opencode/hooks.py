@@ -145,7 +145,13 @@ HOOK_LICENCE = HookLicence(
     # plugin sends nothing for a sub-agent's session (`plugin.py`). The marker has already been
     # ended by the time this records, so a finishing turn leaves its own conversation behind
     # for the restart pass.
-    conversation_events=("session.idle", "session.execution.succeeded"),
+    # The start is here as well as both completions: a turn lost before it finishes still has
+    # to leave the conversation a restart resumes, and OpenCode marks its first turn's start.
+    conversation_events=(
+        "session.execution.started",
+        "session.idle",
+        "session.execution.succeeded",
+    ),
     source=ActivitySource.HOOK_EXCLUSIVE,
     # The same limit reasoning as Codex's, for the same reason: nothing in this stream tells a
     # rate limit from an ordinary finish, so neither limit kind is claimed.
