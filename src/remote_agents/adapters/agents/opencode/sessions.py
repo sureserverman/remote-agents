@@ -14,6 +14,7 @@ from typing import Protocol
 
 from remote_agents.adapters.agents.catalogue import project_folders, unique_conversations
 from remote_agents.adapters.agents.executables import resolve_profile_executable
+from remote_agents.adapters.agents.opencode.server import servable_version
 from remote_agents.adapters.agents.protocols import ProtocolError
 from remote_agents.domain.conversations import (
     ConversationCataloguePage,
@@ -46,7 +47,16 @@ class OpenCodeSessionRunner(Protocol):
 
 
 class OpenCodeCliRunner:
-    """Run the one reviewed machine-readable OpenCode catalogue argv."""
+    """Run the one reviewed machine-readable OpenCode catalogue argv.
+
+    `version` decides one argument: v2 is listed on a private server (`--standalone`), because
+    an unqualified read starts the machine-wide service and leaves it running; v1 has no such
+    flag and its argv is preserved exactly. An unknown version is treated as v1 -- no flag --
+    since guessing the newer behaviour is how a generation gains a switch it never had.
+    """
+
+    def __init__(self, version: str | None = None) -> None:
+        self._standalone = servable_version(version)
 
     async def list_sessions(
         self, limit: int, directory: Path, *, timeout: float | None = None
@@ -56,13 +66,14 @@ class OpenCodeCliRunner:
         executable = resolve_profile_executable("opencode", Path.home())
         if executable is None:
             raise ProtocolError("OpenCode executable unavailable")
+        private = ("--standalone",) if self._standalone else ()
         process = await asyncio.create_subprocess_exec(
             str(executable),
             # A private server, never the shared one. Measured 2026-12-14: an unqualified
             # `session list` starts the machine-wide service on its fixed port and leaves it
             # running; in a private home it cannot even start, because the owner's service
-            # already holds that port (BL-160).
-            "--standalone",
+            # already holds that port (BL-160). `private` is empty for v1 on purpose.
+            *private,
             "session",
             "list",
             "--format",

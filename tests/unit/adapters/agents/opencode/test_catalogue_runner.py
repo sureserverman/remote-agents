@@ -48,7 +48,7 @@ def test_the_catalogue_runs_on_a_private_server_and_a_narrow_environment(
     )
     monkeypatch.setenv("OPENCODE_SECRET", "planted")
 
-    asyncio.run(OpenCodeCliRunner().list_sessions(5, tmp_path))
+    asyncio.run(OpenCodeCliRunner("opencode v2.5.1").list_sessions(5, tmp_path))
 
     argv = captured["argv"]
     assert isinstance(argv, tuple)
@@ -95,3 +95,24 @@ def test_ten_hanging_folders_cost_one_budget(tmp_path: Path) -> None:
     assert elapsed < 3.0, f"the read took {elapsed:.1f}s for one budget"
     assert page.unavailable_reason == "catalogue_unavailable"
     assert runner.calls < len(projects), "the budget stops the loop rather than each folder"
+
+
+def test_v1_keeps_its_argv_and_an_unknown_generation_does_not_gain_the_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The flag belongs to v2. v1 has no such switch, and a version nobody probed is v1."""
+    captured: list[tuple] = []
+
+    async def fake_exec(*argv, **kwargs):
+        captured.append(argv)
+        return FakeProcess()
+
+    monkeypatch.setattr(sessions_module.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(
+        sessions_module, "resolve_profile_executable", lambda _name, _home: Path("/tools/opencode")
+    )
+
+    for version in ("opencode v1.18.32", None):
+        asyncio.run(OpenCodeCliRunner(version).list_sessions(5, tmp_path))
+
+    assert all("--standalone" not in argv for argv in captured), captured

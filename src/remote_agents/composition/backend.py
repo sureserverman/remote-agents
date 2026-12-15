@@ -672,7 +672,10 @@ def compose_backend(
         resume_interrupted=ConfigRestartResumeSetting(config.path or paths.config_path),
         projects=_project_creator(config),
         conversations=_conversation_service(
-            projects.paths, descriptors, worktree_folders=folders.worktree_folders
+            projects.paths,
+            descriptors,
+            worktree_folders=folders.worktree_folders,
+            versions={result.profile_id: result.version for result in runtime.compatibility},
         ),
         catalogue=catalogue,
         refresh_catalogue=lambda: projects.refresh().catalogue,
@@ -768,7 +771,9 @@ def _host_remote_control(descriptors, *, store, locks, guard=None):
     return HostRemoteControlService(owners[0].remote_control, store, locks, guard=guard)
 
 
-def _conversation_service(project_paths, descriptors, *, worktree_folders) -> ConversationService:
+def _conversation_service(
+    project_paths, descriptors, *, worktree_folders, versions=None
+) -> ConversationService:
     """The one conversation composition both surfaces use.
 
     Kept in a single function so the terminal cannot drift onto a different catalogue set
@@ -779,7 +784,11 @@ def _conversation_service(project_paths, descriptors, *, worktree_folders) -> Co
     return ConversationService(
         ProfileConversationCatalogue(
             {
-                descriptor.profile_id: descriptor.sessions(project_paths, worktree_folders)
+                descriptor.profile_id: descriptor.sessions(
+                    project_paths,
+                    worktree_folders,
+                    version=(versions or {}).get(descriptor.profile_id),
+                )
                 for descriptor in descriptors
                 if descriptor.sessions is not None
             }
