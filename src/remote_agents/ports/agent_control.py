@@ -1,0 +1,74 @@
+"""Answering the question an agent is waiting on, where its server can be asked.
+
+An ask is a fact the agent publishes and then blocks on: a permission request, or a form. Some
+agents expose only the pane (Claude, Codex), and the console answers those by pressing keys into
+the pane it shows; the bot cannot, and does not try (DEC-047, DEC-099). An agent whose turns run
+in a server this service owns can be asked and answered over that server instead, which is what
+this port is: the pending ask for a session, and one answer to it.
+
+The request's identifier never reaches this project's store. It is read at the moment the owner
+answers and used once, so a button carries the session and not an id, and a stale press finds
+nothing pending rather than answering something that moved.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+from typing import Protocol
+
+from remote_agents.domain.models import SessionId
+
+
+class PermissionAnswer(Enum):
+    """What the owner decided about one permission request, in this project's words."""
+
+    ONCE = "once"
+    ALWAYS = "always"
+    REJECT = "reject"
+
+
+@dataclass(frozen=True, slots=True)
+class PendingPermission:
+    """One permission request an agent is blocked on, as the surface needs to show it."""
+
+    request_id: str
+    """The provider's identifier for this request. Used once, never stored."""
+    action: str | None
+    """The class of thing being approved (`shell`, `edit`, ...), read as a plain token."""
+    resource: str | None
+    """What it is about -- the command, or the path -- bounded by the adapter."""
+
+
+@dataclass(frozen=True, slots=True)
+class PendingForm:
+    """One form an agent is blocked on, with the first question and its options."""
+
+    form_id: str
+    title: str
+    question: str | None
+    options: tuple[str, ...]
+
+
+class AgentControl(Protocol):
+    """One provider's asks, answerable without a pane."""
+
+    async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
+        """The request this session is blocked on, or None when it is not waiting on one."""
+        ...
+
+    async def answer_permission(
+        self, session_id: SessionId, request_id: str, answer: PermissionAnswer
+    ) -> bool:
+        """Answer one request. False when the server refused or the request is gone."""
+        ...
+
+    async def pending_form(self, session_id: SessionId) -> PendingForm | None:
+        """The form this session is blocked on, or None."""
+        ...
+
+    async def answer_form(
+        self, session_id: SessionId, form_id: str, answer: dict[str, str]
+    ) -> bool:
+        """Answer a form's fields by their keys. False when refused or gone."""
+        ...
