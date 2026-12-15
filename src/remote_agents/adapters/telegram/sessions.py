@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -117,6 +118,51 @@ from remote_agents.ports.session_store import FreshOrigin
 from remote_agents.ports.terminal import PromptReason, RemoteControlRefused
 
 _LOG = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class AskBinding:
+    """What one press of an answer button is allowed to settle, fixed when it was drawn.
+
+    The button carries an opaque handle and nothing else, so a callback row in SQLite holds no
+    request data. This is the data: the owner it was drawn for, the session, the request's own
+    identity and the exact payload -- resources, save rules, field keys and option values, in
+    order -- that the owner was shown. A press that finds a different payload at the server is
+    refused, which is the difference between answering what was displayed and answering
+    whatever replaced it.
+    """
+
+    owner_user_id: int
+    session_value: str
+    kind: str
+    request_id: str
+    exact: tuple
+    chosen: tuple = ()
+
+
+#: How many drawn answers one process remembers. A handful per running session is the ordinary
+#: case; the bound is what keeps a long-lived bot from growing a map nothing prunes.
+_ASK_BINDINGS_MAX = 256
+
+#: What one approval view may carry. Beyond it the message cannot show the request faithfully,
+#: and an action nobody can read is not one this surface offers.
+_ASK_TEXT_LIMIT = 1500
+
+
+def _renderable(texts: tuple[str, ...]) -> str | None:
+    """The request's own text if it can be shown exactly, else None.
+
+    Printable text, newlines and the escape this boundary applies are fine; a control character
+    or a total past the limit is not, because the owner would be approving something the screen
+    did not show. `None` means "offer the pane instead", never "show a shortened version".
+    """
+    joined = chr(10).join(texts)
+    if not joined or len(joined) > _ASK_TEXT_LIMIT:
+        return None
+    if any(character != chr(10) and not character.isprintable() for character in joined):
+        return None
+    return joined
+
 
 #: What each answer is called on its button and in the sentence that replaces it -- one word for
 #: both, so a press and its outcome cannot disagree.
@@ -276,6 +322,7 @@ class SessionScreens(ScreenActions):
     relayable: frozenset[str]
     session_page_size: int
     stops: StopController
+    ask_bindings: dict[str, AskBinding]
 
     async def _sessions_reply(
         self,
@@ -590,44 +637,88 @@ class SessionScreens(ScreenActions):
         # honest source for it is the server at this moment. Mutation tokens, because a
         # replayed answer would settle whatever ask is pending *next*.
         pending_permission = None
+        pending_form = None
+        ask_block = ""
         if record.state is SessionState.RUNNING:
             pending_permission = await self.backend.sessions.pending_permission(record.session_id)
+            if pending_permission is None:
+                pending_form = await self.backend.sessions.pending_form(record.session_id)
         if pending_permission is not None:
-            buttons[:0] = [
-                tuple(
-                    Button(label, self._callback(action, session_value, mutation=True))
-                    for label, action in (
-                        (ASK_LABELS["once"], "session.ask.once"),
-                        (ASK_LABELS["always"], "session.ask.always"),
-                        (ASK_LABELS["reject"], "session.ask.reject"),
-                    )
+            # The approval view: the request's own text, whole. A surface that shows a preview
+            # and then authorises the whole thing is asking for a decision nobody made.
+            shown = _renderable(pending_permission.resources)
+            if shown is None:
+                ask_block = (
+                    "\n\n<b>Permission request</b>\n"
+                    "Too long to review here. Open the pane to answer it."
                 )
-            ]
-        # **A form ask, with one button per option.** A form can carry more than a chat row
-        # should; the first four are offered and the rest stay in the pane. The value each
-        # button carries is an index into the form read again at press time, so a form that
-        # has been answered or replaced answers nothing. Dismissing settles it without an
-        # answer, which the provider's own route supports.
-        pending_form = None
-        if pending_permission is None and record.state is SessionState.RUNNING:
-            pending_form = await self.backend.sessions.pending_form(record.session_id)
-        if pending_form is not None:
+            else:
+                grants = _renderable(pending_permission.save)
+                lines = ["", "", "<b>Permission request</b>", f"<code>$ {escape(shown)}</code>"]
+                if grants is not None and pending_permission.save:
+                    lines.append(f"Always allow would permit: <code>{escape(grants)}</code>")
+                ask_block = "\n".join(lines)
+                binding = AskBinding(
+                    owner_user_id=self.owner_user_id,
+                    session_value=session_value,
+                    kind="permission",
+                    request_id=pending_permission.request_id,
+                    exact=(
+                        pending_permission.action,
+                        pending_permission.resources,
+                        pending_permission.save,
+                    ),
+                )
+                handle = self._bind(binding)
+                buttons[:0] = [
+                    tuple(
+                        Button(
+                            ASK_LABELS[choice],
+                            self._callback(f"session.ask.{choice}", handle, mutation=True),
+                        )
+                        for choice in ("once", "always", "reject")
+                    )
+                ]
+        elif pending_form is not None:
+            # **A form ask, bound the same way.** The first four options are offered as buttons
+            # carrying a handle; the value is fixed here and re-checked when pressed, so an
+            # option that moved cannot be answered by the index it used to hold.
+            if pending_form.question is not None:
+                ask_block = f"\n\n<b>Question</b>\n{escape(pending_form.question)}"
             options = pending_form.options[:4]
             if options:
+                exact = (pending_form.form_id, pending_form.field_key, pending_form.options)
                 buttons[:0] = [
                     tuple(
                         Button(
                             label,
-                            self._callback(f"session.form.{index}", session_value, mutation=True),
+                            self._bind_callback(
+                                "session.form",
+                                AskBinding(
+                                    owner_user_id=self.owner_user_id,
+                                    session_value=session_value,
+                                    kind="form",
+                                    request_id=pending_form.form_id,
+                                    exact=exact,
+                                    chosen=(index, value),
+                                ),
+                            ),
                         )
-                        for index, label in enumerate(options)
+                        for index, (value, label) in enumerate(options)
                     )
                 ]
+            cancel = AskBinding(
+                owner_user_id=self.owner_user_id,
+                session_value=session_value,
+                kind="form-cancel",
+                request_id=pending_form.form_id,
+                exact=(pending_form.form_id, pending_form.field_key, pending_form.options),
+            )
             buttons[:0] = [
                 (
                     Button(
                         "Dismiss question",
-                        self._callback("session.form.cancel", session_value, mutation=True),
+                        self._callback("session.form.cancel", self._bind(cancel), mutation=True),
                     ),
                 )
             ]
@@ -750,15 +841,6 @@ class SessionScreens(ScreenActions):
         # boundary (DEC-014), not a judgement about each string's provenance.
         parts = session_row_parts(record)
         facts: list[tuple[str, str]] = []
-        if pending_form is not None and pending_form.question is not None:
-            facts.append(("question", pending_form.question))
-        if pending_permission is not None:
-            said_ask = (
-                f"$ {pending_permission.resource}"
-                if pending_permission.resource is not None
-                else (pending_permission.action or "waiting for an answer")
-            )
-            facts.append(("ask", said_ask))
         if attachable:
             origin = await self.backend.sessions.fresh_origin(record.session_id)
             source = await self.backend.sessions.fresh_source(origin.source) if origin else None
@@ -862,11 +944,28 @@ class SessionScreens(ScreenActions):
             f"<b>{escape(parts.identity)}</b> #{parts.sequence}\n"
             f"<code>{state_emoji(record.state)} {escape(parts.state)} · {parts.age}</code>\n"
             f"{_state_explanation(record.state, record.orphan_provenance)}"
-            f"{fact_lines}{said_line}",
+            f"{fact_lines}{said_line}{ask_block}",
             tuple(buttons),
             back=self._sessions_back(),
             back_label=_BACK_TO_SESSIONS,
         )
+
+    def _bind(self, binding: AskBinding) -> str:
+        """Remember one drawn answer under an opaque handle, and return the handle.
+
+        Bounded: the oldest handle is dropped when the map is full, so a long-lived process
+        does not grow one entry per ask it ever drew. A dropped handle is simply unknown when
+        pressed, which is the same honest answer as never having drawn it.
+        """
+        if len(self.ask_bindings) >= _ASK_BINDINGS_MAX:
+            self.ask_bindings.pop(next(iter(self.ask_bindings)), None)
+        handle = secrets.token_urlsafe(16)
+        self.ask_bindings[handle] = binding
+        return handle
+
+    def _bind_callback(self, action: str, binding: AskBinding) -> str:
+        """A callback token for an answer whose binding is the handle rather than a value."""
+        return self._callback(action, self._bind(binding), mutation=True)
 
     @staticmethod
     def _fresh_permissions(origin: FreshOrigin) -> str:
@@ -1235,54 +1334,88 @@ class SessionScreens(ScreenActions):
             self._message(escape(said), back=back, back_label="Back to session")
         )
 
-    async def _answer_form(self, session_value: str, action: str) -> RenderedMessage:
-        """Answer the form pending *now* by the option its button named."""
-        back = self._callback("session.detail", session_value)
+    async def _answer_form(self, handle: str, action: str) -> RenderedMessage:
+        """Settle the form bound to this handle, if it is still the one that was shown."""
+        binding = self.ask_bindings.pop(handle, None)
+        if binding is None:
+            return self._message("That answer is no longer available. Refresh the session.")
+        back = self._callback("session.detail", binding.session_value)
+        if binding.owner_user_id != self.owner_user_id:
+            return self._message("That answer is not yours.", back=back, back_label="Back")
         try:
-            session_id = SessionId.parse(session_value)
+            session_id = SessionId.parse(binding.session_value)
         except ValueError:
             return self._message(
-                "That action is no longer available.", back=back, back_label="Back to session"
+                "That action is no longer available.", back=back, back_label="Back"
             )
         pending = await self.backend.sessions.pending_form(session_id)
-        if pending is None:
-            said = "Nothing is waiting for an answer on that session any more."
-        elif action == "session.form.cancel":
-            said = (
-                "Dismissed the question."
-                if await self.backend.sessions.cancel_form(session_id, pending.form_id)
-                else "The question had already gone."
+        if pending is None or (
+            (pending.form_id, pending.field_key, pending.options) != binding.exact
+        ):
+            return self._message(
+                "The question changed since this was shown. Nothing was sent.",
+                back=back,
+                back_label="Back",
             )
-        else:
-            index = int(action.rsplit(".", 1)[-1])
-            if pending.field_key is None or index >= len(pending.options):
-                said = "That question can only be answered in its pane."
-            elif await self.backend.sessions.answer_form(
-                session_id, pending.form_id, {pending.field_key: pending.options[index]}
-            ):
-                said = f"Answered: {pending.options[index]}."
-            else:
-                said = "The answer was not accepted — that form had already gone."
-        return self._message(escape(said), back=back, back_label="Back to session")
+        if binding.kind == "form-cancel":
+            cancelled = await self.backend.sessions.cancel_form(session_id, pending.form_id)
+            said = "Dismissed the question." if cancelled else "The question had already gone."
+            return self._message(escape(said), back=back, back_label="Back")
+        index, value = binding.chosen
+        if pending.field_key is None or index >= len(pending.options):
+            return self._message(
+                "That question can only be answered in its pane.", back=back, back_label="Back"
+            )
+        if pending.options[index][0] != value:
+            return self._message(
+                "The options changed since this was shown. Nothing was sent.",
+                back=back,
+                back_label="Back",
+            )
+        answered = await self.backend.sessions.answer_form(
+            session_id, pending.form_id, {pending.field_key: value}
+        )
+        said = (
+            f"Answered: {escape(pending.options[index][1])}."
+            if answered
+            else "The answer was not accepted — that form had already gone."
+        )
+        return self._message(said, back=back, back_label="Back")
 
-    async def _answer_ask(self, session_value: str, action: str) -> RenderedMessage:
-        """Answer the ask that is pending *now*, and say honestly when there is none."""
-        back = self._callback("session.detail", session_value)
+    async def _answer_ask(self, handle: str, action: str) -> RenderedMessage:
+        """Answer the permission request bound to this handle, once, if it still holds."""
+        binding = self.ask_bindings.pop(handle, None)
+        if binding is None:
+            return self._message("That answer is no longer available. Refresh the session.")
+        back = self._callback("session.detail", binding.session_value)
+        if binding.owner_user_id != self.owner_user_id:
+            return self._message("That answer is not yours.", back=back, back_label="Back")
         try:
-            session_id = SessionId.parse(session_value)
+            session_id = SessionId.parse(binding.session_value)
         except ValueError:
             return self._message(
-                "That action is no longer available.", back=back, back_label="Back to session"
+                "That action is no longer available.", back=back, back_label="Back"
+            )
+        pending = await self.backend.sessions.pending_permission(session_id)
+        if pending is None or ((pending.action, pending.resources, pending.save) != binding.exact):
+            # The request on the server is not the one whose text this handle showed. That is
+            # the whole failure this binding exists for: sending the decision anyway would
+            # approve the replacement, which nobody read.
+            return self._message(
+                "The request changed since this was shown. Nothing was sent.",
+                back=back,
+                back_label="Back",
             )
         answer = ASK_CALLBACKS[action]
-        pending = await self.backend.sessions.pending_permission(session_id)
-        if pending is None:
-            said = "Nothing is waiting for an answer on that session any more."
-        elif await self.backend.sessions.answer_permission(session_id, pending.request_id, answer):
-            said = f"Answered: {ASK_LABELS[action.rsplit('.', 1)[-1]]}."
-        else:
-            said = "The answer was not accepted — that request had already gone."
-        return self._message(escape(said), back=back, back_label="Back to session")
+        answered = await self.backend.sessions.answer_permission(
+            session_id, pending.request_id, answer
+        )
+        said = (
+            f"Answered: {ASK_LABELS[action.rsplit('.', 1)[-1]]}."
+            if answered
+            else "The answer was not accepted — that request had already gone."
+        )
+        return self._message(escape(said), back=back, back_label="Back")
 
     def _unqueue_reply(self, session_value: str) -> RenderedMessage:
         session_id = SessionId.parse(session_value)
@@ -2089,7 +2222,7 @@ class SessionScreens(ScreenActions):
         if action in ASK_CALLBACKS:
             return _reply_arguments(await self._answer_ask(entity_id, action))
 
-        if action.startswith("session.form."):
+        if action == "session.form" or action.startswith("session.form."):
             return _reply_arguments(await self._answer_form(entity_id, action))
 
         if action == "session.permissions":

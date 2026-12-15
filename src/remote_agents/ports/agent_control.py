@@ -30,14 +30,21 @@ class PermissionAnswer(Enum):
 
 @dataclass(frozen=True, slots=True)
 class PendingPermission:
-    """One permission request an agent is blocked on, as the surface needs to show it."""
+    """One permission request an agent is blocked on, as the surface needs to show it.
+
+    **The resources are the full text, not a preview.** A surface that authorises an action has
+    to show what it authorises; the 240-character line in a notification is a feed summary and
+    is not that. A caller that cannot render them faithfully must offer the pane instead.
+    """
 
     request_id: str
     """The provider's identifier for this request. Used once, never stored."""
     action: str | None
     """The class of thing being approved (`shell`, `edit`, ...), read as a plain token."""
-    resource: str | None
-    """What it is about -- the command, or the path -- bounded by the adapter."""
+    resources: tuple[str, ...]
+    """Everything the request is about, in the provider's order, unabridged."""
+    save: tuple[str, ...] = ()
+    """The patterns an "always allow" would grant. Part of what the owner is agreeing to."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,7 +57,8 @@ class PendingForm:
     #: The field an answer settles, so a surface can build `{key: value}` without knowing the
     #: question's shape. None when the form's first field carries no key.
     field_key: str | None
-    options: tuple[str, ...]
+    options: tuple[tuple[str, str], ...]
+    """Each option as (value, label), in the provider's order: the value is what is sent."""
 
 
 class AgentControl(Protocol):

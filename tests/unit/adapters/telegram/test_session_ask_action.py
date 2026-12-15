@@ -130,7 +130,12 @@ async def _detail(chat: FakeChat, boundary) -> int:
 
 
 def _pending() -> PendingPermission:
-    return PendingPermission(request_id="per_1", action="shell", resource="echo proof")
+    return PendingPermission(
+        request_id="per_1",
+        action="shell",
+        resources=("echo proof",),
+        save=("echo *",),
+    )
 
 
 async def test_a_pending_request_offers_its_three_answers_and_names_the_command() -> None:
@@ -192,7 +197,7 @@ async def test_a_press_with_nothing_pending_says_so_and_answers_nothing() -> Non
     await boundary.callback(chat.press(token), None)
 
     assert sessions.answers == []
-    assert "Nothing is waiting" in unescape(chat.messages[anchor].text)
+    assert "The request changed" in unescape(chat.messages[anchor].text)
 
 
 def _form() -> PendingForm:
@@ -201,7 +206,7 @@ def _form() -> PendingForm:
         title="Questions",
         question="Which target should the drill use?",
         field_key="q0",
-        options=("Local", "Remote"),
+        options=(("Local", "Local"), ("Remote", "Remote")),
     )
 
 
@@ -239,3 +244,73 @@ async def test_dismissing_settles_the_form_without_an_answer() -> None:
 
     assert sessions.cancelled == ["frm_1"]
     assert sessions.form_answers == []
+
+
+def _two_commands() -> PendingPermission:
+    return PendingPermission(
+        request_id="per_1",
+        action="shell",
+        resources=("echo one", "echo two"),
+        save=("echo *",),
+    )
+
+
+async def test_the_approval_view_shows_every_command_and_the_grant() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    boundary = _boundary(_Sessions(_record(), _two_commands()))
+
+    anchor = await _detail(chat, boundary)
+
+    text = unescape(chat.messages[anchor].text)
+    assert "echo one" in text and "echo two" in text
+    assert "Always allow would permit" in text and "echo *" in text
+
+
+async def test_a_request_that_cannot_be_shown_whole_offers_no_answer() -> None:
+    """A control character or a very long request cannot be reviewed here, so it is refused."""
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    huge = PendingPermission(request_id="per_1", action="shell", resources=("x" * 4000,), save=())
+    boundary = _boundary(_Sessions(_record(), huge))
+
+    anchor = await _detail(chat, boundary)
+
+    labels = _labels(chat.messages[anchor])
+    assert not any(label in {"Allow once", "Always allow", "Reject"} for label in labels)
+    assert "Open the pane" in unescape(chat.messages[anchor].text)
+
+
+async def test_a_replaced_request_is_never_answered_by_the_old_buttons() -> None:
+    """The review's first finding: A shown, B pending, Always allow must send nothing."""
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    sessions = _Sessions(_record(), _pending())
+    boundary = _boundary(sessions)
+    anchor = await _detail(chat, boundary)
+    token = _token(chat.messages[anchor], "Always allow")
+
+    sessions.pending = PendingPermission(
+        request_id="per_2", action="shell", resources=("echo other",), save=("echo *",)
+    )
+    await boundary.callback(chat.press(token), None)
+
+    assert sessions.answers == [], "a decision bound to A must not settle B"
+    assert "The request changed" in unescape(chat.messages[anchor].text)
+
+
+async def test_a_reordered_form_option_is_not_answered_by_its_old_index() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    sessions = _Sessions(_record(), None, _form())
+    boundary = _boundary(sessions)
+    anchor = await _detail(chat, boundary)
+    token = _token(chat.messages[anchor], "Remote")
+
+    sessions.form = PendingForm(
+        form_id="frm_1",
+        title="Questions",
+        question="Which target should the drill use?",
+        field_key="q0",
+        options=(("Remote", "Remote"), ("Local", "Local")),
+    )
+    await boundary.callback(chat.press(token), None)
+
+    assert sessions.form_answers == [], "the value, not the position, is what was agreed"
+    assert "changed" in unescape(chat.messages[anchor].text)

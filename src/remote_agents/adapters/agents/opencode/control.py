@@ -65,14 +65,13 @@ class OpenCodeControl:
         if not isinstance(request_id, str) or not request_id:
             return None
         action = row.get("action")
-        resources = row.get("resources")
-        resource = None
-        if isinstance(resources, list) and resources:
-            resource = bounded_detail_line(resources[0])
+        resources = _texts(row.get("resources"))
+        save = _texts(row.get("save"))
         return PendingPermission(
             request_id=request_id,
             action=action if isinstance(action, str) else None,
-            resource=resource,
+            resources=resources,
+            save=save,
         )
 
     async def answer_permission(
@@ -106,14 +105,17 @@ class OpenCodeControl:
         question = bounded_detail_line(first.get("description")) or bounded_detail_line(
             first.get("title")
         )
-        options: list[str] = []
+        options: list[tuple[str, str]] = []
         raw_options = first.get("options")
         if isinstance(raw_options, list):
             for option in raw_options:
-                if isinstance(option, dict):
-                    label = bounded_detail_line(option.get("label") or option.get("value"))
-                    if label is not None:
-                        options.append(label)
+                if not isinstance(option, dict):
+                    continue
+                value = option.get("value")
+                label = option.get("label")
+                if not isinstance(value, str) or not value:
+                    continue
+                options.append((value, label if isinstance(label, str) and label else value))
         title = bounded_detail_line(row.get("title")) or "Question"
         key = first.get("key")
         return PendingForm(
@@ -137,3 +139,10 @@ class OpenCodeControl:
         if api is None:
             return False
         return await api.cancel_form(opencode_session_id(str(session_id)), form_id)
+
+
+def _texts(value: object) -> tuple[str, ...]:
+    """The strings of a provider array, unabridged and in order; anything else is dropped."""
+    if not isinstance(value, list):
+        return ()
+    return tuple(item for item in value if isinstance(item, str))

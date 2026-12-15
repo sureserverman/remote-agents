@@ -332,6 +332,14 @@ class PrivateBotBoundary:
 
     owner_user_id: int
     owner_chat_id: int
+    ask_bindings: dict = field(default_factory=dict)
+    """The answers this process has drawn, by opaque handle (`sessions.AskBinding`).
+
+    In memory and bounded: a handle names a request that was shown at one moment, and the
+    database is the wrong place for it -- the review asked for request data to stay out of
+    callback rows, and a handle that survived a restart would name a request nobody can see
+    any more. Lost on restart, refused when unknown.
+    """
     backend: Backend = field(default_factory=Backend)
     """Every use case this bot may drive, as the composition root assembled them (ARCH-B1).
 
@@ -1097,6 +1105,7 @@ class PrivateBotBoundary:
             relayable=self.relayable,
             session_page_size=self.session_page_size,
             stops=self.stops,
+            ask_bindings=self.ask_bindings,
         )
 
     @property

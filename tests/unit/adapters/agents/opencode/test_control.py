@@ -69,7 +69,7 @@ def test_a_pending_permission_is_read_with_its_command() -> None:
     assert pending is not None
     assert pending.request_id == "per_1"
     assert pending.action == "shell"
-    assert pending.resource == "echo proof"
+    assert pending.resources == ("echo proof",)
 
 
 def test_no_server_is_nothing_pending_not_an_error() -> None:
@@ -118,7 +118,10 @@ def test_a_pending_form_carries_its_question_and_options() -> None:
                                 {
                                     "key": "q0",
                                     "description": "Which target should the drill use?",
-                                    "options": [{"label": "Local"}, {"label": "Remote"}],
+                                    "options": [
+                                        {"value": "Local", "label": "Local"},
+                                        {"value": "Remote", "label": "Remote"},
+                                    ],
                                 }
                             ],
                         }
@@ -133,7 +136,7 @@ def test_a_pending_form_carries_its_question_and_options() -> None:
     assert pending is not None
     assert pending.form_id == "frm_1"
     assert pending.question == "Which target should the drill use?"
-    assert pending.options == ("Local", "Remote")
+    assert pending.options == (("Local", "Local"), ("Remote", "Remote"))
 
 
 def test_a_form_answer_is_sent_by_field_key() -> None:
