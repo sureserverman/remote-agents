@@ -76,7 +76,7 @@ find `uv`, verify it, and sequence what follows, not to install anything differe
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.81.2"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.82.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -458,7 +458,11 @@ closing sentence — the event has no field that could hold one, so that is perm
 pending. On OpenCode 2 the plugin subscribes to the turn's two edges and both ways a turn ends
 without finishing, and admits the command on a permission ask and the question on a form ask
 (DEC-076 as amended 2026-12-13); an interrupted or failed turn ends its marker and announces
-nothing.
+nothing. **An OpenCode 2 ask is answerable from its session screen**: a permission request shows
+the command with Allow once, Always allow and Reject, and a form shows its question with its
+first four options and Dismiss. Each press re-reads what is pending, so a button that outlived
+its request says so instead of settling the next one. The console answers in the pane it shows,
+as it does for every agent.
 Cursor Agent installs a `stop` entry into its user-level `~/.cursor/hooks.json` with
 `remote-agents install-agent-hooks --provider cursor`, beside any hooks already there; `--remove`
 takes out only that entry. It reports a finished turn, which is what lets the prompt relay queue a

@@ -74,7 +74,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.81.2"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.82.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -186,7 +186,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.81.2 bash
+  | REMOTE_AGENTS_VERSION=v0.82.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -1418,11 +1418,15 @@ http://127.0.0.1:<port> --session <id>`. The credential is in the pane's and the
 environment (`OPENCODE_PASSWORD`), never in argv; the server's environment also carries the
 session's identity, because the plugin runs inside the server rather than in the pane. The
 service keeps the pid, port and credential in `opencode-servers/<session-id>.json` under its
-state directory, mode 0600, and stops that server when it cleans the session up. If the server
-cannot start, the launch falls back to `--standalone` and behaves as it did before. The plugin
-matches the root session before reporting `session.execution.succeeded` as completion or
-`permission.asked` as a wait; a permission ask carries its class and the command
-(`resources[0]`), a form ask carries its question, and transcript text stays out. The spool
+state directory, mode 0600, and stops that server when it cleans the session up; a reconciler
+pass stops one whose session went away, after a two-minute grace so a starting launch is not
+mistaken for an orphan. If the server cannot start, the launch falls back to `--standalone` and
+behaves as it did before. The plugin matches the root session before reporting
+`session.execution.succeeded` as completion or `permission.asked` as a wait; a permission ask
+carries its class and the command (`resources[0]`), a form ask carries its question, and
+transcript text stays out. **The session screen answers both asks** through that server: Allow
+once / Always allow / Reject, or a form's first four options plus Dismiss. The request is read
+again when the button is pressed, so a stale press answers nothing. The spool
 keeps the provider conversation ID in the resume mark. A plain OpenCode 2 launch has no managed
 root and creates no subscription. OpenCode 1 uses the same package's v1 handler for
 `session.idle` and `permission.asked`.
