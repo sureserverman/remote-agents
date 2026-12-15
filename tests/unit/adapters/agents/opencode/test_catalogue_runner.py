@@ -58,3 +58,40 @@ def test_the_catalogue_runs_on_a_private_server_and_a_narrow_environment(
     assert isinstance(environment, dict)
     assert "OPENCODE_SECRET" not in environment, "the daemon's environment is not the listing's"
     assert environment["PATH"].split(":")[0] == "/tools", "its own directory comes first"
+
+
+class _HangingRunner:
+    """A runner that never answers: the budget, not each folder, is what must bound it."""
+
+    def __init__(self, delay: float) -> None:
+        self.delay = delay
+        self.calls = 0
+
+    async def list_sessions(self, limit: int, directory: Path, *, timeout: float | None = None):
+        self.calls += 1
+        await asyncio.wait_for(asyncio.sleep(self.delay), timeout)
+        return "[]"
+
+
+def test_ten_hanging_folders_cost_one_budget(tmp_path: Path) -> None:
+    from remote_agents.adapters.agents.opencode.sessions import OpenCodeSessionCatalogue
+    from remote_agents.domain.models import ProjectId
+
+    projects = {ProjectId(f"p{index}") for index in range(10)}
+    paths = {}
+    for index, project in enumerate(projects):
+        folder = tmp_path / f"p{index}"
+        folder.mkdir()
+        paths[project] = folder
+    runner = _HangingRunner(delay=1.0)
+    catalogue = OpenCodeSessionCatalogue(paths, runner, budget_seconds=0.3)  # type: ignore[arg-type]
+
+    started = __import__("time").monotonic()
+    page = asyncio.run(
+        catalogue.list_conversations(profile_id=None, project_id=None, page=1, page_size=5)
+    )
+    elapsed = __import__("time").monotonic() - started
+
+    assert elapsed < 3.0, f"the read took {elapsed:.1f}s for one budget"
+    assert page.unavailable_reason == "catalogue_unavailable"
+    assert runner.calls < len(projects), "the budget stops the loop rather than each folder"

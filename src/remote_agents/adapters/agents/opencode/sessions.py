@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -29,15 +30,27 @@ from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
 _MAX_CATALOGUE_ITEMS = 250
 
+#: One budget for the whole read, not one per folder. Ten folders that each hang cost ten
+#: timeouts before this existed, and the surface waiting on the catalogue paid all of them.
+CATALOGUE_BUDGET_SECONDS = 15.0
+
+#: How much of a listing is kept. A machine-readable list of 250 sessions is far inside this;
+#: a run that exceeds it is not one of ours and is refused rather than parsed.
+MAXIMUM_CATALOGUE_BYTES = 4 * 1024 * 1024
+
 
 class OpenCodeSessionRunner(Protocol):
-    async def list_sessions(self, limit: int, directory: Path) -> str: ...
+    async def list_sessions(
+        self, limit: int, directory: Path, *, timeout: float | None = None
+    ) -> str: ...
 
 
 class OpenCodeCliRunner:
     """Run the one reviewed machine-readable OpenCode catalogue argv."""
 
-    async def list_sessions(self, limit: int, directory: Path) -> str:
+    async def list_sessions(
+        self, limit: int, directory: Path, *, timeout: float | None = None
+    ) -> str:
         if limit < 1 or limit > _MAX_CATALOGUE_ITEMS:
             raise ValueError("OpenCode catalogue limit is outside the reviewed bound")
         executable = resolve_profile_executable("opencode", Path.home())
@@ -62,13 +75,17 @@ class OpenCodeCliRunner:
             stderr=asyncio.subprocess.PIPE,
         )
         try:
-            stdout, _stderr = await asyncio.wait_for(process.communicate(), timeout=15)
+            stdout, _stderr = await asyncio.wait_for(
+                process.communicate(), timeout=timeout or CATALOGUE_BUDGET_SECONDS
+            )
         finally:
             if process.returncode is None:
                 process.kill()
                 await process.wait()
         if process.returncode:
             raise ProtocolError("OpenCode session catalogue command failed")
+        if len(stdout) > MAXIMUM_CATALOGUE_BYTES:
+            raise ProtocolError("OpenCode session catalogue output is outside the bound")
         return stdout.decode("utf-8", errors="replace")
 
 
@@ -81,8 +98,12 @@ class OpenCodeSessionCatalogue:
         runner: OpenCodeSessionRunner,
         *,
         worktree_folders: ProjectWorktreeFolders | None = None,
+        budget_seconds: float = CATALOGUE_BUDGET_SECONDS,
     ) -> None:
         self._project_paths = project_paths
+        #: One deadline for every folder in one read. A slow or hung folder costs the rest of
+        #: the budget, not a fresh one, and whatever was read before it is still returned.
+        self._budget_seconds = budget_seconds
         # A project's worktree folders: a row whose `directory` is one of them belongs to the
         # project, filed under that worktree. None maps the project folders alone (BL-116).
         self._worktree_folders = worktree_folders
@@ -109,14 +130,22 @@ class OpenCodeSessionCatalogue:
         folders = await project_folders(projects, self._worktree_folders)
         entries: list[ResolvedConversation] = []
         read_any = False
+        deadline = time.monotonic() + self._budget_seconds
         for directory in dict.fromkeys(folder[1] for folder in folders):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
             try:
                 payload = json.loads(
-                    await self._runner.list_sessions(_MAX_CATALOGUE_ITEMS, directory)
+                    await self._runner.list_sessions(
+                        _MAX_CATALOGUE_ITEMS, directory, timeout=remaining
+                    )
                 )
                 entries.extend(_entries(payload, folders, project_id))
                 read_any = True
-            except (OSError, ProtocolError, ValueError):
+            except (OSError, ProtocolError, ValueError, TimeoutError):
+                # One folder's failure is not the whole read: what answered before it is still
+                # worth showing, and the budget is already spent by the time a timeout lands.
                 continue
         if folders and not read_any:
             self._resolved.clear()

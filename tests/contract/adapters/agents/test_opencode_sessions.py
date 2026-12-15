@@ -11,7 +11,9 @@ class FakeOpenCodeRunner:
         self.output = output
         self.limits: list[int] = []
 
-    async def list_sessions(self, limit: int, directory: Path) -> str:
+    async def list_sessions(
+        self, limit: int, directory: Path, *, timeout: float | None = None
+    ) -> str:
         self.limits.append(limit)
         return self.output
 
@@ -54,7 +56,7 @@ async def test_v2_listing_queries_each_project_in_its_own_directory(tmp_path):
         def __init__(self):
             self.directories = []
 
-        async def list_sessions(self, limit, directory):
+        async def list_sessions(self, limit, directory, *, timeout=None):
             self.directories.append(directory)
             return json.dumps(
                 [
