@@ -240,6 +240,7 @@ export default {
       "session.execution.succeeded",
       "session.execution.interrupted",
       "session.execution.failed",
+      "session.text.ended",
       "permission.asked",
       "form.created",
     ];
@@ -249,7 +250,14 @@ export default {
       // the record that no installed event delivers, which the provider contract refuses --
       // and rightly, since that is how a rename silently stops being admitted.
       if (event.type === "session.execution.started") {
+        finalText = "";
         return {hook_event_name: "session.execution.started", session_id: root};
+      }
+      if (event.type === "session.text.ended") {
+        // Held, never sent: this event is not a record by itself, and the spool admits no name
+        // for it. Bounded so a runaway answer costs a truncated string, not the process.
+        finalText = typeof data.text === "string" ? data.text.slice(0, 4096) : finalText;
+        return null;
       }
       if (event.type === "session.execution.succeeded") {
         return {hook_event_name: "session.execution.succeeded", session_id: root};
@@ -285,6 +293,13 @@ export default {
     };
     // Where each event names its session. A form puts it one level down, inside `form`;
     // every other admitted event carries it at the top. Measured 2026-12-14.
+    // The turn's own final text, held in memory for the record that ends it. Measured
+    // 2026-12-16 on 2.5.1: `session.text.ended` carries the whole answer in `text`, and it
+    // arrives before `session.execution.succeeded`. Reading the session's messages instead
+    // needed a request the private server would answer only if it outlived the turn's end --
+    // in a headless run it does not, and the words were lost.
+    let finalText = "";
+
     const sessionOf = (event) => {
       const data = event.data;
       if (!data) return undefined;
@@ -295,10 +310,16 @@ export default {
       for await (const event of ctx.event.subscribe({types, signal: controller.signal})) {
         if (!types.includes(event.type)) continue;
         if (sessionOf(event) !== root) continue;
+        const record = recordFor(event);
+        if (record === null) continue;
+        if (event.type === "session.execution.succeeded" && finalText !== "") {
+          // Only a succeeded turn carries words, and only the ones its own turn wrote.
+          record.detail = finalText;
+        }
         // The private server terminates async children as soon as a headless turn ends.
         // Complete this small local write before yielding that final event back to it.
         spawnSync(COMMAND[0], COMMAND.slice(1), {
-          input: JSON.stringify(recordFor(event)), stdio: ["pipe", "ignore", "ignore"],
+          input: JSON.stringify(record), stdio: ["pipe", "ignore", "ignore"],
           timeout: WAIT_MILLISECONDS, killSignal: "SIGKILL",
         });
       }

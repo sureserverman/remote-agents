@@ -151,7 +151,9 @@ async def test_managed_v2_approval_completion_catalogue_resume_and_usage(tmp_pat
         completed = [event for event in events if event.kind is ActivityKind.COMPLETED]
         asked = [event for event in events if event.kind is ActivityKind.NEEDS_ANSWER]
         assert len(completed) == 1, [event.event for event in events]
-        assert completed[0].detail is None, "a completion has no field that could hold words"
+        assert completed[0].detail == "verified", (
+            "the completion carries the exact final text the local model answered"
+        )
         assert len(asked) == 1, [event.event for event in events]
         assert asked[0].detail == "echo proof", asked[0].detail
         # The record reaches the drain with exactly the fields this project keeps, so a field

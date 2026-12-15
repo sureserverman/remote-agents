@@ -125,7 +125,11 @@ HOOK_LICENCE = HookLicence(
             # completions name the conversation a restart resumes.
             "session.execution.started": EventLicence(turn=TurnEdge.STARTS),
             "session.execution.succeeded": EventLicence(
-                kind=ActivityKind.COMPLETED, turn=TurnEdge.ENDS
+                kind=ActivityKind.COMPLETED,
+                turn=TurnEdge.ENDS,
+                # The agent's own final words, resolved after the turn from the session's own
+                # messages (measured 2026-12-16). Bounded by the spool like every detail.
+                detail_fields=("detail",),
             ),
             "session.execution.interrupted": EventLicence(turn=TurnEdge.ENDS),
             "session.execution.failed": EventLicence(turn=TurnEdge.ENDS),

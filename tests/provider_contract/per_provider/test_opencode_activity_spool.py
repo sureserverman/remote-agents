@@ -27,6 +27,7 @@ from pathlib import Path
 from remote_agents.adapters.agents.activity_spool import _observed_event
 from remote_agents.adapters.agents.hook_licences import hook_licence
 from remote_agents.adapters.agents.opencode.hooks import HOOK_LICENCE, INSTALLED_EVENTS
+from remote_agents.ports.agent_activity import ActivityKind
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "opencode"
 
@@ -125,6 +126,7 @@ def test_the_opencode_field_allow_lists_are_exactly_what_the_measurement_license
     assert {event: f.detail_fields for event, f in events.items() if f.detail_fields} == {
         "permission.asked": ("detail",),
         "form.created": ("detail",),
+        "session.execution.succeeded": ("detail",),
     }
     assert all(f.discriminating_fields == () for f in events.values())
     assert {event: f.ask_fields for event, f in events.items() if f.ask_fields} == {
@@ -278,3 +280,31 @@ def test_claude_and_codex_parsing_are_untouched_by_the_opencode_branch() -> None
         )
         is None
     )
+
+
+def test_a_succeeded_turn_carries_the_agents_final_words() -> None:
+    """Measured 2026-12-16: the plugin resolves the last assistant text of its own root."""
+    observed = _opencode(
+        {
+            "hook_event_name": "session.execution.succeeded",
+            "session_id": "ses_root",
+            "detail": "verified",
+        }
+    )
+
+    assert observed is not None
+    assert observed.kind is ActivityKind.COMPLETED
+    assert observed.detail == "verified"
+
+
+def test_an_interrupted_turn_still_carries_no_words() -> None:
+    """Interruption is not completable: its record is an edge, not an observation."""
+    observed = _opencode(
+        {
+            "hook_event_name": "session.execution.interrupted",
+            "session_id": "ses_root",
+            "detail": "should never be read",
+        }
+    )
+
+    assert observed is None
