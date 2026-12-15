@@ -12,10 +12,14 @@ from remote_agents.adapters.agents.opencode.sessions import (
 )
 from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
 from remote_agents.domain.models import ProfileId, ProjectId
+from remote_agents.ports.agent_control import AgentControl
+from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.provider_descriptor import (
     HORIZONTAL_RULE,
     ComposerScreen,
     ProviderDescriptor,
+    ProviderRuntime,
+    RuntimeContext,
 )
 from remote_agents.ports.screen_check import ScreenCheck
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
@@ -28,6 +32,49 @@ def _sessions(
     return OpenCodeSessionCatalogue(
         project_paths, OpenCodeCliRunner(), worktree_folders=worktree_folders
     )
+
+
+#: Where this provider's shared service records its own settings, relative to the home.
+#: Stated here beside the hook path because it is the same directory: `hooks.py` owns the
+#: `opencode.json` entry, and the service's `service.json` sits in it.
+_SERVICE_RELATIVE_PATH = Path(".config/opencode/service.json")
+
+
+def _runtime() -> ProviderRuntime:
+    """What OpenCode needs outside its pane, for the generation in hand.
+
+    Both factories ask the version first: generation 2 owns a per-session server and can pair
+    this host, generation 1 has neither, and a version nobody has probed answers like v1 rather
+    than starting a server that generation does not have.
+    """
+    from remote_agents.adapters.agents.opencode.control import OpenCodeControl
+    from remote_agents.adapters.agents.opencode.pairing import OpenCodePairing
+    from remote_agents.adapters.agents.opencode.server import (
+        OpenCodeServer,
+        servable_version,
+    )
+
+    def servers(context: RuntimeContext):
+        if not servable_version(context.version):
+            return None
+        return OpenCodeServer(
+            executable=context.executable,
+            state_directory=context.state_directory,
+            environment=context.environment,
+        )
+
+    def control(server_owner: AgentServers) -> AgentControl:
+        return OpenCodeControl(server_owner)
+
+    def host_pairing(context: RuntimeContext):
+        if not servable_version(context.version):
+            return None
+        return OpenCodePairing(
+            executable=context.executable,
+            settings_path=context.home / _SERVICE_RELATIVE_PATH,
+        )
+
+    return ProviderRuntime(servers=servers, control=control, host_pairing=host_pairing)
 
 
 def descriptor() -> ProviderDescriptor:
@@ -74,6 +121,7 @@ def descriptor() -> ProviderDescriptor:
         sessions=_sessions,
         usage=OpenCodeUsageReader(),
         hooks="opencode",
+        runtime=_runtime(),
         activity=HOOK_LICENCE,
         # tmux's spelling, not Textual's: this set is handed to `tmux bind-key`/`send-keys`,
         # which knows `F2` and not `f2`.

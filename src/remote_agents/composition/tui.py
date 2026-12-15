@@ -205,6 +205,7 @@ def _local_runtime(
         {result.profile_id: result.version for result in compatibility},
         paths.state_directory,
         allowed_environment,
+        paths.home,
     )
     gateway = TmuxGateway(
         socket_name or _surface_socket(),
@@ -255,7 +256,11 @@ def _local_runtime(
         generation_of=generation_of,
     )
     pairing = profile_pairing(
-        executables, {result.profile_id: result.version for result in compatibility}, paths.home
+        executables,
+        {result.profile_id: result.version for result in compatibility},
+        paths.home,
+        paths.state_directory,
+        allowed_environment,
     )
     return LocalRuntime(terminal, compatibility, gateway, servers, pairing)
 

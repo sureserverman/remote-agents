@@ -147,6 +147,7 @@ from remote_agents.ports.provider_descriptor import (
     HookIdentity,
     HookLicence,
     ProviderDescriptor,
+    RuntimeContext,
     TrustDialog,
 )
 from remote_agents.ports.provider_errors import ProviderUnavailable
@@ -434,70 +435,109 @@ def trust_dialog_of(profile_id: ProfileId) -> TrustDialog | None:
     return by_provider.get(executables.get(name, ""))
 
 
+def _runtime_context(
+    descriptor: ProviderDescriptor,
+    executables: Mapping[ProfileId, Path],
+    versions: Mapping[ProfileId, str | None],
+    state_directory: Path,
+    environment: Mapping[str, str],
+    home: Path,
+) -> RuntimeContext | None:
+    """What this descriptor's factory is told, or None when it has nothing to build with."""
+    executable = executables.get(descriptor.profile_id)
+    if executable is None:
+        return None
+    return RuntimeContext(
+        executable=executable,
+        state_directory=state_directory,
+        home=home,
+        environment=environment,
+        version=versions.get(descriptor.profile_id),
+    )
+
+
 def profile_servers(
     executables: Mapping[ProfileId, Path],
     versions: Mapping[ProfileId, str | None],
     state_directory: Path,
     environment: Mapping[str, str],
+    home: Path,
 ) -> dict[str, AgentServers]:
-    """Every profile whose turns run in a server this service starts, keyed by profile.
+    """Every provider that declares a server outside its pane, keyed by profile.
 
-    A profile is present exactly when its vertical declares one *and* the installed program is
-    the generation that declaration was measured on. Nothing here names a provider's version
-    format: each vertical answers that for itself, and a provider with no server is absent
-    rather than present-and-broken, so a caller's `in` is still the whole question.
+    Folded from the declarations rather than named: a provider is present exactly when its
+    vertical says it has one *and* its factory answers for the generation installed. A
+    generation that cannot serve returns None, which is how v1 and an unprobed version stay
+    absent instead of gaining a capability they never had.
     """
-    from remote_agents.adapters.agents.opencode.server import OpenCodeServer, servable_version
-
     servers: dict[str, AgentServers] = {}
-    executable = executables.get(ProfileId("opencode"))
-    if executable is not None and servable_version(versions.get(ProfileId("opencode"))):
-        servers["opencode"] = OpenCodeServer(
-            executable=executable,
-            state_directory=state_directory,
-            environment=environment,
+    for descriptor in provider_descriptors():
+        runtime = descriptor.runtime
+        if runtime is None or runtime.servers is None:
+            continue
+        context = _runtime_context(
+            descriptor, executables, versions, state_directory, environment, home
         )
+        if context is None:
+            continue
+        built = runtime.servers(context)
+        if built is not None:
+            servers[str(descriptor.profile_id)] = built
     return servers
+
+
+def profile_controls(servers: Mapping[str, AgentServers]) -> dict[ProfileId, AgentControl]:
+    """Every profile whose asks can be read and answered over a server it owns."""
+    controls: dict[ProfileId, AgentControl] = {}
+    for descriptor in provider_descriptors():
+        runtime = descriptor.runtime
+        if runtime is None or runtime.control is None:
+            continue
+        owner = servers.get(str(descriptor.profile_id))
+        if owner is None:
+            continue
+        controls[descriptor.profile_id] = runtime.control(owner)
+    return controls
 
 
 def profile_pairing(
     executables: Mapping[ProfileId, Path],
     versions: Mapping[ProfileId, str | None],
     home: Path,
+    state_directory: Path | None = None,
+    environment: Mapping[str, str] | None = None,
 ) -> HostPairing | None:
-    """The host pairing a provider offers, when its installed generation has one.
+    """The host pairing a provider declares, when its generation has one.
 
-    One machine, one service: at most one provider declares this today, and the caller refuses
-    a second rather than picking one by iteration order.
+    At most one provider may declare it -- the subject is the machine -- and a second is a
+    wiring bug rather than something to merge.
     """
-    from remote_agents.adapters.agents.opencode.pairing import OpenCodePairing
-    from remote_agents.adapters.agents.opencode.server import servable_version
-
-    executable = executables.get(ProfileId("opencode"))
-    if executable is None or not servable_version(versions.get(ProfileId("opencode"))):
-        return None
-    settings = default_settings_path(home, provider="opencode")
-    return OpenCodePairing(
-        executable=executable,
-        settings_path=settings.parent / "service.json",
-    )
-
-
-def profile_controls(servers: Mapping[str, AgentServers]) -> dict[ProfileId, AgentControl]:
-    """Every profile whose asks can be read and answered without its pane.
-
-    Present exactly when the vertical that owns the profile also owns its server: an agent whose
-    turns run in a pane has no route for an answer, and its absence is what keeps a button off a
-    surface rather than on it and refusing. The answer the fold reads is the vertical's, and
-    this function only names which one it is.
-    """
-    from remote_agents.adapters.agents.opencode.control import OpenCodeControl
-
-    controls: dict[ProfileId, AgentControl] = {}
-    opencode = servers.get("opencode")
-    if opencode is not None:
-        controls[ProfileId("opencode")] = OpenCodeControl(opencode)
-    return controls
+    state = state_directory or home / ".local" / "state" / "remote-agents"
+    found: HostPairing | None = None
+    for descriptor in provider_descriptors():
+        runtime = descriptor.runtime
+        if runtime is None or runtime.host_pairing is None:
+            continue
+        context = _runtime_context(
+            descriptor, executables, versions, state, environment or {}, home
+        )
+        if context is None:
+            continue
+        built = runtime.host_pairing(context)
+        if built is None:
+            continue
+        if found is not None:
+            owners = sorted(
+                str(other.profile_id)
+                for other in provider_descriptors()
+                if other.runtime is not None and other.runtime.host_pairing is not None
+            )
+            raise ValueError(
+                f"more than one provider declares host pairing ({owners}); the subject is the "
+                "machine, so exactly one may own it"
+            )
+        found = built
+    return found
 
 
 def profile_trust_dialogs(

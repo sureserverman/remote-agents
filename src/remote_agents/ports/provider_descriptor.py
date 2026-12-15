@@ -38,6 +38,9 @@ from types import MappingProxyType
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
+from remote_agents.ports.agent_control import AgentControl
+from remote_agents.ports.agent_server import AgentServers
+from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.screen_check import ScreenCheck
 from remote_agents.ports.thread_permissions import ThreadPermissions
@@ -455,6 +458,41 @@ class AgentDaemon:
 
 
 @dataclass(frozen=True, slots=True)
+class RuntimeContext:
+    """What a provider's runtime factory is told, once, when composition resolves it."""
+
+    executable: Path
+    state_directory: Path
+    home: Path
+    environment: Mapping[str, str]
+    version: str | None
+    """The probed CLI version, or None when nothing could be probed.
+
+    A generation decides what it has: OpenCode 2 owns a server, answers asks through it and
+    pairs this host; OpenCode 1 does none of the three, and a version nobody has measured
+    answers the same way rather than guessing at the newer behaviour.
+    """
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderRuntime:
+    """The parts of a provider that live outside its pane, declared by its own vertical.
+
+    This is one capability rather than three because the trio is one shape: a server, the asks
+    answered over it, and the machine-wide pairing that reaches every session it serves. A
+    provider that offers none of them says so with `runtime=None`; one that offers some returns
+    None from the factory it does not have, for the generation in hand.
+    """
+
+    servers: Callable[[RuntimeContext], AgentServers | None] | None = None
+    """Starts and owns this provider's per-session server, or None when it needs none."""
+    control: Callable[[AgentServers], AgentControl] | None = None
+    """Reads and answers this provider's asks over that server, or None."""
+    host_pairing: Callable[[RuntimeContext], HostPairing | None] | None = None
+    """This host's pairing for the provider, or None when it has none."""
+
+
+@dataclass(frozen=True, slots=True)
 class ProviderDescriptor:
     """One provider's declared capability set, keyed by its profile.
 
@@ -555,6 +593,8 @@ class ProviderDescriptor:
     `composer`, because it carries strings and one pure function of a string.
     """
 
+    runtime: ProviderRuntime | None = None
+    """The server, ask control and host pairing this provider declares, or None for none."""
     adopt_template: str | None = None
     """What a rollover types into this provider's successor, with `{handoff_id}` its only
     field, or None when its sessions do not roll over (DEC-115, DEC-122).

@@ -103,11 +103,13 @@ def test_the_registry_offers_a_server_only_for_the_generation_it_serves(
     opencode = ProfileId("opencode")
     executable = Path("/tools/opencode")
 
-    served = profile_servers({opencode: executable}, {opencode: "opencode v2.5.1"}, tmp_path, {})
-    unserved = profile_servers(
-        {opencode: executable}, {opencode: "opencode v1.18.32"}, tmp_path, {}
+    served = profile_servers(
+        {opencode: executable}, {opencode: "opencode v2.5.1"}, tmp_path, {}, tmp_path
     )
-    absent = profile_servers({}, {}, tmp_path, {})
+    unserved = profile_servers(
+        {opencode: executable}, {opencode: "opencode v1.18.32"}, tmp_path, {}, tmp_path
+    )
+    absent = profile_servers({}, {}, tmp_path, {}, tmp_path)
 
     assert set(served) == {"opencode"}
     assert unserved == {} and absent == {}

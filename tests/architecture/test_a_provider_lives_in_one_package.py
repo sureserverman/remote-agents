@@ -40,11 +40,6 @@ PROFILE_LITERAL_ALLOWLIST = frozenset(
         "application/session_actions.py",
         "adapters/telegram/service.py",
         "adapters/tmux/runtime.py",
-        # The registry is where a profile id is *supposed* to be named: it folds each
-        # vertical's declarations into the maps the compositions read, and it already imports
-        # every vertical. Added 2026-12-14 for `profile_servers`, which asks the OpenCode
-        # vertical whether the installed generation has a server this service can own.
-        "adapters/agents/registry.py",
     }
 )
 

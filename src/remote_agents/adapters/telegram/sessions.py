@@ -34,6 +34,7 @@ from remote_agents.adapters.telegram.presenters import (
 from remote_agents.adapters.telegram.screen import ScreenActions
 from remote_agents.adapters.telegram.screen import reply_arguments as _reply_arguments
 from remote_agents.adapters.telegram.stops import CONFIRMED_FORCE, StopController
+from remote_agents.application.ask_text import whole_request
 from remote_agents.application.commands import (
     AnswerHookReviewCommand,
     AnswerTrustCommand,
@@ -147,21 +148,6 @@ _ASK_BINDINGS_MAX = 256
 #: What one approval view may carry. Beyond it the message cannot show the request faithfully,
 #: and an action nobody can read is not one this surface offers.
 _ASK_TEXT_LIMIT = 1500
-
-
-def _renderable(texts: tuple[str, ...]) -> str | None:
-    """The request's own text if it can be shown exactly, else None.
-
-    Printable text, newlines and the escape this boundary applies are fine; a control character
-    or a total past the limit is not, because the owner would be approving something the screen
-    did not show. `None` means "offer the pane instead", never "show a shortened version".
-    """
-    joined = chr(10).join(texts)
-    if not joined or len(joined) > _ASK_TEXT_LIMIT:
-        return None
-    if any(character != chr(10) and not character.isprintable() for character in joined):
-        return None
-    return joined
 
 
 #: What each answer is called on its button and in the sentence that replaces it -- one word for
@@ -646,14 +632,14 @@ class SessionScreens(ScreenActions):
         if pending_permission is not None:
             # The approval view: the request's own text, whole. A surface that shows a preview
             # and then authorises the whole thing is asking for a decision nobody made.
-            shown = _renderable(pending_permission.resources)
+            shown = whole_request(pending_permission.resources, _ASK_TEXT_LIMIT)
             if shown is None:
                 ask_block = (
                     "\n\n<b>Permission request</b>\n"
                     "Too long to review here. Open the pane to answer it."
                 )
             else:
-                grants = _renderable(pending_permission.save)
+                grants = whole_request(pending_permission.save, _ASK_TEXT_LIMIT)
                 lines = ["", "", "<b>Permission request</b>", f"<code>$ {escape(shown)}</code>"]
                 if grants is not None and pending_permission.save:
                     lines.append(f"Always allow would permit: <code>{escape(grants)}</code>")

@@ -81,6 +81,11 @@ import typing
 #: (Task 2.1), which grew the capability half: `screen_check` is how to start the agent with no
 #: login, so the service can read a new version's screens before the owner meets them. A real
 #: `None`: Cursor refuses a dummy key and asks for a login, so it is never checked (OD-1).
+#: It moved 20 -> 21 on 2026-12-15 by the plan
+#: `2026-12-15-opencode-parity-repair-plan.md` (Task 2.1), which grew the capability half:
+#: `runtime` is the server, ask control and host pairing a provider declares for the
+#: generation installed. One field rather than three, because the trio is one shape and a
+#: provider that has none of it says so with one `None`.
 #: It moved 19 -> 20 on 2026-12-08 by the plan `2026-12-07-grok-build-migration-plan.md`
 #: (Task 4.2), which grew the capability half: `confirm_resume` asks whether the agent still
 #: holds a conversation for a folder before a restart resume launches it. Only Grok needs it:
@@ -102,6 +107,7 @@ _CAPABILITY_FIELDS = (
     "action_required_title",
     "screen_check",
     "confirm_resume",
+    "runtime",
 )
 _RESERVATION_FIELDS = ("reserved_keys",)
 _FLAG_FIELDS = ("note_rollover",)
