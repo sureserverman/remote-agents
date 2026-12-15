@@ -45,6 +45,11 @@ class OpenCodeCliRunner:
             raise ProtocolError("OpenCode executable unavailable")
         process = await asyncio.create_subprocess_exec(
             str(executable),
+            # A private server, never the shared one. Measured 2026-12-14: an unqualified
+            # `session list` starts the machine-wide service on its fixed port and leaves it
+            # running; in a private home it cannot even start, because the owner's service
+            # already holds that port (BL-160).
+            "--standalone",
             "session",
             "list",
             "--format",
@@ -52,8 +57,7 @@ class OpenCodeCliRunner:
             "--max-count",
             str(limit),
             cwd=directory,
-            env=os.environ
-            | {"PATH": os.pathsep.join([str(executable.parent), *os.get_exec_path()])},
+            env=_catalogue_environment(executable),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -210,3 +214,22 @@ def _page(
     return ConversationCataloguePage(
         tuple(entry.summary for entry in entries[start : start + page_size]), page, page_count
     )
+
+
+#: What an OpenCode catalogue command needs from the service's own environment, and nothing
+#: else. The daemon's whole environment held credentials for every agent it launches (BL-159);
+#: a listing needs to know where home is, how to find its own program, and which XDG roots the
+#: caller was using.
+_CATALOGUE_ENVIRONMENT = (
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_CACHE_HOME",
+)
+
+
+def _catalogue_environment(executable: Path) -> dict[str, str]:
+    environment = {name: os.environ[name] for name in _CATALOGUE_ENVIRONMENT if name in os.environ}
+    environment["PATH"] = os.pathsep.join([str(executable.parent), *os.get_exec_path()])
+    return environment

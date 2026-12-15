@@ -115,7 +115,14 @@ class OpenCodeControl:
                     if label is not None:
                         options.append(label)
         title = bounded_detail_line(row.get("title")) or "Question"
-        return PendingForm(form_id=form_id, title=title, question=question, options=tuple(options))
+        key = first.get("key")
+        return PendingForm(
+            form_id=form_id,
+            title=title,
+            question=question,
+            field_key=key if isinstance(key, str) and key else None,
+            options=tuple(options),
+        )
 
     async def answer_form(
         self, session_id: SessionId, form_id: str, answer: dict[str, str]

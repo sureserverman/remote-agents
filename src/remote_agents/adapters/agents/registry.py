@@ -1150,6 +1150,20 @@ def _draws_a_status_line(provider: _HookProvider) -> bool:
     return provider.name == _CLAUDE.name
 
 
+def _foreign_plugin_files(directory: Path, target: Path) -> list[Path]:
+    """Files beside our plugin that this build did not write, and that matter.
+
+    A dotfile or a `.tmp` is not: an editor's, or an atomic write's own leftover from a kill
+    between the two, which used to block every later install until the operator deleted it by
+    hand (BL-158). Anything else is somebody's, and the refusal names it.
+    """
+    return [
+        item
+        for item in sorted(directory.iterdir())
+        if item != target and not item.name.startswith(".") and not item.name.endswith(".tmp")
+    ]
+
+
 def _plugin_path(settings_path: Path, provider: _HookProvider) -> Path:
     """Where this provider's generated file lands, derived from the settings file's own home.
 
@@ -1230,14 +1244,13 @@ def install_agent_hooks(
         # link rather than about their JSON.
         target = _plugin_path(settings_path, selected)
         _refuse_a_planted_plugin_path(target)
-        if (
-            target.parent.is_dir()
-            and not target.parent.is_symlink()
-            and any(item != target for item in target.parent.iterdir())
-        ):
-            raise HookInstallError(
-                f"foreign files in {target.parent}; refusing to register it as a plugin package"
-            )
+        if target.parent.is_dir() and not target.parent.is_symlink():
+            foreign = _foreign_plugin_files(target.parent, target)
+            if foreign:
+                raise HookInstallError(
+                    f"{foreign[0].name} is not ours in {target.parent}; refusing to register it "
+                    "as a plugin package"
+                )
     settings = _read_settings(settings_path, selected)
     interpreter = Path(sys.executable) if executable is None else executable
     argv = _agent_event_argv(interpreter, activity_directory, selected)

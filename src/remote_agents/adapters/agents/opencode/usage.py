@@ -103,7 +103,10 @@ class OpenCodeUsageReader:
                     condition = "s.directory = ? AND m.time_created >= ? AND s.parent_id IS NULL"
                     values = (workspace, floor)
                 counts = connection.execute(
-                    "SELECT json_extract(m.data, '$.tokens') FROM session_message m "
+                    # `json_valid` per row: one malformed message among the forty used to lose
+                    # the whole reading (BL-159). An unreadable row is not a count.
+                    "SELECT CASE WHEN json_valid(m.data) "
+                    "THEN json_extract(m.data, '$.tokens') END FROM session_message m "
                     "JOIN session_v2 s ON s.id = m.session_id WHERE m.type = 'assistant' AND "
                     + condition
                     + " ORDER BY m.time_created DESC, m.seq DESC LIMIT 40",
