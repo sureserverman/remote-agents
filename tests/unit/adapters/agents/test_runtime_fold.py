@@ -36,6 +36,9 @@ class _Owner:
     async def stop(self, session_id):  # noqa: ANN001
         return None
 
+    def set_work_probe(self, probe):  # noqa: ANN001
+        return None
+
     async def sweep(self, live):  # noqa: ANN001
         return None
 

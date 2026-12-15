@@ -364,3 +364,52 @@ def test_a_sweep_leaves_a_live_session_and_a_fresh_record_alone(
 
     assert world.killed == []
     assert server._path(live).exists() and server._path(fresh).exists()
+
+
+def _sweep_with_work(server, world, monkeypatch, session, *, working):
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+
+    async def busy(_session):  # noqa: ANN001 - test double
+        return working
+
+    server.set_work_probe(busy)
+    _record_file(server, session, world, age=600)
+    asyncio.run(server.sweep({SessionId.new()}))
+    return world
+
+
+def test_a_sweep_does_not_stop_a_session_with_work_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The measured defect: no pane, 121s old, and a running turn -- the sweep stopped it."""
+    server, world = _server(tmp_path)
+    session = SessionId.new()
+
+    _sweep_with_work(server, world, monkeypatch, session, working=True)
+
+    assert world.killed == [], "a running session is not an orphan"
+    assert server._path(session).exists()
+
+
+def test_a_sweep_holds_when_it_cannot_learn_whether_work_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, world = _server(tmp_path)
+    session = SessionId.new()
+
+    _sweep_with_work(server, world, monkeypatch, session, working=None)
+
+    assert world.killed == [], "an unknown answer must not be read as idle"
+    assert server._path(session).exists()
+
+
+def test_a_sweep_still_stops_a_provably_idle_orphan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, world = _server(tmp_path)
+    session = SessionId.new()
+
+    _sweep_with_work(server, world, monkeypatch, session, working=False)
+
+    assert world.killed, "a session proven idle and gone is still cleaned up"
+    assert not server._path(session).exists()

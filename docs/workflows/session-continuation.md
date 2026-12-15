@@ -141,6 +141,14 @@ qualification remains an independent final gate.
   5. Startup uses the same folder authority and recorded preset. Legacy automatic recovery
      without immutable root provenance holds; an explicit current catalogue selection supplies
      its current project context without rewriting historical IDs or inventing past metadata.
+     **A turn that survived the lost pane is reattached, not resumed.** A provider whose turns
+     run outside the pane answers whether the session's work is still running; when it says
+     yes -- or cannot say -- the surviving work is left alone and the session is recorded
+     `not nudged:work survived`. A sweep may not stop such a server either: an age-based
+     orphan test reads a running session with no pane exactly like an abandoned one, and the
+     provider's own answer is the only evidence that separates them. Measured 2026-12-15 on
+     OpenCode 2.5.1: after tmux loss the root still reported `running`, the permission request
+     was still actionable once after reattachment, and the unsent draft was gone.
   6. Startup recovery reopens a profile that can reopen an exact conversation
      (`restart_resumable`), even with no catalogue. A provider that declares
      `confirm_resume` is asked first whether it still holds that conversation for the
@@ -153,9 +161,19 @@ qualification remains an independent final gate.
   named refusal/hold rather than a fallback folder or replacement launch.
 - **Side effects:** Retained content-free folder/conversation associations and additive
   root/preset snapshots; one new pane only when a fresh managed resume is authorized.
-- **Invariants:** Existing presets and source records remain unchanged on refusal. This
-  does not reclassify ambiguous tmux server loss or solve surviving-turn restart hardening.
-- **Last verified:** 2026-12-09 against RA `7cdb40b8` (v0.80.0): step 6 by the Stage 5 live
+- **Invariants:** Existing presets and source records remain unchanged on refusal. Surviving
+  work is never typed into, and an unreadable work answer holds rather than types. An unsent
+  draft is **not** preserved across a lost tmux server: OpenCode keeps it in the client, and
+  no native recovery exists. Restoring it would need prompt or keystroke storage, which is a
+  privacy decision this workflow does not make.
+- **Last verified:** 2026-12-15 against RA `44c4e42b` (0.83.0) for the surviving-work clauses of
+  step 5: the disposable probe reproduced the sweep stopping a running server, the pending ask
+  surviving reattachment and being answered once, and the draft being lost; the repairs are
+  covered by `test_a_sweep_does_not_stop_a_session_with_work_running`,
+  `test_a_sweep_holds_when_it_cannot_learn_whether_work_runs`,
+  `test_a_turn_that_survived_in_the_agents_server_is_not_nudged` and
+  `test_an_unknown_work_answer_holds_instead_of_nudging`. Step 6's matrix stamp follows.
+  Before: 2026-12-09 against RA `7cdb40b8` (v0.80.0): step 6 by the Stage 5 live
   matrix (`proof/2026-12-07-grok-build-migration-plan/stage-5/gate-matrix.log`: a Grok session
   resumed with `--resume <its mark>` and confirmed by Grok's record; a legacy session skipped as
   `no-conversation`) and `test_a_conversation_its_provider_no_longer_holds_is_skipped_and_never_launched`

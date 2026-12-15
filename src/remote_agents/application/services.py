@@ -1481,6 +1481,23 @@ class SessionService:
         except Exception:
             _LOG.exception("the console could not be rearranged before the stop; stopping anyway")
 
+    async def working(self, session_id: SessionId) -> bool | None:
+        """Whether this session's work is still running, when its provider can be asked."""
+        record = await self._store.get(session_id)
+        if record is None:
+            return None
+        control = self._control.get(record.profile_id)
+        if control is None:
+            # A pane-only agent's turn ends with its pane: there is no work outside it, and
+            # `False` is knowledge rather than uncertainty. `None` is reserved for a provider
+            # that has such a server and could not answer.
+            return False
+        try:
+            return await control.working(session_id)
+        except Exception:
+            _LOG.exception("reading whether %s has work running failed", session_id)
+            return None
+
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
         """The permission request this session is blocked on, when its provider can be asked.
 

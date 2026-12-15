@@ -489,6 +489,9 @@ def _private_boundary(
                 bound_folder_of=(
                     None if worktrees.folders is None else worktrees.folders.folder_for
                 ),
+                # A turn that survived the pane is not nudged: the provider's own server says
+                # it is still running, and only the provider can say (repair 2.3).
+                working=backend.sessions.working,
                 # Grok reopens only an id its own record holds for that folder (Task 4.2).
                 confirm=resume_checks(
                     profile_resume_checks(descriptors),

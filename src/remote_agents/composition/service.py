@@ -428,6 +428,7 @@ def build_restart_resume(
     stopping: Callable[[], bool],
     lock_path: Path | None = None,
     ready: Callable[[SessionId], Awaitable[Readiness]] | None = None,
+    working: Callable[[SessionId], Awaitable[bool | None]] | None = None,
 ) -> RestartResume:
     """The restart resume pass over the bot's stores and terminal (DEC-127)."""
 
@@ -533,6 +534,7 @@ def build_restart_resume(
             key_claimed=key_claimed,
             send=send,
             ready=ready,
+            working=working,
             stopping=stopping,
             now=lambda: datetime.now(UTC),
         ),

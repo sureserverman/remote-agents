@@ -12,7 +12,7 @@ is behind it, what it speaks, or how many the host could run; each vertical impl
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -62,6 +62,15 @@ class AgentServers(Protocol):
 
     async def stop(self, session_id: SessionId) -> None:
         """Stop this session's server and forget it; a session with none is a no-op."""
+        ...
+
+    def set_work_probe(self, probe: Callable[[SessionId], Awaitable[bool | None]]) -> None:
+        """Tell the owner how to ask whether a session has work running.
+
+        A sweep may only stop a server whose session is provably not working, and that answer
+        comes from the provider's own control. An implementation that keeps no such probe is a
+        no-op rather than an error: the capability is optional by construction.
+        """
         ...
 
     async def sweep(self, live: Collection[SessionId] | None) -> None:

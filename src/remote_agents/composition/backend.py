@@ -597,6 +597,20 @@ def compose_backend(
         hook = thread_hooks.get(str(record.profile_id))
         return thread_bindings.names(str(record.session_id), hook) if hook is not None else None
 
+    controls = profile_controls(
+        runtime.servers,
+        runtime.executables,
+        runtime.versions,
+        paths.state_directory,
+        runtime.environment,
+        paths.home,
+        paths.activity_directory,
+    )
+    for profile_id, control in controls.items():
+        owner = runtime.servers.get(str(profile_id))
+        if owner is not None:
+            owner.set_work_probe(control.working)
+
     return Backend(
         permission_presets=permission_settings,
         state_events=StoreWatch(watched_paths(paths.database_path)),
@@ -621,15 +635,7 @@ def compose_backend(
             after_launch=generation_binder(connection, runtime.terminal).bind_launched,
             # The same servers the launch used, so an answer reaches the session's own server
             # and a second owner never trusts a second record.
-            control=profile_controls(
-                runtime.servers,
-                runtime.executables,
-                runtime.versions,
-                paths.state_directory,
-                runtime.environment,
-                paths.home,
-                paths.activity_directory,
-            ),
+            control=controls,
             binding_verified=binding_verified,
             request_binding=_binding_requester(descriptors, paths.activity_directory),
             worktrees=worktrees.store if worktrees is not None else None,

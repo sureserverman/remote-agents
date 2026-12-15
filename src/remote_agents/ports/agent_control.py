@@ -64,6 +64,16 @@ class PendingForm:
 class AgentControl(Protocol):
     """One provider's asks, answerable without a pane."""
 
+    async def working(self, session_id: SessionId) -> bool | None:
+        """Whether this session has work running: True, False, or None when unknown.
+
+        `False` is knowledge -- no work is running -- and `None` is the absence of an answer
+        from a provider that has such a server. A provider with no server at all does not
+        reach this port; its caller answers `False` because a pane-only turn ends with the
+        pane. The caller is deciding whether to type, so `None` must be treated as "do not".
+        """
+        ...
+
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
         """The request this session is blocked on, or None when it is not waiting on one."""
         ...

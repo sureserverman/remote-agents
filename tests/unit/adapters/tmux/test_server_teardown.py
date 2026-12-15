@@ -36,6 +36,9 @@ class FakeServers:
     async def address(self, session_id):  # noqa: ANN001 - test double
         return None
 
+    def set_work_probe(self, probe) -> None:  # noqa: ANN001 - test double
+        self.work_probe = probe
+
     async def stop(self, session_id: SessionId) -> None:
         if session_id in self.records:
             self.records.discard(session_id)

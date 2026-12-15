@@ -78,6 +78,21 @@ class OpenCodeControl:
         self._apis[address.base_url] = api
         return api
 
+    async def working(self, session_id: SessionId) -> bool | None:
+        """Whether this session's conversation has work running: True, False, or unknown.
+
+        Unknown is a real answer: a timeout, a malformed map or a server this service cannot
+        reach must never be read as "nothing is running", because the caller of that question
+        is about to decide whether to type.
+        """
+        api = await self._api(session_id)
+        if api is None:
+            return None
+        status, kind = await api.active(self._conversation(session_id))
+        if status != 200:
+            return None
+        return kind == "running"
+
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
         api = await self._api(session_id)
         if api is None:

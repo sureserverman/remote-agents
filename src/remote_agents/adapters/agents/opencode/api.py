@@ -44,6 +44,27 @@ class OpenCodeApi:
             return await self.call(method, path, body)
         return await asyncio.to_thread(request_sync, self.address, method, path, body, self.timeout)
 
+    async def active(self, conversation: str) -> tuple[int, str | None]:
+        """This conversation's entry in the active-work map: (status, kind or None).
+
+        Measured 2026-12-15: `{"data": {ROOT: {"type": "running"}}}` while a turn runs, an
+        answer is pending, or the pane is gone but the work is not; `{"data": {}}` when nothing
+        runs. **An empty map is not "idle" and it is not "safe to type"** -- an unsent draft
+        reads the same way -- so a caller uses `running` to prove work survives and never uses
+        absence to prove a pane is free.
+        """
+        status, document = await self._request("GET", "/api/session/active")
+        if status != 200 or not isinstance(document, Mapping):
+            return status, None
+        data = document.get("data")
+        if not isinstance(data, Mapping):
+            return status, None
+        entry = data.get(conversation)
+        if not isinstance(entry, Mapping):
+            return status, None
+        kind = entry.get("type")
+        return status, kind if isinstance(kind, str) else None
+
     async def session_status(self, conversation: str) -> int:
         """The status of `GET /api/session/{id}`: 200 when this server holds that session."""
         status, _ = await self._request("GET", f"/api/session/{conversation}")

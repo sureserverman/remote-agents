@@ -211,6 +211,13 @@ class OpenCodeServer:
     spawn: Spawn | None = None
     probe: Probe | None = None
     identity: Callable[[int], ProcessIdentity | None] | None = None
+    busy: Callable[[SessionId], Awaitable[bool | None]] | None = None
+    """Whether a session has work running, or None when that cannot be learned.
+
+    Injected by composition from the provider's ask control. A sweep may only stop a server
+    whose session is provably NOT working: a busy session has no pane during a restart, and
+    that is exactly the state an age-based sweep takes for an orphan.
+    """
 
     def __post_init__(self) -> None:
         self._locks: dict[str, asyncio.Lock] = {}
@@ -333,6 +340,10 @@ class OpenCodeServer:
                 with contextlib.suppress(OSError):
                     os.close(handle)
 
+    def set_work_probe(self, probe: Callable[[SessionId], Awaitable[bool | None]]) -> None:
+        """The ask control's answer to "is this session working", used by the sweep."""
+        self.busy = probe
+
     # -- the port --------------------------------------------------------
 
     async def address(self, session_id: SessionId) -> AgentServerAddress | None:
@@ -349,8 +360,18 @@ class OpenCodeServer:
     ) -> AgentServerAddress | None:
         async with self._session_lock(session_id):
             record = self._read(session_id)
-            if record is not None and self._still_ours(record) and await self._answers(record):
-                return record.address
+            if record is not None and self._still_ours(record):
+                if await self._answers(record):
+                    return record.address
+                # The process is ours and alive but its health read failed. Starting a second
+                # server beside it would put two engines on one session; a wedged server is
+                # the next pass's business, not a reason to guess.
+                _LOG.error(
+                    "the server for %s did not answer its health read; holding rather than "
+                    "starting a second",
+                    session_id,
+                )
+                return None
             if record is not None:
                 if self._identity(record.pid) is not None and not self._still_ours(record):
                     # Alive, but not the process this record describes: a recycled pid, or a
@@ -390,6 +411,17 @@ class OpenCodeServer:
                 continue
             if session.value.hex in live_names:
                 continue
+            # **A session with work running is not an orphan, pane or no pane.** Measured
+            # 2026-12-15: after tmux loss the provider still reports the root as running, and
+            # an age-based sweep stopped it. An unreadable answer holds for the same reason a
+            # readable "running" does: the cost of waiting is another pass.
+            if self.busy is not None:
+                try:
+                    working = await self.busy(session)
+                except Exception:
+                    working = None
+                if working is not False:
+                    continue
             await self.stop(session)
 
     async def stop(self, session_id: SessionId) -> None:
