@@ -13,6 +13,7 @@ another uv/pytest.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 from collections.abc import Callable
@@ -91,7 +92,8 @@ _COMPOSER = ComposerScreen(composer=r"^─{10,}\n❯ ?(?P<draft>[^\n]*)\Z")
 
 
 class Rig:
-    def __init__(self, tmp_path: Path) -> None:
+    def __init__(self, tmp_path: Path, *, socket: str | None = None) -> None:
+        self.root = tmp_path
         agent = tmp_path / "fake_agent.py"
         agent.write_text(_AGENT, encoding="utf-8")
         opencode = tmp_path / "fake_opencode"
@@ -102,7 +104,8 @@ class Rig:
             OPENCODE, "opencode", ("opencode",), ("--version",), ("C-c",)
         )
         self.intents = tmp_path / "intents"
-        self.socket = f"remote-agents-test-{uuid4().hex}"
+        # Fixed by a caller that rebuilds this rig in another process over the same server.
+        self.socket = socket or f"remote-agents-test-{uuid4().hex}"
         gateway = TmuxGateway(self.socket, AsyncTmuxRunner(), intent_directory=self.intents)
         environment = {"PATH": os.environ["PATH"]}
 
@@ -143,7 +146,7 @@ class Rig:
         self.outcomes = SQLiteInterruptedResumes(self.connection)
         self.locks = SessionLocks()
         activity = tmp_path / "activity"
-        activity.mkdir()
+        activity.mkdir(exist_ok=True)
         self.markers = FileTurnMarkers(activity)
         self.marks = FileConversationMarks(activity)
         self.started = FileStartedMarks(activity)
@@ -425,3 +428,81 @@ async def test_a_second_project_keeps_its_surviving_work_while_the_first_is_resu
     assert successor_b is not None and successor_b.resume_source_id == "conv-b", (
         "the surviving work keeps its conversation"
     )
+
+
+_CHILD = """\
+import asyncio, json, os, sys
+from pathlib import Path
+sys.path.insert(0, os.environ["RA_E2E_DIR"])
+from test_terminal_restart_resume import Rig
+
+async def main() -> None:
+    rig = Rig(Path(os.environ["RA_ROOT"]), socket=os.environ["RA_SOCKET"])
+    for key, value in json.loads(os.environ["RA_WORKING"]).items():
+        rig.working[key] = None if value is None else bool(value)
+    await rig.serve(until=lambda: bool(rig.notices))
+    ((reports, _unchecked),) = rig.notices
+    print(
+        json.dumps(
+            [
+                {
+                    "session": str(report.record.session_id),
+                    "project": str(report.record.project_id),
+                    "outcome": report.outcome,
+                    "successor": None
+                    if report.new_session_id is None
+                    else str(report.new_session_id),
+                }
+                for report in reports
+            ]
+        )
+    )
+
+asyncio.run(main())
+"""
+
+
+async def test_two_projects_restart_in_a_fresh_process(rig) -> None:
+    """The gate's composed case, with the backend rebuilt in another interpreter.
+
+    A resumes and is nudged; B's turn is still running in its own server, so B is reattached
+    and not typed into. The stores and the tmux server are the only things the two processes
+    share -- which is exactly the boundary a restarted `serve` crosses.
+    """
+    project_a = await rig.launched(1)
+    project_b = await rig.launched(2, project=PROJECT_B)
+    rig.markers.start(str(project_a.session_id), owner="fake")
+    rig.markers.start(str(project_b.session_id), owner="fake")
+    rig.marks.record(str(project_a.session_id), "conv-a")
+    rig.marks.record(str(project_b.session_id), "conv-b")
+    await rig.kill_server()
+
+    working = {
+        str(project_a.session_id): False,
+        str(project_b.session_id): True,
+    }
+    environment = {
+        **os.environ,
+        "RA_ROOT": str(rig.root),
+        "RA_SOCKET": rig.socket,
+        "RA_E2E_DIR": str(Path(__file__).resolve().parent),
+        "RA_WORKING": json.dumps(working),
+    }
+    finished = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        _CHILD,
+        env=environment,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await finished.communicate()
+
+    assert finished.returncode == 0, stderr.decode()
+    reports = json.loads(stdout.decode().strip().splitlines()[-1])
+    by_project = {report["project"]: report for report in reports}
+    assert by_project[str(PROJECT)]["outcome"].startswith("resumed:")
+    assert "not nudged" not in by_project[str(PROJECT)]["outcome"]
+    assert by_project[str(PROJECT_B)]["outcome"].endswith("not nudged:work survived")
+    successor_b = await rig.store.get(SessionId.parse(by_project[str(PROJECT_B)]["successor"]))
+    assert successor_b is not None and successor_b.resume_source_id == "conv-b"
