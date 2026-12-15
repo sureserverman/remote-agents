@@ -103,6 +103,64 @@ and a confirmation on the common path teaches the owner to dismiss the one guard
 stop. The lifecycle keeps calling the action `graceful`; only its name on screen changed.
 """
 
+INTERRUPT = "interrupt"
+"""Interrupting the turn that is running now, without ending the session.
+
+**Deliberately not a member of the lifecycle table.** `available_actions` promises that every
+action it offers is one `domain.state_machine` will perform, and an interrupt performs no
+transition: it stops the current turn and leaves the pane, the draft and the session usable.
+Its availability is a second fact -- whether a turn is *verified* running -- so it is asked
+beside that table rather than inside it, and `tests/architecture/test_policy_matches_domain.py`
+keeps its event map honest without an entry it cannot name.
+
+The label is shared for the reason `ACTION_LABELS` gives: an action's name is part of the
+vocabulary the owner learns once and meets on every surface.
+"""
+
+INTERRUPT_LABEL = "Interrupt"
+
+
+class InterruptOutcome(StrEnum):
+    """What came of asking the provider to interrupt the running turn."""
+
+    INTERRUPTED = "interrupted"
+    NOT_RUNNING = "not-running"
+    ALREADY_DONE = "already-done"
+    UNKNOWN = "unknown"
+    UNAVAILABLE = "unavailable"
+
+
+_INTERRUPT_SENTENCES = {
+    InterruptOutcome.INTERRUPTED: "Interrupted. The turn stopped; the session is still open.",
+    InterruptOutcome.NOT_RUNNING: "The session is not running; nothing was interrupted.",
+    InterruptOutcome.ALREADY_DONE: "The turn had already finished; nothing was interrupted.",
+    InterruptOutcome.UNKNOWN: "The turn's state could not be read; nothing was interrupted.",
+    InterruptOutcome.UNAVAILABLE: "The provider did not confirm the interrupt.",
+}
+
+
+def interrupt_offered(state: SessionState, turn_running: bool) -> bool:
+    """Whether a surface may offer Interrupt right now.
+
+    Both facts are required. The session has to be RUNNING -- a stopped or preserved record has
+    no turn a provider could stop -- and the turn has to have been *verified* running, which is
+    `SessionService.working` answering `True` rather than `None`. An unknown answer offers
+    nothing: a surface that guessed would be inviting the owner to interrupt whatever the
+    provider happened to be doing next.
+    """
+    return state is SessionState.RUNNING and turn_running
+
+
+def interrupt_sentence(outcome: InterruptOutcome) -> str:
+    """The shared outcome sentence, so a press and its result cannot disagree.
+
+    Every outcome names what happened *and* what it cost: an unconfirmed interrupt leaves the
+    turn running, and saying only "Interrupted" on a refusal would be the one report the owner
+    could not trust.
+    """
+    return _INTERRUPT_SENTENCES[outcome]
+
+
 _FORCEABLE = frozenset(
     {
         SessionState.RUNNING,

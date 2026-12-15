@@ -49,12 +49,17 @@ from remote_agents.application.session_actions import (
     CLEANUP,
     FORCE,
     GRACEFUL,
+    INTERRUPT,
+    INTERRUPT_LABEL,
     REMOTE_CONTROL_LABELS,
     ROLLOVER,
     ROLLOVER_ACTION_LABELS,
+    InterruptOutcome,
     RemoteControlDirection,
     available_actions,
     explain_state,
+    interrupt_offered,
+    interrupt_sentence,
     remote_control_available,
     remote_control_directions,
     remote_control_reading,
@@ -2021,6 +2026,7 @@ class SessionDetailScreen(ChoiceScreen):
         marked = await self._context_mark(record)
         waits = await owner_dialog(self.services.backend.sessions, record)
         form = await self._pending_form(record)
+        turn_running = await self._turn_running(record)
         if not self.showing:
             return
         # The name goes to the header and the state's meaning to the status line. They were
@@ -2055,7 +2061,9 @@ class SessionDetailScreen(ChoiceScreen):
             f"State: {record.state.value}. {explain_state(record.state, record.orphan_provenance)}"
             + permission_fact
         )
-        entries = self.detail_entries(record, rollover, git, said, marked, waits, form)
+        entries = self.detail_entries(
+            record, rollover, git, said, marked, waits, form, turn_running
+        )
         # The git and agent-said rows are facts: the cursor rests on the first row that does
         # something, so enter on a fresh detail copies the attach command as it always did.
         facts = sum(1 for key, _ in entries if key in FACT_ENTRIES)
@@ -2126,6 +2134,7 @@ class SessionDetailScreen(ChoiceScreen):
         marked: str | None = None,
         waits: str | None = None,
         form=None,
+        turn_running: bool = False,
     ) -> tuple[tuple[str, str], ...]:
         """The actions this session offers, taken from the policy and not decided here.
 
@@ -2197,6 +2206,10 @@ class SessionDetailScreen(ChoiceScreen):
         # `render_detail` because it needs the switch and the open rollover, which this
         # synchronous builder cannot read. Above the stops, which stay last.
         entries.extend((action, ROLLOVER_ACTION_LABELS[action]) for action in rollover)
+        # Interrupt before Stop, and only while a turn is verified running: it keeps the pane,
+        # the session and an unsent draft, so it is the narrower act and is offered first.
+        if interrupt_offered(record.state, turn_running):
+            entries.append((INTERRUPT, INTERRUPT_LABEL))
         entries.extend(
             (action, ACTION_LABELS[action])
             for action in available_actions(record.state, record.orphan_provenance)
@@ -2209,6 +2222,8 @@ class SessionDetailScreen(ChoiceScreen):
             await self.tui.go_back()
         elif key == "form":
             await self.show_form()
+        elif key == INTERRUPT:
+            await self.show_interrupt()
         elif key == "attach":
             await self.show_attach()
         elif key == "inspect":
@@ -2506,6 +2521,50 @@ class SessionDetailScreen(ChoiceScreen):
                 return
             text = capture_for_pane(captured, self.services.capture_redactions)
             await self.advance_to(InspectScreen(text or "This session has produced no output yet."))
+
+    async def _turn_running(self, record: SessionRecord) -> bool:
+        """Whether a turn is verified running, for the Interrupt row.
+
+        `True` only when the provider answered that one is. A session that is not running, a
+        pane-only agent (whose turn ends with its pane) and an unanswered read all answer
+        False, which is the direction that offers nothing rather than guessing.
+        """
+        if record.state is not SessionState.RUNNING:
+            return False
+        try:
+            return await self.services.backend.sessions.working(record.session_id) is True
+        except Exception:
+            _LOG.debug("whether the session has a running turn could not be read", exc_info=True)
+            return False
+
+    async def show_interrupt(self) -> None:
+        """Interrupt the running turn, keeping the session, its pane and its draft.
+
+        The turn is re-checked inside the use case at press time (DEC-155), and the outcome is
+        the provider's own acknowledgement rather than an inference. Nothing here stops the
+        session, presses Escape or touches the composer.
+        """
+        async with self.holding_the_guard():
+            try:
+                record = await self.tui.current_record(self.session_value)
+            except Exception as error:
+                self.tui.report_store_failure(error, self)
+                return
+            if record is None:
+                await self.refuse()
+                return
+            try:
+                outcome = await self.services.backend.sessions.interrupt(record.session_id)
+            except Exception:
+                _LOG.exception("interrupting the turn on %s failed", record.session_id)
+                outcome = InterruptOutcome.UNKNOWN
+        if not self.showing:
+            return
+        self.announce(
+            interrupt_sentence(outcome),
+            severity="information" if outcome is InterruptOutcome.INTERRUPTED else "warning",
+        )
+        await self.render_detail()
 
     async def _pending_form(self, record: SessionRecord):
         """The form this session is blocked on, or None.

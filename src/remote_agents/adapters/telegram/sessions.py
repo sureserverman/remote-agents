@@ -55,15 +55,19 @@ from remote_agents.application.session_actions import (
     ACTION_LABELS,
     CANCEL_ROLLOVER,
     FORCE,
+    INTERRUPT_LABEL,
     NOTE_ROLLOVER,
     REMOTE_CONTROL_LABELS,
     ROLLOVER,
     ROLLOVER_ACTION_LABELS,
+    InterruptOutcome,
     RemoteControlDirection,
     StopFailure,
     available_actions,
     decline_trust_available,
     explain_state,
+    interrupt_offered,
+    interrupt_sentence,
     message_available,
     pane_is_attachable,
     remote_control_available,
@@ -848,6 +852,15 @@ class SessionScreens(ScreenActions):
         # pane's output. No state offers more than two stops, so the row stays legible; force
         # is last because `available_actions` puts it last.
         stops: list[Button] = []
+        # Interrupt first, and only while a turn is verified running: it keeps the pane, the
+        # session and an unsent draft, so it sits before the stops in the same row.
+        if interrupt_offered(record.state, await self._turn_running(record)):
+            stops.append(
+                Button(
+                    INTERRUPT_LABEL,
+                    self._callback("session.interrupt", session_value, mutation=True),
+                )
+            )
         for action in available_actions(record.state, record.orphan_provenance):
             token = self.stops.offer(
                 record.session_id,
@@ -1744,6 +1757,45 @@ class SessionScreens(ScreenActions):
         )
         return self._message(escape(said), back=back, back_label="Back")
 
+    async def _turn_running(self, record: SessionRecord) -> bool:
+        """Whether the provider verified a running turn, for the Interrupt row.
+
+        `True` only on a confirmed answer. A pane-only agent answers False by contract (its
+        turn ends with its pane), and a read that fails answers False rather than offering an
+        interrupt this surface cannot aim.
+        """
+        if record.state is not SessionState.RUNNING:
+            return False
+        try:
+            return await self.backend.sessions.working(record.session_id) is True
+        except Exception:
+            _LOG.debug("whether the session has a running turn could not be read", exc_info=True)
+            return False
+
+    async def _interrupt_reply(self, session_value: str) -> RenderedMessage:
+        """Interrupt the turn that is running now, and report the provider's own answer.
+
+        One call. The session is left as it is: nothing is stopped, no key is pressed into the
+        pane, and an unsent draft stays where the owner left it (DEC-155).
+        """
+        back = self._callback("session.detail", session_value)
+        try:
+            session_id = SessionId.parse(session_value)
+        except ValueError:
+            return self._message(
+                "That action is no longer available.", back=back, back_label="Back"
+            )
+        try:
+            outcome = await self.backend.sessions.interrupt(session_id)
+        except Exception:
+            _LOG.exception("interrupting the turn on %s failed", session_id)
+            outcome = InterruptOutcome.UNKNOWN
+        return self._message(
+            escape(interrupt_sentence(outcome)),
+            back=back,
+            back_label="Back to session",
+        )
+
     def _unqueue_reply(self, session_value: str) -> RenderedMessage:
         session_id = SessionId.parse(session_value)
         # Read before cancelling: a claimed message is being typed right now, and removing its
@@ -2551,6 +2603,9 @@ class SessionScreens(ScreenActions):
 
         if action == "session.form" or action.startswith("session.form."):
             return _reply_arguments(await self._answer_form(entity_id, action))
+
+        if action == "session.interrupt":
+            return _reply_arguments(await self._interrupt_reply(entity_id))
 
         if action == "session.permissions":
             return _reply_arguments(await self._live_permissions_question(entity_id))

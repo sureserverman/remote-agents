@@ -37,6 +37,7 @@ from remote_agents.application.session_actions import (
     FORCE,
     GRACEFUL_TIMEOUT,
     UNKNOWN_SESSION,
+    InterruptOutcome,
     available_actions,
     pane_is_attachable,
 )
@@ -1497,6 +1498,42 @@ class SessionService:
         except Exception:
             _LOG.exception("reading whether %s has work running failed", session_id)
             return None
+
+    async def interrupt(self, session_id: SessionId) -> InterruptOutcome:
+        """Stop the turn that is running now, under this session's lock.
+
+        The turn is **re-checked at press time**: the row was drawn from an earlier read, and
+        the question this asks is whether a turn is running *now*. `working` is `True` only
+        when the provider answered that it is; `False` is the turn having ended already, and
+        `None` is no answer at all, which offers nothing to interrupt.
+
+        One call follows the check and nothing is retried. That leaves one window the provider
+        does not let this code close: a new turn starting between the check and the POST would
+        be the one interrupted. It is stated rather than papered over, and it is why the
+        outcome is reported from the provider's own acknowledgement instead of assumed.
+        """
+        async with self._locks.for_session(session_id):
+            record = await self._store.get(session_id)
+            if record is None or record.state is not SessionState.RUNNING:
+                return InterruptOutcome.NOT_RUNNING
+            control = self._control.get(record.profile_id)
+            if control is None:
+                return InterruptOutcome.UNAVAILABLE
+            try:
+                working = await control.working(session_id)
+            except Exception:
+                _LOG.exception("reading whether %s has a running turn failed", session_id)
+                return InterruptOutcome.UNKNOWN
+            if working is False:
+                return InterruptOutcome.ALREADY_DONE
+            if working is not True:
+                return InterruptOutcome.UNKNOWN
+            try:
+                confirmed = await control.interrupt(session_id)
+            except Exception:
+                _LOG.exception("interrupting the turn on %s failed", session_id)
+                return InterruptOutcome.UNKNOWN
+            return InterruptOutcome.INTERRUPTED if confirmed else InterruptOutcome.UNAVAILABLE
 
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
         """The permission request this session is blocked on, when its provider can be asked.

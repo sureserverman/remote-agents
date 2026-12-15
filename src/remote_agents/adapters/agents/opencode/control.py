@@ -95,6 +95,18 @@ class OpenCodeControl:
             return None
         return kind == "running"
 
+    async def interrupt(self, session_id: SessionId) -> bool:
+        """Interrupt the turn that is running, on the conversation this session launched.
+
+        One API call, one acknowledgement. The measured reply is `{"interrupted":true}` on
+        200; anything else is a refusal this method does not dress up as success. The pane and
+        the session are untouched: the provider leaves the composer as it was.
+        """
+        api = await self._api(session_id)
+        if api is None:
+            return False
+        return await api.interrupt(self._conversation(session_id))
+
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
         api = await self._api(session_id)
         if api is None:

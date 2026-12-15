@@ -142,6 +142,18 @@ class AgentControl(Protocol):
         """The form this session is blocked on, or None."""
         ...
 
+    async def interrupt(self, session_id: SessionId) -> bool:
+        """Stop the turn that is running now, keeping the session, the pane and its draft.
+
+        True only when the provider *confirmed* it. A refusal, a timeout or a server that
+        could not be reached is False: the caller says the interrupt was not confirmed rather
+        than inferring success from the absence of an error.
+
+        This is not a stop. Nothing about the session record changes, the pane stays
+        attachable and an unsent draft stays where the owner left it.
+        """
+        ...
+
     async def answer_form(
         self, session_id: SessionId, form_id: str, answer: dict[str, str]
     ) -> bool:

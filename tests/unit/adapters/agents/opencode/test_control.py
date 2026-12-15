@@ -202,3 +202,80 @@ def test_a_server_that_does_not_hold_the_conversation_has_nothing_pending() -> N
 
     assert asyncio.run(control.pending_permission(session)) is None
     assert asyncio.run(control.pending_form(session)) is None
+
+
+def test_an_interrupt_posts_to_the_measured_route_and_needs_the_acknowledgement() -> None:
+    session = SessionId.new()
+    conversation = "ses_" + str(session).replace("-", "")
+    seen: list[tuple[str, str, object]] = []
+    control = _control(
+        seen=seen,
+        responses={
+            ("POST", f"/api/session/{conversation}/interrupt"): (200, {"interrupted": True})
+        },
+    )
+
+    assert asyncio.run(control.interrupt(session)) is True
+    assert seen == [("POST", f"/api/session/{conversation}/interrupt", {})]
+
+
+def test_an_interrupt_without_the_providers_acknowledgement_is_not_success() -> None:
+    """Measured on 2.5.1: only `{"interrupted":true}` on 200 is an interrupt."""
+    session = SessionId.new()
+    path = f"/api/session/{'ses_' + str(session).replace('-', '')}/interrupt"
+    for answer in ((200, {}), (200, {"interrupted": False}), (204, None), (500, None)):
+        control = _control(responses={("POST", path): answer})
+        assert asyncio.run(control.interrupt(session)) is False, answer
+
+
+def test_no_server_is_no_interrupt() -> None:
+    control = _control(address=None)
+
+    assert asyncio.run(control.interrupt(SessionId.new())) is False
+
+
+def test_a_form_option_carries_the_providers_own_description() -> None:
+    session = SessionId.new()
+    path = f"/api/session/{'ses_' + str(session).replace('-', '')}/form"
+    control = _control(
+        responses={
+            ("GET", path): (
+                200,
+                {
+                    "data": [
+                        {
+                            "id": "frm_1",
+                            "title": "Questions",
+                            "fields": [
+                                {
+                                    "key": "q0",
+                                    "type": "string",
+                                    "title": "Target",
+                                    "options": [
+                                        {
+                                            "value": "local",
+                                            "label": "Local machine",
+                                            "description": "this host only",
+                                        },
+                                        {"value": "remote", "label": "Remote host"},
+                                    ],
+                                    "custom": True,
+                                }
+                            ],
+                        }
+                    ]
+                },
+            )
+        }
+    )
+
+    form = asyncio.run(control.pending_form(session))
+
+    assert form is not None
+    first, second = form.fields[0].options
+    assert (first.value, first.label, first.description) == (
+        "local",
+        "Local machine",
+        "this host only",
+    )
+    assert second.description is None, "an option with no description keeps none"
