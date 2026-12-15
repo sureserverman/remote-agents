@@ -14,7 +14,6 @@ from pathlib import Path
 
 import pytest
 
-from remote_agents.adapters.agents import opencode
 from remote_agents.adapters.agents.opencode import sessions as sessions_module
 from remote_agents.adapters.agents.opencode.sessions import OpenCodeCliRunner
 
