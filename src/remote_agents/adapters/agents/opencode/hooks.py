@@ -131,7 +131,9 @@ HOOK_LICENCE = HookLicence(
                 # messages (measured 2026-12-16). Bounded by the spool like every detail.
                 detail_fields=("detail",),
             ),
-            "session.execution.interrupted": EventLicence(turn=TurnEdge.ENDS),
+            "session.execution.interrupted": EventLicence(
+                kind=ActivityKind.INTERRUPTED, turn=TurnEdge.ENDS
+            ),
             "session.execution.failed": EventLicence(turn=TurnEdge.ENDS),
             "session.idle": EventLicence(kind=ActivityKind.COMPLETED, turn=TurnEdge.ENDS),
             "permission.asked": EventLicence(
@@ -159,7 +161,9 @@ HOOK_LICENCE = HookLicence(
     source=ActivitySource.HOOK_EXCLUSIVE,
     # The same limit reasoning as Codex's, for the same reason: nothing in this stream tells a
     # rate limit from an ordinary finish, so neither limit kind is claimed.
-    reports=frozenset({ActivityKind.COMPLETED, ActivityKind.NEEDS_ANSWER}),
+    reports=frozenset(
+        {ActivityKind.COMPLETED, ActivityKind.INTERRUPTED, ActivityKind.NEEDS_ANSWER}
+    ),
 )
 """What OpenCode's activity plugin may record (BL-050); the descriptor's `activity` is this
 value. The event names are dotted, which is why a licence lists events as exact names rather

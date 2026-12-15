@@ -44,6 +44,7 @@ def test_the_profiles_that_report_alone_are_these_three() -> None:
 _KIND_BY_EVENT = {
     "session.idle": ActivityKind.COMPLETED,
     "session.execution.succeeded": ActivityKind.COMPLETED,
+    "session.execution.interrupted": ActivityKind.INTERRUPTED,
     "permission.asked": ActivityKind.NEEDS_ANSWER,
     "form.created": ActivityKind.NEEDS_ANSWER,
 }
@@ -79,12 +80,12 @@ def test_the_turn_events_move_the_marker_and_record_nothing() -> None:
         "session.execution.interrupted",
         "session.execution.failed",
     }
-    for name in (
-        "session.execution.started",
-        "session.execution.interrupted",
-        "session.execution.failed",
-    ):
+    # A start and a failure move the marker and announce nothing. An interrupt is an
+    # observation the owner is owed -- the turn stopped -- so it has a kind of its own, and it
+    # is not a completion: only `succeeded` is.
+    for name in ("session.execution.started", "session.execution.failed"):
         assert events[name].kind is None, f"{name} would announce a turn edge as an observation"
+    assert events["session.execution.interrupted"].kind is ActivityKind.INTERRUPTED
 
 
 def test_opencode_claims_neither_limit_kind() -> None:

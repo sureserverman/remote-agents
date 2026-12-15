@@ -192,14 +192,21 @@ def test_a_form_ask_carries_its_question_and_no_answer_menu() -> None:
     assert observed.ask is None, "a form is not one of the tool classes this table names"
 
 
-def test_the_turn_events_are_admitted_and_write_no_record() -> None:
-    """A start and a non-finishing end move the marker; neither is an observation."""
-    for event in (
-        "session.execution.started",
-        "session.execution.interrupted",
-        "session.execution.failed",
-    ):
+def test_a_start_and_a_failure_move_the_marker_and_write_no_record() -> None:
+    """Neither is an observation: a start is not a result and a failure is not yet reported."""
+    for event in ("session.execution.started", "session.execution.failed"):
         assert _opencode({"hook_event_name": event}) is None
+
+
+def test_an_interrupt_is_an_observation_with_no_words() -> None:
+    """The owner is told the turn stopped, and nothing is attributed to it."""
+    observed = _opencode(
+        {"hook_event_name": "session.execution.interrupted", "detail": "never read"}
+    )
+
+    assert observed is not None
+    assert observed.kind is ActivityKind.INTERRUPTED
+    assert observed.detail is None
 
 
 def test_the_admitted_events_are_exactly_the_ones_the_provider_declares() -> None:
@@ -295,16 +302,3 @@ def test_a_succeeded_turn_carries_the_agents_final_words() -> None:
     assert observed is not None
     assert observed.kind is ActivityKind.COMPLETED
     assert observed.detail == "verified"
-
-
-def test_an_interrupted_turn_still_carries_no_words() -> None:
-    """Interruption is not completable: its record is an edge, not an observation."""
-    observed = _opencode(
-        {
-            "hook_event_name": "session.execution.interrupted",
-            "session_id": "ses_root",
-            "detail": "should never be read",
-        }
-    )
-
-    assert observed is None

@@ -1826,12 +1826,13 @@ notifications are still delivered and the menu simply stays where it was.
 | `limit_reached` | ⛽ **Hit a usage limit** | Claude's `StopFailure` hook, `error: rate_limit` | reported |
 | `output_limit` | 📏 **Hit its output ceiling** | Claude's `StopFailure` hook, `error: max_output_tokens` | reported |
 | `needs_answer` | ❓ **Waiting for an answer** | Claude's `PermissionRequest` hook (since 2026-09-19); `Notification` with `notification_type: agent_needs_input` | reported |
+| `interrupted` | ⏹ **Interrupted** | OpenCode 2's `session.execution.interrupted` (2026-12-16) | reported |
 
 The four sentences this table used to quote ("The agent has finished its work.") were replaced
 by these headlines on 2026-09-02; the table kept the old wording until 2026-09-06, which is
 the drift a runbook is least able to afford — it is read when something is wrong.
 
-All four are the agent reporting on itself, and each may carry at most one bounded, escaped
+All five are the agent reporting on itself, and each may carry at most one bounded, escaped
 line of what it last said. **Since 2026-09-06 that line is drawn collapsed**, inside a
 `<blockquote expandable>` the owner opens with a tap, so it is one gesture away rather than on
 screen — the headline and the session's identity are what a glance gives them. A notification
@@ -1852,6 +1853,9 @@ unavailable, the marker is cleared rather than left standing — nothing is emit
 be read, and the next readable active title re-arms one generic inferred notice rather than risking
 a new local approval being missed. It may therefore repeat an otherwise unchanged prompt after a
 title-read outage, without revealing what approval is needed.
+
+An interruption is not a completion: nothing queued for the session is typed into it, because
+only a `completed` releases a waiting message, and it carries no closing sentence of its own.
 
 **A notification has to be worth acting on, and two kinds that once appeared here were not.** The
 bar is no longer only "does this say why the agent stopped" but "is there anything for the owner

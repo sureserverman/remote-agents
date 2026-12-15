@@ -52,6 +52,7 @@ def test_opencode_reports_through_its_own_plugin() -> None:
     assert activity_source_of("opencode") is ActivitySource.HOOK_EXCLUSIVE
     assert reported_kinds_of("opencode") == {
         ActivityKind.COMPLETED,
+        ActivityKind.INTERRUPTED,
         ActivityKind.NEEDS_ANSWER,
     }
     assert ActivityKind.LIMIT_REACHED not in reported_kinds_of("opencode")
@@ -98,6 +99,8 @@ def test_the_limit_watch_is_handed_each_profile_s_own_reported_kinds() -> None:
             }
         ),
         "codex": frozenset({ActivityKind.COMPLETED, ActivityKind.NEEDS_ANSWER}),
-        "opencode": frozenset({ActivityKind.COMPLETED, ActivityKind.NEEDS_ANSWER}),
+        "opencode": frozenset(
+            {ActivityKind.COMPLETED, ActivityKind.INTERRUPTED, ActivityKind.NEEDS_ANSWER}
+        ),
         "cursor-agent": frozenset({ActivityKind.COMPLETED}),
     }

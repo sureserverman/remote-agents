@@ -2791,6 +2791,22 @@ async def test_a_finished_turn_whose_retry_raises_with_the_message_still_waiting
     assert announced == [], "the message is still waiting, so nothing was dropped"
 
 
+async def test_an_interrupted_turn_never_releases_a_waiting_message() -> None:
+    """Only a completion releases queued work: an interrupt is the opposite of finished."""
+    from remote_agents.composition.service import _retry_waiting_messages
+
+    session = str(SessionId.new())
+    relay = _WaitingRelay({session: [RuntimeError("must not be asked")]})
+    announced: list[tuple[str, object]] = []
+    composition = _fast_composition(relay, None, announced)
+    stopped = AgentActivity(session, ActivityKind.INTERRUPTED, None, datetime.now(UTC))
+
+    await _retry_waiting_messages(composition, [stopped])
+
+    assert announced == []
+    assert relay.pending_asked == [], "the relay is never asked about a turn that stopped"
+
+
 async def test_every_activity_pass_flushes_held_relay_notices() -> None:
     from dataclasses import replace
 

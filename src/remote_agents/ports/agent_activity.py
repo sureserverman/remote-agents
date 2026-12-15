@@ -97,6 +97,13 @@ class ActivityKind(Enum):
     """
 
     COMPLETED = "completed"
+    INTERRUPTED = "interrupted"
+    """A turn the owner or the agent stopped before it finished.
+
+    Not a completion: nothing is queued into it and nothing is retried (only `COMPLETED`
+    releases a waiting message), and it carries no words. Measured 2026-12-16 on OpenCode
+    2.5.1: `session.execution.interrupted` reports `reason: "user"`.
+    """
     LIMIT_REACHED = "limit_reached"
     OUTPUT_LIMIT = "output_limit"
     NEEDS_ANSWER = "needs_answer"
