@@ -1233,8 +1233,11 @@ class TmuxTerminal:
         await self._stop_server(session_id)
         (self._gateway.intent_directory / f"{session_id}.json").unlink(missing_ok=True)
 
-    async def sweep_servers(self, live: Collection[SessionId]) -> None:
+    async def sweep_servers(self, live: Collection[SessionId] | None) -> None:
         """Stop the owned servers no live session answers for, once per reconcile pass.
+
+        `None` is a pass whose inventory failed: destructive work is skipped entirely, because
+        "no sessions" and "could not read the sessions" must never look alike here.
 
         Every provider's owner is asked: one that keeps nothing by that name is a no-op, and a
         failure costs the pass a sentence rather than the reconciliation it follows.
@@ -1246,22 +1249,21 @@ class TmuxTerminal:
                 _LOG.exception("sweeping the agent servers failed")
 
     async def _stop_server(self, session_id: SessionId) -> None:
-        """Stop the server an owned-server launch started, if this terminal started one.
+        """Stop the server this session runs on, whoever launched it.
 
-        A session that was never launched onto one, or whose server another process owns, is a
-        no-op here. Guarded: a server that will not stop costs this teardown a sentence, never
-        the pane removal it just completed.
+        **Every owner is asked, not just the profile this process launched.** The bot's service
+        and the console are separate processes with separate launch maps, and the console may be
+        the one stopping a session the service started. Each owner reads its own record for this
+        session, so an owner that kept nothing is a no-op, and one that kept a server stops it.
+        Guarded: a server that will not stop costs this teardown a sentence, never the pane
+        removal it just completed.
         """
-        profile_id = self._server_sessions.pop(session_id, None)
-        if profile_id is None:
-            return
-        servers = self._servers.get(str(profile_id))
-        if servers is None:
-            return
-        try:
-            await servers.stop(session_id)
-        except Exception:
-            _LOG.exception("could not stop the agent server for %s", session_id)
+        self._server_sessions.pop(session_id, None)
+        for servers in self._servers.values():
+            try:
+                await servers.stop(session_id)
+            except Exception:
+                _LOG.exception("could not stop the agent server for %s", session_id)
 
     async def force_stop(self, session_id: SessionId) -> TerminalObservation:
         """Recheck present trusted ownership immediately before exact target removal."""

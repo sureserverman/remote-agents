@@ -64,8 +64,11 @@ class AgentServers(Protocol):
         """Stop this session's server and forget it; a session with none is a no-op."""
         ...
 
-    async def sweep(self, live: Collection[SessionId]) -> None:
+    async def sweep(self, live: Collection[SessionId] | None) -> None:
         """Stop servers whose session is not among `live`, after a grace period.
+
+        `None` means the caller could not take a trustworthy inventory, and answers "do
+        nothing": an empty set from a failed read would stop every server on the host.
 
         A crash, a service restart or a stop that failed leaves a server with no pane. The
         grace period is what keeps a launch's own server, started a moment before its pane

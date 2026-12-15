@@ -27,6 +27,8 @@ class FakeGateway:
 class FakeServers:
     def __init__(self) -> None:
         self.stopped: list[SessionId] = []
+        #: The sessions this owner holds a server record for; a real owner stops only those.
+        self.records: set[SessionId] = set()
 
     async def ensure(self, session_id, folder, environment):  # noqa: ANN001
         return None
@@ -35,10 +37,12 @@ class FakeServers:
         return None
 
     async def stop(self, session_id: SessionId) -> None:
-        self.stopped.append(session_id)
+        if session_id in self.records:
+            self.records.discard(session_id)
+            self.stopped.append(session_id)
 
     async def sweep(self, live) -> None:  # noqa: ANN001 - test double
-        self.swept = sorted(hex(session.value.int) for session in live)
+        self.swept = None if live is None else sorted(hex(session.value.int) for session in live)
 
 
 def _terminal(tmp_path: Path, servers: FakeServers) -> TmuxTerminal:
@@ -55,7 +59,7 @@ def test_cleanup_stops_the_server_that_session_was_launched_onto(tmp_path: Path)
     servers = FakeServers()
     terminal = _terminal(tmp_path, servers)
     session = SessionId.new()
-    terminal._server_sessions[session] = ProfileId("opencode")
+    servers.records.add(session)
 
     asyncio.run(terminal.cleanup(session))
 
@@ -76,7 +80,7 @@ def test_force_stop_stops_the_server_too(tmp_path: Path) -> None:
     servers = FakeServers()
     terminal = _terminal(tmp_path, servers)
     session = SessionId.new()
-    terminal._server_sessions[session] = ProfileId("opencode")
+    servers.records.add(session)
 
     async def inventory():
         class Pane:

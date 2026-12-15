@@ -1835,13 +1835,15 @@ async def _reconcile_periodically(composition: ServiceComposition, interval: flo
 
 
 async def _reconcile_quietly(composition: ServiceComposition) -> None:
-    live: set[SessionId] = set()
+    live: set[SessionId] | None = None
     try:
         observations = await composition.terminal.managed_observations()
         live = {observation.session_id for observation in observations if observation.live}
         await composition.reconciler.reconcile(observations)
     except Exception:
         _LOG.exception("reconciliation pass failed")
+        # `live` stays None: a failed inventory is not an empty one, and the sweep below must
+        # not read it as "every server is an orphan".
     # A server whose session is gone out of band -- a crash, a failed stop -- is stopped here,
     # after the pass that decides which sessions are live. Read from the same observations,
     # and after them: a launch's own server starts before its pane exists, and only the grace

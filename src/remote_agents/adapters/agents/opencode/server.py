@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import fcntl
 import json
 import logging
 import os
@@ -35,7 +36,7 @@ import urllib.error
 import urllib.request
 import uuid
 from collections.abc import Awaitable, Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from remote_agents.domain.models import SessionId
@@ -63,6 +64,9 @@ PROBE_TIMEOUT_SECONDS = 1.0
 
 _PROBE_INTERVAL_SECONDS = 0.1
 
+#: How much of a probe answer is read: enough for `/api/info`, never an unbounded body.
+MAXIMUM_PROBE_BYTES = 64 * 1024
+
 #: The generation that has a server this adapter can own. The same predicate the tmux
 #: adapter's `_PRIVATE_SESSIONS` recipe uses, written here because this is where the server
 #: lives and the two are read by different layers -- and duplicated deliberately: a v1 host
@@ -76,7 +80,11 @@ class ServerRecord:
 
     pid: int
     port: int
-    password: str
+    password: str = field(repr=False)
+    """The minted credential. `repr=False` so no log line, traceback or debug print carries it."""
+    start_time: float | None = None
+    executable: str | None = None
+    owner: str | None = None
 
     @property
     def address(self) -> AgentServerAddress:
@@ -106,14 +114,49 @@ def _free_port() -> int:
         return int(opened.getsockname()[1])
 
 
-def _alive(pid: int) -> bool:
-    """Whether a process with this pid exists. Signal 0 asks without touching it.
+@dataclass(frozen=True, slots=True)
+class ProcessIdentity:
+    """Enough about a process to signal it without hitting a recycled pid.
 
-    A recycled pid can answer yes for the wrong process. The record is short-lived and this
-    service started it as its own child, so the alternative -- a pidfd or a start-time check --
-    buys a case the credential check below already refuses: the probe must also accept the
-    password minted for that session.
+    The creation time is the process's own, so two processes that ever shared a pid differ
+    here. The executable path and the owner are checked beside it. Any of the three being
+    unreadable is `None` rather than a guess: this service signals only what it can identify.
     """
+
+    pid: int
+    created: float | None
+    executable: str | None
+    owner: str | None
+
+    def matches(self, other: ProcessIdentity) -> bool:
+        return (
+            self.pid == other.pid
+            and self.created is not None
+            and self.created == other.created
+            and self.executable is not None
+            and self.executable == other.executable
+            and self.owner == other.owner
+        )
+
+
+def process_identity(pid: int) -> ProcessIdentity | None:
+    """The identity of a live process, or None when it is gone or cannot be identified.
+
+    psutil rather than `/proc`, so a macOS host answers the same question the same way; a
+    process this user may not inspect answers None, which refrains from signalling rather than
+    guessing.
+    """
+    try:
+        import psutil
+
+        process = psutil.Process(pid)
+        return ProcessIdentity(pid, process.create_time(), process.exe(), process.username())
+    except Exception:
+        return None
+
+
+def _alive(pid: int) -> bool:
+    """Whether something holds this pid. Liveness only; identity is `process_identity`."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -134,11 +177,26 @@ def probe_sync(port: int, password: str, timeout: float = PROBE_TIMEOUT_SECONDS)
         f"http://127.0.0.1:{port}/api/info",
         headers={"Authorization": f"Basic {credential}"},
     )
+    # Loopback only, and literally that: an environment proxy must not be asked to fetch this,
+    # and a redirect must not carry the credential somewhere else. The body is read with a
+    # bound, because a wedged server can answer forever.
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        _NoRedirect(),
+    )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as answer:
+        with opener.open(request, timeout=timeout) as answer:
+            answer.read(MAXIMUM_PROBE_BYTES)
             return answer.status == 200
     except (urllib.error.URLError, OSError, ValueError):
         return False
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect is not this call's business; refusing keeps the credential on loopback."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, D102
+        return None
 
 
 @dataclass
@@ -152,10 +210,12 @@ class OpenCodeServer:
     stop_timeout: float = STOP_TIMEOUT_SECONDS
     spawn: Spawn | None = None
     probe: Probe | None = None
+    identity: Callable[[int], ProcessIdentity | None] | None = None
 
     def __post_init__(self) -> None:
         self._locks: dict[str, asyncio.Lock] = {}
         self._children: dict[str, asyncio.subprocess.Process] = {}
+        self._identity = self.identity or process_identity
 
     # -- reading ---------------------------------------------------------
 
@@ -171,27 +231,68 @@ class OpenCodeServer:
             pid = int(document["pid"])
             port = int(document["port"])
             password = document["password"]
+            start_time = document.get("start_time")
+            executable = document.get("executable")
         except (OSError, ValueError, KeyError, TypeError):
             return None
         if not isinstance(password, str) or not password or not 0 < port < 65536:
             return None
-        return ServerRecord(pid, port, password)
+        if start_time is not None and not isinstance(start_time, (int, float)):
+            return None
+        if executable is not None and not isinstance(executable, str):
+            return None
+        owner = document.get("owner")
+        if owner is not None and not isinstance(owner, str):
+            return None
+        return ServerRecord(pid, port, password, start_time, executable, owner)
 
     def _write(self, session_id: SessionId, record: ServerRecord) -> bool:
+        """Write the record atomically: a reader never sees half of one.
+
+        Temp-then-rename in the same directory, mode 0600 from the open, so a kill between the
+        two leaves either the old record or the new one and never a truncated JSON that the
+        next read would treat as "no server".
+        """
         if self._directory() is None:
             return False
         path = self._path(session_id)
+        temporary = path.with_suffix(".json.tmp")
         try:
-            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            descriptor = os.open(
+                temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600
+            )
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 json.dump(
-                    {"pid": record.pid, "port": record.port, "password": record.password},
+                    {
+                        "pid": record.pid,
+                        "port": record.port,
+                        "password": record.password,
+                        "start_time": record.start_time,
+                        "executable": record.executable,
+                        "owner": record.owner,
+                    },
                     handle,
                 )
+            os.replace(temporary, path)
         except OSError:
             _LOG.exception("could not record the OpenCode server for a session")
+            with contextlib.suppress(OSError):
+                temporary.unlink()
             return False
         return True
+
+    def _still_ours(self, record: ServerRecord) -> bool:
+        """Whether the process this record names is the one this service started.
+
+        A pid alone is never enough: the kernel reuses them. Creation time, executable and
+        owner together are, and any of them unreadable answers no -- signalling nothing is
+        always safer than signalling a stranger.
+        """
+        current = self._identity(record.pid)
+        if current is None:
+            return False
+        recorded = ProcessIdentity(record.pid, record.start_time, record.executable, record.owner)
+        return recorded.matches(current)
 
     def _forget(self, session_id: SessionId) -> None:
         with contextlib.suppress(OSError):
@@ -200,11 +301,43 @@ class OpenCodeServer:
     def _lock(self, session_id: SessionId) -> asyncio.Lock:
         return self._locks.setdefault(session_id.value.hex, asyncio.Lock())
 
+    @contextlib.asynccontextmanager
+    async def _session_lock(self, session_id: SessionId):
+        """The per-session lock both processes share: an in-process lock and a file lock.
+
+        The service and the console both launch and both stop, so an in-process lock alone
+        serializes nothing that matters. Held across the whole of ensure and stop, in the same
+        directory as the record, so a lock left behind by a dead process is not a lock: flock
+        releases on close and on process death.
+        """
+        handle: int | None = None
+        if self._directory() is not None:
+            path = self._path(session_id).with_suffix(".lock")
+            try:
+                handle = await asyncio.to_thread(
+                    os.open, path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600
+                )
+                await asyncio.to_thread(fcntl.flock, handle, fcntl.LOCK_EX)
+            except OSError:
+                if handle is not None:
+                    with contextlib.suppress(OSError):
+                        os.close(handle)
+                handle = None
+        try:
+            async with self._lock(session_id):
+                yield
+        finally:
+            if handle is not None:
+                with contextlib.suppress(OSError):
+                    fcntl.flock(handle, fcntl.LOCK_UN)
+                with contextlib.suppress(OSError):
+                    os.close(handle)
+
     # -- the port --------------------------------------------------------
 
     async def address(self, session_id: SessionId) -> AgentServerAddress | None:
         record = self._read(session_id)
-        if record is None or not _alive(record.pid):
+        if record is None or not self._still_ours(record):
             return None
         return record.address if await self._answers(record) else None
 
@@ -214,24 +347,35 @@ class OpenCodeServer:
         folder: Path,
         environment: Mapping[str, str] | None = None,
     ) -> AgentServerAddress | None:
-        async with self._lock(session_id):
+        async with self._session_lock(session_id):
             record = self._read(session_id)
-            if record is not None and _alive(record.pid) and await self._answers(record):
+            if record is not None and self._still_ours(record) and await self._answers(record):
                 return record.address
             if record is not None:
-                # A record whose process is gone, or whose credential it no longer accepts,
-                # describes a server this service cannot use. Forget it before starting, so a
-                # failed start leaves nothing that a later ensure would trust.
+                if self._identity(record.pid) is not None and not self._still_ours(record):
+                    # Alive, but not the process this record describes: a recycled pid, or a
+                    # record another build wrote. Starting a second server beside it would put
+                    # two engines on one session, so this refuses instead of guessing.
+                    _LOG.error(
+                        "the recorded server for %s is alive but not ours; not replacing it",
+                        session_id,
+                    )
+                    return None
                 self._forget(session_id)
             return await self._start(session_id, folder, environment or {})
 
-    async def sweep(self, live: Collection[SessionId], grace: float = 120.0) -> None:
+    async def sweep(self, live: Collection[SessionId] | None, grace: float = 120.0) -> None:
         """Stop every recorded server whose session is not live, once the record is old.
+
+        `live` is None when the caller could not take a trustworthy inventory; a destructive
+        pass on an empty set would stop every server on the host, so that answers nothing.
 
         A launch starts its server before the pane exists, so a pass that ran in between must
         not take it for an orphan; the grace period is that window, and it is generous because
         the cost of missing one pass is another pass.
         """
+        if live is None:
+            return
         directory = self._directory()
         if directory is None:
             return
@@ -249,12 +393,31 @@ class OpenCodeServer:
             await self.stop(session)
 
     async def stop(self, session_id: SessionId) -> None:
-        async with self._lock(session_id):
+        async with self._session_lock(session_id):
             record = self._read(session_id)
             self._children.pop(session_id.value.hex, None)
-            self._forget(session_id)
-            if record is not None and _alive(record.pid):
-                await self._terminate(record.pid)
+            if record is None:
+                return
+            current = self._identity(record.pid)
+            if current is None:
+                # The process is gone: the record is stale and nothing is owed a signal.
+                self._forget(session_id)
+                return
+            if not self._still_ours(record):
+                _LOG.error(
+                    "not signalling %s for %s: the recorded process is not the one we started",
+                    record.pid,
+                    session_id,
+                )
+                self._forget(session_id)
+                return
+            if await self._terminate(record):
+                self._forget(session_id)
+            else:
+                _LOG.error(
+                    "the server for %s did not exit; its record is kept for the next pass",
+                    session_id,
+                )
 
     # -- starting and stopping ------------------------------------------
 
@@ -297,7 +460,15 @@ class OpenCodeServer:
             return None
         self._children[session_id.value.hex] = process
         deadline = time.monotonic() + self.startup_timeout
-        record = ServerRecord(process.pid or 0, port, password)
+        identity = self._identity(process.pid) if process.pid else None
+        record = ServerRecord(
+            pid=process.pid or 0,
+            port=port,
+            password=password,
+            start_time=None if identity is None else identity.created,
+            executable=None if identity is None else identity.executable,
+            owner=None if identity is None else identity.owner,
+        )
         while time.monotonic() < deadline:
             if process.returncode is not None:
                 _LOG.error("the OpenCode server exited before answering (%s)", process.returncode)
@@ -305,28 +476,39 @@ class OpenCodeServer:
                 return None
             if await self._answers(record):
                 if not self._write(session_id, record):
-                    await self._terminate(record.pid)
+                    await self._terminate(record)
                     self._children.pop(session_id.value.hex, None)
                     return None
                 return record.address
             await asyncio.sleep(_PROBE_INTERVAL_SECONDS)
         _LOG.error("the OpenCode server did not answer within %ss", self.startup_timeout)
-        await self._terminate(record.pid)
+        await self._terminate(record)
         self._children.pop(session_id.value.hex, None)
         return None
 
-    async def _terminate(self, pid: int) -> None:
-        if pid <= 0:
-            return
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.kill(pid, signal.SIGTERM)
-        deadline = time.monotonic() + self.stop_timeout
-        while time.monotonic() < deadline:
-            if not _alive(pid):
-                return
-            await asyncio.sleep(_PROBE_INTERVAL_SECONDS)
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.kill(pid, signal.SIGKILL)
+    async def _terminate(self, record: ServerRecord) -> bool:
+        """Ask the recorded process to stop, then insist. True once it is confirmed gone.
+
+        Identity is re-read before every signal, not once at the start: a process that exits
+        between the two reads hands its pid to somebody else, and the SIGKILL that followed
+        would land on a stranger. A process whose identity cannot be read is never signalled.
+        """
+        for signal_number, timeout in (
+            (signal.SIGTERM, self.stop_timeout),
+            (signal.SIGKILL, 2.0),
+        ):
+            if self._identity(record.pid) is None:
+                return True
+            if not self._still_ours(record):
+                return False
+            with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                os.kill(record.pid, signal_number)
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                if self._identity(record.pid) is None:
+                    return True
+                await asyncio.sleep(_PROBE_INTERVAL_SECONDS)
+        return self._identity(record.pid) is None
 
 
 async def _spawn(
