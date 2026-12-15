@@ -144,7 +144,30 @@ async def test_managed_v2_approval_completion_catalogue_resume_and_usage(tmp_pat
             event.kind is ActivityKind.NEEDS_ANSWER and ask_class(event.ask) is AskClass.SHELL
             for event in events
         )
-        assert all(event.session_id == str(managed) and event.detail is None for event in events)
+        # Every record belongs to the managed session, the ask carries exactly the command it
+        # is about, and the completion carries no words of its own -- independently, so a
+        # widening in one place cannot be hidden by a narrow assertion in another.
+        assert all(event.session_id == str(managed) for event in events)
+        completed = [event for event in events if event.kind is ActivityKind.COMPLETED]
+        asked = [event for event in events if event.kind is ActivityKind.NEEDS_ANSWER]
+        assert len(completed) == 1, [event.event for event in events]
+        assert completed[0].detail is None, "a completion has no field that could hold words"
+        assert len(asked) == 1, [event.event for event in events]
+        assert asked[0].detail == "echo proof", asked[0].detail
+        # The record reaches the drain with exactly the fields this project keeps, so a field
+        # added upstream (a command pattern, a request id) fails here rather than in a renderer.
+        from dataclasses import fields
+
+        assert {field.name for field in fields(asked[0])} == {
+            "session_id",
+            "kind",
+            "detail",
+            "observed_at",
+            "confidence",
+            "ask",
+            "limit",
+            "paused",
+        }
         assert FileConversationMarks(spool).latest(str(managed)) == source
         # Keep both the catalogue's service and its executable probe in the disposable home.
         with monkeypatch.context() as patch:
