@@ -74,7 +74,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.82.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.83.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -186,7 +186,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.82.0 bash
+  | REMOTE_AGENTS_VERSION=v0.83.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -1426,7 +1426,9 @@ behaves as it did before. The plugin matches the root session before reporting
 carries its class and the command (`resources[0]`), a form ask carries its question, and
 transcript text stays out. **The session screen answers both asks** through that server: Allow
 once / Always allow / Reject, or a form's first four options plus Dismiss. The request is read
-again when the button is pressed, so a stale press answers nothing. The spool
+again when the button is pressed, so a stale press answers nothing. `/pair` reads the host's
+shared service and mints one link -- local by default, or with internet access after a sentence
+that says what that exposes. The link is shown once and expires in five minutes. The spool
 keeps the provider conversation ID in the resume mark. A plain OpenCode 2 launch has no managed
 root and creates no subscription. OpenCode 1 uses the same package's v1 handler for
 `session.idle` and `permission.asked`.

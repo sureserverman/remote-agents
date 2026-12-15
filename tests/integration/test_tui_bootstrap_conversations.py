@@ -378,6 +378,9 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         # `[rollover] mark_at`, as configured: both surfaces mark the same rows (BL-119).
         "mark_at",
         "max_label_length",
+        # OpenCode's machine-wide pairing: a second host subject beside the toggle that refuses
+        # two owners, and a declared field for the same reason (2026-12-13 parity plan).
+        "host_pairing",
     }
 
     assert set(TuiContext.__dataclass_fields__) == surface

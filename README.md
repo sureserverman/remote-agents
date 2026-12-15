@@ -76,7 +76,7 @@ find `uv`, verify it, and sequence what follows, not to install anything differe
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.82.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.83.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -462,7 +462,10 @@ nothing. **An OpenCode 2 ask is answerable from its session screen**: a permissi
 the command with Allow once, Always allow and Reject, and a form shows its question with its
 first four options and Dismiss. Each press re-reads what is pending, so a button that outlived
 its request says so instead of settling the next one. The console answers in the pane it shows,
-as it does for every agent.
+as it does for every agent. `/pair` is OpenCode's Remote Control: it reads whether the host's
+shared service is serving, offers the switch that reading allows, and mints one link that works
+once and expires in five minutes. Pairing with internet access is a separate press behind a
+sentence that states the exposure first.
 Cursor Agent installs a `stop` entry into its user-level `~/.cursor/hooks.json` with
 `remote-agents install-agent-hooks --provider cursor`, beside any hooks already there; `--remove`
 takes out only that entry. It reports a finished turn, which is what lets the prompt relay queue a
