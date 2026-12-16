@@ -64,8 +64,24 @@ RESUME_PASS = "tests/integration/test_interrupted_resume_pass.py"
 USAGE_LIMITS = "tests/unit/adapters/agents/opencode/test_usage_limits.py"
 LIMIT_PARITY = "tests/frontend_contract/test_limits_parity.py"
 
+#: Cases whose inventory floor can be genuinely met by a live local observation collected
+#: here. Local unit/contract tests are useful investigation evidence, but they are not promoted
+#: to `live_local` receipts: a non-Compatibility receipt must be backed by a real live test.
+RELEASE_QUALIFIED_CASES = frozenset(
+    {
+        "recovery.lost_server_restart_twice",
+        "queue.delivery_race",
+        "host.revoke_and_route_disable",
+        "host.managed_root_negative_scope",
+        "host.no_effects_unrelated_sessions",
+    }
+)
+
 #: case -> surface -> test node ids whose passing assertions observed every fact.
-#: Missing external cases deliberately have no entry.
+#: All Compatibility cases qualify as `fixture` evidence after their checks pass. Other entries
+#: are local-contract investigation provenance only unless named in RELEASE_QUALIFIED_CASES;
+#: they are recorded as unqualified rather than mislabeled `live_local`. Missing external cases
+#: deliberately have no entry.
 CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "lifecycle.orphan_sweep": {
         "host": (
@@ -696,22 +712,34 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.skip_full_suite:
         build_output = _build_checks(normal_env)
 
-    # 4. Only now write receipts for the cases whose assertions passed.
+    # 4. Only now write receipts for cases genuinely qualified by live observations (or by the
+    #    allowed `fixture` class for Compatibility). Local contract-only cases stay unqualified.
     writer = EvidenceWriter(evidence, revision=args.revision)
     written = 0
+    unqualified: list[str] = []
     for case, surfaces in CASE_TESTS.items():
         requirement = RELEASE_INVENTORY.get(case)
         if requirement is None:
             raise SystemExit(f"collector names a case the checker does not require: {case}")
+        compatibility = requirement.family == "Compatibility"
+        if not compatibility and case not in RELEASE_QUALIFIED_CASES:
+            unqualified.append(case)
+            continue
         if case == "compatibility.locked_ci_and_complete_suite" and build_output is None:
             continue
+        if not compatibility:
+            for surface, nodes in surfaces.items():
+                if not any(_is_live_node(node) for node in nodes):
+                    raise SystemExit(
+                        f"{case}/{surface} is marked release-qualified with no live observation"
+                    )
         for surface in surfaces:
             if surface not in requirement.surfaces:
                 raise SystemExit(f"collector names an unexpected surface: {case}/{surface}")
             path = _receipt_path(evidence, case, surface)
             if path.exists():
                 continue
-            evidence_class = "fixture" if requirement.family == "Compatibility" else "live_local"
+            evidence_class = "fixture" if compatibility else "live_local"
             writer.write(
                 case,
                 surface,
@@ -725,7 +753,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         "evidence": str(evidence),
         "revision": writer.revision,
         "written": written,
-        "cases": sorted(CASE_TESTS),
+        "qualified_cases": sorted(
+            sorted(
+                {
+                    case
+                    for case in CASE_TESTS
+                    if case in RELEASE_QUALIFIED_CASES
+                    or RELEASE_INVENTORY[case].family == "Compatibility"
+                }
+            )
+        ),
+        "unqualified_local_cases": sorted(unqualified),
         "full_suite_observed": build_output is not None,
     }
     (evidence / "collection-report.txt").write_text(
