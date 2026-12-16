@@ -21,7 +21,6 @@ answer as a dead server rather than a slow one.
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
 import fcntl
 import json
@@ -31,14 +30,14 @@ import re
 import secrets
 import signal
 import socket
+import stat
 import time
-import urllib.error
-import urllib.request
 import uuid
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from remote_agents.adapters.agents.opencode.api import request_json_sync
 from remote_agents.adapters.agents.turn_markers import (
     FileConversationMarks,
     FileConversationOwners,
@@ -155,6 +154,7 @@ class ProcessIdentity:
             and self.created == other.created
             and self.executable is not None
             and self.executable == other.executable
+            and self.owner is not None
             and self.owner == other.owner
         )
 
@@ -186,37 +186,33 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def probe_sync(port: int, password: str, timeout: float = PROBE_TIMEOUT_SECONDS) -> bool:
-    """One `GET /api/info`, authenticated the way the server documents it.
+def probe_sync(record: ServerRecord) -> bool:
+    """Check the authenticated listener belongs to the exact child we launched."""
+    status, info = request_json_sync(
+        record.address, "/api/info", PROBE_TIMEOUT_SECONDS, max_bytes=MAXIMUM_PROBE_BYTES
+    )
+    return (
+        status == 200
+        and isinstance(info, dict)
+        and type(info.get("pid")) is int
+        and info["pid"] == record.pid
+    )
 
-    HTTP Basic with the user `opencode`; measured 2026-12-14. `Authorization: Bearer` and a
-    password header are both refused by 2.5.1, so the scheme is not a guess.
-    """
-    credential = base64.b64encode(f"opencode:{password}".encode()).decode()
-    request = urllib.request.Request(
-        f"http://127.0.0.1:{port}/api/info",
-        headers={"Authorization": f"Basic {credential}"},
-    )
-    # Loopback only, and literally that: an environment proxy must not be asked to fetch this,
-    # and a redirect must not carry the credential somewhere else. The body is read with a
-    # bound, because a wedged server can answer forever.
-    opener = urllib.request.build_opener(
-        urllib.request.ProxyHandler({}),
-        _NoRedirect(),
-    )
+
+@contextlib.asynccontextmanager
+async def _file_lock(path: Path):
+    """Cancellation cannot leave a blocking flock in a background thread."""
+    handle = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
-        with opener.open(request, timeout=timeout) as answer:
-            answer.read(MAXIMUM_PROBE_BYTES)
-            return answer.status == 200
-    except (urllib.error.URLError, OSError, ValueError):
-        return False
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """A redirect is not this call's business; refusing keeps the credential on loopback."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, D102
-        return None
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                await asyncio.sleep(0.05)
+        yield
+    finally:
+        os.close(handle)
 
 
 @dataclass
@@ -264,7 +260,19 @@ class OpenCodeServer:
 
     def _read_path(self, path: Path) -> ServerRecord | None:
         try:
-            document = json.loads(path.read_text(encoding="utf-8"))
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                meta = os.fstat(fd)
+                if (
+                    not stat.S_ISREG(meta.st_mode)
+                    or meta.st_uid != os.geteuid()
+                    or stat.S_IMODE(meta.st_mode) != 0o600
+                    or meta.st_size > 65536
+                ):
+                    return None
+                document = json.loads(stream.read(65537))
+            if not isinstance(document, dict):
+                return None
             pid = int(document["pid"])
             port = int(document["port"])
             password = document["password"]
@@ -272,7 +280,7 @@ class OpenCodeServer:
             executable = document.get("executable")
         except (OSError, ValueError, KeyError, TypeError):
             return None
-        if not isinstance(password, str) or not password or not 0 < port < 65536:
+        if not isinstance(password, str) or not password or pid <= 0 or not 0 < port < 65536:
             return None
         if start_time is not None and not isinstance(start_time, (int, float)):
             return None
@@ -307,6 +315,7 @@ class OpenCodeServer:
                 temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600
             )
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                os.fchmod(descriptor, 0o600)
                 json.dump(
                     {
                         "pid": record.pid,
@@ -349,66 +358,26 @@ class OpenCodeServer:
         return self._locks.setdefault(session_id.value.hex, asyncio.Lock())
 
     @contextlib.asynccontextmanager
-    async def _records_lock(self):
-        """Serialize adoption/cleanup across sessions and processes for the records directory."""
-        async with self._records_gate:
-            handle: int | None = None
-            directory = self._directory()
-            if directory is not None:
-                path = directory / ".lock"
-                try:
-                    handle = await asyncio.to_thread(
-                        os.open, path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600
-                    )
-                    await asyncio.to_thread(fcntl.flock, handle, fcntl.LOCK_EX)
-                except OSError:
-                    if handle is not None:
-                        with contextlib.suppress(OSError):
-                            os.close(handle)
-                    handle = None
-            if directory is not None and handle is None:
+    async def _ownership_lock(self, session_id: SessionId):
+        """Serialize all changes to aliases across sessions and processes."""
+        directory = self._directory()
+        if directory is None:
+            yield False
+            return
+        async with self._lock(session_id), self._records_gate, contextlib.AsyncExitStack() as stack:
+            try:
+                for path in (self._path(session_id).with_suffix(".lock"), directory / ".lock"):
+                    await stack.enter_async_context(_file_lock(path))
+            except OSError:
                 yield False
                 return
-            try:
-                yield True
-            finally:
-                if handle is not None:
-                    with contextlib.suppress(OSError):
-                        fcntl.flock(handle, fcntl.LOCK_UN)
-                    with contextlib.suppress(OSError):
-                        os.close(handle)
+            yield True
 
-    @contextlib.asynccontextmanager
-    async def _session_lock(self, session_id: SessionId):
-        """The per-session lock both processes share: an in-process lock and a file lock.
-
-        The service and the console both launch and both stop, so an in-process lock alone
-        serializes nothing that matters. Held across the whole of ensure and stop, in the same
-        directory as the record, so a lock left behind by a dead process is not a lock: flock
-        releases on close and on process death.
-        """
-        handle: int | None = None
-        if self._directory() is not None:
-            path = self._path(session_id).with_suffix(".lock")
-            try:
-                handle = await asyncio.to_thread(
-                    os.open, path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600
-                )
-                await asyncio.to_thread(fcntl.flock, handle, fcntl.LOCK_EX)
-            except OSError:
-                if handle is not None:
-                    with contextlib.suppress(OSError):
-                        os.close(handle)
-                handle = None
-        try:
-            async with self._lock(session_id):
-                yield
-        finally:
-            if handle is not None:
-                with contextlib.suppress(OSError):
-                    fcntl.flock(handle, fcntl.LOCK_UN)
-                with contextlib.suppress(OSError):
-                    os.close(handle)
+    def _gone(self, pid: int) -> bool:
+        """An inaccessible process is not evidence of exit."""
+        if self._identity(pid) is not None:
+            return False
+        return self.identity is not None or not _alive(pid)
 
     def set_work_probe(self, probe: Callable[[SessionId], Awaitable[bool | None]]) -> None:
         """The ask control's answer to "is this session working", used by the sweep."""
@@ -422,7 +391,7 @@ class OpenCodeServer:
             return None
         return record.address if await self._answers(record) else None
 
-    async def _siblings(self) -> list[tuple[Path, ServerRecord]]:
+    async def _siblings(self) -> list[tuple[Path, ServerRecord]] | None:
         """Every other session's record that parses, with its path.
 
         `sweep` and `stop` both need the whole set to answer "is anything else using this
@@ -430,16 +399,19 @@ class OpenCodeServer:
         """
         directory = self._directory()
         if directory is None:
-            return []
+            return None
         found: list[tuple[Path, ServerRecord]] = []
-        for path in directory.glob("*.json"):
+        for path in directory.iterdir():
+            if path.suffix != ".json":
+                continue
             try:
                 session = SessionId.parse(str(uuid.UUID(path.stem)))
             except (OSError, ValueError):
-                continue
-            record = self._read(session)
-            if record is not None:
-                found.append((path, record))
+                return None
+            record = self._read_path(path)
+            if record is None or path != self._path(session):
+                return None
+            found.append((path, record))
         return found
 
     async def _adoption(
@@ -457,7 +429,7 @@ class OpenCodeServer:
         if directory is None:
             return "hold", None, None
         try:
-            paths = sorted(directory.glob("*.json"))
+            paths = sorted(p for p in directory.iterdir() if p.suffix == ".json")
         except OSError:
             return "hold", None, None
         candidates: list[tuple[SessionId, ServerRecord]] = []
@@ -492,6 +464,8 @@ class OpenCodeServer:
         for predecessor, record in candidates:
             current = self._identity(record.pid)
             if current is None:
+                if not self._gone(record.pid):
+                    return "hold", None, None
                 continue
             if not self._still_ours(record):
                 return "hold", None, None
@@ -534,17 +508,31 @@ class OpenCodeServer:
         folder: Path,
         environment: Mapping[str, str] | None = None,
     ) -> AgentServerAddress | None:
-        async with self._session_lock(session_id), self._records_lock() as locked:
+        async with self._ownership_lock(session_id) as locked:
             if not locked:
                 _LOG.error("could not lock the OpenCode server records; holding")
                 return None
             record = self._read(session_id)
+            if record is None and os.path.lexists(self._path(session_id)):
+                return None
             if record is not None and self._still_ours(record):
+                requested = (environment or {}).get(_CONVERSATION_VARIABLE)
+                if (
+                    record.conversation != requested
+                    or (
+                        record.folder is not None
+                        and os.path.realpath(record.folder) != os.path.realpath(folder)
+                    )
+                    or (requested and not record.folder)
+                ):
+                    return None
                 if await self._answers(record):
                     if record.conversation:
-                        FileConversationOwners(self._activity).record(
-                            record.conversation, str(session_id)
-                        )
+                        owners = FileConversationOwners(self._activity)
+                        if owners.owner(record.conversation) not in (None, str(session_id)):
+                            return None
+                        if not owners.record(record.conversation, str(session_id)):
+                            return None
                     return record.address
                 # The process is ours and alive but its health read failed. Starting a second
                 # server beside it would put two engines on one session; a wedged server is
@@ -556,7 +544,7 @@ class OpenCodeServer:
                 )
                 return None
             if record is not None:
-                if self._identity(record.pid) is not None and not self._still_ours(record):
+                if not self._gone(record.pid):
                     # Alive, but not the process this record describes: a recycled pid, or a
                     # record another build wrote. Starting a second server beside it would put
                     # two engines on one session, so this refuses instead of guessing.
@@ -670,18 +658,16 @@ class OpenCodeServer:
             # 2026-12-15: after tmux loss the provider still reports the root as running, and
             # an age-based sweep stopped it. An unreadable answer holds for the same reason a
             # readable "running" does: the cost of waiting is another pass.
-            if self.busy is not None:
-                try:
-                    working = await self.busy(session)
-                except Exception:
-                    working = None
-                if working is not False:
-                    continue
-            await self.stop(session)
+            generation = self._read(session)
+            if generation is not None:
+                await self._stop(session, expected=generation, cutoff=cutoff)
 
-    async def _shared(self, session_id: SessionId, record: ServerRecord) -> bool:
+    async def _shared(self, session_id: SessionId, record: ServerRecord) -> bool | None:
         """Whether another session's record names this same process."""
-        for path, other in await self._siblings():
+        siblings = await self._siblings()
+        if siblings is None:
+            return None
+        for path, other in siblings:
             if path.stem == session_id.value.hex:
                 continue
             if other.pid == record.pid and other.port == record.port:
@@ -696,7 +682,10 @@ class OpenCodeServer:
         if owners.owner(record.conversation) != str(session_id):
             return
         remaining: list[SessionId] = []
-        for path, other in await self._siblings():
+        siblings = await self._siblings()
+        if siblings is None:
+            return
+        for path, other in siblings:
             if path.stem == session_id.value.hex:
                 continue
             if other.pid != record.pid or other.port != record.port:
@@ -710,17 +699,38 @@ class OpenCodeServer:
         owners.forget(record.conversation)
 
     async def stop(self, session_id: SessionId) -> None:
-        async with self._session_lock(session_id), self._records_lock() as locked:
+        await self._stop(session_id)
+
+    async def _stop(
+        self,
+        session_id: SessionId,
+        *,
+        expected: ServerRecord | None = None,
+        cutoff: float | None = None,
+    ) -> None:
+        async with self._ownership_lock(session_id) as locked:
             if not locked:
                 _LOG.error(
                     "could not lock the OpenCode server records; not stopping %s", session_id
                 )
                 return
             record = self._read(session_id)
-            self._children.pop(session_id.value.hex, None)
             if record is None:
                 return
-            if await self._shared(session_id, record):
+            if expected is not None:
+                if record != expected or self._path(session_id).stat().st_mtime > cutoff:
+                    return
+                if self.busy is not None and not self._gone(record.pid):
+                    try:
+                        if await self.busy(session_id) is not False:
+                            return
+                    except Exception:
+                        return
+            shared = await self._shared(session_id, record)
+            if shared is None:
+                return
+            self._children.pop(session_id.value.hex, None)
+            if shared:
                 # Another pane is attached to this engine (a resume shares it). Ending one
                 # session must not take the other's server, so only this record goes.
                 _LOG.info(
@@ -732,6 +742,8 @@ class OpenCodeServer:
                 return
             current = self._identity(record.pid)
             if current is None:
+                if not self._gone(record.pid):
+                    return
                 # The process is gone: the record is stale and nothing is owed a signal.
                 await self._release_owner(session_id, record)
                 self._forget(session_id)
@@ -757,9 +769,10 @@ class OpenCodeServer:
     # -- starting and stopping ------------------------------------------
 
     async def _answers(self, record: ServerRecord) -> bool:
-        probe = self.probe or (lambda port, password: asyncio.to_thread(probe_sync, port, password))
         try:
-            return bool(await probe(record.port, record.password))
+            if self.probe is None:
+                return await asyncio.to_thread(probe_sync, record)
+            return bool(await self.probe(record.port, record.password))
         except Exception:
             return False
 
@@ -777,19 +790,27 @@ class OpenCodeServer:
         log_path = self._path(session_id).with_suffix(".log")
         spawn = self.spawn or _spawn
         try:
-            process = await spawn(
-                (
-                    str(self.executable),
-                    "serve",
-                    "--hostname",
-                    "127.0.0.1",
-                    "--port",
-                    str(port),
-                ),
-                folder,
-                environment,
-                log_path,
+            launching = asyncio.ensure_future(
+                spawn(
+                    (
+                        str(self.executable),
+                        "serve",
+                        "--hostname",
+                        "127.0.0.1",
+                        "--port",
+                        str(port),
+                    ),
+                    folder,
+                    environment,
+                    log_path,
+                )
             )
+            cancelled = False
+            try:
+                process = await asyncio.shield(launching)
+            except asyncio.CancelledError:
+                cancelled = True
+                process = await launching
         except OSError:
             _LOG.exception("could not start an OpenCode server")
             return None
@@ -806,33 +827,36 @@ class OpenCodeServer:
             folder=str(folder),
             conversation=launch_environment.get(_CONVERSATION_VARIABLE),
         )
-        while time.monotonic() < deadline:
+        published = False
+        try:
             if process.returncode is not None:
-                _LOG.error("the OpenCode server exited before answering (%s)", process.returncode)
-                self._children.pop(session_id.value.hex, None)
                 return None
-            if await self._answers(record):
-                if not self._write(session_id, record):
-                    await self._terminate(record)
-                    self._children.pop(session_id.value.hex, None)
+            if not self._write(session_id, record):
+                return None
+            if cancelled:
+                raise asyncio.CancelledError
+            while time.monotonic() < deadline:
+                if process.returncode is not None:
                     return None
-                if record.conversation and not FileConversationOwners(self._activity).record(
-                    record.conversation, str(session_id)
-                ):
-                    await self._terminate(record)
+                if await self._answers(record):
+                    if not self._still_ours(record):
+                        return None
+                    if record.conversation and not FileConversationOwners(self._activity).record(
+                        record.conversation, str(session_id)
+                    ):
+                        return None
+                    published = True
+                    return record.address
+                await asyncio.sleep(_PROBE_INTERVAL_SECONDS)
+            return None
+        finally:
+            if not published:
+                if process.returncode is not None or await self._terminate(record):
                     self._forget(session_id)
                     self._children.pop(session_id.value.hex, None)
-                    _LOG.error(
-                        "could not record the owner of %s's conversation; could not start",
-                        session_id,
-                    )
-                    return None
-                return record.address
-            await asyncio.sleep(_PROBE_INTERVAL_SECONDS)
-        _LOG.error("the OpenCode server did not answer within %ss", self.startup_timeout)
-        await self._terminate(record)
-        self._children.pop(session_id.value.hex, None)
-        return None
+                else:
+                    self._write(session_id, record)
+                    _LOG.error("Unconfirmed server exit for %s, retaining ownership", session_id)
 
     async def _terminate(self, record: ServerRecord) -> bool:
         """Ask the recorded process to stop, then insist. True once it is confirmed gone.
@@ -845,7 +869,7 @@ class OpenCodeServer:
             (signal.SIGTERM, self.stop_timeout),
             (signal.SIGKILL, 2.0),
         ):
-            if self._identity(record.pid) is None:
+            if self._gone(record.pid):
                 return True
             if not self._still_ours(record):
                 return False
@@ -853,10 +877,10 @@ class OpenCodeServer:
                 os.kill(record.pid, signal_number)
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
-                if self._identity(record.pid) is None:
+                if self._gone(record.pid):
                     return True
                 await asyncio.sleep(_PROBE_INTERVAL_SECONDS)
-        return self._identity(record.pid) is None
+        return self._gone(record.pid)
 
 
 async def _spawn(
@@ -869,7 +893,7 @@ async def _spawn(
     to a private file: the server may print paths and session ids, and never the credential,
     which is only ever in its environment.
     """
-    descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
     with os.fdopen(descriptor, "wb") as log:
         return await asyncio.create_subprocess_exec(
             *argv,

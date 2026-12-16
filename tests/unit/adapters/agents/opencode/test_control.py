@@ -443,3 +443,49 @@ def test_a_malformed_active_map_is_not_idle() -> None:
         }
     )
     assert asyncio.run(running.working(session)) is True
+
+
+async def test_conflicting_conversation_evidence_holds_reads_and_actions(tmp_path):
+    from remote_agents.adapters.agents.turn_markers import FileConversationMarks
+
+    session = SessionId.new()
+    server = FakeServers(AgentServerAddress("http://127.0.0.1:9", "pw"))
+    server.conversation_value = "ses_current"
+    FileConversationMarks(tmp_path).record(str(session), "ses_prior")
+    calls = []
+    control = _control(
+        servers=server,
+        activity_directory=tmp_path,
+        seen=calls,
+        responses={
+            ("GET", "/api/session/active"): (200, {"data": {"ses_current": {"type": "running"}}})
+        },
+    )
+    assert await control.working(session) is None
+    assert not await control.answer_permission(session, "per_1", PermissionAnswer.ONCE)
+    assert not calls
+
+
+def test_session_transport_disables_proxy_redirect_and_oversized_answers(monkeypatch):
+    import io
+    import urllib.request
+
+    from remote_agents.adapters.agents.opencode.api import request_sync
+
+    class Answer(io.BytesIO):
+        status = 200
+
+    class Local:
+        def open(self, request, timeout):
+            return Answer(b"123456")
+
+    def opener(proxy, redirect):
+        assert proxy.proxies == {}
+        assert redirect.redirect_request(None, None, 302, "", {}, "https://example.invalid") is None
+        return Local()
+
+    monkeypatch.setattr(urllib.request, "build_opener", opener)
+    address = AgentServerAddress("http://127.0.0.1:9", "dummy")
+    assert request_sync(address, "POST", "/test", {}, 1, max_bytes=5) == (0, None)
+    assert request_sync(address, "POST", "/test", {}, 1, max_bytes=6) == (200, 123456)
+    assert "dummy" not in repr(address)

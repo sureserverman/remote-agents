@@ -1840,8 +1840,8 @@ async def _reconcile_quietly(composition: ServiceComposition) -> None:
     live: set[SessionId] | None = None
     try:
         observations = await composition.terminal.managed_observations()
-        live = {observation.session_id for observation in observations if observation.live}
         await composition.reconciler.reconcile(observations)
+        live = {observation.session_id for observation in observations if observation.live}
     except Exception:
         _LOG.exception("reconciliation pass failed")
         # `live` stays None: a failed inventory is not an empty one, and the sweep below must

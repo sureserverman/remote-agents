@@ -162,3 +162,42 @@ def test_a_reconcile_pass_asks_the_owner_to_sweep(tmp_path: Path) -> None:
     asyncio.run(terminal.sweep_servers({live}))
 
     assert servers.swept == [hex(live.value.int)]
+
+
+async def test_failed_pane_reaps_server_and_intent_only_with_complete_inventory(tmp_path):
+    from types import SimpleNamespace
+
+    from remote_agents.ports.agent_server import AgentServerAddress
+
+    for incomplete in (True, False):
+        servers = FakeServers()
+        session = SessionId.new()
+        terminal = _terminal(tmp_path, servers)
+
+        async def folder(*_):
+            return tmp_path
+
+        async def start(*_):
+            servers.records.add(session)
+            return AgentServerAddress("http://127.0.0.1:1234", "unused")
+
+        async def fail(*_):
+            raise RuntimeError("pane start failed")
+
+        async def inventory():
+            return SimpleNamespace(managed=(), orphans=("partial",) if incomplete else ())
+
+        terminal._gateway.inventory = inventory
+        terminal._gateway.launch = fail
+        terminal._folder_for = folder
+        servers.ensure = start
+        result = await terminal._launch_profile(
+            session,
+            ProjectId("p" * 24),
+            ProfileId("opencode"),
+            None,
+            resolve=lambda _: LaunchProfile("/bin/true", ("/bin/true",), {}, None),
+        )
+        assert result.detail == "launch_failed"
+        assert (session in servers.records) == incomplete
+        assert (tmp_path / f"{session}.json").exists() == incomplete

@@ -13,7 +13,7 @@ is behind it, what it speaks, or how many the host could run; each vertical impl
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -30,7 +30,7 @@ class AgentServerAddress:
     """
 
     base_url: str
-    password: str
+    password: str = field(repr=False)
 
     def __str__(self) -> str:
         """The base URL alone: a str() of this must never leak the credential."""

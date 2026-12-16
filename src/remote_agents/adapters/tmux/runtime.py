@@ -518,6 +518,44 @@ class TmuxTerminal:
         *,
         resolve: Callable[[AgentServerAddress | None], LaunchProfile] | None = None,
     ) -> TerminalObservation:
+        """Dispose of a failed server launch only when its pane is known to be absent."""
+        previously_bound = session_id in self._server_sessions
+        outcome = None
+        try:
+            outcome = await self._start_profile(
+                session_id, project_id, profile_id, profile, resolve=resolve
+            )
+            return outcome
+        finally:
+            if (
+                not previously_bound
+                and session_id in self._server_sessions
+                and (outcome is None or not outcome.live)
+            ):
+                await self._release_failed_launch(session_id)
+
+    async def _release_failed_launch(self, session_id: SessionId) -> None:
+        try:
+            inventory = await self._gateway.inventory()
+        except Exception:
+            _LOG.warning("Unknown inventory after failed launch of %s", session_id)
+            return
+        if getattr(inventory, "orphans", ()) or any(
+            pane.session_id == session_id and pane.live for pane in inventory.managed
+        ):
+            return
+        await self._stop_server(session_id)
+        (self._gateway.intent_directory / f"{session_id}.json").unlink(missing_ok=True)
+
+    async def _start_profile(
+        self,
+        session_id: SessionId,
+        project_id: ProjectId,
+        profile_id: ProfileId,
+        profile: LaunchProfile | None,
+        *,
+        resolve: Callable[[AgentServerAddress | None], LaunchProfile] | None = None,
+    ) -> TerminalObservation:
         """Persist and execute one already-curated profile through the fixed tmux runner."""
         try:
             folder = await self._folder_for(session_id, project_id)
@@ -580,14 +618,13 @@ class TmuxTerminal:
                     return TerminalObservation(
                         session_id, live=False, preserved=False, detail=SERVER_UNAVAILABLE
                     )
+                self._server_sessions[session_id] = profile_id
             try:
                 profile = resolve(address)
             except (KeyError, ProfileError):
                 return TerminalObservation(
                     session_id, live=False, preserved=False, detail="invalid_intent"
                 )
-            if address is not None:
-                self._server_sessions[session_id] = profile_id
         intent_directory = self._gateway.intent_directory
         if open_private_directory(intent_directory) is None:
             return TerminalObservation(
@@ -2265,6 +2302,8 @@ class TmuxTerminal:
         absent server is not a failure: it is the one way to observe zero managed panes.
         """
         inventory = await self._gateway.inventory()
+        if getattr(inventory, "orphans", ()):
+            raise RuntimeError("incomplete terminal inventory, holding reconciliation")
         return tuple(
             TerminalObservation(
                 pane.session_id,

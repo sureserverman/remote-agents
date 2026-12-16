@@ -750,3 +750,56 @@ def test_a_failed_owner_binding_rolls_back_copied_marks_and_retries(
     assert FileConversationOwners(activity).owner("ses_root") == str(successor)
     assert markers.owner(str(successor)) == "ses_root"
     assert FileConversationMarks(activity).latest(str(successor)) == "ses_root"
+
+
+async def test_cancelled_probe_reaps_the_detached_child(tmp_path, monkeypatch):
+    server, world = _server(tmp_path)
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+    entered = asyncio.Event()
+
+    async def block(*_):
+        entered.set()
+        await asyncio.Event().wait()
+
+    server.probe = block
+    sid = SessionId.new()
+    task = asyncio.create_task(server.ensure(sid, tmp_path))
+    await asyncio.wait_for(entered.wait(), 3)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not world.processes and not server._path(sid).exists()
+
+
+async def test_unreadable_successor_prevents_predecessor_stop(tmp_path, monkeypatch):
+    server, world = _server(tmp_path, answers=None)
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+    old, new = SessionId.new(), SessionId.new()
+    for sid in (old, new):
+        assert await server.ensure(sid, tmp_path, _conversation("ses_owned"))
+    server._path(new).write_text("{")
+    await server.stop(old)
+    assert not world.killed and server._path(old).exists()
+
+
+async def test_reuse_requires_same_folder_root_and_owner(tmp_path):
+    server, _ = _server(tmp_path, answers=None)
+    sid = SessionId.new()
+    assert await server.ensure(sid, tmp_path, _conversation("ses_one"))
+    assert await server.ensure(sid, tmp_path, _conversation("ses_other")) is None
+    assert await server.ensure(sid, tmp_path / "elsewhere", _conversation("ses_one")) is None
+    assert await server.ensure(SessionId.new(), tmp_path, _conversation("ses_one"))
+    assert await server.ensure(sid, tmp_path, _conversation("ses_one")) is None
+
+
+async def test_timeout_with_unconfirmed_exit_preserves_record(tmp_path, monkeypatch):
+    server, _ = _server(tmp_path, answers=0)
+    server.startup_timeout = 0
+
+    async def uncertain(*_):
+        return False
+
+    monkeypatch.setattr(server, "_terminate", uncertain)
+    sid = SessionId.new()
+    assert await server.ensure(sid, tmp_path) is None
+    assert server._read(sid) is not None

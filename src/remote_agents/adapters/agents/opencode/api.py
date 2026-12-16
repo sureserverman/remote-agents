@@ -20,6 +20,7 @@ import urllib.request
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 from remote_agents.ports.agent_server import AgentServerAddress
 
@@ -188,28 +189,7 @@ def request_json_sync(
     max_bytes: int = 64 * 1024,
 ) -> tuple[int, object]:
     """One bounded, unredirected GET against the local service, answer as (status, document)."""
-    credential = base64.b64encode(f"opencode:{address.password}".encode()).decode()
-    request = urllib.request.Request(
-        f"{address.base_url}{path}",
-        method="GET",
-        headers={"Authorization": f"Basic {credential}", "Accept": "application/json"},
-    )
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
-    try:
-        with opener.open(request, timeout=timeout) as answer:
-            status = answer.status
-            raw = answer.read(max_bytes + 1)
-    except urllib.error.HTTPError as error:
-        try:
-            return error.code, _parsed(error.read(max_bytes))
-        finally:
-            with contextlib.suppress(Exception):
-                error.close()
-    except (urllib.error.URLError, OSError, ValueError):
-        return 0, None
-    if status != 200 or len(raw) > max_bytes:
-        return status, None
-    return status, _parsed(raw)
+    return request_sync(address, "GET", path, None, timeout, max_bytes=max_bytes)
 
 
 def request_sync(
@@ -218,8 +198,27 @@ def request_sync(
     path: str,
     body: Mapping[str, object] | None,
     timeout: float,
+    *,
+    max_bytes: int = 1024 * 1024,
 ) -> tuple[int, object]:
     """One authenticated request, answered as (status, parsed body or text)."""
+    try:
+        url = urlsplit(address.base_url)
+        if (
+            url.scheme not in ("http", "https")
+            or url.hostname not in ("127.0.0.1", "::1", "localhost")
+            or url.username is not None
+            or url.password is not None
+            or not url.port
+            or url.query
+            or url.fragment
+            or url.path not in ("", "/")
+            or not path.startswith("/")
+        ):
+            return 0, None
+    except ValueError:
+        return 0, None
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     credential = base64.b64encode(f"opencode:{address.password}".encode()).decode()
     data = None if body is None else json.dumps(dict(body)).encode()
     request = urllib.request.Request(
@@ -232,11 +231,14 @@ def request_sync(
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as answer:
+        with opener.open(request, timeout=timeout) as answer:
             status = answer.status
-            raw = answer.read()
+            raw = answer.read(max_bytes + 1)
+            if len(raw) > max_bytes:
+                return 0, None
     except urllib.error.HTTPError as error:
-        return error.code, _parsed(error.read())
+        with contextlib.closing(error):
+            return error.code, None
     except (urllib.error.URLError, OSError, ValueError):
         return 0, None
     return status, _parsed(raw)
