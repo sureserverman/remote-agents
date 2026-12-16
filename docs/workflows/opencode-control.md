@@ -264,7 +264,10 @@ failure or OpenCode limit-stop screen has been observed.
   (`$XDG_STATE_HOME/opencode/service.json`) and fixed loopback listener are read independently.
   A local pairing link requires an enabled, verified-serving shared service. Internet exposure
   is product-held: `REMOTE_EXPOSURE_QUALIFIED = False` until the separate OD-11 disposable-host
-  check is performed and reviewed.
+  check is performed and reviewed. The production adapter refuses remote pairing through its
+  `_remote_exposure_allowed` guard; only the test-only qualification subclass under
+  `tests/support/opencode_pairing_qualification.py`, constructed after the disposable-host
+  attestation and double-tested first, may exercise the real OD-11 workflow.
 - **Scope verdict:** Host pairing reaches only sessions owned by the shared OpenCode service.
   A paired host client cannot control a managed session on this service's owned per-session
   server: reconstructed history/active/ask entries are read-only, replying with the owned ask
