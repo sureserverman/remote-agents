@@ -14,6 +14,7 @@ import pty
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -804,3 +805,39 @@ def test_a_uv_installer_that_left_nothing_runnable_is_diagnosed_not_a_bare_127(
     assert "uv is not on PATH afterwards" in result.stderr
     assert "Looked in" in result.stderr
     assert not Path(env["UV_LOG"]).exists(), "tried to install with no uv"
+
+
+def test_the_release_version_agrees_across_all_mirrors() -> None:
+    """0.84.0 is applied once across package, import, installer, docs and the lockfile.
+
+    The check reads each artifact instead of repeating the version in several places; the
+    installer pin is parsed from `scripts/install.sh` the same way the README bootstrap is.
+    """
+    from remote_agents import __version__
+
+    root = Path(__file__).resolve().parents[3]
+    declared = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"][
+        "version"
+    ]
+    assert declared == "0.84.0"
+    assert __version__ == declared
+
+    script = (root / "scripts" / "install.sh").read_text(encoding="utf-8")
+    pinned = re.search(r'REMOTE_AGENTS_VERSION:=v(\d+\.\d+\.\d+)\}"', script)
+    assert pinned is not None and pinned.group(1) == declared
+    assert f"REMOTE_AGENTS_VERSION:=v{declared}" in script
+
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    runbook = (root / "docs" / "operator-runbook.md").read_text(encoding="utf-8")
+    assert f"@v{declared}" in readme
+    assert f"@v{declared}" in runbook
+    assert f"REMOTE_AGENTS_VERSION=v{declared}" in runbook
+    readme_pins = set(re.findall(r"@(v\d+\.\d+\.\d+)", readme))
+    runbook_pins = set(re.findall(r"@(v\d+\.\d+\.\d+)", runbook))
+    assert readme_pins == {f"v{declared}"}, readme_pins
+    assert runbook_pins == {f"v{declared}"}, runbook_pins
+
+    lock = (root / "uv.lock").read_text(encoding="utf-8")
+    assert re.search(r'name = "remote-agents"\nversion = "' + re.escape(declared) + r'"', lock), (
+        "uv.lock's editable package version does not match pyproject.toml"
+    )

@@ -1151,3 +1151,90 @@ def test_the_installed_codex_hook_names_its_session_from_the_roster_not_the_daem
 
     (activity,) = drain_activity(spool)
     assert str(activity.session_id) == "8b4f34c9-92c9-45db-bb45-1ab0c24dd7bb"
+
+
+def test_opencode_0_81_2_upgrade_covers_both_plugin_generations_and_rolls_back(
+    tmp_path: Path,
+) -> None:
+    """Disposable 0.81.2 -> 0.84.0 registration drill for both OpenCode plugin generations.
+
+    The settings file mirrors a lived-in operator's file: owner keys and a foreign plugin
+    entry survive every install/remove; doctor's state is `out_of_date` before reinstall and
+    `current` after; a repeated install is idempotent; removal returns the original settings
+    byte-for-byte and leaves the foreign entry's file alone. Both the single-file legacy
+    plugin generation (`remote-agents/activity-plugin.mjs`) and the package generation
+    (`remote-agents-activity/index.mjs`) are exercised. No tag or network is fetched; the old
+    plugin text is a local build input written under `tmp_path`.
+    """
+    from remote_agents.adapters.agents.opencode.plugin import (
+        LEGACY_PLUGIN_PATH,
+        PLUGIN_MARKER,
+        PLUGIN_RELATIVE_PATH,
+    )
+    from remote_agents.adapters.agents.registry import (
+        install_agent_hooks,
+        opencode_plugin_state,
+        remove_agent_hooks,
+    )
+
+    foreign = "file:///home/owner/dev/some-other-tool/dist/index.js"
+    owner = {
+        "$schema": "https://opencode.ai/config.json",
+        "model": "proof/proof",
+        "plugin": [foreign],
+        "theme": "dark",
+        "tools": {"skill": False},
+    }
+    for generation in ("fresh", "legacy_single_file", "package_entry"):
+        root = tmp_path / generation
+        settings = root / ".config" / "opencode" / "opencode.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(json.dumps(owner, indent=4) + "\n", encoding="utf-8")
+        baseline = settings.read_bytes()
+        if generation == "legacy_single_file":
+            legacy = settings.parent / LEGACY_PLUGIN_PATH
+            legacy.parent.mkdir(parents=True)
+            legacy.write_text(f"{PLUGIN_MARKER}\n// older single-file build\n", encoding="utf-8")
+            document = json.loads(baseline)
+            document["plugin"].append(legacy.as_uri())
+            settings.write_text(json.dumps(document, indent=4) + "\n", encoding="utf-8")
+            assert opencode_plugin_state(settings) == "out_of_date"
+        elif generation == "package_entry":
+            first = install_agent_hooks(
+                settings,
+                provider="opencode",
+                executable=Path(sys.executable),
+                activity_directory=tmp_path / "spool",
+            )
+            assert first.changed
+            generated = settings.parent / PLUGIN_RELATIVE_PATH
+            generated.write_text(f"{PLUGIN_MARKER}\n// older package build\n", encoding="utf-8")
+            assert opencode_plugin_state(settings) == "out_of_date"
+        upgraded = install_agent_hooks(
+            settings,
+            provider="opencode",
+            executable=Path(sys.executable),
+            activity_directory=tmp_path / "spool",
+        )
+        assert upgraded.changed, generation
+        assert opencode_plugin_state(settings) == "current", generation
+        document = json.loads(settings.read_text(encoding="utf-8"))
+        assert document["plugin"][0] == foreign
+        assert document["theme"] == "dark" and document["tools"] == {"skill": False}
+        assert not (settings.parent / LEGACY_PLUGIN_PATH).exists()
+        assert (settings.parent / PLUGIN_RELATIVE_PATH).is_file()
+        after_upgrade = settings.read_bytes()
+        repeated = install_agent_hooks(
+            settings,
+            provider="opencode",
+            executable=Path(sys.executable),
+            activity_directory=tmp_path / "spool",
+        )
+        assert not repeated.changed, f"{generation} repeat was not idempotent"
+        assert settings.read_bytes() == after_upgrade
+
+        rolled_back = remove_agent_hooks(settings, provider="opencode")
+        assert rolled_back.changed, generation
+        assert settings.read_bytes() == baseline, f"{generation} did not restore settings"
+        assert not (settings.parent / PLUGIN_RELATIVE_PATH).exists()
+        assert json.loads(settings.read_text(encoding="utf-8"))["plugin"] == [foreign]
