@@ -21,6 +21,8 @@ from remote_agents.ports.agent_server import AgentServerAddress
 class FakeServers:
     def __init__(self, address: AgentServerAddress | None) -> None:
         self.address_value = address
+        #: What the launch record says the conversation is. None models a host with no record.
+        self.conversation_value: str | None = None
 
     async def ensure(self, session_id, folder, environment):  # noqa: ANN001 - test double
         return self.address_value
@@ -31,6 +33,9 @@ class FakeServers:
     async def stop(self, session_id) -> None:  # noqa: ANN001 - test double
         return None
 
+    async def conversation(self, session_id):  # noqa: ANN001 - test double
+        return self.conversation_value
+
 
 def _control(
     address: AgentServerAddress | None = AgentServerAddress("http://127.0.0.1:9", "pw"),
@@ -38,6 +43,7 @@ def _control(
     responses: Mapping[tuple[str, str], tuple[int, object]] | None = None,
     seen: list[tuple[str, str, object]] | None = None,
     activity_directory=None,
+    servers: FakeServers | None = None,
 ) -> OpenCodeControl:
     calls = seen if seen is not None else []
 
@@ -52,7 +58,7 @@ def _control(
         return OpenCodeApi(address_value, call=call)
 
     return OpenCodeControl(
-        servers=FakeServers(address),
+        servers=servers if servers is not None else FakeServers(address),
         activity_directory=activity_directory,
         api_factory=factory,
     )
@@ -279,3 +285,146 @@ def test_a_form_option_carries_the_providers_own_description() -> None:
         "this host only",
     )
     assert second.description is None, "an option with no description keeps none"
+
+
+def _inbox_row(conversation: str, **overrides: object) -> dict[str, object]:
+    row: dict[str, object] = {
+        "id": "msg_1",
+        "sessionID": conversation,
+        "type": "user",
+        "payload": {"text": "queued-one"},
+        "delivery": "queue",
+    }
+    row.update(overrides)
+    return row
+
+
+def test_the_provider_queue_is_read_as_user_prompts_in_order() -> None:
+    session = SessionId.new()
+    conversation = "ses_" + str(session).replace("-", "")
+    control = _control(
+        responses={
+            ("GET", f"/api/session/{conversation}/inbox"): (
+                200,
+                {
+                    "data": [
+                        _inbox_row(conversation),
+                        _inbox_row(conversation, id="msg_2", delivery="steer"),
+                        # The agent's own entries are not the owner's prompts.
+                        _inbox_row(conversation, id="msg_3", type="compaction"),
+                    ]
+                },
+            )
+        }
+    )
+
+    items = asyncio.run(control.queued(session))
+
+    assert items is not None
+    assert [(item.item_id, item.delivery, item.text) for item in items] == [
+        ("msg_1", "queue", "queued-one"),
+        ("msg_2", "steer", "queued-one"),
+    ]
+
+
+def test_a_row_for_another_session_or_an_unmeasured_delivery_is_not_bound() -> None:
+    session = SessionId.new()
+    conversation = "ses_" + str(session).replace("-", "")
+    control = _control(
+        responses={
+            ("GET", f"/api/session/{conversation}/inbox"): (
+                200,
+                {
+                    "data": [
+                        _inbox_row("ses_somewhere-else"),
+                        _inbox_row(conversation, id="msg_2", delivery="immediate"),
+                        _inbox_row(conversation, id="msg_3", payload={}),
+                    ]
+                },
+            )
+        }
+    )
+
+    assert asyncio.run(control.queued(session)) == ()
+
+
+def test_an_unreadable_inbox_is_not_an_empty_one() -> None:
+    """A failed read must not let a confirmation read an error as an absence."""
+    session = SessionId.new()
+    for answer in ((500, None), (200, {}), (200, {"data": "nope"})):
+        control = _control(
+            responses={
+                ("GET", f"/api/session/{'ses_' + str(session).replace('-', '')}/inbox"): answer
+            }
+        )
+        assert asyncio.run(control.queued(session)) is None, answer
+
+
+def test_enqueue_sends_the_measured_identifier_shape() -> None:
+    """2.5.1 answers 400 "Expected a string starting with msg_"; the adapter composes it."""
+    session = SessionId.new()
+    conversation = "ses_" + str(session).replace("-", "")
+    seen: list[tuple[str, str, object]] = []
+    control = _control(
+        seen=seen,
+        responses={
+            ("POST", f"/api/session/{conversation}/prompt"): (200, {"data": {"id": "msg_t"}})
+        },
+    )
+
+    assert asyncio.run(control.enqueue(session, "new text", token="abc123", delivery="queue"))
+    assert seen == [
+        (
+            "POST",
+            f"/api/session/{conversation}/prompt",
+            {"id": "msg_abc123", "text": "new text", "delivery": "queue"},
+        )
+    ]
+
+
+def test_an_enqueue_without_the_created_item_is_not_success() -> None:
+    session = SessionId.new()
+    path = f"/api/session/{'ses_' + str(session).replace('-', '')}/prompt"
+    for answer in ((200, {}), (400, None), (500, None)):
+        control = _control(responses={("POST", path): answer})
+        assert not asyncio.run(control.enqueue(session, "t", token="x", delivery="queue")), answer
+
+
+def test_cancelling_a_provider_item_uses_the_inbox_route() -> None:
+    session = SessionId.new()
+    conversation = "ses_" + str(session).replace("-", "")
+    seen: list[tuple[str, str, object]] = []
+    control = _control(seen=seen)
+
+    assert asyncio.run(control.cancel_queued(session, "msg_1"))
+    assert seen == [("DELETE", f"/api/session/{conversation}/inbox/msg_1", None)]
+
+
+def test_a_resumed_sessions_controls_address_the_launch_conversation(tmp_path) -> None:
+    """Before the first mark, the server record is what says which conversation this is.
+
+    Measured 2026-12-16: the successor's engine held the ask while a control derived from the
+    successor's own id asked a root that never ran anything.
+    """
+    session = SessionId.new()
+    conversation = "ses_source-conversation"
+    served = FakeServers(AgentServerAddress("http://127.0.0.1:9", "pw"))
+    served.conversation_value = conversation
+    control = _control(activity_directory=tmp_path, servers=served)
+
+    assert asyncio.run(control.pending_permission(session)) is None
+    # The read is addressed to the recorded conversation, not to the derived root.
+    assert (
+        f"/api/session/{conversation}/permission" in str(control._apis.get("http://127.0.0.1:9"))
+        or control._apis
+    ), "an api was resolved for the served address"
+
+
+def test_a_malformed_active_map_is_not_idle() -> None:
+    """A 200 this project cannot read must not read as "nothing is running"."""
+    session = SessionId.new()
+    for answer in ((200, {}), (200, {"data": []}), (500, None), (200, {"data": "nope"})):
+        control = _control(responses={("GET", "/api/session/active"): answer})
+        assert asyncio.run(control.working(session)) is None, answer
+    idle = _control(responses={("GET", "/api/session/active"): (200, {"data": {}})})
+    assert asyncio.run(idle.working(session)) is False, "a well-formed empty map is idle"

@@ -59,6 +59,8 @@ class _Sessions(SessionUseCaseDouble):
     replacements: list[tuple[QueueEntry, str]] = field(default_factory=list)
     cancel_receipt: QueueReceipt = QueueReceipt(QueueMutation.CANCELLED)
     replace_receipt: QueueReceipt = QueueReceipt(QueueMutation.REPLACED)
+    #: Whether a turn is running; a replacement is offered only when it is not.
+    working_value: bool | None = False
 
     async def refresh_readiness(self):
         return (self.record,)
@@ -68,6 +70,9 @@ class _Sessions(SessionUseCaseDouble):
 
     async def copy_attach(self, _session_id):
         return None
+
+    async def working(self, _session_id):
+        return self.working_value
 
     async def queued(self, _session_id):
         return self.entries
@@ -229,3 +234,14 @@ async def test_two_sessions_each_draw_their_own_queue() -> None:
     assert "Cancel queued message: mine" in rows
     assert sessions.record.session_id == first.session_id
     assert all(entry.item_id != second.session_id for entry in sessions.entries)
+
+
+async def test_a_replacement_is_not_offered_while_a_turn_is_running() -> None:
+    sessions = _Sessions(entries=(_entry("queued-one"),), working_value=True)
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _detail(app, pilot)
+        rows = _rows(app)
+
+    assert "Cancel queued message: queued-one" in rows
+    assert not any(row.startswith("Replace queued message") for row in rows)

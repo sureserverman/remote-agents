@@ -33,6 +33,9 @@ from remote_agents.ports.agent_control import PermissionAnswer
 
 PROFILE = ProfileId("opencode")
 
+#: The running turn's identity in these cases.
+TURN_STARTED = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+
 
 def _record(state: SessionState = SessionState.RUNNING) -> SessionRecord:
     return SessionRecord(
@@ -70,11 +73,20 @@ class _Control:
         self.raises: Exception | None = None
         self.interrupt_raises: Exception | None = None
 
+    #: What the running turn's marker records. The press is bound to it.
+    started: object | None = TURN_STARTED
+    started_raises: Exception | None = None
+
     async def working(self, _session_id) -> bool | None:
         self.working_calls += 1
         if self.raises is not None:
             raise self.raises
         return self._working
+
+    async def turn_started_at(self, _session_id):
+        if self.started_raises is not None:
+            raise self.started_raises
+        return self.started
 
     async def interrupt(self, _session_id) -> bool:
         self.interrupts += 1
@@ -105,7 +117,7 @@ def test_a_verified_running_turn_is_interrupted_once_and_the_session_survives() 
     control = _Control(True)
     service = _service(record, control)
 
-    outcome = asyncio.run(service.interrupt(record.session_id))
+    outcome = asyncio.run(service.interrupt(record.session_id, expected_started_at=TURN_STARTED))
 
     assert outcome is InterruptOutcome.INTERRUPTED
     assert (control.working_calls, control.interrupts) == (1, 1)
@@ -117,7 +129,9 @@ def test_a_turn_that_already_ended_is_not_interrupted() -> None:
     record = _record()
     control = _Control(False)
 
-    outcome = asyncio.run(_service(record, control).interrupt(record.session_id))
+    outcome = asyncio.run(
+        _service(record, control).interrupt(record.session_id, expected_started_at=TURN_STARTED)
+    )
 
     assert outcome is InterruptOutcome.ALREADY_DONE
     assert control.interrupts == 0
@@ -127,7 +141,9 @@ def test_an_unreadable_turn_state_is_not_interrupted() -> None:
     record = _record()
     control = _Control(None)
 
-    outcome = asyncio.run(_service(record, control).interrupt(record.session_id))
+    outcome = asyncio.run(
+        _service(record, control).interrupt(record.session_id, expected_started_at=TURN_STARTED)
+    )
 
     assert outcome is InterruptOutcome.UNKNOWN
     assert control.interrupts == 0
@@ -137,7 +153,9 @@ def test_a_session_that_is_not_running_is_never_asked_about_its_turn() -> None:
     record = _record(SessionState.PRESERVED)
     control = _Control(True)
 
-    outcome = asyncio.run(_service(record, control).interrupt(record.session_id))
+    outcome = asyncio.run(
+        _service(record, control).interrupt(record.session_id, expected_started_at=TURN_STARTED)
+    )
 
     assert outcome is InterruptOutcome.NOT_RUNNING
     assert (control.working_calls, control.interrupts) == (0, 0)
@@ -147,7 +165,9 @@ def test_an_unconfirmed_interrupt_is_not_reported_as_an_interrupt() -> None:
     record = _record()
     control = _Control(True, confirmed=False)
 
-    outcome = asyncio.run(_service(record, control).interrupt(record.session_id))
+    outcome = asyncio.run(
+        _service(record, control).interrupt(record.session_id, expected_started_at=TURN_STARTED)
+    )
 
     assert outcome is InterruptOutcome.UNAVAILABLE
     assert control.interrupts == 1
@@ -162,11 +182,19 @@ def test_a_failed_read_or_call_is_unknown_and_never_success(failure: Exception) 
     call_failed.interrupt_raises = failure
 
     assert (
-        asyncio.run(_service(record, read_failed).interrupt(record.session_id))
+        asyncio.run(
+            _service(record, read_failed).interrupt(
+                record.session_id, expected_started_at=TURN_STARTED
+            )
+        )
         is InterruptOutcome.UNKNOWN
     )
     assert (
-        asyncio.run(_service(record, call_failed).interrupt(record.session_id))
+        asyncio.run(
+            _service(record, call_failed).interrupt(
+                record.session_id, expected_started_at=TURN_STARTED
+            )
+        )
         is InterruptOutcome.UNKNOWN
     )
 
@@ -175,17 +203,34 @@ def test_a_provider_with_no_server_offers_nothing_to_interrupt() -> None:
     record = _record()
     service = SessionService(_Store(record), FakeTerminal())  # type: ignore[arg-type]
 
-    outcome = asyncio.run(service.interrupt(record.session_id))
+    outcome = asyncio.run(service.interrupt(record.session_id, expected_started_at=TURN_STARTED))
 
     assert outcome is InterruptOutcome.UNAVAILABLE
 
 
-def test_interrupt_is_offered_only_for_a_running_turn() -> None:
-    assert interrupt_offered(SessionState.RUNNING, True) is True
-    assert interrupt_offered(SessionState.RUNNING, False) is False
-    assert interrupt_offered(SessionState.STOP_REQUESTED, True) is False
-    assert interrupt_offered(SessionState.PRESERVED, True) is False
-    assert interrupt_offered(SessionState.ENDED, True) is False
+def test_interrupt_is_offered_only_for_a_running_turn_with_a_known_identity() -> None:
+    started = object()
+    assert interrupt_offered(SessionState.RUNNING, True, started) is True
+    assert interrupt_offered(SessionState.RUNNING, False, started) is False
+    assert interrupt_offered(SessionState.RUNNING, True, None) is False, "no identity, no aim"
+    assert interrupt_offered(SessionState.STOP_REQUESTED, True, started) is False
+    assert interrupt_offered(SessionState.PRESERVED, True, started) is False
+    assert interrupt_offered(SessionState.ENDED, True, started) is False
+
+
+@pytest.mark.parametrize("started", [None, datetime(2026, 12, 16, 12, 0, 1, tzinfo=UTC)])
+def test_a_turn_that_is_not_the_one_shown_is_never_interrupted(started: object) -> None:
+    """Turn A shown, A finished and B started: the old control must stop nothing."""
+    record = _record()
+    control = _Control(True)
+    control.started = started
+
+    outcome = asyncio.run(
+        _service(record, control).interrupt(record.session_id, expected_started_at=TURN_STARTED)
+    )
+
+    assert outcome is InterruptOutcome.STALE
+    assert control.interrupts == 0
 
 
 def test_every_outcome_has_its_own_sentence_that_names_the_cost() -> None:
@@ -205,7 +250,7 @@ def test_a_stale_record_replaced_under_the_interrupt_is_read_again() -> None:
     store = _Store(replace(record, state=SessionState.STOP_REQUESTED))
     service = SessionService(store, FakeTerminal(), control={PROFILE: control})  # type: ignore[arg-type]
 
-    outcome = asyncio.run(service.interrupt(record.session_id))
+    outcome = asyncio.run(service.interrupt(record.session_id, expected_started_at=TURN_STARTED))
 
     assert outcome is InterruptOutcome.NOT_RUNNING
     assert control.interrupts == 0

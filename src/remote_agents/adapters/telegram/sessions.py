@@ -147,13 +147,15 @@ class FormProgress:
     exact: tuple
     answers: dict[str, str]
     index: int
+    page: int = 0
     revision: int = 0
 
-    def advanced(self, *, answers=None, index=None) -> FormProgress:
+    def advanced(self, *, answers=None, index=None, page=None) -> FormProgress:
         return replace(
             self,
             answers=self.answers if answers is None else answers,
             index=self.index if index is None else index,
+            page=self.page if page is None else page,
             revision=self.revision + 1,
         )
 
@@ -191,6 +193,9 @@ class AskBinding:
 #: How many drawn answers one process remembers. A handful per running session is the ordinary
 #: case; the bound is what keeps a long-lived bot from growing a map nothing prunes.
 _ASK_BINDINGS_MAX = 256
+
+#: How many options one page of a form field shows.
+_FORM_OPTIONS_PER_PAGE = 8
 
 #: What one approval view may carry. Beyond it the message cannot show the request faithfully,
 #: and an action nobody can read is not one this surface offers.
@@ -668,6 +673,11 @@ class SessionScreens(ScreenActions):
         # labelled with the provider's delivery word: these are items the agent holds, and
         # cancelling one goes through its server rather than through this project's store.
         queued = await self.backend.sessions.queued(record.session_id)
+        # A replacement removes before it enqueues, and a removal while a turn runs cannot be
+        # told from a delivery -- so the row is offered only when no turn is running, which is
+        # the one condition under which the removal can only have been our cancel.
+        turn_running, _started = await self._turn(record)
+        idle = not turn_running
         queue_block = ""
         if queued:
             lines = ["", "", "<b>Waiting in the agent's queue</b>"]
@@ -690,7 +700,7 @@ class SessionScreens(ScreenActions):
                         self._callback("session.queue.cancel", handle, mutation=True),
                     )
                 )
-                if entry.replaceable and not replace_row:
+                if entry.replaceable and idle and not replace_row:
                     replace_row.append(
                         Button(
                             "✎ Replace it",
@@ -757,7 +767,13 @@ class SessionScreens(ScreenActions):
             # saw must not be settled by the first one.
             if pending_form.question is not None:
                 ask_block = f"\n\n<b>Question</b>\n{escape(pending_form.question)}"
-            single = len(pending_form.fields) == 1 and settles_inline(pending_form.fields[0])
+            # Four is what fits the inline row legibly; a fifth option would be hidden there
+            # with no sign it exists, so a wider field opens the paged flow instead.
+            single = (
+                len(pending_form.fields) == 1
+                and settles_inline(pending_form.fields[0])
+                and len(pending_form.fields[0].options) <= 4
+            )
             if single:
                 field = pending_form.fields[0]
                 exact = form_exact(pending_form)
@@ -901,13 +917,22 @@ class SessionScreens(ScreenActions):
         # pane's output. No state offers more than two stops, so the row stays legible; force
         # is last because `available_actions` puts it last.
         stops: list[Button] = []
-        # Interrupt first, and only while a turn is verified running: it keeps the pane, the
-        # session and an unsent draft, so it sits before the stops in the same row.
-        if interrupt_offered(record.state, await self._turn_running(record)):
+        # Interrupt first, and only while a turn is verified running *and its start time is
+        # known*: that time is what the press is bound to, so a stale control cannot stop a
+        # turn that began after the one it showed.
+        turn_running, turn_started = await self._turn(record)
+        if interrupt_offered(record.state, turn_running, turn_started):
+            binding = AskBinding(
+                owner_user_id=self.owner_user_id,
+                session_value=session_value,
+                kind="interrupt",
+                request_id="interrupt",
+                exact=(str(turn_started),),
+            )
             stops.append(
                 Button(
                     INTERRUPT_LABEL,
-                    self._callback("session.interrupt", session_value, mutation=True),
+                    self._callback("session.interrupt", self._bind(binding), mutation=True),
                 )
             )
         for action in available_actions(record.state, record.orphan_provenance):
@@ -1489,7 +1514,15 @@ class SessionScreens(ScreenActions):
             lines.append(escape(field.description))
         chosen = progress.answers.get(field.key)
         rows: list[tuple[Button, ...]] = []
-        for position, option in enumerate(field.options[:8]):
+        # **Every option is reachable.** The first version drew only the first eight, which hid
+        # a ninth (or a fifth, on the inline path) with no sign that it existed. Options are
+        # paged instead, and the page is part of the progress so a press binds the option that
+        # page showed.
+        pages = max(1, (len(field.options) + _FORM_OPTIONS_PER_PAGE - 1) // _FORM_OPTIONS_PER_PAGE)
+        page = max(0, min(progress.page, pages - 1))
+        start = page * _FORM_OPTIONS_PER_PAGE
+        for position in range(start, min(start + _FORM_OPTIONS_PER_PAGE, len(field.options))):
+            option = field.options[position]
             mark = "• " if chosen == option.value else ""
             words = option.label
             if option.description:
@@ -1505,6 +1538,18 @@ class SessionScreens(ScreenActions):
                     ),
                 )
             )
+        if pages > 1:
+            pager: list[Button] = []
+            if page > 0:
+                pager.append(
+                    Button("‹ Previous page", self._callback("session.form.page.back", handle))
+                )
+            if page + 1 < pages:
+                pager.append(
+                    Button("Next page ›", self._callback("session.form.page.next", handle))
+                )
+            if pager:
+                rows.append(tuple(pager))
         if field.custom:
             # The provider offered a typed answer for this field, so the surface offers the
             # route to it. What is typed is bound to *this* field: the text step carries the
@@ -1554,7 +1599,7 @@ class SessionScreens(ScreenActions):
         answers[field.key] = field.options[position].value
         last = progress.index + 1 == len(form.fields)
         self.form_progress[handle] = progress.advanced(
-            answers=answers, index=min(progress.index + 1, len(form.fields) - 1)
+            answers=answers, index=min(progress.index + 1, len(form.fields) - 1), page=0
         )
         return await self._form_review(handle) if last else await self._form_render(handle)
 
@@ -1608,11 +1653,19 @@ class SessionScreens(ScreenActions):
         handle, _, _position = payload.rpartition(":")
         return await self._form_render(handle)
 
+    async def _form_page(self, handle: str, delta: int) -> RenderedMessage:
+        """Turn one page of a field's options, without touching the field or an answer."""
+        progress = self.form_progress.get(handle)
+        if progress is None:
+            return self._message("That question is no longer open. Refresh the session.")
+        self.form_progress[handle] = progress.advanced(page=max(0, progress.page + delta))
+        return await self._form_render(handle)
+
     async def _form_step(self, handle: str, delta: int) -> RenderedMessage:
         progress = self.form_progress.get(handle)
         if progress is None:
             return self._message("That question is no longer open. Refresh the session.")
-        self.form_progress[handle] = progress.advanced(index=max(0, progress.index + delta))
+        self.form_progress[handle] = progress.advanced(index=max(0, progress.index + delta), page=0)
         return await self._form_render(handle)
 
     async def _form_review(self, handle: str) -> RenderedMessage:
@@ -1718,6 +1771,10 @@ class SessionScreens(ScreenActions):
             return await self._form_review(handle)
         if action == "session.form.reviewback":
             return await self._form_render(handle)
+        if action == "session.form.page.next":
+            return await self._form_page(handle, 1)
+        if action == "session.form.page.back":
+            return await self._form_page(handle, -1)
         if action == "session.form.submit":
             return await self._form_submit(handle)
         if action == "session.form.dismiss":
@@ -1806,27 +1863,39 @@ class SessionScreens(ScreenActions):
         )
         return self._message(escape(said), back=back, back_label="Back")
 
-    async def _turn_running(self, record: SessionRecord) -> bool:
-        """Whether the provider verified a running turn, for the Interrupt row.
+    async def _turn(self, record: SessionRecord) -> tuple[bool, object | None]:
+        """Whether a turn is verified running, and when it started.
 
-        `True` only on a confirmed answer. A pane-only agent answers False by contract (its
-        turn ends with its pane), and a read that fails answers False rather than offering an
-        interrupt this surface cannot aim.
+        The start time is the turn's identity: the provider's API carries none, and a control
+        that showed turn A must not stop turn B. A pane-only agent, a failed read and an absent
+        marker all answer "nothing to aim", so no control is drawn.
         """
         if record.state is not SessionState.RUNNING:
-            return False
+            return False, None
+        sessions = self.backend.sessions
         try:
-            return await self.backend.sessions.working(record.session_id) is True
+            running = await sessions.working(record.session_id) is True
         except Exception:
             _LOG.debug("whether the session has a running turn could not be read", exc_info=True)
-            return False
+            return False, None
+        if not running:
+            return False, None
+        try:
+            return True, await sessions.turn_started_at(record.session_id)
+        except Exception:
+            _LOG.debug("when the running turn started could not be read", exc_info=True)
+            return True, None
 
-    async def _interrupt_reply(self, session_value: str) -> RenderedMessage:
+    async def _interrupt_reply(self, handle: str) -> RenderedMessage:
         """Interrupt the turn that is running now, and report the provider's own answer.
 
         One call. The session is left as it is: nothing is stopped, no key is pressed into the
         pane, and an unsent draft stays where the owner left it (DEC-155).
         """
+        binding = self.ask_bindings.pop(handle, None)
+        if binding is None or binding.kind != "interrupt":
+            return self._message("That interrupt is no longer available.")
+        session_value = binding.session_value
         back = self._callback("session.detail", session_value)
         try:
             session_id = SessionId.parse(session_value)
@@ -1835,7 +1904,13 @@ class SessionScreens(ScreenActions):
                 "That action is no longer available.", back=back, back_label="Back"
             )
         try:
-            outcome = await self.backend.sessions.interrupt(session_id)
+            started = datetime.fromisoformat(binding.exact[0])
+        except (ValueError, TypeError):
+            return self._message(
+                "That interrupt is no longer available.", back=back, back_label="Back"
+            )
+        try:
+            outcome = await self.backend.sessions.interrupt(session_id, expected_started_at=started)
         except Exception:
             _LOG.exception("interrupting the turn on %s failed", session_id)
             outcome = InterruptOutcome.UNKNOWN

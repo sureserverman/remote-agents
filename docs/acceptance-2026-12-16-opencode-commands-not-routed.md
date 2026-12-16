@@ -1,61 +1,58 @@
-# OpenCode commands: not routed from this project (refusal exception)
+# OpenCode commands: measured, and still not routed (refusal exception)
 
 Date: 2026-12-16
-Task: 2026-12-15 repair plan, Task 3.5 "Qualify explicit slash commands without widening
-ordinary relay".
-Build referenced: opencode v2.5.1 (npm build), Linux x86-64.
+Task: 2026-12-15 repair plan, Task 3.5. Supersedes the first version of this note, which
+claimed coverage for UI states that do not exist and recorded no measurement.
 
-## The rule this records
+## What was measured, and how
 
-The predecessor plan allowed one exception: if the provider's command route could not be
-qualified, the repair may **refuse** slash commands instead of routing them, provided the
-refusal is recorded with measured evidence and an explicit statement of what coverage is
-missing. This is that record.
+OpenCode v2.5.1, Linux x86-64, disposable home, disposable project, loopback
+OpenAI-compatible model, no owner credential, no external provider, no shell task. Two
+projects: one clean, one with a local command template. Direct API diagnostics (not product
+actions).
 
-## What is measured
+| Observation | Result |
+|---|---|
+| `GET /api/command` in a clean project | 200, four commands: `init`, `review`, `goal`, `automation` — each `{name, description}` only. No origin, no immutable provider identifier. |
+| A command name that does not exist | 404 `CommandNotFoundError`, no turn started. |
+| A non-string `text` | 400 `InvalidRequestError` ("Expected string"), no turn started. |
+| `POST /api/session/{id}/command` `{name:"review", text:"<synthetic>"}` | 204. **One** model turn followed, containing the synthetic argument at the point the built-in review template expects it. |
+| An unsent draft in the composer | Still visible after the command ran. A 204 therefore proves neither completion nor a clear composer. |
+| Second project with a local template reusing the built-in description | The same request selected the **project's** template, verified by a synthetic marker in the user content. A name-only dispatch resolves to whatever that name means in the project. |
 
-- The published OpenAPI document for the 2.5.1 server lists `POST /api/session/{sessionID}/command`
-  ("Run command") and `GET /api/command` ("List commands"). The client already carries the
-  first as `OpenCodeApi.command(conversation, name, text)`.
-- The **paste** channel is already guarded and measured: `ports/prompt_rules.pre_paste_refusal`
-  refuses a `/` line when the agent declares no command menu (`PromptReason.MENU`), because a
-  fuzzy menu can run a different command than the one typed (DEC-099). That guard applies to
-  typing into a composer, not to a prompt delivered through the API.
+## Why no surface routes a command
 
-## What is not measured
+- **Name-only dispatch is unsafe**: a project template shadows a built-in of the same name, and
+  the list carries no immutable identifier to tell them apart. An app-minted opaque handle
+  around a mutable name would still select whatever the name resolves to at submission.
+- A provider-backed identity and an invocation that excludes project overrides are **not
+  available** on this build; the OpenAPI document exposes no such selector.
+- A 204 is an acknowledgement, not completion: it does not say the command finished, what it
+  did, or that the composer is clear.
 
-- The shape of `GET /api/command` (names, arguments, opaque identifiers, availability).
-- What `POST /api/session/{id}/command` does with an unknown name, a malformed payload, a
-  command that conflicts with an unsent draft, or a stale menu selection.
-- The acknowledgement or result of a successfully run command, and whether it is distinguishable
-  from an ordinary message.
-- Anything at all: no live server was exercised for this task. The stage-1 evidence document
-  lists the route as "server API, unverified"; this run did not change that.
+The plan permits refusal when qualification fails, with measured evidence and explicit
+coverage. That is the outcome: **no surface offers a command** — no row, picker, callback or
+text-to-command path — and the one provider prompt route this project added (queue
+replacement) refuses a line whose cleaned form starts with `/`, because it delivers text as a
+prompt inside the turn, past the composer's measured menu guard.
 
-## What the product does instead
+## Automated negative checks on both surfaces
 
-- **No surface offers a command.** Neither the bot's session detail nor the console's session
-  detail has a command row, a command picker, or a text-to-command path. There is no
-  `session.command.*` callback and no TUI row.
-- **The one provider prompt route this project added refuses slash text.**
-  `application/session_queue.replacement_refusal` returns `COMMAND_REFUSAL` for any text whose
-  cleaned form starts with `/`. That route is the provider's inbox
-  (`POST /api/session/{id}/prompt`, `delivery: "queue"`), which delivers text *as a prompt in
-  the turn* — past the composer's menu guard — so without that refusal an ordinary "replace the
-  queued message" flow would be a text-to-execution channel nobody reviewed.
-- Raw slash text sent as an ordinary message is unchanged: the relay types it into the
-  composer, where the measured menu guard already decides whether it may be pasted.
+| Claim | Where it is pinned |
+|---|---|
+| Neither surface renders a command action | `tests/contract/test_session_actions_parity.py`, `tests/frontend_contract/` surface sweeps |
+| A `/` line is refused on the provider prompt route and nothing is removed or enqueued | `tests/unit/application/test_session_queue.py::test_a_slash_line_is_refused_on_the_provider_route_that_bypasses_the_paste_guard` |
+| Typed text through the relay still meets the composer's menu guard | `ports/prompt_rules.pre_paste_refusal` + `tests/unit/ports/` rules |
 
 ## Coverage statement
 
-| Required observation (Task 3.5 test) | Status |
+| Required observation | Status |
 |---|---|
 | A qualified command runs once with exact arguments | **NOT COVERED** — no route is qualified |
-| Unknown command names reach neither paste nor a provider command | Covered, negatively: no command path exists |
-| Invalid payloads reach neither paste nor a provider command | Covered, negatively |
-| Stale confirmations reach neither paste nor a provider command | Covered, negatively — there is no confirmation |
-| Raw slash text reaches no provider command | **Covered positively** by `replacement_refusal`, and by the existing paste guard for typed text |
+| Unknown names / invalid payloads reach neither paste nor a provider command | Covered negatively (no path exists); measured 404/400 recorded above |
+| Stale confirmations reach neither paste nor a provider command | Covered negatively — no confirmation exists |
+| Raw slash text reaches no provider command | Covered positively on the replacement route |
 
-The positive half is outstanding, not passed. Closing it needs a disposable server, a local
-model, a harmless command, and a measured receipt per the plan's evidence policy; until then
-this task stands as the documented refusal exception rather than a qualification.
+The positive half stays open, not passed. Closing it needs a provider-backed selector that
+excludes project overrides, or a decision to accept name-only dispatch with the collision
+above documented as a product risk; neither exists today.

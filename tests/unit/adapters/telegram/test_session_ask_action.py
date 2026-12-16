@@ -519,3 +519,108 @@ async def test_a_typed_answer_is_never_read_as_a_command_or_a_relay() -> None:
     await boundary.callback(chat.press(_token(chat.messages[anchor], "Submit answers")), None)
 
     assert sessions.form_answers == [("frm_custom", {"q0": "! rm -rf /tmp/x"})]
+
+
+async def test_a_fifth_option_opens_the_paged_flow_rather_than_hiding_it() -> None:
+    """The inline row holds four; a fifth must not become invisible."""
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    form = PendingForm(
+        form_id="frm_five",
+        title="Questions",
+        fields=(
+            FormField(
+                key="q0",
+                type="string",
+                description="Which one?",
+                options=tuple(FormOption(f"o{i}", f"Option {i}") for i in range(1, 6)),
+            ),
+        ),
+    )
+    sessions = _Sessions(_record(), None, form)
+    boundary = _boundary(sessions)
+    anchor = await _detail(chat, boundary)
+
+    labels = _labels(chat.messages[anchor])
+    assert "Answer question" in labels
+    assert "Option 5" not in labels
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Answer question")), None)
+
+    page = _labels(chat.messages[anchor])
+    assert "Option 5" in page
+    assert "Review" in page
+
+
+async def test_a_form_with_more_options_than_a_page_pages_to_the_last_one() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    form = PendingForm(
+        form_id="frm_nine",
+        title="Questions",
+        fields=(
+            FormField(
+                key="q0",
+                type="string",
+                description="Which one?",
+                options=tuple(FormOption(f"o{i}", f"Option {i}") for i in range(1, 10)),
+            ),
+        ),
+    )
+    sessions = _Sessions(_record(), None, form)
+    boundary = _boundary(sessions)
+    anchor = await _detail(chat, boundary)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Answer question")), None)
+
+    assert "Option 8" in _labels(chat.messages[anchor])
+    assert "Option 9" not in _labels(chat.messages[anchor])
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Next page")), None)
+    assert "Option 9" in _labels(chat.messages[anchor])
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Option 9")), None)
+    assert "Review your answers" in unescape(chat.messages[anchor].text)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Submit answers")), None)
+
+    assert sessions.form_answers == [("frm_nine", {"q0": "o9"})]
+
+
+async def test_a_field_type_this_project_has_not_measured_is_answered_in_the_pane() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    form = PendingForm(
+        form_id="frm_number",
+        title="Questions",
+        fields=(
+            FormField(
+                key="q0",
+                type="number",
+                description="How many?",
+                options=(FormOption("1", "One"),),
+            ),
+        ),
+    )
+    boundary = _boundary(_Sessions(_record(), None, form))
+
+    anchor = await _detail(chat, boundary)
+    labels = _labels(chat.messages[anchor])
+    assert "Answer question" in labels
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Answer question")), None)
+    assert "answer it in the pane" in unescape(chat.messages[anchor].text)
+
+
+async def test_a_question_whose_wording_changed_is_not_answered_by_old_buttons() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    sessions = _Sessions(_record(), None, _two_field_form())
+    boundary = _boundary(sessions)
+    anchor = await _detail(chat, boundary)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Answer question")), None)
+    token = _token(chat.messages[anchor], "Local machine")
+
+    sessions.form = replace(
+        _two_field_form(),
+        fields=(
+            replace(_two_field_form().fields[0], title="A different question"),
+            _two_field_form().fields[1],
+        ),
+    )
+    await boundary.callback(chat.press(token), None)
+
+    assert sessions.form_answers == [], "the wording the owner read is part of the binding"
+    assert "changed" in unescape(chat.messages[anchor].text)

@@ -126,6 +126,7 @@ class InterruptOutcome(StrEnum):
     INTERRUPTED = "interrupted"
     NOT_RUNNING = "not-running"
     ALREADY_DONE = "already-done"
+    STALE = "stale"
     UNKNOWN = "unknown"
     UNAVAILABLE = "unavailable"
 
@@ -134,12 +135,16 @@ _INTERRUPT_SENTENCES = {
     InterruptOutcome.INTERRUPTED: "Interrupted. The turn stopped; the session is still open.",
     InterruptOutcome.NOT_RUNNING: "The session is not running; nothing was interrupted.",
     InterruptOutcome.ALREADY_DONE: "The turn had already finished; nothing was interrupted.",
+    InterruptOutcome.STALE: (
+        "That turn had ended and another had started, so nothing was interrupted. "
+        "Refresh the session to act on the turn that is running now."
+    ),
     InterruptOutcome.UNKNOWN: "The turn's state could not be read; nothing was interrupted.",
     InterruptOutcome.UNAVAILABLE: "The provider did not confirm the interrupt.",
 }
 
 
-def interrupt_offered(state: SessionState, turn_running: bool) -> bool:
+def interrupt_offered(state: SessionState, turn_running: bool, started_at: object | None) -> bool:
     """Whether a surface may offer Interrupt right now.
 
     Both facts are required. The session has to be RUNNING -- a stopped or preserved record has
@@ -147,8 +152,12 @@ def interrupt_offered(state: SessionState, turn_running: bool) -> bool:
     `SessionService.working` answering `True` rather than `None`. An unknown answer offers
     nothing: a surface that guessed would be inviting the owner to interrupt whatever the
     provider happened to be doing next.
+
+    **The turn's identity is required too**, and it is why this takes a start time rather than
+    a bare flag. A control drawn for turn A must not stop turn B that began after A finished;
+    with no identity to bind, the surface offers nothing (DEC-155).
     """
-    return state is SessionState.RUNNING and turn_running
+    return state is SessionState.RUNNING and turn_running and started_at is not None
 
 
 def interrupt_sentence(outcome: InterruptOutcome) -> str:

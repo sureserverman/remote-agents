@@ -59,6 +59,8 @@ class _Sessions(SessionUseCaseDouble):
         self.replacements: list[tuple[QueueEntry, str]] = []
         self.cancel_receipt: QueueReceipt | None = None
         self.replace_receipt: QueueReceipt | None = None
+        #: Whether a turn is running; a replacement is offered only when it is not.
+        self.working_value: bool | None = False
 
     async def list_sessions(self):
         return (self.record,)
@@ -68,6 +70,9 @@ class _Sessions(SessionUseCaseDouble):
 
     async def copy_attach(self, _session_id):
         return None
+
+    async def working(self, _session_id):
+        return self.working_value
 
     async def queued(self, _session_id):
         return self.entries
@@ -244,3 +249,17 @@ async def test_an_empty_queue_adds_no_block_and_no_button() -> None:
     said = _all_text(chat.messages[anchor])
     assert "Waiting in the agent's queue" not in said
     assert not any(label.startswith("✕ ") for label in _labels(chat.messages[anchor]))
+
+
+async def test_a_replacement_is_not_offered_while_a_turn_is_running() -> None:
+    """A removal while work runs cannot be told from a delivery; Cancel is still offered."""
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    sessions = _Sessions(_record(), (_entry(),))
+    sessions.working_value = True
+    boundary = _boundary(sessions)
+
+    anchor = await _detail(chat, boundary)
+
+    labels = _labels(chat.messages[anchor])
+    assert not any(label.startswith("✎ Replace") for label in labels)
+    assert any(label.startswith("✕ queued-one") for label in labels)

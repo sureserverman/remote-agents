@@ -60,6 +60,15 @@ class AgentServers(Protocol):
         """The address this session already has and that still answers, or None."""
         ...
 
+    async def conversation(self, session_id: SessionId) -> str | None:
+        """The provider conversation this session's server was launched for, if recorded.
+
+        Recorded at launch, so a resumed session's controls address the conversation it was
+        resumed into *before* its first turn writes a mark. None when this provider keeps no
+        such record, or the session has no server.
+        """
+        ...
+
     async def stop(self, session_id: SessionId) -> None:
         """Stop this session's server and forget it; a session with none is a no-op."""
         ...

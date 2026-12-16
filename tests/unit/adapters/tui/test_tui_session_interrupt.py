@@ -31,6 +31,9 @@ from remote_agents.domain.models import (
 
 _EXISTING = CatalogProject("opaque-existing", "existing", "infra", "Registered")
 
+#: What the running turn's marker says. The identity every interrupt is bound to.
+TURN_STARTED = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+
 
 def _record(state: SessionState = SessionState.RUNNING) -> SessionRecord:
     return SessionRecord(
@@ -49,6 +52,7 @@ class _Sessions(SessionUseCaseDouble):
     working_value: bool | None = True
     outcome: InterruptOutcome = InterruptOutcome.INTERRUPTED
     interrupts: list[SessionId] = field(default_factory=list)
+    bound_to: list[object | None] = field(default_factory=list)
 
     async def refresh_readiness(self):
         return (self.record,)
@@ -62,8 +66,12 @@ class _Sessions(SessionUseCaseDouble):
     async def working(self, _session_id):
         return self.working_value
 
-    async def interrupt(self, session_id):
+    async def turn_started_at(self, _session_id):
+        return TURN_STARTED if self.working_value is True else None
+
+    async def interrupt(self, session_id, *, expected_started_at=None):
         self.interrupts.append(session_id)
+        self.bound_to.append(expected_started_at)
         return self.outcome
 
 
@@ -128,6 +136,7 @@ async def test_pressing_interrupt_asks_once_and_announces_the_shared_sentence() 
         state = sessions.record.state
 
     assert sessions.interrupts == [sessions.record.session_id]
+    assert sessions.bound_to == [TURN_STARTED], "the press carries the turn it showed"
     assert interrupt_sentence(InterruptOutcome.INTERRUPTED) in said
     assert step == "SESSION_DETAIL", "an interrupt leaves the owner where they were"
     assert state is SessionState.RUNNING

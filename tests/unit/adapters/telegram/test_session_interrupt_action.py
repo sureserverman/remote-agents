@@ -29,6 +29,9 @@ from remote_agents.domain.models import (
 OWNER = 7
 CHAT = 11
 
+#: What the running turn's marker says. The identity every interrupt is bound to.
+TURN_STARTED = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+
 
 def _record(state: SessionState = SessionState.RUNNING) -> SessionRecord:
     return SessionRecord(
@@ -53,6 +56,7 @@ class _Sessions(SessionUseCaseDouble):
         self.working_value = working
         self.outcome = outcome
         self.interrupts: list[SessionId] = []
+        self.bound_to: list[object | None] = []
 
     async def list_sessions(self):
         return (self.record,)
@@ -66,8 +70,12 @@ class _Sessions(SessionUseCaseDouble):
     async def working(self, _session_id):
         return self.working_value
 
-    async def interrupt(self, session_id):
+    async def turn_started_at(self, _session_id):
+        return TURN_STARTED if self.working_value is True else None
+
+    async def interrupt(self, session_id, *, expected_started_at=None):
         self.interrupts.append(session_id)
+        self.bound_to.append(expected_started_at)
         return self.outcome
 
 
@@ -134,6 +142,7 @@ async def test_a_press_interrupts_once_and_says_what_the_provider_confirmed() ->
     await boundary.callback(chat.press(token), None)
 
     assert sessions.interrupts == [sessions.record.session_id]
+    assert sessions.bound_to == [TURN_STARTED], "the press carries the turn it showed"
     said = unescape(chat.messages[anchor].text)
     assert interrupt_sentence(InterruptOutcome.INTERRUPTED) in said
     assert sessions.record.state is SessionState.RUNNING, "an interrupt is not a stop"

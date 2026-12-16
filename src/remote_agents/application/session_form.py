@@ -23,6 +23,14 @@ from __future__ import annotations
 
 from remote_agents.ports.agent_control import FormField, PendingForm
 
+#: The field types this project has measured and can answer.
+#:
+#: The published 2.5.1 schema declares string, number, integer, boolean, multiselect and
+#: external fields. Only `string` has been observed in a real form and answered end to end, so
+#: only `string` is offered: an unknown type with options is not "probably a choice", it is a
+#: reply shape nobody has seen, and a surface that sent a string for it would be guessing.
+SUPPORTED_TYPES: frozenset[str] = frozenset({"string"})
+
 #: The longest typed answer a surface will send for a custom field.
 #:
 #: A form answer is one value the provider put in front of the owner, not a prompt. Bounded so
@@ -41,10 +49,15 @@ def form_exact(form: PendingForm) -> tuple:
     """
     return (
         form.form_id,
+        # The question as it was displayed: a form whose title or field wording changed is not
+        # the form the owner read, even when every key and option survived.
+        form.title,
         tuple(
             (
                 field.key,
                 field.type,
+                field.title,
+                field.description,
                 tuple((option.value, option.label, option.description) for option in field.options),
                 field.multiple,
                 field.custom,
@@ -59,11 +72,14 @@ def answerable(field: FormField) -> bool:
 
     A multi-select field is refused: the measured screen lets the owner choose several values
     and this project has not observed the reply shape for them, so a surface that sent one
-    value would be deciding which of several the owner meant. Options or a `custom` flag are
-    what make a field answerable; a field with neither has nothing this project knows how to
-    fill.
+    value would be deciding which of several the owner meant. A field whose type is outside
+    `SUPPORTED_TYPES` is refused for the same class of reason -- a `number` field is not a
+    string because it happens to carry options. Options or a `custom` flag are what make a
+    field answerable; a field with neither has nothing this project knows how to fill.
     """
-    return not field.multiple and bool(field.options or field.custom)
+    return (
+        field.type in SUPPORTED_TYPES and not field.multiple and bool(field.options or field.custom)
+    )
 
 
 def answerable_form(form: PendingForm) -> bool:
@@ -81,8 +97,8 @@ def settles_inline(field: FormField) -> bool:
     owner would be choosing without the sentence that belongs to the choice.
     """
     return (
-        bool(field.options)
-        and not field.multiple
+        answerable(field)
+        and bool(field.options)
         and not field.custom
         and not any(option.description for option in field.options)
     )

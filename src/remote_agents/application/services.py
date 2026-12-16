@@ -1505,7 +1505,23 @@ class SessionService:
             _LOG.exception("reading whether %s has work running failed", session_id)
             return None
 
-    async def interrupt(self, session_id: SessionId) -> InterruptOutcome:
+    async def turn_started_at(self, session_id: SessionId) -> datetime | None:
+        """When the session's running turn started, when the provider records it."""
+        record = await self._store.get(session_id)
+        if record is None:
+            return None
+        control = self._control.get(record.profile_id)
+        if control is None:
+            return None
+        try:
+            return await control.turn_started_at(session_id)
+        except Exception:
+            _LOG.exception("reading when the turn on %s started failed", session_id)
+            return None
+
+    async def interrupt(
+        self, session_id: SessionId, *, expected_started_at: datetime | None = None
+    ) -> InterruptOutcome:
         """Stop the turn that is running now, under this session's lock.
 
         The turn is **re-checked at press time**: the row was drawn from an earlier read, and
@@ -1513,10 +1529,11 @@ class SessionService:
         when the provider answered that it is; `False` is the turn having ended already, and
         `None` is no answer at all, which offers nothing to interrupt.
 
-        One call follows the check and nothing is retried. That leaves one window the provider
-        does not let this code close: a new turn starting between the check and the POST would
-        be the one interrupted. It is stated rather than papered over, and it is why the
-        outcome is reported from the provider's own acknowledgement instead of assumed.
+        One call follows the check and nothing is retried. **The turn is bound by its start
+        time**, read from the marker its own hooks write: the provider's API carries no turn
+        identifier, so a start time is the identity available, and a press that finds a
+        different one (or none) is refused as stale rather than interrupting whatever started
+        next. The row itself is only drawn when that identity exists.
         """
         async with self._locks.for_session(session_id):
             record = await self._store.get(session_id)
@@ -1534,6 +1551,13 @@ class SessionService:
                 return InterruptOutcome.ALREADY_DONE
             if working is not True:
                 return InterruptOutcome.UNKNOWN
+            try:
+                started = await control.turn_started_at(session_id)
+            except Exception:
+                _LOG.exception("reading when the turn on %s started failed", session_id)
+                return InterruptOutcome.UNKNOWN
+            if expected_started_at is None or started is None or started != expected_started_at:
+                return InterruptOutcome.STALE
             try:
                 confirmed = await control.interrupt(session_id)
             except Exception:
@@ -1614,6 +1638,23 @@ class SessionService:
             control = await self._queue_control(session_id)
             if control is None:
                 return QueueReceipt(QueueMutation.UNAVAILABLE)
+            # **Nothing is removed while a turn is running.** The provider has no atomic
+            # replace and gives no affirmative cancellation evidence: an item that vanishes
+            # between the read and the delete may have been delivered instead of cancelled,
+            # and a replacement queued afterwards would then duplicate work the agent already
+            # did. Delivery only happens at a turn boundary, so "no turn is running" is the
+            # one condition under which the removal can only be a cancel.
+            try:
+                working = await control.working(session_id)
+            except Exception:
+                _LOG.exception("reading whether %s has a turn running failed", session_id)
+                return QueueReceipt(QueueMutation.UNKNOWN)
+            if working is not False:
+                return QueueReceipt(
+                    QueueMutation.NOT_ATTEMPTED,
+                    "the agent is working, so a delivered message could not be told from a "
+                    "cancelled one. Nothing was changed.",
+                )
             try:
                 removed = await control.cancel_queued(session_id, entry.item_id)
             except Exception:
@@ -1627,7 +1668,7 @@ class SessionService:
                 held = await control.enqueue(
                     session_id,
                     text,
-                    item_id=uuid4().hex,
+                    token=uuid4().hex,
                     delivery=entry.delivery,
                 )
             except Exception:

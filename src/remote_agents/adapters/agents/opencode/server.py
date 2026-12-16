@@ -85,6 +85,18 @@ class ServerRecord:
     start_time: float | None = None
     executable: str | None = None
     owner: str | None = None
+    folder: str | None = None
+    """The project folder the server was started in, recorded so a resume can find it."""
+    conversation: str | None = None
+    """The provider conversation this server is serving, when the launch named one.
+
+    **A resume reuses the predecessor's server on this field.** Measured 2026-12-16: after a
+    pane loss the predecessor's server still holds the running turn and its pending ask, and a
+    successor started on a second server under the same root sees neither. The launch
+    environment already carries the conversation (`REMOTE_AGENTS_OPENCODE_SESSION`), so two
+    records naming the same conversation are two panes on one engine -- which is exactly what
+    a resume is.
+    """
 
     @property
     def address(self) -> AgentServerAddress:
@@ -96,6 +108,9 @@ Spawn = Callable[
     [tuple[str, ...], Path, Mapping[str, str], Path],
     Awaitable[asyncio.subprocess.Process],
 ]
+
+#: The variable a launch carries its provider conversation in (see `tmux/profiles.py`).
+_CONVERSATION_VARIABLE = "REMOTE_AGENTS_OPENCODE_SESSION"
 
 #: Whether a server on this port accepts this credential.
 Probe = Callable[[int, str], Awaitable[bool]]
@@ -251,7 +266,15 @@ class OpenCodeServer:
         owner = document.get("owner")
         if owner is not None and not isinstance(owner, str):
             return None
-        return ServerRecord(pid, port, password, start_time, executable, owner)
+        folder = document.get("folder")
+        if folder is not None and not isinstance(folder, str):
+            return None
+        conversation = document.get("conversation")
+        if conversation is not None and not isinstance(conversation, str):
+            return None
+        return ServerRecord(
+            pid, port, password, start_time, executable, owner, folder, conversation
+        )
 
     def _write(self, session_id: SessionId, record: ServerRecord) -> bool:
         """Write the record atomically: a reader never sees half of one.
@@ -277,6 +300,8 @@ class OpenCodeServer:
                         "start_time": record.start_time,
                         "executable": record.executable,
                         "owner": record.owner,
+                        "folder": record.folder,
+                        "conversation": record.conversation,
                     },
                     handle,
                 )
@@ -352,6 +377,50 @@ class OpenCodeServer:
             return None
         return record.address if await self._answers(record) else None
 
+    async def _siblings(self) -> list[tuple[Path, ServerRecord]]:
+        """Every other session's record that parses, with its path.
+
+        `sweep` and `stop` both need the whole set to answer "is anything else using this
+        process", and reading it in one place keeps the two answers the same.
+        """
+        directory = self._directory()
+        if directory is None:
+            return []
+        found: list[tuple[Path, ServerRecord]] = []
+        for path in directory.glob("*.json"):
+            try:
+                session = SessionId.parse(str(uuid.UUID(path.stem)))
+            except (OSError, ValueError):
+                continue
+            record = self._read(session)
+            if record is not None:
+                found.append((path, record))
+        return found
+
+    async def _adoptable(self, session_id: SessionId, conversation: str) -> ServerRecord | None:
+        """A live sibling server already serving this conversation, if there is one.
+
+        **This is the resume path.** Measured 2026-12-16: a successor started on its own
+        engine under the same root has no ask, while the predecessor's engine still holds the
+        running turn and the question it is blocked on. Two sessions naming one conversation
+        are two panes on one engine, so the successor adopts the live record instead of
+        starting a second -- the review's "reuse the verified owner".
+        """
+        for path, record in await self._siblings():
+            if path.stem == session_id.value.hex:
+                continue
+            if record.conversation != conversation:
+                continue
+            if not self._still_ours(record) or not await self._answers(record):
+                continue
+            return record
+        return None
+
+    async def conversation(self, session_id: SessionId) -> str | None:
+        """The conversation this session's server record was launched for, or None."""
+        record = self._read(session_id)
+        return None if record is None else record.conversation
+
     async def ensure(
         self,
         session_id: SessionId,
@@ -383,6 +452,16 @@ class OpenCodeServer:
                     )
                     return None
                 self._forget(session_id)
+            conversation = (environment or {}).get(_CONVERSATION_VARIABLE)
+            if conversation:
+                adopted = await self._adoptable(session_id, conversation)
+                if adopted is not None:
+                    if self._write(session_id, adopted):
+                        _LOG.info(
+                            "session %s shares the server already serving its conversation",
+                            session_id,
+                        )
+                        return adopted.address
             return await self._start(session_id, folder, environment or {})
 
     async def sweep(self, live: Collection[SessionId] | None, grace: float = 120.0) -> None:
@@ -424,11 +503,29 @@ class OpenCodeServer:
                     continue
             await self.stop(session)
 
+    async def _shared(self, session_id: SessionId, record: ServerRecord) -> bool:
+        """Whether another session's record names this same process."""
+        for path, other in await self._siblings():
+            if path.stem == session_id.value.hex:
+                continue
+            if other.pid == record.pid and other.port == record.port:
+                return True
+        return False
+
     async def stop(self, session_id: SessionId) -> None:
         async with self._session_lock(session_id):
             record = self._read(session_id)
             self._children.pop(session_id.value.hex, None)
             if record is None:
+                return
+            if await self._shared(session_id, record):
+                # Another pane is attached to this engine (a resume shares it). Ending one
+                # session must not take the other's server, so only this record goes.
+                _LOG.info(
+                    "session %s stopped; its server is still used by another session",
+                    session_id,
+                )
+                self._forget(session_id)
                 return
             current = self._identity(record.pid)
             if current is None:
@@ -500,6 +597,8 @@ class OpenCodeServer:
             start_time=None if identity is None else identity.created,
             executable=None if identity is None else identity.executable,
             owner=None if identity is None else identity.owner,
+            folder=str(folder),
+            conversation=launch_environment.get(_CONVERSATION_VARIABLE),
         )
         while time.monotonic() < deadline:
             if process.returncode is not None:

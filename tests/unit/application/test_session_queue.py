@@ -81,8 +81,12 @@ class _Control:
         #: What an enqueue appends, so a replacement can be observed afterwards.
         self.enqueue_delivery = QUEUE_DELIVERY
 
+    #: Whether a turn is running. Replacement requires "no", because a removal while a turn
+    #: runs cannot be told apart from a delivery.
+    working_value: bool | None = False
+
     async def working(self, _session_id):
-        return True
+        return self.working_value
 
     async def interrupt(self, _session_id):
         return True
@@ -109,13 +113,13 @@ class _Control:
             ]
         return self.cancel_answer
 
-    async def enqueue(self, session_id, text, *, item_id, delivery):
-        self.enqueues.append((session_id, text, item_id, delivery))
+    async def enqueue(self, session_id, text, *, token, delivery):
+        self.enqueues.append((session_id, text, token, delivery))
         if self.enqueue_raises is not None:
             raise self.enqueue_raises
         if self.enqueue_answer:
             self.items.setdefault(session_id, []).append(
-                QueuedItem(item_id=item_id, delivery=self.enqueue_delivery, text=text)
+                QueuedItem(item_id=token, delivery=self.enqueue_delivery, text=text)
             )
         return self.enqueue_answer
 
@@ -227,6 +231,38 @@ def test_one_sessions_cancel_never_touches_another_sessions_inbox() -> None:
 
     assert control.cancels == [(first.session_id, "in_1")]
     assert [item.text for item in control.items[second.session_id]] == ["theirs"]
+
+
+def test_a_replacement_is_withheld_while_a_turn_is_running() -> None:
+    """A delivery cannot be told from a cancel, so nothing is removed while work runs."""
+    record = _record()
+    item = _item()
+    for working in (True, None):
+        store, control = _one(record, item)
+        control.working_value = working
+
+        receipt = asyncio.run(
+            _service(store, control).replace_queued(record.session_id, _entry(item), "new text")
+        )
+
+        assert receipt.mutation is QueueMutation.NOT_ATTEMPTED
+        assert "could not be told" in (receipt.reason or "")
+        assert control.cancels == [], "the old message is still queued"
+        assert control.enqueues == []
+        assert [entry.text for entry in control.items[record.session_id]] == ["first message"]
+
+
+def test_a_cancel_is_still_available_while_a_turn_runs() -> None:
+    """Cancelling is honest under ambiguity: "gone" is reported either way, nothing is sent."""
+    record = _record()
+    item = _item()
+    store, control = _one(record, item)
+    control.working_value = True
+
+    receipt = asyncio.run(_service(store, control).cancel_queued(record.session_id, _entry(item)))
+
+    assert receipt.mutation is QueueMutation.CANCELLED
+    assert control.cancels == [(record.session_id, "in_1")]
 
 
 def test_replacing_removes_the_old_item_then_holds_the_new_one_once() -> None:

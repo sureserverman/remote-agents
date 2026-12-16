@@ -787,6 +787,9 @@ class _WorkingLauncher(SessionUseCaseDouble):
     async def working(self, _session_id):
         return self.working_value
 
+    async def turn_started_at(self, _session_id):
+        return datetime(2026, 12, 16, 12, 0, tzinfo=UTC) if self.working_value is True else None
+
 
 async def _telegram_offers_interrupt(record: SessionRecord, working: bool | None) -> bool:
     boundary = build_private_bot(
@@ -835,7 +838,11 @@ async def test_both_surfaces_offer_interrupt_only_for_a_verified_running_turn(
     surface_name: str, offers, state: SessionState, working: bool | None
 ) -> None:
     record = _record(state)
-    expected = interrupt_offered(state, working is True)
+    expected = interrupt_offered(
+        state,
+        working is True,
+        None if working is not True else datetime(2026, 12, 16, 12, 0, tzinfo=UTC),
+    )
     assert await offers(record, working) is expected, (
         f"{surface_name} offered Interrupt={not expected} at {state.value} "
         f"with a provider answering {working!r}"

@@ -14,6 +14,7 @@ nothing pending rather than answering something that moved.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from enum import Enum
 from typing import Protocol
 
@@ -157,6 +158,16 @@ class AgentControl(Protocol):
         """The form this session is blocked on, or None."""
         ...
 
+    async def turn_started_at(self, session_id: SessionId) -> datetime | None:
+        """When the turn this session is running started, or None when nothing says.
+
+        The provider has no turn identifier on its API, so the turn's own marker is what an
+        interrupt can be bound to: a control drawn for turn A must not stop turn B that began
+        after A finished (DEC-155). None means the provider keeps no such record, and a
+        surface then offers no interrupt rather than one it cannot aim.
+        """
+        ...
+
     async def interrupt(self, session_id: SessionId) -> bool:
         """Stop the turn that is running now, keeping the session, the pane and its draft.
 
@@ -182,14 +193,13 @@ class AgentControl(Protocol):
         """Remove one held prompt. False when the provider refused or the item had gone."""
         ...
 
-    async def enqueue(
-        self, session_id: SessionId, text: str, *, item_id: str, delivery: str
-    ) -> bool:
-        """Hold `text` in the provider's queue, addressed by the caller's own id.
+    async def enqueue(self, session_id: SessionId, text: str, *, token: str, delivery: str) -> bool:
+        """Hold `text` in the provider's queue, addressed by the caller's own token.
 
-        `item_id` is an idempotency key: the measured route returns the original item rather
-        than adding a second one when the same id is sent twice, which is what makes a single
-        deliberate enqueue safe against a duplicate press.
+        `token` is an idempotency key: the measured route returns the original item rather
+        than adding a second one when the same id is sent twice. **The provider's identifier
+        shape is the adapter's business**, not the caller's — 2.5.1 requires `msg_` and
+        answers 400 otherwise — so a caller supplies a token and the adapter composes it.
         """
         ...
 

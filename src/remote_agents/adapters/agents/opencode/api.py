@@ -44,8 +44,8 @@ class OpenCodeApi:
             return await self.call(method, path, body)
         return await asyncio.to_thread(request_sync, self.address, method, path, body, self.timeout)
 
-    async def active(self, conversation: str) -> tuple[int, str | None]:
-        """This conversation's entry in the active-work map: (status, kind or None).
+    async def active(self, conversation: str) -> tuple[int, str | None, bool]:
+        """This conversation's entry in the active-work map: (status, kind, well formed).
 
         Measured 2026-12-15: `{"data": {ROOT: {"type": "running"}}}` while a turn runs, an
         answer is pending, or the pane is gone but the work is not; `{"data": {}}` when nothing
@@ -55,15 +55,20 @@ class OpenCodeApi:
         """
         status, document = await self._request("GET", "/api/session/active")
         if status != 200 or not isinstance(document, Mapping):
-            return status, None
+            return status, None, False
         data = document.get("data")
         if not isinstance(data, Mapping):
-            return status, None
+            # A 200 this project cannot read is not an idle session: the caller's next move is
+            # a decision about typing or sweeping, and an empty answer must not authorise one.
+            return status, None, False
         entry = data.get(conversation)
+        if entry is None:
+            # Measured: `{"data": {}}` is a well-formed "nothing running for this root".
+            return status, None, True
         if not isinstance(entry, Mapping):
-            return status, None
+            return status, None, False
         kind = entry.get("type")
-        return status, kind if isinstance(kind, str) else None
+        return status, kind if isinstance(kind, str) else None, True
 
     async def session_status(self, conversation: str) -> int:
         """The status of `GET /api/session/{id}`: 200 when this server holds that session."""
@@ -104,22 +109,35 @@ class OpenCodeApi:
             status == 200 and isinstance(document, Mapping) and document.get("interrupted") is True
         )
 
-    async def enqueue(self, conversation: str, text: str, *, item_id: str, delivery: str) -> bool:
+    async def enqueue(self, conversation: str, text: str, *, token: str, delivery: str) -> bool:
         """Hold a message in this session's inbox (measured: 200 with the created item).
 
-        `id` is the route's own idempotency key, so the same `item_id` sent twice returns the
-        original item instead of adding a second one.
+        **The `id` must start with `msg_`** — 2.5.1 answers 400 "Expected a string starting
+        with msg_" otherwise, which is how a bare uuid lost a queued message during review.
+        The shape is composed here, in the one place that speaks the wire, from the caller's
+        token; the token keeps the idempotency the route offers, so the same token sent twice
+        returns the original item instead of adding a second one.
         """
         status, document = await self._request(
             "POST",
             f"/api/session/{conversation}/prompt",
-            {"id": item_id, "text": text, "delivery": delivery},
+            {"id": _message_id(token), "text": text, "delivery": delivery},
         )
         return status == 200 and isinstance(document, Mapping) and "data" in document
 
-    async def inbox(self, conversation: str) -> list[dict[str, Any]]:
+    async def inbox(self, conversation: str) -> list[dict[str, Any]] | None:
+        """The session's inbox, or None when the server could not answer.
+
+        `None` rather than `[]` on a failure: an empty list is the claim "nothing is waiting",
+        and a caller confirming a removal by re-reading must not read an error as an absence.
+        """
         status, document = await self._request("GET", f"/api/session/{conversation}/inbox")
-        return _rows(status, document)
+        if status != 200 or not isinstance(document, Mapping):
+            return None
+        data = document.get("data")
+        if not isinstance(data, list):
+            return None
+        return [row for row in data if isinstance(row, Mapping)]
 
     async def cancel(self, conversation: str, inbox_id: str) -> bool:
         status, _ = await self._request("DELETE", f"/api/session/{conversation}/inbox/{inbox_id}")
@@ -130,6 +148,15 @@ class OpenCodeApi:
             "POST", f"/api/session/{conversation}/command", {"name": name, "text": text}
         )
         return status in (200, 204)
+
+
+def _message_id(token: str) -> str:
+    """The provider's message identifier for a caller's token: `msg_` plus the token.
+
+    Measured on 2.5.1: the schema is `^msg_`, and the route's own idempotency is keyed on the
+    whole id, so a stable token still means one item per token.
+    """
+    return token if token.startswith("msg_") else f"msg_{token}"
 
 
 def _rows(status: int, document: object) -> list[dict[str, Any]]:

@@ -1918,6 +1918,9 @@ class SessionDetailScreen(ChoiceScreen):
         self._queued_rows: dict[str, QueueEntry] = {}
         #: The one item a Replace row was drawn for, if any.
         self._queue_replace: QueueEntry | None = None
+        #: The turn start time the Interrupt row was drawn for, so a press can refuse a turn
+        #: that has since been replaced. None when no row was drawn.
+        self._interrupt_started: object | None = None
 
     position = "SESSION_DETAIL"
 
@@ -2039,7 +2042,7 @@ class SessionDetailScreen(ChoiceScreen):
         waits = await owner_dialog(self.services.backend.sessions, record)
         form = await self._pending_form(record)
         queued = await self._queued(record)
-        turn_running = await self._turn_running(record)
+        turn_running, turn_started = await self._turn(record)
         if not self.showing:
             return
         # The name goes to the header and the state's meaning to the status line. They were
@@ -2075,7 +2078,16 @@ class SessionDetailScreen(ChoiceScreen):
             + permission_fact
         )
         entries = self.detail_entries(
-            record, rollover, git, said, marked, waits, form, turn_running, queued
+            record,
+            rollover,
+            git,
+            said,
+            marked,
+            waits,
+            form,
+            turn_running,
+            queued,
+            turn_started,
         )
         # The git and agent-said rows are facts: the cursor rests on the first row that does
         # something, so enter on a fresh detail copies the attach command as it always did.
@@ -2149,6 +2161,7 @@ class SessionDetailScreen(ChoiceScreen):
         form=None,
         turn_running: bool = False,
         queued: tuple[QueueEntry, ...] = (),
+        turn_started: object | None = None,
     ) -> tuple[tuple[str, str], ...]:
         """The actions this session offers, taken from the policy and not decided here.
 
@@ -2199,7 +2212,12 @@ class SessionDetailScreen(ChoiceScreen):
             key = f"queue-cancel.{index}"
             self._queued_rows[key] = entry
             entries.append((key, f"Cancel queued message: {_queue_preview(entry.text)}"))
-        self._queue_replace = next((entry for entry in queued if entry.replaceable), None)
+        # Replacement removes the old item before it enqueues the new one, so it is offered
+        # only when no turn is running: while one runs, a removal cannot be told apart from a
+        # delivery, and the use case refuses it. The Cancel rows stay.
+        self._queue_replace = (
+            None if turn_running else next((entry for entry in queued if entry.replaceable), None)
+        )
         if self._queue_replace is not None:
             entries.append(
                 (
@@ -2238,7 +2256,8 @@ class SessionDetailScreen(ChoiceScreen):
         entries.extend((action, ROLLOVER_ACTION_LABELS[action]) for action in rollover)
         # Interrupt before Stop, and only while a turn is verified running: it keeps the pane,
         # the session and an unsent draft, so it is the narrower act and is offered first.
-        if interrupt_offered(record.state, turn_running):
+        self._interrupt_started = turn_started
+        if interrupt_offered(record.state, turn_running, turn_started):
             entries.append((INTERRUPT, INTERRUPT_LABEL))
         entries.extend(
             (action, ACTION_LABELS[action])
@@ -2570,20 +2589,29 @@ class SessionDetailScreen(ChoiceScreen):
             _LOG.debug("the agent queue could not be read", exc_info=True)
             return ()
 
-    async def _turn_running(self, record: SessionRecord) -> bool:
-        """Whether a turn is verified running, for the Interrupt row.
+    async def _turn(self, record: SessionRecord) -> tuple[bool, object | None]:
+        """Whether a turn is verified running, and when it started.
 
-        `True` only when the provider answered that one is. A session that is not running, a
-        pane-only agent (whose turn ends with its pane) and an unanswered read all answer
-        False, which is the direction that offers nothing rather than guessing.
+        `True` only when the provider answered that one is, and the start time is what binds a
+        control to *that* turn: the provider's API has no turn identifier. A session that is
+        not running, a pane-only agent (whose turn ends with its pane), an unanswered read and
+        an absent marker all give the surface nothing to aim, so nothing is offered.
         """
         if record.state is not SessionState.RUNNING:
-            return False
+            return False, None
+        sessions = self.services.backend.sessions
         try:
-            return await self.services.backend.sessions.working(record.session_id) is True
+            running = await sessions.working(record.session_id) is True
         except Exception:
             _LOG.debug("whether the session has a running turn could not be read", exc_info=True)
-            return False
+            return False, None
+        if not running:
+            return False, None
+        try:
+            return True, await sessions.turn_started_at(record.session_id)
+        except Exception:
+            _LOG.debug("when the running turn started could not be read", exc_info=True)
+            return True, None
 
     async def show_interrupt(self) -> None:
         """Interrupt the running turn, keeping the session, its pane and its draft.
@@ -2602,7 +2630,9 @@ class SessionDetailScreen(ChoiceScreen):
                 await self.refuse()
                 return
             try:
-                outcome = await self.services.backend.sessions.interrupt(record.session_id)
+                outcome = await self.services.backend.sessions.interrupt(
+                    record.session_id, expected_started_at=self._interrupt_started
+                )
             except Exception:
                 _LOG.exception("interrupting the turn on %s failed", record.session_id)
                 outcome = InterruptOutcome.UNKNOWN

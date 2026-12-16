@@ -53,6 +53,7 @@ STEERED = QueueEntry(item_id="in_steer", delivery=STEER_DELIVERY, text="the inte
 class Sessions(SessionUseCaseDouble):
     def __init__(self, entries: tuple[QueueEntry, ...]) -> None:
         self.entries = entries
+        self.working_value: bool | None = False
         self.cancels: list[QueueEntry] = []
         self.record = SessionRecord(
             SessionId.new(),
@@ -71,6 +72,9 @@ class Sessions(SessionUseCaseDouble):
 
     async def copy_attach(self, _session_id):
         return None
+
+    async def working(self, _session_id):
+        return self.working_value
 
     async def queued(self, _session_id):
         return self.entries
@@ -170,6 +174,48 @@ async def test_neither_surface_offers_to_replace_a_mid_turn_message() -> None:
     ]
 
     console = Sessions((STEERED,))
+    app = RemoteAgentsTui(
+        TuiContext(
+            backend=_backend(console),
+            profiles=(ProfileAvailability("opencode", True),),
+            attach_argv=lambda session_id: ("attach", f"={session_id}"),
+        )
+    )
+    async with app.run_test() as pilot:
+        await app.show_detail(str(console.record.session_id))
+        await pilot.pause()
+        rows = [
+            str(option.prompt) for option in app.screen.query_one("#choices", OptionList).options
+        ]
+
+    assert not any(label.startswith("✎") for label in labels), labels
+    assert not any(row.startswith("Replace queued message") for row in rows), rows
+    assert any(label.startswith("✕") for label in labels), labels
+    assert any(row.startswith("Cancel queued message") for row in rows), rows
+
+
+async def test_neither_surface_offers_to_replace_while_a_turn_runs() -> None:
+    """The removal cannot be told from a delivery then, so both withhold the replacement."""
+    sessions = Sessions((QUEUED,))
+    sessions.working_value = True
+    bot = build_private_bot(
+        OWNER,
+        CHAT,
+        backend=_backend(sessions),
+        profiles=(ProfileAvailability("opencode", True, None),),
+    )
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    await bot.sessions_command(chat.message_update("/sessions"), None)
+    anchor = chat.content_messages[0].message_id
+    await bot.callback(chat.press(_button(chat.messages[anchor], "existing")), None)
+    labels = [
+        unpadded(button.text)
+        for row in chat.messages[anchor].reply_markup.inline_keyboard
+        for button in row
+    ]
+
+    console = Sessions((QUEUED,))
+    console.working_value = True
     app = RemoteAgentsTui(
         TuiContext(
             backend=_backend(console),

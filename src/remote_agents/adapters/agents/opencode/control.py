@@ -13,10 +13,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from remote_agents.adapters.agents.opencode.api import OpenCodeApi
-from remote_agents.adapters.agents.turn_markers import FileConversationMarks
+from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileTurnMarkers
 from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import opencode_session_id
 from remote_agents.ports.agent_activity import bounded_detail_line
@@ -54,12 +55,18 @@ class OpenCodeControl:
     api_factory: Callable[[AgentServerAddress], OpenCodeApi] = OpenCodeApi
     _apis: dict[str, OpenCodeApi] = field(default_factory=dict)
 
-    def _conversation(self, session_id: SessionId) -> str:
-        """The conversation this session's launch used, from the mark it left.
+    async def _conversation(self, session_id: SessionId) -> str:
+        """The conversation this session's launch used, from the record left by that launch.
 
-        A fresh launch derives its root from the managed id; a resume uses the source
-        conversation. The mark holds whichever it was, written by the plugin at the turn's end,
-        so this asks the same record the launch asked rather than re-deriving a guess.
+        Three sources, in order, and the order is the whole of Task 2.2:
+
+        * **The mark** the plugin writes at a turn -- the authoritative answer once a turn has
+          run.
+        * **The server record**, which is written at launch and adopted by a resume. A resumed
+          session has no mark yet, and deriving its own root would address a conversation that
+          never ran anything: measured 2026-12-16, the successor saw no ask while the
+          predecessor's engine still held one.
+        * **The derived root**, for a fresh session on a host with neither record.
         """
         if self.activity_directory is not None:
             try:
@@ -68,7 +75,11 @@ class OpenCodeControl:
                 marked = None
             if marked:
                 return marked
-        return opencode_session_id(str(session_id))
+        try:
+            recorded = await self.servers.conversation(session_id)
+        except Exception:
+            recorded = None
+        return recorded or opencode_session_id(str(session_id))
 
     async def _api(self, session_id: SessionId) -> OpenCodeApi | None:
         address = await self.servers.address(session_id)
@@ -91,10 +102,21 @@ class OpenCodeControl:
         api = await self._api(session_id)
         if api is None:
             return None
-        status, kind = await api.active(self._conversation(session_id))
-        if status != 200:
+        status, kind, parsed = await api.active(await self._conversation(session_id))
+        if status != 200 or not parsed:
+            # A malformed answer is `None`, never `False`: `False` is "no work is running", and
+            # it is what lets a sweep stop a server or a replacement remove an item.
             return None
         return kind == "running"
+
+    async def turn_started_at(self, session_id: SessionId) -> datetime | None:
+        """The start time the plugin recorded for this session's running turn, or None."""
+        if self.activity_directory is None:
+            return None
+        try:
+            return FileTurnMarkers(self.activity_directory).started_at(str(session_id))
+        except Exception:
+            return None
 
     async def interrupt(self, session_id: SessionId) -> bool:
         """Interrupt the turn that is running, on the conversation this session launched.
@@ -106,19 +128,24 @@ class OpenCodeControl:
         api = await self._api(session_id)
         if api is None:
             return False
-        return await api.interrupt(self._conversation(session_id))
+        return await api.interrupt(await self._conversation(session_id))
 
     async def queued(self, session_id: SessionId) -> tuple[QueuedItem, ...] | None:
         """The provider's inbox, read as user prompts in the provider's own order.
 
         Only the `user` kind is surfaced: a synthetic, compaction or move entry is the agent's
         own machinery, and offering to cancel it would be offering to change work nobody
-        queued. A row without an id or text is dropped rather than shown as a blank one.
+        queued. A row without an id or text, addressed to another session, or carrying a
+        delivery word this project has not measured is dropped rather than bound: a cancel is
+        checked against the delivery, so a guessed one would authorise the wrong item.
         """
         api = await self._api(session_id)
         if api is None:
             return None
-        rows = await api.inbox(self._conversation(session_id))
+        conversation = await self._conversation(session_id)
+        rows = await api.inbox(conversation)
+        if rows is None:
+            return None
         items: list[QueuedItem] = []
         for row in rows:
             if row.get("type") != "user":
@@ -127,40 +154,37 @@ class OpenCodeControl:
             payload = row.get("payload")
             text = payload.get("text") if isinstance(payload, Mapping) else None
             delivery = row.get("delivery")
+            addressed = row.get("sessionID")
+            if addressed is not None and addressed != conversation:
+                continue
+            if delivery not in ("queue", "steer"):
+                continue
             if not isinstance(item_id, str) or not item_id:
                 continue
             if not isinstance(text, str) or not text:
                 continue
-            items.append(
-                QueuedItem(
-                    item_id=item_id,
-                    delivery=delivery if isinstance(delivery, str) and delivery else "queue",
-                    text=text,
-                )
-            )
+            items.append(QueuedItem(item_id=item_id, delivery=delivery, text=text))
         return tuple(items)
 
     async def cancel_queued(self, session_id: SessionId, item_id: str) -> bool:
         api = await self._api(session_id)
         if api is None:
             return False
-        return await api.cancel(self._conversation(session_id), item_id)
+        return await api.cancel(await self._conversation(session_id), item_id)
 
-    async def enqueue(
-        self, session_id: SessionId, text: str, *, item_id: str, delivery: str
-    ) -> bool:
+    async def enqueue(self, session_id: SessionId, text: str, *, token: str, delivery: str) -> bool:
         api = await self._api(session_id)
         if api is None:
             return False
         return await api.enqueue(
-            self._conversation(session_id), text, item_id=item_id, delivery=delivery
+            await self._conversation(session_id), text, token=token, delivery=delivery
         )
 
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
         api = await self._api(session_id)
         if api is None:
             return None
-        conversation = self._conversation(session_id)
+        conversation = await self._conversation(session_id)
         if await api.session_status(conversation) == 404:
             # The question "is anything pending" only means something on a server that holds
             # the conversation. A 404 is "not here", never "nothing to answer".
@@ -191,13 +215,15 @@ class OpenCodeControl:
         decision = _DECISIONS.get(answer)
         if decision is None:
             return False
-        return await api.reply_permission(self._conversation(session_id), request_id, decision)
+        return await api.reply_permission(
+            await self._conversation(session_id), request_id, decision
+        )
 
     async def pending_form(self, session_id: SessionId) -> PendingForm | None:
         api = await self._api(session_id)
         if api is None:
             return None
-        conversation = self._conversation(session_id)
+        conversation = await self._conversation(session_id)
         if await api.session_status(conversation) == 404:
             return None
         rows = await api.pending_forms(conversation)
@@ -224,13 +250,13 @@ class OpenCodeControl:
         api = await self._api(session_id)
         if api is None:
             return False
-        return await api.reply_form(self._conversation(session_id), form_id, answer)
+        return await api.reply_form(await self._conversation(session_id), form_id, answer)
 
     async def cancel_form(self, session_id: SessionId, form_id: str) -> bool:
         api = await self._api(session_id)
         if api is None:
             return False
-        return await api.cancel_form(self._conversation(session_id), form_id)
+        return await api.cancel_form(await self._conversation(session_id), form_id)
 
 
 def _field(raw: object) -> FormField | None:
