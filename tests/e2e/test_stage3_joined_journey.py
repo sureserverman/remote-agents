@@ -73,6 +73,7 @@ class _Sessions(SessionUseCaseDouble):
     form_answers: list[dict[str, str]] = field(default_factory=list)
     interrupts: list[object] = field(default_factory=list)
     cancels: list[QueueEntry] = field(default_factory=list)
+    replaces: list[tuple[str, str, str]] = field(default_factory=list)
 
     async def list_sessions(self):
         return (self.record,)
@@ -113,6 +114,14 @@ class _Sessions(SessionUseCaseDouble):
         self.cancels.append(entry)
         self.queue_items = tuple(item for item in self.queue_items if item.item_id != entry.item_id)
         return QueueReceipt(QueueMutation.CANCELLED)
+
+    async def replace_queued(self, _session_id, entry, text):
+        self.replaces.append((entry.item_id, entry.text, text))
+        self.queue_items = tuple(
+            QueueEntry(item.item_id, item.delivery, text) if item.item_id == entry.item_id else item
+            for item in self.queue_items
+        )
+        return QueueReceipt(QueueMutation.REPLACED)
 
     async def pending_permission(self, _session_id):
         return None
@@ -224,7 +233,16 @@ async def test_one_joined_journey_answers_interrupts_queues_and_reports_the_same
     assert not any(label.startswith("✕") for label in labels), "the queue is empty now"
     assert "Answer question" not in labels, "the form stayed answered"
 
-    # 4. The successful turn's notice names this session and carries its own words.
+    # 4. A queued message is replaced once, while the session is idle -- the only condition
+    #    under which a removal cannot be a delivery. Typed, reviewed by the use case, one call.
+    sessions.queue_items = (QueueEntry("in_2", QUEUE_DELIVERY, "old text"),)
+    sessions.running = False
+    anchor = await _bot_detail(chat, bot, str(sessions.record.session_id))
+    await bot.callback(chat.press(_token(chat.messages[anchor], "Replace it")), None)
+    await bot.text(chat.message_update("new text"), None)
+    assert sessions.replaces == [("in_2", "old text", "new text")]
+
+    # 5. The successful turn's notice names this session and carries its own words.
     activity = AgentActivity(
         session_id=str(sessions.record.session_id),
         kind=ActivityKind.COMPLETED,
