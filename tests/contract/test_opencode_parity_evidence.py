@@ -120,9 +120,17 @@ def _receipt(
     return receipt
 
 
+def _current_repo() -> SimpleNamespace:
+    head = subprocess.check_output(
+        ["git", "-C", str(_ROOT), "rev-parse", "HEAD"], text=True, timeout=30
+    ).strip()
+    return SimpleNamespace(path=_ROOT, revision=head, earlier=head, changed=head)
+
+
 def _write_all(
-    directory: Path, repo: SimpleNamespace, *, revision: str | None = None
+    directory: Path, repo: SimpleNamespace | None = None, *, revision: str | None = None
 ) -> dict[Path, dict[str, object]]:
+    repo = repo or _current_repo()
     directory.mkdir(parents=True, exist_ok=True)
     written: dict[Path, dict[str, object]] = {}
     for case, requirement in checker.RELEASE_INVENTORY.items():
