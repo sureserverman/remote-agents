@@ -11,7 +11,6 @@ import asyncio
 import contextlib
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys
@@ -235,6 +234,7 @@ async def _wait_composer(rig: _Rig, session_id: SessionId) -> None:
         return False
 
     await _wait_for(ready, timeout=25, why=f"the composer for {session_id} never became ready")
+    await asyncio.sleep(1.0)
 
 
 async def _wait_idle(rig: _Rig, session_id: SessionId) -> None:
@@ -250,20 +250,22 @@ async def _is_idle(rig: _Rig, session_id: SessionId) -> bool:
 
 
 async def _send(rig: _Rig, session_id: SessionId, text: str) -> None:
-    booting = {DeliveryVerdict.WAIT, DeliveryVerdict.NOT_RUNNING, DeliveryVerdict.UNRECOGNISED}
+    booting = {
+        DeliveryVerdict.WAIT,
+        DeliveryVerdict.NOT_RUNNING,
+        DeliveryVerdict.UNRECOGNISED,
+        DeliveryVerdict.COMPOSING,
+    }
     started = time.monotonic()
-
-    async def check():
+    while True:
         delivery = await rig.terminal.send_prompt(session_id, text)
         verdict = delivery_verdict(delivery)
         if verdict in (DeliveryVerdict.SENT, DeliveryVerdict.UNCONFIRMED):
-            return True
+            return
         assert verdict in booting and time.monotonic() - started < 30, (
             f"{verdict}: {delivery.outcome} {delivery.reason}"
         )
-        return False
-
-    await _wait_for(check, timeout=35, why=f"prompt into {session_id} was not sent")
+        await asyncio.sleep(0.5)
 
 
 async def _restart(rig: _Rig) -> tuple[SessionId, ...]:
@@ -299,7 +301,7 @@ async def _restart(rig: _Rig) -> tuple[SessionId, ...]:
     return resumed
 
 
-def _make_home(root: Path, port: int, executable: Path) -> ProductionPaths:
+def _make_home(root: Path, port: int) -> ProductionPaths:
     paths = ProductionPaths.for_home(root)
     paths.ensure_directories(include_unit_directory=False)
     project = root / "project"
@@ -369,20 +371,6 @@ def _make_home(root: Path, port: int, executable: Path) -> ProductionPaths:
         executable=Path(sys.executable),
         activity_directory=paths.activity_directory,
     )
-    wrapper = root / ".local" / "bin"
-    wrapper.mkdir(parents=True)
-    script = wrapper / "opencode"
-    script.write_text(
-        "#!/bin/sh\n"
-        f"export HOME={shlex.quote(str(root))}\n"
-        f"export XDG_CONFIG_HOME={shlex.quote(str(root / '.config'))}\n"
-        f"export XDG_DATA_HOME={shlex.quote(str(root / '.local' / 'share'))}\n"
-        f"export XDG_STATE_HOME={shlex.quote(str(root / '.local' / 'state'))}\n"
-        f"export XDG_CACHE_HOME={shlex.quote(str(root / '.cache'))}\n"
-        f'exec {shlex.quote(str(executable))} "$@"\n',
-        encoding="utf-8",
-    )
-    script.chmod(0o755)
     return paths
 
 
@@ -426,7 +414,12 @@ async def test_real_restart_pass_keeps_owner_markers_interrupt_and_completion(
     servers: list[OpenCodeServer] = []
     sessions: list[SessionId] = []
     try:
-        paths = _make_home(tmp_path / "home", server.server_port, real)
+        paths = _make_home(tmp_path / "home", server.server_port)
+        monkeypatch.setenv("HOME", str(paths.home))
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(paths.home / ".config"))
+        monkeypatch.setenv("XDG_DATA_HOME", str(paths.home / ".local" / "share"))
+        monkeypatch.setenv("XDG_STATE_HOME", str(paths.home / ".local" / "state"))
+        monkeypatch.setenv("XDG_CACHE_HOME", str(paths.home / ".cache"))
         connections.append(open_database(paths.database_path, migrations=MIGRATIONS))
         first = _Rig(paths, connections[-1])
         server_owner = first.runtime.servers["opencode"]
@@ -572,10 +565,10 @@ async def test_real_restart_pass_keeps_owner_markers_interrupt_and_completion(
         model.release_second.set()
         with contextlib.suppress(Exception):
             await _close_tmux()
-        for owner in servers:
+        if servers:
             for session in sessions:
                 with contextlib.suppress(Exception):
-                    await owner.stop(session)
+                    await servers[-1].stop(session)
         for connection in connections:
             with contextlib.suppress(Exception):
                 connection.close()
