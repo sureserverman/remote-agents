@@ -511,6 +511,10 @@ class OpenCodePairing:
             revoked = False
         return route_disabled and revoked
 
+    def _remote_exposure_allowed(self) -> bool:
+        """Production guard; only the test-only qualification subclass overrides this."""
+        return REMOTE_EXPOSURE_QUALIFIED
+
     async def pair(self, *, remote: bool, confirmed: bool = False) -> PairingLink | None:
         async with self._mutation_slot():
             before = await self.reading()
@@ -521,7 +525,7 @@ class OpenCodePairing:
             ):
                 return None
             if remote:
-                if not REMOTE_EXPOSURE_QUALIFIED:
+                if not self._remote_exposure_allowed():
                     return None
                 if not confirmed:
                     # A previous remote pairing or stored consent never replaces this

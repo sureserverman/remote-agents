@@ -942,3 +942,46 @@ def _revoke_handler(
         _write(state, _state_document(password="new-password"))
         return 0, f"{_URL}\n"
     return 1, ""
+
+
+async def test_qualification_subclass_is_the_only_path_that_issues_a_remote_link(
+    layout: tuple[Path, Path],
+) -> None:
+    """Doubles first: production refuses, the OD-11 test-only subclass exercises the route."""
+    from opencode_pairing_qualification import QualificationOpenCodePairing
+
+    settings, state = layout
+    _write(settings, {"disabled": False})
+    _write(state, _state_document())
+    runner = Runner(handler=_serving_handler(settings, state))
+    production = _pairing(settings, state, runner)
+    assert await production.pair(remote=True, confirmed=True) is None
+    assert all(call[1:2] != ("pair",) for call in runner.calls)
+
+    qualifier_runner = Runner(handler=_serving_handler(settings, state))
+    qualifier = QualificationOpenCodePairing(
+        Path("/tools/opencode"),
+        settings,
+        state_path=state,
+        run=qualifier_runner,
+        probe=qualifier_runner.probe,
+        listener=qualifier_runner.listener,
+    )
+    link = await qualifier.pair(remote=True, confirmed=True)
+    assert link is not None and link.url == _LINK
+    assert ("pair", "--remote", "--yes") in [call[1:] for call in qualifier_runner.calls]
+    # The qualification path still requires fresh confirmation and a valid cleanup path.
+    _write(settings, {"disabled": False})
+    assert await qualifier.pair(remote=True) is None
+    blocked_runner = Runner(handler=_serving_handler(settings, state))
+    blocked = QualificationOpenCodePairing(
+        Path("/tools/opencode"),
+        settings,
+        state_path=state,
+        run=blocked_runner,
+        probe=blocked_runner.probe,
+        listener=blocked_runner.listener,
+        cleanup_check=lambda: False,
+    )
+    assert await blocked.pair(remote=True, confirmed=True) is None
+    assert all(call[1:2] != ("pair",) for call in blocked_runner.calls)

@@ -49,8 +49,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from opencode_pairing_qualification import QualificationOpenCodePairing
 
-from remote_agents.adapters.agents.opencode.pairing import OpenCodePairing
 from remote_agents.application.host_remote_control import pairing_link_is_local
 
 pytestmark = pytest.mark.live_acceptance
@@ -191,7 +191,8 @@ async def test_authorized_internet_pairing_reaches_and_revokes() -> None:
     }
     settings = home / ".config" / "opencode" / "service.json"
     settings.parent.mkdir(parents=True, exist_ok=True)
-    pairing = OpenCodePairing(executable, settings, environment=environment)
+    # Only after every disposable-host prerequisite above passed; production guard untouched.
+    pairing = QualificationOpenCodePairing(executable, settings, environment=environment)
     started = False
     link = None
     failure: BaseException | None = None
