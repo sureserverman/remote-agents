@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from dataclasses import asdict
 from datetime import UTC, datetime
 
 import pytest
@@ -27,9 +28,11 @@ from remote_agents.adapters.agents.protocols import ProtocolError
 from remote_agents.application.errors import DuplicateCommandError
 from remote_agents.application.host_remote_control import (
     TOGGLE_WAIT_SECONDS,
+    HostPairingService,
     HostRemoteControlCommand,
     HostRemoteControlService,
     PairCommand,
+    PairingAction,
 )
 from remote_agents.application.reconcile import SessionLocks
 from remote_agents.domain.remote_control import (
@@ -38,7 +41,18 @@ from remote_agents.domain.remote_control import (
     PairingCode,
     RemoteControlState,
 )
+from remote_agents.ports.host_pairing import (
+    PairingFailure,
+    PairingLink,
+    PairingReading,
+    PairingState,
+    RemoteRouteState,
+    ServiceAvailability,
+    ServiceConfiguration,
+    ServiceIdentity,
+)
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
+from remote_agents.ports.provider_errors import ProviderUnavailable
 
 EXPIRES = datetime(2026, 9, 3, 12, 0, tzinfo=UTC)
 
@@ -467,3 +481,425 @@ async def test_a_failed_pair_still_burns_its_key() -> None:
     assert store.claims == {"pair-1"}
     with pytest.raises(DuplicateCommandError):
         await subject.pair(PairCommand("pair-1"))
+
+
+# ------------------------------------------------------- OpenCode host pairing service
+
+_URL = "http://127.0.0.1:49374"
+
+
+def _identity() -> ServiceIdentity:
+    return ServiceIdentity(
+        verified=True,
+        service_id="svc-1",
+        version="2.5.1",
+        pid=4242,
+        url=_URL,
+    )
+
+
+def _reading(
+    *,
+    state: PairingState = PairingState.SERVING,
+    configured: ServiceConfiguration = ServiceConfiguration.ENABLED,
+    availability: ServiceAvailability = ServiceAvailability.SERVING,
+    route: RemoteRouteState = RemoteRouteState.NONE,
+    verified: bool = True,
+) -> PairingReading:
+    return PairingReading(
+        state,
+        route is RemoteRouteState.CONFIGURED,
+        configured=configured,
+        availability=availability,
+        route=route,
+        identity=_identity() if verified else None,
+    )
+
+
+def _serving(route: RemoteRouteState = RemoteRouteState.NONE) -> PairingReading:
+    state = PairingState.BROKEN_ROUTE if route is RemoteRouteState.BROKEN else PairingState.SERVING
+    return _reading(state=state, route=route)
+
+
+def _stopped() -> PairingReading:
+    return _reading(
+        state=PairingState.STOPPED,
+        availability=ServiceAvailability.STOPPED,
+        verified=False,
+    )
+
+
+class FakePairing:
+    """A scripted HostPairing boundary recording every call and its fresh confirmation."""
+
+    def __init__(self, reading: PairingReading) -> None:
+        self.current = reading
+        self.calls: list[object] = []
+        self.read_count = 0
+        self.cleanup = True
+        self.cleanup_calls = 0
+        self.raise_reading: Exception | None = None
+        self.after_reading: PairingReading | None = None
+        self.pair_after: PairingReading | None = None
+        self.enable_ok = True
+        self.disable_ok = True
+        self.disable_route_ok = True
+        self.revoke_ok = True
+        self.link: PairingLink | None = PairingLink(_URL + "/auth/connect/token-redacted")
+
+    async def reading(self) -> PairingReading:
+        self.calls.append("reading")
+        self.read_count += 1
+        if self.raise_reading is not None:
+            raise self.raise_reading
+        return self.current
+
+    async def cleanup_ready(self) -> bool:
+        self.cleanup_calls += 1
+        return self.cleanup
+
+    async def enable(self) -> bool:
+        self.calls.append("enable")
+        if self.enable_ok:
+            if self.after_reading is not None:
+                self.current = self.after_reading
+            return True
+        return False
+
+    async def disable(self) -> bool:
+        self.calls.append("disable")
+        if self.disable_ok:
+            if self.after_reading is not None:
+                self.current = self.after_reading
+            return True
+        return False
+
+    async def pair(self, *, remote: bool, confirmed: bool = False) -> PairingLink | None:
+        self.calls.append(("pair", remote, confirmed))
+        if self.link is None:
+            return None
+        if self.pair_after is not None:
+            self.current = self.pair_after
+        return self.link
+
+    async def disable_route(self) -> bool:
+        self.calls.append("disable_route")
+        if self.disable_route_ok:
+            if self.after_reading is not None:
+                self.current = self.after_reading
+            return True
+        return False
+
+    async def revoke_clients(self) -> bool:
+        self.calls.append("revoke_clients")
+        if self.revoke_ok:
+            if self.after_reading is not None:
+                self.current = self.after_reading
+            return True
+        return False
+
+
+def _pairing_service(
+    fake: FakePairing, store: Store | None = None
+) -> tuple[HostPairingService, Store]:
+    actual_store = store or Store()
+    return HostPairingService(fake, actual_store, SessionLocks()), actual_store
+
+
+def _mutations(fake: FakePairing) -> list[object]:
+    return [call for call in fake.calls if call not in {"reading"}]
+
+
+async def test_pairing_proposals_are_read_only_and_name_their_impact() -> None:
+    serving = _serving()
+    stopped = _stopped()
+    cases = [
+        (stopped, PairingAction.START_SERVICE, {"starts_shared_service"}),
+        (serving, PairingAction.STOP_SERVICE, {"stops_shared_service", "disconnects_clients"}),
+        (serving, PairingAction.PAIR_LOCAL, {"issues_credential"}),
+        (serving, PairingAction.PAIR_REMOTE, {"exposes_host_to_internet", "issues_credential"}),
+        (serving, PairingAction.REVOKE_CLIENTS, {"revokes_granted_access"}),
+        (
+            _serving(RemoteRouteState.CONFIGURED),
+            PairingAction.DISABLE_ROUTE,
+            {"disables_remote_route"},
+        ),
+    ]
+    for reading, action, expected in cases:
+        fake = FakePairing(reading)
+        service, store = _pairing_service(fake)
+        proposal = await service.propose(action)
+        assert proposal.allowed is True
+        assert proposal.refusal is None
+        assert {name for name, value in asdict(proposal.impact).items() if value} >= expected
+        assert _mutations(fake) == [], "a proposal must not drive the boundary"
+        assert store.claims == set()
+
+
+async def test_disabled_malformed_foreign_broken_route_and_unverified_cleanup_refuse() -> None:
+    cases: list[tuple[PairingReading, PairingAction, PairingFailure, bool]] = [
+        (
+            _reading(
+                state=PairingState.DISABLED,
+                configured=ServiceConfiguration.DISABLED,
+                availability=ServiceAvailability.STOPPED,
+                verified=False,
+            ),
+            PairingAction.START_SERVICE,
+            PairingFailure.DISABLED_CONFIGURATION,
+            True,
+        ),
+        (
+            _reading(
+                state=PairingState.UNREADABLE,
+                configured=ServiceConfiguration.UNREADABLE,
+                availability=ServiceAvailability.UNREADABLE,
+                route=RemoteRouteState.UNREADABLE,
+                verified=False,
+            ),
+            PairingAction.PAIR_LOCAL,
+            PairingFailure.UNREADABLE_STATE,
+            True,
+        ),
+        (
+            _reading(
+                state=PairingState.FOREIGN_LISTENER,
+                availability=ServiceAvailability.FOREIGN_LISTENER,
+                verified=False,
+            ),
+            PairingAction.START_SERVICE,
+            PairingFailure.FOREIGN_LISTENER,
+            True,
+        ),
+        (
+            _reading(
+                state=PairingState.STOPPED,
+                availability=ServiceAvailability.STOPPED,
+                verified=False,
+            ),
+            PairingAction.PAIR_LOCAL,
+            PairingFailure.SERVICE_NOT_SERVING,
+            True,
+        ),
+        (
+            _serving(RemoteRouteState.BROKEN),
+            PairingAction.PAIR_REMOTE,
+            PairingFailure.ROUTE_NOT_VALID,
+            True,
+        ),
+        (
+            _serving(),
+            PairingAction.PAIR_REMOTE,
+            PairingFailure.CLEANUP_UNVERIFIED,
+            False,
+        ),
+    ]
+    for reading, action, expected, cleanup in cases:
+        fake = FakePairing(reading)
+        fake.cleanup = cleanup
+        service, store = _pairing_service(fake)
+        proposal = await service.propose(action)
+        assert proposal.allowed is False
+        assert proposal.refusal is expected
+        outcome = await service.confirm(proposal, idempotency_key="key", confirmed=True)
+        assert outcome.refusal is expected
+        assert outcome.succeeded is False
+        assert _mutations(fake) == []
+        assert store.claims == set(), "a refused transition must not burn its key"
+
+
+async def test_a_stale_proposal_never_mutates_or_reports_success() -> None:
+    fake = FakePairing(_stopped())
+    service, store = _pairing_service(fake)
+    proposal = await service.propose(PairingAction.START_SERVICE)
+    assert proposal.allowed is True
+    fake.current = _serving()
+
+    outcome = await service.confirm(proposal, idempotency_key="stale-key", confirmed=True)
+
+    assert outcome.refusal is PairingFailure.STALE_STATE
+    assert outcome.succeeded is False
+    assert _mutations(fake) == []
+    assert store.claims == set()
+
+
+async def test_failed_transitions_never_report_false_success() -> None:
+    start_fake = FakePairing(_stopped())
+    start_service, start_store = _pairing_service(start_fake)
+    start_proposal = await start_service.propose(PairingAction.START_SERVICE)
+    start_outcome = await start_service.confirm(
+        start_proposal, idempotency_key="start-key", confirmed=True
+    )
+    assert start_outcome.refusal is PairingFailure.MUTATION_FAILED
+    assert start_outcome.succeeded is False
+    assert "enable" in start_fake.calls
+    assert start_store.claims == {"start-key"}
+
+    stop_fake = FakePairing(_serving())
+    stop_service, _ = _pairing_service(stop_fake)
+    stop_proposal = await stop_service.propose(PairingAction.STOP_SERVICE)
+    stop_outcome = await stop_service.confirm(
+        stop_proposal, idempotency_key="stop-key", confirmed=True
+    )
+    assert stop_outcome.refusal is PairingFailure.MUTATION_FAILED
+    assert stop_outcome.succeeded is False
+
+    pair_fake = FakePairing(_serving())
+    pair_fake.pair_after = _stopped()
+    pair_service, _ = _pairing_service(pair_fake)
+    pair_proposal = await pair_service.propose(PairingAction.PAIR_LOCAL)
+    pair_outcome = await pair_service.confirm(
+        pair_proposal, idempotency_key="pair-key", confirmed=True
+    )
+    assert pair_outcome.refusal is PairingFailure.MUTATION_FAILED
+    assert pair_outcome.succeeded is False
+    assert pair_outcome.link is None
+
+
+async def test_every_remote_exposure_needs_a_fresh_confirmed_decision() -> None:
+    fake = FakePairing(_serving(RemoteRouteState.CONFIGURED))
+    service, store = _pairing_service(fake)
+    first = await service.propose(PairingAction.PAIR_REMOTE)
+
+    cancelled = await service.confirm(first, idempotency_key="key-1", confirmed=False)
+    assert cancelled.refusal is PairingFailure.NOT_CONFIRMED
+    assert store.claims == set()
+    assert not any(isinstance(call, tuple) for call in fake.calls)
+
+    done = await service.confirm(first, idempotency_key="key-1", confirmed=True)
+    assert done.succeeded is True
+    assert done.link is not None
+    assert store.claims == {"key-1"}
+
+    second = await service.propose(PairingAction.PAIR_REMOTE)
+    again = await service.confirm(second, idempotency_key="key-2", confirmed=False)
+    assert again.refusal is PairingFailure.NOT_CONFIRMED
+    assert store.claims == {"key-1"}
+    pair_calls = [call for call in fake.calls if isinstance(call, tuple)]
+    assert pair_calls == [("pair", True, True)]
+    done_again = await service.confirm(second, idempotency_key="key-2", confirmed=True)
+    assert done_again.succeeded is True
+    assert store.claims == {"key-1", "key-2"}
+    assert [call for call in fake.calls if isinstance(call, tuple)] == [
+        ("pair", True, True),
+        ("pair", True, True),
+    ]
+
+
+async def test_cancel_invokes_no_mutation_claim_or_reread() -> None:
+    fake = FakePairing(_stopped())
+    service, store = _pairing_service(fake)
+    proposal = await service.propose(PairingAction.START_SERVICE)
+    reads_before = fake.read_count
+
+    outcome = await service.confirm(proposal, idempotency_key="cancel-key", confirmed=False)
+
+    assert outcome.refusal is PairingFailure.NOT_CONFIRMED
+    assert outcome.succeeded is False
+    assert fake.read_count == reads_before
+    assert _mutations(fake) == []
+    assert store.claims == set()
+
+
+async def test_remote_cleanup_is_rechecked_at_confirmation() -> None:
+    fake = FakePairing(_serving(RemoteRouteState.CONFIGURED))
+    service, store = _pairing_service(fake)
+    proposal = await service.propose(PairingAction.PAIR_REMOTE)
+    assert proposal.allowed is True
+    fake.cleanup = False
+
+    outcome = await service.confirm(proposal, idempotency_key="key", confirmed=True)
+
+    assert outcome.refusal is PairingFailure.CLEANUP_UNVERIFIED
+    assert _mutations(fake) == []
+    assert store.claims == set()
+
+
+async def test_a_duplicate_confirmation_runs_once() -> None:
+    fake = FakePairing(_serving())
+    service, store = _pairing_service(fake)
+    proposal = await service.propose(PairingAction.PAIR_LOCAL)
+
+    first = await service.confirm(proposal, idempotency_key="same-key", confirmed=True)
+    assert first.succeeded is True
+    with pytest.raises(DuplicateCommandError):
+        await service.confirm(proposal, idempotency_key="same-key", confirmed=True)
+
+    pairs = [call for call in fake.calls if isinstance(call, tuple)]
+    assert pairs == [("pair", False, True)]
+    assert store.claims == {"same-key"}
+
+
+async def test_route_disablement_and_client_revocation_have_distinct_outcomes() -> None:
+    route_fake = FakePairing(_serving(RemoteRouteState.CONFIGURED))
+    route_fake.after_reading = _serving(RemoteRouteState.NONE)
+    route_service, _ = _pairing_service(route_fake)
+    route_proposal = await route_service.propose(PairingAction.DISABLE_ROUTE)
+    assert route_proposal.impact.disables_remote_route is True
+    assert route_proposal.impact.revokes_granted_access is False
+    route_outcome = await route_service.confirm(
+        route_proposal, idempotency_key="route-key", confirmed=True
+    )
+    assert route_outcome.succeeded is True
+    assert route_outcome.reading.route is RemoteRouteState.NONE
+    assert "disable_route" in route_fake.calls
+
+    stuck_route = FakePairing(_serving(RemoteRouteState.CONFIGURED))
+    stuck_service, _ = _pairing_service(stuck_route)
+    stuck_proposal = await stuck_service.propose(PairingAction.DISABLE_ROUTE)
+    stuck_outcome = await stuck_service.confirm(
+        stuck_proposal, idempotency_key="stuck-key", confirmed=True
+    )
+    assert stuck_outcome.refusal is PairingFailure.ROUTE_NOT_VALID
+
+    revoke_fake = FakePairing(_serving())
+    revoke_service, _ = _pairing_service(revoke_fake)
+    revoke_proposal = await revoke_service.propose(PairingAction.REVOKE_CLIENTS)
+    assert revoke_proposal.impact.revokes_granted_access is True
+    assert revoke_proposal.impact.disables_remote_route is False
+    revoke_outcome = await revoke_service.confirm(
+        revoke_proposal, idempotency_key="revoke-key", confirmed=True
+    )
+    assert revoke_outcome.succeeded is True
+    assert "revoke_clients" in revoke_fake.calls
+
+    failed_revoke = FakePairing(_serving())
+    failed_revoke.revoke_ok = False
+    failed_service, _ = _pairing_service(failed_revoke)
+    failed_proposal = await failed_service.propose(PairingAction.REVOKE_CLIENTS)
+    failed_outcome = await failed_service.confirm(
+        failed_proposal, idempotency_key="failed-key", confirmed=True
+    )
+    assert failed_outcome.refusal is PairingFailure.MUTATION_FAILED
+
+
+async def test_a_reading_that_raises_is_unreadable_not_an_exception() -> None:
+    fake = FakePairing(_serving())
+    fake.raise_reading = ProviderUnavailable("opencode will not answer")
+    service, store = _pairing_service(fake)
+
+    reading = await service.reading()
+
+    assert reading.state is PairingState.UNREADABLE
+    assert reading.configured is ServiceConfiguration.UNREADABLE
+    assert reading.availability is ServiceAvailability.UNREADABLE
+    assert reading.route is RemoteRouteState.UNREADABLE
+    proposal = await service.propose(PairingAction.START_SERVICE)
+    assert proposal.allowed is False
+    assert proposal.refusal is PairingFailure.UNREADABLE_STATE
+    assert store.claims == set()
+
+
+async def test_a_confirmation_rechecks_freshness_before_claiming() -> None:
+    fake = FakePairing(_serving())
+    service, store = _pairing_service(fake)
+    proposal = await service.propose(PairingAction.PAIR_LOCAL)
+    fake.current = _reading(
+        state=PairingState.DISABLED,
+        configured=ServiceConfiguration.DISABLED,
+        availability=ServiceAvailability.SERVING,
+    )
+    outcome = await service.confirm(proposal, idempotency_key="fresh", confirmed=True)
+    assert outcome.refusal is PairingFailure.STALE_STATE
+    assert _mutations(fake) == []
+    assert store.claims == set()

@@ -48,6 +48,7 @@ from typing import Any
 
 import pytest
 
+from remote_agents.adapters.agents.opencode.pairing import OpenCodePairing
 from remote_agents.adapters.agents.opencode.server import OpenCodeServer
 from remote_agents.adapters.agents.registry import install_agent_hooks
 from remote_agents.adapters.tmux.profiles import build_launch_profile
@@ -61,6 +62,7 @@ pytestmark = pytest.mark.live_acceptance
 VERSION = "opencode v2.5.1"
 FIXED_PORT = 49374
 INNER_ARGUMENT = "--pairing-scope-inner"
+REVOCATION_ARGUMENT = "--pairing-revocation-inner"
 
 
 def test_host_pairing_reaches_only_the_shared_service(tmp_path: Path) -> None:
@@ -123,6 +125,70 @@ def test_host_pairing_reaches_only_the_shared_service(tmp_path: Path) -> None:
         )
     summary = json.loads(result_path.read_text(encoding="utf-8"))
     _assert_summary(summary)
+
+
+def test_revocation_procedure_works_in_isolation(tmp_path: Path) -> None:
+    """Prove the provider-specific route disablement and client revocation in isolation."""
+    if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1" or not shutil.which("opencode"):
+        pytest.skip("requires live acceptance and installed OpenCode 2")
+    executable = Path(shutil.which("opencode") or "")
+    version = subprocess.run(
+        [executable, "--version"], capture_output=True, text=True, check=True, timeout=10
+    ).stdout.strip()
+    if version != VERSION:
+        pytest.skip(f"requires {VERSION}, found {version}")
+    isolated = shutil.which("bwrap")
+    if isolated is None:
+        pytest.fail(
+            "bubblewrap is required to isolate the OpenCode fixed port before revocation "
+            "qualification; refusing to contact the host service"
+        )
+    result_path = tmp_path / "revocation.json"
+    command = [
+        isolated,
+        "--unshare-net",
+        "--unshare-pid",
+        "--die-with-parent",
+        "--ro-bind",
+        "/",
+        "/",
+        "--bind",
+        str(tmp_path),
+        str(tmp_path),
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        sys.executable,
+        str(Path(__file__).resolve()),
+        REVOCATION_ARGUMENT,
+        str(result_path),
+    ]
+    environment = {
+        key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL") if key in os.environ
+    } | {"HOME": str(tmp_path), "TMPDIR": str(tmp_path), "PYTHONDONTWRITEBYTECODE": "1"}
+    completed = subprocess.run(
+        command, env=environment, capture_output=True, text=True, timeout=120, check=False
+    )
+    if completed.returncode != 0:
+        pytest.fail(
+            "isolated revocation probe failed without printing secrets:\n"
+            + completed.stderr[-4000:]
+        )
+    summary = json.loads(result_path.read_text(encoding="utf-8"))
+    assert summary["measured_version"] == VERSION
+    assert summary["started_from_stopped"] is True
+    assert summary["enable_verified_serving"] is True
+    assert summary["granted_token_before_restart"] == 200
+    assert summary["stop_does_not_revoke"] is True
+    assert summary["route_disablement_verified"] is True
+    assert summary["route_absent_after_disablement"] is True
+    assert summary["route_disablement_keeps_service_serving"] is True
+    assert summary["revoke_clients_verified"] is True
+    assert summary["new_password_differs"] is True
+    assert summary["old_token_after_revocation"] == 401
+    assert summary["old_password_after_revocation"] == 401
+    assert summary["new_password_after_revocation"] == 200
 
 
 def _assert_summary(summary: dict[str, Any]) -> None:
@@ -1214,6 +1280,151 @@ async def _run_scope(root: Path) -> dict[str, Any]:
         model.server_close()
 
 
+async def _run_revocation(root: Path) -> dict[str, Any]:
+    if root.exists():
+        shutil.rmtree(root)
+    root.mkdir(parents=True)
+    home = root / "home"
+    project = root / "project"
+    home.mkdir(parents=True)
+    project.mkdir()
+    tmp = root / "tmp"
+    tmp.mkdir()
+    base_environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("REMOTE_AGENTS_", "OPENCODE_"))
+        and key.lower() not in ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
+    }
+    base_environment |= {
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "XDG_DATA_HOME": str(home / ".local" / "share"),
+        "XDG_STATE_HOME": str(home / ".local" / "state"),
+        "XDG_CACHE_HOME": str(home / ".cache"),
+        "TMPDIR": str(tmp),
+        "PATH": os.environ["PATH"],
+        "TERM": "xterm-256color",
+        "LANG": "C.UTF-8",
+    }
+    executable = Path(shutil.which("opencode") or "")
+    if not executable:
+        raise _ScopeFailure("opencode is not on PATH inside the isolated namespace")
+    version = subprocess.run(
+        [executable, "--version"],
+        cwd=root,
+        env=base_environment,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    ).stdout.strip()
+    if version != VERSION:
+        raise _ScopeFailure(f"measured version changed inside isolation: {version}")
+    fixed_port = socket.socket()
+    try:
+        fixed_port.bind(("127.0.0.1", FIXED_PORT))
+    except OSError as error:
+        raise _ScopeFailure(
+            "fixed port 49374 is occupied inside the isolated namespace; refusing to "
+            "contact an existing service"
+        ) from error
+    finally:
+        fixed_port.close()
+    settings = home / ".config" / "opencode" / "service.json"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    (settings.parent / "opencode.json").write_text("{}\n", encoding="utf-8")
+    pairing = OpenCodePairing(executable, settings, environment=base_environment)
+    shared_url = f"http://127.0.0.1:{FIXED_PORT}"
+    secrets: set[str] = set()
+    try:
+        reading = await pairing.reading()
+        started_from_stopped = reading.state.value == "stopped"
+        enabled = await pairing.enable()
+        after_enable = await pairing.reading()
+        enable_verified = (
+            enabled
+            and after_enable.availability.value == "serving"
+            and after_enable.identity_verified
+        )
+        link = await pairing.pair(remote=False)
+        if link is None:
+            raise _ScopeFailure("local pair returned no link after a verified serving read")
+        secrets.add(link.url)
+        redeem_status, redeemed = _http(link.url, headers={"Accept": "application/json"})
+        if redeem_status != 200 or not isinstance(redeemed, dict):
+            raise _ScopeFailure("pair link redemption failed")
+        token = redeemed.get("token")
+        if not isinstance(token, str) or not token:
+            raise _ScopeFailure("pair link redemption returned no token")
+        secrets.add(token)
+        token_before = _http(f"{shared_url}/api/session", password=token)[0]
+        stopped = await pairing.disable()
+        reenabled = await pairing.enable()
+        token_after_stop_restart = _http(f"{shared_url}/api/session", password=token)[0]
+        stop_does_not_revoke = (
+            stopped and reenabled and token_before == 200 and token_after_stop_restart == 200
+        )
+        # Route disablement: store a provider-shaped route, let the adapter clear it and
+        # verify both the settings and the serving service came back.
+        document = json.loads(settings.read_text(encoding="utf-8"))
+        document["remote"] = {"route": "isolated-route"}
+        settings.write_text(json.dumps(document), encoding="utf-8")
+        route_disable_verified = await pairing.disable_route()
+        after_route = await pairing.reading()
+        route_absent = "remote" not in json.loads(settings.read_text(encoding="utf-8"))
+        route_keeps_serving = (
+            after_route.availability.value == "serving" and after_route.identity_verified
+        )
+        # Client revocation: rotate the password and verify old credentials fail, new works.
+        before_revoke = json.loads(settings.read_text(encoding="utf-8"))
+        old_password = before_revoke.get("password")
+        if not isinstance(old_password, str) or not old_password:
+            raise _ScopeFailure("serving service wrote no password to rotate")
+        secrets.add(old_password)
+        revoked = await pairing.revoke_clients()
+        after_revoke = await pairing.reading()
+        final = json.loads(settings.read_text(encoding="utf-8"))
+        new_password = final.get("password")
+        if isinstance(new_password, str) and new_password:
+            secrets.add(new_password)
+        new_differs = isinstance(new_password, str) and new_password != old_password
+        old_token_status = _http(f"{shared_url}/api/session", password=token)[0]
+        old_password_status = _http(f"{shared_url}/api/session", password=old_password)[0]
+        new_password_status = (
+            _http(f"{shared_url}/api/session", password=new_password)[0]
+            if isinstance(new_password, str)
+            else 0
+        )
+        summary = {
+            "measured_version": version,
+            "started_from_stopped": started_from_stopped,
+            "enable_verified_serving": enable_verified,
+            "granted_token_before_restart": token_before,
+            "stop_does_not_revoke": stop_does_not_revoke,
+            "route_disablement_verified": route_disable_verified,
+            "route_absent_after_disablement": route_absent,
+            "route_disablement_keeps_service_serving": route_keeps_serving,
+            "revoke_clients_verified": revoked
+            and after_revoke.availability.value == "serving"
+            and after_revoke.identity_verified,
+            "new_password_differs": new_differs,
+            "old_token_after_revocation": old_token_status,
+            "old_password_after_revocation": old_password_status,
+            "new_password_after_revocation": new_password_status,
+        }
+        serialized = json.dumps(summary)
+        leaked = [secret for secret in secrets if secret and secret in serialized]
+        if leaked:
+            raise _ScopeFailure(f"redaction guard caught {len(leaked)} secrets in the summary")
+        return summary
+    finally:
+        try:
+            await pairing.disable()
+        except Exception:
+            pass
+
+
 def _inner(result_path: Path) -> int:
     try:
         summary = asyncio.run(_run_scope(result_path.parent / "scope"))
@@ -1224,7 +1435,19 @@ def _inner(result_path: Path) -> int:
     return 0
 
 
+def _inner_revocation(result_path: Path) -> int:
+    try:
+        summary = asyncio.run(_run_revocation(result_path.parent / "revocation"))
+    except Exception as error:  # noqa: BLE001 - top-level probe reports failure, no secrets
+        print(f"revocation probe failed: {type(error).__name__}: {error}", file=sys.stderr)
+        return 1
+    result_path.write_text(json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8")
+    return 0
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == INNER_ARGUMENT:
         raise SystemExit(_inner(Path(sys.argv[2])))
+    if len(sys.argv) == 3 and sys.argv[1] == REVOCATION_ARGUMENT:
+        raise SystemExit(_inner_revocation(Path(sys.argv[2])))
     raise SystemExit("this module is run by pytest, not directly")

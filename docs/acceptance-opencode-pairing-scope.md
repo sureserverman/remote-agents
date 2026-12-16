@@ -69,3 +69,38 @@ sessions on the shared service would not.
 - A provider-supported authenticated bridge from host pairing to an owned server. This note
   establishes that the provider does not have one on 2.5.1; managed-phone parity stays held
   until a reviewed architecture decision changes the scope or the provider adds a route.
+
+## Provider behavior after enabling remote access, and revocation
+
+Measured in the same isolated network namespace and private HOME on `opencode v2.5.1`
+(disposable state only; no owner credentials, route or machine-wide service):
+
+| Operation | Provider command | Observed effect | What it is not |
+|---|---|---|---|
+| Route disablement | `opencode service set remote false` | Removes the `remote` key from `$XDG_CONFIG_HOME/opencode/service.json` (also when the service was running); the next start has no route to expose. The adapter restarts a serving service so a live tunnel is dropped too, then re-reads `route == none`. | Does not stop the service, rotate the password or settle existing grants by itself. |
+| Client revocation | `opencode service unset password`, then `opencode service restart` (or next `service start`) | The provider writes a new random 43-character password to `service.json`. The previously granted token answers **401**, the old password answers **401**, the new password answers **200**. The adapter compares old and new before reporting success. | Does not remove the stored remote route (do both for external cleanup). `service set password <value>` would pass a secret in argv, so the adapter uses unset + restart instead. |
+| Stopping the process | `opencode service stop` | The listener stops; the stored route and password remain unchanged. After a later start, a previously granted token still answers **200** (measured earlier: token survived a service restart; its stateless lifetime is about 400 days). | **Not revocation.** Stopping is not enough to revoke a paired client or disable the route. |
+
+Other provider facts the adapter relies on:
+
+- `opencode service start` starts the background service even when `service.json` carries
+  `"disabled": true`; the adapter refuses Start while the configuration is disabled and
+  never mutates that setting. A disabled service also refuses `opencode pair` until the
+  operator unsets it.
+- A foreign process listening on port 49374 makes `service status` print `stopped` and
+  `service start` return without a verified service. The adapter checks the listener and the
+  recorded identity (`$XDG_STATE_HOME/opencode/service.json`, verified by
+  `GET /api/info` matching pid and version) and reports `foreign_listener`, never `serving`
+  or a successful start.
+- `service.json` and the state record are read with bounded size; every provider command
+  receives an allowlisted environment (no owner session identity, token or unrelated
+  variables) and its output is capped and never logged.
+- Before minting a remote link the adapter requires fresh `confirmed=True` on that call, a
+  verified serving identity, a non-broken route, and `cleanup_ready()` (writable config/state
+  paths and an executable invocation available). No credential is returned when any is
+  missing or when the re-read after the provider command does not show a valid configured
+  route and verified service.
+
+`tests/live/test_opencode_pairing_scope.py` pins these observations inside bubblewrap, and
+`tests/unit/adapters/agents/opencode/test_pairing.py` plus the host-pairing service tests pin
+the decisions, readback checks, serialization and fresh-confirmation rules without a service.

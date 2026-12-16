@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from dataclasses import dataclass
+from enum import StrEnum
 
 from remote_agents.application.errors import DuplicateCommandError
 from remote_agents.application.reconcile import SessionLocks
@@ -34,6 +35,16 @@ from remote_agents.domain.remote_control import (
     HostRemoteControlStatus,
     PairingCode,
     RemoteControlState,
+)
+from remote_agents.ports.host_pairing import (
+    HostPairing,
+    PairingFailure,
+    PairingLink,
+    PairingReading,
+    PairingState,
+    RemoteRouteState,
+    ServiceAvailability,
+    ServiceConfiguration,
 )
 from remote_agents.ports.host_remote_control import DaemonGuard, HostRemoteControl
 from remote_agents.ports.provider_errors import ProviderUnavailable
@@ -267,3 +278,384 @@ class HostRemoteControlService:
             if not await self._store.claim_idempotency_key(command.idempotency_key):
                 raise DuplicateCommandError("host pairing callback was already handled")
             return await self._control.pair()
+
+
+# --------------------------------------------------------------------------- OpenCode pairing
+
+
+class PairingAction(StrEnum):
+    """A host pairing transition an owner can ask for, with its impact in structured flags."""
+
+    START_SERVICE = "start_service"
+    STOP_SERVICE = "stop_service"
+    PAIR_LOCAL = "pair_local"
+    PAIR_REMOTE = "pair_remote"
+    DISABLE_ROUTE = "disable_route"
+    REVOKE_CLIENTS = "revoke_clients"
+
+
+@dataclass(frozen=True, slots=True)
+class PairingImpact:
+    """What a transition changes, as facts a surface words in its own language (DEC-043)."""
+
+    starts_shared_service: bool = False
+    stops_shared_service: bool = False
+    interrupts_shared_service: bool = False
+    disconnects_clients: bool = False
+    exposes_host_to_internet: bool = False
+    disables_remote_route: bool = False
+    revokes_granted_access: bool = False
+    issues_credential: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class PairingProposal:
+    """A read-only description of one intended transition and its impact.
+
+    `allowed=False` carries the structured refusal; nothing is mutated by proposing.
+    """
+
+    action: PairingAction
+    impact: PairingImpact
+    reading: PairingReading
+    allowed: bool
+    refusal: PairingFailure | None
+
+
+@dataclass(frozen=True, slots=True)
+class PairingOutcome:
+    """What actually happened: the fresh reading, optional link, and any refusal."""
+
+    action: PairingAction
+    reading: PairingReading
+    refusal: PairingFailure | None = None
+    link: PairingLink | None = None
+
+    @property
+    def succeeded(self) -> bool:
+        return self.refusal is None
+
+
+def _unreadable_reading() -> PairingReading:
+    return PairingReading(
+        PairingState.UNREADABLE,
+        False,
+        configured=ServiceConfiguration.UNREADABLE,
+        availability=ServiceAvailability.UNREADABLE,
+        route=RemoteRouteState.UNREADABLE,
+    )
+
+
+def _reading_signature(reading: PairingReading) -> tuple[object, ...]:
+    identity = reading.identity
+    return (
+        reading.state,
+        reading.configured,
+        reading.availability,
+        reading.route,
+        reading.remote_route,
+        reading.identity_verified,
+        None
+        if identity is None
+        else (identity.verified, identity.service_id, identity.version, identity.pid, identity.url),
+    )
+
+
+def _impact(action: PairingAction, reading: PairingReading) -> PairingImpact:
+    serving = reading.availability is ServiceAvailability.SERVING
+    if action is PairingAction.START_SERVICE:
+        return PairingImpact(starts_shared_service=True)
+    if action is PairingAction.STOP_SERVICE:
+        return PairingImpact(
+            stops_shared_service=True,
+            interrupts_shared_service=serving,
+            disconnects_clients=serving,
+        )
+    if action is PairingAction.PAIR_LOCAL:
+        return PairingImpact(issues_credential=True)
+    if action is PairingAction.PAIR_REMOTE:
+        return PairingImpact(
+            exposes_host_to_internet=True,
+            issues_credential=True,
+        )
+    if action is PairingAction.DISABLE_ROUTE:
+        return PairingImpact(
+            disables_remote_route=True,
+            interrupts_shared_service=serving,
+            disconnects_clients=serving,
+        )
+    return PairingImpact(
+        revokes_granted_access=True,
+        interrupts_shared_service=serving,
+        disconnects_clients=True,
+    )
+
+
+class HostPairingService:
+    """Coordinate OpenCode's host pairing with claims, freshness and explicit confirmation.
+
+    Reads are unlocked and fail closed to an UNREADABLE reading. A proposal is read-only; a
+    confirmation re-reads the current state, refuses a proposal whose reading went stale, and
+    only then claims its idempotency key and drives the provider boundary. The adapter holds
+    the cross-process file lock around mutations; this service adds the in-process lock and
+    participates in the app's shutdown drain. `confirmed=False` is the Cancel path and never
+    claims a key or calls the boundary.
+    """
+
+    def __init__(
+        self,
+        pairing: HostPairing,
+        store: SessionStore,
+        locks: SessionLocks,
+    ) -> None:
+        self._pairing = pairing
+        self._store = store
+        self._locks = locks
+        self._host_lock = asyncio.Lock()
+
+    async def reading(self) -> PairingReading:
+        try:
+            return await self._pairing.reading()
+        except (ProviderUnavailable, OSError):
+            return _unreadable_reading()
+        except Exception:  # noqa: BLE001 - a reading never raises into a surface
+            return _unreadable_reading()
+
+    async def _cleanup_ready(self) -> bool:
+        try:
+            return bool(await self._pairing.cleanup_ready())
+        except Exception:  # noqa: BLE001 - an unverifiable cleanup is refused
+            return False
+
+    async def propose(self, action: PairingAction) -> PairingProposal:
+        reading = await self.reading()
+        cleanup = (
+            await self._cleanup_ready()
+            if action in {PairingAction.PAIR_REMOTE, PairingAction.REVOKE_CLIENTS}
+            else None
+        )
+        return self._proposal(action, reading, cleanup)
+
+    def _proposal(
+        self,
+        action: PairingAction,
+        reading: PairingReading,
+        cleanup_ok: bool | None,
+    ) -> PairingProposal:
+        impact = _impact(action, reading)
+        refusal = self._refusal(action, reading, cleanup_ok)
+        return PairingProposal(
+            action=action,
+            impact=impact,
+            reading=reading,
+            allowed=refusal is None,
+            refusal=refusal,
+        )
+
+    def _refusal(
+        self,
+        action: PairingAction,
+        reading: PairingReading,
+        cleanup_ok: bool | None,
+    ) -> PairingFailure | None:
+        if reading.state is PairingState.UNREADABLE or (
+            reading.configured is ServiceConfiguration.UNREADABLE
+            or reading.availability is ServiceAvailability.UNREADABLE
+            or reading.route is RemoteRouteState.UNREADABLE
+        ):
+            return PairingFailure.UNREADABLE_STATE
+        if action is PairingAction.START_SERVICE:
+            if reading.configured is ServiceConfiguration.DISABLED:
+                return PairingFailure.DISABLED_CONFIGURATION
+            if reading.availability is ServiceAvailability.FOREIGN_LISTENER:
+                return PairingFailure.FOREIGN_LISTENER
+            if reading.availability is ServiceAvailability.SERVING and reading.identity_verified:
+                return PairingFailure.ALREADY_IN_STATE
+            if reading.availability is ServiceAvailability.STOPPED:
+                return None
+            return PairingFailure.SERVICE_NOT_SERVING
+        if action is PairingAction.STOP_SERVICE:
+            if reading.availability is ServiceAvailability.FOREIGN_LISTENER:
+                return PairingFailure.FOREIGN_LISTENER
+            if reading.availability in {
+                ServiceAvailability.STOPPED,
+                ServiceAvailability.ABSENT,
+            }:
+                return PairingFailure.ALREADY_IN_STATE
+            if reading.availability is ServiceAvailability.SERVING and reading.identity_verified:
+                return None
+            return PairingFailure.SERVICE_NOT_SERVING
+        if action is PairingAction.PAIR_LOCAL:
+            if reading.configured is ServiceConfiguration.DISABLED:
+                return PairingFailure.DISABLED_CONFIGURATION
+            if reading.availability is ServiceAvailability.FOREIGN_LISTENER:
+                return PairingFailure.FOREIGN_LISTENER
+            if (
+                reading.availability is not ServiceAvailability.SERVING
+                or not reading.identity_verified
+            ):
+                return PairingFailure.SERVICE_NOT_SERVING
+            return None
+        if action is PairingAction.PAIR_REMOTE:
+            if reading.configured is ServiceConfiguration.DISABLED:
+                return PairingFailure.DISABLED_CONFIGURATION
+            if reading.availability is ServiceAvailability.FOREIGN_LISTENER:
+                return PairingFailure.FOREIGN_LISTENER
+            if (
+                reading.availability is not ServiceAvailability.SERVING
+                or not reading.identity_verified
+            ):
+                return PairingFailure.SERVICE_NOT_SERVING
+            if reading.route in {
+                RemoteRouteState.BROKEN,
+                RemoteRouteState.UNREADABLE,
+            }:
+                return PairingFailure.ROUTE_NOT_VALID
+            if cleanup_ok is not True:
+                return PairingFailure.CLEANUP_UNVERIFIED
+            return None
+        if action is PairingAction.DISABLE_ROUTE:
+            if reading.route is RemoteRouteState.NONE:
+                return PairingFailure.ALREADY_IN_STATE
+            if reading.availability is ServiceAvailability.FOREIGN_LISTENER:
+                return PairingFailure.FOREIGN_LISTENER
+            return None
+        if reading.availability is ServiceAvailability.FOREIGN_LISTENER:
+            return PairingFailure.FOREIGN_LISTENER
+        if reading.availability is ServiceAvailability.ABSENT:
+            return PairingFailure.SERVICE_NOT_SERVING
+        if action is PairingAction.REVOKE_CLIENTS:
+            if cleanup_ok is not True:
+                return PairingFailure.CLEANUP_UNVERIFIED
+            return None
+        return PairingFailure.MUTATION_FAILED
+
+    async def confirm(
+        self,
+        proposal: PairingProposal,
+        *,
+        idempotency_key: str,
+        confirmed: bool,
+    ) -> PairingOutcome:
+        """Apply a proposed transition only after a fresh explicit confirmation.
+
+        `confirmed=False` is Cancel: it returns NOT_CONFIRMED without reading, claiming or
+        mutating. A proposal whose reading no longer matches is STALE_STATE and mutates
+        nothing. Every remote exposure needs this fresh confirmation on each call, even when
+        the route was already configured by a previous pairing.
+        """
+        if not confirmed:
+            return PairingOutcome(
+                action=proposal.action,
+                reading=proposal.reading,
+                refusal=PairingFailure.NOT_CONFIRMED,
+            )
+        async with self._locks.operation(), self._host_lock:
+            current = await self.reading()
+            if _reading_signature(current) != _reading_signature(proposal.reading):
+                return PairingOutcome(
+                    action=proposal.action,
+                    reading=current,
+                    refusal=PairingFailure.STALE_STATE,
+                )
+            cleanup = (
+                await self._cleanup_ready()
+                if proposal.action in {PairingAction.PAIR_REMOTE, PairingAction.REVOKE_CLIENTS}
+                else None
+            )
+            fresh = self._proposal(proposal.action, current, cleanup)
+            if not fresh.allowed:
+                return PairingOutcome(
+                    action=proposal.action,
+                    reading=current,
+                    refusal=fresh.refusal,
+                )
+            if not await self._store.claim_idempotency_key(idempotency_key):
+                raise DuplicateCommandError("host pairing callback was already handled")
+            link: PairingLink | None = None
+            try:
+                if proposal.action is PairingAction.START_SERVICE:
+                    ok = await self._pairing.enable()
+                elif proposal.action is PairingAction.STOP_SERVICE:
+                    ok = await self._pairing.disable()
+                elif proposal.action is PairingAction.PAIR_LOCAL:
+                    link = await self._pairing.pair(remote=False, confirmed=True)
+                    ok = link is not None
+                elif proposal.action is PairingAction.PAIR_REMOTE:
+                    link = await self._pairing.pair(remote=True, confirmed=True)
+                    ok = link is not None
+                elif proposal.action is PairingAction.DISABLE_ROUTE:
+                    ok = await self._pairing.disable_route()
+                else:
+                    ok = await self._pairing.revoke_clients()
+            except (ProviderUnavailable, OSError):
+                after = await self.reading()
+                return PairingOutcome(
+                    action=proposal.action,
+                    reading=after,
+                    refusal=PairingFailure.MUTATION_FAILED,
+                )
+            after = await self.reading()
+            return self._outcome(proposal.action, after, ok, link)
+
+    def _outcome(
+        self,
+        action: PairingAction,
+        after: PairingReading,
+        ok: bool,
+        link: PairingLink | None,
+    ) -> PairingOutcome:
+        if not ok:
+            refusal = PairingFailure.MUTATION_FAILED
+            if action is PairingAction.START_SERVICE and (
+                after.configured is ServiceConfiguration.DISABLED
+            ):
+                refusal = PairingFailure.DISABLED_CONFIGURATION
+            elif action is PairingAction.START_SERVICE and (
+                after.availability is ServiceAvailability.FOREIGN_LISTENER
+            ):
+                refusal = PairingFailure.FOREIGN_LISTENER
+            return PairingOutcome(action=action, reading=after, refusal=refusal)
+        if action is PairingAction.START_SERVICE:
+            if not (
+                after.configured is ServiceConfiguration.ENABLED
+                and after.availability is ServiceAvailability.SERVING
+                and after.identity_verified
+            ):
+                return PairingOutcome(
+                    action=action,
+                    reading=after,
+                    refusal=PairingFailure.MUTATION_FAILED,
+                )
+        elif action is PairingAction.STOP_SERVICE:
+            if after.availability is not ServiceAvailability.STOPPED:
+                return PairingOutcome(
+                    action=action,
+                    reading=after,
+                    refusal=PairingFailure.MUTATION_FAILED,
+                )
+        elif action in {PairingAction.PAIR_LOCAL, PairingAction.PAIR_REMOTE}:
+            if link is None or not (
+                after.availability is ServiceAvailability.SERVING and after.identity_verified
+            ):
+                return PairingOutcome(
+                    action=action,
+                    reading=after,
+                    refusal=PairingFailure.MUTATION_FAILED,
+                )
+            if action is PairingAction.PAIR_REMOTE and (
+                after.route is not RemoteRouteState.CONFIGURED
+            ):
+                return PairingOutcome(
+                    action=action,
+                    reading=after,
+                    refusal=PairingFailure.ROUTE_NOT_VALID,
+                )
+        elif action is PairingAction.DISABLE_ROUTE:
+            if after.route is not RemoteRouteState.NONE:
+                return PairingOutcome(
+                    action=action,
+                    reading=after,
+                    refusal=PairingFailure.ROUTE_NOT_VALID,
+                )
+        return PairingOutcome(action=action, reading=after, link=link)
