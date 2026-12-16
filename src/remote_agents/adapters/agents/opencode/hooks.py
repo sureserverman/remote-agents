@@ -172,6 +172,7 @@ HOOK_LICENCE = HookLicence(
     ),
     identity=HookIdentity.PAYLOAD_CONVERSATION,
     conversation_root=opencode_session_id,
+    conversation_variable="REMOTE_AGENTS_OPENCODE_SESSION",
     # v1's `session.idle` keeps its pane environment; v2 turn events name the root conversation.
     identity_events=(
         "session.execution.started",
@@ -181,6 +182,8 @@ HOOK_LICENCE = HookLicence(
         "permission.asked",
         "form.created",
     ),
+    # v1 `session.idle` and v1 `permission.asked` (no payload session_id) are legacy pane events.
+    pane_events=("session.idle", "permission.asked"),
 )
 """What OpenCode's activity plugin may record (BL-050); the descriptor's `activity` is this
 value. The event names are dotted, which is why a licence lists events as exact names rather

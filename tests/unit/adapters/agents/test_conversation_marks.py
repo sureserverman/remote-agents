@@ -277,3 +277,46 @@ def test_a_mark_that_cannot_be_read_as_this_id_is_written_as_before(tmp_path: Pa
     target.chmod(0o644)
     marks.record(_SESSION, _PARENT)
     assert stat.S_IMODE(os.lstat(target).st_mode) == 0o600
+
+
+def test_a_failed_adoption_write_keeps_the_predecessor_mark_and_allows_retry(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A failed rename must not forget the only valid conversation mark (review critical 2)."""
+    directory = _spool(tmp_path)
+    marks = FileConversationMarks(directory)
+    marks.record(_SESSION, _PARENT)
+
+    def fail(_source, _target):
+        raise OSError("controlled rename failure")
+
+    monkeypatch.setattr(turn_markers.os, "replace", fail)
+    assert marks.adopt(_SESSION, "ra-successor") is False
+    assert marks.latest(_SESSION) == _PARENT
+    assert marks.latest("ra-successor") is None
+
+    monkeypatch.undo()
+    assert marks.adopt(_SESSION, "ra-successor") is True
+    assert marks.latest("ra-successor") == _PARENT
+    assert marks.latest(_SESSION) is None
+
+
+def test_adoption_returns_false_when_the_new_mark_cannot_be_verified(
+    tmp_path: Path, monkeypatch
+) -> None:
+    directory = _spool(tmp_path)
+    marks = FileConversationMarks(directory)
+    marks.record(_SESSION, _PARENT)
+    real_latest = FileConversationMarks.latest
+    calls = {"target": 0}
+
+    def lying_latest(self, session_id):
+        if session_id == "ra-successor":
+            calls["target"] += 1
+            if calls["target"] == 1:
+                return _CHILD
+        return real_latest(self, session_id)
+
+    monkeypatch.setattr(FileConversationMarks, "latest", lying_latest)
+    assert marks.adopt(_SESSION, "ra-successor") is False
+    assert marks.latest(_SESSION) == _PARENT

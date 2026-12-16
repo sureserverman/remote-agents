@@ -169,11 +169,8 @@ def spool_agent_event(
         roster = (
             None if hook_name is None else read_roster(roster_path(activity_directory, hook_name))
         )
-        session_id = None
-        if roster is None:
-            session_id = safe_session_id(environment.get(SESSION_ID_VARIABLE))
-            if session_id is None:
-                return 0
+        if roster is None and safe_session_id(environment.get(SESSION_ID_VARIABLE)) is None:
+            return 0
         raw = payload.read(MAXIMUM_PAYLOAD_BYTES + 1)
         document = _document(raw)
         if document is not None:
@@ -199,31 +196,73 @@ def spool_agent_event(
             if recovered is not None:
                 document = fields = recovered
         event = fields.get("hook_event_name")
-        if roster is not None:
-            identified = (
-                found is None
-                or not found.identity_events
-                or (isinstance(event, str) and event in found.identity_events)
+        from remote_agents.ports.provider_descriptor import HookIdentity
+
+        session_id = None
+        if roster is None:
+            session_id = safe_session_id(environment.get(SESSION_ID_VARIABLE))
+            if session_id is None:
+                return 0
+            if (
+                found is not None
+                and found.identity is HookIdentity.PAYLOAD_CONVERSATION
+                and isinstance(event, str)
+                and (not found.identity_events or event in found.identity_events)
+                and fields.get("session_id") is not None
+            ):
+                # No service roster on this host's spool: a v2 event names its conversation
+                # root, and the server adapter records which live managed session adopted it.
+                conversation = safe_session_id(fields.get("session_id"))
+                if conversation is not None:
+                    adopted = FileConversationOwners(activity_directory).owner(conversation)
+                    if adopted is not None:
+                        session_id = adopted
+        else:
+            candidate = safe_session_id(environment.get(SESSION_ID_VARIABLE))
+            live_pane = (
+                candidate
+                if candidate is not None and any(entry.session_id == candidate for entry in roster)
+                else None
             )
-            if identified and fields.get("session_id") is not None:
-                # The folder is compared inside `resolve` and goes no further (DEC-013 clause 2).
-                session_id = resolve(fields.get("session_id"), fields.get("cwd"), roster)
-                if session_id is None:
-                    return 0
-        elif (
-            found is not None
-            and found.identity_events
-            and isinstance(event, str)
-            and event in found.identity_events
-            and fields.get("session_id") is not None
-        ):
-            # No service roster on this host's spool: a v2 event names its conversation root,
-            # and the server adapter records which live managed session adopted that engine.
-            conversation = safe_session_id(fields.get("session_id"))
-            if conversation is not None:
-                adopted = FileConversationOwners(activity_directory).owner(conversation)
-                if adopted is not None:
-                    session_id = adopted
+            if found is None:
+                session_id = None
+            elif found.identity is HookIdentity.PAYLOAD_CONVERSATION:
+                if (
+                    isinstance(event, str)
+                    and event in found.identity_events
+                    and fields.get("session_id") is not None
+                ):
+                    # v2 payload: exact current conversation owner, never the inherited pane id.
+                    session_id = resolve(
+                        fields.get("session_id"),
+                        fields.get("cwd"),
+                        roster,
+                        conversation_only=True,
+                        activity_directory=activity_directory,
+                    )
+                elif isinstance(event, str) and event in found.pane_events:
+                    # v1 legacy event: the payload carries no managed identity, so the live
+                    # pane's environment decided, verified against the live roster.
+                    session_id = live_pane
+                else:
+                    session_id = None
+            elif found.identity is HookIdentity.PAYLOAD_THREAD:
+                if (
+                    not found.identity_events
+                    or (isinstance(event, str) and event in found.identity_events)
+                ) and fields.get("session_id") is not None:
+                    # Codex-style payload thread: keep the existing folder/time bootstrap. The
+                    # folder is compared inside `resolve` and goes no further (DEC-013 clause 2).
+                    session_id = resolve(fields.get("session_id"), fields.get("cwd"), roster)
+                elif isinstance(event, str) and event in found.pane_events:
+                    session_id = live_pane
+                else:
+                    session_id = None
+            else:
+                # An environment-identified provider keeps its live pane id, verified live.
+                session_id = live_pane
+            if session_id is None:
+                return 0
         # The agent's own id for its session, not the pane's: an agent started inside a managed
         # pane inherits the pane's id, and only this tells its hooks from its parent's.
         owner = fields.get("session_id")

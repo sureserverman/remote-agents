@@ -106,12 +106,38 @@ def thread_created_at(thread_id: object) -> datetime | None:
     return datetime.fromtimestamp(int(digits[:12], 16) / 1000, UTC)
 
 
+def _resolve_conversation(
+    conversation: object, entries: tuple[RosterEntry, ...], activity_directory: Path | None
+) -> str | None:
+    """Resolve an exact payload conversation to its verified current live owner.
+
+    The roster may list more than one live alias after adoption; the private conversation-owner
+    binding is authoritative then. Without a binding, one exact roster entry is enough; two or
+    more exact entries are ambiguous and refuse rather than guessing by age.
+    """
+    conversation_id = safe_session_id(conversation)
+    if conversation_id is None:
+        return None
+    exact = [entry for entry in entries if entry.conversation_id == conversation_id]
+    if not exact:
+        return None
+    owner = None
+    if activity_directory is not None:
+        from remote_agents.adapters.agents.turn_markers import FileConversationOwners
+
+        owner = FileConversationOwners(activity_directory).owner(conversation_id)
+    if owner is not None:
+        return owner if any(entry.session_id == owner for entry in exact) else None
+    return exact[0].session_id if len(exact) == 1 else None
+
+
 def resolve(
     thread_id: object,
     cwd: object,
     roster: Iterable[RosterEntry],
     *,
     require_exact: bool = False,
+    conversation_only: bool = False,
     activity_directory: Path | None = None,
 ) -> str | None:
     """Resolve hook evidence, or an exact binding when a tool shell can change folders.
@@ -124,10 +150,15 @@ def resolve(
     invalidate a binding, but cannot establish one: their own hook attribution uses the same
     folder/time heuristic. Fresh conversations without a binding refuse, including their first
     cross-repo call. A report of the destination is never identity evidence.
+
+    `conversation_only` refuses every fallback and requires an exact current conversation
+    owner, for v2 payload events and their tool shells across adoption.
     """
     if safe_session_id(thread_id) is None:
         return None
     entries = tuple(roster)
+    if conversation_only:
+        return _resolve_conversation(thread_id, entries, activity_directory)
     if require_exact:
         from remote_agents.adapters.agents.thread_binding import UntrustedBinding, bound_session
         from remote_agents.adapters.agents.turn_markers import (
@@ -163,9 +194,7 @@ def resolve(
         return session_id
     conversations = [entry for entry in entries if entry.conversation_id == thread_id]
     if conversations:
-        # The same engine can outlive its original pane; the newest verified live owner is the
-        # session now naming that conversation.
-        return max(conversations, key=lambda entry: entry.created_at).session_id
+        return _resolve_conversation(thread_id, entries, activity_directory)
     resumed = [entry.session_id for entry in entries if entry.resume_source_id == thread_id]
     if resumed:
         return resumed[0] if len(resumed) == 1 else None

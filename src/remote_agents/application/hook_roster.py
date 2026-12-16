@@ -88,12 +88,14 @@ class HookRosterPublisher:
             if folder is None:
                 continue
             root = self._roots.get(str(record.profile_id))
-            conversation = record.resume_source_id
-            if conversation is None and root is not None:
-                try:
-                    conversation = root(str(record.session_id))
-                except Exception:
-                    conversation = None
+            conversation = None
+            if root is not None:
+                conversation = record.resume_source_id
+                if conversation is None:
+                    try:
+                        conversation = root(str(record.session_id))
+                    except Exception:
+                        conversation = None
             rosters[hook].append(
                 RosterSession(
                     str(record.session_id),

@@ -585,20 +585,54 @@ class OpenCodeServer:
                             session_id,
                         )
                         return None
-                    if not FileConversationOwners(self._activity).record(
-                        conversation, str(session_id)
-                    ):
+                    owners = FileConversationOwners(self._activity)
+                    turns = FileTurnMarkers(self._activity)
+                    marks = FileConversationMarks(self._activity)
+                    marks_copied = False
+                    turn_copied = False
+
+                    def rollback() -> None:
+                        if marks_copied:
+                            marks.forget(str(session_id))
+                        if turn_copied:
+                            turns.forget(str(session_id))
                         self._forget(session_id)
+
+                    if predecessor is not None:
+                        if not marks.adopt(str(predecessor), str(session_id), forget_source=False):
+                            rollback()
+                            _LOG.error(
+                                "could not transfer the conversation mark for %s; holding",
+                                session_id,
+                            )
+                            return None
+                        marks_copied = True
+                        if not turns.adopt(str(predecessor), str(session_id), forget_source=False):
+                            rollback()
+                            _LOG.error(
+                                "could not transfer the turn marker for %s; holding",
+                                session_id,
+                            )
+                            return None
+                        turn_copied = True
+                    if not owners.record(conversation, str(session_id)):
+                        rollback()
                         _LOG.error(
                             "could not record the owner of %s's adopted conversation; holding",
                             session_id,
                         )
                         return None
                     if predecessor is not None:
-                        FileTurnMarkers(self._activity).adopt(str(predecessor), str(session_id))
-                        FileConversationMarks(self._activity).adopt(
-                            str(predecessor), str(session_id)
-                        )
+                        if not marks.forget(str(predecessor)):
+                            _LOG.error(
+                                "could not remove the predecessor conversation mark for %s",
+                                session_id,
+                            )
+                        if not turns.forget(str(predecessor)):
+                            _LOG.error(
+                                "could not remove the predecessor turn marker for %s",
+                                session_id,
+                            )
                     _LOG.info(
                         "session %s shares the server already serving its conversation",
                         session_id,

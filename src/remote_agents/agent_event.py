@@ -149,9 +149,39 @@ def resolve_session_id(
             if activity_directory is None
             else inspect_roster(roster_path(activity_directory, hook_name))
         )
-        thread = None if found.thread_variable is None else environment.get(found.thread_variable)
         if roster is UNTRUSTED:
             return None
+        if found.identity is HookIdentity.PAYLOAD_CONVERSATION:
+            variable = found.conversation_variable
+            conversation = None if variable is None else safe_session_id(environment.get(variable))
+            if conversation is not None:
+                if roster is not None:
+                    return resolve(
+                        conversation,
+                        cwd,
+                        roster,
+                        conversation_only=True,
+                        activity_directory=activity_directory,
+                    )
+                if activity_directory is not None:
+                    from remote_agents.adapters.agents.turn_markers import (
+                        FileConversationOwners,
+                    )
+
+                    owner = FileConversationOwners(activity_directory).owner(conversation)
+                    if owner is not None:
+                        return owner
+                return inherited
+            # No conversation variable: a legacy v1 shell on this provider can still be named
+            # by a live pane on the roster only if that id is actually on it.
+            if roster and any(entry.session_id == inherited for entry in roster):
+                return inherited
+            if roster is not None and inherited is not None:
+                # The roster exists and names nobody matching the inherited id; another
+                # provider's shell still falls through to its own environment rule below.
+                continue
+            continue
+        thread = None if found.thread_variable is None else environment.get(found.thread_variable)
         if thread:
             return (
                 resolve(

@@ -643,3 +643,57 @@ def test_session_id_command_exits_3_when_the_sessions_own_mark_is_untrusted(
         mark.write_text("not an id\n")
         mark.chmod(0o600)
     assert _run(shell, capsys) == (3, "")
+
+
+# -- OpenCode v2 conversation-owner shell identity across adoption --
+
+
+def _opencode_roster(shell: Path, *entries: RosterEntry) -> None:
+    write_roster(roster_path(shell, "opencode"), entries)
+
+
+def test_session_id_command_resolves_opencode_v2_current_and_adopted_owner(
+    shell: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    predecessor, successor = str(SessionId.new()), str(SessionId.new())
+    root = "ses_root-fixture"
+    monkeypatch.setenv("REMOTE_AGENTS_SESSION_ID", predecessor)
+    monkeypatch.setenv("REMOTE_AGENTS_OPENCODE_SESSION", root)
+    _opencode_roster(
+        shell,
+        RosterEntry(predecessor, str(Path.cwd().resolve()), _MINTED, root, root),
+    )
+    assert _run(shell, capsys) == (0, f"{predecessor}\n")
+    _opencode_roster(
+        shell,
+        RosterEntry(predecessor, str(Path.cwd().resolve()), _MINTED, root, root),
+        RosterEntry(
+            successor,
+            str(Path.cwd().resolve()),
+            _MINTED + timedelta(minutes=1),
+            root,
+            root,
+        ),
+    )
+    from remote_agents.adapters.agents.turn_markers import FileConversationOwners
+
+    assert FileConversationOwners(shell).record(root, successor)
+    assert _run(shell, capsys) == (0, f"{successor}\n")
+
+
+def test_session_id_command_refuses_opencode_v2_unknown_or_ambiguous_identity(
+    shell: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first, second = str(SessionId.new()), str(SessionId.new())
+    root = "ses_root-fixture"
+    monkeypatch.setenv("REMOTE_AGENTS_SESSION_ID", first)
+    monkeypatch.setenv("REMOTE_AGENTS_OPENCODE_SESSION", "ses_not_rostered")
+    _opencode_roster(shell, RosterEntry(first, str(Path.cwd().resolve()), _MINTED, root, root))
+    assert _run(shell, capsys) == (3, "")
+    monkeypatch.setenv("REMOTE_AGENTS_OPENCODE_SESSION", root)
+    _opencode_roster(
+        shell,
+        RosterEntry(first, str(Path.cwd().resolve()), _MINTED, root, root),
+        RosterEntry(second, str(Path.cwd().resolve()), _MINTED, root, root),
+    )
+    assert _run(shell, capsys) == (3, "")

@@ -440,6 +440,14 @@ class HookLicence:
     payload's.
     """
 
+    conversation_variable: str | None = None
+    """The variable this provider sets, per conversation, in its tool shells; None for none.
+
+    Read by `remote-agents session-id` for a `PAYLOAD_CONVERSATION` provider: its tool shells
+    inherit the server's environment across adoption, so the shell names its session by this
+    exact conversation id against the roster/current owner rather than the inherited pane id.
+    """
+
     conversation_root: Callable[[str], str] | None = None
     """The conversation a fresh session launches with, derived from its managed id, or None.
 
@@ -452,6 +460,14 @@ class HookLicence:
 
     OpenCode keeps v1's `session.idle` on its inherited environment while v2 turn events name
     the conversation root; a named tuple keeps that split explicit rather than widening v1.
+    """
+
+    pane_events: tuple[str, ...] = ()
+    """Legacy events identified by the live pane's environment even when a roster exists.
+
+    Used by a payload-conversation provider for its v1 events: the event has no conversation
+    root of its own, so it is admitted only when the environment's managed session is on the
+    live roster. An empty tuple means the provider has no legacy pane events.
     """
 
     @property

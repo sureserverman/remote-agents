@@ -621,3 +621,109 @@ def test_a_sweep_does_not_take_a_shared_server_through_a_stale_name(
 
     assert world.killed == [], "the engine is still serving the live successor"
     assert asyncio.run(server.address(successor)) is not None
+
+
+def test_a_failed_conversation_mark_transfer_preserves_marks_and_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from remote_agents.adapters.agents import turn_markers
+
+    spawned: list[tuple[str, ...]] = []
+    server, world = _server(tmp_path, spawned=spawned, answers=None)
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+    predecessor, successor = SessionId.new(), SessionId.new()
+    activity = tmp_path / "activity"
+    assert asyncio.run(server.ensure(predecessor, tmp_path, _conversation("ses_root")))
+    markers = FileTurnMarkers(activity)
+    markers.start(str(predecessor), owner="ses_root")
+    FileConversationMarks(activity).record(str(predecessor), "ses_root")
+
+    real_replace = turn_markers.os.replace
+
+    def fail_conversation(source, target):  # noqa: ANN001 - test double
+        if "conversations" in str(target):
+            raise OSError("controlled conversation rename failure")
+        return real_replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(turn_markers.os, "replace", fail_conversation)
+        assert asyncio.run(server.ensure(successor, tmp_path, _conversation("ses_root"))) is None
+    assert not server._path(successor).exists()
+    assert FileConversationMarks(activity).latest(str(predecessor)) == "ses_root"
+    assert markers.owner(str(predecessor)) == "ses_root"
+    assert FileConversationOwners(activity).owner("ses_root") == str(predecessor)
+
+    assert asyncio.run(server.ensure(successor, tmp_path, _conversation("ses_root")))
+    assert FileConversationOwners(activity).owner("ses_root") == str(successor)
+    assert FileConversationMarks(activity).latest(str(successor)) == "ses_root"
+    assert FileConversationMarks(activity).latest(str(predecessor)) is None
+    assert markers.owner(str(successor)) == "ses_root"
+    assert markers.started_at(str(predecessor)) is None
+
+
+def test_a_failed_turn_marker_transfer_preserves_both_markers_and_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from remote_agents.adapters.agents import turn_markers
+
+    server, world = _server(tmp_path, spawned=[], answers=None)
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+    predecessor, successor = SessionId.new(), SessionId.new()
+    activity = tmp_path / "activity"
+    assert asyncio.run(server.ensure(predecessor, tmp_path, _conversation("ses_root")))
+    markers = FileTurnMarkers(activity)
+    markers.start(str(predecessor), owner="ses_root")
+    FileConversationMarks(activity).record(str(predecessor), "ses_root")
+    real_replace = turn_markers.os.replace
+
+    def fail_turn(source, target):  # noqa: ANN001 - test double
+        if "turns" in str(target):
+            raise OSError("controlled turn rename failure")
+        return real_replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(turn_markers.os, "replace", fail_turn)
+        assert asyncio.run(server.ensure(successor, tmp_path, _conversation("ses_root"))) is None
+    assert not server._path(successor).exists()
+    assert markers.owner(str(predecessor)) == "ses_root"
+    assert FileConversationMarks(activity).latest(str(predecessor)) == "ses_root"
+    assert FileConversationMarks(activity).latest(str(successor)) is None
+    assert FileConversationOwners(activity).owner("ses_root") == str(predecessor)
+
+    assert asyncio.run(server.ensure(successor, tmp_path, _conversation("ses_root")))
+    assert markers.owner(str(successor)) == "ses_root"
+    assert FileConversationMarks(activity).latest(str(successor)) == "ses_root"
+    assert FileConversationMarks(activity).latest(str(predecessor)) is None
+
+
+def test_a_failed_owner_binding_rolls_back_copied_marks_and_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, world = _server(tmp_path, spawned=[], answers=None)
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+    predecessor, successor = SessionId.new(), SessionId.new()
+    activity = tmp_path / "activity"
+    assert asyncio.run(server.ensure(predecessor, tmp_path, _conversation("ses_root")))
+    markers = FileTurnMarkers(activity)
+    markers.start(str(predecessor), owner="ses_root")
+    FileConversationMarks(activity).record(str(predecessor), "ses_root")
+    original = FileConversationOwners.record
+
+    def fail_successor(self, conversation, session):  # noqa: ANN001 - test double
+        if str(session) == str(successor):
+            return False
+        return original(self, conversation, session)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(FileConversationOwners, "record", fail_successor)
+        assert asyncio.run(server.ensure(successor, tmp_path, _conversation("ses_root"))) is None
+    assert not server._path(successor).exists()
+    assert markers.owner(str(predecessor)) == "ses_root"
+    assert FileConversationMarks(activity).latest(str(predecessor)) == "ses_root"
+    assert FileConversationMarks(activity).latest(str(successor)) is None
+    assert FileConversationOwners(activity).owner("ses_root") == str(predecessor)
+
+    assert asyncio.run(server.ensure(successor, tmp_path, _conversation("ses_root")))
+    assert FileConversationOwners(activity).owner("ses_root") == str(successor)
+    assert markers.owner(str(successor)) == "ses_root"
+    assert FileConversationMarks(activity).latest(str(successor)) == "ses_root"

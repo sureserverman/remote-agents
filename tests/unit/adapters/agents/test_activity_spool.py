@@ -1753,3 +1753,132 @@ def test_a_start_inside_another_agents_running_turn_marks_no_conversation(tmp_pa
     )
 
     assert FileConversationMarks(directory).latest("s-42") == "claude-conversation"
+
+
+# -- OpenCode's roster split: legacy v1 pane events vs v2 exact conversation owner --
+
+
+def _opencode_roster(directory: Path, *entries: RosterEntry) -> None:
+    write_roster(roster_path(directory, "opencode"), entries)
+
+
+_OC_SESSION = "ra-opencode_1"
+_OC_ROOT = "ses_root-fixture"
+_OC_OTHER = "ra-opencode_2"
+
+
+def test_opencode_v1_events_are_not_silenced_by_the_roster(tmp_path: Path) -> None:
+    directory = _spool(tmp_path)
+    _opencode_roster(
+        directory,
+        RosterEntry(
+            _OC_SESSION,
+            str(tmp_path.resolve()),
+            datetime(2026, 12, 16, tzinfo=UTC),
+            None,
+            _OC_ROOT,
+        ),
+    )
+    assert (
+        _run(
+            _stream({"hook_event_name": "permission.asked", "permission": "bash"}),
+            directory,
+            _OC_SESSION,
+            provider="opencode",
+        )
+        == 0
+    )
+    assert (
+        _run(
+            _stream({"hook_event_name": "session.idle", "session_id": "ses_v1"}),
+            directory,
+            _OC_SESSION,
+            provider="opencode",
+        )
+        == 0
+    )
+    records = [_read(path) for path in _records(directory)]
+    assert sorted((r["session_id"], r["kind"]) for r in records) == [
+        (_OC_SESSION, "completed"),
+        (_OC_SESSION, "needs_answer"),
+    ]
+    assert FileConversationMarks(directory).latest(_OC_SESSION) == "ses_v1"
+
+
+def test_opencode_v1_event_from_an_unrostered_pane_is_dropped(tmp_path: Path) -> None:
+    directory = _spool(tmp_path)
+    _opencode_roster(
+        directory,
+        RosterEntry(
+            _OC_SESSION,
+            str(tmp_path.resolve()),
+            datetime(2026, 12, 16, tzinfo=UTC),
+            None,
+            _OC_ROOT,
+        ),
+    )
+    stale = "ra-predecessor"
+    assert (
+        _run(
+            _stream({"hook_event_name": "permission.asked", "permission": "bash"}),
+            directory,
+            stale,
+            provider="opencode",
+        )
+        == 0
+    )
+    assert (
+        _run(
+            _stream({"hook_event_name": "session.idle", "session_id": "ses_v1"}),
+            directory,
+            stale,
+            provider="opencode",
+        )
+        == 0
+    )
+    assert _records(directory) == []
+    assert FileConversationMarks(directory).latest(stale) is None
+
+
+def test_opencode_v2_event_uses_the_exact_current_conversation_owner(tmp_path: Path) -> None:
+    from remote_agents.adapters.agents.turn_markers import FileConversationOwners
+
+    directory = _spool(tmp_path)
+    _opencode_roster(
+        directory,
+        RosterEntry(
+            _OC_SESSION,
+            str(tmp_path.resolve()),
+            datetime(2026, 12, 16, tzinfo=UTC),
+            _OC_ROOT,
+            _OC_ROOT,
+        ),
+        RosterEntry(
+            _OC_OTHER,
+            str(tmp_path.resolve()),
+            datetime(2026, 12, 16, 1, tzinfo=UTC),
+            _OC_ROOT,
+            _OC_ROOT,
+        ),
+    )
+    assert FileConversationOwners(directory).record(_OC_ROOT, _OC_OTHER)
+    assert (
+        _run(
+            _stream(
+                {
+                    "hook_event_name": "session.execution.succeeded",
+                    "session_id": _OC_ROOT,
+                    "detail": "words",
+                }
+            ),
+            directory,
+            _OC_SESSION,
+            provider="opencode",
+        )
+        == 0
+    )
+    (record_path,) = _records(directory)
+    record = _read(record_path)
+    assert record["session_id"] == _OC_OTHER
+    assert FileConversationMarks(directory).latest(_OC_OTHER) == _OC_ROOT
+    assert FileConversationMarks(directory).latest(_OC_SESSION) is None
