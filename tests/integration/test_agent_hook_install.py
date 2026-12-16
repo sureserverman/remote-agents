@@ -1153,28 +1153,149 @@ def test_the_installed_codex_hook_names_its_session_from_the_roster_not_the_daem
     assert str(activity.session_id) == "8b4f34c9-92c9-45db-bb45-1ab0c24dd7bb"
 
 
-def test_opencode_0_81_2_upgrade_covers_both_plugin_generations_and_rolls_back(
+def _v0812_source(tmp_path: Path) -> Path:
+    """Extract the historical 0.81.2 source tree from the local Git tag as a build input."""
+    import tarfile
+
+    root = Path(__file__).resolve().parents[2]
+    tag = "v0.81.2"
+    exists = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--verify", f"{tag}^{{commit}}"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    if exists.returncode != 0:
+        pytest.skip("local v0.81.2 release input is not available in this checkout")
+    archive = subprocess.run(
+        ["git", "-C", str(root), "archive", "--format=tar", tag, "src"],
+        capture_output=True,
+        timeout=60,
+        check=True,
+    ).stdout
+    destination = tmp_path / "release-0.81.2"
+    destination.mkdir()
+    with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:
+        bundle.extractall(destination, filter="data")
+    return destination
+
+
+def _historical_env(source: Path, home: Path) -> dict[str, str]:
+    return {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(home),
+        "PYTHONPATH": str(source / "src"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+
+
+def _run_historical(source: Path, home: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "remote_agents", *args],
+        cwd=home,
+        env=_historical_env(source, home),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def _plugin_event(
+    plugin_file: Path,
+    event: dict[str, object],
+    *,
+    node: str,
+    home: Path,
+    spool: Path,
+    source: Path | None,
+    session_id: str,
+) -> subprocess.CompletedProcess[str]:
+    import shutil
+
+    harness_dir = home / "plugin-drive"
+    harness_dir.mkdir(parents=True, exist_ok=True)
+    copied = harness_dir / "plugin.mjs"
+    shutil.copyfile(plugin_file, copied)
+    harness = harness_dir / "harness.mjs"
+    harness.write_text(
+        'import * as plugin from "./plugin.mjs";\n'
+        "const event = JSON.parse(process.argv[2]);\n"
+        "const hooks = await plugin.default.server({input: {}});\n"
+        "await hooks.event({event});\n",
+        encoding="utf-8",
+    )
+    environment = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(home),
+        "REMOTE_AGENTS_SESSION_ID": session_id,
+    }
+    if source is not None:
+        environment["PYTHONPATH"] = str(source / "src")
+    return subprocess.run(
+        [node, str(harness), json.dumps(event)],
+        cwd=harness_dir,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def _delivered_kinds(spool: Path) -> list[tuple[str, str]]:
+    from remote_agents.application.activity import drain_activity
+
+    return [(event.session_id, event.kind.value) for event in drain_activity(spool)]
+
+
+_FIXTURES = Path(__file__).resolve().parents[1] / "provider_contract" / "fixtures" / "opencode"
+
+
+def _fixture(name: str) -> dict[str, object]:
+    document = json.loads((_FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+    return {key: value for key, value in document.items() if not key.startswith("_")}
+
+
+def test_opencode_0_81_2_upgrade_verifies_notifications_idempotence_and_real_rollback(
     tmp_path: Path,
 ) -> None:
-    """Disposable 0.81.2 -> 0.84.0 registration drill for both OpenCode plugin generations.
+    """Genuine local 0.81.2 -> 0.84.0 -> 0.81.2 drill for both OpenCode plugin generations.
 
-    The settings file mirrors a lived-in operator's file: owner keys and a foreign plugin
-    entry survive every install/remove; doctor's state is `out_of_date` before reinstall and
-    `current` after; a repeated install is idempotent; removal returns the original settings
-    byte-for-byte and leaves the foreign entry's file alone. Both the single-file legacy
-    plugin generation (`remote-agents/activity-plugin.mjs`) and the package generation
-    (`remote-agents-activity/index.mjs`) are exercised. No tag or network is fetched; the old
-    plugin text is a local build input written under `tmp_path`.
+    The historical release is extracted from the local `v0.81.2` tag and its own CLI installs
+    its plugin; the candidate installer upgrades it; the old CLI is run again to roll back.
+    Every phase drives the installed plugin under node with real measured OpenCode v1 events and
+    drains the spool through the matching release's `agent-event`, checking actual notification
+    delivery before upgrade, after upgrade (with the live OpenCode roster present), and after
+    historical reinstall. Owner settings and the unrelated plugin entry survive throughout; the
+    second candidate install is byte-idempotent. Nothing network or tag-fetching is used.
     """
+    import shutil
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is required to execute the generated OpenCode plugin")
+    source = _v0812_source(tmp_path)
+    home = tmp_path / "home"
+    home.mkdir()
+    version = subprocess.run(
+        [sys.executable, "-c", "import remote_agents; print(remote_agents.__version__)"],
+        cwd=home,
+        env=_historical_env(source, home),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    ).stdout.strip()
+    assert version == "0.81.2", "local historical release input did not load as 0.81.2"
+
+    from remote_agents.adapters.agents.hook_identity import RosterEntry, roster_path, write_roster
     from remote_agents.adapters.agents.opencode.plugin import (
         LEGACY_PLUGIN_PATH,
-        PLUGIN_MARKER,
         PLUGIN_RELATIVE_PATH,
     )
     from remote_agents.adapters.agents.registry import (
         install_agent_hooks,
         opencode_plugin_state,
-        remove_agent_hooks,
     )
 
     foreign = "file:///home/owner/dev/some-other-tool/dist/index.js"
@@ -1185,56 +1306,209 @@ def test_opencode_0_81_2_upgrade_covers_both_plugin_generations_and_rolls_back(
         "theme": "dark",
         "tools": {"skill": False},
     }
-    for generation in ("fresh", "legacy_single_file", "package_entry"):
+    for generation in ("package", "legacy_single_file"):
         root = tmp_path / generation
         settings = root / ".config" / "opencode" / "opencode.json"
         settings.parent.mkdir(parents=True)
         settings.write_text(json.dumps(owner, indent=4) + "\n", encoding="utf-8")
-        baseline = settings.read_bytes()
-        if generation == "legacy_single_file":
+        original_settings = settings.read_bytes()
+        spool = root / "activity"
+        spool.mkdir(mode=0o700)
+        home = root / "home"
+        home.mkdir()
+
+        if generation == "package":
+            historical = _run_historical(
+                source,
+                home,
+                "install-agent-hooks",
+                "--provider",
+                "opencode",
+                "--settings",
+                str(settings),
+                "--activity-dir",
+                str(spool),
+            )
+            assert historical.returncode == 0, historical.stderr
+            plugin = settings.parent / PLUGIN_RELATIVE_PATH
+        else:
+            # The single-file legacy generation is the same historical 0.81.2 generated plugin
+            # at its older package path and entry shape, as an upgraded 0.80 host carries it.
+            package = settings.parent / PLUGIN_RELATIVE_PATH
+            historical = _run_historical(
+                source,
+                home,
+                "install-agent-hooks",
+                "--provider",
+                "opencode",
+                "--settings",
+                str(settings),
+                "--activity-dir",
+                str(spool),
+            )
+            assert historical.returncode == 0, historical.stderr
             legacy = settings.parent / LEGACY_PLUGIN_PATH
             legacy.parent.mkdir(parents=True)
-            legacy.write_text(f"{PLUGIN_MARKER}\n// older single-file build\n", encoding="utf-8")
-            document = json.loads(baseline)
-            document["plugin"].append(legacy.as_uri())
+            shutil.move(str(package), str(legacy))
+            package.parent.rmdir()
+            document = json.loads(settings.read_text(encoding="utf-8"))
+            document["plugin"] = [
+                legacy.as_uri()
+                if isinstance(item, str) and "remote-agents-activity" in item
+                else item
+                for item in document["plugin"]
+            ]
             settings.write_text(json.dumps(document, indent=4) + "\n", encoding="utf-8")
-            assert opencode_plugin_state(settings) == "out_of_date"
-        elif generation == "package_entry":
-            first = install_agent_hooks(
-                settings,
-                provider="opencode",
-                executable=Path(sys.executable),
-                activity_directory=tmp_path / "spool",
-            )
-            assert first.changed
-            generated = settings.parent / PLUGIN_RELATIVE_PATH
-            generated.write_text(f"{PLUGIN_MARKER}\n// older package build\n", encoding="utf-8")
-            assert opencode_plugin_state(settings) == "out_of_date"
+            plugin = legacy
+        historical_settings = settings.read_bytes()
+        assert opencode_plugin_state(settings) == "out_of_date"
+        assert "session.execution.started" not in plugin.read_text(encoding="utf-8")
+
+        session = "ra-opencode-drill"
+        from datetime import UTC, datetime
+
+        assert (
+            _plugin_event(
+                plugin,
+                _fixture("permission_asked"),
+                node=node,
+                home=home,
+                spool=spool,
+                source=source,
+                session_id=session,
+            ).returncode
+            == 0
+        )
+        assert _delivered_kinds(spool) == [(session, "needs_answer")]
+        assert (
+            _plugin_event(
+                plugin,
+                _fixture("session_idle"),
+                node=node,
+                home=home,
+                spool=spool,
+                source=source,
+                session_id=session,
+            ).returncode
+            == 0
+        )
+        assert _delivered_kinds(spool) == [(session, "completed")]
+
         upgraded = install_agent_hooks(
             settings,
             provider="opencode",
             executable=Path(sys.executable),
-            activity_directory=tmp_path / "spool",
+            activity_directory=spool,
         )
         assert upgraded.changed, generation
-        assert opencode_plugin_state(settings) == "current", generation
-        document = json.loads(settings.read_text(encoding="utf-8"))
-        assert document["plugin"][0] == foreign
-        assert document["theme"] == "dark" and document["tools"] == {"skill": False}
+        assert opencode_plugin_state(settings) == "current"
         assert not (settings.parent / LEGACY_PLUGIN_PATH).exists()
         assert (settings.parent / PLUGIN_RELATIVE_PATH).is_file()
+        installed_plugin = settings.parent / PLUGIN_RELATIVE_PATH
+        assert "session.execution.started" in installed_plugin.read_text(encoding="utf-8")
+        document = json.loads(settings.read_text(encoding="utf-8"))
+        assert document["theme"] == "dark" and document["tools"] == {"skill": False}
+        assert document["plugin"][0] == foreign
+        # Actual notification delivery through the upgraded plugin and current agent-event,
+        # with the live OpenCode roster present (the review critical that silenced v1).
+        write_roster(
+            roster_path(spool, "opencode"),
+            (
+                RosterEntry(
+                    session,
+                    str(root.resolve()),
+                    datetime.now(UTC),
+                    None,
+                    "ses_root",
+                ),
+            ),
+        )
+        assert (
+            _plugin_event(
+                installed_plugin,
+                _fixture("permission_asked"),
+                node=node,
+                home=home,
+                spool=spool,
+                source=None,
+                session_id=session,
+            ).returncode
+            == 0
+        )
+        assert _delivered_kinds(spool) == [(session, "needs_answer")]
+        assert (
+            _plugin_event(
+                installed_plugin,
+                _fixture("session_idle"),
+                node=node,
+                home=home,
+                spool=spool,
+                source=None,
+                session_id=session,
+            ).returncode
+            == 0
+        )
+        assert _delivered_kinds(spool) == [(session, "completed")]
         after_upgrade = settings.read_bytes()
         repeated = install_agent_hooks(
             settings,
             provider="opencode",
             executable=Path(sys.executable),
-            activity_directory=tmp_path / "spool",
+            activity_directory=spool,
         )
         assert not repeated.changed, f"{generation} repeat was not idempotent"
         assert settings.read_bytes() == after_upgrade
 
-        rolled_back = remove_agent_hooks(settings, provider="opencode")
-        assert rolled_back.changed, generation
-        assert settings.read_bytes() == baseline, f"{generation} did not restore settings"
-        assert not (settings.parent / PLUGIN_RELATIVE_PATH).exists()
-        assert json.loads(settings.read_text(encoding="utf-8"))["plugin"] == [foreign]
+        # Real rollback: re-run the historical 0.81.2 installer, not plugin removal.
+        rolled_back = _run_historical(
+            source,
+            home,
+            "install-agent-hooks",
+            "--provider",
+            "opencode",
+            "--settings",
+            str(settings),
+            "--activity-dir",
+            str(spool),
+        )
+        assert rolled_back.returncode == 0, rolled_back.stderr
+        assert opencode_plugin_state(settings) == "out_of_date"
+        historical_plugin = settings.parent / PLUGIN_RELATIVE_PATH
+        if generation == "legacy_single_file":
+            # The historical 0.81.2 installer migrates to its own package generation; the
+            # legacy file is collected and the owner/foreign settings stay intact.
+            assert not (settings.parent / LEGACY_PLUGIN_PATH).exists()
+            assert json.loads(settings.read_text(encoding="utf-8"))["plugin"][0] == foreign
+            assert settings.read_bytes() != original_settings
+        else:
+            assert settings.read_bytes() == historical_settings
+        assert "session.execution.started" not in historical_plugin.read_text(encoding="utf-8")
+        roster_path(spool, "opencode").unlink(missing_ok=True)
+        assert (
+            _plugin_event(
+                historical_plugin,
+                _fixture("permission_asked"),
+                node=node,
+                home=home,
+                spool=spool,
+                source=source,
+                session_id=session,
+            ).returncode
+            == 0
+        )
+        assert _delivered_kinds(spool) == [(session, "needs_answer")]
+        assert (
+            _plugin_event(
+                historical_plugin,
+                _fixture("session_idle"),
+                node=node,
+                home=home,
+                spool=spool,
+                source=source,
+                session_id=session,
+            ).returncode
+            == 0
+        )
+        assert _delivered_kinds(spool) == [(session, "completed")]
+        assert json.loads(settings.read_text(encoding="utf-8"))["plugin"][0] == foreign
+        assert json.loads(settings.read_text(encoding="utf-8"))["theme"] == "dark"
