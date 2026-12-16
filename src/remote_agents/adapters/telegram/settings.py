@@ -36,6 +36,7 @@ from remote_agents.application.host_remote_control import (
     opencode_pairing_confirm_text,
     opencode_pairing_line,
     opencode_pairing_refusal_text,
+    opencode_pairing_state_key,
     pair_available,
 )
 from remote_agents.application.limits_source import (
@@ -74,6 +75,7 @@ from remote_agents.domain.remote_control import (
     RemoteControlDefault,
     RemoteControlState,
 )
+from remote_agents.ports.host_pairing import PairingFailure
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
 
 PAIRING_TITLE = OPENCODE_PAIRING_TITLE
@@ -357,7 +359,11 @@ class SettingsScreens(ScreenActions):
                 (
                     Button(
                         confirm_label,
-                        self._callback(confirm_action, "pair", mutation=True),
+                        self._callback(
+                            confirm_action,
+                            opencode_pairing_state_key(proposal.reading),
+                            mutation=True,
+                        ),
                     ),
                 ),
             ),
@@ -366,7 +372,7 @@ class SettingsScreens(ScreenActions):
         )
 
     async def pairing_action_reply(
-        self, action: str, token: str = "", message_id: int = 0
+        self, action: str, token: str = "", message_id: int = 0, snapshot: str = ""
     ) -> RenderedMessage:
         """Confirm one guarded transition once and redraw the fresh reading."""
         pairing = self.backend.host_pairing
@@ -383,6 +389,11 @@ class SettingsScreens(ScreenActions):
         ):
             return self._message("That action has already run.")
         proposal = await pairing.propose(chosen)
+        if not snapshot or snapshot != opencode_pairing_state_key(proposal.reading):
+            return await self.pairing_reply(
+                reading=proposal.reading,
+                notice=opencode_pairing_refusal_text(PairingFailure.STALE_STATE),
+            )
         if not proposal.allowed:
             return await self.pairing_reply(
                 reading=proposal.reading,
@@ -893,7 +904,9 @@ class SettingsScreens(ScreenActions):
             )
         )
 
-    async def _pairing_reply_for(self, action: str, token: str, message_id: int) -> RenderedMessage:
+    async def _pairing_reply_for(
+        self, action: str, entity_id: str, token: str, message_id: int
+    ) -> RenderedMessage:
         if action == "pair.open":
             return await self.pairing_reply()
         if action == "pair.remote":
@@ -901,14 +914,16 @@ class SettingsScreens(ScreenActions):
         if action in _PAIRING_ASK_ACTIONS:
             return await self.pairing_confirm_reply(action)
         if action in _PAIRING_CONFIRM_ACTIONS:
-            return await self.pairing_action_reply(action, token, message_id)
+            return await self.pairing_action_reply(action, token, message_id, snapshot=entity_id)
         return self._message("That pairing request is no longer available.")
 
     async def reply_for(
         self, action: str, entity_id: str, token: str, message_id: int
     ) -> dict[str, object]:
         if action.startswith("pair."):
-            return _reply_arguments(await self._pairing_reply_for(action, token, message_id))
+            return _reply_arguments(
+                await self._pairing_reply_for(action, entity_id, token, message_id)
+            )
         if action == "settings.section":
             groups = {"remote": self.remote, "limits": self.limits, "recovery": self.recovery}
             group = groups.get(entity_id)

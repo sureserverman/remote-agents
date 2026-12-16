@@ -9,6 +9,7 @@ change, client revocation invalidating redeemed links, and route disablement.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from html import unescape
 
 from backends import SessionUseCaseDouble, backend_for
@@ -316,11 +317,16 @@ async def test_one_status_confirm_redeem_and_revoke_journey_through_both_surface
         await app.screen.refresh_contents()
         await pilot.pause()
 
-        # Concurrent status change in Telegram: stale stop confirmation changes nothing.
+        # Concurrent identity change in Telegram: the action is still allowed for the new
+        # reading, but the confirmation was drawn against the old one and must be stale.
         await bot.pair_command(chat.message_update("/pair"), None)
         anchor = chat.content_messages[0].message_id
         await bot.callback(chat.press(_token(chat.messages[anchor], "Stop shared service")), None)
-        adapter.mutate(_reading(PairingState.STOPPED, availability=ServiceAvailability.STOPPED))
+        current = adapter.current
+        assert current.identity is not None
+        adapter.mutate(
+            replace(current, identity=replace(current.identity, pid=current.identity.pid + 1))
+        )
         await bot.callback(
             chat.press(
                 _token(
@@ -331,7 +337,7 @@ async def test_one_status_confirm_redeem_and_revoke_journey_through_both_surface
             None,
         )
         assert "disable" not in adapter.calls
-        assert "already in that state" in _plain(chat.messages[anchor].text)
+        assert "changed since this screen was drawn" in _plain(chat.messages[anchor].text)
         adapter.mutate(_reading(route=RemoteRouteState.CONFIGURED))
         await app.screen.refresh_contents()
         await pilot.pause()

@@ -95,6 +95,7 @@ from remote_agents.application.host_remote_control import (
     PairCommand,
     PairingAction,
     opencode_pairing_refusal_text,
+    opencode_pairing_state_key,
     pair_available,
     pairing_link_is_local,
 )
@@ -138,6 +139,7 @@ from remote_agents.domain.projects import ProjectIdentity
 from remote_agents.ports.callback_state import CallbackStatePort
 from remote_agents.ports.chat_view import ChatViewPort
 from remote_agents.ports.chat_view import GuidedEntry as _TextEntry
+from remote_agents.ports.host_pairing import PairingFailure
 from remote_agents.ports.message_relay import (
     MessageRelay,
     RelayOutcome,
@@ -1383,6 +1385,7 @@ class PrivateBotBoundary:
                     token=query.data or "",
                     message_id=message_id,
                     remote=state.action == "pair.remote.yes",
+                    snapshot=state.entity_id,
                 )
                 return
             if state.action in _TEXT_ENTRY_ACTIONS:
@@ -1965,7 +1968,15 @@ class PrivateBotBoundary:
         # screen -- the same mechanism, for a stronger reason.
         self._pairing_message = await self.view.send_apart(query.get_bot(), arguments)
 
-    async def _send_pairing_link(self, query, *, token: str, message_id: int, remote: bool) -> None:
+    async def _send_pairing_link(
+        self,
+        query,
+        *,
+        token: str,
+        message_id: int,
+        remote: bool,
+        snapshot: str = "",
+    ) -> None:
         """Mint one OpenCode link and send it once, apart from every remembered screen.
 
         The link is a credential for every session the shared service owns, so it follows the
@@ -1989,6 +2000,17 @@ class PrivateBotBoundary:
             return
         chosen = PairingAction.PAIR_REMOTE if remote else PairingAction.PAIR_LOCAL
         proposal = await pairing.propose(chosen)
+        if remote and (not snapshot or snapshot != opencode_pairing_state_key(proposal.reading)):
+            await self._render(
+                query,
+                _reply_arguments(
+                    await self.settings.pairing_reply(
+                        reading=proposal.reading,
+                        notice=opencode_pairing_refusal_text(PairingFailure.STALE_STATE),
+                    )
+                ),
+            )
+            return
         if not proposal.allowed:
             await self._render(
                 query,
@@ -2025,13 +2047,19 @@ class PrivateBotBoundary:
         )
         link = outcome.link
         if not outcome.succeeded or link is None:
+            if outcome.refusal is PairingFailure.CLEANUP_FAILED:
+                text = (
+                    "No link was minted. Cleanup of this pairing attempt could not be verified: "
+                    "disable the remote route and revoke paired clients now."
+                )
+            else:
+                text = (
+                    "No link was minted. The shared service did not confirm a usable pairing; "
+                    "check the status above."
+                )
             await self.view.send_apart(
                 query.get_bot(),
-                _reply_arguments(
-                    render_message(
-                        "No link was minted — the shared service refused. Nothing changed.",
-                    )
-                ),
+                _reply_arguments(render_message(text)),
             )
             return
         if pairing_link_is_local(link.url):

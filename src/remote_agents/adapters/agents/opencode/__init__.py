@@ -76,6 +76,7 @@ def _runtime() -> ProviderRuntime:
         return OpenCodePairing(
             executable=context.executable,
             settings_path=context.home / _SERVICE_RELATIVE_PATH,
+            environment=context.environment,
         )
 
     return ProviderRuntime(servers=servers, control=control, host_pairing=host_pairing)

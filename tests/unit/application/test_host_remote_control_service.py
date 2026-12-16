@@ -42,6 +42,8 @@ from remote_agents.domain.remote_control import (
     RemoteControlState,
 )
 from remote_agents.ports.host_pairing import (
+    HostPairingCleanupError,
+    HostPairingLockError,
     PairingFailure,
     PairingLink,
     PairingReading,
@@ -545,6 +547,7 @@ class FakePairing:
         self.disable_ok = True
         self.disable_route_ok = True
         self.revoke_ok = True
+        self.pair_error: Exception | None = None
         self.link: PairingLink | None = PairingLink(_URL + "/auth/connect/token-redacted")
 
     async def reading(self) -> PairingReading:
@@ -576,6 +579,8 @@ class FakePairing:
 
     async def pair(self, *, remote: bool, confirmed: bool = False) -> PairingLink | None:
         self.calls.append(("pair", remote, confirmed))
+        if self.pair_error is not None:
+            raise self.pair_error
         if self.link is None:
             return None
         if self.pair_after is not None:
@@ -871,6 +876,42 @@ async def test_route_disablement_and_client_revocation_have_distinct_outcomes() 
         failed_proposal, idempotency_key="failed-key", confirmed=True
     )
     assert failed_outcome.refusal is PairingFailure.MUTATION_FAILED
+
+    degraded_revoke = FakePairing(_serving())
+    degraded_revoke.after_reading = _reading(
+        state=PairingState.UNREADABLE,
+        availability=ServiceAvailability.UNREADABLE,
+        route=RemoteRouteState.UNREADABLE,
+        verified=False,
+    )
+    degraded_service, _ = _pairing_service(degraded_revoke)
+    degraded_proposal = await degraded_service.propose(PairingAction.REVOKE_CLIENTS)
+    degraded_outcome = await degraded_service.confirm(
+        degraded_proposal, idempotency_key="degraded-key", confirmed=True
+    )
+    assert degraded_outcome.refusal is PairingFailure.MUTATION_FAILED
+
+
+async def test_lock_and_failed_cleanup_are_reported_as_their_own_refusals() -> None:
+    locked = FakePairing(_serving())
+    locked.pair_error = HostPairingLockError("busy")
+    lock_service, _ = _pairing_service(locked)
+    lock_proposal = await lock_service.propose(PairingAction.PAIR_LOCAL)
+    lock_outcome = await lock_service.confirm(
+        lock_proposal, idempotency_key="lock-key", confirmed=True
+    )
+    assert lock_outcome.refusal is PairingFailure.LOCK_UNAVAILABLE
+    assert lock_outcome.succeeded is False
+
+    dirty = FakePairing(_serving())
+    dirty.pair_error = HostPairingCleanupError("cleanup failed")
+    cleanup_service, _ = _pairing_service(dirty)
+    cleanup_proposal = await cleanup_service.propose(PairingAction.PAIR_REMOTE)
+    cleanup_outcome = await cleanup_service.confirm(
+        cleanup_proposal, idempotency_key="cleanup-key", confirmed=True
+    )
+    assert cleanup_outcome.refusal is PairingFailure.CLEANUP_FAILED
+    assert cleanup_outcome.succeeded is False
 
 
 async def test_a_reading_that_raises_is_unreadable_not_an_exception() -> None:

@@ -9,13 +9,15 @@ is recorded. It never falls back to the owner's service or credentials.
 Attestation (JSON, `RA_OC_DISPOSABLE_ATTESTATION`):
 
     {"disposable_host": true, "hostname": "<this host>", "no_owner_data": true,
-     "independent_client_verified": true, "revocation_route_verified": true}
+     "independent_client_verified": true, "revocation_route_verified": true,
+     "out_of_band_shutdown_verified": true}
 
 `RA_OC_DISPOSABLE_CLIENT_COMMAND` is the independent client argv prefix; the test appends
 the minted pairing link URL. It exits zero only when the client can reach the route. After
 the adapter disables the remote route and revokes clients, the same command must exit
 non-zero. `RA_OC_DISPOSABLE_HOME` is the disposable HOME used for the service, never an
-owner home.
+owner home. Cleanup runs unconditionally and is verified; if it cannot be verified the test
+fails and reports that the disposable host must be isolated immediately.
 """
 
 from __future__ import annotations
@@ -45,6 +47,7 @@ REQUIRED_TRUTHS = (
     "no_owner_data",
     "independent_client_verified",
     "revocation_route_verified",
+    "out_of_band_shutdown_verified",
 )
 
 
@@ -127,6 +130,9 @@ async def test_authorized_internet_pairing_reaches_and_revokes() -> None:
     settings = home / ".config" / "opencode" / "service.json"
     settings.parent.mkdir(parents=True, exist_ok=True)
     pairing = OpenCodePairing(executable, settings, environment=environment)
+    started = False
+    link = None
+    failure: BaseException | None = None
     try:
         started = await pairing.enable()
         if not started:
@@ -144,12 +150,36 @@ async def test_authorized_internet_pairing_reaches_and_revokes() -> None:
             pytest.fail("OD-11 failed: revocation or route disablement was not verified")
         if _client_can_reach(client, link.url):
             pytest.fail("OD-11 failed: the independent client could still reconnect after revoke")
-    finally:
-        try:
-            await pairing.disable_route()
-        except Exception:
-            pass
-        try:
-            await pairing.disable()
-        except Exception:
-            pass
+    except BaseException as error:  # noqa: BLE001 - re-raised after cleanup is verified
+        failure = error
+    cleanup_failures: list[str] = []
+    revoked = False
+    route_disabled = False
+    stopped = False
+    try:
+        revoked = await pairing.revoke_clients()
+    except Exception as error:  # noqa: BLE001 - report the type, never provider text
+        cleanup_failures.append(f"revoke raised {type(error).__name__}")
+    try:
+        route_disabled = await pairing.disable_route()
+    except Exception as error:  # noqa: BLE001
+        cleanup_failures.append(f"route disable raised {type(error).__name__}")
+    try:
+        stopped = await pairing.disable()
+    except Exception as error:  # noqa: BLE001
+        cleanup_failures.append(f"service disable raised {type(error).__name__}")
+    if started and not revoked:
+        cleanup_failures.append("client revocation was not verified")
+    if not route_disabled:
+        cleanup_failures.append("remote route disablement was not verified")
+    if started and not stopped:
+        cleanup_failures.append("disposable service stop was not verified")
+    if link is not None and _client_can_reach(client, link.url):
+        cleanup_failures.append("independent client could still reach the route")
+    if cleanup_failures:
+        pytest.fail(
+            "OD-11 cleanup failed; isolate the disposable host immediately: "
+            + "; ".join(cleanup_failures)
+        )
+    if failure is not None:
+        raise failure

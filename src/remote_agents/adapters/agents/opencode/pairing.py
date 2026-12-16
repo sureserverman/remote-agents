@@ -41,9 +41,12 @@ import urllib.parse
 import urllib.request
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 
 from remote_agents.ports.host_pairing import (
+    HostPairingCleanupError,
+    HostPairingLockError,
     PairingLink,
     PairingReading,
     PairingState,
@@ -62,6 +65,9 @@ PROBE_TIMEOUT_SECONDS = 1.0
 
 #: Bound on a listener check for the fixed address.
 LISTENER_TIMEOUT_SECONDS = 0.3
+
+#: How long one mutation waits for the cross-process lock before reporting it unavailable.
+LOCK_TIMEOUT_SECONDS = 5.0
 
 #: The fixed port OpenCode's background service uses unless configured otherwise.
 DEFAULT_PORT = 49374
@@ -103,6 +109,13 @@ Run = Callable[[tuple[str, ...], Mapping[str, str]], Awaitable[tuple[int, str]]]
 #: The local health probe: (url, password, expected pid, expected version) -> verified.
 IdentityProbe = Callable[[str, str, int, str], Awaitable[bool]]
 
+
+class _ProbeOutcome(Enum):
+    VERIFIED = "verified"
+    REJECTED = "rejected"
+    UNREACHABLE = "unreachable"
+
+
 #: Whether a TCP listener answers on (host, port); used to spot a foreign listener.
 ListenerProbe = Callable[[str, int], Awaitable[bool]]
 
@@ -113,6 +126,7 @@ class OpenCodePairing:
     settings_path: Path
     state_path: Path | None = None
     timeout: float = CALL_TIMEOUT_SECONDS
+    lock_timeout: float = LOCK_TIMEOUT_SECONDS
     run: Run | None = field(default=None)
     probe: IdentityProbe | None = field(default=None)
     listener: ListenerProbe | None = field(default=None)
@@ -134,6 +148,10 @@ class OpenCodePairing:
     def _state_record_path(self) -> Path:
         if self.state_path is not None:
             return self.state_path
+        supplied = self.environment or {}
+        declared = supplied.get("XDG_STATE_HOME")
+        if isinstance(declared, str) and declared and Path(declared).is_absolute():
+            return Path(declared) / "opencode" / "service.json"
         return self._home() / ".local" / "state" / "opencode" / "service.json"
 
     def _lock_file(self) -> Path:
@@ -144,19 +162,22 @@ class OpenCodePairing:
     def _child_environment(self) -> dict[str, str]:
         source: Mapping[str, str] = self.environment or {}
         environment = {key: source[key] for key in _ENVIRONMENT_KEYS if key in source}
-        for key in (
-            "PATH",
-            "TMPDIR",
-            "LANG",
-            "LC_ALL",
-            "LC_CTYPE",
-            "HTTP_PROXY",
-            "HTTPS_PROXY",
-            "NO_PROXY",
-            "ALL_PROXY",
-        ):
-            if key not in environment and key in os.environ:
-                environment[key] = os.environ[key]
+        if self.environment is None:
+            # A bare adapter (tests, no composition) keeps the process's allowlisted safe
+            # variables. A composed adapter trusts the environment it was handed.
+            for key in (
+                "PATH",
+                "TMPDIR",
+                "LANG",
+                "LC_ALL",
+                "LC_CTYPE",
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "NO_PROXY",
+                "ALL_PROXY",
+            ):
+                if key not in environment and key in os.environ:
+                    environment[key] = os.environ[key]
         home = self._home()
         config_home = (
             self.settings_path.parents[1]
@@ -185,9 +206,15 @@ class OpenCodePairing:
             status, output = await asyncio.to_thread(_run_sync, argv, self.timeout, environment)
         return int(status), str(output)[:MAXIMUM_OUTPUT_CHARACTERS]
 
-    async def _verify_identity(self, url: str, password: str, pid: int, version: str) -> bool:
+    async def _verify_identity(
+        self, url: str, password: str, pid: int, version: str
+    ) -> _ProbeOutcome:
         if self.probe is not None:
-            return bool(await self.probe(url, password, pid, version))
+            return (
+                _ProbeOutcome.VERIFIED
+                if bool(await self.probe(url, password, pid, version))
+                else _ProbeOutcome.REJECTED
+            )
         return await asyncio.to_thread(
             _probe_identity_sync, url, password, pid, version, PROBE_TIMEOUT_SECONDS
         )
@@ -204,16 +231,18 @@ class OpenCodePairing:
         try:
             if path.is_symlink():
                 return None, False, True
-            raw = path.read_text(encoding="utf-8")
+            with path.open("rb") as handle:
+                raw_bytes = handle.read(MAXIMUM_SETTINGS_BYTES + 1)
         except FileNotFoundError:
             return None, True, False
-        except (OSError, UnicodeError):
+        except (OSError, ValueError):
             return None, False, True
-        if len(raw.encode("utf-8", "replace")) > MAXIMUM_SETTINGS_BYTES:
+        if len(raw_bytes) > MAXIMUM_SETTINGS_BYTES:
             return None, False, True
         try:
+            raw = raw_bytes.decode("utf-8")
             document = json.loads(raw)
-        except ValueError:
+        except (UnicodeDecodeError, ValueError):
             return None, False, True
         if not isinstance(document, dict):
             return None, False, True
@@ -280,7 +309,7 @@ class OpenCodePairing:
             or not isinstance(version, str)
             or not version
             or not isinstance(url, str)
-            or not url.startswith(("http://", "https://"))
+            or _host_port(url) is None
             or isinstance(pid, bool)
             or not isinstance(pid, int)
             or pid <= 0
@@ -336,6 +365,9 @@ class OpenCodePairing:
                 return ServiceAvailability.FOREIGN_LISTENER, None
             return ServiceAvailability.UNREADABLE, None
         record_url = str(record["url"]).rstrip("/")
+        if _host_port(record_url) is None:
+            # A recorded URL outside loopback is refused before any credential is sent.
+            return ServiceAvailability.UNREADABLE, None
         identity = ServiceIdentity(
             verified=False,
             service_id=str(record["id"]),
@@ -348,13 +380,13 @@ class OpenCodePairing:
             if host_port is not None and await self._listening(*host_port):
                 return ServiceAvailability.FOREIGN_LISTENER, identity
             return ServiceAvailability.UNREADABLE, identity
-        verified = await self._verify_identity(
+        outcome = await self._verify_identity(
             record_url,
             str(record["password"]),
             int(record["pid"]),
             str(record["version"]),
         )
-        if verified:
+        if outcome is _ProbeOutcome.VERIFIED:
             return (
                 ServiceAvailability.SERVING,
                 ServiceIdentity(
@@ -366,21 +398,28 @@ class OpenCodePairing:
                 ),
             )
         host_port = _host_port(record_url)
-        if host_port is not None and await self._listening(*host_port):
+        listening = host_port is not None and await self._listening(*host_port)
+        if outcome is _ProbeOutcome.UNREACHABLE:
+            # A listener is there but the recorded service did not answer its health probe:
+            # that is unreadable, not proof that a foreign process owns the port.
+            return (
+                ServiceAvailability.UNREADABLE if listening else ServiceAvailability.STOPPED,
+                identity,
+            )
+        if listening:
             return ServiceAvailability.FOREIGN_LISTENER, identity
         return ServiceAvailability.STOPPED, identity
 
     # -- mutations -------------------------------------------------------
 
     @contextlib.asynccontextmanager
-    async def _mutation_slot(self) -> AsyncIterator[bool]:
+    async def _mutation_slot(self) -> AsyncIterator[None]:
         async with self._lock:
-            handle = await asyncio.to_thread(_acquire_lock, self._lock_file())
+            handle = await asyncio.to_thread(_acquire_lock, self._lock_file(), self.lock_timeout)
             if handle is None:
-                yield False
-                return
+                raise HostPairingLockError("the host pairing mutation lock is unavailable")
             try:
-                yield True
+                yield
             finally:
                 try:
                     await asyncio.to_thread(_release_lock, handle)
@@ -388,9 +427,7 @@ class OpenCodePairing:
                     pass
 
     async def enable(self) -> bool:
-        async with self._mutation_slot() as locked:
-            if not locked:
-                return False
+        async with self._mutation_slot():
             configured, _route, _port, _document, _unreadable = self._settings()
             if configured is not ServiceConfiguration.ENABLED:
                 # A disabled configuration outranks any status and must never be overridden
@@ -414,9 +451,7 @@ class OpenCodePairing:
             )
 
     async def disable(self) -> bool:
-        async with self._mutation_slot() as locked:
-            if not locked:
-                return False
+        async with self._mutation_slot():
             configured, _route, _port, _document, _unreadable = self._settings()
             if configured is ServiceConfiguration.UNREADABLE:
                 return False
@@ -461,10 +496,22 @@ class OpenCodePairing:
             return False
         return True
 
+    async def _rollback_remote_locked(self) -> bool:
+        """Drop any route and revoke any credential a failed remote attempt may have created."""
+        route_disabled = False
+        revoked = False
+        try:
+            route_disabled = await self._disable_route_locked()
+        except Exception:  # noqa: BLE001 - cleanup reports failure rather than escaping
+            route_disabled = False
+        try:
+            revoked = await self._revoke_clients_locked()
+        except Exception:  # noqa: BLE001 - cleanup reports failure rather than escaping
+            revoked = False
+        return route_disabled and revoked
+
     async def pair(self, *, remote: bool, confirmed: bool = False) -> PairingLink | None:
-        async with self._mutation_slot() as locked:
-            if not locked:
-                return None
+        async with self._mutation_slot():
             before = await self.reading()
             if (
                 before.configured is not ServiceConfiguration.ENABLED
@@ -485,115 +532,129 @@ class OpenCodePairing:
                 if not await self.cleanup_ready():
                     return None
                 status, output = await self._run("pair", "--remote", "--yes")
-                if status != 0:
-                    return None
-                after = await self.reading()
-                if (
-                    after.configured is not ServiceConfiguration.ENABLED
-                    or after.availability is not ServiceAvailability.SERVING
-                    or not after.identity_verified
-                    or after.route is not RemoteRouteState.CONFIGURED
-                ):
-                    return None
-            else:
-                status, output = await self._run("pair")
-                if status != 0:
-                    return None
-                after = await self.reading()
-                if (
-                    after.configured is not ServiceConfiguration.ENABLED
-                    or after.availability is not ServiceAvailability.SERVING
-                    or not after.identity_verified
-                ):
-                    return None
+                if status == 0:
+                    after = await self.reading()
+                    found = _LINK.search(output)
+                    if (
+                        after.configured is ServiceConfiguration.ENABLED
+                        and after.availability is ServiceAvailability.SERVING
+                        and after.identity_verified
+                        and after.route is RemoteRouteState.CONFIGURED
+                        and found is not None
+                    ):
+                        return PairingLink(found.group(0))
+                if not await self._rollback_remote_locked():
+                    raise HostPairingCleanupError(
+                        "the failed remote pairing attempt could not be cleaned up"
+                    )
+                return None
+            status, output = await self._run("pair")
+            if status != 0:
+                return None
+            after = await self.reading()
+            if (
+                after.configured is not ServiceConfiguration.ENABLED
+                or after.availability is not ServiceAvailability.SERVING
+                or not after.identity_verified
+            ):
+                return None
             found = _LINK.search(output)
             return None if found is None else PairingLink(found.group(0))
 
+    async def _disable_route_locked(self) -> bool:
+        configured, route, _port, _document, _unreadable = self._settings()
+        if configured is ServiceConfiguration.UNREADABLE or route is RemoteRouteState.UNREADABLE:
+            return False
+        if route is RemoteRouteState.NONE:
+            return True
+        before = await self.reading()
+        if before.availability is ServiceAvailability.FOREIGN_LISTENER:
+            return False
+        status, _output = await self._run("service", "set", "remote", "false")
+        if status != 0:
+            return False
+        after_settings = self._settings()
+        if after_settings[0] is ServiceConfiguration.UNREADABLE:
+            return False
+        if after_settings[1] is not RemoteRouteState.NONE:
+            return False
+        if before.availability is ServiceAvailability.SERVING:
+            restarted, _output = await self._run("service", "restart")
+            if restarted != 0:
+                return False
+            after = await self.reading()
+            return (
+                after.route is RemoteRouteState.NONE
+                and after.availability is ServiceAvailability.SERVING
+                and after.identity_verified
+            )
+        return True
+
     async def disable_route(self) -> bool:
         """Disable the remote route; restart a running service so a live tunnel drops too."""
-        async with self._mutation_slot() as locked:
-            if not locked:
+        async with self._mutation_slot():
+            return await self._disable_route_locked()
+
+    async def _revoke_clients_locked(self) -> bool:
+        before = await self.reading()
+        if before.configured is ServiceConfiguration.UNREADABLE:
+            return False
+        if before.availability in {
+            ServiceAvailability.ABSENT,
+            ServiceAvailability.FOREIGN_LISTENER,
+            ServiceAvailability.UNREADABLE,
+        }:
+            return False
+        if not await self.cleanup_ready():
+            return False
+        _configured, _route, _port, document, _unreadable = self._settings()
+        old_password = document.get("password") if isinstance(document, dict) else None
+        if not isinstance(old_password, str) or not old_password:
+            record, _malformed = self._state_record()
+            old_password = record.get("password") if isinstance(record, dict) else None
+        if not isinstance(old_password, str) or not old_password:
+            return False
+        status, _output = await self._run("service", "unset", "password")
+        if status != 0:
+            return False
+        after_unset = self._settings()
+        if after_unset[0] is ServiceConfiguration.UNREADABLE:
+            return False
+        after_doc = after_unset[3] or {}
+        if after_doc.get("password"):
+            return False
+        if before.availability is ServiceAvailability.SERVING:
+            restarted, _output = await self._run("service", "restart")
+            if restarted != 0:
                 return False
-            configured, route, _port, _document, _unreadable = self._settings()
+            after = await self.reading()
             if (
-                configured is ServiceConfiguration.UNREADABLE
-                or route is RemoteRouteState.UNREADABLE
+                after.availability is not ServiceAvailability.SERVING
+                or not after.identity_verified
+                or after.identity is None
             ):
                 return False
-            if route is RemoteRouteState.NONE:
-                return True
-            before = await self.reading()
-            if before.availability is ServiceAvailability.FOREIGN_LISTENER:
+            final_doc = self._settings()[3] or {}
+            new_password = final_doc.get("password")
+            if not isinstance(new_password, str) or not new_password:
                 return False
-            status, _output = await self._run("service", "set", "remote", "false")
-            if status != 0:
+            if new_password == old_password:
                 return False
-            after_settings = self._settings()
-            if after_settings[0] is ServiceConfiguration.UNREADABLE:
-                return False
-            if after_settings[1] is not RemoteRouteState.NONE:
-                return False
-            if before.availability is ServiceAvailability.SERVING:
-                restarted, _output = await self._run("service", "restart")
-                if restarted != 0:
-                    return False
-                after = await self.reading()
-                return (
-                    after.route is RemoteRouteState.NONE
-                    and after.availability is ServiceAvailability.SERVING
-                    and after.identity_verified
-                )
-            return True
+            # The old credential must now be refused by the verified service itself.
+            rejected = await self._verify_identity(
+                str(after.identity.url),
+                old_password,
+                int(after.identity.pid or 0),
+                str(after.identity.version or ""),
+            )
+            return rejected is _ProbeOutcome.REJECTED
+        after = await self.reading()
+        return after.availability is ServiceAvailability.STOPPED
 
     async def revoke_clients(self) -> bool:
         """Rotate the service password and verify old credentials no longer authenticate."""
-        async with self._mutation_slot() as locked:
-            if not locked:
-                return False
-            before = await self.reading()
-            if before.configured is ServiceConfiguration.UNREADABLE:
-                return False
-            if before.availability in {
-                ServiceAvailability.ABSENT,
-                ServiceAvailability.FOREIGN_LISTENER,
-                ServiceAvailability.UNREADABLE,
-            }:
-                return False
-            if not await self.cleanup_ready():
-                return False
-            _configured, _route, _port, document, _unreadable = self._settings()
-            old_password = document.get("password") if isinstance(document, dict) else None
-            if not isinstance(old_password, str) or not old_password:
-                record, _malformed = self._state_record()
-                old_password = record.get("password") if isinstance(record, dict) else None
-            if not isinstance(old_password, str) or not old_password:
-                return False
-            status, _output = await self._run("service", "unset", "password")
-            if status != 0:
-                return False
-            after_unset = self._settings()
-            if after_unset[0] is ServiceConfiguration.UNREADABLE:
-                return False
-            after_doc = after_unset[3] or {}
-            if after_doc.get("password"):
-                return False
-            if before.availability is ServiceAvailability.SERVING:
-                restarted, _output = await self._run("service", "restart")
-                if restarted != 0:
-                    return False
-                after = await self.reading()
-                if (
-                    after.availability is not ServiceAvailability.SERVING
-                    or not after.identity_verified
-                ):
-                    return False
-                final_doc = self._settings()[3] or {}
-                new_password = final_doc.get("password")
-                if not isinstance(new_password, str) or not new_password:
-                    return False
-                return new_password != old_password
-            after = await self.reading()
-            return after.availability is ServiceAvailability.STOPPED
+        async with self._mutation_slot():
+            return await self._revoke_clients_locked()
 
 
 def _derive_state(
@@ -627,6 +688,10 @@ def _host_port(url: str) -> tuple[str, int] | None:
         parsed = urllib.parse.urlparse(url)
     except ValueError:
         return None
+    if parsed.scheme not in ("http", "https"):
+        return None
+    if parsed.username is not None or parsed.password is not None:
+        return None
     host = parsed.hostname
     if host is None or host not in ("127.0.0.1", "localhost", "::1"):
         return None
@@ -654,7 +719,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def _probe_identity_sync(
     url: str, password: str, expected_pid: int, expected_version: str, timeout: float
-) -> bool:
+) -> _ProbeOutcome:
+    if _host_port(url) is None:
+        # Never put the service password on the wire to a non-loopback address.
+        return _ProbeOutcome.REJECTED
     credential = base64.b64encode(f"opencode:{password}".encode()).decode()
     request = urllib.request.Request(
         url.rstrip("/") + "/api/info",
@@ -664,19 +732,27 @@ def _probe_identity_sync(
     try:
         with opener.open(request, timeout=timeout) as answer:
             if answer.status != 200:
-                return False
+                return _ProbeOutcome.REJECTED
             raw = answer.read(MAXIMUM_SETTINGS_BYTES)
+    except urllib.error.HTTPError as error:
+        try:
+            code = int(error.code)
+        except (TypeError, ValueError):
+            code = 500
+        return _ProbeOutcome.UNREACHABLE if code >= 500 else _ProbeOutcome.REJECTED
     except (urllib.error.URLError, OSError, ValueError):
-        return False
+        return _ProbeOutcome.UNREACHABLE
     try:
         document = json.loads(raw.decode("utf-8", "replace"))
     except ValueError:
-        return False
-    return (
+        return _ProbeOutcome.REJECTED
+    if (
         isinstance(document, dict)
         and document.get("pid") == expected_pid
         and document.get("version") == expected_version
-    )
+    ):
+        return _ProbeOutcome.VERIFIED
+    return _ProbeOutcome.REJECTED
 
 
 def _decode_output(chunks: list[bytes]) -> str:
@@ -737,8 +813,9 @@ def _run_sync(
     return (124 if timed_out else int(process.returncode or 0), _decode_output(chunks))
 
 
-def _acquire_lock(path: Path) -> int | None:
+def _acquire_lock(path: Path, timeout: float) -> int | None:
     parent = path.parent
+    descriptor: int | None = None
     try:
         if parent.is_symlink():
             return None
@@ -752,9 +829,20 @@ def _acquire_lock(path: Path) -> int | None:
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
             os.close(descriptor)
             return None
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
-        return descriptor
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return descriptor
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    os.close(descriptor)
+                    return None
+                time.sleep(0.01)
     except OSError:
+        if descriptor is not None:
+            with contextlib.suppress(OSError):
+                os.close(descriptor)
         return None
 
 

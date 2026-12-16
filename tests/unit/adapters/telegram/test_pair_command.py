@@ -9,6 +9,7 @@ a loopback link is never offered as a working phone connection.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from html import unescape
 
 from backends import (
@@ -269,6 +270,89 @@ async def test_the_exposure_confirmation_is_never_preconfirmed_by_a_previous_rem
     assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls), (
         "an existing route still requires opening the confirmation"
     )
+
+
+async def test_a_stale_confirmation_never_runs_even_when_the_action_remains_allowed() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    stopped = fake_pairing_reading(
+        PairingState.STOPPED,
+        availability=ServiceAvailability.STOPPED,
+    )
+    pairing = FakeHostPairingService(stopped)
+    boundary = _boundary(pairing)
+    anchor = await _pair_screen(chat, boundary)
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Start shared service")), None)
+    # The host is still stopped and Start is still allowed, but the reading changed.
+    pairing.current = fake_pairing_reading(
+        PairingState.STOPPED,
+        availability=ServiceAvailability.STOPPED,
+        route=RemoteRouteState.CONFIGURED,
+    )
+    await boundary.callback(
+        chat.press(
+            _token(
+                chat.messages[anchor],
+                opencode_pairing_confirm_label(PairingAction.START_SERVICE),
+            )
+        ),
+        None,
+    )
+    assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
+    assert "changed since this screen was drawn" in unescape(chat.messages[anchor].text)
+
+    # Remote exposure: an identity change keeps the action allowed but makes the old
+    # confirmation stale, so no link is minted or sent.
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    serving = FakeHostPairingService(fake_pairing_reading())
+    boundary = _boundary(serving)
+    sent = _record_apart(boundary)
+    anchor = await _pair_screen(chat, boundary)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Expose and pair")), None)
+    current = serving.current
+    assert current.identity is not None
+    serving.current = replace(
+        current, identity=replace(current.identity, pid=current.identity.pid + 1)
+    )
+    await boundary.callback(
+        chat.press(
+            _token(
+                chat.messages[anchor],
+                opencode_pairing_confirm_label(PairingAction.PAIR_REMOTE),
+            )
+        ),
+        None,
+    )
+    assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in serving.calls)
+    assert "changed since this screen was drawn" in unescape(chat.messages[anchor].text)
+    assert not any("auth/connect" in item["text"] for item in sent)
+
+
+async def test_failed_remote_cleanup_is_shown_as_a_warning_never_as_nothing_changed() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    pairing = FakeHostPairingService(fake_pairing_reading())
+    pairing.confirm_refusals[PairingAction.PAIR_REMOTE] = PairingFailure.CLEANUP_FAILED
+    boundary = _boundary(pairing)
+    sent = _record_apart(boundary)
+    anchor = await _pair_screen(chat, boundary)
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Expose and pair")), None)
+    await boundary.callback(
+        chat.press(
+            _token(
+                chat.messages[anchor],
+                opencode_pairing_confirm_label(PairingAction.PAIR_REMOTE),
+            )
+        ),
+        None,
+    )
+
+    assert sent and "Cleanup" in unescape(sent[-1]["text"])
+    assert "Nothing changed" not in unescape(sent[-1]["text"])
+    assert "Disable the remote route and revoke paired clients now" in unescape(
+        chat.messages[anchor].text
+    )
+    assert not any("auth/connect" in item["text"] for item in sent)
 
 
 async def test_a_refused_transition_is_shown_without_mutation_or_claim() -> None:

@@ -18,11 +18,15 @@ from typing import Any
 
 import pytest
 
+from remote_agents.adapters.agents.opencode import pairing as pairing_module
 from remote_agents.adapters.agents.opencode.pairing import (
     MAXIMUM_OUTPUT_CHARACTERS,
+    MAXIMUM_SETTINGS_BYTES,
     OpenCodePairing,
 )
 from remote_agents.ports.host_pairing import (
+    HostPairingCleanupError,
+    HostPairingLockError,
     PairingState,
     RemoteRouteState,
     ServiceAvailability,
@@ -70,6 +74,7 @@ class Runner:
     ) -> None:
         self.handler = handler
         self.probe_result = probe
+        self.probe_answer: Any = None
         self.listening_result = listening
         self.calls: list[tuple[str, ...]] = []
         self.environments: list[dict[str, str]] = []
@@ -94,8 +99,9 @@ class Runner:
             self.concurrent -= 1
 
     async def probe(self, url: str, password: str, pid: int, version: str) -> bool:
-        del password
         self.probe_calls.append((url, pid, version))
+        if self.probe_answer is not None:
+            return bool(self.probe_answer(url, password, pid, version))
         return self.probe_result
 
     async def listener(self, host: str, port: int) -> bool:
@@ -147,6 +153,11 @@ def _serving_handler(
         if command == ("service", "set", "remote", "false"):
             config = json.loads(settings.read_text())
             config.pop("remote", None)
+            _write(settings, config)
+            return 0, ""
+        if command == ("service", "unset", "password"):
+            config = json.loads(settings.read_text())
+            config.pop("password", None)
             _write(settings, config)
             return 0, ""
         if command == ("service", "restart"):
@@ -341,6 +352,12 @@ async def test_child_environment_is_allowlisted_and_output_is_bounded(
     assert passed["XDG_CONFIG_HOME"] == str(settings.parents[1])
     assert passed["XDG_STATE_HOME"] == str(state.parents[1])
 
+    # A composed environment is authoritative for the allowlisted entries it omits.
+    composed = Runner(handler=_serving_handler(settings, state))
+    await _pairing(settings, state, composed, environment={"PATH": "/bin"}).reading()
+    assert "HTTPS_PROXY" not in composed.environments[-1]
+    assert "SECRET_TOKEN" not in composed.environments[-1]
+
     def oversized(argv: tuple[str, ...], _env: Any) -> tuple[int, str]:
         if argv[1:] == ("service", "status"):
             return 0, f"{_URL}\n"
@@ -375,6 +392,8 @@ async def test_the_link_is_taken_by_its_route_never_repr_logged_or_stored(
     for record in caplog.records:
         assert _LINK not in record.getMessage()
         assert _LINK not in str(record.args or "")
+        assert str(_state_document()["password"]) not in record.getMessage()
+        assert str(_state_document()["password"]) not in str(record.args or "")
 
     def no_link(argv: tuple[str, ...], env: Any) -> tuple[int, str]:
         if argv[1:] == ("service", "status"):
@@ -619,7 +638,8 @@ async def test_pair_remote_needs_fresh_confirmation_valid_cleanup_and_verified_r
     config = json.loads(settings.read_text())
     assert config["remote"]["route"] == "route-new"
 
-    # A command that mints a link without writing a valid route returns no credential.
+    # A command that mints a link without writing a valid route returns no credential and
+    # is rolled back: the route is dropped and the credential is revoked.
     _write(settings, {"disabled": False})
     no_route_written = Runner(
         handler=lambda argv, env: (
@@ -628,9 +648,44 @@ async def test_pair_remote_needs_fresh_confirmation_valid_cleanup_and_verified_r
             else _serving_handler(settings, state)(argv, env)
         )
     )
+
+    def state_probe(url: str, password: str, pid: int, version: str) -> bool:
+        del url, pid, version
+        return password == json.loads(state.read_text()).get("password")
+
+    no_route_written.probe_answer = state_probe
     assert (
         await _pairing(settings, state, no_route_written).pair(remote=True, confirmed=True) is None
     )
+    rollback_commands = [call[1:] for call in no_route_written.calls]
+    assert ("service", "unset", "password") in rollback_commands
+    assert ("service", "restart") in rollback_commands
+
+    # An exposure whose cleanup cannot be verified reports that explicitly.
+    _write(settings, {"disabled": False})
+    failed_cleanup = Runner(
+        handler=lambda argv, env: (
+            (0, f"  {_LINK}\n")
+            if argv[1:] == ("pair", "--remote", "--yes")
+            else _serving_handler(settings, state)(argv, env)
+        )
+    )
+    failed_cleanup.probe_answer = state_probe
+
+    def refuse_unset(argv: tuple[str, ...], env: Any) -> tuple[int, str]:
+        if argv[1:] == ("pair", "--remote", "--yes"):
+            config = json.loads(settings.read_text())
+            config["remote"] = {"route": "exposed-before-failure"}
+            _write(settings, config)
+            return 1, ""
+        if argv[1:] == ("service", "unset", "password"):
+            return 1, ""
+        return _serving_handler(settings, state)(argv, env)
+
+    failed_cleanup.handler = refuse_unset
+    with pytest.raises(HostPairingCleanupError):
+        await _pairing(settings, state, failed_cleanup).pair(remote=True, confirmed=True)
+    assert "remote" not in json.loads(settings.read_text())
 
 
 async def test_route_disablement_and_client_revocation_are_distinct_and_verified(
@@ -662,12 +717,22 @@ async def test_route_disablement_and_client_revocation_are_distinct_and_verified
     )
     assert await _pairing(settings, state, unchanged).disable_route() is False
 
-    # Revoking clients rotates the password and verifies it changed.
+    # Revoking clients rotates the password and verifies the old one is refused.
     _write(settings, {"disabled": False, "password": "old-password"})
     _write(state, _state_document(password="old-password"))
     revoke_runner = Runner(handler=lambda argv, env: _revoke_handler(argv, env, settings, state))
+    revoke_runner.probe_answer = lambda url, password, pid, version: (
+        password == json.loads(state.read_text()).get("password")
+    )
     assert await _pairing(settings, state, revoke_runner).revoke_clients() is True
     assert json.loads(settings.read_text()).get("password") == "new-password"
+
+    # A rotation whose old password still answers the service is not revocation.
+    _write(settings, {"disabled": False, "password": "old-password"})
+    _write(state, _state_document(password="old-password"))
+    still_works = Runner(handler=lambda argv, env: _revoke_handler(argv, env, settings, state))
+    still_works.probe_answer = lambda url, password, pid, version: True
+    assert await _pairing(settings, state, still_works).revoke_clients() is False
 
     # A rotation that produces the same password reports failure.
     _write(settings, {"disabled": False, "password": "old-password"})
@@ -749,6 +814,98 @@ async def test_cleanup_ready_requires_a_writable_path_and_capability(
         ).cleanup_ready()
         is False
     )
+
+
+async def test_a_non_loopback_state_url_is_refused_before_the_password_is_sent(
+    layout: tuple[Path, Path],
+) -> None:
+    settings, state = layout
+    _write(settings, {"disabled": False})
+    _write(state, _state_document(url="https://example.invalid:49374"))
+    runner = Runner(handler=lambda argv, env: (0, f"{_URL}\n"))
+    pairing = _pairing(settings, state, runner)
+
+    reading = await pairing.reading()
+
+    assert reading.availability is ServiceAvailability.UNREADABLE
+    assert reading.state is PairingState.UNREADABLE
+    assert runner.probe_calls == []
+
+
+async def test_an_unreachable_identity_probe_is_unreadable_not_a_foreign_listener(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = tmp_path / ".config" / "opencode" / "service.json"
+    state = tmp_path / ".local" / "state" / "opencode" / "service.json"
+    settings.parent.mkdir(parents=True)
+    state.parent.mkdir(parents=True)
+    _write(settings, {"disabled": False})
+    _write(state, _state_document())
+    monkeypatch.setattr(
+        pairing_module,
+        "_probe_identity_sync",
+        lambda *args: pairing_module._ProbeOutcome.UNREACHABLE,
+    )
+    runner = Runner(handler=lambda argv, env: (0, f"{_URL}\n"), listening=True)
+    pairing = OpenCodePairing(
+        Path("/tools/opencode"),
+        settings,
+        state_path=state,
+        run=runner,
+        listener=runner.listener,
+    )
+
+    reading = await pairing.reading()
+
+    assert reading.availability is ServiceAvailability.UNREADABLE
+    assert reading.state is PairingState.UNREADABLE
+
+
+async def test_an_oversized_settings_file_is_unreadable_without_full_read(
+    layout: tuple[Path, Path],
+) -> None:
+    settings, state = layout
+    settings.write_bytes(b"{" + b" " * MAXIMUM_SETTINGS_BYTES + b"}")
+    runner = Runner(handler=lambda argv, env: (0, "stopped\n"))
+
+    reading = await _pairing(settings, state, runner).reading()
+
+    assert reading.configured is ServiceConfiguration.UNREADABLE
+    assert reading.state is PairingState.UNREADABLE
+
+
+async def test_a_busy_lock_reports_unavailable_instead_of_blocking_forever(
+    layout: tuple[Path, Path],
+) -> None:
+    settings, state = layout
+    _write(settings, {"disabled": False})
+    status = {"started": False}
+    gate = asyncio.Event()
+    entered = asyncio.Event()
+
+    async def slow_start(argv: tuple[str, ...], _env: Any) -> tuple[int, str]:
+        if argv[1:] == ("service", "status"):
+            return (0, f"{_URL}\n") if status["started"] else (0, "stopped\n")
+        if argv[1:] == ("service", "start"):
+            entered.set()
+            await gate.wait()
+            status["started"] = True
+            _write(state, _state_document())
+            return 0, ""
+        return 1, ""
+
+    first = _pairing(settings, state, Runner(handler=lambda argv, env: (1, "")))
+    first.run = slow_start
+    second = _pairing(settings, state, Runner(handler=lambda argv, env: (1, "")))
+    second.lock_timeout = 0.05
+    running = asyncio.create_task(first.enable())
+    await entered.wait()
+    try:
+        with pytest.raises(HostPairingLockError):
+            await second.enable()
+    finally:
+        gate.set()
+        await running
 
 
 def _revoke_handler(

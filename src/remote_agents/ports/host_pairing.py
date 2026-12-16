@@ -89,6 +89,7 @@ class PairingFailure(Enum):
     FOREIGN_LISTENER = "foreign_listener"
     ROUTE_NOT_VALID = "route_not_valid"
     CLEANUP_UNVERIFIED = "cleanup_unverified"
+    CLEANUP_FAILED = "cleanup_failed"
     ALREADY_IN_STATE = "already_in_state"
     LOCK_UNAVAILABLE = "lock_unavailable"
     MUTATION_FAILED = "mutation_failed"
@@ -130,6 +131,14 @@ class PairingReading:
     def identity_verified(self) -> bool:
         """Whether a recorded service identity answered and matched its own record."""
         return self.identity is not None and self.identity.verified
+
+
+class HostPairingCleanupError(Exception):
+    """A remote pairing attempt failed and its cleanup could not be verified."""
+
+
+class HostPairingLockError(Exception):
+    """The cross-process host-pairing mutation lock could not be acquired."""
 
 
 @dataclass(frozen=True, slots=True)

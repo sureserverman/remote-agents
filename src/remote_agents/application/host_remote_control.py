@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -38,6 +39,8 @@ from remote_agents.domain.remote_control import (
 )
 from remote_agents.ports.host_pairing import (
     HostPairing,
+    HostPairingCleanupError,
+    HostPairingLockError,
     PairingFailure,
     PairingLink,
     PairingReading,
@@ -361,6 +364,13 @@ def _reading_signature(reading: PairingReading) -> tuple[object, ...]:
     )
 
 
+def opencode_pairing_state_key(reading: PairingReading | None) -> str:
+    """Opaque stable key for one reading, so a Telegram confirmation can detect staleness."""
+    if reading is None:
+        return ""
+    return hashlib.sha256(repr(_reading_signature(reading)).encode("utf-8")).hexdigest()[:24]
+
+
 def _impact(action: PairingAction, reading: PairingReading) -> PairingImpact:
     serving = reading.availability is ServiceAvailability.SERVING
     if action is PairingAction.START_SERVICE:
@@ -588,6 +598,20 @@ class HostPairingService:
                     ok = await self._pairing.disable_route()
                 else:
                     ok = await self._pairing.revoke_clients()
+            except HostPairingLockError:
+                after = await self.reading()
+                return PairingOutcome(
+                    action=proposal.action,
+                    reading=after,
+                    refusal=PairingFailure.LOCK_UNAVAILABLE,
+                )
+            except HostPairingCleanupError:
+                after = await self.reading()
+                return PairingOutcome(
+                    action=proposal.action,
+                    reading=after,
+                    refusal=PairingFailure.CLEANUP_FAILED,
+                )
             except (ProviderUnavailable, OSError):
                 after = await self.reading()
                 return PairingOutcome(
@@ -657,6 +681,21 @@ class HostPairingService:
                     action=action,
                     reading=after,
                     refusal=PairingFailure.ROUTE_NOT_VALID,
+                )
+        elif action is PairingAction.REVOKE_CLIENTS:
+            if (
+                after.configured is ServiceConfiguration.UNREADABLE
+                or after.availability
+                not in {ServiceAvailability.SERVING, ServiceAvailability.STOPPED}
+                or (
+                    after.availability is ServiceAvailability.SERVING
+                    and not after.identity_verified
+                )
+            ):
+                return PairingOutcome(
+                    action=action,
+                    reading=after,
+                    refusal=PairingFailure.MUTATION_FAILED,
                 )
         return PairingOutcome(action=action, reading=after, link=link)
 
@@ -786,6 +825,10 @@ OPENCODE_PAIRING_REFUSALS: dict[PairingFailure, str] = {
     PairingFailure.ROUTE_NOT_VALID: "The stored remote route is not valid.",
     PairingFailure.CLEANUP_UNVERIFIED: (
         "Revocation could not be verified, so no credential was issued."
+    ),
+    PairingFailure.CLEANUP_FAILED: (
+        "The pairing attempt failed and its cleanup could not be verified. Disable the remote "
+        "route and revoke paired clients now."
     ),
     PairingFailure.ALREADY_IN_STATE: "The shared service is already in that state.",
     PairingFailure.LOCK_UNAVAILABLE: (
