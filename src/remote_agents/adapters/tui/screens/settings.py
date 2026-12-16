@@ -88,6 +88,7 @@ from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
 from remote_agents.adapters.tui.screens.confirm import (
     CursorLimitsConfirmModal,
     HostRemoteControlConfirmModal,
+    OpenCodeLimitsConfirmModal,
     OpenCodePairingConfirmModal,
 )
 
@@ -127,8 +128,12 @@ from remote_agents.application.limits_source import (
     CURSOR_LIMITS_SOURCE_TITLE,
     LIMITS_SOURCE_LABELS,
     LIMITS_SOURCE_TITLE,
+    OPENCODE_LIMITS_ON,
+    OPENCODE_LIMITS_SOURCE_LABELS,
+    OPENCODE_LIMITS_SOURCE_TITLE,
     next_cursor_limits_source,
     next_limits_source,
+    next_opencode_limits_source,
 )
 from remote_agents.application.permission_presets import PERMISSION_TITLE, permission_label
 from remote_agents.application.remote_control_default import (
@@ -159,6 +164,7 @@ _OPENCODE_ROW = "settings:opencode-remote-control"
 _PERMISSIONS_ROW = "settings:codex-permissions"
 _LIMITS_SOURCE_ROW = "settings:claude-limits-source"
 _CURSOR_LIMITS_ROW = "settings:cursor-limits-source"
+_OPENCODE_LIMITS_ROW = "settings:opencode-limits-source"
 _RESUME_ROW = "settings:resume-after-limit"
 _EARLY_RESET_ROW = "settings:early-reset-notice"
 _ROLLOVER_ROW = "settings:auto-rollover"
@@ -180,6 +186,7 @@ SETTINGS_ROWS = (
     _PERMISSIONS_ROW,
     _LIMITS_SOURCE_ROW,
     _CURSOR_LIMITS_ROW,
+    _OPENCODE_LIMITS_ROW,
     _RESUME_ROW,
     _EARLY_RESET_ROW,
     _ROLLOVER_ROW,
@@ -216,6 +223,13 @@ def _cursor_limits_line(value: str | None) -> str:
     if value is None:
         return f"{CURSOR_LIMITS_SOURCE_TITLE} · {UNAVAILABLE}"
     return f"{CURSOR_LIMITS_SOURCE_TITLE} · {CURSOR_LIMITS_SOURCE_LABELS.get(value, value)}"
+
+
+def _opencode_limits_line(value: str | None) -> str:
+    """The OpenCode limits row, or *unavailable* for a composition that wired no switch."""
+    if value is None:
+        return f"{OPENCODE_LIMITS_SOURCE_TITLE} · {UNAVAILABLE}"
+    return f"{OPENCODE_LIMITS_SOURCE_TITLE} · {OPENCODE_LIMITS_SOURCE_LABELS.get(value, value)}"
 
 
 def _resume_line(value: bool | None) -> str:
@@ -328,6 +342,7 @@ class SettingsScreen(ChoiceScreen):
         self._permissions = _Reading[PermissionPreset](_permissions_line)
         self._limits_source = _Reading[str](_limits_source_line)
         self._cursor_limits = _Reading[str](_cursor_limits_line)
+        self._opencode_limits = _Reading[str](_opencode_limits_line)
         self._resume = _Reading[bool](_resume_line)
         self._early_reset = _Reading[str](_early_reset_line)
         self._rollover = _Reading[bool](_rollover_line)
@@ -387,6 +402,10 @@ class SettingsScreen(ChoiceScreen):
         await self._limits_source.refresh(limits_source.read if limits_source is not None else None)
         cursor_limits = backend.cursor_limits_source
         await self._cursor_limits.refresh(cursor_limits.read if cursor_limits is not None else None)
+        opencode_limits = backend.opencode_limits_source
+        await self._opencode_limits.refresh(
+            opencode_limits.read if opencode_limits is not None else None
+        )
         resume = backend.resume_after_limit
         await self._resume.refresh(resume.read if resume is not None else None)
         early_reset = backend.early_reset_notice
@@ -420,6 +439,7 @@ class SettingsScreen(ChoiceScreen):
                 (_PERMISSIONS_ROW, self._permissions.line()),
                 (_LIMITS_SOURCE_ROW, self._limits_source.line()),
                 (_CURSOR_LIMITS_ROW, self._cursor_limits.line()),
+                (_OPENCODE_LIMITS_ROW, self._opencode_limits.line()),
                 (_RESUME_ROW, self._resume.line()),
                 (_EARLY_RESET_ROW, self._early_reset.line()),
                 (_ROLLOVER_ROW, self._rollover.line()),
@@ -475,6 +495,9 @@ class SettingsScreen(ChoiceScreen):
             return
         if key == _CURSOR_LIMITS_ROW:
             await self.advance_cursor_limits_source()
+            return
+        if key == _OPENCODE_LIMITS_ROW:
+            await self.advance_opencode_limits_source()
             return
         if key == _RESUME_ROW:
             await self.flip_resume()
@@ -612,6 +635,45 @@ class SettingsScreen(ChoiceScreen):
             else:
                 self.announce(
                     f"{CURSOR_LIMITS_SOURCE_TITLE} could not be changed; it is still {word}."
+                )
+
+    async def advance_opencode_limits_source(self) -> None:
+        """One press: read, ask if turning it on, write, read back, say what it now is.
+
+        `advance_cursor_limits_source`'s shape: turning it on is confirmed first from this
+        screen handler, and turning it off asks nothing.
+        """
+        port = self.services.backend.opencode_limits_source
+        if port is None or self.tui.busy:
+            return
+        async with self.holding_the_guard():
+            try:
+                intended = next_opencode_limits_source(await self._opencode_limits.read(port.read))
+                if intended == OPENCODE_LIMITS_ON:
+                    if not await self.tui.ask_to_confirm(OpenCodeLimitsConfirmModal()):
+                        self._draw_settings_rows()
+                        return
+                async with self.awaiting(f"Changing {OPENCODE_LIMITS_SOURCE_TITLE}…"):
+                    await port.write(intended)
+                    verified = await self._opencode_limits.read(port.read)
+            except Exception as error:
+                self._opencode_limits.stale = True
+                self._draw_settings_rows()
+                _LOG.exception("the OpenCode limits switch could not be changed")
+                self.announce(
+                    f"{OPENCODE_LIMITS_SOURCE_TITLE} could not be confirmed: {error} "
+                    "Reopen Settings to see what it says."
+                )
+                return
+            if not self.showing:
+                return
+            self._draw_settings_rows()
+            word = OPENCODE_LIMITS_SOURCE_LABELS.get(verified, verified)
+            if verified == intended:
+                self.set_status(f"{OPENCODE_LIMITS_SOURCE_TITLE} is now {word}.")
+            else:
+                self.announce(
+                    f"{OPENCODE_LIMITS_SOURCE_TITLE} could not be changed; it is still {word}."
                 )
 
     async def flip_resume(self) -> None:

@@ -2,35 +2,79 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import os
 import sqlite3
-from datetime import UTC
+import threading
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Protocol
+from urllib.parse import urlparse
 
+from remote_agents.adapters.agents.opencode.api import request_json_sync
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import opencode_session_id
+from remote_agents.ports.agent_server import AgentServerAddress
 from remote_agents.ports.agent_usage import (
     AgentLimits,
     AgentUsage,
     ContextWindow,
     LimitsAbsence,
+    LimitsNote,
     UsageQuery,
+    UsageWindow,
 )
 from remote_agents.ports.agent_usage_support import (
     _START_TOLERANCE,
+    _finite,
+    _instant,
     _loads,
     _moment,
     _positive_int,
     _resolved,
+    _window,
 )
+
+_LOG = logging.getLogger(__name__)
+
+#: The one literal that opts OpenCode's account reading in; every other value is off.
+USAGE_API = "usage-api"
+
+#: The documented read-only limits route of OpenCode's own server.
+_USAGE_LIMITS_PATH = "/api/experimental/usage/limits"
+_INFO_PATH = "/api/info"
+
+#: What an answer is stamped with, in the owner's words (DEC-061).
+_STAMP = "OpenCode API"
+
+#: How `doctor` names this source, worded with its cost, in the one module that owns the route.
+USAGE_API_DESCRIPTION = (
+    "usage API (asks the running shared OpenCode service's read-only limits route for OpenCode "
+    "Go allowance and Console budgets; that service uses its existing Console workspace login "
+    "and contacts opencode.ai)"
+)
+
+#: The state record the running shared service writes, relative to the home.
+_STATE_RELATIVE = Path(".local") / "state" / "opencode" / "service.json"
+
+#: Bounds for the state file, HTTP body, request time and memo.
+_MAX_STATE_BYTES = 64 * 1024
+_MAX_BODY_BYTES = 64 * 1024
+_REQUEST_TIMEOUT_SECONDS = 5.0
+_MEMO_SECONDS = 60.0
+
+_GO_LABELS = ("rolling", "weekly", "monthly")
 
 
 class OpenCodeUsageReader:
-    """Read one OpenCode session's context out of the single SQLite database it keeps.
+    """Read one OpenCode session's local token accounting out of the SQLite database it keeps.
 
-    OpenCode does not publish rate-limit information, so this answers a context window and an empty
-    window tuple — which `AgentUsage` distinguishes from "no answer" precisely so a reader like
-    this one does not have to pretend the two are the same.
+    This is **local token accounting**: the context window comes from the session's own assistant
+    rows. Account-wide plan limits are a different subject and come from
+    `OpenCodeAccountLimitsReader` through the opt-in switch; without that switch this constant
+    reader answers `NOT_REPORTED`, which is accurate for the local source it reads.
 
     The database is opened read-only through a URI, and never with a fallback to read-write:
     this is another program's live database, with a WAL beside it, and the one guarantee worth
@@ -42,10 +86,11 @@ class OpenCodeUsageReader:
     limits_profile = ProfileId("opencode")
 
     def limits(self) -> AgentLimits:
-        """OpenCode does not publish rate limits, which is an answer and not a gap.
+        """The local reader cannot answer account plan limits, and says so distinctly.
 
-        Named `NOT_REPORTED` so the gap has a word: permanent, complete, and distinct from the
-        silence of a provider that does publish limits and had none to give today (DEC-061).
+        With the opt-in switch wired, `OpenCodeLimitsSource` returns this reader's session read
+        unchanged and answers `NOT_REPORTED` with `LimitsNote.OFF` while off. Without a switch,
+        the local reader keeps its original windowless answer.
         """
         return AgentLimits(self.limits_profile, absence=LimitsAbsence.NOT_REPORTED)
 
@@ -158,3 +203,349 @@ def _v2_total(raw: object) -> int | None:
     if any(type(value) is not int or value < 0 for value in counts):
         return None
     return sum(counts) or None
+
+
+# ------------------------------------------------------- opt-in account limits
+
+
+class LimitsReader(Protocol):
+    def limits(self) -> AgentLimits: ...
+
+
+class SessionReader(Protocol):
+    def read(self, query: UsageQuery) -> AgentUsage | None: ...
+
+
+class OpenCodeLimitsSource:
+    """Route the account read by the owner's default-off switch; sessions stay local."""
+
+    profiles = frozenset({ProfileId("opencode")})
+    limits_profile = ProfileId("opencode")
+
+    def __init__(
+        self,
+        read_switch: Callable[[], str],
+        api_reader: LimitsReader,
+        session_reader: SessionReader,
+    ) -> None:
+        self._read_switch = read_switch
+        self._api = api_reader
+        self._sessions = session_reader
+
+    def read(self, query: UsageQuery) -> AgentUsage | None:
+        return self._sessions.read(query)
+
+    def limits(self) -> AgentLimits:
+        try:
+            chosen = self._read_switch()
+        except Exception:  # noqa: BLE001 -- an unreadable switch is off
+            chosen = None
+        if isinstance(chosen, str) and chosen == USAGE_API:
+            return self._api.limits()
+        return AgentLimits(
+            self.limits_profile,
+            absence=LimitsAbsence.NOT_REPORTED,
+            note=LimitsNote.OFF,
+        )
+
+
+class _LimitsFault(Exception):
+    """One of this module's own short sentences; provider text never escapes."""
+
+    def __init__(self, sentence: str, *, asked: bool = True) -> None:
+        super().__init__(sentence)
+        self.asked = asked
+
+
+Transport = Callable[[AgentServerAddress, str, float], tuple[int, object]]
+
+
+def _loopback(url: str) -> bool:
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    return (
+        parsed.scheme in ("http", "https")
+        and parsed.username is None
+        and parsed.password is None
+        and parsed.hostname in ("127.0.0.1", "localhost", "::1")
+    )
+
+
+def _read_service_record(path: Path) -> tuple[dict[str, object] | None, str]:
+    """Return (record, ok|missing|unreadable) without ever exposing its password."""
+    try:
+        if path.is_symlink():
+            return None, "unreadable"
+        with path.open("rb") as handle:
+            raw = handle.read(_MAX_STATE_BYTES + 1)
+    except FileNotFoundError:
+        return None, "missing"
+    except (OSError, ValueError):
+        return None, "unreadable"
+    if len(raw) > _MAX_STATE_BYTES:
+        return None, "unreadable"
+    try:
+        document = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None, "unreadable"
+    if not isinstance(document, dict):
+        return None, "unreadable"
+    service_id = document.get("id")
+    version = document.get("version")
+    url = document.get("url")
+    pid = document.get("pid")
+    password = document.get("password")
+    if (
+        not isinstance(service_id, str)
+        or not service_id
+        or not isinstance(version, str)
+        or not version
+        or not isinstance(url, str)
+        or not _loopback(url)
+        or isinstance(pid, bool)
+        or not isinstance(pid, int)
+        or pid <= 0
+        or not isinstance(password, str)
+        or not password
+    ):
+        return None, "unreadable"
+    return document, "ok"
+
+
+class OpenCodeAccountLimitsReader:
+    """Read OpenCode Go allowance and Console budgets through the local service's own route.
+
+    The switch is off by default. When it is on, this asks the **already running** shared
+    service's documented read-only limits route; it never starts that service, never reads or
+    copies the Console workspace login, and never writes a provider setting. Missing or
+    malformed service state is refused before any password is put on a socket, and the URL must
+    stay loopback.
+
+    Only the documented shape is mapped. `null` data is "not signed in" (`NO_READING` with
+    `LimitsNote.SIGN_IN`); an unknown or partial payload is `UNREADABLE`, never an invented
+    allowance or reset; a meter or budget whose reset has already passed is dropped.
+    """
+
+    profiles = frozenset({ProfileId("opencode")})
+    limits_profile = ProfileId("opencode")
+
+    def __init__(
+        self,
+        *,
+        home: Path | None = None,
+        state_path: Path | None = None,
+        transport: Transport | None = None,
+        now: object = None,
+    ) -> None:
+        self._home = home if home is not None else Path.home()
+        self._state_path = state_path
+        self._transport: Transport = transport if transport is not None else self._fetch
+        self._now = now
+        self._remembered: tuple[datetime, AgentLimits] | None = None
+        self._lock = threading.Lock()
+
+    def _path(self) -> Path:
+        if self._state_path is not None:
+            return self._state_path
+        declared = os.environ.get("XDG_STATE_HOME")
+        if declared and Path(declared).is_absolute():
+            return Path(declared) / "opencode" / "service.json"
+        return self._home / _STATE_RELATIVE
+
+    def _fetch(self, address: AgentServerAddress, path: str, timeout: float) -> tuple[int, object]:
+        return request_json_sync(address, path, timeout, max_bytes=_MAX_BODY_BYTES)
+
+    def limits(self) -> AgentLimits:
+        with self._lock:
+            return self._limits()
+
+    def _limits(self) -> AgentLimits:
+        asked_at = _moment(self._now)
+        if self._remembered is not None:
+            remembered_at, answer = self._remembered
+            if timedelta(0) <= asked_at - remembered_at < timedelta(seconds=_MEMO_SECONDS):
+                return answer
+        record, state = _read_service_record(self._path())
+        if state == "missing":
+            return AgentLimits(
+                self.limits_profile, absence=LimitsAbsence.NO_READING, stale_source=_STAMP
+            )
+        if state == "unreadable" or record is None:
+            return AgentLimits(
+                self.limits_profile, absence=LimitsAbsence.UNREADABLE, stale_source=_STAMP
+            )
+        try:
+            answer = self._limits_from(record, asked_at)
+        except _LimitsFault as fault:
+            fault.__context__ = None
+            _LOG.debug("%s; answering unreadable", fault)
+            answer = AgentLimits(
+                self.limits_profile, absence=LimitsAbsence.UNREADABLE, stale_source=_STAMP
+            )
+            if not fault.asked:
+                return answer
+        self._remembered = (asked_at, answer)
+        return answer
+
+    def _limits_from(self, record: Mapping[str, object], asked_at: datetime) -> AgentLimits:
+        address = AgentServerAddress(str(record["url"]).rstrip("/"), str(record["password"]))
+        info_status, info = self._transport(address, _INFO_PATH, _REQUEST_TIMEOUT_SECONDS)
+        if info_status != 200 or not isinstance(info, Mapping):
+            raise _LimitsFault(f"OpenCode API: info HTTP {info_status}")
+        if info.get("pid") != record["pid"] or info.get("version") != record["version"]:
+            raise _LimitsFault("OpenCode API: recorded service identity did not answer")
+        status, document = self._transport(address, _USAGE_LIMITS_PATH, _REQUEST_TIMEOUT_SECONDS)
+        if status != 200 or not isinstance(document, Mapping):
+            raise _LimitsFault(f"OpenCode API: usage limits HTTP {status}")
+        if "data" not in document:
+            raise _LimitsFault("OpenCode API: malformed body")
+        data = document.get("data")
+        if data is None:
+            return AgentLimits(
+                self.limits_profile,
+                absence=LimitsAbsence.NO_READING,
+                stale_source=_STAMP,
+                note=LimitsNote.SIGN_IN,
+            )
+        try:
+            windows = _account_windows(data, now=self._now)
+        except (TypeError, ValueError, OverflowError):
+            raise _LimitsFault("OpenCode API: malformed body") from None
+        if not windows:
+            return AgentLimits(
+                self.limits_profile,
+                absence=LimitsAbsence.NO_READING,
+                stale_source=_STAMP,
+            )
+        return AgentLimits(
+            self.limits_profile,
+            windows,
+            observed_at=asked_at,
+            stale_source=_STAMP,
+            live=True,
+        )
+
+
+def _account_windows(data: object, *, now: object = None) -> tuple[UsageWindow, ...]:
+    if not isinstance(data, dict):
+        raise ValueError("data must be an object")
+    workspace = data.get("workspace")
+    if (
+        not isinstance(workspace, dict)
+        or not isinstance(workspace.get("id"), str)
+        or not workspace["id"]
+        or not isinstance(workspace.get("usageURL"), str)
+    ):
+        raise ValueError("workspace scope missing")
+    windows: list[UsageWindow] = []
+    if "go" in data and data["go"] is not None:
+        go = data["go"]
+        if not isinstance(go, dict):
+            raise ValueError("go must be an object")
+        for label in _GO_LABELS:
+            if label not in go:
+                raise ValueError("go meters incomplete")
+            window = _meter_window(label, go[label], now=now)
+            if window is not None:
+                windows.append(window)
+    budgets = data.get("budgets")
+    if not isinstance(budgets, list):
+        raise ValueError("budgets must be a list")
+    for budget in budgets:
+        window = _budget_window(budget, now=now)
+        if window is not None:
+            windows.append(window)
+    return tuple(windows)
+
+
+def _meter_window(label: str, meter: object, *, now: object = None) -> UsageWindow | None:
+    if not isinstance(meter, dict):
+        raise ValueError("meter must be an object")
+    percent = meter.get("percent")
+    limited = meter.get("limited")
+    resets_at = _epoch_millis(meter.get("resetsAt"))
+    if (
+        isinstance(percent, bool)
+        or not isinstance(percent, int | float)
+        or not _finite(percent)
+        or not 0 <= percent <= 100
+        or not isinstance(limited, bool)
+        or resets_at is None
+    ):
+        raise ValueError("meter fields invalid")
+    return _window(label, percent, resets_at, now=now)
+
+
+def _budget_window(budget: object, *, now: object = None) -> UsageWindow | None:
+    if not isinstance(budget, dict):
+        raise ValueError("budget must be an object")
+    label = budget.get("id")
+    limit = budget.get("limit")
+    spent = budget.get("spent")
+    resets_at = _epoch_millis(budget.get("resetsAt"))
+    scope = budget.get("scope")
+    per = budget.get("per")
+    coverage = budget.get("coverage")
+    models = budget.get("models")
+    vendors = budget.get("vendors")
+    picked = budget.get("picked")
+    shared = budget.get("shared")
+    if (
+        not isinstance(label, str)
+        or not label
+        or not isinstance(limit, int | float)
+        or isinstance(limit, bool)
+        or not _finite(limit)
+        or limit <= 0
+        or not isinstance(spent, int | float)
+        or isinstance(spent, bool)
+        or not _finite(spent)
+        or spent < 0
+        or resets_at is None
+        or scope not in ("each", "combined")
+        or per not in ("set", "model")
+        or coverage not in ("all", "models")
+        or not isinstance(models, list)
+        or not isinstance(vendors, list)
+        or not isinstance(picked, bool)
+        or not isinstance(shared, bool)
+    ):
+        raise ValueError("budget fields invalid")
+    for model in models:
+        if (
+            not isinstance(model, dict)
+            or not isinstance(model.get("providerID"), str)
+            or not isinstance(model.get("modelID"), str)
+            or not isinstance(model.get("name"), str)
+        ):
+            raise ValueError("budget model invalid")
+        if "spent" in model and (
+            not isinstance(model["spent"], int | float)
+            or isinstance(model["spent"], bool)
+            or not _finite(model["spent"])
+            or model["spent"] < 0
+        ):
+            raise ValueError("budget model spent invalid")
+    if any(not isinstance(vendor, str) for vendor in vendors):
+        raise ValueError("budget vendor invalid")
+    if "inputPriceAtLeast" in budget and (
+        not isinstance(budget["inputPriceAtLeast"], int | float)
+        or isinstance(budget["inputPriceAtLeast"], bool)
+        or not _finite(budget["inputPriceAtLeast"])
+    ):
+        raise ValueError("budget input price invalid")
+    percent = float(spent) / float(limit) * 100
+    if not 0 <= percent <= 100:
+        raise ValueError("budget percent out of range")
+    return _window(label, percent, resets_at, now=now)
+
+
+def _epoch_millis(value: object) -> datetime | None:
+    if isinstance(value, bool) or not isinstance(value, int | float) or not _finite(value):
+        return None
+    try:
+        return _instant(value / 1000)
+    except (OverflowError, OSError, ValueError):
+        return None

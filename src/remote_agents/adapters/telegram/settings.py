@@ -47,8 +47,14 @@ from remote_agents.application.limits_source import (
     CURSOR_LIMITS_SOURCE_TITLE,
     LIMITS_SOURCE_LABELS,
     LIMITS_SOURCE_TITLE,
+    OPENCODE_LIMITS_CONFIRM_LABEL,
+    OPENCODE_LIMITS_CONFIRM_QUESTION,
+    OPENCODE_LIMITS_ON,
+    OPENCODE_LIMITS_SOURCE_LABELS,
+    OPENCODE_LIMITS_SOURCE_TITLE,
     next_cursor_limits_source,
     next_limits_source,
+    next_opencode_limits_source,
 )
 from remote_agents.application.permission_presets import (
     PERMISSION_CHOICES,
@@ -240,6 +246,7 @@ def available_sections(backend: Backend) -> tuple[tuple[str, str, bool], ...]:
                 for port in (
                     backend.claude_limits_source,
                     backend.cursor_limits_source,
+                    backend.opencode_limits_source,
                     backend.early_reset_notice,
                 )
             ),
@@ -613,6 +620,7 @@ class SettingsScreens(ScreenActions):
         self,
         limits_source: str | None = None,
         cursor_limits: str | None = None,
+        opencode_limits: str | None = None,
         early_reset: str | None = None,
     ) -> RenderedMessage:
         lines = ["<b>Usage limits</b>"]
@@ -648,6 +656,28 @@ class SettingsScreens(ScreenActions):
                         self._callback("settings.cursor_limits.ask", "cursor")
                         if intended == CURSOR_LIMITS_ON
                         else self._callback("settings.cursor_limits.set", intended, mutation=True),
+                    ),
+                )
+            )
+        opencode = self.backend.opencode_limits_source
+        chosen_opencode = await _read_value(
+            OPENCODE_LIMITS_SOURCE_TITLE,
+            opencode.read if opencode is not None else None,
+            lines,
+            opencode_limits,
+        )
+        if chosen_opencode is not None:
+            intended = next_opencode_limits_source(chosen_opencode)
+            rows.append(
+                (
+                    Button(
+                        f"{_LIMITS_EMOJI} {OPENCODE_LIMITS_SOURCE_TITLE}: "
+                        f"{OPENCODE_LIMITS_SOURCE_LABELS.get(chosen_opencode, chosen_opencode)}",
+                        self._callback("settings.opencode_limits.ask", "opencode")
+                        if intended == OPENCODE_LIMITS_ON
+                        else self._callback(
+                            "settings.opencode_limits.set", intended, mutation=True
+                        ),
                     ),
                 )
             )
@@ -904,6 +934,57 @@ class SettingsScreens(ScreenActions):
             )
         )
 
+    def _settings_opencode_limits_confirm(self) -> RenderedMessage:
+        """Ask before OpenCode limits are turned on, with the shared question and label."""
+        if self.backend.opencode_limits_source is None:
+            return self._message(f"{escape(OPENCODE_LIMITS_SOURCE_TITLE)} is unavailable.")
+        title, _, body = OPENCODE_LIMITS_CONFIRM_QUESTION.partition("\n")
+        return self._message(
+            f"<b>{escape(title)}</b>\n{escape(body)}",
+            (
+                (
+                    Button(
+                        OPENCODE_LIMITS_CONFIRM_LABEL,
+                        self._callback(
+                            "settings.opencode_limits.set", OPENCODE_LIMITS_ON, mutation=True
+                        ),
+                    ),
+                ),
+                (Button("Cancel", self._callback("settings.section", "limits")),),
+            ),
+        )
+
+    async def _settings_opencode_limits_reply(
+        self, entity_id: str, token: str, message_id: int
+    ) -> dict[str, object]:
+        """Write the direction this press carries, then draw what the file says."""
+        source = self.backend.opencode_limits_source
+        if source is None:
+            return _reply_arguments(
+                self._message(f"{escape(OPENCODE_LIMITS_SOURCE_TITLE)} is unavailable.")
+            )
+        if entity_id not in OPENCODE_LIMITS_SOURCE_LABELS:
+            return _reply_arguments(self._message("That OpenCode limits request is incomplete."))
+        if not self.callbacks.claim_mutation(
+            token,
+            owner_id=self.owner_user_id,
+            chat_id=self.owner_chat_id,
+            message_id=message_id,
+        ):
+            return _reply_arguments(self._message("That action has already run."))
+        await source.write(entity_id)
+        landed = await source.read()
+        screen = await self.limits(opencode_limits=landed)
+        if landed == entity_id:
+            return _reply_arguments(screen)
+        return _reply_arguments(
+            replace(
+                screen,
+                text=f"{escape(OPENCODE_LIMITS_SOURCE_TITLE)} could not be changed; it is still "
+                f"<code>{escape(OPENCODE_LIMITS_SOURCE_LABELS.get(landed, landed))}</code>.",
+            )
+        )
+
     async def _pairing_reply_for(
         self, action: str, entity_id: str, token: str, message_id: int
     ) -> RenderedMessage:
@@ -1000,6 +1081,10 @@ class SettingsScreens(ScreenActions):
             return _reply_arguments(self._settings_cursor_limits_confirm())
         if action == "settings.cursor_limits.set":
             return await self._settings_cursor_limits_reply(entity_id, token, message_id)
+        if action == "settings.opencode_limits.ask":
+            return _reply_arguments(self._settings_opencode_limits_confirm())
+        if action == "settings.opencode_limits.set":
+            return await self._settings_opencode_limits_reply(entity_id, token, message_id)
         if action == "settings.open":
             return _reply_arguments(self.root())
         if action == "settings.permissions.open":

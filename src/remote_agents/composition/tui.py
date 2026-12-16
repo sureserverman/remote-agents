@@ -44,7 +44,11 @@ from remote_agents.composition.backend import (
     require_frontend_capabilities,
     worktree_parts,
 )
-from remote_agents.config import read_claude_limits_source, read_cursor_limits_source
+from remote_agents.config import (
+    read_claude_limits_source,
+    read_cursor_limits_source,
+    read_opencode_limits_source,
+)
 from remote_agents.domain.models import ProfileId, SessionId
 from remote_agents.domain.profiles import ProfileCompatibility, closed_profiles
 from remote_agents.ports.agent_server import AgentServers
@@ -479,6 +483,10 @@ def local_context(config, connection, paths: ProductionPaths):
         # Off unless the owner switched it on: the read uses the Cursor CLI's own login.
         cursor_limits_switch=partial(read_cursor_limits_source, config.path or paths.config_path),
         cursor_home=paths.home,
+        opencode_limits_switch=partial(
+            read_opencode_limits_source, config.path or paths.config_path
+        ),
+        opencode_home=paths.home,
     )
     # One git boundary and one set of worktree rows for this process (DEC-046). Built before
     # the runtime because the terminal asks it where each pane starts.

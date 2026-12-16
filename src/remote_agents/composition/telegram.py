@@ -89,6 +89,7 @@ from remote_agents.config import (
     TelegramSecrets,
     read_claude_limits_source,
     read_cursor_limits_source,
+    read_opencode_limits_source,
     read_resume_after_limit,
     read_resume_interrupted,
 )
@@ -146,6 +147,10 @@ def _private_boundary(
         # Off unless the owner switched it on: the read uses the Cursor CLI's own login.
         cursor_limits_switch=partial(read_cursor_limits_source, config.path or paths.config_path),
         cursor_home=paths.home,
+        opencode_limits_switch=partial(
+            read_opencode_limits_source, config.path or paths.config_path
+        ),
+        opencode_home=paths.home,
     )
     # One git boundary and one set of worktree rows for this process (DEC-046), handed to
     # `compose_backend` so every later reader in this process gets this pair, not its own.

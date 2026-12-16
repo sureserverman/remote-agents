@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import urllib.error
 import urllib.request
@@ -167,6 +168,45 @@ def _rows(status: int, document: object) -> list[dict[str, Any]]:
     if not isinstance(rows, list):
         return []
     return [row for row in rows if isinstance(row, dict)]
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects on a request carrying the service password."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, D102
+        return None
+
+
+def request_json_sync(
+    address: AgentServerAddress,
+    path: str,
+    timeout: float,
+    *,
+    max_bytes: int = 64 * 1024,
+) -> tuple[int, object]:
+    """One bounded, unredirected GET against the local service, answer as (status, document)."""
+    credential = base64.b64encode(f"opencode:{address.password}".encode()).decode()
+    request = urllib.request.Request(
+        f"{address.base_url}{path}",
+        method="GET",
+        headers={"Authorization": f"Basic {credential}", "Accept": "application/json"},
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    try:
+        with opener.open(request, timeout=timeout) as answer:
+            status = answer.status
+            raw = answer.read(max_bytes + 1)
+    except urllib.error.HTTPError as error:
+        try:
+            return error.code, _parsed(error.read(max_bytes))
+        finally:
+            with contextlib.suppress(Exception):
+                error.close()
+    except (urllib.error.URLError, OSError, ValueError):
+        return 0, None
+    if status != 200 or len(raw) > max_bytes:
+        return status, None
+    return status, _parsed(raw)
 
 
 def request_sync(

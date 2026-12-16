@@ -127,6 +127,7 @@ def production_doctor(
     claude_limits: str | None = None,
     claude_limits_source: str | None = None,
     cursor_limits_source: str | None = None,
+    opencode_limits_source: str | None = None,
     schedule_zone: str | None = None,
     ui_store_ready: bool | None = None,
     console_marks: tuple[tuple[str, str, bool], ...] | None = None,
@@ -212,6 +213,9 @@ def production_doctor(
     # Cursor's switch, reported the same way and for the same reason.
     if cursor_limits_source is not None:
         report["cursor_limits_source"] = cursor_limits_source
+    # OpenCode's switch, reported the same way and for the same reason.
+    if opencode_limits_source is not None:
+        report["opencode_limits_source"] = opencode_limits_source
     # The zone a schedule's wall-clock time is read in, or the UTC fallback named as one.
     # Reported, never aggregated: a host with no readable zone still fires, an hour or so off.
     if schedule_zone is not None:

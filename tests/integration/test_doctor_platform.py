@@ -608,6 +608,40 @@ def test_doctor_names_the_cursor_limits_source_and_what_it_costs(
     assert "cursor_limits_source" not in report["components"]
 
 
+@pytest.mark.parametrize(
+    ("stated", "expected"),
+    [
+        pytest.param(None, "off", id="default"),
+        pytest.param("off", "off", id="off"),
+        pytest.param(
+            "usage-api",
+            "usage API (asks the running shared OpenCode service's read-only limits route for "
+            "OpenCode Go allowance and Console budgets; that service uses its existing Console "
+            "workspace login and contacts opencode.ai)",
+            id="usage-api",
+        ),
+    ],
+)
+def test_doctor_names_the_opencode_limits_source_and_what_it_costs(
+    tmp_path, monkeypatch, capsys, stated, expected
+) -> None:
+    _arrange(tmp_path, monkeypatch, _SYSTEMD, liveness_exit_zero=True)
+    if stated is not None:
+        config = tmp_path / "config.toml"
+        config.write_text(
+            config.read_text(encoding="utf-8") + f'opencode_limits_source = "{stated}"\n',
+            encoding="utf-8",
+        )
+
+    assert main(["doctor", "--json"]) == 0
+
+    report = json.loads(capsys.readouterr().out)
+    assert report["opencode_limits_source"] == expected
+    assert report["cursor_limits_source"] == "off"
+    assert report["healthy"] is True
+    assert "opencode_limits_source" not in report["components"]
+
+
 @pytest.mark.parametrize("malformed, expected", [(False, "missing"), (True, "unusable")])
 def test_doctor_reports_the_grok_hook_independently_of_delivery(
     tmp_path, monkeypatch, capsys, malformed, expected

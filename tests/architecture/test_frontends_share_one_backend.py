@@ -566,8 +566,10 @@ def test_the_backend_capability_set_is_read_from_the_dataclass() -> None:
     # Thirty since `mark_at` joined them (Task 1.5): both surfaces mark the same rows.
     # Thirty-one since `host_pairing` joined them (2026-12-13-opencode-parity...): OpenCode's
     # machine-wide pairing is a second host subject, beside the toggle that refuses two owners.
-    assert len(fields) == 31, (
-        f"`Backend` now declares {len(fields)} fields, not 31. That is fine — but it widens "
+    # Thirty-two since `opencode_limits_source` joined them: both Settings screens draw the
+    # provider's default-off account-reading switch.
+    assert len(fields) == 32, (
+        f"`Backend` now declares {len(fields)} fields, not 32. That is fine — but it widens "
         "what Rule 2 forbids probing for, so confirm the new field is a capability an adapter "
         "should read as a declared field rather than discover."
     )

@@ -127,6 +127,9 @@ from remote_agents.adapters.agents.opencode.plugin import (
     PLUGIN_MARKER,
     rendered_by_this_build,
 )
+from remote_agents.adapters.agents.opencode.usage import (
+    USAGE_API_DESCRIPTION as _OPENCODE_USAGE_API_DESCRIPTION,
+)
 from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
 from remote_agents.domain.cli_generation import GENERATIONAL_PROFILES, CliGeneration, controls_key
 from remote_agents.domain.models import ProfileId, ProjectId
@@ -350,16 +353,18 @@ def provider_descriptors(
     claude_home: Path | None = None,
     cursor_limits_switch: Callable[[], str] | None = None,
     cursor_home: Path | None = None,
+    opencode_limits_switch: Callable[[], str] | None = None,
+    opencode_home: Path | None = None,
 ) -> tuple[ProviderDescriptor, ...]:
     """One descriptor per provider, in stable UI order, each built by its own vertical.
 
-    The keyword arguments thread the host's facts through to claude's builder: the one
+    The keyword arguments thread the host's facts through to each builder: the one
     owner-configurable capability (DEC-061 — the ceiling reaches the reader only when the
     owner stated it), where the status-line hop records the plan's windows and each managed
     session's own context figure, the switch that
     names Claude's limits source and the home its credential file lives under -- all of which
-    only the composition root knows (DEC-046). Cursor's two are the same pair for its own
-    opt-in account read.
+    only the composition root knows (DEC-046). Cursor's and OpenCode's pairs are the same
+    shape for their own opt-in account reads.
     """
     return (
         claude.descriptor(
@@ -371,7 +376,10 @@ def provider_descriptors(
             home=claude_home,
         ),
         codex.descriptor(),
-        opencode.descriptor(),
+        opencode.descriptor(
+            limits_switch=opencode_limits_switch,
+            home=opencode_home,
+        ),
         cursor.descriptor(limits_switch=cursor_limits_switch, home=cursor_home),
     )
 
@@ -1076,6 +1084,7 @@ def claude_remote_control_default(home: Path) -> ClaudeRemoteControlDefault:
 #: because only the registry may import a provider's package (ARCH-04); the root reads it
 #: off this module as it reads everything else provider-shaped.
 CLAUDE_USAGE_API_DESCRIPTION = USAGE_API_DESCRIPTION
+OPENCODE_USAGE_API_DESCRIPTION = _OPENCODE_USAGE_API_DESCRIPTION
 
 #: The same for Cursor's opt-in source, in its own API module's words.
 CURSOR_USAGE_API_DESCRIPTION = _CURSOR_USAGE_API_DESCRIPTION

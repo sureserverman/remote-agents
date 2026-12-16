@@ -130,6 +130,8 @@ from remote_agents.application.host_remote_control import (
 from remote_agents.application.limits_source import (
     CURSOR_LIMITS_CONFIRM_LABEL,
     CURSOR_LIMITS_CONFIRM_QUESTION,
+    OPENCODE_LIMITS_CONFIRM_LABEL,
+    OPENCODE_LIMITS_CONFIRM_QUESTION,
 )
 from remote_agents.application.session_actions import explain_state, remote_control_target
 from remote_agents.domain.models import SessionRecord
@@ -484,6 +486,19 @@ class CursorLimitsConfirmModal(ConfirmScreen):
     question = CURSOR_LIMITS_CONFIRM_QUESTION
     confirm_key = "cursor-limits-confirm"
     confirm_label = CURSOR_LIMITS_CONFIRM_LABEL
+
+
+class OpenCodeLimitsConfirmModal(ConfirmScreen):
+    """Ask before this service reads OpenCode's account-wide limits through its local service.
+
+    `CursorLimitsConfirmModal`'s sibling: the question and label are shared with the bot, and
+    the abort rests under the cursor. Not in `ALL_CONFIRMS` for the same no-session reason.
+    """
+
+    position = "OPENCODE_LIMITS_MODAL"
+    question = OPENCODE_LIMITS_CONFIRM_QUESTION
+    confirm_key = "opencode-limits-confirm"
+    confirm_label = OPENCODE_LIMITS_CONFIRM_LABEL
 
 
 class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):

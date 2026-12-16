@@ -972,6 +972,60 @@ async def test_help_names_the_settings_screen_for_a_host_that_wired_only_cursor_
     assert "Settings" in chat.content_messages[0].text
 
 
+# --- The OpenCode limits row ------------------------------------------------------------------
+
+
+def _bot_with_opencode_limits(source: object | None) -> PrivateBotBoundary:
+    bot = _bot(None, None)
+    bot.backend = replace(bot.backend, opencode_limits_source=source)
+    return bot
+
+
+async def test_opencode_limits_asks_before_turning_on_and_reads_usage_api_back() -> None:
+    from remote_agents.application.limits_source import (
+        OPENCODE_LIMITS_CONFIRM_LABEL,
+        OPENCODE_LIMITS_SOURCE_LABELS,
+        OPENCODE_LIMITS_SOURCE_TITLE,
+    )
+
+    source = FakeLimitsSource("off")
+    bot = _bot_with_opencode_limits(source)
+    screen = await bot.settings.limits()
+    assert _row_label(screen, OPENCODE_LIMITS_SOURCE_TITLE) == (
+        f"{OPENCODE_LIMITS_SOURCE_TITLE}: {OPENCODE_LIMITS_SOURCE_LABELS['off']}"
+    )
+
+    asked = await _press(
+        bot,
+        screen,
+        _row_label(screen, OPENCODE_LIMITS_SOURCE_TITLE),
+        "settings.opencode_limits.ask",
+    )
+    said = str(asked["text"])
+    assert "running OpenCode shared service" in said and "Console workspace login" in said
+    assert _labels(_Screen(asked))[:2] == [OPENCODE_LIMITS_CONFIRM_LABEL, "Cancel"]
+    assert source.value == "off"
+    source.calls.clear()
+
+    result = await _press(
+        bot, _Screen(asked), OPENCODE_LIMITS_CONFIRM_LABEL, "settings.opencode_limits.set"
+    )
+    assert source.value == "usage-api"
+    assert source.calls[:2] == ["write:usage-api", "read"]
+    assert f"{OPENCODE_LIMITS_SOURCE_TITLE}: {OPENCODE_LIMITS_SOURCE_LABELS['usage-api']}" in (
+        _labels(_Screen(result))
+    )
+
+
+async def test_a_composition_with_no_opencode_limits_source_says_so() -> None:
+    from remote_agents.application.limits_source import OPENCODE_LIMITS_SOURCE_TITLE
+
+    screen = await _bot_with_opencode_limits(None).settings.limits()
+
+    assert all(not label.startswith(OPENCODE_LIMITS_SOURCE_TITLE) for label in _labels(screen))
+    assert f"{OPENCODE_LIMITS_SOURCE_TITLE} is unavailable." in screen.text
+
+
 # --- The auto-rollover row --------------------------------------------------------------------
 
 
@@ -1273,6 +1327,7 @@ async def test_an_unwired_early_reset_setting_says_so_rather_than_hiding_the_row
         ("host_remote_control", "Remote Control"),
         ("claude_limits_source", "Usage limits"),
         ("cursor_limits_source", "Usage limits"),
+        ("opencode_limits_source", "Usage limits"),
         ("early_reset_notice", "Usage limits"),
         ("resume_after_limit", "Recovery"),
         ("resume_interrupted", "Recovery"),
@@ -1313,7 +1368,12 @@ async def test_each_settings_page_reads_only_its_own_controls_through_the_chat()
 
     groups = {
         "Remote Control": ("claude_remote_control_default", "host_remote_control"),
-        "Usage limits": ("claude_limits_source", "cursor_limits_source", "early_reset_notice"),
+        "Usage limits": (
+            "claude_limits_source",
+            "cursor_limits_source",
+            "opencode_limits_source",
+            "early_reset_notice",
+        ),
         "Recovery": ("resume_after_limit", "resume_interrupted", "auto_rollover"),
         PERMISSION_TITLE: ("permission_presets",),
     }
@@ -1321,6 +1381,7 @@ async def test_each_settings_page_reads_only_its_own_controls_through_the_chat()
         "claude_remote_control_default": RemoteControlDefault.OFF,
         "claude_limits_source": "off",
         "cursor_limits_source": "off",
+        "opencode_limits_source": "off",
         "early_reset_notice": "1h",
         "resume_after_limit": True,
         "resume_interrupted": False,

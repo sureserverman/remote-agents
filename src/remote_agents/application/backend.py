@@ -284,6 +284,15 @@ class Backend:
     unavailable from `is None` (DEC-061/067). Typed `object` for the reason `sessions` is.
     """
 
+    opencode_limits_source: object | None = None
+    """Whether OpenCode's account-wide limits are read at all, a `ports.limits_source` port.
+
+    `cursor_limits_source`'s sibling for OpenCode's switch (`limits.opencode_limits_source`):
+    on asks the running local OpenCode service for its documented read-only limits route, so
+    both surfaces ask before turning it on. Optional for the same reason, and its absence
+    renders unavailable from `is None` (DEC-061/067).
+    """
+
     resume_after_limit: object | None = None
     """Whether a limit-stopped session is sent one nudge after its lift, a `ports.resume_setting`.
 

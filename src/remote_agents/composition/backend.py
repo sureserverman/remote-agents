@@ -71,12 +71,17 @@ from remote_agents.composition.limits_source import (
     ConfigCursorLimitsSource,
     ConfigEarlyResetSetting,
     ConfigLimitsSource,
+    ConfigOpenCodeLimitsSource,
     ConfigPermissionSetting,
     ConfigRestartResumeSetting,
     ConfigResumeSetting,
     ConfigRolloverSetting,
 )
-from remote_agents.config import read_claude_limits_source, read_cursor_limits_source
+from remote_agents.config import (
+    read_claude_limits_source,
+    read_cursor_limits_source,
+    read_opencode_limits_source,
+)
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId, SessionState
 from remote_agents.domain.profiles import ProfileCompatibility, closed_profiles
 from remote_agents.ports.agent_activity import AgentActivity
@@ -526,6 +531,10 @@ def compose_backend(
         # Off unless the owner switched it on: the read uses the Cursor CLI's own login.
         cursor_limits_switch=partial(read_cursor_limits_source, config.path or paths.config_path),
         cursor_home=paths.home,
+        opencode_limits_switch=partial(
+            read_opencode_limits_source, config.path or paths.config_path
+        ),
+        opencode_home=paths.home,
     )
     # Which folder each session works in (BL-116), asked by the pane, the usage reader and the
     # resume lists alike, over the one set of worktree rows this process was handed.
@@ -683,6 +692,7 @@ def compose_backend(
         # path would flip a switch the running process never consults.
         claude_limits_source=ConfigLimitsSource(config.path or paths.config_path),
         cursor_limits_source=ConfigCursorLimitsSource(config.path or paths.config_path),
+        opencode_limits_source=ConfigOpenCodeLimitsSource(config.path or paths.config_path),
         resume_after_limit=ConfigResumeSetting(config.path or paths.config_path),
         early_reset_notice=ConfigEarlyResetSetting(config.path or paths.config_path),
         auto_rollover=ConfigRolloverSetting(config.path or paths.config_path),

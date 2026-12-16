@@ -1086,6 +1086,79 @@ def test_the_selector_literal_for_cursor_limits_source_is_in_the_closed_set() ->
     assert USAGE_API != DEFAULT_CURSOR_LIMITS_SOURCE
 
 
+# --- the switch that says whether OpenCode's account limits are read at all ----------------
+
+
+def test_opencode_limits_source_defaults_to_off(tmp_path: Path) -> None:
+    from remote_agents.config import read_opencode_limits_source
+
+    path = write_config(tmp_path, example(tmp_path))
+
+    assert load_config(path).opencode_limits_source == "off"
+    assert read_opencode_limits_source(path) == "off"
+
+
+@pytest.mark.parametrize("value", ["off", "usage-api"])
+def test_opencode_limits_source_loads_each_legal_value(tmp_path: Path, value: str) -> None:
+    from remote_agents.config import read_opencode_limits_source
+
+    path = write_config(tmp_path, example(tmp_path) + f'opencode_limits_source = "{value}"\n')
+
+    assert load_config(path).opencode_limits_source == value
+    assert read_opencode_limits_source(path) == value
+
+
+@pytest.mark.parametrize("value", ['"api"', '"Usage-Api"', '"status-line"', '""', "1", "true"])
+def test_opencode_limits_source_refuses_anything_else_by_name(tmp_path: Path, value: str) -> None:
+    from remote_agents.config import read_opencode_limits_source
+
+    path = write_config(tmp_path, example(tmp_path) + f"opencode_limits_source = {value}\n")
+
+    with pytest.raises(ConfigError) as refusal:
+        load_config(path)
+
+    message = str(refusal.value)
+    assert "limits.opencode_limits_source" in message
+    assert '"off"' in message and '"usage-api"' in message
+    assert read_opencode_limits_source(path) == "off"
+
+
+def test_opencode_limits_source_is_exposed_as_a_closed_set() -> None:
+    from remote_agents.config import DEFAULT_OPENCODE_LIMITS_SOURCE, OPENCODE_LIMITS_SOURCES
+
+    assert OPENCODE_LIMITS_SOURCES == ("off", "usage-api")
+    assert DEFAULT_OPENCODE_LIMITS_SOURCE == "off"
+
+
+def test_write_limits_key_flips_opencode_limits_source_and_refuses_other_values(
+    tmp_path: Path,
+) -> None:
+    from remote_agents.config import read_opencode_limits_source, write_limits_key
+
+    path = write_config(tmp_path, limits_source_body(tmp_path))
+    before = path.read_text(encoding="utf-8")
+    write_limits_key(path, "opencode_limits_source", "usage-api")
+    on = path.read_text(encoding="utf-8")
+    assert 'opencode_limits_source = "usage-api"' in on
+    assert load_config(path).opencode_limits_source == "usage-api"
+    assert read_opencode_limits_source(path) == "usage-api"
+    assert everything_but(on, "opencode_limits_source") == everything_but(
+        before, "opencode_limits_source"
+    )
+    with pytest.raises(ConfigError, match="limits.opencode_limits_source"):
+        write_limits_key(path, "opencode_limits_source", "api")  # type: ignore[arg-type]
+    write_limits_key(path, "opencode_limits_source", "off")
+    assert read_opencode_limits_source(path) == "off"
+
+
+def test_the_selector_literal_for_opencode_limits_source_is_in_the_closed_set() -> None:
+    from remote_agents.adapters.agents.opencode.usage import USAGE_API
+    from remote_agents.config import DEFAULT_OPENCODE_LIMITS_SOURCE, OPENCODE_LIMITS_SOURCES
+
+    assert USAGE_API in OPENCODE_LIMITS_SOURCES
+    assert USAGE_API != DEFAULT_OPENCODE_LIMITS_SOURCE
+
+
 # --- the switch that says whether a ready handoff is rolled over unattended ------------------
 
 

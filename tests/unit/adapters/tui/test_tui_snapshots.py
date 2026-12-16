@@ -515,6 +515,11 @@ class _CursorLimitsSource:
         return "off"
 
 
+class _OpenCodeLimitsSource:
+    async def read(self) -> str:
+        return "off"
+
+
 class _EarlyResetNotice:
     async def read(self) -> str:
         return "1h"
@@ -686,9 +691,10 @@ def _settings_context() -> TuiContext:
             claude_remote_control_default=_ClaudeRemoteControlDefault(),
             host_pairing=FakeHostPairingService(),
             claude_limits_source=_ClaudeLimitsSource(),
-            # Wired for the rule above: unwired, the baseline would photograph a Cursor row
-            # reading `unavailable` on a host where production always wires it.
+            # Wired for the rule above: unwired, the baseline would photograph a Cursor or
+            # OpenCode row reading `unavailable` on a host where production always wires it.
             cursor_limits_source=_CursorLimitsSource(),
+            opencode_limits_source=_OpenCodeLimitsSource(),
             # The three stored switches, for the same rule: production wires each one
             # unconditionally (`composition/backend.py`), so `unavailable` is never its row.
             resume_after_limit=_Switch(True),

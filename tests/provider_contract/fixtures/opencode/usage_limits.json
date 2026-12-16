@@ -1,0 +1,44 @@
+{
+  "location": {
+    "directory": "/synthetic/project"
+  },
+  "data": {
+    "workspace": {
+      "id": "workspace-synthetic",
+      "name": "Synthetic workspace",
+      "usageURL": "https://opencode.ai/console/workspace-synthetic/activity/overview"
+    },
+    "go": {
+      "rolling": {
+        "percent": 12.5,
+        "limited": false,
+        "resetsAt": 1797415200000
+      },
+      "weekly": {
+        "percent": 61.0,
+        "limited": false,
+        "resetsAt": 1797584400000
+      },
+      "monthly": {
+        "percent": 40.0,
+        "limited": false,
+        "resetsAt": 1798275600000
+      }
+    },
+    "budgets": [
+      {
+        "id": "budget-synthetic",
+        "limit": 20,
+        "spent": 5,
+        "scope": "combined",
+        "per": "set",
+        "coverage": "all",
+        "models": [],
+        "vendors": [],
+        "picked": true,
+        "shared": false,
+        "resetsAt": 1797843600000
+      }
+    ]
+  }
+}

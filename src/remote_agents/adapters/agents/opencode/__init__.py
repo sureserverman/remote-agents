@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from remote_agents.adapters.agents.opencode.hooks import HOOK_LICENCE
@@ -10,7 +10,11 @@ from remote_agents.adapters.agents.opencode.sessions import (
     OpenCodeCliRunner,
     OpenCodeSessionCatalogue,
 )
-from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
+from remote_agents.adapters.agents.opencode.usage import (
+    OpenCodeAccountLimitsReader,
+    OpenCodeLimitsSource,
+    OpenCodeUsageReader,
+)
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
@@ -82,7 +86,23 @@ def _runtime() -> ProviderRuntime:
     return ProviderRuntime(servers=servers, control=control, host_pairing=host_pairing)
 
 
-def descriptor() -> ProviderDescriptor:
+def _usage(
+    limits_switch: Callable[[], str] | None, home: Path | None
+) -> OpenCodeUsageReader | OpenCodeLimitsSource:
+    """The local reader alone, or the owner's opt-in account reader in front of it."""
+    constant = OpenCodeUsageReader()
+    if limits_switch is None:
+        return constant
+    return OpenCodeLimitsSource(
+        limits_switch,
+        OpenCodeAccountLimitsReader(home=home),
+        constant,
+    )
+
+
+def descriptor(
+    *, limits_switch: Callable[[], str] | None = None, home: Path | None = None
+) -> ProviderDescriptor:
     """This provider's declared capability set (ARCH-04).
 
     `hooks` names the plugin install this provider accepts, added 2026-09-06. OpenCode publishes
@@ -124,7 +144,7 @@ def descriptor() -> ProviderDescriptor:
         glyph="🔺",
         name="OpenCode",
         sessions=_sessions,
-        usage=OpenCodeUsageReader(),
+        usage=_usage(limits_switch, home),
         hooks="opencode",
         runtime=_runtime(),
         activity=HOOK_LICENCE,
