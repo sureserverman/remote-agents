@@ -32,8 +32,16 @@ Each admitted event's payload, and what the plugin sends:
 | `session.execution.succeeded` | `data.sessionID` | `session.execution.succeeded`, `session_id` |
 | `session.execution.interrupted` | `data.sessionID`, `data.reason: "user"` | `session.execution.interrupted`, `session_id` |
 | `session.execution.failed` | `data.sessionID`, `data.error` (on retries) | `session.execution.failed`, `session_id` |
-| `permission.asked` | `data.{id, sessionID, action, resources, save, source}` | `permission.asked`, `permission` (`action`), `detail` (`resources[0]`) |
-| `form.created` | `data.form.{id, sessionID, title, metadata, fields}` | `form.created`, `detail` (first field's description, else title) |
+| `permission.asked` | `data.{id, sessionID, action, resources, save, source}` | `permission.asked`, `session_id`, `permission` (`action`), `detail` (`resources[0]`) |
+| `form.created` | `data.form.{id, sessionID, title, metadata, fields}` | `form.created`, `session_id`, `detail` (first field's description, else title) |
+
+**Ownership across an adopted engine** (review repair): the server process outlives the pane
+that started it, so its inherited session variable names the wrong owner after a resume. Every
+v2 record carries the conversation root as `session_id`; the service's payload roster binds
+that root to the newest verified live session, and the server adapter records the adopted
+engine's owner binding and transfers the live turn marker and conversation mark to the
+successor. The live real-restart-pass test checks markers, notices, interrupt through the
+successor identity, completion and a second restart.
 
 Two shapes matter for the plugin's session filter: every event above carries `data.sessionID`
 except `form.created`, whose session id is `data.form.sessionID`.

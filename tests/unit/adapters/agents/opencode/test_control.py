@@ -423,8 +423,23 @@ def test_a_resumed_sessions_controls_address_the_launch_conversation(tmp_path) -
 def test_a_malformed_active_map_is_not_idle() -> None:
     """A 200 this project cannot read must not read as "nothing is running"."""
     session = SessionId.new()
-    for answer in ((200, {}), (200, {"data": []}), (500, None), (200, {"data": "nope"})):
+    conversation = "ses_" + str(session).replace("-", "")
+    for answer in (
+        (200, {}),
+        (200, {"data": []}),
+        (500, None),
+        (200, {"data": "nope"}),
+        (200, {"data": {conversation: None}}),
+        (200, {"data": {conversation: {}}}),
+        (200, {"data": {conversation: {"type": "unknown"}}}),
+    ):
         control = _control(responses={("GET", "/api/session/active"): answer})
         assert asyncio.run(control.working(session)) is None, answer
     idle = _control(responses={("GET", "/api/session/active"): (200, {"data": {}})})
     assert asyncio.run(idle.working(session)) is False, "a well-formed empty map is idle"
+    running = _control(
+        responses={
+            ("GET", "/api/session/active"): (200, {"data": {conversation: {"type": "running"}}})
+        }
+    )
+    assert asyncio.run(running.working(session)) is True

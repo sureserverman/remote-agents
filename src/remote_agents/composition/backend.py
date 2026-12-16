@@ -22,6 +22,7 @@ from remote_agents.adapters.agents.registry import (
     profile_composers,
     profile_controls,
     profiles_bound_by_thread,
+    profiles_conversation_roots,
     profiles_named_by_payload,
     profiles_that_roll_over,
     profiles_that_roll_over_with_a_note,
@@ -576,6 +577,7 @@ def compose_backend(
         folders.folder_for,
         profiles_named_by_payload(descriptors),
         FileHookRoster(paths.activity_directory),
+        roots=profiles_conversation_roots(descriptors),
     )
     # One watcher per process, beside the one store and the one lock set and for the same
     # reason (DEC-046): every list in this process wants the same "the store moved" signal,

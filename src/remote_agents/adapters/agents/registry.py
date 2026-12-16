@@ -785,10 +785,28 @@ def profiles_named_by_payload(
             descriptor is not None
             and descriptor.hooks is not None
             and descriptor.activity is not None
-            and descriptor.activity.identity is HookIdentity.PAYLOAD_THREAD
+            and descriptor.activity.identity
+            in {HookIdentity.PAYLOAD_THREAD, HookIdentity.PAYLOAD_CONVERSATION}
         ):
             named[name] = descriptor.hooks
     return named
+
+
+def profiles_conversation_roots(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[str, Callable[[str], str]]:
+    """Each payload-named profile whose fresh conversation root is derived from its managed id."""
+    built = provider_descriptors() if descriptors is None else descriptors
+    roots: dict[str, Callable[[str], str]] = {}
+    for descriptor in built:
+        if (
+            descriptor.activity is not None
+            and descriptor.activity.identity
+            in {HookIdentity.PAYLOAD_THREAD, HookIdentity.PAYLOAD_CONVERSATION}
+            and descriptor.activity.conversation_root is not None
+        ):
+            roots[str(descriptor.profile_id)] = descriptor.activity.conversation_root
+    return roots
 
 
 def profiles_bound_by_thread(

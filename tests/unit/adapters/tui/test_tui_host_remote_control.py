@@ -69,6 +69,7 @@ from remote_agents.adapters.tui.screens.dashboard import (
     LimitsPaneScreen,
     host_remote_control_line,
 )
+from remote_agents.application import host_remote_control as host_remote_control_module
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_LABELS,
     HOST_REMOTE_CONTROL_TITLE,
@@ -106,6 +107,11 @@ from remote_agents.ports.host_pairing import (
 
 _PROJECT = CatalogProject("opaque-existing", "existing", "infra", "Registered")
 _SESSION = SessionId.parse("01234567-89ab-cdef-0123-456789abcdef")
+
+
+@pytest.fixture
+def remote_qualified(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(host_remote_control_module, "REMOTE_EXPOSURE_QUALIFIED", True)
 
 
 class _Launcher(SessionUseCaseDouble):
@@ -1224,6 +1230,7 @@ async def test_cancelling_the_opencode_action_chooser_mutates_nothing() -> None:
         ]
         assert options[0][1] == "Cancel"
         shared_actions = opencode_pairing_actions(pairing.current)
+        assert PairingAction.PAIR_REMOTE not in shared_actions
         assert [option[0] for option in options[1:]] == [a.value for a in shared_actions]
         assert [option[1] for option in options[1:]] == [
             opencode_pairing_confirm_label(a) for a in shared_actions
@@ -1278,7 +1285,9 @@ async def test_starting_the_shared_service_confirms_separately_and_runs_once() -
         assert any(opencode_pairing_line(pairing.current) in row for row in _settings_rows(app))
 
 
-async def test_remote_exposure_confirms_every_time_and_shows_an_ephemeral_link_modal() -> None:
+async def test_remote_exposure_confirms_every_time_and_shows_an_ephemeral_link_modal(
+    remote_qualified: None,
+) -> None:
     pairing = FakeHostPairingService(fake_pairing_reading())
     app = RemoteAgentsTui(_pairing_context(pairing))
     async with app.run_test() as pilot:

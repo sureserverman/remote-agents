@@ -83,6 +83,7 @@ from remote_agents.ports.terminal import (
     NOT_AWAITING_TRUST,
     NOT_IDLE,
     OWNERSHIP_LOST,
+    SERVER_UNAVAILABLE,
     TERMINAL_NOT_LIVE,
     TURN_RUNNING,
     UNKNOWN_SESSION,
@@ -549,8 +550,8 @@ class TmuxTerminal:
         if profile is None:
             # The folder is resolved first because an owned server starts in it, and the argv
             # cannot be built until that server has an address. `ensure` answers None when no
-            # server could be brought up, and the profile is then built the way it was before
-            # this existed -- a launch that falls back rather than one that fails.
+            # server could be verified or held; an owned-server profile then holds too, never
+            # falling through to an unmanaged private engine.
             address = None
             servers = self._servers.get(str(profile_id))
             if resolve is None:
@@ -572,6 +573,13 @@ class TmuxTerminal:
                     address = await servers.ensure(session_id, cwd, preview.environment)
                 except Exception:
                     _LOG.exception("could not start the agent server for %s", session_id)
+                if address is None:
+                    # An owned-server profile holds rather than falling back to an unmanaged
+                    # private engine: a failed probe or ambiguous adoption must not become a
+                    # second engine the owner cannot see.
+                    return TerminalObservation(
+                        session_id, live=False, preserved=False, detail=SERVER_UNAVAILABLE
+                    )
             try:
                 profile = resolve(address)
             except (KeyError, ProfileError):

@@ -69,6 +69,7 @@ def _runtime() -> ProviderRuntime:
             executable=context.executable,
             state_directory=context.state_directory,
             environment=context.environment,
+            activity_directory=context.activity_directory,
         )
 
     def control(server_owner: AgentServers, context: RuntimeContext) -> AgentControl:

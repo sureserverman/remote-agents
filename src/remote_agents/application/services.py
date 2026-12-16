@@ -87,6 +87,7 @@ from remote_agents.ports.terminal import (
     KEYS_BUSY,
     NOT_AWAITING_TRUST,
     NOT_IDLE,
+    SERVER_UNAVAILABLE,
     TERMINAL_NOT_LIVE,
     TURN_RUNNING,
     WORKTREE_REMOVED,
@@ -137,7 +138,9 @@ _STOP_EVENTS: dict[str, LifecycleEvent] = {
 
 #: The terminal's answers that mean it started nothing: no pane exists (adapters/tmux/runtime.py
 #: returns these only before `gateway.launch`).
-_BEFORE_ANY_PANE = frozenset({INVALID_INTENT, WORKTREE_REMOVED, FOLDER_UNAVAILABLE})
+_BEFORE_ANY_PANE = frozenset(
+    {INVALID_INTENT, WORKTREE_REMOVED, FOLDER_UNAVAILABLE, SERVER_UNAVAILABLE}
+)
 
 
 class _Bound(Enum):
@@ -1609,7 +1612,15 @@ class SessionService:
             except Exception:
                 _LOG.exception("cancelling a queued prompt on %s failed", session_id)
                 return QueueReceipt(QueueMutation.UNKNOWN)
-            return QueueReceipt(QueueMutation.CANCELLED if removed else QueueMutation.GONE)
+            if not removed:
+                return QueueReceipt(QueueMutation.GONE)
+            if not getattr(control, "affirmative_cancellation", True):
+                return QueueReceipt(
+                    QueueMutation.UNCERTAIN,
+                    "the provider cannot confirm that the item was cancelled rather than "
+                    "already delivered.",
+                )
+            return QueueReceipt(QueueMutation.CANCELLED)
 
     async def replace_queued(
         self, session_id: SessionId, entry: QueueEntry, text: str
@@ -1638,12 +1649,16 @@ class SessionService:
             control = await self._queue_control(session_id)
             if control is None:
                 return QueueReceipt(QueueMutation.UNAVAILABLE)
+            if not getattr(control, "affirmative_cancellation", True):
+                return QueueReceipt(
+                    QueueMutation.UNCERTAIN,
+                    "the replacement was withheld because OpenCode cannot confirm a "
+                    "cancellation rather than a delivery. Your text is kept; send it to the "
+                    "session manually if you still want it.",
+                )
             # **Nothing is removed while a turn is running.** The provider has no atomic
-            # replace and gives no affirmative cancellation evidence: an item that vanishes
-            # between the read and the delete may have been delivered instead of cancelled,
-            # and a replacement queued afterwards would then duplicate work the agent already
-            # did. Delivery only happens at a turn boundary, so "no turn is running" is the
-            # one condition under which the removal can only be a cancel.
+            # replace: delivery only happens at a turn boundary, so "no turn is running" is
+            # the one condition under which a removal cannot be a delivery in progress.
             try:
                 working = await control.working(session_id)
             except Exception:

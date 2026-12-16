@@ -14,7 +14,7 @@ pass, because a session ending is noticed by reconciliation, not by a launch.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from remote_agents.application.session_actions import notifiable
 from remote_agents.domain.models import SessionState
@@ -38,11 +38,13 @@ class HookRosterPublisher:
         folder_for: SessionFolderLookup,
         hooks: Mapping[str, str],
         writer: HookRosterWriter,
+        roots: Mapping[str, Callable[[str], str]] | None = None,
     ) -> None:
         """`hooks` maps a profile id to the hook name whose roster its sessions go on."""
         self._store = store
         self._folder_for = folder_for
         self._hooks = dict(hooks)
+        self._roots = dict(roots or {})
         self._writer = writer
         self._lock = asyncio.Lock()
 
@@ -85,12 +87,20 @@ class HookRosterPublisher:
                 continue
             if folder is None:
                 continue
+            root = self._roots.get(str(record.profile_id))
+            conversation = record.resume_source_id
+            if conversation is None and root is not None:
+                try:
+                    conversation = root(str(record.session_id))
+                except Exception:
+                    conversation = None
             rosters[hook].append(
                 RosterSession(
                     str(record.session_id),
                     folder,
                     record.created_at,
                     record.resume_source_id,
+                    conversation,
                 )
             )
         return {hook: tuple(sessions) for hook, sessions in rosters.items()}

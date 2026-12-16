@@ -80,6 +80,8 @@ class QueueMutation(StrEnum):
     """This provider has no queue this project can manage."""
     NOT_ATTEMPTED = "not-attempted"
     """The removal was refused or not confirmed, so no replacement was enqueued."""
+    UNCERTAIN = "uncertain"
+    """The provider cannot prove a cancellation rather than a delivery; nothing new was sent."""
     REMOVED_NOT_REPLACED = "removed-not-replaced"
     """The old item went and the new one was refused: the replacement was not sent."""
     REFUSED = "refused"
@@ -102,6 +104,10 @@ _SENTENCES = {
     QueueMutation.UNKNOWN: "The queue could not be read. Nothing was sent.",
     QueueMutation.UNAVAILABLE: "This session's agent keeps no queue this surface can manage.",
     QueueMutation.NOT_ATTEMPTED: "The old message was not removed. Nothing was sent.",
+    QueueMutation.UNCERTAIN: (
+        "The queued message's fate could not be confirmed: it may still be waiting or may "
+        "already have been delivered."
+    ),
     QueueMutation.REMOVED_NOT_REPLACED: (
         "The old message was removed, but the replacement was not sent."
     ),

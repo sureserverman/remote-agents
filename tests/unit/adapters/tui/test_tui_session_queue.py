@@ -223,6 +223,49 @@ async def test_a_partial_replacement_keeps_the_text_in_front_of_the_owner() -> N
     assert "replacement was not sent" in status
 
 
+async def test_an_uncertain_replacement_keeps_text_and_does_not_claim_replaced() -> None:
+    sessions = _Sessions(
+        entries=(_entry("old text"),),
+        replace_receipt=QueueReceipt(QueueMutation.UNCERTAIN),
+    )
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _detail(app, pilot)
+        await app.screen.choose("queue-replace")
+        await pilot.pause()
+        app.screen.query_one("#filter", Input).value = "new text"
+        await pilot.press("enter")
+        await pilot.pause()
+        warned = announcements(app, severity="warning")
+        step = position(app)
+        kept = app.screen.query_one("#filter", Input).value
+        status = str(app.screen.query_one("#status").content)
+
+    assert queue_sentence(QueueReceipt(QueueMutation.UNCERTAIN)) in warned
+    assert step == "QUEUE_REPLACE"
+    assert kept == "new text"
+    assert "withheld" in status and "could not be confirmed" in status
+    assert "as it was" not in status
+    assert [entry.text for entry in sessions.entries] == ["old text"]
+
+
+async def test_an_uncertain_cancel_is_warned_and_never_claims_cancelled() -> None:
+    sessions = _Sessions(
+        entries=(_entry("still there"),),
+        cancel_receipt=QueueReceipt(QueueMutation.UNCERTAIN),
+    )
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _detail(app, pilot)
+        await app.screen.choose("queue-cancel.0")
+        await pilot.pause()
+        warned = announcements(app, severity="warning")
+
+    assert queue_sentence(QueueReceipt(QueueMutation.UNCERTAIN)) in warned
+    assert all("Cancelled that queued message" not in said for said in warned)
+    assert [entry.text for entry in sessions.entries] == ["still there"]
+
+
 async def test_two_sessions_each_draw_their_own_queue() -> None:
     first, second = _record(), _record()
     sessions = _Sessions(record=first, entries=(_entry("mine"),))

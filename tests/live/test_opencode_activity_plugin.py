@@ -278,11 +278,10 @@ def test_a_managed_opencode_turn_spools_its_own_completion(tmp_path: Path) -> No
     assert completions, f"no completion among {[one.kind for one in activities]}"
     for activity in activities:
         assert activity.session_id == str(session_id)
-    # `detail is None` is the assertion, not an omission. `session.idle` carries one field and
-    # that field is OpenCode's own session id, so a completion from this source can never carry
-    # the agent's words -- a property of the event, not a parser waiting to be widened. A detail
-    # arriving here would mean the spool had started reading something nobody licensed.
-    assert all(one.detail is None for one in activities)
+    # v1 `session.idle` carries no words; v2 `session.execution.succeeded` carries the turn's
+    # bounded final text (Task 3.1). No non-completion activity carries a detail in either.
+    assert all(one.detail is None for one in activities if one.kind is not ActivityKind.COMPLETED)
+    assert all(one.detail is None or one.detail == "spooled" for one in completions), completions
 
 
 def _opencode_session_ids(data_home: Path) -> set[str]:

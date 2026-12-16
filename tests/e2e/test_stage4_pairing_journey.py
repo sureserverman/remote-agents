@@ -229,6 +229,25 @@ async def _open_action(app: RemoteAgentsTui, pilot, action: PairingAction) -> as
     return pressing
 
 
+async def _action_ids(app: RemoteAgentsTui, pilot) -> list[str]:
+    opening = asyncio.create_task(app.screen.confirm_opencode_pairing())
+    for _ in range(100):
+        await pilot.pause()
+        if isinstance(app.screen, OpenCodePairingActionModal):
+            break
+    assert isinstance(app.screen, OpenCodePairingActionModal)
+    choices = app.screen.query_one("#choices", OptionList)
+    ids = [
+        str(choices.get_option_at_index(index).id)
+        for index in range(choices.option_count)
+        if choices.get_option_at_index(index).id != "cancel"
+    ]
+    await pilot.press("escape")
+    await asyncio.wait_for(opening, timeout=5)
+    await pilot.pause()
+    return ids
+
+
 async def _wait_modal(app: RemoteAgentsTui, pilot, modal_type):
     for _ in range(100):
         await pilot.pause()
@@ -281,20 +300,24 @@ async def test_one_status_confirm_redeem_and_revoke_journey_through_both_surface
         await pilot.pause()
         assert opencode_pairing_line(adapter.current) in await _settings_row(app, pilot)
 
-        # Confirm: TUI confirms remote exposure; the link is shown once and redeemed.
-        opening = await _open_action(app, pilot, PairingAction.PAIR_REMOTE)
-        modal = await _wait_modal(app, pilot, OpenCodePairingConfirmModal)
-        assert modal._question.startswith("Expose this host to the internet?")
-        await pilot.press("down")
-        await pilot.press("enter")
+        # Held: internet exposure is not offered on either surface while OD-11 is open.
+        await bot.pair_command(chat.message_update("/pair"), None)
+        anchor = chat.content_messages[0].message_id
+        labels = _labels(chat.messages[anchor])
+        assert not any("Expose and pair" in label for label in labels)
+        assert any("Mint local-only link" in label for label in labels)
+        assert PairingAction.PAIR_REMOTE.value not in await _action_ids(app, pilot)
+
+        # Confirm: TUI mints and shows a local-only link once; Telegram redeems its own.
+        opening = await _open_action(app, pilot, PairingAction.PAIR_LOCAL)
         link_modal = await _wait_modal(app, pilot, OpenCodePairingLinkModal)
-        assert REMOTE in link_modal.rendered_link()
-        assert adapter.redeem(REMOTE) is True
+        rendered = link_modal.rendered_link()
+        assert LOCAL in rendered and "local-only link" in rendered
+        assert adapter.redeem(LOCAL) is True
         await pilot.press("escape")
         await asyncio.wait_for(opening, timeout=5)
         await pilot.pause()
 
-        # Telegram mints a local-only link, which is redeemed and never called a phone link.
         await bot.callback(chat.press(_token(chat.messages[anchor], "Mint local-only link")), None)
         links = [item for item in sent if "auth/connect" in item["text"]]
         assert len(links) == 1
@@ -353,6 +376,7 @@ async def test_one_status_confirm_redeem_and_revoke_journey_through_both_surface
         await pilot.pause()
         assert "revoke_clients" in adapter.calls
         assert adapter.redeem(LOCAL) is False
+        assert REMOTE not in adapter.redeemed
         assert adapter.redeem(REMOTE) is False
 
         await bot.pair_command(chat.message_update("/pair"), None)

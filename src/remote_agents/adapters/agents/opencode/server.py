@@ -39,6 +39,11 @@ from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from remote_agents.adapters.agents.turn_markers import (
+    FileConversationMarks,
+    FileConversationOwners,
+    FileTurnMarkers,
+)
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_server import AgentServerAddress
 from remote_agents.ports.private_directory import open_private_directory
@@ -221,6 +226,11 @@ class OpenCodeServer:
     executable: Path
     state_directory: Path
     environment: Mapping[str, str]
+    activity_directory: Path | None = None
+    """Where the hook spool lives, for conversation owner bindings and marker adoption.
+
+    Defaults to the production sibling `<state>/activity`; callers with a split layout pass it.
+    """
     startup_timeout: float = STARTUP_TIMEOUT_SECONDS
     stop_timeout: float = STOP_TIMEOUT_SECONDS
     spawn: Spawn | None = None
@@ -236,8 +246,10 @@ class OpenCodeServer:
 
     def __post_init__(self) -> None:
         self._locks: dict[str, asyncio.Lock] = {}
+        self._records_gate = asyncio.Lock()
         self._children: dict[str, asyncio.subprocess.Process] = {}
         self._identity = self.identity or process_identity
+        self._activity = self.activity_directory or (self.state_directory / "activity")
 
     # -- reading ---------------------------------------------------------
 
@@ -248,8 +260,11 @@ class OpenCodeServer:
         return self.state_directory / RECORDS_DIRECTORY / f"{session_id.value.hex}.json"
 
     def _read(self, session_id: SessionId) -> ServerRecord | None:
+        return self._read_path(self._path(session_id))
+
+    def _read_path(self, path: Path) -> ServerRecord | None:
         try:
-            document = json.loads(self._path(session_id).read_text(encoding="utf-8"))
+            document = json.loads(path.read_text(encoding="utf-8"))
             pid = int(document["pid"])
             port = int(document["port"])
             password = document["password"]
@@ -334,6 +349,36 @@ class OpenCodeServer:
         return self._locks.setdefault(session_id.value.hex, asyncio.Lock())
 
     @contextlib.asynccontextmanager
+    async def _records_lock(self):
+        """Serialize adoption/cleanup across sessions and processes for the records directory."""
+        async with self._records_gate:
+            handle: int | None = None
+            directory = self._directory()
+            if directory is not None:
+                path = directory / ".lock"
+                try:
+                    handle = await asyncio.to_thread(
+                        os.open, path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600
+                    )
+                    await asyncio.to_thread(fcntl.flock, handle, fcntl.LOCK_EX)
+                except OSError:
+                    if handle is not None:
+                        with contextlib.suppress(OSError):
+                            os.close(handle)
+                    handle = None
+            if directory is not None and handle is None:
+                yield False
+                return
+            try:
+                yield True
+            finally:
+                if handle is not None:
+                    with contextlib.suppress(OSError):
+                        fcntl.flock(handle, fcntl.LOCK_UN)
+                    with contextlib.suppress(OSError):
+                        os.close(handle)
+
+    @contextlib.asynccontextmanager
     async def _session_lock(self, session_id: SessionId):
         """The per-session lock both processes share: an in-process lock and a file lock.
 
@@ -397,24 +442,86 @@ class OpenCodeServer:
                 found.append((path, record))
         return found
 
-    async def _adoptable(self, session_id: SessionId, conversation: str) -> ServerRecord | None:
-        """A live sibling server already serving this conversation, if there is one.
+    async def _adoption(
+        self, session_id: SessionId, conversation: str, folder: Path
+    ) -> tuple[str, ServerRecord | None, SessionId | None]:
+        """Return (`adopt`, record, predecessor), (`none`, None, None) or (`hold`, None, None).
 
-        **This is the resume path.** Measured 2026-12-16: a successor started on its own
-        engine under the same root has no ask, while the predecessor's engine still holds the
-        running turn and the question it is blocked on. Two sessions naming one conversation
-        are two panes on one engine, so the successor adopts the live record instead of
-        starting a second -- the review's "reuse the verified owner".
+        **This is the resume path.** A successor adopts a live sibling only when both the
+        conversation and the canonical folder match, the sibling record is readable, and its
+        process is verified ours and answers its health probe. Anything ambiguous -- another
+        candidate, a failed probe, an unreadable or malformed sibling, a mismatched folder --
+        holds rather than falling through to a second engine or an unmanaged launch.
         """
-        for path, record in await self._siblings():
+        directory = self._directory()
+        if directory is None:
+            return "hold", None, None
+        try:
+            paths = sorted(directory.glob("*.json"))
+        except OSError:
+            return "hold", None, None
+        candidates: list[tuple[SessionId, ServerRecord]] = []
+        for path in paths:
+            try:
+                uuid.UUID(path.stem)
+            except ValueError:
+                return "hold", None, None
             if path.stem == session_id.value.hex:
                 continue
+            record = self._read_path(path)
+            if record is None:
+                return "hold", None, None
             if record.conversation != conversation:
                 continue
-            if not self._still_ours(record) or not await self._answers(record):
+            if record.folder is None:
+                return "hold", None, None
+            try:
+                same_folder = os.path.realpath(record.folder) == os.path.realpath(str(folder))
+            except (OSError, ValueError):
+                return "hold", None, None
+            if not same_folder:
+                return "hold", None, None
+            try:
+                predecessor = SessionId.parse(str(uuid.UUID(path.stem)))
+            except ValueError:
+                return "hold", None, None
+            candidates.append((predecessor, record))
+        if not candidates:
+            return "none", None, None
+        live: dict[tuple[int, int], list[tuple[SessionId, ServerRecord]]] = {}
+        for predecessor, record in candidates:
+            current = self._identity(record.pid)
+            if current is None:
                 continue
-            return record
-        return None
+            if not self._still_ours(record):
+                return "hold", None, None
+            live.setdefault((record.pid, record.port), []).append((predecessor, record))
+        if not live:
+            return "none", None, None
+        if len(live) != 1:
+            return "hold", None, None
+        group = next(iter(live.values()))
+        if len(group) == 1:
+            predecessor, record = group[0]
+        else:
+            # Several old records can name one engine after repeated restarts. The current owner
+            # is the one last adopted (our conversation owner binding), or a unique conversation
+            # mark holder; no verified current owner means ambiguity and holds.
+            owner = FileConversationOwners(self._activity).owner(conversation)
+            owners = [pair for pair in group if str(pair[0]) == owner]
+            if len(owners) != 1:
+                marked = [
+                    pair
+                    for pair in group
+                    if FileConversationMarks(self._activity).latest(str(pair[0])) == conversation
+                ]
+                if len(marked) != 1:
+                    return "hold", None, None
+                owners = marked
+            predecessor, record = owners[0]
+        if not await self._answers(record):
+            return "hold", None, None
+        return "adopt", record, predecessor
 
     async def conversation(self, session_id: SessionId) -> str | None:
         """The conversation this session's server record was launched for, or None."""
@@ -427,10 +534,17 @@ class OpenCodeServer:
         folder: Path,
         environment: Mapping[str, str] | None = None,
     ) -> AgentServerAddress | None:
-        async with self._session_lock(session_id):
+        async with self._session_lock(session_id), self._records_lock() as locked:
+            if not locked:
+                _LOG.error("could not lock the OpenCode server records; holding")
+                return None
             record = self._read(session_id)
             if record is not None and self._still_ours(record):
                 if await self._answers(record):
+                    if record.conversation:
+                        FileConversationOwners(self._activity).record(
+                            record.conversation, str(session_id)
+                        )
                     return record.address
                 # The process is ours and alive but its health read failed. Starting a second
                 # server beside it would put two engines on one session; a wedged server is
@@ -454,14 +568,42 @@ class OpenCodeServer:
                 self._forget(session_id)
             conversation = (environment or {}).get(_CONVERSATION_VARIABLE)
             if conversation:
-                adopted = await self._adoptable(session_id, conversation)
-                if adopted is not None:
-                    if self._write(session_id, adopted):
-                        _LOG.info(
-                            "session %s shares the server already serving its conversation",
+                status, adopted, predecessor = await self._adoption(
+                    session_id, conversation, folder
+                )
+                if status == "hold":
+                    _LOG.error(
+                        "could not verify the server already serving %s's conversation; holding",
+                        session_id,
+                    )
+                    return None
+                if status == "adopt" and adopted is not None:
+                    if not self._write(session_id, adopted):
+                        _LOG.error(
+                            "could not record the adopted server for %s; holding rather than "
+                            "starting a second",
                             session_id,
                         )
-                        return adopted.address
+                        return None
+                    if not FileConversationOwners(self._activity).record(
+                        conversation, str(session_id)
+                    ):
+                        self._forget(session_id)
+                        _LOG.error(
+                            "could not record the owner of %s's adopted conversation; holding",
+                            session_id,
+                        )
+                        return None
+                    if predecessor is not None:
+                        FileTurnMarkers(self._activity).adopt(str(predecessor), str(session_id))
+                        FileConversationMarks(self._activity).adopt(
+                            str(predecessor), str(session_id)
+                        )
+                    _LOG.info(
+                        "session %s shares the server already serving its conversation",
+                        session_id,
+                    )
+                    return adopted.address
             return await self._start(session_id, folder, environment or {})
 
     async def sweep(self, live: Collection[SessionId] | None, grace: float = 120.0) -> None:
@@ -512,8 +654,34 @@ class OpenCodeServer:
                 return True
         return False
 
+    async def _release_owner(self, session_id: SessionId, record: ServerRecord) -> None:
+        """Drop this session's conversation-owner binding, or hand it to a shared sibling."""
+        if not record.conversation:
+            return
+        owners = FileConversationOwners(self._activity)
+        if owners.owner(record.conversation) != str(session_id):
+            return
+        remaining: list[SessionId] = []
+        for path, other in await self._siblings():
+            if path.stem == session_id.value.hex:
+                continue
+            if other.pid != record.pid or other.port != record.port:
+                continue
+            try:
+                remaining.append(SessionId.parse(str(uuid.UUID(path.stem))))
+            except ValueError:
+                continue
+        if len(remaining) == 1 and owners.record(record.conversation, str(remaining[0])):
+            return
+        owners.forget(record.conversation)
+
     async def stop(self, session_id: SessionId) -> None:
-        async with self._session_lock(session_id):
+        async with self._session_lock(session_id), self._records_lock() as locked:
+            if not locked:
+                _LOG.error(
+                    "could not lock the OpenCode server records; not stopping %s", session_id
+                )
+                return
             record = self._read(session_id)
             self._children.pop(session_id.value.hex, None)
             if record is None:
@@ -525,11 +693,13 @@ class OpenCodeServer:
                     "session %s stopped; its server is still used by another session",
                     session_id,
                 )
+                await self._release_owner(session_id, record)
                 self._forget(session_id)
                 return
             current = self._identity(record.pid)
             if current is None:
                 # The process is gone: the record is stale and nothing is owed a signal.
+                await self._release_owner(session_id, record)
                 self._forget(session_id)
                 return
             if not self._still_ours(record):
@@ -538,9 +708,11 @@ class OpenCodeServer:
                     record.pid,
                     session_id,
                 )
+                await self._release_owner(session_id, record)
                 self._forget(session_id)
                 return
             if await self._terminate(record):
+                await self._release_owner(session_id, record)
                 self._forget(session_id)
             else:
                 _LOG.error(
@@ -609,6 +781,17 @@ class OpenCodeServer:
                 if not self._write(session_id, record):
                     await self._terminate(record)
                     self._children.pop(session_id.value.hex, None)
+                    return None
+                if record.conversation and not FileConversationOwners(self._activity).record(
+                    record.conversation, str(session_id)
+                ):
+                    await self._terminate(record)
+                    self._forget(session_id)
+                    self._children.pop(session_id.value.hex, None)
+                    _LOG.error(
+                        "could not record the owner of %s's conversation; could not start",
+                        session_id,
+                    )
                     return None
                 return record.address
             await asyncio.sleep(_PROBE_INTERVAL_SECONDS)

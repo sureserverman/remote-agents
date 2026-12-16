@@ -28,26 +28,31 @@ build's own OpenAPI document and was confirmed against a live server:
 ## What a cancellation may claim
 
 A cancel re-reads the inbox and deletes only when the id, the delivery and the whole text
-still match what the surface showed. The outcome is `cancelled` when the provider accepted the
-delete, and `gone` when the item is not there — because the agent may have delivered it at the
-end of its turn. `gone` is the honest word for both "already cancelled" and "already
-delivered"; the surface never claims the first when it might be the second.
+still match what the surface showed. When the item is already absent before the delete it is
+`gone`. OpenCode's DELETE answers 204 even for an unavailable item, so the provider gives no
+affirmative cancellation evidence; the adapter declares `affirmative_cancellation = False`,
+and a delete that answers success is reported as `uncertain`, never `cancelled`. The surface
+says the message's fate could not be confirmed — it may still be waiting or already delivered
+— and never claims it was unsent.
 
 ## What a replacement may do
 
-The provider has no atomic replace and no affirmative cancellation evidence. The implemented
-rule is therefore conservative and stated in the code:
+The provider has no atomic replace and no affirmative cancellation evidence, so the review at
+`765e50a9` tightened the rule further:
 
 1. The replacement text passes the relay's own text rules, plus a `/` refusal (see the commands
    note) — refused before anything is removed.
 2. A `steer` item is never replaced: it is delivered into the running turn.
-3. **No removal while a turn is running.** Delivery only happens at a turn boundary, so "no
-   turn running" is the one condition under which a removal can only have been a cancel. While
-   a turn runs, the replacement is withheld with that reason and nothing is changed; both
-   surfaces therefore draw the Replace row only when the session is idle.
-4. With the session idle: remove, confirm the absence by re-reading, then enqueue once with the
-   `msg_`-prefixed token. A confirmed removal followed by a refused enqueue reports
-   `removed-not-replaced`, and the surfaces keep the owner's text.
+3. **On a provider with no affirmative cancellation evidence, replacement is withheld whole.**
+   After re-reading and matching the item, the service returns `uncertain` before any delete or
+   enqueue, keeps the replacement text, and both surfaces show the text for manual recovery.
+   The live race test (`tests/live/test_opencode_queue_race.py`) delivers the old queued item
+   immediately after the match and proves the model receives only the original prompt, never
+   the synthetic replacement.
+4. For a provider that can give affirmative evidence, a running turn still withholds the
+   replacement (`not-attempted`), and an idle removal confirms by re-reading then enqueues once
+   with the `msg_`-prefixed token. A confirmed removal followed by a refused enqueue reports
+   `removed-not-replaced` and keeps the owner's text.
 
 ## Evidence
 
@@ -55,7 +60,9 @@ rule is therefore conservative and stated in the code:
   accepted, the real `SessionService` withholding a replacement while the turn ran, and two
   DELETEs for one item both answering 204.
 - Automated: `tests/unit/application/test_session_queue.py` (the decision table, including a
-  delivery between observation and deletion, an unconfirmed removal, a refused enqueue and a
-  repeated replacement), `tests/unit/adapters/agents/opencode/test_control.py` (wire shape,
-  error reads, session/delivery checks), both surface suites and
-  `tests/frontend_contract/test_queue_surfaces.py`.
+  delivery between observation and deletion, uncertain cancel/replacement, an unconfirmed
+  removal, a refused enqueue and a repeated replacement), both Telegram and TUI surface suites
+  proving the replacement text stays and no `cancelled`/`replaced` claim is made,
+  `tests/unit/adapters/agents/opencode/test_control.py` (wire shape, error reads,
+  session/delivery checks), `tests/frontend_contract/test_queue_surfaces.py`, and the live
+  race replay in `tests/live/test_opencode_queue_race.py`.

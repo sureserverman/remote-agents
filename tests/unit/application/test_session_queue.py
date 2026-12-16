@@ -312,6 +312,39 @@ def test_a_steer_item_is_not_replaced() -> None:
     assert control.enqueues == []
 
 
+def test_a_provider_without_affirmative_cancel_withholds_replacement_and_keeps_text() -> None:
+    record = _record()
+    item = _item("old text")
+    store, control = _one(record, item)
+    control.affirmative_cancellation = False
+
+    receipt = asyncio.run(
+        _service(store, control).replace_queued(record.session_id, _entry(item), "new text")
+    )
+
+    assert receipt.mutation is QueueMutation.UNCERTAIN
+    assert "withheld" in (receipt.reason or "")
+    assert "Your text is kept" in (receipt.reason or "")
+    assert control.cancels == [] and control.enqueues == []
+    assert [entry.text for entry in control.items[record.session_id]] == ["old text"]
+    said = queue_sentence(receipt)
+    assert "could not be confirmed" in said and "Replaced" not in said
+
+
+def test_a_provider_without_affirmative_cancel_reports_cancel_uncertain() -> None:
+    record = _record()
+    item = _item()
+    store, control = _one(record, item)
+    control.affirmative_cancellation = False
+
+    receipt = asyncio.run(_service(store, control).cancel_queued(record.session_id, _entry(item)))
+
+    assert receipt.mutation is QueueMutation.UNCERTAIN
+    assert control.cancels == [(record.session_id, "in_1")]
+    said = queue_sentence(receipt)
+    assert "could not be confirmed" in said and "Cancelled" not in said
+
+
 def test_a_removal_that_is_not_confirmed_sends_no_replacement() -> None:
     record = _record()
     item = _item()
@@ -367,6 +400,7 @@ def test_a_second_replacement_of_an_item_already_replaced_sends_nothing() -> Non
         QueueMutation.UNKNOWN,
         QueueMutation.UNAVAILABLE,
         QueueMutation.NOT_ATTEMPTED,
+        QueueMutation.UNCERTAIN,
         QueueMutation.REMOVED_NOT_REPLACED,
         QueueMutation.REFUSED,
     ],

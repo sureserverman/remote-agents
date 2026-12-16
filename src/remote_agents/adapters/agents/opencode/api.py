@@ -62,14 +62,17 @@ class OpenCodeApi:
             # A 200 this project cannot read is not an idle session: the caller's next move is
             # a decision about typing or sweeping, and an empty answer must not authorise one.
             return status, None, False
-        entry = data.get(conversation)
-        if entry is None:
+        if conversation not in data:
             # Measured: `{"data": {}}` is a well-formed "nothing running for this root".
             return status, None, True
+        entry = data[conversation]
         if not isinstance(entry, Mapping):
             return status, None, False
         kind = entry.get("type")
-        return status, kind if isinstance(kind, str) else None, True
+        if kind != "running":
+            # OpenAPI's SessionActive has one measured type; null/empty/unknown is unknown.
+            return status, None, False
+        return status, "running", True
 
     async def session_status(self, conversation: str) -> int:
         """The status of `GET /api/session/{id}`: 200 when this server holds that session."""

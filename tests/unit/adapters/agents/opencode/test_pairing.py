@@ -598,9 +598,26 @@ async def test_pair_local_requires_a_verified_serving_reread(
     assert all(call[1:] != ("pair",) for call in disabled.calls)
 
 
-async def test_pair_remote_needs_fresh_confirmation_valid_cleanup_and_verified_route(
+async def test_remote_pair_is_held_until_od_11_qualifies_exposure(
     layout: tuple[Path, Path],
 ) -> None:
+    settings, state = layout
+    _write(settings, {"disabled": False})
+    _write(state, _state_document())
+    runner = Runner(handler=_serving_handler(settings, state))
+    pairing = _pairing(settings, state, runner)
+
+    assert await pairing.pair(remote=True, confirmed=True) is None
+    assert all(call[1:2] != ("pair",) for call in runner.calls)
+
+    local = await pairing.pair(remote=False)
+    assert local is not None and local.url == _LINK
+
+
+async def test_pair_remote_needs_fresh_confirmation_valid_cleanup_and_verified_route(
+    layout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pairing_module, "REMOTE_EXPOSURE_QUALIFIED", True)
     settings, state = layout
     _write(
         settings,

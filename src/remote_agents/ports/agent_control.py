@@ -190,7 +190,12 @@ class AgentControl(Protocol):
         ...
 
     async def cancel_queued(self, session_id: SessionId, item_id: str) -> bool:
-        """Remove one held prompt. False when the provider refused or the item had gone."""
+        """Remove one held prompt. False when the provider refused or the item had gone.
+
+        A provider that cannot distinguish a successful cancel from a no-op on an already
+        delivered item leaves `affirmative_cancellation` false; callers then report `uncertain`
+        and withhold automatic replacement.
+        """
         ...
 
     async def enqueue(self, session_id: SessionId, text: str, *, token: str, delivery: str) -> bool:

@@ -25,6 +25,7 @@ from datetime import UTC, datetime
 import pytest
 
 from remote_agents.adapters.agents.protocols import ProtocolError
+from remote_agents.application import host_remote_control as host_remote_control_module
 from remote_agents.application.errors import DuplicateCommandError
 from remote_agents.application.host_remote_control import (
     TOGGLE_WAIT_SECONDS,
@@ -33,6 +34,7 @@ from remote_agents.application.host_remote_control import (
     HostRemoteControlService,
     PairCommand,
     PairingAction,
+    opencode_pairing_actions,
 )
 from remote_agents.application.reconcile import SessionLocks
 from remote_agents.domain.remote_control import (
@@ -57,6 +59,11 @@ from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
 from remote_agents.ports.provider_errors import ProviderUnavailable
 
 EXPIRES = datetime(2026, 9, 3, 12, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def remote_qualified(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(host_remote_control_module, "REMOTE_EXPOSURE_QUALIFIED", True)
 
 
 class Store:
@@ -615,7 +622,9 @@ def _mutations(fake: FakePairing) -> list[object]:
     return [call for call in fake.calls if call not in {"reading"}]
 
 
-async def test_pairing_proposals_are_read_only_and_name_their_impact() -> None:
+async def test_pairing_proposals_are_read_only_and_name_their_impact(
+    remote_qualified: None,
+) -> None:
     serving = _serving()
     stopped = _stopped()
     cases = [
@@ -641,7 +650,37 @@ async def test_pairing_proposals_are_read_only_and_name_their_impact() -> None:
         assert store.claims == set()
 
 
-async def test_disabled_malformed_foreign_broken_route_and_unverified_cleanup_refuse() -> None:
+async def test_remote_exposure_is_held_while_local_revocation_and_route_controls_remain() -> None:
+    reading = _serving()
+    offered = opencode_pairing_actions(reading)
+    assert PairingAction.PAIR_REMOTE not in offered
+    assert PairingAction.PAIR_LOCAL in offered
+    assert PairingAction.STOP_SERVICE in offered
+    assert PairingAction.REVOKE_CLIENTS in offered
+    fake = FakePairing(reading)
+    service, store = _pairing_service(fake)
+    proposal = await service.propose(PairingAction.PAIR_REMOTE)
+    assert proposal.allowed is False
+    assert proposal.refusal is PairingFailure.EXPOSURE_HELD
+    outcome = await service.confirm(proposal, idempotency_key="held-key", confirmed=True)
+    assert outcome.succeeded is False
+    assert outcome.refusal is PairingFailure.EXPOSURE_HELD
+    assert _mutations(fake) == []
+    assert store.claims == set()
+
+    local = await service.propose(PairingAction.PAIR_LOCAL)
+    assert local.allowed is True
+    local_outcome = await service.confirm(local, idempotency_key="local-key", confirmed=True)
+    assert local_outcome.succeeded is True
+    revoke = await service.propose(PairingAction.REVOKE_CLIENTS)
+    assert revoke.allowed is True
+    revoke_outcome = await service.confirm(revoke, idempotency_key="revoke-key", confirmed=True)
+    assert revoke_outcome.succeeded is True
+
+
+async def test_disabled_malformed_foreign_broken_route_and_unverified_cleanup_refuse(
+    remote_qualified: None,
+) -> None:
     cases: list[tuple[PairingReading, PairingAction, PairingFailure, bool]] = [
         (
             _reading(
@@ -761,7 +800,9 @@ async def test_failed_transitions_never_report_false_success() -> None:
     assert pair_outcome.link is None
 
 
-async def test_every_remote_exposure_needs_a_fresh_confirmed_decision() -> None:
+async def test_every_remote_exposure_needs_a_fresh_confirmed_decision(
+    remote_qualified: None,
+) -> None:
     fake = FakePairing(_serving(RemoteRouteState.CONFIGURED))
     service, store = _pairing_service(fake)
     first = await service.propose(PairingAction.PAIR_REMOTE)
@@ -806,7 +847,7 @@ async def test_cancel_invokes_no_mutation_claim_or_reread() -> None:
     assert store.claims == set()
 
 
-async def test_remote_cleanup_is_rechecked_at_confirmation() -> None:
+async def test_remote_cleanup_is_rechecked_at_confirmation(remote_qualified: None) -> None:
     fake = FakePairing(_serving(RemoteRouteState.CONFIGURED))
     service, store = _pairing_service(fake)
     proposal = await service.propose(PairingAction.PAIR_REMOTE)
@@ -892,7 +933,9 @@ async def test_route_disablement_and_client_revocation_have_distinct_outcomes() 
     assert degraded_outcome.refusal is PairingFailure.MUTATION_FAILED
 
 
-async def test_lock_and_failed_cleanup_are_reported_as_their_own_refusals() -> None:
+async def test_lock_and_failed_cleanup_are_reported_as_their_own_refusals(
+    remote_qualified: None,
+) -> None:
     locked = FakePairing(_serving())
     locked.pair_error = HostPairingLockError("busy")
     lock_service, _ = _pairing_service(locked)

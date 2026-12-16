@@ -205,6 +205,13 @@ class LimitsAbsence(Enum):
     the reason `registry.limits` files it: a reader that raised must not be indistinguishable
     from a provider that had nothing to say."""
 
+    UNQUALIFIED = "unqualified"
+    """A shape matched the document but no authorized measured sample has qualified it.
+
+    Reported instead of windows, never beside them, so normal display, stop detection and lift
+    decisions cannot treat an unmeasured shape as a reading. The explicit opt-in probe may still
+    inspect the parsed shape separately."""
+
 
 class LimitsNote(Enum):
     """What the owner can do about an absence, when the reader knows.
@@ -334,6 +341,13 @@ class AgentLimits:
     that instant" -- a limit stop lifting because its window fell clearly below full -- may take
     a live reading's word for it and no other's. Defaulted to the answer that claims nothing.
     """
+
+    qualified: bool = True
+    """Whether the live sample behind this shape was qualified.
+
+    False only for a probe that matched a documented shape without an authorized measured
+    sample (OD-10). Such a reading is never `live`, and the product router reports it as
+    `LimitsAbsence.UNQUALIFIED` with no windows rather than exposing the unmeasured shape."""
 
 
 @dataclass(frozen=True, slots=True)

@@ -139,6 +139,9 @@ nothing: no intent was written for a pane and no pane exists."""
 FOLDER_UNAVAILABLE = "folder_unavailable"
 """The selected folder could not be resolved to a usable directory; no pane was started."""
 
+SERVER_UNAVAILABLE = "server_unavailable"
+"""The owned agent server could not be verified or held; no pane was started."""
+
 WORKTREE_REMOVED = "worktree_removed"
 """A launch or resume was refused because the session is bound to a worktree that is gone.
 

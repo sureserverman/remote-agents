@@ -17,6 +17,7 @@ import json
 import os
 import stat
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,11 @@ from remote_agents.adapters.agents.opencode.server import (
     OpenCodeServer,
     ProcessIdentity,
     ServerRecord,
+)
+from remote_agents.adapters.agents.turn_markers import (
+    FileConversationMarks,
+    FileConversationOwners,
+    FileTurnMarkers,
 )
 from remote_agents.domain.models import SessionId
 
@@ -445,6 +451,120 @@ def test_a_resume_adopts_the_server_already_serving_its_conversation(
     assert len(spawned) == 1, "a second engine beside the first is the defect this prevents"
     assert len(world.processes) == 1
     assert asyncio.run(server.conversation(successor)) == "ses_root"
+
+
+def test_a_resume_in_another_folder_holds_instead_of_adopting_or_spawning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first_folder = tmp_path / "one"
+    second_folder = tmp_path / "two"
+    first_folder.mkdir()
+    second_folder.mkdir()
+    spawned: list[tuple[str, ...]] = []
+    server, world = _server(tmp_path, spawned=spawned, answers=None)
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+    predecessor, successor = SessionId.new(), SessionId.new()
+
+    assert asyncio.run(server.ensure(predecessor, first_folder, _conversation("ses_root")))
+    assert asyncio.run(server.ensure(successor, second_folder, _conversation("ses_root"))) is None
+
+    assert len(spawned) == 1, "a different folder never shares, and a hold never starts one"
+
+
+def test_a_failed_sibling_probe_holds_instead_of_spawning_a_second_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spawned: list[tuple[str, ...]] = []
+    server, world = _server(tmp_path, spawned=spawned, probe_results=[True, False])
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+    predecessor, successor = SessionId.new(), SessionId.new()
+
+    assert asyncio.run(server.ensure(predecessor, tmp_path, _conversation("ses_root")))
+    assert asyncio.run(server.ensure(successor, tmp_path, _conversation("ses_root"))) is None
+    assert len(spawned) == 1
+
+
+def test_an_unreadable_sibling_record_holds_instead_of_adopting_or_spawning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spawned: list[tuple[str, ...]] = []
+    server, world = _server(tmp_path, spawned=spawned, answers=None)
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+    predecessor, successor = SessionId.new(), SessionId.new()
+    assert asyncio.run(server.ensure(predecessor, tmp_path, _conversation("ses_root")))
+    directory = server._directory()
+    assert directory is not None
+    (directory / f"{uuid.uuid4().hex}.json").write_text("{broken", encoding="utf-8")
+
+    assert asyncio.run(server.ensure(successor, tmp_path, _conversation("ses_root"))) is None
+    assert len(spawned) == 1
+
+
+def test_a_failed_adoption_write_holds_instead_of_spawning_a_second_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spawned: list[tuple[str, ...]] = []
+    server, world = _server(tmp_path, spawned=spawned, answers=None)
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+    original = server._write
+    calls = {"count": 0}
+
+    def sometimes(session_id, record):  # noqa: ANN001 - wraps the real writer
+        calls["count"] += 1
+        return False if calls["count"] == 2 else original(session_id, record)
+
+    monkeypatch.setattr(server, "_write", sometimes)
+    predecessor, successor = SessionId.new(), SessionId.new()
+    assert asyncio.run(server.ensure(predecessor, tmp_path, _conversation("ses_root")))
+    assert asyncio.run(server.ensure(successor, tmp_path, _conversation("ses_root"))) is None
+    assert len(spawned) == 1
+    assert not server._path(successor).exists()
+
+
+def test_adoption_transfers_owner_marker_and_conversation_to_the_successor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spawned: list[tuple[str, ...]] = []
+    server, world = _server(tmp_path, spawned=spawned, answers=None)
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+    predecessor, successor = SessionId.new(), SessionId.new()
+    activity = tmp_path / "activity"
+    assert asyncio.run(server.ensure(predecessor, tmp_path, _conversation("ses_root")))
+    markers = FileTurnMarkers(activity)
+    markers.start(str(predecessor), owner="ses_root")
+    FileConversationMarks(activity).record(str(predecessor), "ses_root")
+
+    assert asyncio.run(server.ensure(successor, tmp_path, _conversation("ses_root")))
+
+    assert FileConversationOwners(activity).owner("ses_root") == str(successor)
+    assert markers.started_at(str(predecessor)) is None
+    assert markers.started_at(str(successor)) is not None
+    assert markers.owner(str(successor)) == "ses_root"
+    assert FileConversationMarks(activity).latest(str(predecessor)) is None
+    assert FileConversationMarks(activity).latest(str(successor)) == "ses_root"
+    asyncio.run(server.stop(predecessor))
+    assert FileConversationOwners(activity).owner("ses_root") == str(successor)
+    asyncio.run(server.stop(successor))
+    assert FileConversationOwners(activity).owner("ses_root") is None
+
+
+def test_a_second_adoption_follows_the_recorded_owner_not_an_older_alias(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spawned: list[tuple[str, ...]] = []
+    server, world = _server(tmp_path, spawned=spawned, answers=None)
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+    first, second, third = SessionId.new(), SessionId.new(), SessionId.new()
+    activity = tmp_path / "activity"
+    assert asyncio.run(server.ensure(first, tmp_path, _conversation("ses_root")))
+    assert asyncio.run(server.ensure(second, tmp_path, _conversation("ses_root")))
+    FileConversationMarks(activity).record(str(second), "ses_root")
+
+    assert asyncio.run(server.ensure(third, tmp_path, _conversation("ses_root")))
+    assert len(spawned) == 1
+    assert FileConversationOwners(activity).owner("ses_root") == str(third)
+    assert FileConversationMarks(activity).latest(str(third)) == "ses_root"
+    assert FileConversationMarks(activity).latest(str(second)) is None
 
 
 def test_a_different_conversation_starts_its_own_server(

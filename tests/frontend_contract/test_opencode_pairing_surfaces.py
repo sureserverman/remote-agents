@@ -25,13 +25,11 @@ from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens.confirm import (
     OpenCodePairingActionModal,
-    OpenCodePairingConfirmModal,
     OpenCodePairingLinkModal,
 )
 from remote_agents.adapters.tui.screens.dashboard import SETTINGS_KEY
 from remote_agents.adapters.tui.screens.settings import SettingsScreen
 from remote_agents.application.host_remote_control import (
-    OPENCODE_PAIRING_EXPOSURE_CONFIRM,
     OPENCODE_PAIRING_GRANT_NOTE,
     OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
     OPENCODE_PAIRING_SCOPE,
@@ -232,50 +230,19 @@ async def test_both_surfaces_show_the_grant_and_local_only_notes(surface: str, f
     assert OPENCODE_PAIRING_GRANT_NOTE in text, surface
 
 
-async def test_telegram_and_tui_require_a_fresh_exposure_confirmation_each_time() -> None:
+@pytest.mark.parametrize("surface,facts", SURFACES)
+async def test_remote_exposure_is_withheld_while_local_pairing_and_revocation_remain(
+    surface: str, facts
+) -> None:
     pairing = FakeHostPairingService(_reading(route=RemoteRouteState.CONFIGURED))
-    chat, anchor, sent = await _telegram_press(pairing, "Expose and pair")
-    assert OPENCODE_PAIRING_EXPOSURE_CONFIRM.splitlines()[0] in _plain(chat.messages[anchor].text)
-    assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
-    boundary = _telegram_boundary(pairing)
+    text, labels = await facts(pairing)
 
-    app = RemoteAgentsTui(_tui_context(pairing))
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        await pilot.press(SETTINGS_KEY)
-        await pilot.pause()
-        pressing = asyncio.create_task(app.screen.confirm_opencode_pairing())
-        for _ in range(100):
-            await pilot.pause()
-            if isinstance(app.screen, OpenCodePairingActionModal):
-                break
-        action_options = app.screen.query_one("#choices", OptionList)
-        action_target = next(
-            i
-            for i in range(action_options.option_count)
-            if action_options.get_option_at_index(i).id == PairingAction.PAIR_REMOTE.value
-        )
-        while (action_options.highlighted or 0) != action_target:
-            await pilot.press("down")
-            await pilot.pause()
-        await pilot.press("enter")
-        await pilot.pause()
-        for _ in range(100):
-            await pilot.pause()
-            if isinstance(app.screen, OpenCodePairingConfirmModal):
-                break
-        assert isinstance(app.screen, OpenCodePairingConfirmModal)
-        assert OPENCODE_PAIRING_EXPOSURE_CONFIRM in app.screen._question
-        await pilot.press("escape")
-        await asyncio.wait_for(pressing, timeout=5)
-        await pilot.pause()
-        assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
-    assert not any("auth/connect" in item["text"] for item in sent)
-
-    # Telegram cancel changes nothing.
-    cancel = _button_token(chat.messages[anchor], "Cancel")
-    await boundary.callback(chat.press(cancel), None)
-    assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
+    assert OPENCODE_PAIRING_GRANT_NOTE in text, surface
+    assert opencode_pairing_confirm_label(PairingAction.PAIR_REMOTE) not in labels, surface
+    assert opencode_pairing_confirm_label(PairingAction.PAIR_LOCAL) in labels, surface
+    assert opencode_pairing_confirm_label(PairingAction.STOP_SERVICE) in labels, surface
+    assert opencode_pairing_confirm_label(PairingAction.REVOKE_CLIENTS) in labels, surface
+    assert not any(isinstance(call, tuple) and call[0] == "pair" for call in pairing.calls)
 
 
 async def test_both_surfaces_confirm_stop_and_label_a_local_link_only() -> None:

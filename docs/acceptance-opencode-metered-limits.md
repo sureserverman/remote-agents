@@ -39,3 +39,21 @@ spending quota. Normal suite: `1 skipped` (opt-in only).
 **Held:** the metered payload shape and a live sanitized receipt remain unqualified until an
 authorized OD-10 probe can reach the existing logged-in provider. The preference remains
 default-off; the local reader keeps its existing windowless answer when no switch is wired.
+
+## Review repair at 765e50a9
+
+The review found that the opt-in route still exposed schema-matching data as live and had no
+unqualified indicator. Repaired:
+
+- `METERED_SHAPE_QUALIFIED = False` is the single qualification gate. The product `limits()`
+  route reports `LimitsAbsence.UNQUALIFIED` (word: `unqualified`) and makes no account request
+  while false; the shared surfaces render that word, and no unqualified windows reach display,
+  stop or lift decisions.
+- The separate `OpenCodeAccountLimitsReader.probe()` performs the OD-10 read and returns parsed
+  windows marked `qualified=False` and `live=False`; the live probe calls it directly, asserts
+  both, and writes `qualified: false` in its sanitized receipt. `OpenCodeLimitsSource` also
+  withholds any unqualified windows from a reader as `UNQUALIFIED`.
+- The Settings on-label and confirmation now say the shape is unqualified, no measured sample
+  exists, and limits stay withheld until a separate authorized change qualifies them.
+- The synthetic fixture and simulated lift remain regression evidence only, not a qualified
+  metered sample.

@@ -104,3 +104,18 @@ Other provider facts the adapter relies on:
 `tests/live/test_opencode_pairing_scope.py` pins these observations inside bubblewrap, and
 `tests/unit/adapters/agents/opencode/test_pairing.py` plus the host-pairing service tests pin
 the decisions, readback checks, serialization and fresh-confirmation rules without a service.
+
+## Exposure held in the product (review repair)
+
+The later review at `765e50a9` found that `PAIR_REMOTE` was still offered and authorized in the
+product while OD-11 was unqualified. `REMOTE_EXPOSURE_QUALIFIED = False` now gates the shared
+action list, the service refusal (`EXPOSURE_HELD`) and the adapter's `pair(remote=True)`;
+local pairing, stop, route disablement and client revocation remain available. The settings
+row and confirmation keep the withheld wording; the joined Stage 4 journey asserts remote is
+absent on both surfaces while local pairing and revocation work. This is a separate hold from
+the Stage 4 observation that pairing controls the shared service, not a running managed engine;
+managed phone parity remains held, and the OD-11 external receipt remains open. The OD-11 live
+probe was also tightened: it passes the one-use link only on stdin (never argv), requires
+distinct evidence of a controlled action in the intended session, old-link refusal and
+already-redeemed-client rejection while the service is reachable, independent route shutdown,
+and treats timeouts or malformed client output as inconclusive.

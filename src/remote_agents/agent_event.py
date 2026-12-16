@@ -139,7 +139,10 @@ def resolve_session_id(
     inherited = safe_session_id(environment.get(SESSION_ID_VARIABLE))
     for hook_name in HOOK_PROVIDERS:
         found = licence(hook_name)
-        if found is None or found.identity is not HookIdentity.PAYLOAD_THREAD:
+        if found is None or found.identity not in {
+            HookIdentity.PAYLOAD_THREAD,
+            HookIdentity.PAYLOAD_CONVERSATION,
+        }:
             continue
         roster = (
             None

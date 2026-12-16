@@ -142,11 +142,12 @@ def test_the_documented_sample_round_trips_with_scope_units_and_resets(
     _state(tmp_path)
     transport = Transport()
     with caplog.at_level(logging.DEBUG):
-        answer = _reader(tmp_path, transport).limits()
+        answer = _reader(tmp_path, transport).probe()
 
     assert answer.absence is None
     assert answer.stale_source == "OpenCode API"
-    assert answer.live is True
+    assert answer.live is False
+    assert answer.qualified is False
     assert answer.observed_at == NOW
     assert [window.label for window in answer.windows] == [
         "rolling",
@@ -179,7 +180,7 @@ def test_null_data_is_not_signed_in_and_is_not_an_invented_window(tmp_path: Path
         }
     )
 
-    answer = _reader(tmp_path, transport).limits()
+    answer = _reader(tmp_path, transport).probe()
 
     assert answer.windows == ()
     assert answer.absence is LimitsAbsence.NO_READING
@@ -231,7 +232,7 @@ def test_unknown_or_partial_payloads_are_unreadable_and_invent_nothing(
         }
     )
 
-    answer = _reader(tmp_path, transport).limits()
+    answer = _reader(tmp_path, transport).probe()
 
     assert answer.windows == ()
     assert answer.absence is LimitsAbsence.UNREADABLE
@@ -248,7 +249,7 @@ def test_a_lapsed_meter_is_dropped_and_all_lapsed_is_no_reading(tmp_path: Path) 
             "/api/experimental/usage/limits": (200, document),
         }
     )
-    answer = _reader(tmp_path, transport).limits()
+    answer = _reader(tmp_path, transport).probe()
     assert [window.label for window in answer.windows] == [
         "weekly",
         "monthly",
@@ -266,7 +267,7 @@ def test_a_lapsed_meter_is_dropped_and_all_lapsed_is_no_reading(tmp_path: Path) 
                 "/api/experimental/usage/limits": (200, document),
             }
         ),
-    ).limits()
+    ).probe()
     assert lapsed.windows == ()
     assert lapsed.absence is LimitsAbsence.NO_READING
 
@@ -286,7 +287,7 @@ def test_timeout_denied_and_service_faults_are_unreadable(
         }
     )
 
-    answer = _reader(tmp_path, transport).limits()
+    answer = _reader(tmp_path, transport).probe()
 
     assert answer.windows == ()
     assert answer.absence is LimitsAbsence.UNREADABLE
@@ -304,7 +305,7 @@ def test_an_unavailable_or_wrong_service_identity_never_queries_limits(
         }
     )
 
-    answer = _reader(tmp_path, transport).limits()
+    answer = _reader(tmp_path, transport).probe()
 
     assert answer.absence is LimitsAbsence.UNREADABLE
     assert [call[1] for call in transport.calls] == ["/api/info"]
@@ -315,7 +316,7 @@ def test_an_unavailable_or_wrong_service_identity_never_queries_limits(
             "/api/experimental/usage/limits": (200, _fixture()),
         }
     )
-    assert _reader(tmp_path, mismatch).limits().absence is LimitsAbsence.UNREADABLE
+    assert _reader(tmp_path, mismatch).probe().absence is LimitsAbsence.UNREADABLE
     assert [call[1] for call in mismatch.calls] == ["/api/info"]
 
 
@@ -323,18 +324,18 @@ def test_missing_malformed_or_non_loopback_service_state_makes_no_request(
     tmp_path: Path,
 ) -> None:
     transport = Transport()
-    missing = _reader(tmp_path / "absent", transport).limits()
+    missing = _reader(tmp_path / "absent", transport).probe()
     assert missing.absence is LimitsAbsence.NO_READING and transport.calls == []
 
     unreadable_home = tmp_path / "bad"
     path = _state(unreadable_home)
     path.write_text("{broken", encoding="utf-8")
-    assert _reader(unreadable_home, transport).limits().absence is LimitsAbsence.UNREADABLE
+    assert _reader(unreadable_home, transport).probe().absence is LimitsAbsence.UNREADABLE
     assert transport.calls == []
 
     remote_home = tmp_path / "remote"
     _state(remote_home, url="https://example.invalid:49374")
-    assert _reader(remote_home, transport).limits().absence is LimitsAbsence.UNREADABLE
+    assert _reader(remote_home, transport).probe().absence is LimitsAbsence.UNREADABLE
     assert transport.calls == []
 
 
@@ -344,11 +345,11 @@ def test_answers_are_memoized_for_a_minute_and_follow_the_clock(tmp_path: Path) 
     clock = [NOW]
     reader = _reader(tmp_path, transport, now=lambda: clock[0])
 
-    assert reader.limits().windows
-    assert reader.limits().windows
+    assert reader.probe().windows
+    assert reader.probe().windows
     assert len(transport.calls) == 2
     clock[0] = NOW + timedelta(seconds=61)
-    assert reader.limits().windows
+    assert reader.probe().windows
     assert len(transport.calls) == 4
 
 
@@ -357,3 +358,37 @@ def test_the_descriptor_wires_the_router_only_when_a_switch_is_given() -> None:
     usage = opencode.descriptor(limits_switch=lambda: "off").usage
     assert isinstance(usage, OpenCodeLimitsSource)
     assert usage.limits().note is LimitsNote.OFF
+
+
+def test_the_on_switch_reports_unqualified_and_makes_no_account_call(tmp_path: Path) -> None:
+    _state(tmp_path)
+    transport = Transport()
+    source = OpenCodeLimitsSource(lambda: "usage-api", _reader(tmp_path, transport), SessionStub())
+
+    answer = source.limits()
+
+    assert answer.windows == ()
+    assert answer.absence is LimitsAbsence.UNQUALIFIED
+    assert answer.live is False
+    assert transport.calls == []
+
+
+def test_the_product_router_withholds_unqualified_windows_from_a_reader() -> None:
+    from remote_agents.ports.agent_usage import UsageWindow
+
+    class UnqualifiedApi:
+        def limits(self) -> AgentLimits:
+            return AgentLimits(
+                OPENCODE,
+                (UsageWindow("rolling", 12.5),),
+                observed_at=NOW,
+                stale_source="OpenCode API",
+                live=False,
+                qualified=False,
+            )
+
+    source = OpenCodeLimitsSource(lambda: "usage-api", UnqualifiedApi(), SessionStub())
+    answer = source.limits()
+    assert answer.windows == ()
+    assert answer.absence is LimitsAbsence.UNQUALIFIED
+    assert answer.stale_source == "OpenCode API"

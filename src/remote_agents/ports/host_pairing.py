@@ -78,6 +78,11 @@ class RemoteRouteState(Enum):
     """The settings file could not be read or parsed."""
 
 
+#: Internet exposure is held until the separately authorized OD-11 disposable-host check qualifies
+#: it and the security review signs it off. Local pairing and revocation stay available.
+REMOTE_EXPOSURE_QUALIFIED = False
+
+
 class PairingFailure(Enum):
     """A structured reason a proposed or attempted pairing transition did not happen."""
 
@@ -90,6 +95,7 @@ class PairingFailure(Enum):
     ROUTE_NOT_VALID = "route_not_valid"
     CLEANUP_UNVERIFIED = "cleanup_unverified"
     CLEANUP_FAILED = "cleanup_failed"
+    EXPOSURE_HELD = "exposure_held"
     ALREADY_IN_STATE = "already_in_state"
     LOCK_UNAVAILABLE = "lock_unavailable"
     MUTATION_FAILED = "mutation_failed"

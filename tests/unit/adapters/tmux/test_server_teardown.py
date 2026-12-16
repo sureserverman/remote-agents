@@ -11,8 +11,9 @@ import asyncio
 from pathlib import Path
 
 from remote_agents.adapters.agents.registry import profile_servers
-from remote_agents.adapters.tmux.runtime import TmuxTerminal
-from remote_agents.domain.models import ProfileId, SessionId
+from remote_agents.adapters.tmux.runtime import LaunchProfile, TmuxTerminal
+from remote_agents.domain.models import ProfileId, ProjectId, SessionId
+from remote_agents.ports.terminal import SERVER_UNAVAILABLE
 
 
 class FakeGateway:
@@ -116,6 +117,41 @@ def test_the_registry_offers_a_server_only_for_the_generation_it_serves(
 
     assert set(served) == {"opencode"}
     assert unserved == {} and absent == {}
+
+
+def test_an_owned_server_hold_never_falls_back_to_an_unmanaged_launch(tmp_path: Path) -> None:
+    servers = FakeServers()
+    session = SessionId.new()
+    project = ProjectId("p" * 24)
+
+    async def folder_for(_session, _project):
+        return tmp_path
+
+    terminal = TmuxTerminal(
+        FakeGateway(tmp_path),
+        {},
+        {},
+        startup_timeout=1.0,
+        servers={"opencode": servers},
+        folder_for=folder_for,
+    )
+
+    observation = asyncio.run(
+        terminal._launch_profile(
+            session,
+            project,
+            ProfileId("opencode"),
+            None,
+            resolve=lambda _server: LaunchProfile(
+                "/usr/bin/opencode", ("/usr/bin/opencode",), {}, None
+            ),
+        )
+    )
+
+    assert observation.live is False
+    assert observation.detail == SERVER_UNAVAILABLE
+    assert not (tmp_path / f"{session}.json").exists(), "a held launch must write no intent"
+    assert not terminal._server_sessions
 
 
 def test_a_reconcile_pass_asks_the_owner_to_sweep(tmp_path: Path) -> None:

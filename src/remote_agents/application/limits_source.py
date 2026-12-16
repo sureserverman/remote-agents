@@ -116,18 +116,21 @@ OPENCODE_LIMITS_SOURCE_TITLE = "OpenCode limits"
 #: What each state is called. Off is the default; the on label names both consequences.
 OPENCODE_LIMITS_SOURCE_LABELS: dict[str, str] = {
     "off": "off",
-    "usage-api": "on (asks the local OpenCode service for Go and Console limits)",
+    "usage-api": "on (unqualified: no measured sample; limits stay withheld)",
 }
 
-#: What turning it on asks with, on both surfaces. It names the local service read and the
-#: provider call that service makes, because neither is visible after the press.
+#: What turning it on asks with, on both surfaces. It names the unqualified state first, then
+#: the local service read and the provider call that service would make, because neither is
+#: visible after the press.
 OPENCODE_LIMITS_CONFIRM_QUESTION = (
     "Turn on OpenCode limits?\n"
-    "This service will ask the running OpenCode shared service for your OpenCode Go allowance "
-    "and Console budgets, at most once a minute from each surface. That OpenCode service uses "
-    "the Console workspace login it already holds and contacts opencode.ai. This service never "
-    "reads or copies that login, never starts the shared service, and changes no OpenCode "
-    "setting. Nothing is read or sent while this is off."
+    "The OpenCode metered shape has no authorized measured sample yet, so readings remain "
+    "unqualified and are withheld from normal decisions. Once qualified, this service would ask "
+    "the running OpenCode shared service for your OpenCode Go allowance and Console budgets, at "
+    "most once a minute from each surface. That OpenCode service uses the Console workspace "
+    "login it already holds and contacts opencode.ai. This service never reads or copies that "
+    "login, never starts the shared service, and changes no OpenCode setting. Nothing is read "
+    "or sent while this is off."
 )
 
 #: The confirm row's label.

@@ -44,6 +44,7 @@ from typing import IO, TYPE_CHECKING
 from remote_agents.adapters.agents.hook_identity import read_roster, resolve, roster_path
 from remote_agents.adapters.agents.turn_markers import (
     FileConversationMarks,
+    FileConversationOwners,
     FileFinishedTurns,
     FileStartedMarks,
     FileTurnMarkers,
@@ -184,11 +185,6 @@ def spool_agent_event(
             fields = _fields_in_prefix(raw, _MARKER_FIELDS)
         else:
             return 0
-        if roster is not None:
-            # The folder is compared inside `resolve` and goes no further (DEC-013 clause 2).
-            session_id = resolve(fields.get("session_id"), fields.get("cwd"), roster)
-            if session_id is None:
-                return 0
         # The licence says which event starts a turn and which ends one (BL-131), so it is
         # looked up before either. Accepted cost: a vertical that fails to load no longer ends
         # the marker its turn started; the screen read ends it, as DEC-104 allows.
@@ -203,6 +199,31 @@ def spool_agent_event(
             if recovered is not None:
                 document = fields = recovered
         event = fields.get("hook_event_name")
+        if roster is not None:
+            identified = (
+                found is None
+                or not found.identity_events
+                or (isinstance(event, str) and event in found.identity_events)
+            )
+            if identified and fields.get("session_id") is not None:
+                # The folder is compared inside `resolve` and goes no further (DEC-013 clause 2).
+                session_id = resolve(fields.get("session_id"), fields.get("cwd"), roster)
+                if session_id is None:
+                    return 0
+        elif (
+            found is not None
+            and found.identity_events
+            and isinstance(event, str)
+            and event in found.identity_events
+            and fields.get("session_id") is not None
+        ):
+            # No service roster on this host's spool: a v2 event names its conversation root,
+            # and the server adapter records which live managed session adopted that engine.
+            conversation = safe_session_id(fields.get("session_id"))
+            if conversation is not None:
+                adopted = FileConversationOwners(activity_directory).owner(conversation)
+                if adopted is not None:
+                    session_id = adopted
         # The agent's own id for its session, not the pane's: an agent started inside a managed
         # pane inherits the pane's id, and only this tells its hooks from its parent's.
         owner = fields.get("session_id")

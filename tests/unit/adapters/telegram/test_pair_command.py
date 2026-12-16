@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import replace
 from html import unescape
 
+import pytest
 from backends import (
     FakeHostPairingService,
     backend_for,
@@ -21,6 +22,7 @@ from fake_telegram import FakeChat
 
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot
+from remote_agents.application import host_remote_control as host_remote_control_module
 from remote_agents.application.host_remote_control import (
     OPENCODE_PAIRING_EXPOSURE_CONFIRM,
     OPENCODE_PAIRING_GRANT_NOTE,
@@ -41,6 +43,11 @@ from remote_agents.ports.host_pairing import (
 
 OWNER = 7
 CHAT = 11
+
+
+@pytest.fixture
+def remote_qualified(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(host_remote_control_module, "REMOTE_EXPOSURE_QUALIFIED", True)
 
 
 def _record_apart(boundary) -> list[dict]:
@@ -92,7 +99,9 @@ async def test_a_serving_host_shows_status_scope_reachability_and_the_shared_act
     assert OPENCODE_PAIRING_LOCAL_ONLY_NOTE in text
     assert OPENCODE_PAIRING_GRANT_NOTE in text
     assert any("local-only link" in label for label in labels)
-    assert any("Expose and pair" in label for label in labels)
+    assert not any("Expose and pair" in label for label in labels), (
+        "OD-11 holds internet exposure until the separate disposable-host check qualifies it"
+    )
     assert any("Stop shared service" in label for label in labels)
     assert any("Revoke paired clients" in label for label in labels)
     assert not any("Pair a phone" in label for label in labels), (
@@ -214,7 +223,9 @@ async def test_a_local_link_is_sent_once_protected_and_labelled_local_only() -> 
     assert ("confirm", PairingAction.PAIR_LOCAL, True) in pairing.calls
 
 
-async def test_every_remote_exposure_needs_a_fresh_confirmation_even_after_one_pairing() -> None:
+async def test_every_remote_exposure_needs_a_fresh_confirmation_even_after_one_pairing(
+    remote_qualified: None,
+) -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     pairing = FakeHostPairingService(fake_pairing_reading())
     boundary = _boundary(pairing)
@@ -257,7 +268,9 @@ async def test_every_remote_exposure_needs_a_fresh_confirmation_even_after_one_p
         assert "400 days" in text
 
 
-async def test_the_exposure_confirmation_is_never_preconfirmed_by_a_previous_remote_route() -> None:
+async def test_the_exposure_confirmation_is_never_preconfirmed_by_a_previous_remote_route(
+    remote_qualified: None,
+) -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     reading = fake_pairing_reading(route=RemoteRouteState.CONFIGURED)
     pairing = FakeHostPairingService(reading)
@@ -272,7 +285,9 @@ async def test_the_exposure_confirmation_is_never_preconfirmed_by_a_previous_rem
     )
 
 
-async def test_a_stale_confirmation_never_runs_even_when_the_action_remains_allowed() -> None:
+async def test_a_stale_confirmation_never_runs_even_when_the_action_remains_allowed(
+    remote_qualified: None,
+) -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     stopped = fake_pairing_reading(
         PairingState.STOPPED,
@@ -328,7 +343,9 @@ async def test_a_stale_confirmation_never_runs_even_when_the_action_remains_allo
     assert not any("auth/connect" in item["text"] for item in sent)
 
 
-async def test_failed_remote_cleanup_is_shown_as_a_warning_never_as_nothing_changed() -> None:
+async def test_failed_remote_cleanup_is_shown_as_a_warning_never_as_nothing_changed(
+    remote_qualified: None,
+) -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     pairing = FakeHostPairingService(fake_pairing_reading())
     pairing.confirm_refusals[PairingAction.PAIR_REMOTE] = PairingFailure.CLEANUP_FAILED
@@ -355,7 +372,9 @@ async def test_failed_remote_cleanup_is_shown_as_a_warning_never_as_nothing_chan
     assert not any("auth/connect" in item["text"] for item in sent)
 
 
-async def test_a_refused_transition_is_shown_without_mutation_or_claim() -> None:
+async def test_a_refused_transition_is_shown_without_mutation_or_claim(
+    remote_qualified: None,
+) -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     pairing = FakeHostPairingService(fake_pairing_reading())
     pairing.propose_refusals[PairingAction.PAIR_REMOTE] = PairingFailure.CLEANUP_UNVERIFIED

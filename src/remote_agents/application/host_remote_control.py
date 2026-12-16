@@ -38,6 +38,7 @@ from remote_agents.domain.remote_control import (
     RemoteControlState,
 )
 from remote_agents.ports.host_pairing import (
+    REMOTE_EXPOSURE_QUALIFIED,
     HostPairing,
     HostPairingCleanupError,
     HostPairingLockError,
@@ -507,6 +508,8 @@ class HostPairingService:
                 return PairingFailure.SERVICE_NOT_SERVING
             return None
         if action is PairingAction.PAIR_REMOTE:
+            if not REMOTE_EXPOSURE_QUALIFIED:
+                return PairingFailure.EXPOSURE_HELD
             if reading.configured is ServiceConfiguration.DISABLED:
                 return PairingFailure.DISABLED_CONFIGURATION
             if reading.availability is ServiceAvailability.FOREIGN_LISTENER:
@@ -830,6 +833,9 @@ OPENCODE_PAIRING_REFUSALS: dict[PairingFailure, str] = {
         "The pairing attempt failed and its cleanup could not be verified. Disable the remote "
         "route and revoke paired clients now."
     ),
+    PairingFailure.EXPOSURE_HELD: (
+        "Internet exposure is held until the separate disposable-host check qualifies it."
+    ),
     PairingFailure.ALREADY_IN_STATE: "The shared service is already in that state.",
     PairingFailure.LOCK_UNAVAILABLE: (
         "Another pairing change is in progress or its lock could not be opened."
@@ -861,7 +867,7 @@ def opencode_pairing_actions(reading: PairingReading | None) -> tuple[PairingAct
     if reading.availability is ServiceAvailability.SERVING and reading.identity_verified:
         if reading.configured is ServiceConfiguration.ENABLED:
             actions.append(PairingAction.PAIR_LOCAL)
-            if reading.route is not RemoteRouteState.BROKEN:
+            if REMOTE_EXPOSURE_QUALIFIED and reading.route is not RemoteRouteState.BROKEN:
                 actions.append(PairingAction.PAIR_REMOTE)
         actions.append(PairingAction.STOP_SERVICE)
     if reading.route in {RemoteRouteState.CONFIGURED, RemoteRouteState.BROKEN}:

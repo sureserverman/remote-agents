@@ -3255,6 +3255,11 @@ class QueueReplaceScreen(ChoiceScreen):
                 "The old message was removed and the replacement was not sent. "
                 "Your text is still above; press enter to try again or escape to leave."
             )
+        elif receipt.mutation is QueueMutation.UNCERTAIN:
+            self.set_status(
+                "The replacement was withheld: the queued message's fate could not be "
+                "confirmed. Your text is still above; escape leaves it there for manual send."
+            )
         entry = self.query_one("#filter", Input)
         entry.value = value
         entry.focus()

@@ -45,6 +45,7 @@ from enum import Enum
 from pathlib import Path
 
 from remote_agents.ports.host_pairing import (
+    REMOTE_EXPOSURE_QUALIFIED,
     HostPairingCleanupError,
     HostPairingLockError,
     PairingLink,
@@ -520,6 +521,8 @@ class OpenCodePairing:
             ):
                 return None
             if remote:
+                if not REMOTE_EXPOSURE_QUALIFIED:
+                    return None
                 if not confirmed:
                     # A previous remote pairing or stored consent never replaces this
                     # call's explicit decision.

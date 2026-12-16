@@ -42,6 +42,15 @@ _LOG = logging.getLogger(__name__)
 #: The one literal that opts OpenCode's account reading in; every other value is off.
 USAGE_API = "usage-api"
 
+#: Whether an authorized OD-10 measured sample has qualified the metered shape.
+#:
+#: Still false: the OD-10 probe was blocked and no live receipt exists. While false, the product
+#: path reports `UNQUALIFIED` and makes no account request; only the separate probe
+#: (`OpenCodeAccountLimitsReader.probe`) may inspect the documented shape, and its result is
+#: never `live` or qualified. Flip only with a sanitized receipt pinning scope, units and
+#: reset semantics.
+METERED_SHAPE_QUALIFIED = False
+
 #: The documented read-only limits route of OpenCode's own server.
 _USAGE_LIMITS_PATH = "/api/experimental/usage/limits"
 _INFO_PATH = "/api/info"
@@ -241,7 +250,14 @@ class OpenCodeLimitsSource:
         except Exception:  # noqa: BLE001 -- an unreadable switch is off
             chosen = None
         if isinstance(chosen, str) and chosen == USAGE_API:
-            return self._api.limits()
+            answer = self._api.limits()
+            if not answer.qualified:
+                return AgentLimits(
+                    self.limits_profile,
+                    absence=LimitsAbsence.UNQUALIFIED,
+                    stale_source=answer.stale_source,
+                )
+            return answer
         return AgentLimits(
             self.limits_profile,
             absence=LimitsAbsence.NOT_REPORTED,
@@ -326,6 +342,11 @@ class OpenCodeAccountLimitsReader:
     Only the documented shape is mapped. `null` data is "not signed in" (`NO_READING` with
     `LimitsNote.SIGN_IN`); an unknown or partial payload is `UNREADABLE`, never an invented
     allowance or reset; a meter or budget whose reset has already passed is dropped.
+
+    **The shape is not qualified yet.** Until `METERED_SHAPE_QUALIFIED` is true, `limits()`
+    answers `LimitsAbsence.UNQUALIFIED` and makes no request, so normal surfaces and decisions
+    never see unmeasured windows. The separate `probe()` method still performs the read-only
+    check for the OD-10 receipt, marking its parsed result `qualified=False` and `live=False`.
     """
 
     profiles = frozenset({ProfileId("opencode")})
@@ -343,7 +364,7 @@ class OpenCodeAccountLimitsReader:
         self._state_path = state_path
         self._transport: Transport = transport if transport is not None else self._fetch
         self._now = now
-        self._remembered: tuple[datetime, AgentLimits] | None = None
+        self._remembered: tuple[datetime, bool, AgentLimits] | None = None
         self._lock = threading.Lock()
 
     def _path(self) -> Path:
@@ -358,14 +379,24 @@ class OpenCodeAccountLimitsReader:
         return request_json_sync(address, path, timeout, max_bytes=_MAX_BODY_BYTES)
 
     def limits(self) -> AgentLimits:
+        """The product route: unqualified until an authorized measured sample qualifies it."""
+        if not METERED_SHAPE_QUALIFIED:
+            return AgentLimits(self.limits_profile, absence=LimitsAbsence.UNQUALIFIED)
         with self._lock:
-            return self._limits()
+            return self._limits(qualified=True)
 
-    def _limits(self) -> AgentLimits:
+    def probe(self) -> AgentLimits:
+        """The separate OD-10 probe: inspect the documented shape without claiming it live."""
+        with self._lock:
+            return self._limits(qualified=METERED_SHAPE_QUALIFIED)
+
+    def _limits(self, *, qualified: bool) -> AgentLimits:
         asked_at = _moment(self._now)
         if self._remembered is not None:
-            remembered_at, answer = self._remembered
-            if timedelta(0) <= asked_at - remembered_at < timedelta(seconds=_MEMO_SECONDS):
+            remembered_at, remembered_qualified, answer = self._remembered
+            if remembered_qualified is qualified and timedelta(
+                0
+            ) <= asked_at - remembered_at < timedelta(seconds=_MEMO_SECONDS):
                 return answer
         record, state = _read_service_record(self._path())
         if state == "missing":
@@ -377,7 +408,7 @@ class OpenCodeAccountLimitsReader:
                 self.limits_profile, absence=LimitsAbsence.UNREADABLE, stale_source=_STAMP
             )
         try:
-            answer = self._limits_from(record, asked_at)
+            answer = self._limits_from(record, asked_at, qualified=qualified)
         except _LimitsFault as fault:
             fault.__context__ = None
             _LOG.debug("%s; answering unreadable", fault)
@@ -386,10 +417,12 @@ class OpenCodeAccountLimitsReader:
             )
             if not fault.asked:
                 return answer
-        self._remembered = (asked_at, answer)
+        self._remembered = (asked_at, qualified, answer)
         return answer
 
-    def _limits_from(self, record: Mapping[str, object], asked_at: datetime) -> AgentLimits:
+    def _limits_from(
+        self, record: Mapping[str, object], asked_at: datetime, *, qualified: bool
+    ) -> AgentLimits:
         address = AgentServerAddress(str(record["url"]).rstrip("/"), str(record["password"]))
         info_status, info = self._transport(address, _INFO_PATH, _REQUEST_TIMEOUT_SECONDS)
         if info_status != 200 or not isinstance(info, Mapping):
@@ -424,7 +457,8 @@ class OpenCodeAccountLimitsReader:
             windows,
             observed_at=asked_at,
             stale_source=_STAMP,
-            live=True,
+            live=qualified,
+            qualified=qualified,
         )
 
 

@@ -43,6 +43,10 @@ _DECISIONS = {
 class OpenCodeControl:
     """One host's OpenCode asks, through the servers it already owns."""
 
+    #: Measured 2.5.1 OpenAPI: DELETE inbox is a no-op for an unavailable item and answers 204
+    #: whether it removed the item or the agent had already delivered it.
+    affirmative_cancellation = False
+
     servers: AgentServers
     activity_directory: Path | None = None
     """Where the plugin writes conversation marks, or None when nothing keeps them.

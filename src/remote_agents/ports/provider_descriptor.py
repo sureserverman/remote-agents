@@ -325,10 +325,15 @@ class HookIdentity(Enum):
     `PAYLOAD_THREAD`: the payload's own thread id and folder, resolved against the roster the
     service writes (`adapters/agents/hook_identity`). Right for a hook spawned by a daemon the
     pane is only a client of, which carries the environment of whichever pane started it.
+
+    `PAYLOAD_CONVERSATION`: the payload's own conversation root, resolved against the roster;
+    for a provider whose shared server owns the conversation and whose tool shells expose no
+    measured per-thread variable, so the roster's conversation id is the exact handle.
     """
 
     ENVIRONMENT = "environment"
     PAYLOAD_THREAD = "payload-thread"
+    PAYLOAD_CONVERSATION = "payload-conversation"
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -421,7 +426,7 @@ class HookLicence:
     identity: HookIdentity = HookIdentity.ENVIRONMENT
     """Where the hook learns its session: the pane's environment, or its payload (DEC-126).
 
-    Read by the service, which writes a roster only for `PAYLOAD_THREAD` providers. The hook
+    Read by the service, which writes a roster only for payload-named providers. The hook
     never reads this field -- the licence loads only past its gate -- and asks instead whether a
     roster for its own hook name exists.
     """
@@ -433,6 +438,20 @@ class HookLicence:
     spawned by the same daemon as its hooks and inherit the same wrong environment (DEC-128), so
     the shell names its session by this thread id and the roster, as a hook names it by its
     payload's.
+    """
+
+    conversation_root: Callable[[str], str] | None = None
+    """The conversation a fresh session launches with, derived from its managed id, or None.
+
+    Read by the roster publisher: a provider whose fresh conversation id is deterministic can
+    put it on the roster so its hook names the newest live owner of that engine across adoption.
+    """
+
+    identity_events: tuple[str, ...] = ()
+    """Events whose payload names the session through the roster; empty means every event.
+
+    OpenCode keeps v1's `session.idle` on its inherited environment while v2 turn events name
+    the conversation root; a named tuple keeps that split explicit rather than widening v1.
     """
 
     @property

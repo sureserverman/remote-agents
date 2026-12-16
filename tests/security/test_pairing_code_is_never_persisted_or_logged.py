@@ -557,9 +557,63 @@ def test_no_snapshot_baseline_contains_an_opencode_connect_link() -> None:
     assert not offenders, f"a snapshot baseline holds a pairing link: {offenders}"
 
 
-async def test_the_opencode_remote_confirmation_and_link_are_never_logged(
+async def test_the_default_pair_screen_withholds_remote_exposure_and_keeps_local_link_secret(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    from backends import FakeHostPairingService, backend_for
+    from fake_telegram import FakeChat
+
+    from remote_agents.adapters.telegram.presenters import unpadded
+    from remote_agents.adapters.telegram.service import build_private_bot
+    from remote_agents.application.host_remote_control import OPENCODE_PAIRING_TITLE
+
+    chat = FakeChat(chat_id=_CHAT, owner_id=_OWNER)
+    pairing = FakeHostPairingService()
+    secret_link = pairing.local_link
+    boundary = build_private_bot(_OWNER, _CHAT, backend=backend_for(host_pairing=pairing))
+    sent: list[dict] = []
+
+    async def send_apart(_bot, arguments):
+        sent.append(arguments)
+        return 951
+
+    boundary.view.send_apart = send_apart
+
+    def token(message, label: str) -> str:
+        for row in message.reply_markup.inline_keyboard:
+            for button in row:
+                if label in unpadded(button.text):
+                    return button.callback_data
+        raise AssertionError(f"no {label} button")
+
+    with caplog.at_level(logging.DEBUG):
+        await boundary.pair_command(chat.message_update("/pair"), None)
+        anchor = chat.content_messages[0].message_id
+        assert OPENCODE_PAIRING_TITLE in chat.messages[anchor].text
+        labels = [
+            unpadded(button.text)
+            for row in chat.messages[anchor].reply_markup.inline_keyboard
+            for button in row
+        ]
+        assert not any("Expose and pair" in label for label in labels)
+        await boundary.callback(
+            chat.press(token(chat.messages[anchor], "Mint local-only link")), None
+        )
+
+    links = [item for item in sent if "auth/connect" in item["text"]]
+    assert len(links) == 1 and secret_link in links[0]["text"]
+    assert links[0]["protect_content"] is True
+    assert secret_link not in caplog.text
+    assert secret_link not in chat.messages[anchor].text
+
+
+async def test_the_opencode_remote_confirmation_and_link_are_never_logged(
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from remote_agents.application import host_remote_control as host_remote_control_module
+
+    monkeypatch.setattr(host_remote_control_module, "REMOTE_EXPOSURE_QUALIFIED", True)
     from backends import FakeHostPairingService, backend_for
     from fake_telegram import FakeChat
 

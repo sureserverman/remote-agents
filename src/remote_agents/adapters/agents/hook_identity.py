@@ -85,6 +85,8 @@ class RosterEntry:
     created_at: datetime
     resume_source_id: str | None = None
     """The provider conversation this session resumed, when it resumed one."""
+    conversation_id: str | None = None
+    """The provider conversation this session owns, including a fresh derived root."""
 
 
 def roster_path(activity_directory: Path, hook_name: str) -> Path:
@@ -159,6 +161,11 @@ def resolve(
         if current not in (None, thread_id) or owner not in (None, thread_id):
             return None
         return session_id
+    conversations = [entry for entry in entries if entry.conversation_id == thread_id]
+    if conversations:
+        # The same engine can outlive its original pane; the newest verified live owner is the
+        # session now naming that conversation.
+        return max(conversations, key=lambda entry: entry.created_at).session_id
     resumed = [entry.session_id for entry in entries if entry.resume_source_id == thread_id]
     if resumed:
         return resumed[0] if len(resumed) == 1 else None
@@ -262,10 +269,13 @@ def _entry(item: object) -> RosterEntry | None:
     session_id = safe_session_id(item.get("session_id"))
     workspace = item.get("workspace")
     resumed = item.get("resume_source_id")
+    conversation = item.get("conversation_id")
     created = item.get("created_at")
     if session_id is None or not isinstance(workspace, str) or not workspace:
         return None
     if resumed is not None and not isinstance(resumed, str):
+        return None
+    if conversation is not None and not isinstance(conversation, str):
         return None
     try:
         created_at = datetime.fromisoformat(created) if isinstance(created, str) else None
@@ -273,7 +283,7 @@ def _entry(item: object) -> RosterEntry | None:
         return None
     if created_at is None or created_at.tzinfo is None:
         return None
-    return RosterEntry(session_id, workspace, created_at, resumed)
+    return RosterEntry(session_id, workspace, created_at, resumed, conversation)
 
 
 def write_roster(path: Path, entries: Iterable[RosterEntry]) -> None:
@@ -292,6 +302,7 @@ def write_roster(path: Path, entries: Iterable[RosterEntry]) -> None:
                 "workspace": entry.workspace,
                 "created_at": entry.created_at.isoformat(),
                 "resume_source_id": entry.resume_source_id,
+                "conversation_id": entry.conversation_id,
             }
             for entry in entries
         ]
@@ -332,6 +343,7 @@ class FileHookRoster:
                     os.path.realpath(session.workspace),
                     session.created_at,
                     session.resume_source_id,
+                    session.conversation_id,
                 )
                 for session in sessions
             ),

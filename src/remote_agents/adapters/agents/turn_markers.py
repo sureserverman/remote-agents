@@ -45,6 +45,7 @@ TURNS_DIRECTORY = "turns"
 CONVERSATIONS_DIRECTORY = "conversations"
 STARTED_DIRECTORY = "started"
 FINISHED_DIRECTORY = "finished"
+CONVERSATION_OWNERS_DIRECTORY = "owners"
 
 #: Non-blocking, both: a read-only open of a FIFO planted at a marker's name waits for a writer,
 #: and a hook waiting there hangs the owner's live session. On a regular file it changes nothing.
@@ -154,6 +155,29 @@ class FileTurnMarkers:
             for entry in entries
             if safe_session_id(entry.name) is not None and _is_regular(entry)
         )
+
+    def adopt(self, source: str, target: str) -> None:
+        """Move a live turn marker from a superseded session to its verified successor.
+
+        A resumed session can attach to the predecessor's engine while its turn is still
+        running; the marker the hook wrote under the old managed id is that engine's, and the
+        successor's controls now address it. The marker keeps its mtime and owner, and is only
+        moved from a real file this user owns under the private directory.
+        """
+        old = safe_session_id(source)
+        new = safe_session_id(target)
+        if old is None or new is None or old == new or not self._is_real_directory():
+            return
+        try:
+            status = os.lstat(self._directory / old)
+        except OSError:
+            return
+        if not stat.S_ISREG(status.st_mode):
+            return
+        try:
+            os.replace(self._directory / old, self._directory / new)
+        except OSError:
+            pass
 
     def listable(self) -> bool:
         return _listable(self._directory)
@@ -270,6 +294,16 @@ class FileConversationMarks:
             raise UntrustedMark("mark holds no id")
         return owner
 
+    def adopt(self, source: str, target: str) -> None:
+        """Give the successor the conversation mark of the engine it adopted, then drop old."""
+        if source == target:
+            return
+        conversation = self.latest(source)
+        if conversation is None:
+            return
+        self.record(target, conversation)
+        self.forget(source)
+
     def sessions(self) -> tuple[str, ...]:
         if not _is_real_directory(self._directory):
             return ()
@@ -289,6 +323,77 @@ class FileConversationMarks:
 
     def forget(self, session_id: str) -> None:
         name = safe_session_id(session_id)
+        if name is None or not _is_real_directory(self._directory):
+            return
+        try:
+            os.unlink(self._directory / name)
+        except OSError:
+            return
+
+
+class FileConversationOwners:
+    """Which managed session currently owns a conversation's live engine, as one identifier.
+
+    Under `<activity directory>/owners/`, keyed by the provider conversation id. Written by the
+    server adapter that starts or adopts an engine, so a hook in a shared process can still
+    name the newest verified owner when a resume takes over an engine the predecessor started.
+    It holds one managed session id and nothing else; every read uses the marker rules
+    (`O_NOFOLLOW`, non-blocking, regular private file, id shape).
+    """
+
+    def __init__(self, activity_directory: Path) -> None:
+        self._directory = activity_directory / CONVERSATION_OWNERS_DIRECTORY
+
+    def record(self, conversation_id: str, session_id: str) -> bool:
+        name = safe_session_id(conversation_id)
+        owner = safe_session_id(session_id)
+        if name is None or owner is None:
+            return False
+        directory = open_private_directory(self._directory)
+        if directory is None:
+            return False
+        if _holds(directory / name, owner):
+            return True
+        temporary = directory / f".pending-{os.urandom(6).hex()}"
+        try:
+            descriptor = os.open(temporary, _CREATE | os.O_EXCL, 0o600)
+        except OSError:
+            return False
+        try:
+            try:
+                os.write(descriptor, owner.encode("ascii"))
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+            os.replace(temporary, directory / name)
+            return True
+        except OSError:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            return False
+
+    def owner(self, conversation_id: str) -> str | None:
+        name = safe_session_id(conversation_id)
+        if name is None or not _is_real_directory(self._directory):
+            return None
+        try:
+            descriptor = os.open(self._directory / name, _READ)
+        except OSError:
+            return None
+        try:
+            status = os.fstat(descriptor)
+            if status.st_uid != os.geteuid() or stat.S_IMODE(status.st_mode) != 0o600:
+                return None
+            return _owner_of(descriptor)
+        except OSError:
+            return None
+        finally:
+            os.close(descriptor)
+
+    def forget(self, conversation_id: str) -> None:
+        name = safe_session_id(conversation_id)
         if name is None or not _is_real_directory(self._directory):
             return
         try:

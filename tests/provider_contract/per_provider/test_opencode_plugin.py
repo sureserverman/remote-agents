@@ -421,6 +421,11 @@ if (cleanup) await cleanup();
             "session_id": "ses_root",
             "detail": "the final words",
         },
-        {"hook_event_name": "permission.asked", "permission": "shell", "detail": "private fixture"},
-        {"hook_event_name": "form.created", "detail": "Which target?"},
+        {
+            "hook_event_name": "permission.asked",
+            "session_id": "ses_root",
+            "permission": "shell",
+            "detail": "private fixture",
+        },
+        {"hook_event_name": "form.created", "session_id": "ses_root", "detail": "Which target?"},
     ]

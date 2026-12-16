@@ -275,8 +275,8 @@ export default {
         const detail =
           Array.isArray(resources) && typeof resources[0] === "string" ? resources[0] : undefined;
         return typeof data.action === "string"
-          ? {hook_event_name: "permission.asked", permission: data.action, detail}
-          : {hook_event_name: "permission.asked", detail};
+          ? {hook_event_name: "permission.asked", session_id: root, permission: data.action, detail}
+          : {hook_event_name: "permission.asked", session_id: root, detail};
       }
       // `form.created`: the first field's description, else its title. The options are a menu
       // and stay out, exactly as an `AskUserQuestion`'s options do for Claude.
@@ -289,7 +289,7 @@ export default {
           : typeof first.title === "string"
             ? first.title
             : undefined;
-      return {hook_event_name: "form.created", detail};
+      return {hook_event_name: "form.created", session_id: root, detail};
     };
     // Where each event names its session. A form puts it one level down, inside `form`;
     // every other admitted event carries it at the top. Measured 2026-12-14.

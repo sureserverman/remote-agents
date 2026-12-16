@@ -1975,7 +1975,10 @@ class SessionScreens(ScreenActions):
         )
         receipt = await self.backend.sessions.replace_queued(session_id, entry, text)
         said = escape(queue_sentence(receipt))
-        if receipt.mutation is QueueMutation.REMOVED_NOT_REPLACED:
+        if receipt.mutation in {
+            QueueMutation.UNCERTAIN,
+            QueueMutation.REMOVED_NOT_REPLACED,
+        }:
             said += f"\n\nYour replacement:\n<code>{escape(text)}</code>"
         return self._message(said, back=back, back_label="Back to session")
 

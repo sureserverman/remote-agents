@@ -28,8 +28,14 @@ from remote_agents.adapters.agents.opencode.plugin import (
     PLUGIN_RELATIVE_PATH,
     plugin_source,
 )
+from remote_agents.domain.profiles import opencode_session_id
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
-from remote_agents.ports.provider_descriptor import EventLicence, HookLicence, TurnEdge
+from remote_agents.ports.provider_descriptor import (
+    EventLicence,
+    HookIdentity,
+    HookLicence,
+    TurnEdge,
+)
 
 INSTALLED_EVENTS = (
     "session.idle",
@@ -163,6 +169,17 @@ HOOK_LICENCE = HookLicence(
     # rate limit from an ordinary finish, so neither limit kind is claimed.
     reports=frozenset(
         {ActivityKind.COMPLETED, ActivityKind.INTERRUPTED, ActivityKind.NEEDS_ANSWER}
+    ),
+    identity=HookIdentity.PAYLOAD_CONVERSATION,
+    conversation_root=opencode_session_id,
+    # v1's `session.idle` keeps its pane environment; v2 turn events name the root conversation.
+    identity_events=(
+        "session.execution.started",
+        "session.execution.succeeded",
+        "session.execution.interrupted",
+        "session.execution.failed",
+        "permission.asked",
+        "form.created",
     ),
 )
 """What OpenCode's activity plugin may record (BL-050); the descriptor's `activity` is this

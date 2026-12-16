@@ -229,6 +229,45 @@ async def test_a_partial_replacement_keeps_the_owners_text_in_the_chat() -> None
     assert "the better message" in said, "the owner's text stays available to send deliberately"
 
 
+async def test_an_uncertain_replacement_keeps_the_text_and_claims_nothing_replaced() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    sessions = _Sessions(_record(), (_entry(),))
+    sessions.replace_receipt = QueueReceipt(
+        QueueMutation.UNCERTAIN,
+        "the replacement was withheld because OpenCode cannot confirm a cancellation.",
+    )
+    boundary = _boundary(sessions)
+    anchor = await _detail(chat, boundary)
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "✎ Replace it")), None)
+    await boundary.text(chat.message_update("the better message"), None)
+
+    said = _all_text(chat.messages[anchor])
+    assert "could not be confirmed" in said
+    assert "withheld" in said
+    assert "the better message" in said
+    assert "Replaced the queued message" not in said
+    assert "Nothing was sent" not in said
+
+
+async def test_an_uncertain_cancel_never_claims_cancelled_or_unsent() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    sessions = _Sessions(_record(), (_entry(),))
+    sessions.cancel_receipt = QueueReceipt(
+        QueueMutation.UNCERTAIN,
+        "the provider cannot confirm that the item was cancelled rather than already delivered.",
+    )
+    boundary = _boundary(sessions)
+    anchor = await _detail(chat, boundary)
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "✕ queued-one")), None)
+
+    said = _all_text(chat.messages[anchor])
+    assert "could not be confirmed" in said
+    assert "Cancelled that queued message" not in said
+    assert "Nothing was sent" not in said
+
+
 async def test_a_steer_message_offers_no_replace_button() -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     boundary = _boundary(_Sessions(_record(), (_entry(delivery=STEER_DELIVERY),)))
