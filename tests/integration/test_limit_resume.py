@@ -808,6 +808,67 @@ async def test_an_opencode_live_account_reading_lifts_early_and_nudges_once(conn
     assert _outcomes(connection) == [RESUMED]
 
 
+async def test_an_opencode_restart_after_one_nudge_sends_nothing(tmp_path) -> None:
+    path = tmp_path / "opencode-state.sqlite3"
+    stopped = datetime(2026, 12, 16, 9, 0, tzinfo=UTC)
+    reset = stopped + timedelta(hours=2)
+    activity = AgentActivity(
+        _A,
+        ActivityKind.LIMIT_REACHED,
+        None,
+        stopped,
+        limit=LimitHit("rolling", reset),
+    )
+    clock = _Clock(stopped + timedelta(minutes=10))
+
+    async def limits():
+        return (
+            AgentLimits(
+                "opencode",
+                (UsageWindow("rolling", 80.0, reset),),
+                observed_at=stopped + timedelta(minutes=5),
+                stale_source="OpenCode API",
+                live=True,
+            ),
+        )
+
+    first = open_database(path, migrations=MIGRATIONS)
+    await SQLiteActivityStore(first).append(activity)
+    terminal, line = _Terminal(SENT), _Line()
+    assert (
+        await _watcher(
+            first,
+            terminal,
+            line,
+            clock,
+            sessions=_Sessions("opencode"),
+            limits=limits,
+        ).pass_once()
+        == 1
+    )
+    first.close()
+
+    second = open_database(path, migrations=MIGRATIONS)
+    assert (
+        await _watcher(
+            second,
+            terminal,
+            line,
+            clock,
+            sessions=_Sessions("opencode"),
+            limits=limits,
+        ).pass_once()
+        == 0
+    )
+    second.close()
+    assert terminal.sent == [(_A, NUDGE)]
+    connection = open_database(path, migrations=MIGRATIONS)
+    try:
+        assert _outcomes(connection) == [RESUMED]
+    finally:
+        connection.close()
+
+
 @pytest.mark.parametrize(
     ("observed_offset", "percent"),
     [
