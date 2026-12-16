@@ -343,3 +343,43 @@ def test_every_outcome_has_a_sentence(mutation: QueueMutation) -> None:
 def test_a_receipt_with_a_reason_says_both() -> None:
     said = queue_sentence(QueueReceipt(QueueMutation.REFUSED, "there was nothing to send"))
     assert "nothing to send" in said
+
+
+def test_a_slash_line_is_refused_on_the_provider_route_that_bypasses_the_paste_guard() -> None:
+    """Task 3.5's exception: no command route is measured, so none is used from here.
+
+    The guarded paste refuses a `/` command only when the agent declares no command menu, and
+    an enqueue is not a paste -- the text arrives as a prompt inside the turn. Until
+    `GET /api/command` and `POST /api/session/{id}/command` are measured, a slash line is
+    refused here rather than delivered with a meaning nobody read.
+    """
+    import asyncio
+
+    record = _record()
+    item = _item()
+    store, control = _one(record, item)
+    service = _service(store, control)
+
+    for text in ("/compact", "/model fast", "  /help"):
+        receipt = asyncio.run(service.replace_queued(record.session_id, _entry(item), text))
+        assert receipt.mutation is QueueMutation.REFUSED, text
+        assert "not" in (receipt.reason or "") and "qualified" in (receipt.reason or "")
+
+    assert control.cancels == [], "the waiting message is untouched by a refused replacement"
+    assert control.enqueues == []
+
+
+def test_a_slash_that_is_not_at_the_start_is_ordinary_text() -> None:
+    import asyncio
+
+    record = _record()
+    item = _item()
+    store, control = _one(record, item)
+
+    receipt = asyncio.run(
+        _service(store, control).replace_queued(
+            record.session_id, _entry(item), "use /compact next time"
+        )
+    )
+
+    assert receipt.mutation is QueueMutation.REPLACED

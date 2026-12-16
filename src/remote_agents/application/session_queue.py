@@ -36,7 +36,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-from remote_agents.ports.prompt_rules import text_refusal
+from remote_agents.ports.prompt_rules import prompt_text, text_refusal
 from remote_agents.ports.terminal import PromptReason
 
 #: The provider's word for an item that waits behind the running work.
@@ -114,6 +114,21 @@ _REFUSAL_WORDS = {
     PromptReason.SHELL: "a message starting with ! would run as a shell command",
 }
 
+COMMAND_REFUSAL = (
+    "a / line would reach the agent as a command, and running commands from here is not "
+    "qualified — type it in the pane instead"
+)
+"""Why a `/` line is refused on the provider's prompt route (Task 3.5, not qualified).
+
+The guarded paste refuses a `/` command when the agent declares no command menu (DEC-099,
+`PromptReason.MENU`), but an enqueue is not a paste: the text arrives as a prompt in the
+agent's turn, past the composer's menu check. OpenCode 2.5.1 publishes
+`POST /api/session/{id}/command` with `{name, text}` and `GET /api/command` for discovery, and
+the repair plan requires those to be measured before any surface routes one. Nothing has been
+measured, so nothing is routed: a line beginning with `/` is refused here rather than sent as
+a prompt whose meaning depends on a menu nobody read.
+"""
+
 
 def replacement_refusal(text: str) -> str | None:
     """Why this text may not be held as a replacement, in words, or None when it may.
@@ -123,11 +138,18 @@ def replacement_refusal(text: str) -> str | None:
     what they wrote, not held in a queue and delivered hours later. Only the text's own rules
     apply — an enqueue does not paste into a composer, so the composer-specific refusals do
     not.
+
+    **A `/` line is refused as well, and that is this route's own rule.** The paste guard
+    refuses one only when the agent declares no command menu; here the text is delivered as a
+    prompt, past that guard, so the answer cannot depend on which composer the agent has. Until
+    the provider's command route is measured, a slash line is not sent from here.
     """
     reason = text_refusal(text)
-    if reason is None:
-        return None
-    return _REFUSAL_WORDS.get(reason, "the message cannot be sent")
+    if reason is not None:
+        return _REFUSAL_WORDS.get(reason, "the message cannot be sent")
+    if prompt_text(text).startswith("/"):
+        return COMMAND_REFUSAL
+    return None
 
 
 def queue_sentence(receipt: QueueReceipt) -> str:
