@@ -413,3 +413,91 @@ def test_a_sweep_still_stops_a_provably_idle_orphan(
 
     assert world.killed, "a session proven idle and gone is still cleaned up"
     assert not server._path(session).exists()
+
+
+# --- a resume shares the engine that already holds its conversation -----------
+#
+# Measured 2026-12-16: after a pane loss the predecessor's engine still holds the running
+# turn and its pending ask, and a successor started on its own engine under the same root has
+# neither. Two sessions naming one conversation are two panes on one engine.
+
+_CONVERSATION = "REMOTE_AGENTS_OPENCODE_SESSION"
+
+
+def _conversation(value: str | None) -> dict[str, str]:
+    return {} if value is None else {_CONVERSATION: value}
+
+
+def test_a_resume_adopts_the_server_already_serving_its_conversation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spawned: list[tuple[str, ...]] = []
+    server, world = _server(tmp_path, spawned=spawned, answers=None)
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+    predecessor, successor = SessionId.new(), SessionId.new()
+
+    first = asyncio.run(server.ensure(predecessor, tmp_path, _conversation("ses_root")))
+    second = asyncio.run(server.ensure(successor, tmp_path, _conversation("ses_root")))
+
+    assert first is not None and second is not None
+    assert second.base_url == first.base_url
+    assert second.password == first.password
+    assert len(spawned) == 1, "a second engine beside the first is the defect this prevents"
+    assert len(world.processes) == 1
+    assert asyncio.run(server.conversation(successor)) == "ses_root"
+
+
+def test_a_different_conversation_starts_its_own_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spawned: list[tuple[str, ...]] = []
+    server, world = _server(tmp_path, spawned=spawned, answers=None)
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+
+    first = asyncio.run(server.ensure(SessionId.new(), tmp_path, _conversation("ses_one")))
+    second = asyncio.run(server.ensure(SessionId.new(), tmp_path, _conversation("ses_two")))
+    plain = asyncio.run(server.ensure(SessionId.new(), tmp_path))
+
+    assert len(spawned) == 3
+    assert plain is not None, "a fresh launch with no conversation recorded still gets a server"
+    assert first is not None and second is not None
+
+
+def test_stopping_one_pane_of_a_shared_server_leaves_it_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, world = _server(tmp_path, answers=None, spawned=[])
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+    predecessor, successor = SessionId.new(), SessionId.new()
+    address = asyncio.run(server.ensure(predecessor, tmp_path, _conversation("ses_root")))
+    assert asyncio.run(server.ensure(successor, tmp_path, _conversation("ses_root"))) is not None
+
+    asyncio.run(server.stop(predecessor))
+
+    assert world.killed == [], "the pane that adopted it is still attached"
+    assert asyncio.run(server.address(successor)) is not None
+    assert not server._path(predecessor).exists()
+
+    asyncio.run(server.stop(successor))
+
+    assert world.killed and world.killed[0][0] == _PID, "the last pane out removes the engine"
+    assert world.processes == {}
+    assert address is not None
+
+
+def test_a_sweep_does_not_take_a_shared_server_through_a_stale_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, world = _server(tmp_path, answers=None, spawned=[])
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+    predecessor, successor = SessionId.new(), SessionId.new()
+    asyncio.run(server.ensure(predecessor, tmp_path, _conversation("ses_root")))
+    asyncio.run(server.ensure(successor, tmp_path, _conversation("ses_root")))
+    # Age the predecessor's record so the sweep would consider it an orphan.
+    old = time.time() - 10_000
+    os.utime(server._path(predecessor), (old, old))
+
+    asyncio.run(server.sweep({successor}))
+
+    assert world.killed == [], "the engine is still serving the live successor"
+    assert asyncio.run(server.address(successor)) is not None

@@ -13,7 +13,12 @@ from remote_agents.adapters.tmux.profiles import (
 )
 from remote_agents.domain.conversations import ProviderConversationId
 from remote_agents.domain.models import ProfileId, SessionId
-from remote_agents.domain.profiles import ProfileDefinition, ProfileError, closed_profiles
+from remote_agents.domain.profiles import (
+    ProfileDefinition,
+    ProfileError,
+    closed_profiles,
+    opencode_session_id,
+)
 from remote_agents.ports.session_identity import (
     HANDOFF_VERSIONS_VARIABLE,
     SESSION_ID_VARIABLE,
@@ -405,3 +410,32 @@ def test_a_served_resume_names_its_conversation_and_the_server() -> None:
         "--session",
         "ses_conversation",
     )
+
+
+def test_an_opencode_resume_names_the_conversation_it_reopens() -> None:
+    """The variable `OpenCodeServer.ensure` reads to adopt the engine already serving it.
+
+    Measured 2026-12-16: the successor must launch against the conversation the predecessor
+    ran, because that is what its server record is matched on and what the control addresses
+    before the first mark exists. A fresh launch names its own root instead.
+    """
+    definition = next(p for p in closed_profiles() if p.profile_id == ProfileId("opencode"))
+    fresh, resumed = SessionId.new(), SessionId.new()
+
+    launch = build_launch_profile(
+        definition, Path("/usr/bin/opencode"), fresh, dict(_CURATED), version="opencode v2.5.1"
+    )
+    profile = build_resume_profile(
+        definition,
+        Path("/usr/bin/opencode"),
+        resumed,
+        ProviderConversationId("ses_source-conversation"),
+        dict(_CURATED),
+        version="opencode v2.5.1",
+    )
+
+    assert launch.environment["REMOTE_AGENTS_OPENCODE_SESSION"] == opencode_session_id(str(fresh))
+    assert profile.environment["REMOTE_AGENTS_OPENCODE_SESSION"] == "ses_source-conversation", (
+        "a resume names the conversation it reopens, which is what the engine is matched on"
+    )
+    assert profile.environment[SESSION_ID_VARIABLE] == str(resumed)
