@@ -46,6 +46,7 @@ from remote_agents.adapters.tui.screens import (
     ProjectChooserScreen,
     ProjectReviewScreen,
     ProjectsPaneScreen,
+    QueueReplaceScreen,
     RemoteControlConfirmModal,
     RenameScreen,
     ResumeConversationsScreen,
@@ -62,6 +63,7 @@ from remote_agents.adapters.tui.screens import (
 from remote_agents.adapters.tui.screens.launch import ProjectsScreen
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
+from remote_agents.application.session_queue import QueueEntry
 from remote_agents.domain.conversations import (
     ConversationCataloguePage,
     ConversationReference,
@@ -174,6 +176,10 @@ async def _save_permission(_value) -> None:
     pass
 
 
+def _queue_entry() -> QueueEntry:
+    return QueueEntry(item_id="in_1", delivery="queue", text="a queued message")
+
+
 def _one_field_form() -> PendingForm:
     """The smallest form this screen can be arranged with: one field, one choice."""
     return PendingForm(
@@ -224,6 +230,7 @@ _DIRECT: dict[type[Screen], Callable[[], Screen]] = {
     PermissionsScreen: lambda: PermissionsScreen(None, _save_permission, allow_inherit=True),
     # Reached from a session's detail, so the arrangement is a form the caller would have read.
     SessionFormScreen: lambda: SessionFormScreen(str(_SESSION_ID), _one_field_form()),
+    QueueReplaceScreen: lambda: QueueReplaceScreen(str(_SESSION_ID), _queue_entry()),
     ResumeProjectsScreen: ResumeProjectsScreen,
     ResumeProfilesScreen: lambda: ResumeProfilesScreen(_PROJECT, _CAPABLE),
     ResumeConversationsScreen: lambda: ResumeConversationsScreen(_PROJECT, "claude", _PAGE),

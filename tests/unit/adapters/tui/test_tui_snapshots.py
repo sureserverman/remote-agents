@@ -93,6 +93,7 @@ from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens import ALL_SCREENS
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
+from remote_agents.application.session_queue import QueueEntry
 from remote_agents.domain.conversations import (
     ConversationCataloguePage,
     ConversationReference,
@@ -214,6 +215,8 @@ _POSITIONS = (
     "SESSION_DETAIL",
     # The console's answer to a pending form: one field per screen, then a review.
     "SESSION_FORM",
+    # The typed step that stands in for one queued message.
+    "QUEUE_REPLACE",
     "RENAME",
     "FORCE_MODAL",
     "FRESH_SESSION_CONFIRM",
@@ -342,6 +345,14 @@ class _Launcher(SessionUseCaseDouble):
 
     async def set_remote_control(self, _command):
         return RemoteControlState.ACTIVE
+
+
+@dataclass(slots=True)
+class _QueueLauncher(_Launcher):
+    """`_Launcher` with one prompt in the agent's own queue, so QUEUE_REPLACE has a row."""
+
+    async def queued(self, _session_id):
+        return (QueueEntry(item_id="in_snapshot", delivery="queue", text="a message to replace"),)
 
 
 @dataclass(slots=True)
@@ -706,6 +717,11 @@ def _sessions_pane_context() -> TuiContext:
     )
 
 
+def _queue_context() -> TuiContext:
+    """The QUEUE_REPLACE position's host: the shared context with one prompt queued."""
+    return _context(launcher=_QueueLauncher())
+
+
 def _form_context() -> TuiContext:
     """The SESSION_FORM position's host: the shared context with a form pending.
 
@@ -724,6 +740,7 @@ _POSITION_CONTEXTS: dict[str, Callable[[], TuiContext]] = {
     "SETTINGS": _settings_context,
     "PERMISSIONS": _settings_context,
     "SESSION_FORM": _form_context,
+    "QUEUE_REPLACE": _queue_context,
 }
 
 
@@ -852,6 +869,7 @@ async def _drive(app: RemoteAgentsTui, pilot, step: str) -> asyncio.Task[None] |
     if step in {
         "SESSION_DETAIL",
         "SESSION_FORM",
+        "QUEUE_REPLACE",
         "FORCE_MODAL",
         "REMOTE_CONTROL_MODAL",
         "INSPECT",
@@ -863,6 +881,10 @@ async def _drive(app: RemoteAgentsTui, pilot, step: str) -> asyncio.Task[None] |
             # Through the detail's own row, so the baseline captures the screen the surface
             # actually builds from the pending form rather than one assembled by the test.
             await app.screen.choose("form")
+            return None
+        if step == "QUEUE_REPLACE":
+            # Through the detail's own Replace row, for the same reason.
+            await app.screen.choose("queue-replace")
             return None
         if step == "RENAME":
             # Through the detail's own handler, so the baseline captures the entry the Rename

@@ -67,6 +67,12 @@ from remote_agents.application.session_actions import (
     rollover_outcome,
 )
 from remote_agents.application.session_form import answerable_form
+from remote_agents.application.session_queue import (
+    QueueEntry,
+    QueueMutation,
+    QueueReceipt,
+    queue_sentence,
+)
 from remote_agents.application.session_views import (
     SessionGit,
     agent_said,
@@ -1906,6 +1912,12 @@ class SessionDetailScreen(ChoiceScreen):
         # every breadcrumb build because the breadcrumb is drawn from a synchronous property
         # and reading the store is not — `render_detail` refreshes it and says so.
         self._display = ""
+        #: The agent-queue rows this detail drew, by row key, so a press acts on the item that
+        #: was shown rather than on whatever occupies that position now. Empty until a render
+        #: fills it, which is what a press on a detail that never drew a queue row sees.
+        self._queued_rows: dict[str, QueueEntry] = {}
+        #: The one item a Replace row was drawn for, if any.
+        self._queue_replace: QueueEntry | None = None
 
     position = "SESSION_DETAIL"
 
@@ -2026,6 +2038,7 @@ class SessionDetailScreen(ChoiceScreen):
         marked = await self._context_mark(record)
         waits = await owner_dialog(self.services.backend.sessions, record)
         form = await self._pending_form(record)
+        queued = await self._queued(record)
         turn_running = await self._turn_running(record)
         if not self.showing:
             return
@@ -2062,7 +2075,7 @@ class SessionDetailScreen(ChoiceScreen):
             + permission_fact
         )
         entries = self.detail_entries(
-            record, rollover, git, said, marked, waits, form, turn_running
+            record, rollover, git, said, marked, waits, form, turn_running, queued
         )
         # The git and agent-said rows are facts: the cursor rests on the first row that does
         # something, so enter on a fresh detail copies the attach command as it always did.
@@ -2135,6 +2148,7 @@ class SessionDetailScreen(ChoiceScreen):
         waits: str | None = None,
         form=None,
         turn_running: bool = False,
+        queued: tuple[QueueEntry, ...] = (),
     ) -> tuple[tuple[str, str], ...]:
         """The actions this session offers, taken from the policy and not decided here.
 
@@ -2177,6 +2191,22 @@ class SessionDetailScreen(ChoiceScreen):
         # the facts so the resting cursor still lands on a row that does something.
         if form is not None and answerable_form(form):
             entries.append(("form", "Answer question"))
+        # The agent's own queue, one row per held item: the local deferred message is not here
+        # because it is not this queue. The row binds the item that was shown, and the use case
+        # re-reads it before deleting anything.
+        self._queued_rows = {}
+        for index, entry in enumerate(queued):
+            key = f"queue-cancel.{index}"
+            self._queued_rows[key] = entry
+            entries.append((key, f"Cancel queued message: {_queue_preview(entry.text)}"))
+        self._queue_replace = next((entry for entry in queued if entry.replaceable), None)
+        if self._queue_replace is not None:
+            entries.append(
+                (
+                    "queue-replace",
+                    f"Replace queued message: {_queue_preview(self._queue_replace.text)}",
+                )
+            )
         entries.append(("attach", "Copy attach"))
         if self.services.backend.capture is not None:
             entries.append(("inspect", "Inspect output"))
@@ -2224,6 +2254,10 @@ class SessionDetailScreen(ChoiceScreen):
             await self.show_form()
         elif key == INTERRUPT:
             await self.show_interrupt()
+        elif key in self._queued_rows:
+            await self.cancel_queued(self._queued_rows[key])
+        elif key == "queue-replace":
+            await self.show_queue_replace()
         elif key == "attach":
             await self.show_attach()
         elif key == "inspect":
@@ -2522,6 +2556,20 @@ class SessionDetailScreen(ChoiceScreen):
             text = capture_for_pane(captured, self.services.capture_redactions)
             await self.advance_to(InspectScreen(text or "This session has produced no output yet."))
 
+    async def _queued(self, record: SessionRecord) -> tuple[QueueEntry, ...]:
+        """The agent's own queue, or nothing when there is none to show.
+
+        `None` from the use case means it could not be read, and this surface draws nothing
+        rather than claiming an empty queue. Total: a queue read never costs the detail.
+        """
+        if record.state is not SessionState.RUNNING:
+            return ()
+        try:
+            return await self.services.backend.sessions.queued(record.session_id) or ()
+        except Exception:
+            _LOG.debug("the agent queue could not be read", exc_info=True)
+            return ()
+
     async def _turn_running(self, record: SessionRecord) -> bool:
         """Whether a turn is verified running, for the Interrupt row.
 
@@ -2565,6 +2613,39 @@ class SessionDetailScreen(ChoiceScreen):
             severity="information" if outcome is InterruptOutcome.INTERRUPTED else "warning",
         )
         await self.render_detail()
+
+    async def cancel_queued(self, entry: QueueEntry) -> None:
+        """Cancel one queued item this detail showed, through the use case.
+
+        The item is passed back exactly as it was drawn; the use case re-reads the provider's
+        queue and deletes only if the id, the delivery and the text all still match.
+        """
+        async with self.holding_the_guard():
+            try:
+                session_id = SessionId.parse(self.session_value)
+            except ValueError:
+                await self.refuse()
+                return
+            try:
+                receipt = await self.services.backend.sessions.cancel_queued(session_id, entry)
+            except Exception:
+                _LOG.exception("cancelling a queued message failed")
+                receipt = QueueReceipt(QueueMutation.UNKNOWN)
+        if not self.showing:
+            return
+        self.announce(
+            queue_sentence(receipt),
+            severity="information" if receipt.mutation is QueueMutation.CANCELLED else "warning",
+        )
+        await self.render_detail()
+
+    async def show_queue_replace(self) -> None:
+        """Open the typed step for the item a Replace row was drawn for."""
+        entry = self._queue_replace
+        if entry is None:
+            await self.refuse("There is no queued message to replace.")
+            return
+        await self.advance_to(QueueReplaceScreen(self.session_value, entry))
 
     async def _pending_form(self, record: SessionRecord):
         """The form this session is blocked on, or None.
@@ -3037,6 +3118,12 @@ def capture_for_pane(captured: str, redactions: tuple[str, ...]) -> str:
     return rendered.text
 
 
+def _queue_preview(text: str) -> str:
+    """One short line of a queued message, for a row that cannot hold the whole of it."""
+    line = " ".join(str(text).split())
+    return line if len(line) <= 40 else line[:39] + "…"
+
+
 GIT_ENTRY = "\x00git"
 """The detail's git row: a fact, not an action, so a sentinel id the row keys refuse."""
 
@@ -3064,3 +3151,80 @@ def git_entries(read: SessionGit | None) -> tuple[tuple[str, str], ...]:
     if read is None:
         return ()
     return ((GIT_ENTRY, f"git      {git_line(read.summary, shared=read.shared)}"),)
+
+
+class QueueReplaceScreen(ChoiceScreen):
+    """One typed message to stand in for a queued one the owner just chose to replace.
+
+    A screen rather than an entry on the detail, for the reason Rename has one: what is typed
+    is a commitment the owner can lose, and a position of its own is what protects it from a
+    global key and gives it a Back that does not send.
+
+    **A partial result keeps the text.** If the old item was removed and the new one was
+    refused, the sentence says so and the entry keeps what the owner wrote, so the message can
+    be sent deliberately instead of retyped from memory.
+    """
+
+    empty_state = NEVER_EMPTY
+    position = "QUEUE_REPLACE"
+    filter_placeholder = "Replacement message"
+    entry_is_a_commitment = True
+    crumb = "Replace queued message"
+
+    def __init__(self, session_value: str, entry: QueueEntry) -> None:
+        super().__init__()
+        self.session_value = session_value
+        self.entry = entry
+
+    about_one_session = True
+
+    def subject_session(self) -> str | None:
+        return self.session_value
+
+    async def populate(self) -> None:
+        self.set_status(
+            "Type the message that should replace the queued one, then press enter. "
+            "Escape leaves it queued."
+        )
+        self.text_entry("Replacement message")
+
+    async def on_input_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        await self.submit(event.value)
+
+    async def submit(self, value: str) -> None:
+        """Ask the use case to remove and re-hold, then say exactly what happened."""
+        if self.tui.busy:
+            return
+        try:
+            session_id = SessionId.parse(self.session_value)
+        except ValueError:
+            self.announce("That session is no longer available.")
+            return
+        async with self.holding_the_guard():
+            try:
+                receipt = await self.services.backend.sessions.replace_queued(
+                    session_id, self.entry, value
+                )
+            except Exception:
+                _LOG.exception("replacing a queued message failed")
+                receipt = QueueReceipt(QueueMutation.UNKNOWN)
+        if not self.showing:
+            return
+        self.announce(
+            queue_sentence(receipt),
+            severity="information" if receipt.mutation is QueueMutation.REPLACED else "warning",
+        )
+        if receipt.mutation is QueueMutation.REPLACED:
+            await self.tui.go_back()
+            return
+        # Nothing was sent, or the old item went and the new one did not. Either way this text
+        # is the owner's and stays in front of them.
+        if receipt.mutation is QueueMutation.REMOVED_NOT_REPLACED:
+            self.set_status(
+                "The old message was removed and the replacement was not sent. "
+                "Your text is still above; press enter to try again or escape to leave."
+            )
+        entry = self.query_one("#filter", Input)
+        entry.value = value
+        entry.focus()

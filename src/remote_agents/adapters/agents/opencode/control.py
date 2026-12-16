@@ -26,6 +26,7 @@ from remote_agents.ports.agent_control import (
     PendingForm,
     PendingPermission,
     PermissionAnswer,
+    QueuedItem,
 )
 from remote_agents.ports.agent_server import AgentServerAddress, AgentServers
 
@@ -106,6 +107,54 @@ class OpenCodeControl:
         if api is None:
             return False
         return await api.interrupt(self._conversation(session_id))
+
+    async def queued(self, session_id: SessionId) -> tuple[QueuedItem, ...] | None:
+        """The provider's inbox, read as user prompts in the provider's own order.
+
+        Only the `user` kind is surfaced: a synthetic, compaction or move entry is the agent's
+        own machinery, and offering to cancel it would be offering to change work nobody
+        queued. A row without an id or text is dropped rather than shown as a blank one.
+        """
+        api = await self._api(session_id)
+        if api is None:
+            return None
+        rows = await api.inbox(self._conversation(session_id))
+        items: list[QueuedItem] = []
+        for row in rows:
+            if row.get("type") != "user":
+                continue
+            item_id = row.get("id")
+            payload = row.get("payload")
+            text = payload.get("text") if isinstance(payload, Mapping) else None
+            delivery = row.get("delivery")
+            if not isinstance(item_id, str) or not item_id:
+                continue
+            if not isinstance(text, str) or not text:
+                continue
+            items.append(
+                QueuedItem(
+                    item_id=item_id,
+                    delivery=delivery if isinstance(delivery, str) and delivery else "queue",
+                    text=text,
+                )
+            )
+        return tuple(items)
+
+    async def cancel_queued(self, session_id: SessionId, item_id: str) -> bool:
+        api = await self._api(session_id)
+        if api is None:
+            return False
+        return await api.cancel(self._conversation(session_id), item_id)
+
+    async def enqueue(
+        self, session_id: SessionId, text: str, *, item_id: str, delivery: str
+    ) -> bool:
+        api = await self._api(session_id)
+        if api is None:
+            return False
+        return await api.enqueue(
+            self._conversation(session_id), text, item_id=item_id, delivery=delivery
+        )
 
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
         api = await self._api(session_id)

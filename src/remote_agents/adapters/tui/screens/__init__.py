@@ -48,6 +48,7 @@ from remote_agents.adapters.tui.screens.schedule import ScheduleScreen, Schedule
 from remote_agents.adapters.tui.screens.sessions import (
     InspectScreen,
     OpeningAction,
+    QueueReplaceScreen,
     RenameScreen,
     SessionDetailScreen,
     SessionsPaneScreen,
@@ -85,6 +86,7 @@ ALL_SCREENS = (
     SessionsScreen,
     SessionDetailScreen,
     SessionFormScreen,
+    QueueReplaceScreen,
     RenameScreen,
     InspectScreen,
     ResumeProjectsScreen,
@@ -124,6 +126,7 @@ __all__ = [
     "SchedulesScreen",
     "SessionDetailScreen",
     "SessionFormScreen",
+    "QueueReplaceScreen",
     "SessionsPaneScreen",
     "SessionsScreen",
     "SettingsScreen",

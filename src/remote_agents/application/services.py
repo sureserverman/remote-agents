@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
-from uuid import uuid5
+from uuid import uuid4, uuid5
 
 from remote_agents.application.commands import (
     LAUNCH_WAIT_SECONDS,
@@ -42,6 +42,12 @@ from remote_agents.application.session_actions import (
     pane_is_attachable,
 )
 from remote_agents.application.session_folders import SessionFolders, live_folder
+from remote_agents.application.session_queue import (
+    QueueEntry,
+    QueueMutation,
+    QueueReceipt,
+    replacement_refusal,
+)
 from remote_agents.application.worktrees import WorktreeCreateFailed, WorktreeService
 from remote_agents.domain.models import (
     ProfileId,
@@ -1534,6 +1540,129 @@ class SessionService:
                 _LOG.exception("interrupting the turn on %s failed", session_id)
                 return InterruptOutcome.UNKNOWN
             return InterruptOutcome.INTERRUPTED if confirmed else InterruptOutcome.UNAVAILABLE
+
+    async def queued(self, session_id: SessionId) -> tuple[QueueEntry, ...] | None:
+        """The provider's inbox for this session, or None when there is none to read.
+
+        `()` and `None` are different answers and both surfaces draw them differently: the
+        first says nothing is waiting, the second says the queue could not be read.
+        """
+        record = await self._store.get(session_id)
+        if record is None or record.state is not SessionState.RUNNING:
+            return ()
+        control = self._control.get(record.profile_id)
+        if control is None:
+            return None
+        try:
+            items = await control.queued(session_id)
+        except Exception:
+            _LOG.exception("reading the provider queue for %s failed", session_id)
+            return None
+        if items is None:
+            return None
+        return tuple(
+            QueueEntry(item_id=item.item_id, delivery=item.delivery, text=item.text)
+            for item in items
+        )
+
+    async def cancel_queued(self, session_id: SessionId, entry: QueueEntry) -> QueueReceipt:
+        """Cancel one provider item this surface showed, under the session lock.
+
+        The item is re-read first: a queued prompt can be *delivered* at the end of a turn
+        between the render and the press, and the honest outcome there is that it had already
+        gone. The identity, the delivery and the text must all still match what was shown, and
+        only then is the delete issued.
+        """
+        async with self._locks.for_session(session_id):
+            current, receipt = await self._match_queued(session_id, entry)
+            if current is None:
+                return receipt
+            control = await self._queue_control(session_id)
+            if control is None:
+                return QueueReceipt(QueueMutation.UNAVAILABLE)
+            try:
+                removed = await control.cancel_queued(session_id, entry.item_id)
+            except Exception:
+                _LOG.exception("cancelling a queued prompt on %s failed", session_id)
+                return QueueReceipt(QueueMutation.UNKNOWN)
+            return QueueReceipt(QueueMutation.CANCELLED if removed else QueueMutation.GONE)
+
+    async def replace_queued(
+        self, session_id: SessionId, entry: QueueEntry, text: str
+    ) -> QueueReceipt:
+        """Remove one observed item, then hold its replacement — exactly once.
+
+        The provider has no atomic replace, so this is two steps and both are reported. The
+        removal is confirmed by a second read before anything is enqueued; if that read still
+        shows the item, nothing is sent and the caller keeps its text. A refusal from the
+        provider's own send rules is answered before anything is removed, so a bad replacement
+        cannot cost the owner the message that was already waiting.
+        """
+        refusal = replacement_refusal(text)
+        if refusal is not None:
+            return QueueReceipt(QueueMutation.REFUSED, refusal)
+        if not entry.replaceable:
+            # Steer delivers into the running turn; this project has not qualified that act.
+            return QueueReceipt(
+                QueueMutation.NOT_ATTEMPTED,
+                "That message is delivered mid-turn and cannot be replaced here.",
+            )
+        async with self._locks.for_session(session_id):
+            current, receipt = await self._match_queued(session_id, entry)
+            if current is None:
+                return receipt
+            control = await self._queue_control(session_id)
+            if control is None:
+                return QueueReceipt(QueueMutation.UNAVAILABLE)
+            try:
+                removed = await control.cancel_queued(session_id, entry.item_id)
+            except Exception:
+                _LOG.exception("removing the queued prompt on %s failed", session_id)
+                return QueueReceipt(QueueMutation.UNKNOWN)
+            if not removed:
+                return QueueReceipt(QueueMutation.GONE)
+            if not await self._removal_confirmed(session_id, entry.item_id):
+                return QueueReceipt(QueueMutation.NOT_ATTEMPTED)
+            try:
+                held = await control.enqueue(
+                    session_id,
+                    text,
+                    item_id=uuid4().hex,
+                    delivery=entry.delivery,
+                )
+            except Exception:
+                _LOG.exception("holding the replacement prompt on %s failed", session_id)
+                return QueueReceipt(QueueMutation.REMOVED_NOT_REPLACED)
+            if not held:
+                return QueueReceipt(QueueMutation.REMOVED_NOT_REPLACED)
+            return QueueReceipt(QueueMutation.REPLACED)
+
+    async def _match_queued(
+        self, session_id: SessionId, entry: QueueEntry
+    ) -> tuple[QueueEntry | None, QueueReceipt]:
+        """The item as it is now, or the receipt saying why it is not the one that was shown."""
+        current = await self.queued(session_id)
+        if current is None:
+            return None, QueueReceipt(QueueMutation.UNKNOWN)
+        for item in current:
+            if item.item_id == entry.item_id:
+                if item.delivery == entry.delivery and item.text == entry.text:
+                    return item, QueueReceipt(QueueMutation.CANCELLED)
+                return None, QueueReceipt(QueueMutation.CHANGED)
+        return None, QueueReceipt(QueueMutation.GONE)
+
+    async def _removal_confirmed(self, session_id: SessionId, item_id: str) -> bool:
+        """Whether a fresh read no longer shows the item. An unreadable queue is not a yes."""
+        current = await self.queued(session_id)
+        if current is None:
+            return False
+        return all(item.item_id != item_id for item in current)
+
+    async def _queue_control(self, session_id: SessionId):
+        record = await self._store.get(session_id)
+        if record is None or record.state is not SessionState.RUNNING:
+            return None
+        return self._control.get(record.profile_id)
 
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
         """The permission request this session is blocked on, when its provider can be asked.

@@ -32,6 +32,7 @@ from remote_agents.adapters.tui.panes import FeedPane, LimitsPane, ProjectsPane,
 from remote_agents.adapters.tui.screens import ALL_SCREENS
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
+from remote_agents.application.session_queue import QueueEntry
 from remote_agents.domain.conversations import (
     ConversationCataloguePage,
     ConversationReference,
@@ -84,6 +85,10 @@ def _summary() -> ConversationSummary:
         datetime.now(UTC),
         description="a saved conversation",
     )
+
+
+def _queue_entry() -> QueueEntry:
+    return QueueEntry(item_id="in_1", delivery="queue", text="a queued message")
 
 
 def _one_field_form() -> PendingForm:
@@ -189,6 +194,7 @@ def _arrangements():
         ProjectChooserScreen,
         ProjectReviewScreen,
         ProjectsPaneScreen,
+        QueueReplaceScreen,
         RemoteControlConfirmModal,
         RenameScreen,
         ResumeConversationsScreen,
@@ -236,6 +242,7 @@ def _arrangements():
         FeedScreen: FeedScreen,
         SessionDetailScreen: lambda: SessionDetailScreen(str(_SESSION_ID)),
         SessionFormScreen: lambda: SessionFormScreen(str(_SESSION_ID), form),
+        QueueReplaceScreen: lambda: QueueReplaceScreen(str(_SESSION_ID), _queue_entry()),
         RenameScreen: lambda: RenameScreen(str(_SESSION_ID)),
         InspectScreen: lambda: InspectScreen("some output"),
         # Pushed, though one app binding opens it from everywhere: what is asked here is what
@@ -703,6 +710,8 @@ _PROTECTS_WORK = {
     # Answers a form by typed value where the provider offers one, and that sentence is work
     # escape would discard exactly as a name is.
     "SessionFormScreen",
+    # Types the message that replaces a queued one; the same kind of work, for the same reason.
+    "QueueReplaceScreen",
     "ProjectReviewScreen",
     # Gathers a typed time and the message to send, carried to a review step (DEC-114).
     "ScheduleScreen",

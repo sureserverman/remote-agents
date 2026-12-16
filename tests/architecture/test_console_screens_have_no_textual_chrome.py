@@ -47,6 +47,7 @@ from remote_agents.adapters.tui.screens import (
     ProjectChooserScreen,
     ProjectReviewScreen,
     ProjectsPaneScreen,
+    QueueReplaceScreen,
     RemoteControlConfirmModal,
     RenameScreen,
     ResumeConversationsScreen,
@@ -77,6 +78,7 @@ from remote_agents.adapters.tui.screens.schedule import (
 from remote_agents.adapters.tui.screens.sessions import SessionListingScreen
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
+from remote_agents.application.session_queue import QueueEntry
 from remote_agents.domain.conversations import (
     ConversationCataloguePage,
     ConversationReference,
@@ -149,6 +151,10 @@ async def _save_permission(_preset: PermissionPreset | None) -> None:
     pass
 
 
+def _queue_entry() -> QueueEntry:
+    return QueueEntry(item_id="in_1", delivery="queue", text="a queued message")
+
+
 def _one_field_form() -> PendingForm:
     return PendingForm(
         form_id="frm_chrome",
@@ -208,6 +214,7 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
     FeedScreen: FeedScreen,
     SessionDetailScreen: lambda: SessionDetailScreen(str(_SESSION_ID)),
     SessionFormScreen: lambda: SessionFormScreen(str(_SESSION_ID), _one_field_form()),
+    QueueReplaceScreen: lambda: QueueReplaceScreen(str(_SESSION_ID), _queue_entry()),
     RenameScreen: lambda: RenameScreen(str(_SESSION_ID)),
     InspectScreen: lambda: InspectScreen("some output"),
     SettingsScreen: SettingsScreen,

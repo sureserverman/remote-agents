@@ -104,6 +104,19 @@ class OpenCodeApi:
             status == 200 and isinstance(document, Mapping) and document.get("interrupted") is True
         )
 
+    async def enqueue(self, conversation: str, text: str, *, item_id: str, delivery: str) -> bool:
+        """Hold a message in this session's inbox (measured: 200 with the created item).
+
+        `id` is the route's own idempotency key, so the same `item_id` sent twice returns the
+        original item instead of adding a second one.
+        """
+        status, document = await self._request(
+            "POST",
+            f"/api/session/{conversation}/prompt",
+            {"id": item_id, "text": text, "delivery": delivery},
+        )
+        return status == 200 and isinstance(document, Mapping) and "data" in document
+
     async def inbox(self, conversation: str) -> list[dict[str, Any]]:
         status, document = await self._request("GET", f"/api/session/{conversation}/inbox")
         return _rows(status, document)

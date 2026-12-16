@@ -178,6 +178,11 @@ class SessionUseCaseDouble:
         del session_id
         return None
 
+    async def queued(self, session_id: object) -> None:
+        """No provider queue on this host: None is "cannot say", never "nothing waiting"."""
+        del session_id
+        return None
+
     async def owner_dialog(self, session_id: object) -> None:
         """No dialog only the owner can answer: a double draws no `waits on` line."""
         del session_id

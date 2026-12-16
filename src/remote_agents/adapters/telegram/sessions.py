@@ -83,6 +83,7 @@ from remote_agents.application.session_form import (
     form_exact,
     settles_inline,
 )
+from remote_agents.application.session_queue import QueueEntry, QueueMutation, queue_sentence
 from remote_agents.application.session_views import (
     LimitRow,
     RolloverMark,
@@ -155,6 +156,16 @@ class FormProgress:
             index=self.index if index is None else index,
             revision=self.revision + 1,
         )
+
+
+def _queue_preview(text: str) -> str:
+    """One short line of a queued message, for a button that cannot hold the whole of it.
+
+    The button carries an opaque handle and never the text; this is only what the owner reads
+    to tell two queued messages apart.
+    """
+    line = " ".join(str(text).split())
+    return line if len(line) <= 24 else line[:23] + "…"
 
 
 @dataclass(frozen=True)
@@ -653,6 +664,44 @@ class SessionScreens(ScreenActions):
             )
         if relay_row:
             buttons.append(tuple(relay_row))
+        # The agent's own queue (measured inbox), listed separately from the local one and
+        # labelled with the provider's delivery word: these are items the agent holds, and
+        # cancelling one goes through its server rather than through this project's store.
+        queued = await self.backend.sessions.queued(record.session_id)
+        queue_block = ""
+        if queued:
+            lines = ["", "", "<b>Waiting in the agent's queue</b>"]
+            queue_row: list[Button] = []
+            replace_row: list[Button] = []
+            for entry in queued:
+                preview = _queue_preview(entry.text)
+                lines.append(f"• {escape(preview)} <i>({escape(entry.delivery)})</i>")
+                binding = AskBinding(
+                    owner_user_id=self.owner_user_id,
+                    session_value=session_value,
+                    kind="queue",
+                    request_id=entry.item_id,
+                    exact=(entry.delivery, entry.text),
+                )
+                handle = self._bind(binding)
+                queue_row.append(
+                    Button(
+                        f"✕ {preview}",
+                        self._callback("session.queue.cancel", handle, mutation=True),
+                    )
+                )
+                if entry.replaceable and not replace_row:
+                    replace_row.append(
+                        Button(
+                            "✎ Replace it",
+                            self._callback("session.queue.replace", handle),
+                        )
+                    )
+            if queue_row:
+                buttons.append(tuple(queue_row))
+            if replace_row:
+                buttons.append(tuple(replace_row))
+            queue_block = "\n".join(lines)
         # **A permission request answered from the chat.** Only where the provider's server can
         # be asked -- a pane-only agent has no route for an answer, and the row would refuse
         # itself when pressed (DEC-047: the console answers those in the pane it shows). Read
@@ -986,7 +1035,7 @@ class SessionScreens(ScreenActions):
             f"<b>{escape(parts.identity)}</b> #{parts.sequence}\n"
             f"<code>{state_emoji(record.state)} {escape(parts.state)} · {parts.age}</code>\n"
             f"{_state_explanation(record.state, record.orphan_provenance)}"
-            f"{fact_lines}{said_line}{ask_block}",
+            f"{fact_lines}{said_line}{queue_block}{ask_block}",
             tuple(buttons),
             back=self._sessions_back(),
             back_label=_BACK_TO_SESSIONS,
@@ -1795,6 +1844,72 @@ class SessionScreens(ScreenActions):
             back=back,
             back_label="Back to session",
         )
+
+    async def _queue_cancel_reply(self, handle: str) -> RenderedMessage:
+        """Cancel the provider item this button showed, if it is still that item.
+
+        The binding carries the item's id, delivery and whole text; the use case re-reads the
+        inbox and deletes only when all three still match, so a message the agent delivered at
+        the end of its turn is reported as gone rather than cancelled.
+        """
+        binding = self.ask_bindings.pop(handle, None)
+        if binding is None or binding.kind != "queue":
+            return self._message("That queued message is no longer available.")
+        back = self._callback("session.detail", binding.session_value)
+        if binding.owner_user_id != self.owner_user_id:
+            return self._message("That answer is not yours.", back=back, back_label="Back")
+        try:
+            session_id = SessionId.parse(binding.session_value)
+        except ValueError:
+            return self._message(
+                "That action is no longer available.", back=back, back_label="Back"
+            )
+        entry = QueueEntry(
+            item_id=binding.request_id,
+            delivery=binding.exact[0],
+            text=binding.exact[1],
+        )
+        receipt = await self.backend.sessions.cancel_queued(session_id, entry)
+        return self._message(
+            escape(queue_sentence(receipt)), back=back, back_label="Back to session"
+        )
+
+    async def _queue_replace_text(self, handle: str, text: str) -> RenderedMessage:
+        """Remove the shown item, then hold the typed replacement once.
+
+        A partial result is reported as both halves, and the owner's replacement text is put
+        back into the answer as a code line: the sentence says it was not sent, and the text
+        they wrote stays in the chat to be sent deliberately rather than retyped from memory.
+        """
+        binding = self.ask_bindings.pop(handle, None)
+        if binding is None or binding.kind != "queue":
+            return self._message("That queued message is no longer available.")
+        back = self._callback("session.detail", binding.session_value)
+        if binding.owner_user_id != self.owner_user_id:
+            return self._message("That answer is not yours.", back=back, back_label="Back")
+        try:
+            session_id = SessionId.parse(binding.session_value)
+        except ValueError:
+            return self._message(
+                "That action is no longer available.", back=back, back_label="Back"
+            )
+        entry = QueueEntry(
+            item_id=binding.request_id,
+            delivery=binding.exact[0],
+            text=binding.exact[1],
+        )
+        receipt = await self.backend.sessions.replace_queued(session_id, entry, text)
+        said = escape(queue_sentence(receipt))
+        if receipt.mutation is QueueMutation.REMOVED_NOT_REPLACED:
+            said += f"\n\nYour replacement:\n<code>{escape(text)}</code>"
+        return self._message(said, back=back, back_label="Back to session")
+
+    async def _queue_landing(self, handle: str) -> RenderedMessage:
+        """Where abandoning a typed replacement puts the owner: the session they were on."""
+        binding = self.ask_bindings.get(handle)
+        if binding is None or binding.kind != "queue":
+            return self._message("That queued message is no longer available.")
+        return await self._detail_reply(binding.session_value)
 
     def _unqueue_reply(self, session_value: str) -> RenderedMessage:
         session_id = SessionId.parse(session_value)
@@ -2606,6 +2721,14 @@ class SessionScreens(ScreenActions):
 
         if action == "session.interrupt":
             return _reply_arguments(await self._interrupt_reply(entity_id))
+
+        if action == "session.queue.cancel":
+            return _reply_arguments(await self._queue_cancel_reply(entity_id))
+
+        if action == "session.queue.replace":
+            # Never reached: the action is a guided text entry, opened before dispatch. Kept
+            # out of the chain deliberately so a replayed token cannot skip the typed step.
+            return _reply_arguments(self._message("Send a replacement for that message."))
 
         if action == "session.permissions":
             return _reply_arguments(await self._live_permissions_question(entity_id))

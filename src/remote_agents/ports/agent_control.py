@@ -115,6 +115,21 @@ class PendingForm:
         return () if first is None else tuple((o.value, o.label) for o in first.options)
 
 
+@dataclass(frozen=True, slots=True)
+class QueuedItem:
+    """One prompt the provider is holding for this conversation.
+
+    Measured on 2.5.1 through `GET /api/session/{id}/inbox`: a user item carries its own
+    `id`, its `payload.text` and a `delivery` of `queue` (waits for the turn to end) or
+    `steer` (delivered before the next model call). The other inbox kinds — synthetic,
+    compaction, move — are the agent's internal entries and are not surfaced.
+    """
+
+    item_id: str
+    delivery: str
+    text: str
+
+
 class AgentControl(Protocol):
     """One provider's asks, answerable without a pane."""
 
@@ -151,6 +166,30 @@ class AgentControl(Protocol):
 
         This is not a stop. Nothing about the session record changes, the pane stays
         attachable and an unsent draft stays where the owner left it.
+        """
+        ...
+
+    async def queued(self, session_id: SessionId) -> tuple[QueuedItem, ...] | None:
+        """The prompts this provider is holding for the conversation, in its own order.
+
+        `()` is knowledge: the provider answered and nothing is waiting. `None` is the absence
+        of an answer — no such queue on this provider, or a server that could not be read — and
+        a surface that showed it as empty would be inventing a fact.
+        """
+        ...
+
+    async def cancel_queued(self, session_id: SessionId, item_id: str) -> bool:
+        """Remove one held prompt. False when the provider refused or the item had gone."""
+        ...
+
+    async def enqueue(
+        self, session_id: SessionId, text: str, *, item_id: str, delivery: str
+    ) -> bool:
+        """Hold `text` in the provider's queue, addressed by the caller's own id.
+
+        `item_id` is an idempotency key: the measured route returns the original item rather
+        than adding a second one when the same id is sent twice, which is what makes a single
+        deliberate enqueue safe against a duplicate press.
         """
         ...
 

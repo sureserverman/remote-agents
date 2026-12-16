@@ -211,6 +211,11 @@ _GUIDED_TEXT_ENTRY = {
         "Reply with your answer for this question. Send Cancel or Back to leave it unanswered.",
         "Your answer",
     ),
+    "session.queue.replace": (
+        "Reply with the message that should replace the queued one. Send Cancel or Back to "
+        "leave it queued.",
+        "Replacement message",
+    ),
     "schedule.time": (
         "Reply with a time: HH:MM, or YYYY-MM-DD HH:MM. Send Cancel or Back to leave this step.",
         "HH:MM",
@@ -228,6 +233,7 @@ _ENTRY_INSTRUCTIONS = {
     "session.rename": "Reply below with a name for this session.",
     "session.message": "Reply below with the message to type into this session.",
     "session.form.type": "Reply below with your answer for this question.",
+    "session.queue.replace": "Reply below with the replacement message.",
     "schedule.time": "Reply below with a time.",
     "schedule.message": "Reply below with the message to type when the session starts.",
 }
@@ -240,6 +246,7 @@ _TEXT_ENTRY_ACTIONS = frozenset(
         "session.rename",
         "session.message",
         "session.form.type",
+        "session.queue.replace",
         "schedule.time",
         "schedule.message",
     }
@@ -937,6 +944,17 @@ class PrivateBotBoundary:
                 _reply_arguments(await self.sessions._relay_reply(entry.entity_id, result)),
             )
             return
+        if entry.action == "session.queue.replace":
+            # The replacement text for a queued item this screen showed. The use case removes
+            # the old item only if it is still that item, confirms the removal, then enqueues
+            # the replacement once.
+            await self._finish_entry(
+                bot,
+                entry,
+                message,
+                _reply_arguments(await self.sessions._queue_replace_text(entry.entity_id, value)),
+            )
+            return
         if entry.action == "session.form.type":
             # The typed answer for one field of a pending form. `sessions` re-checks the
             # handle, the form and the field, and refuses rather than settling anything else.
@@ -976,6 +994,8 @@ class PrivateBotBoundary:
             return _reply_arguments(await self.sessions._detail_reply(entry.entity_id))
         if entry.action == "session.form.type":
             return _reply_arguments(await self.sessions._form_landing(entry.entity_id))
+        if entry.action == "session.queue.replace":
+            return _reply_arguments(await self.sessions._queue_landing(entry.entity_id))
         if entry.action in {"schedule.time", "schedule.message"}:
             screen = self.scheduling.text_landing(entry.action, entry.entity_id)
             return _reply_arguments(
@@ -2378,7 +2398,7 @@ class PrivateBotBoundary:
             action, ("Reply with a label, or send Skip, Cancel, or Back.", "Optional session label")
         )
         words = text or instruction
-        if action != "session.form.type":
+        if action not in {"session.form.type", "session.queue.replace"}:
             # The literal-prefix escape belongs to the steps that read a navigation label. An
             # answer to a question is data, and telling the owner to prefix it with `=` would
             # invite them to alter the very sentence the agent is waiting for.
