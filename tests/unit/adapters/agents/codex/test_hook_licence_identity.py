@@ -17,10 +17,22 @@ def test_codex_names_its_session_from_the_payload_thread() -> None:
     assert licence.identity is HookIdentity.PAYLOAD_THREAD
 
 
-@pytest.mark.parametrize("provider", [name for name in HOOK_PROVIDERS if name != "codex"])
+@pytest.mark.parametrize(
+    "provider", [name for name in HOOK_PROVIDERS if name not in {"codex", "opencode"}]
+)
 def test_every_other_hook_keeps_the_panes_environment(provider: str) -> None:
     """Their hooks run as children of the agent in the managed pane, which carries the id."""
     licence = hook_licence(provider)
 
     assert licence is not None
     assert licence.identity is HookIdentity.ENVIRONMENT
+
+
+def test_opencode_names_v2_events_by_conversation_and_keeps_v1_as_pane_events() -> None:
+    licence = hook_licence("opencode")
+
+    assert licence is not None
+    assert licence.identity is HookIdentity.PAYLOAD_CONVERSATION
+    assert licence.conversation_variable == "REMOTE_AGENTS_OPENCODE_SESSION"
+    assert "session.idle" in licence.pane_events
+    assert "permission.asked" in licence.pane_events

@@ -1271,7 +1271,9 @@ def test_opencode_0_81_2_upgrade_verifies_notifications_idempotence_and_real_rol
     """
     import shutil
 
-    node = shutil.which("node")
+    from opencode_parity import find_node
+
+    node = find_node()
     if node is None:
         pytest.skip("node is required to execute the generated OpenCode plugin")
     source = _v0812_source(tmp_path)

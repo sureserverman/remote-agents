@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
@@ -67,6 +68,11 @@ def current_revision(root: Path = ROOT) -> str:
         text=True,
         timeout=15,
     ).strip()
+
+
+def find_node() -> str | None:
+    """Locate the JavaScript runtime used by the generated OpenCode plugin."""
+    return shutil.which("node")
 
 
 def cli_version(executable: Path) -> str:
