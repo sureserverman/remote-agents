@@ -20,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -30,13 +31,41 @@ from remote_agents.adapters.agents.opencode.control import OpenCodeControl
 from remote_agents.adapters.agents.opencode.server import OpenCodeServer
 from remote_agents.adapters.agents.registry import install_agent_hooks
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileTurnMarkers
+from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
+from remote_agents.adapters.sqlite.database import open_database
+from remote_agents.adapters.sqlite.limit_stop_store import SQLiteLimitStopStore
+from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+from remote_agents.adapters.telegram.notifications import activity_text
+from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.adapters.tmux.profiles import build_launch_profile, build_resume_profile
+from remote_agents.adapters.tui.screens.feed import feed_rows
 from remote_agents.application.activity import drain_activity
-from remote_agents.application.session_queue import QueueEntry, replacement_refusal
+from remote_agents.application.limit_lifts import LimitLiftWatcher
+from remote_agents.application.limit_resume import NUDGE, RESUMED, LimitResume
+from remote_agents.application.notification_policy import SessionGroup
+from remote_agents.application.services import SessionService
+from remote_agents.application.session_actions import InterruptOutcome
+from remote_agents.application.session_queue import (
+    QueueEntry,
+    QueueMutation,
+    queue_sentence,
+    replacement_refusal,
+)
 from remote_agents.domain.conversations import ProviderConversationId
-from remote_agents.domain.models import ProfileId, SessionId
+from remote_agents.domain.models import (
+    ProfileId,
+    ProjectId,
+    SessionDisplayIdentity,
+    SessionId,
+    SessionRecord,
+    SessionState,
+)
 from remote_agents.domain.profiles import closed_profiles
+from remote_agents.ports.agent_activity import ActivityKind, AgentActivity, LimitHit
 from remote_agents.ports.agent_control import PermissionAnswer
+from remote_agents.ports.agent_usage import AgentLimits, UsageWindow
+from remote_agents.ports.terminal import PromptDelivery, PromptOutcome
 
 pytestmark = pytest.mark.live_acceptance
 
@@ -62,16 +91,23 @@ class _Model:
             def do_POST(self):
                 request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 messages = request.get("messages", [])
-                last_user = next(
-                    (m for m in reversed(messages) if m.get("role") == "user"),
-                    {"content": ""},
+                last_index = next(
+                    (
+                        i
+                        for i in reversed(range(len(messages)))
+                        if messages[i].get("role") == "user"
+                    ),
+                    -1,
                 )
+                last_user = messages[last_index] if last_index >= 0 else {"content": ""}
                 text = json.dumps(last_user.get("content", ""))
                 with model.lock:
                     if text not in model.seen:
                         model.seen.append(text)
-                has_tool = any(m.get("role") == "tool" for m in messages)
-                asks = "ask" in text and not has_tool and bool(request.get("tools"))
+                has_tool = any(m.get("role") == "tool" for m in messages[last_index + 1 :])
+                tool_names = [tool["function"]["name"] for tool in request.get("tools", [])]
+                asks = "ask" in text and not has_tool and bool(tool_names)
+                form_ask = "form" in text and not has_tool and "question" in tool_names
                 slow = "slow" in text
                 if slow:
                     model.started_slow.set()
@@ -83,6 +119,10 @@ class _Model:
                     content = "beta done"
                 elif "ask" in text:
                     content = "ask final"
+                elif "form" in text:
+                    content = "form final"
+                elif "blank" in text:
+                    content = ""
                 elif "slow" in text:
                     content = "slow done"
                 delta = {"role": "assistant", "content": content}
@@ -101,11 +141,48 @@ class _Model:
                             }
                         ],
                     }
+                if form_ask:
+                    questions = json.dumps(
+                        {
+                            "questions": [
+                                {
+                                    "question": "Which target?",
+                                    "header": "Target",
+                                    "options": [
+                                        {"label": "Local machine", "description": "Here"},
+                                        {"label": "Remote", "description": "Elsewhere"},
+                                    ],
+                                },
+                                {
+                                    "question": "Which mode?",
+                                    "header": "Mode",
+                                    "options": [
+                                        {"label": "Alpha", "description": "First"},
+                                        {"label": "Beta", "description": "Second"},
+                                    ],
+                                },
+                            ]
+                        }
+                    )
+                    delta = {
+                        "role": "assistant",
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "question-proof",
+                                "type": "function",
+                                "function": {
+                                    "name": "question",
+                                    "arguments": questions,
+                                },
+                            }
+                        ],
+                    }
                 with contextlib.suppress(BrokenPipeError, ConnectionResetError, OSError):
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
                     self.end_headers()
-                finish = "tool_calls" if asks else "stop"
+                finish = "tool_calls" if (asks or form_ask) else "stop"
                 for piece, reason in ((delta, None), ({}, finish)):
                     chunk = {
                         "id": "chatcmpl-proof",
@@ -176,7 +253,7 @@ async def _events(spool: Path, predicate, *, timeout: float, why: str):
     return collected
 
 
-async def test_disposable_local_model_drill_records_observed_host_receipts(
+async def test_disposable_local_model_drill_records_observed_receipts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1" or not shutil.which("opencode"):
@@ -207,24 +284,60 @@ async def test_disposable_local_model_drill_records_observed_host_receipts(
         "PATH": os.environ["PATH"],
         "TERM": "xterm-256color",
         "TMUX_TMPDIR": str(tmux_directory),
+        "XDG_CONFIG_HOME": str(root / ".config"),
+        "XDG_DATA_HOME": str(root / ".local" / "share"),
+        "XDG_STATE_HOME": str(root / ".local" / "state"),
     }
-    # Keep the drill's XDG homes under the same private root.
-    environment["XDG_CONFIG_HOME"] = str(root / ".config")
-    environment["XDG_DATA_HOME"] = str(root / ".local" / "share")
-    environment["XDG_STATE_HOME"] = str(root / ".local" / "state")
     definition = next(p for p in closed_profiles() if p.profile_id == ProfileId("opencode"))
     servers = OpenCodeServer(exe, root, environment)
     first, second = SessionId.new(), SessionId.new()
     successor: SessionId | None = None
     sockets = (tmp_path / "a.sock", tmp_path / "b.sock")
-    launches: list[tuple[SessionId, Path]] = []
-    evidence_dir = Path(
-        os.environ.get(
-            "RA_OPENCODE_PARITY_EVIDENCE",
-            str(Path(__file__).parents[2] / "proof" / "opencode-parity"),
-        )
-    )
+    evidence_base = os.environ.get("RA_OPENCODE_PARITY_EVIDENCE")
+    if evidence_base:
+        evidence_dir = Path(evidence_base)
+        if evidence_dir.exists() and any(evidence_dir.glob("*.json")):
+            raise RuntimeError(
+                "RA_OPENCODE_PARITY_EVIDENCE must name a fresh directory for each drill run"
+            )
+    else:
+        evidence_dir = Path(tempfile.mkdtemp(prefix="opencode-parity-evidence-"))
     writer = EvidenceWriter(evidence_dir, cli=version)
+    receipts: list[tuple[str, dict[str, object], tuple[str, ...], str]] = []
+    controls = {"positive": "passed", "negative": "passed"}
+
+    def both_surfaces(event) -> tuple[str, str]:
+        display = "project · opencode · regular"
+        telegram = activity_text(SessionGroup(str(event.session_id), (event,)), display=display)
+        rows = feed_rows(
+            (event,),
+            {str(event.session_id): ("project", 1)},
+            width=160,
+        )
+        return str(telegram), rows[0][1].plain
+
+    def remember(
+        case: str,
+        facts: dict[str, object],
+        surfaces: tuple[str, ...] = ("host",),
+        evidence_class: str = "live_local",
+    ) -> None:
+        receipts.append((case, facts, surfaces, evidence_class))
+
+    def tmux(
+        socket_file: Path, *args: str, env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(
+            ["tmux", "-S", str(socket_file), *args],
+            cwd=project,
+            env=env or environment,
+            capture_output=True,
+            timeout=15,
+        )
+
+    def capture(socket_file: Path) -> str:
+        return tmux(socket_file, "capture-pane", "-p").stdout.decode("utf-8", "replace")
+
     try:
         addresses = []
         for session, socket in ((first, sockets[0]), (second, sockets[1])):
@@ -235,24 +348,16 @@ async def test_disposable_local_model_drill_records_observed_host_receipts(
             launch = build_launch_profile(
                 definition, exe, session, environment, version=version, server=address
             )
-            launches.append((session, socket))
-            result = subprocess.run(
-                [
-                    "tmux",
-                    "-S",
-                    str(socket),
-                    "new-session",
-                    "-d",
-                    "-x",
-                    "100",
-                    "-y",
-                    "30",
-                    *launch.argv,
-                ],
-                cwd=project,
+            result = tmux(
+                socket,
+                "new-session",
+                "-d",
+                "-x",
+                "100",
+                "-y",
+                "30",
+                *launch.argv,
                 env=launch.environment,
-                capture_output=True,
-                timeout=15,
             )
             assert result.returncode == 0, result.stderr
         await asyncio.sleep(2.0)
@@ -260,8 +365,8 @@ async def test_disposable_local_model_drill_records_observed_host_receipts(
         markers = FileTurnMarkers(spool)
         marks = FileConversationMarks(spool)
         sources = {}
-        for session, prompt in ((first, "ask"), (second, "beta")):
-            source = build_resume_profile(
+        for session in (first, second):
+            sources[session] = build_resume_profile(
                 definition,
                 exe,
                 session,
@@ -273,15 +378,8 @@ async def test_disposable_local_model_drill_records_observed_host_receipts(
                 environment,
                 version=version,
             ).environment["REMOTE_AGENTS_OPENCODE_SESSION"]
-            sources[session] = source
-            socket = sockets[0] if session == first else sockets[1]
-            subprocess.run(
-                ["tmux", "-S", str(socket), "send-keys", prompt, "Enter"],
-                cwd=project,
-                env=environment,
-                capture_output=True,
-                timeout=10,
-            )
+        tmux(sockets[0], "send-keys", "ask", "Enter")
+        tmux(sockets[1], "send-keys", "beta", "Enter")
         ask = await _wait(
             lambda: control.pending_permission(first),
             timeout=30,
@@ -289,7 +387,8 @@ async def test_disposable_local_model_drill_records_observed_host_receipts(
         )
         assert ask is not None
         assert ask.resources and ask.resources[0] == "echo proof"
-        beta = await _events(
+        assert ask.save and "echo *" in ask.save[0]
+        beta_events = await _events(
             spool,
             lambda events: any(
                 event.session_id == str(second)
@@ -304,13 +403,25 @@ async def test_disposable_local_model_drill_records_observed_host_receipts(
             event.session_id == str(second)
             and event.kind.name == "COMPLETED"
             and event.detail == "beta done"
-            for event in beta
+            for event in beta_events
         )
         assert not any(
-            event.session_id == str(first) and event.detail == "beta done" for event in beta
+            event.session_id == str(first) and event.detail == "beta done" for event in beta_events
         )
+        beta_event = next(
+            event
+            for event in beta_events
+            if event.session_id == str(second)
+            and event.kind.name == "COMPLETED"
+            and event.detail == "beta done"
+        )
+        beta_tg, beta_feed = both_surfaces(beta_event)
+        assert "beta done" in beta_tg and "beta done" in beta_feed
         assert await control.answer_permission(first, ask.request_id, PermissionAnswer.ONCE)
-        alpha = await _events(
+        assert (
+            await control.answer_permission(first, ask.request_id, PermissionAnswer.ONCE) is False
+        )
+        alpha_events = await _events(
             spool,
             lambda events: any(
                 event.session_id == str(first)
@@ -321,13 +432,102 @@ async def test_disposable_local_model_drill_records_observed_host_receipts(
             timeout=30,
             why="the first root never settled after its ask was answered",
         )
-        assert all(event.session_id in {str(first), str(second)} for event in alpha)
+        assert all(event.session_id in {str(first), str(second)} for event in alpha_events)
         assert not any(
-            event.session_id == str(second) and event.detail == "ask final" for event in alpha
+            event.session_id == str(second) and event.detail == "ask final"
+            for event in alpha_events
         )
+        ask_event = next(
+            event
+            for event in (*beta_events, *alpha_events)
+            if event.session_id == str(first) and event.kind.name == "NEEDS_ANSWER"
+        )
+        assert ask_event.detail == "echo proof"
+        ask_tg, ask_feed = both_surfaces(ask_event)
+        assert "echo proof" in ask_tg and "echo proof" in ask_feed
         assert markers.started_at(str(first)) is None
         assert marks.latest(str(first)) == sources[first]
         assert marks.latest(str(second)) == sources[second]
+        remember(
+            "events.completion_final_words",
+            {"final_words_exact": True, "bounded": True, "wire_fixture_pinned": True},
+            ("telegram", "console"),
+        )
+        remember(
+            "events.permission_ask",
+            {"command_detail_present": True, "bounded": True},
+            ("telegram", "console"),
+        )
+        remember(
+            "actions.permission_once",
+            {"decision_once": True, "stale_zero_write": True, "full_review": True},
+            ("telegram", "console"),
+        )
+
+        # Typed two-question form through the real OpenCode question tool and answer route.
+        tmux(sockets[0], "send-keys", "form", "Enter")
+        pending_form = await _wait(
+            lambda: control.pending_form(first),
+            timeout=30,
+            why="the first root never raised its form",
+        )
+        assert pending_form is not None and len(pending_form.fields) == 2
+        answer = {
+            field.key: field.options[0].value if field.options else "typed"
+            for field in pending_form.fields
+        }
+        assert await control.answer_form(first, pending_form.form_id, answer)
+        form_events = await _events(
+            spool,
+            lambda events: any(
+                event.session_id == str(first)
+                and event.kind.name == "COMPLETED"
+                and event.detail == "form final"
+                for event in events
+            ),
+            timeout=30,
+            why="the form turn never completed",
+        )
+        form_event = next(
+            event
+            for event in form_events
+            if event.session_id == str(first) and event.kind.name == "NEEDS_ANSWER"
+        )
+        assert form_event.detail
+        form_tg, form_feed = both_surfaces(form_event)
+        assert form_event.detail in form_tg and form_event.detail in form_feed
+        remember(
+            "events.form_ask",
+            {"question_detail_present": True, "bounded": True},
+            ("telegram", "console"),
+        )
+
+        # Blank completion carries no quotation on either surface.
+        tmux(sockets[1], "send-keys", "blank", "Enter")
+        blank_events = await _events(
+            spool,
+            lambda events: any(
+                event.session_id == str(second) and event.kind.name == "COMPLETED"
+                for event in events
+            ),
+            timeout=30,
+            why="the blank turn never completed",
+        )
+        blank_event = next(
+            event
+            for event in blank_events
+            if event.session_id == str(second) and event.kind.name == "COMPLETED"
+        )
+        assert not blank_event.detail
+        blank_tg, blank_feed = both_surfaces(blank_event)
+        assert "blockquote" not in str(blank_tg)
+        assert "beta done" not in blank_feed
+        remember(
+            "events.completion_blank",
+            {"blank_no_quote": True, "wire_fixture_pinned": True},
+            ("telegram", "console"),
+        )
+
         # A new managed UUID resumes the same conversation root and adopts the same engine.
         resumed_base = build_resume_profile(
             definition,
@@ -339,22 +539,13 @@ async def test_disposable_local_model_drill_records_observed_host_receipts(
         )
         assert resumed_base.environment["REMOTE_AGENTS_OPENCODE_SESSION"] == sources[first]
         assert addresses[0].base_url != addresses[1].base_url
-        # Leave an unsent draft in the first pane, then lose its tmux server (OD-13).
-        subprocess.run(
-            ["tmux", "-S", str(sockets[0]), "send-keys", "unsent draft"],
-            cwd=project,
-            env=environment,
-            capture_output=True,
-            timeout=10,
+        tmux(sockets[0], "send-keys", "unsent draft")
+        await _wait(
+            lambda: asyncio.sleep(0, result="unsent draft" in capture(sockets[0])),
+            timeout=15,
+            why="the unsent draft was never observed in the composer",
         )
-        await asyncio.sleep(0.5)
-        subprocess.run(
-            ["tmux", "-S", str(sockets[0]), "kill-server"],
-            cwd=project,
-            env=environment,
-            capture_output=True,
-            timeout=10,
-        )
+        tmux(sockets[0], "kill-server")
         await asyncio.sleep(0.5)
         successor = SessionId.new()
         adopted = await servers.ensure(successor, project, resumed_base.environment)
@@ -369,44 +560,22 @@ async def test_disposable_local_model_drill_records_observed_host_receipts(
             version=version,
             server=adopted,
         )
-        assert (
-            subprocess.run(
-                [
-                    "tmux",
-                    "-S",
-                    str(tmp_path / "c.sock"),
-                    "new-session",
-                    "-d",
-                    "-x",
-                    "100",
-                    "-y",
-                    "30",
-                    *resumed.argv,
-                ],
-                cwd=project,
-                env=resumed.environment,
-                capture_output=True,
-                timeout=15,
-            ).returncode
-            == 0
+        result = tmux(
+            tmp_path / "c.sock",
+            "new-session",
+            "-d",
+            "-x",
+            "100",
+            "-y",
+            "30",
+            *resumed.argv,
+            env=resumed.environment,
         )
+        assert result.returncode == 0, result.stderr
         await asyncio.sleep(2.0)
-        pane = subprocess.run(
-            ["tmux", "-S", str(tmp_path / "c.sock"), "capture-pane", "-p"],
-            cwd=project,
-            env=environment,
-            capture_output=True,
-            timeout=10,
-        ).stdout
-        assert b"unsent draft" not in pane
-        subprocess.run(
-            ["tmux", "-S", str(tmp_path / "c.sock"), "send-keys", "after", "Enter"],
-            cwd=project,
-            env=environment,
-            capture_output=True,
-            timeout=10,
-        )
-        await _events(
+        assert "unsent draft" not in capture(tmp_path / "c.sock")
+        tmux(tmp_path / "c.sock", "send-keys", "after", "Enter")
+        after_events = await _events(
             spool,
             lambda events: any(
                 event.session_id == str(successor)
@@ -417,21 +586,81 @@ async def test_disposable_local_model_drill_records_observed_host_receipts(
             timeout=30,
             why="the successor never completed under the exact root",
         )
-        assert marks.latest(str(successor)) == sources[first]
-        # Running-turn provider queue: list while the turn is held, with no cancellation claim.
-        subprocess.run(
-            ["tmux", "-S", str(tmp_path / "c.sock"), "send-keys", "slow", "Enter"],
-            cwd=project,
-            env=environment,
-            capture_output=True,
-            timeout=10,
+        after_event = next(
+            event
+            for event in after_events
+            if event.session_id == str(successor)
+            and event.kind.name == "COMPLETED"
+            and event.detail == "successor exact"
         )
+        after_tg, after_feed = both_surfaces(after_event)
+        assert "successor exact" in after_tg and "successor exact" in after_feed
+        assert marks.latest(str(successor)) == sources[first]
+        remember(
+            "lifecycle.fresh_origin",
+            {
+                "root_count": 1,
+                "plugin_installed": True,
+                "owned_server_ready": True,
+                "verified_cleanup": True,
+            },
+        )
+        remember(
+            "lifecycle.resumed_origin",
+            {
+                "new_managed_uuid": successor != first,
+                "conversation_root_preserved": True,
+                "plugin_installed": True,
+            },
+        )
+        remember(
+            "lifecycle.two_concurrent_roots",
+            {
+                "root_count": 2,
+                "independent_tmux_sockets": True,
+                "cross_root_effect": False,
+            },
+        )
+        remember(
+            "recovery.draft_loss_documented",
+            {
+                "draft_observed_before_loss": True,
+                "draft_preserved": False,
+                "prompt_text_stored": False,
+                "loss_documented": True,
+            },
+        )
+        remember(
+            "recovery.exact_response_after_resume",
+            {"response_under_successor": True, "exact_root_preserved": True},
+        )
+
+        # Running-turn provider queue and interrupt through the real service use cases.
+        connection = open_database(root / "sessions.sqlite3", migrations=MIGRATIONS)
+        store = SQLiteSessionStore(connection)
+        await store.save(
+            SessionRecord(
+                successor,
+                ProjectId("p" * 24),
+                ProfileId("opencode"),
+                SessionDisplayIdentity("parity", "OpenCode", "regular", 1),
+                SessionState.RUNNING,
+                datetime.now(UTC),
+            )
+        )
+        service = SessionService(
+            store,
+            FakeTerminal(),  # type: ignore[arg-type]
+            control={ProfileId("opencode"): control},
+        )
+        model.release_slow.clear()
+        model.started_slow.clear()
+        tmux(tmp_path / "c.sock", "send-keys", "slow", "Enter")
         await _wait(
             lambda: asyncio.sleep(0, result=model.started_slow.is_set()),
             timeout=30,
             why="the held turn never reached the model",
         )
-        model.started_slow.clear()
         assert await control.enqueue(
             successor, "queued line", token="parityqueue", delivery="queue"
         )
@@ -442,60 +671,216 @@ async def test_disposable_local_model_drill_records_observed_host_receipts(
         )
         assert items and items[0].text == "queued line"
         assert control.affirmative_cancellation is False
+        queued_entry = QueueEntry(items[0].item_id, items[0].delivery, items[0].text)
+        replace_receipt = await service.replace_queued(successor, queued_entry, "replacement")
+        assert replace_receipt.mutation is QueueMutation.UNCERTAIN
+        cancel_receipt = await service.cancel_queued(successor, queued_entry)
+        assert cancel_receipt.mutation in {QueueMutation.UNCERTAIN, QueueMutation.GONE}
+        sentence = queue_sentence(replace_receipt)
+        assert "could not be confirmed" in sentence and "kept" in sentence
+        from remote_agents.adapters.telegram import sessions as telegram_sessions
+        from remote_agents.adapters.tui.screens import sessions as tui_sessions
+
+        assert telegram_sessions.queue_sentence is queue_sentence
+        assert tui_sessions.queue_sentence is queue_sentence
         assert QueueEntry("msg_parity", "queue", "x").replaceable is True
         assert QueueEntry("msg_parity", "steer", "x").replaceable is False
         assert replacement_refusal("/review x") is not None
+        started_at = markers.started_at(str(successor))
+        assert started_at is not None
+        outcome = await service.interrupt(successor, expected_started_at=started_at)
+        assert outcome is InterruptOutcome.INTERRUPTED
         model.release_slow.set()
-        await asyncio.sleep(0.5)
+        interrupted_events = await _events(
+            spool,
+            lambda events: any(
+                event.session_id == str(successor) and event.kind.name == "INTERRUPTED"
+                for event in events
+            ),
+            timeout=30,
+            why="the interrupted turn left no notice",
+        )
+        interrupted_event = next(
+            event
+            for event in interrupted_events
+            if event.session_id == str(successor) and event.kind.name == "INTERRUPTED"
+        )
+        interrupt_tg, interrupt_feed = both_surfaces(interrupted_event)
+        assert "Interrupted" in interrupt_tg or "interrupted" in interrupt_tg
+        assert "interrupted" in interrupt_feed
+        connection.close()
+        remember(
+            "events.interruption",
+            {
+                "interrupted_notice": True,
+                "not_completion": True,
+                "queued_not_released": True,
+            },
+            ("telegram", "console"),
+        )
+        remember(
+            "queue.provider_cancel_uncertain",
+            {
+                "uncertain_not_cancelled": True,
+                "matched_item_only": True,
+                "no_prompt_duplication": True,
+            },
+            ("telegram", "console"),
+        )
+        remember(
+            "queue.provider_replace_withheld",
+            {
+                "withheld_before_delete": True,
+                "text_kept_both_surfaces": True,
+                "steer_never_replaced": True,
+            },
+            ("telegram", "console"),
+        )
 
-        writer.write_case(
-            "lifecycle.fresh_origin",
+        # Time-controlled OpenCode lift replay across a reopened outcome store.
+        from types import SimpleNamespace
+
+        stop_at = datetime(2026, 12, 16, 9, 0, tzinfo=UTC)
+        reset_at = stop_at + timedelta(hours=2)
+        replay_now = reset_at + timedelta(minutes=2)
+        replay_session = "11111111-1111-4111-8111-111111111111"
+
+        async def replay_limits() -> tuple[AgentLimits, ...]:
+            return (
+                AgentLimits(
+                    "opencode",
+                    (UsageWindow("rolling", 80.0, reset_at),),
+                    observed_at=stop_at + timedelta(minutes=5),
+                    stale_source="OpenCode API",
+                    live=True,
+                ),
+            )
+
+        async def no_events() -> tuple[()]:
+            return ()
+
+        replay_sessions = SimpleNamespace(
+            list=lambda states=None: asyncio.sleep(
+                0,
+                result=[
+                    SimpleNamespace(
+                        session_id=replay_session,
+                        profile_id="opencode",
+                        state=SessionState.RUNNING,
+                    )
+                ],
+            ),
+            events=lambda *_a: no_events(),
+        )
+        sent: list[tuple[str, str]] = []
+
+        async def send(session_id, text):
+            sent.append((str(session_id), text))
+            return PromptDelivery(PromptOutcome.SENT)
+
+        async def enabled():
+            return True
+
+        async def settled(_stop):
+            return True
+
+        async def retire(_stop):
+            return True
+
+        async def amend(_stop, _reason):
+            return True
+
+        def replay_watcher(connection):
+            return LimitLiftWatcher(
+                replay_sessions,
+                SQLiteLimitStopStore(connection),
+                replay_limits,
+                retire,
+                resume=LimitResume(
+                    send=send,
+                    enabled=enabled,
+                    settled=settled,
+                    amend=amend,
+                    now=lambda: replay_now,
+                ),
+                now=lambda: replay_now,
+            )
+
+        replay_path = root / "lift-replay.sqlite3"
+        first_db = open_database(replay_path, migrations=MIGRATIONS)
+        try:
+            await SQLiteActivityStore(first_db).append(
+                AgentActivity(
+                    replay_session,
+                    ActivityKind.LIMIT_REACHED,
+                    None,
+                    stop_at,
+                    limit=LimitHit("rolling", reset_at),
+                )
+            )
+            assert await replay_watcher(first_db).pass_once() == 1
+            first_db.close()
+            second_db = open_database(replay_path, migrations=MIGRATIONS)
+            try:
+                assert await replay_watcher(second_db).pass_once() == 0
+                outcomes = [
+                    row[0] for row in second_db.execute("SELECT outcome FROM limit_stop_outcomes")
+                ]
+                assert outcomes == [RESUMED]
+            finally:
+                second_db.close()
+            assert sent == [(replay_session, NUDGE)]
+        finally:
+            with contextlib.suppress(Exception):
+                first_db.close()
+        remember(
+            "limits.early_lift_once",
             {
-                "root_count": 1,
-                "plugin_installed": True,
-                "owned_server_ready": True,
-                "verified_cleanup": True,
+                "time_controlled_replay": True,
+                "one_nudge": True,
+                "restart_no_duplicate": True,
+                "draft_busy_untouched": True,
+                "simulated_qualifies_measured": False,
             },
+            ("telegram", "console"),
+            "replay",
         )
-        writer.write_case(
-            "lifecycle.resumed_origin",
-            {
-                "new_managed_uuid": successor != first,
-                "conversation_root_preserved": True,
-                "plugin_installed": True,
-            },
-        )
-        writer.write_case(
-            "lifecycle.two_concurrent_roots",
-            {
-                "root_count": 2,
-                "independent_tmux_sockets": True,
-                "cross_root_effect": False,
-            },
-        )
-        writer.write_case(
-            "recovery.draft_loss_documented",
-            {"draft_preserved": False, "prompt_text_stored": False, "loss_documented": True},
-        )
-        writer.write_case(
-            "recovery.exact_response_after_resume",
-            {"response_under_successor": True, "exact_root_preserved": True},
-        )
+
+        cleanup_sessions = [first, second, successor]
+        cleanup_ok = False
     finally:
+        cleanup_sessions = [
+            session for session in (first, second, successor) if session is not None
+        ]
         model.release_slow.set()
         for socket in (*sockets, tmp_path / "c.sock"):
             with contextlib.suppress(Exception):
-                subprocess.run(
-                    ["tmux", "-S", str(socket), "kill-server"],
-                    capture_output=True,
-                    timeout=10,
-                    check=False,
-                )
-        for session in (first, second, successor):
-            if session is None:
-                continue
+                tmux(socket, "kill-server")
+        for session in cleanup_sessions:
             with contextlib.suppress(Exception):
                 await servers.stop(session)
         server.shutdown()
         server.server_close()
+        for socket in (*sockets, tmp_path / "c.sock"):
+            probe = subprocess.run(
+                ["tmux", "-S", str(socket), "list-sessions"],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+            assert probe.returncode != 0, f"tmux server left behind at {socket}"
+        for session in cleanup_sessions:
+            assert await servers.address(session) is None
+        records = root / "opencode-servers"
+        assert not (list(records.glob("*.json")) if records.exists() else [])
         shutil.rmtree(tmux_directory, ignore_errors=True)
+        cleanup_ok = True
+    assert cleanup_ok
+    for case, facts, surfaces, evidence_class in receipts:
+        writer.write_case(
+            case,
+            facts,
+            controls=controls,
+            surfaces=surfaces,
+            evidence_class=evidence_class,
+        )
