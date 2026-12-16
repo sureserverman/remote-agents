@@ -1,12 +1,13 @@
 """The OpenCode parity evidence checker owns its inventory and rejects unsafe receipts.
 
 This is a contract test for `scripts/check_opencode_parity.py`, not a live run. It builds a
-complete synthetic receipt set in a temporary directory to prove the checker can go green, then
+complete synthetic receipt set against real Git commits created in a temporary repository, then
 mutates one receipt at a time to prove every required failure mode turns the verdict red:
-empty/missing evidence, a removed required case or second surface, duplicates, another revision,
-skipped rows, invented cases/facts, redaction leaks, simulated evidence posing as live,
-missing controls, wrong CLI version, and earlier external evidence with unchanged or changed
-implementation digests.
+empty/missing evidence, a removed required case or second surface, duplicates, unknown or
+unrelated revisions, missing implementation files, invalid/changed digests, skipped rows,
+invented fields/cases/facts, redaction leaks (including inside digest fields), simulated
+evidence posing as live, missing/failed controls, wrong CLI version, non-ancestor earlier
+evidence, and a failed managed-phone control observation masquerading as success.
 """
 
 from __future__ import annotations
@@ -14,9 +15,11 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -28,17 +31,85 @@ checker = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = checker
 _SPEC.loader.exec_module(checker)
 
-REVISION = "a" * 40
-OTHER_REVISION = "b" * 40
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.check_output(
+        ["git", "-C", str(repo), *args],
+        text=True,
+        timeout=30,
+    ).strip()
 
 
-def _receipt(case: str, surface: str, **overrides: object) -> dict[str, object]:
+def _commit(repo: Path, message: str) -> str:
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, timeout=30)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=Parity Test",
+            "-c",
+            "user.email=parity@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            message,
+        ],
+        check=True,
+        timeout=30,
+    )
+    return _git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture(scope="module")
+def repo(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
+    root = tmp_path_factory.mktemp("parity-git")
+    for relative in checker.RELEVANT_IMPLEMENTATION_PATHS:
+        destination = root / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(_ROOT / relative, destination)
+    (root / "README.txt").write_text("base\n", encoding="utf-8")
+    _git(root, "init", "-q", "--template=")
+    earlier = _commit(root, "base")
+    (root / "README.txt").write_text("revision\n", encoding="utf-8")
+    revision = _commit(root, "revision")
+    config = root / "src/remote_agents/config.py"
+    original = config.read_text(encoding="utf-8")
+    config.write_text(original + "\n# changed implementation\n", encoding="utf-8")
+    changed = _commit(root, "changed implementation")
+    removed = root / checker.RELEVANT_IMPLEMENTATION_PATHS[-1]
+    removed_text = removed.read_text(encoding="utf-8")
+    removed.unlink()
+    missing_target = _commit(root, "missing relevant file")
+    removed.write_text(removed_text, encoding="utf-8")
+    restored = _commit(root, "restored relevant file")
+    tree = _git(root, "rev-parse", f"{revision}^{{tree}}")
+    orphan = subprocess.check_output(
+        ["git", "-C", str(root), "commit-tree", tree, "-m", "orphan"],
+        text=True,
+        timeout=30,
+    ).strip()
+    return SimpleNamespace(
+        path=root,
+        earlier=earlier,
+        revision=revision,
+        changed=changed,
+        missing_target=missing_target,
+        restored=restored,
+        orphan=orphan,
+    )
+
+
+def _receipt(
+    case: str, surface: str, repo: SimpleNamespace, **overrides: object
+) -> dict[str, object]:
     requirement = checker.RELEASE_INVENTORY[case]
     receipt: dict[str, object] = {
         "schema": 1,
         "case": case,
         "surface": surface,
-        "source_commit": REVISION,
+        "source_commit": repo.revision,
         "cli_version": checker.EXPECTED_CLI_VERSION,
         "evidence_class": requirement.allowed_classes[0],
         "observed_result": "passed",
@@ -49,12 +120,15 @@ def _receipt(case: str, surface: str, **overrides: object) -> dict[str, object]:
     return receipt
 
 
-def _write_all(directory: Path) -> dict[Path, dict[str, object]]:
+def _write_all(
+    directory: Path, repo: SimpleNamespace, *, revision: str | None = None
+) -> dict[Path, dict[str, object]]:
     directory.mkdir(parents=True, exist_ok=True)
     written: dict[Path, dict[str, object]] = {}
     for case, requirement in checker.RELEASE_INVENTORY.items():
         for surface in requirement.surfaces:
-            receipt = _receipt(case, surface)
+            receipt = _receipt(case, surface, repo)
+            receipt["source_commit"] = revision or repo.revision
             path = directory / f"{case}.{surface}.json"
             path.write_text(json.dumps(receipt, sort_keys=True), encoding="utf-8")
             written[path] = receipt
@@ -65,8 +139,8 @@ def _rewrite(path: Path, receipt: dict[str, object]) -> None:
     path.write_text(json.dumps(receipt, sort_keys=True), encoding="utf-8")
 
 
-def _report(directory: Path) -> object:
-    return checker.check_evidence(directory, REVISION, repo_root=_ROOT)
+def _report(directory: Path, repo: SimpleNamespace, *, revision: str | None = None) -> object:
+    return checker.check_evidence(directory, revision or repo.revision, repo_root=repo.path)
 
 
 def _reasons(report: object) -> set[str]:
@@ -94,12 +168,18 @@ def test_the_inventory_covers_all_eight_release_families_and_both_surfaces() -> 
         requirement.facts and requirement.controls and requirement.floor
         for requirement in checker.RELEASE_INVENTORY.values()
     )
+    assert (
+        "draft_observed_before_loss"
+        in checker.RELEASE_INVENTORY["recovery.draft_loss_documented"].facts
+    )
 
 
-def test_complete_valid_receipts_are_green_and_every_required_case_matters(tmp_path: Path) -> None:
+def test_complete_valid_receipts_are_green_and_every_required_case_matters(
+    tmp_path: Path, repo: SimpleNamespace
+) -> None:
     evidence = tmp_path / "evidence"
-    written = _write_all(evidence)
-    report = _report(evidence)
+    written = _write_all(evidence, repo)
+    report = _report(evidence, repo)
     assert report.verdict == "green", report.as_dict()
     assert report.required == report.covered == len(written)
     assert not report.failures and not report.uncovered
@@ -108,81 +188,116 @@ def test_complete_valid_receipts_are_green_and_every_required_case_matters(tmp_p
     for path in written:
         saved = path.read_text(encoding="utf-8")
         path.unlink()
-        red = _report(evidence)
+        red = _report(evidence, repo)
         assert red.verdict == "red", f"removing {path.name} left the verdict green"
         assert red.uncovered, f"removing {path.name} reported no uncovered case"
         path.write_text(saved, encoding="utf-8")
 
 
-def test_empty_or_missing_evidence_is_red(tmp_path: Path) -> None:
+def test_empty_or_missing_evidence_is_red(tmp_path: Path, repo: SimpleNamespace) -> None:
     empty = tmp_path / "empty"
     empty.mkdir()
-    assert _report(empty).verdict == "red"
-    assert "no_evidence" in _reasons(_report(empty))
+    assert _report(empty, repo).verdict == "red"
+    assert "no_evidence" in _reasons(_report(empty, repo))
     missing = tmp_path / "missing"
-    assert _report(missing).verdict == "red"
-    assert "no_evidence" in _reasons(_report(missing))
+    assert _report(missing, repo).verdict == "red"
+    assert "no_evidence" in _reasons(_report(missing, repo))
 
 
-def test_absent_second_surface_is_red(tmp_path: Path) -> None:
+def test_absent_second_surface_is_red(tmp_path: Path, repo: SimpleNamespace) -> None:
     evidence = tmp_path / "evidence"
-    written = _write_all(evidence)
+    written = _write_all(evidence, repo)
     path = evidence / "actions.permission_once.console.json"
     assert path in written
     path.unlink()
-    report = _report(evidence)
+    report = _report(evidence, repo)
     assert report.verdict == "red"
     assert {"case": "actions.permission_once", "surface": "console"} in report.uncovered
 
 
-def test_duplicate_receipt_is_red(tmp_path: Path) -> None:
+def test_duplicate_receipt_is_red(tmp_path: Path, repo: SimpleNamespace) -> None:
     evidence = tmp_path / "evidence"
-    _write_all(evidence)
+    _write_all(evidence, repo)
     source = evidence / "actions.permission_once.telegram.json"
     duplicate = evidence / "duplicate-copy.json"
     duplicate.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
-    report = _report(evidence)
+    report = _report(evidence, repo)
     assert report.verdict == "red"
     assert "duplicate" in _reasons(report)
 
 
-def test_unrelated_revision_is_red(tmp_path: Path) -> None:
+def test_unknown_and_unrelated_revisions_are_red(tmp_path: Path, repo: SimpleNamespace) -> None:
     evidence = tmp_path / "evidence"
-    _write_all(evidence)
+    _write_all(evidence, repo)
     path = evidence / "lifecycle.fresh_origin.host.json"
     receipt = json.loads(path.read_text(encoding="utf-8"))
-    receipt["source_commit"] = OTHER_REVISION
+    receipt["source_commit"] = repo.earlier
     _rewrite(path, receipt)
-    report = _report(evidence)
+    report = _report(evidence, repo)
     assert report.verdict == "red"
     assert "unrelated_revision" in _reasons(report)
 
+    receipt["source_commit"] = "b" * 40
+    _rewrite(path, receipt)
+    report = _report(evidence, repo)
+    assert report.verdict == "red"
+    assert "unknown_source_commit" in _reasons(report)
 
-def test_skipped_receipt_is_red(tmp_path: Path) -> None:
+    assert _report(evidence, repo, revision="b" * 40).verdict == "red"
+    assert "unknown_revision" in _reasons(_report(evidence, repo, revision="b" * 40))
+
+
+def test_missing_implementation_files_in_either_revision_are_red(
+    tmp_path: Path, repo: SimpleNamespace
+) -> None:
     evidence = tmp_path / "evidence"
-    _write_all(evidence)
+    _write_all(evidence, repo)
+    assert _report(evidence, repo, revision=repo.missing_target).verdict == "red"
+    assert any(
+        reason.startswith("missing_implementation_file")
+        for reason in _reasons(_report(evidence, repo, revision=repo.missing_target))
+    )
+
+    _write_all(evidence, repo, revision=repo.restored)
+    path = evidence / "lifecycle.fresh_origin.host.json"
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    receipt["source_commit"] = repo.missing_target
+    receipt["evidence_class"] = "external_observation"
+    receipt["earlier_evidence"] = True
+    receipt["implementation_digests"] = checker.implementation_digests(repo.path, repo.restored)
+    _rewrite(path, receipt)
+    report = _report(evidence, repo, revision=repo.restored)
+    assert report.verdict == "red"
+    assert "missing_implementation_file" in _reasons(report)
+
+
+def test_skipped_receipt_is_red(tmp_path: Path, repo: SimpleNamespace) -> None:
+    evidence = tmp_path / "evidence"
+    _write_all(evidence, repo)
     path = evidence / "events.completion_final_words.telegram.json"
     receipt = json.loads(path.read_text(encoding="utf-8"))
     receipt["observed_result"] = "skipped"
     _rewrite(path, receipt)
-    report = _report(evidence)
+    report = _report(evidence, repo)
     assert report.verdict == "red"
     assert "skipped" in _reasons(report)
 
 
-def test_invented_case_surface_and_fact_are_red(tmp_path: Path) -> None:
+def test_invented_case_surface_and_fact_are_red(tmp_path: Path, repo: SimpleNamespace) -> None:
     evidence = tmp_path / "evidence"
-    _write_all(evidence)
+    _write_all(evidence, repo)
     invented = evidence / "invented.json"
-    invented_receipt = _receipt("lifecycle.fresh_origin", "host")
+    invented_receipt = _receipt("lifecycle.fresh_origin", "host", repo)
     invented_receipt["case"] = "lifecycle.invented_case"
     invented.write_text(json.dumps(invented_receipt), encoding="utf-8")
-    report = _report(evidence)
+    report = _report(evidence, repo)
     assert report.verdict == "red"
     assert "invented_case" in _reasons(report)
 
-    invented.write_text(json.dumps(_receipt("lifecycle.fresh_origin", "web")), encoding="utf-8")
-    report = _report(evidence)
+    invented.write_text(
+        json.dumps(_receipt("lifecycle.fresh_origin", "web", repo)), encoding="utf-8"
+    )
+    report = _report(evidence, repo)
     assert report.verdict == "red"
     assert "invented_surface" in _reasons(report)
 
@@ -191,7 +306,7 @@ def test_invented_case_surface_and_fact_are_red(tmp_path: Path) -> None:
     receipt = json.loads(path.read_text(encoding="utf-8"))
     receipt["facts"]["invented_fact"] = True
     _rewrite(path, receipt)
-    report = _report(evidence)
+    report = _report(evidence, repo)
     assert report.verdict == "red"
     assert "invented_fact" in _reasons(report)
 
@@ -205,77 +320,123 @@ def test_invented_case_surface_and_fact_are_red(tmp_path: Path) -> None:
         "line one\nline two",
     ],
 )
-def test_redaction_failing_receipt_is_red(tmp_path: Path, evidence_class: str) -> None:
+def test_redaction_failing_receipt_is_red(
+    tmp_path: Path, repo: SimpleNamespace, evidence_class: str
+) -> None:
     evidence = tmp_path / "evidence"
-    _write_all(evidence)
+    _write_all(evidence, repo)
     path = evidence / "actions.permission_once.telegram.json"
     receipt = json.loads(path.read_text(encoding="utf-8"))
     receipt["evidence_class"] = evidence_class
     _rewrite(path, receipt)
-    report = _report(evidence)
+    report = _report(evidence, repo)
     assert report.verdict == "red"
     assert any(reason.startswith("redaction_failure") for reason in _reasons(report))
 
 
-def test_redaction_rejects_raw_content_keys_and_safe_fields_are_exempt(tmp_path: Path) -> None:
+def test_redaction_rejects_raw_content_keys_and_digest_leaks(
+    tmp_path: Path, repo: SimpleNamespace
+) -> None:
     evidence = tmp_path / "evidence"
-    _write_all(evidence)
+    _write_all(evidence, repo)
     path = evidence / "actions.permission_once.telegram.json"
     receipt = json.loads(path.read_text(encoding="utf-8"))
     receipt["transcript"] = "agent said something private"
     _rewrite(path, receipt)
-    report = _report(evidence)
+    report = _report(evidence, repo)
     assert report.verdict == "red"
     assert "invented_fields" in _reasons(report)
     assert not checker._redaction_issue({"facts": {"note": "safe short phrase"}})
 
+    receipt = json.loads((evidence / "lifecycle.fresh_origin.host.json").read_text())
+    receipt["implementation_digests"] = {"invalid": "https://example.invalid/synthetic"}
+    _rewrite(evidence / "lifecycle.fresh_origin.host.json", receipt)
+    report = _report(evidence, repo)
+    assert report.verdict == "red"
+    assert any(
+        reason.startswith("redaction_failure") or reason == "invalid_digest"
+        for reason in _reasons(report)
+    )
 
-def test_simulated_as_live_is_red(tmp_path: Path) -> None:
+
+def test_simulated_as_live_is_red(tmp_path: Path, repo: SimpleNamespace) -> None:
     evidence = tmp_path / "evidence"
-    _write_all(evidence)
+    _write_all(evidence, repo)
     path = evidence / "lifecycle.fresh_origin.host.json"
     receipt = json.loads(path.read_text(encoding="utf-8"))
     receipt["evidence_class"] = "simulated"
     _rewrite(path, receipt)
-    report = _report(evidence)
+    report = _report(evidence, repo)
     assert report.verdict == "red"
     assert "simulated_as_live" in _reasons(report)
 
 
-def test_missing_control_and_version_mismatch_are_red(tmp_path: Path) -> None:
+def test_missing_control_and_version_mismatch_are_red(
+    tmp_path: Path, repo: SimpleNamespace
+) -> None:
     evidence = tmp_path / "evidence"
-    _write_all(evidence)
+    _write_all(evidence, repo)
     path = evidence / "events.permission_ask.telegram.json"
     receipt = json.loads(path.read_text(encoding="utf-8"))
     receipt["controls"]["positive"] = "failed"
     _rewrite(path, receipt)
-    report = _report(evidence)
+    report = _report(evidence, repo)
     assert report.verdict == "red"
     assert "control_not_passed:positive" in _reasons(report)
 
     receipt["controls"]["positive"] = "passed"
+    del receipt["controls"]["negative"]
+    _rewrite(path, receipt)
+    report = _report(evidence, repo)
+    assert report.verdict == "red"
+    assert "missing_control" in _reasons(report)
+
+    receipt["controls"] = {"positive": "passed", "negative": "passed"}
     receipt["cli_version"] = "opencode v1.18.16"
     _rewrite(path, receipt)
-    report = _report(evidence)
+    report = _report(evidence, repo)
     assert report.verdict == "red"
     assert "version_mismatch" in _reasons(report)
 
 
-def test_earlier_external_evidence_is_labeled_and_digest_mismatch_is_red(
-    tmp_path: Path,
+def test_controls_must_be_supplied_explicitly_by_the_evidence_writer(tmp_path: Path) -> None:
+    from opencode_parity import EvidenceWriter
+
+    writer = EvidenceWriter(tmp_path, revision="a" * 40)
+    with pytest.raises(TypeError):
+        writer.write(  # type: ignore[call-arg]
+            "lifecycle.fresh_origin",
+            "host",
+            checker.RELEASE_INVENTORY["lifecycle.fresh_origin"].facts,
+        )
+    written = writer.write(
+        "lifecycle.fresh_origin",
+        "host",
+        checker.RELEASE_INVENTORY["lifecycle.fresh_origin"].facts,
+        controls={"positive": "passed", "negative": "passed"},
+    )
+    assert json.loads(written.read_text())["controls"] == {
+        "positive": "passed",
+        "negative": "passed",
+    }
+
+
+def test_earlier_external_evidence_is_labeled_and_digest_rules_are_strict(
+    tmp_path: Path, repo: SimpleNamespace
 ) -> None:
     evidence = tmp_path / "evidence"
-    _write_all(evidence)
-    digests = checker.implementation_digests(_ROOT, REVISION)
+    _write_all(evidence, repo)
+    digests = checker.implementation_digests(repo.path, repo.earlier)
+    assert digests == checker.implementation_digests(repo.path, repo.revision)
     for surface in ("telegram", "console"):
         path = evidence / f"host.od11_external_receipt_and_signoff.{surface}.json"
         receipt = json.loads(path.read_text(encoding="utf-8"))
-        receipt["source_commit"] = OTHER_REVISION
+        receipt["source_commit"] = repo.earlier
         receipt["evidence_class"] = "external_observation"
         receipt["earlier_evidence"] = True
         receipt["implementation_digests"] = digests
         _rewrite(path, receipt)
-    report = _report(evidence)
+    report = _report(evidence, repo)
     assert report.verdict == "green", report.as_dict()
     assert len(report.earlier_evidence) == 2
     assert all("earlier" in row["label"] for row in report.earlier_evidence)
@@ -291,43 +452,139 @@ def test_earlier_external_evidence_is_labeled_and_digest_mismatch_is_red(
         receipt = json.loads(path.read_text(encoding="utf-8"))
         receipt["implementation_digests"] = changed
         _rewrite(path, receipt)
-    report = _report(evidence)
+    report = _report(evidence, repo)
     assert report.verdict == "red"
-    assert "earlier_evidence_digest_mismatch" in _reasons(report)
+    assert "digest_mismatch" in _reasons(report)
 
+    receipt = json.loads(
+        (evidence / "host.od11_external_receipt_and_signoff.telegram.json").read_text()
+    )
+    receipt["implementation_digests"] = digests
+    receipt["source_commit"] = repo.orphan
+    _rewrite(evidence / "host.od11_external_receipt_and_signoff.telegram.json", receipt)
+    report = _report(evidence, repo)
+    assert report.verdict == "red"
+    assert "revision_not_ancestor" in _reasons(report)
 
-def test_earlier_evidence_cannot_cover_a_local_case(tmp_path: Path) -> None:
-    evidence = tmp_path / "evidence"
-    _write_all(evidence)
-    path = evidence / "lifecycle.fresh_origin.host.json"
+    receipt["source_commit"] = repo.earlier
+    receipt.pop("implementation_digests")
+    _rewrite(evidence / "host.od11_external_receipt_and_signoff.telegram.json", receipt)
+    report = _report(evidence, repo)
+    assert report.verdict == "red"
+    assert "missing_implementation_digests" in _reasons(report)
+
+    # An earlier revision with a changed implementation cannot support this candidate.
+    evidence_changed = tmp_path / "changed-evidence"
+    _write_all(evidence_changed, repo, revision=repo.changed)
+    path = evidence_changed / "host.od11_external_receipt_and_signoff.telegram.json"
     receipt = json.loads(path.read_text(encoding="utf-8"))
-    receipt["source_commit"] = OTHER_REVISION
+    receipt["source_commit"] = repo.earlier
     receipt["evidence_class"] = "external_observation"
     receipt["earlier_evidence"] = True
-    receipt["implementation_digests"] = checker.implementation_digests(_ROOT, REVISION)
+    receipt["implementation_digests"] = digests
     _rewrite(path, receipt)
-    report = _report(evidence)
+    report = _report(evidence_changed, repo, revision=repo.changed)
+    assert report.verdict == "red"
+    assert "earlier_evidence_digests_changed" in _reasons(report)
+
+
+def test_earlier_evidence_cannot_cover_a_local_case(tmp_path: Path, repo: SimpleNamespace) -> None:
+    evidence = tmp_path / "evidence"
+    _write_all(evidence, repo)
+    path = evidence / "lifecycle.fresh_origin.host.json"
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    receipt["source_commit"] = repo.earlier
+    receipt["evidence_class"] = "external_observation"
+    receipt["earlier_evidence"] = True
+    receipt["implementation_digests"] = checker.implementation_digests(repo.path, repo.earlier)
+    _rewrite(path, receipt)
+    report = _report(evidence, repo)
     assert report.verdict == "red"
     assert "unrelated_revision" in _reasons(report)
 
 
-def test_cli_exits_zero_only_for_a_green_verdict(tmp_path: Path, capsys) -> None:
+def test_negative_managed_root_observation_cannot_satisfy_managed_phone_control(
+    tmp_path: Path, repo: SimpleNamespace
+) -> None:
     evidence = tmp_path / "evidence"
-    _write_all(evidence)
-    assert checker.main(["--evidence", str(evidence), "--revision", REVISION]) == 0
+    _write_all(evidence, repo)
+    # The old negative reconstruction facts no longer satisfy the positive round-trip case.
+    for surface in ("telegram", "console"):
+        path = evidence / f"host.managed_root_round_trip.{surface}.json"
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+        receipt["facts"] = {
+            "reconstructed_read_only": True,
+            "owned_ask_not_settled_by_shared": True,
+            "shared_prompt_not_bridged": True,
+        }
+        _rewrite(path, receipt)
+    report = _report(evidence, repo)
+    assert report.verdict == "red"
+    assert any(
+        reason.startswith(("fact_mismatch", "invented_fact", "missing_fact"))
+        for reason in _reasons(report)
+    )
+    assert {
+        "case": "host.managed_root_round_trip",
+        "surface": "telegram",
+    } in report.uncovered
+
+    # The separate negative-scope case still requires both surfaces and does not cover it.
+    path = evidence / "host.managed_root_negative_scope.telegram.json"
+    path.unlink()
+    report = _report(evidence, repo)
+    assert report.verdict == "red"
+    assert {
+        "case": "host.managed_root_negative_scope",
+        "surface": "telegram",
+    } in report.uncovered
+
+
+def test_cli_exits_zero_only_for_a_green_verdict(
+    tmp_path: Path, repo: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    evidence = tmp_path / "evidence"
+    _write_all(evidence, repo)
+    assert (
+        checker.main(
+            [
+                "--evidence",
+                str(evidence),
+                "--revision",
+                repo.revision,
+                "--repo-root",
+                str(repo.path),
+            ]
+        )
+        == 0
+    )
     output = json.loads(capsys.readouterr().out)
     assert output["verdict"] == "green"
     assert output["required"] == output["covered"]
     assert "http://" not in json.dumps(output)
     (evidence / "actions.permission_once.telegram.json").unlink()
-    assert checker.main(["--evidence", str(evidence), "--revision", REVISION]) == 1
+    assert (
+        checker.main(
+            [
+                "--evidence",
+                str(evidence),
+                "--revision",
+                repo.revision,
+                "--repo-root",
+                str(repo.path),
+            ]
+        )
+        == 1
+    )
     output = json.loads(capsys.readouterr().out)
     assert output["verdict"] == "red"
 
 
-def test_the_script_runs_as_the_documented_plan_command(tmp_path: Path) -> None:
+def test_the_script_runs_as_the_documented_plan_command(
+    tmp_path: Path, repo: SimpleNamespace
+) -> None:
     evidence = tmp_path / "evidence"
-    _write_all(evidence)
+    _write_all(evidence, repo)
     result = subprocess.run(
         [
             sys.executable,
@@ -335,7 +592,9 @@ def test_the_script_runs_as_the_documented_plan_command(tmp_path: Path) -> None:
             "--evidence",
             str(evidence),
             "--revision",
-            REVISION,
+            repo.revision,
+            "--repo-root",
+            str(repo.path),
         ],
         cwd=_ROOT,
         capture_output=True,

@@ -215,6 +215,7 @@ RELEASE_INVENTORY: dict[str, CaseRequirement] = dict(
             HOST,
             LOCAL,
             {
+                "draft_observed_before_loss": True,
                 "draft_preserved": False,
                 "prompt_text_stored": False,
                 "loss_documented": True,
@@ -617,7 +618,7 @@ RELEASE_INVENTORY: dict[str, CaseRequirement] = dict(
         ),
         _case(
             "Host",
-            "host.managed_root_round_trip",
+            "host.managed_root_negative_scope",
             BOTH,
             LOCAL,
             {
@@ -626,6 +627,22 @@ RELEASE_INVENTORY: dict[str, CaseRequirement] = dict(
                 "shared_prompt_not_bridged": True,
             },
             floor="Isolated second client, OD-11 external test, both contracts, security sign-off",
+        ),
+        _case(
+            "Host",
+            "host.managed_root_round_trip",
+            BOTH,
+            EXTERNAL,
+            {
+                "successful_action_before_restart": True,
+                "continuation_in_original_managed_root": True,
+                "successful_action_after_restart": True,
+                "no_second_engine": True,
+            },
+            floor=(
+                "Isolated second client, OD-11 external test, both contracts, security sign-off; "
+                "a negative capability observation cannot satisfy managed-phone control"
+            ),
         ),
         _case(
             "Host",
@@ -898,56 +915,94 @@ def _redaction_issue(value: object, path: str = "") -> str | None:
     return None
 
 
-@lru_cache(maxsize=32)
-def _digests_cached(repo_root: str, revision: str) -> dict[str, str]:
-    root = Path(repo_root)
-    commit_ok = False
+@lru_cache(maxsize=64)
+def _digests_cached(repo_root: str, commit: str) -> dict[str, str]:
+    """Hash every relevant path from one existing Git commit; never from the worktree."""
+    digests: dict[str, str] = {}
+    for relative in RELEVANT_IMPLEMENTATION_PATHS:
+        try:
+            result = subprocess.run(
+                ["git", "-C", repo_root, "show", f"{commit}:{relative}"],
+                capture_output=True,
+                timeout=15,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise LookupError(f"missing_implementation_file:{relative}") from error
+        if result.returncode != 0:
+            raise LookupError(f"missing_implementation_file:{relative}")
+        digests[relative] = hashlib.sha256(result.stdout).hexdigest()
+    return digests
+
+
+def _digests_at(repo_root: Path, commit: str) -> dict[str, str]:
+    return dict(_digests_cached(str(repo_root), commit))
+
+
+@lru_cache(maxsize=256)
+def _resolve_commit_cached(repo_root: str, revision: str) -> str | None:
     try:
-        check = subprocess.run(
-            ["git", "-C", repo_root, "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}"],
+        result = subprocess.run(
+            [
+                "git",
+                "-C",
+                repo_root,
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                f"{revision}^{{commit}}",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    commit = result.stdout.strip()
+    return commit if re.fullmatch(r"[0-9a-f]{40}", commit) else None
+
+
+def _resolve_commit(repo_root: Path, revision: object) -> str | None:
+    if not isinstance(revision, str) or not _SHA.fullmatch(revision):
+        return None
+    return _resolve_commit_cached(str(repo_root), revision)
+
+
+def _is_ancestor(repo_root: Path, earlier: str, later: str) -> bool:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo_root), "merge-base", "--is-ancestor", earlier, later],
             capture_output=True,
             timeout=15,
             check=False,
         )
-        commit_ok = check.returncode == 0
     except (OSError, subprocess.SubprocessError):
-        commit_ok = False
-    digests: dict[str, str] = {}
-    for relative in RELEVANT_IMPLEMENTATION_PATHS:
-        data: bytes
-        if commit_ok:
-            try:
-                result = subprocess.run(
-                    ["git", "-C", repo_root, "show", f"{revision}:{relative}"],
-                    capture_output=True,
-                    timeout=15,
-                    check=False,
-                )
-            except (OSError, subprocess.SubprocessError):
-                result = None
-            if result is not None and result.returncode == 0:
-                data = result.stdout
-            else:
-                data = b""
-        else:
-            try:
-                data = (root / relative).read_bytes()
-            except OSError:
-                data = b""
-        digests[relative] = hashlib.sha256(data).hexdigest()
-    return digests
-
-
-def _digests_at(repo_root: Path, revision: str) -> dict[str, str]:
-    return dict(_digests_cached(str(repo_root), revision))
+        return False
+    return result.returncode == 0
 
 
 def implementation_digests(
     repo_root: Path | None = None, revision: str | None = None
 ) -> dict[str, str]:
-    """Public helper for receipt generation and tests."""
+    """Public helper for receipt generation and tests; requires an existing Git commit."""
     root = repo_root or Path(__file__).resolve().parents[1]
-    return _digests_at(root, revision or "HEAD")
+    target = revision or "HEAD"
+    commit = _resolve_commit(root, target)
+    if commit is None:
+        raise ValueError(f"not a Git commit: {target}")
+    return _digests_at(root, commit)
+
+
+def _valid_digest_map(value: object) -> bool:
+    if not isinstance(value, dict) or set(value) != set(RELEVANT_IMPLEMENTATION_PATHS):
+        return False
+    return all(
+        isinstance(item, str) and re.fullmatch(r"[0-9a-f]{64}", item) is not None
+        for item in value.values()
+    )
 
 
 def _expected_keys(requirement: CaseRequirement) -> set[str]:
@@ -961,7 +1016,8 @@ def _validate_receipt(
     case: str,
     surface: str,
     revision: str,
-    expected_digests: Mapping[str, str],
+    target_digests: Mapping[str, str],
+    repo_root: Path,
     report: Report,
 ) -> tuple[bool, bool]:
     """Return (valid_for_coverage, is_earlier_evidence)."""
@@ -991,27 +1047,42 @@ def _validate_receipt(
         _fail(report, case, surface, "version_mismatch")
         return False, False
 
-    # Redaction is checked over everything except the safe source/digest fields: those are
-    # hashes and a commit id, not content, and are still constrained by their own checks.
-    scan = {
-        key: value
-        for key, value in receipt.items()
-        if key not in {"source_commit", "implementation_digests"}
-    }
-    issue = _redaction_issue(scan)
+    # Every value is scanned, including commit ids and digests: those must pass their own
+    # strict shape checks below, and a URL or secret hidden in them is still a leak.
+    issue = _redaction_issue(receipt)
     if issue is not None:
         _fail(report, case, surface, f"redaction_failure:{issue}")
         return False, False
 
     source_commit = receipt.get("source_commit")
-    if not isinstance(source_commit, str) or not _SHA.fullmatch(source_commit):
-        _fail(report, case, surface, "invalid_source_commit")
+    source_full = _resolve_commit(repo_root, source_commit)
+    if source_full is None:
+        reason = (
+            "invalid_source_commit"
+            if not isinstance(source_commit, str) or not _SHA.fullmatch(source_commit)
+            else "unknown_source_commit"
+        )
+        _fail(report, case, surface, reason)
         return False, False
     evidence_class = receipt.get("evidence_class")
     earlier = False
-    if source_commit != revision:
+    supplied = "implementation_digests" in receipt
+    source_digests: dict[str, str] | None = None
+    if supplied:
+        raw_digests = receipt.get("implementation_digests")
+        if not _valid_digest_map(raw_digests):
+            _fail(report, case, surface, "invalid_digest")
+            return False, False
+        try:
+            source_digests = _digests_at(repo_root, source_full)
+        except LookupError:
+            _fail(report, case, surface, "missing_implementation_file")
+            return False, False
+        if dict(raw_digests) != source_digests:  # type: ignore[arg-type]
+            _fail(report, case, surface, "digest_mismatch")
+            return False, False
+    if source_full != revision:
         earlier_flag = receipt.get("earlier_evidence") is True
-        digests = receipt.get("implementation_digests")
         if (
             not earlier_flag
             or evidence_class != "external_observation"
@@ -1019,12 +1090,21 @@ def _validate_receipt(
         ):
             _fail(report, case, surface, "unrelated_revision")
             return False, False
-        if not isinstance(digests, dict) or dict(digests) != dict(expected_digests):
-            _fail(report, case, surface, "earlier_evidence_digest_mismatch")
+        if not _is_ancestor(repo_root, source_full, revision):
+            _fail(report, case, surface, "revision_not_ancestor")
+            return False, False
+        if not supplied:
+            _fail(report, case, surface, "missing_implementation_digests")
+            return False, False
+        if source_digests != dict(target_digests):
+            _fail(report, case, surface, "earlier_evidence_digests_changed")
             return False, False
         earlier = True
     elif "earlier_evidence" in receipt and receipt.get("earlier_evidence") is not False:
         _fail(report, case, surface, "earlier_evidence_not_earlier")
+        return False, False
+    elif supplied and source_digests != dict(target_digests):
+        _fail(report, case, surface, "digest_mismatch")
         return False, False
 
     if not isinstance(evidence_class, str) or evidence_class not in requirement.allowed_classes:
@@ -1091,7 +1171,21 @@ def check_evidence(
                 report.uncovered.append({"case": case, "surface": surface})
         return report
 
-    expected_digests = _digests_at(root, revision)
+    target_commit = _resolve_commit(root, revision)
+    if target_commit is None:
+        _fail(report, "*", "*", "unknown_revision")
+        for case, requirement in RELEASE_INVENTORY.items():
+            for surface in requirement.surfaces:
+                report.uncovered.append({"case": case, "surface": surface})
+        return report
+    try:
+        expected_digests = _digests_at(root, target_commit)
+    except LookupError as error:
+        _fail(report, "*", "*", str(error))
+        for case, requirement in RELEASE_INVENTORY.items():
+            for surface in requirement.surfaces:
+                report.uncovered.append({"case": case, "surface": surface})
+        return report
     if not evidence.is_dir():
         _fail(report, "*", "*", "no_evidence")
         for case, requirement in RELEASE_INVENTORY.items():
@@ -1134,8 +1228,9 @@ def check_evidence(
             requirement=requirement,
             case=case,
             surface=surface,
-            revision=revision,
-            expected_digests=expected_digests,
+            revision=target_commit,
+            target_digests=expected_digests,
+            repo_root=root,
             report=report,
         )
         if not valid:

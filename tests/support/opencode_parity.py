@@ -127,7 +127,7 @@ class EvidenceWriter:
         surface: str,
         facts: Mapping[str, Any],
         *,
-        controls: Mapping[str, str] | None = None,
+        controls: Mapping[str, str],
         evidence_class: str = "live_local",
         observed_result: str = "passed",
         earlier_evidence: bool = False,
@@ -145,7 +145,9 @@ class EvidenceWriter:
         issue = _redaction_issue({"facts": dict(facts)})
         if issue is not None:
             raise ValueError(f"redaction failed: {issue}")
-        checked_controls = dict(controls or {"positive": "passed", "negative": "passed"})
+        if controls is None:
+            raise ValueError("receipt controls must be supplied explicitly")
+        checked_controls = dict(controls)
         if set(checked_controls) != {"positive", "negative"} or any(
             value != "passed" for value in checked_controls.values()
         ):
@@ -188,7 +190,10 @@ class EvidenceWriter:
         case: str,
         facts: Mapping[str, Any],
         *,
+        controls: Mapping[str, str],
         surfaces: tuple[str, ...] = ("host",),
         **kwargs: Any,
     ) -> list[Path]:
-        return [self.write(case, surface, facts, **kwargs) for surface in surfaces]
+        return [
+            self.write(case, surface, facts, controls=controls, **kwargs) for surface in surfaces
+        ]
