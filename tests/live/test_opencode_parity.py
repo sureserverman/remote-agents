@@ -27,6 +27,7 @@ from pathlib import Path
 import pytest
 from opencode_parity import EvidenceWriter, cli_version
 
+from remote_agents.adapters.agents.opencode import descriptor
 from remote_agents.adapters.agents.opencode.control import OpenCodeControl
 from remote_agents.adapters.agents.opencode.server import OpenCodeServer
 from remote_agents.adapters.agents.registry import install_agent_hooks
@@ -43,6 +44,7 @@ from remote_agents.adapters.tui.screens.feed import feed_rows
 from remote_agents.application.activity import drain_activity
 from remote_agents.application.limit_lifts import LimitLiftWatcher
 from remote_agents.application.limit_resume import NUDGE, RESUMED, LimitResume
+from remote_agents.application.limit_stops import classify
 from remote_agents.application.notification_policy import SessionGroup
 from remote_agents.application.services import SessionService
 from remote_agents.application.session_actions import InterruptOutcome
@@ -107,6 +109,8 @@ class _Model:
                 has_tool = any(m.get("role") == "tool" for m in messages[last_index + 1 :])
                 tool_names = [tool["function"]["name"] for tool in request.get("tools", [])]
                 asks = "ask" in text and not has_tool and bool(tool_names)
+                always = "always" in text and not has_tool and bool(tool_names)
+                reject = "reject" in text and not has_tool and bool(tool_names)
                 form_ask = "form" in text and not has_tool and "question" in tool_names
                 slow = "slow" in text
                 if slow:
@@ -119,14 +123,25 @@ class _Model:
                     content = "beta done"
                 elif "ask" in text:
                     content = "ask final"
+                elif "always" in text:
+                    content = "always final"
+                elif "reject" in text:
+                    content = "reject final"
                 elif "form" in text:
                     content = "form final"
                 elif "blank" in text:
                     content = ""
+                elif "quote" in text:
+                    content = "You have reached your usage limit"
                 elif "slow" in text:
                     content = "slow done"
                 delta = {"role": "assistant", "content": content}
-                if asks:
+                if asks or always or reject:
+                    command = "echo proof"
+                    if always:
+                        command = "echo always"
+                    elif reject:
+                        command = "touch rejected-sentinel"
                     delta = {
                         "role": "assistant",
                         "tool_calls": [
@@ -136,7 +151,9 @@ class _Model:
                                 "type": "function",
                                 "function": {
                                     "name": "shell",
-                                    "arguments": '{"command":"echo proof","description":"Fixture"}',
+                                    "arguments": json.dumps(
+                                        {"command": command, "description": "Fixture"}
+                                    ),
                                 },
                             }
                         ],
@@ -464,6 +481,87 @@ async def test_disposable_local_model_drill_records_observed_receipts(
             ("telegram", "console"),
         )
 
+        # Always allow persists the shown rule; reject runs nothing.
+        tmux(sockets[0], "send-keys", "always", "Enter")
+        always_ask = await _wait(
+            lambda: control.pending_permission(first),
+            timeout=30,
+            why="the always turn never raised its ask",
+        )
+        assert always_ask is not None
+        assert always_ask.resources and always_ask.resources[0] == "echo always"
+        assert always_ask.save
+        assert await control.answer_permission(
+            first, always_ask.request_id, PermissionAnswer.ALWAYS
+        )
+        always_events = await _events(
+            spool,
+            lambda events: any(
+                event.session_id == str(first)
+                and event.kind.name == "COMPLETED"
+                and event.detail == "always final"
+                for event in events
+            ),
+            timeout=30,
+            why="the always turn never completed",
+        )
+        always_event = next(
+            event
+            for event in always_events
+            if event.session_id == str(first)
+            and event.kind.name == "COMPLETED"
+            and event.detail == "always final"
+        )
+        always_tg, always_feed = both_surfaces(always_event)
+        assert "always final" in always_tg and "always final" in always_feed
+        remember(
+            "actions.permission_always",
+            {"decision_always": True, "save_pattern_shown": True},
+            ("telegram", "console"),
+        )
+
+        tmux(sockets[0], "send-keys", "reject", "Enter")
+        reject_ask = await _wait(
+            lambda: control.pending_permission(first),
+            timeout=30,
+            why="the reject turn never raised its ask",
+        )
+        assert reject_ask is not None
+        assert reject_ask.resources and reject_ask.resources[0] == "touch rejected-sentinel"
+        assert await control.answer_permission(
+            first, reject_ask.request_id, PermissionAnswer.REJECT
+        )
+        reject_events = await _events(
+            spool,
+            lambda events: any(
+                event.session_id == str(first) and event.kind.name == "INTERRUPTED"
+                for event in events
+            ),
+            timeout=30,
+            why="the rejected turn never settled",
+        )
+        assert not any(
+            event.session_id == str(first)
+            and event.kind.name == "COMPLETED"
+            and event.detail == "reject final"
+            for event in reject_events
+        )
+        assert await control.pending_permission(first) is None
+        reject_event = next(
+            event
+            for event in reject_events
+            if event.session_id == str(first) and event.kind.name == "INTERRUPTED"
+        )
+        reject_tg, reject_feed = both_surfaces(reject_event)
+        assert "Interrupted" in reject_tg or "interrupted" in reject_tg
+        assert "interrupted" in reject_feed
+        assert not (project / "rejected-sentinel").exists()
+        remember(
+            "actions.permission_reject",
+            {"decision_reject": True, "zero_side_effect": True},
+            ("telegram", "console"),
+        )
+
         # Typed two-question form through the real OpenCode question tool and answer route.
         tmux(sockets[0], "send-keys", "form", "Enter")
         pending_form = await _wait(
@@ -525,6 +623,54 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         remember(
             "events.completion_blank",
             {"blank_no_quote": True, "wire_fixture_pinned": True},
+            ("telegram", "console"),
+        )
+
+        # Quoted limit text and near-full readings never become a stop claim.
+        tmux(sockets[1], "send-keys", "quote", "Enter")
+        quoted_events = await _events(
+            spool,
+            lambda events: any(
+                event.session_id == str(second)
+                and event.kind.name == "COMPLETED"
+                and event.detail == "You have reached your usage limit"
+                for event in events
+            ),
+            timeout=30,
+            why="the quoted-limit turn never completed",
+        )
+        quoted_event = next(
+            event
+            for event in quoted_events
+            if event.session_id == str(second)
+            and event.kind.name == "COMPLETED"
+            and event.detail == "You have reached your usage limit"
+        )
+        quoted_tg, quoted_feed = both_surfaces(quoted_event)
+        assert "Finished its work" in quoted_tg
+        assert "You have reached your usage limit" in quoted_feed
+        assert "Limit reached" not in quoted_tg and "limit reached" not in quoted_feed
+        assert not any(event.kind.name == "LIMIT_REACHED" for event in quoted_events), (
+            "a quoted limit sentence must never become a limit stop"
+        )
+        assert descriptor().limit_screen is None
+        near_full = AgentLimits(
+            ProfileId("opencode"),
+            (UsageWindow("rolling", 99.4, datetime(2026, 12, 16, 12, 0, tzinfo=UTC)),),
+            observed_at=datetime(2026, 12, 16, 9, 0, tzinfo=UTC),
+            stale_source="OpenCode API",
+            live=True,
+        )
+        assert classify(near_full, None, now=datetime(2026, 12, 16, 9, 0, tzinfo=UTC)) == LimitHit(
+            None, None
+        )
+        remember(
+            "events.limit_and_quoted_text",
+            {
+                "no_limit_claim": True,
+                "quoted_limit_no_stop": True,
+                "near_full_no_stop": True,
+            },
             ("telegram", "console"),
         )
 
@@ -734,6 +880,23 @@ async def test_disposable_local_model_drill_records_observed_receipts(
                 "text_kept_both_surfaces": True,
                 "steer_never_replaced": True,
             },
+            ("telegram", "console"),
+        )
+
+        # A slash replacement is refused before mutation and leaves the composer draft intact.
+        tmux(tmp_path / "c.sock", "send-keys", "kept draft")
+        await _wait(
+            lambda: asyncio.sleep(0, result="kept draft" in capture(tmp_path / "c.sock")),
+            timeout=15,
+            why="the unsent draft was never observed in the composer",
+        )
+        refused_replacement = await service.replace_queued(successor, queued_entry, "/review x")
+        assert refused_replacement.mutation is QueueMutation.REFUSED
+        assert refused_replacement.reason
+        assert "kept draft" in capture(tmp_path / "c.sock")
+        remember(
+            "queue.preserved_draft",
+            {"draft_preserved_on_refusal": True, "slash_refused_on_replacement": True},
             ("telegram", "console"),
         )
 
