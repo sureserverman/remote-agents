@@ -471,6 +471,8 @@ def profile_servers(
     environment: Mapping[str, str],
     home: Path,
     activity_directory: Path | None = None,
+    *,
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
 ) -> dict[str, AgentServers]:
     """Every provider that declares a server outside its pane, keyed by profile.
 
@@ -480,7 +482,8 @@ def profile_servers(
     absent instead of gaining a capability they never had.
     """
     servers: dict[str, AgentServers] = {}
-    for descriptor in provider_descriptors():
+    built_descriptors = provider_descriptors() if descriptors is None else descriptors
+    for descriptor in built_descriptors:
         runtime = descriptor.runtime
         if runtime is None or runtime.servers is None:
             continue
@@ -504,10 +507,13 @@ def profile_controls(
     environment: Mapping[str, str],
     home: Path,
     activity_directory: Path | None = None,
+    *,
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
 ) -> dict[ProfileId, AgentControl]:
     """Every profile whose asks can be read and answered over a server it owns."""
     controls: dict[ProfileId, AgentControl] = {}
-    for descriptor in provider_descriptors():
+    built_descriptors = provider_descriptors() if descriptors is None else descriptors
+    for descriptor in built_descriptors:
         runtime = descriptor.runtime
         if runtime is None or runtime.control is None:
             continue
@@ -531,6 +537,8 @@ def profile_pairing(
     home: Path,
     state_directory: Path | None = None,
     environment: Mapping[str, str] | None = None,
+    *,
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
 ) -> HostPairing | None:
     """The host pairing a provider declares, when its generation has one.
 
@@ -538,8 +546,9 @@ def profile_pairing(
     wiring bug rather than something to merge.
     """
     state = state_directory or home / ".local" / "state" / "remote-agents"
+    built_descriptors = provider_descriptors() if descriptors is None else descriptors
     found: HostPairing | None = None
-    for descriptor in provider_descriptors():
+    for descriptor in built_descriptors:
         runtime = descriptor.runtime
         if runtime is None or runtime.host_pairing is None:
             continue
@@ -554,7 +563,7 @@ def profile_pairing(
         if found is not None:
             owners = sorted(
                 str(other.profile_id)
-                for other in provider_descriptors()
+                for other in built_descriptors
                 if other.runtime is not None and other.runtime.host_pairing is not None
             )
             raise ValueError(

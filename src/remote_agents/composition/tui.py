@@ -215,6 +215,7 @@ def _local_runtime(
         paths.state_directory,
         allowed_environment,
         paths.home,
+        descriptors=descriptors,
     )
     gateway = TmuxGateway(
         socket_name or _surface_socket(),
@@ -270,6 +271,7 @@ def _local_runtime(
         paths.home,
         paths.state_directory,
         allowed_environment,
+        descriptors=descriptors,
     )
     return LocalRuntime(
         terminal,

@@ -619,6 +619,7 @@ def compose_backend(
         runtime.environment,
         paths.home,
         paths.activity_directory,
+        descriptors=descriptors,
     )
     for profile_id, control in controls.items():
         owner = runtime.servers.get(str(profile_id))

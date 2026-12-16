@@ -521,7 +521,15 @@ async def test_real_composition_writes_the_selected_argv_to_the_terminal_intent(
         rig.connection,
         paths,
         projects=projects,
-        runtime=SimpleNamespace(terminal=terminal, compatibility=(), servers={}, pairing=None),
+        runtime=SimpleNamespace(
+            terminal=terminal,
+            compatibility=(),
+            servers={},
+            pairing=None,
+            executables={},
+            versions={},
+            environment={},
+        ),
     )
     assert set(backend.permission_presets.profiles) == {CODEX}
     await backend.permission_presets.set(preset)
