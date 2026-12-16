@@ -267,6 +267,29 @@ def test_a_server_that_will_not_die_keeps_its_record(
     assert [signal for _, signal in world.killed][-1] == server_module.signal.SIGKILL
 
 
+def test_a_process_that_changes_between_term_and_kill_is_not_killed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The identity is re-read before SIGKILL too: a reused pid is never the old server."""
+    server, world = _server(tmp_path)
+    session = SessionId.new()
+    assert server._write(session, _record(server, session, world))
+    server.stop_timeout = 0.05
+    signals: list[int] = []
+
+    def kill(pid: int, signal_number: int) -> None:
+        signals.append(signal_number)
+        if signal_number == server_module.signal.SIGTERM:
+            world.start(pid, created=900.0)
+
+    monkeypatch.setattr(server_module.os, "kill", kill)
+
+    asyncio.run(server.stop(session))
+
+    assert signals == [server_module.signal.SIGTERM]
+    assert server._path(session).exists(), "the unverified record stays for diagnosis"
+
+
 def test_stop_without_a_record_is_a_no_op(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     server, world = _server(tmp_path)
     monkeypatch.setattr(server_module.os, "kill", world.kill)
