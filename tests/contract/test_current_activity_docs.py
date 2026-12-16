@@ -54,9 +54,9 @@ _UNWATCHED = re.compile(
 )
 
 #: The **other** thing an agent can publish none of, and the reason this sweep needs a subject.
-#: OpenCode publishes no rate limits -- truthfully, permanently, and the limits pane says so in
-#: exactly the words above (`publish none, ever`). That sentence is not an activity claim, and
-#: the sweep matched it the day the owner wrote it, turning a true document into a red suite.
+#: OpenCode 1 publishes no account limits, and OpenCode 2's opt-in account-limit shape is
+#: unqualified and withheld; sentences about limits are not activity claims, and the sweep
+#: matched the day the owner wrote one, turning a true document into a red suite.
 _ABOUT_LIMITS = re.compile(r"limit", re.IGNORECASE)
 
 #: The vocabulary that says a line IS about activity after all, which is what keeps the
@@ -106,7 +106,7 @@ def _calls_opencode_unwatched(text: str) -> list[tuple[int, str]]:
     ]
 
 
-def test_current_docs_say_what_opencode_reports_and_what_it_never_will() -> None:
+def test_current_docs_say_what_opencode_reports_and_what_stays_unclaimed() -> None:
     """OpenCode joined the reporting providers on 2026-09-06, and the docs have to say so.
 
     This file exists because a document that still describes a retired capability sends an
@@ -114,20 +114,29 @@ def test_current_docs_say_what_opencode_reports_and_what_it_never_will() -> None
     and this is it: a document that still calls a provider unwatched sends them to *not* install
     the thing that would notify them.
 
-    Both halves again, for the reason the Codex case needed both. OpenCode reports two kinds, and
-    its `completed` carries no closing sentence — not yet, but ever, because `session.idle`'s
-    payload is one field and that field is a session id. An operator told only the first half
-    will wait for words that are never coming, which is the exact complaint the sibling case
-    above was written from.
+    The two generations now differ. OpenCode 1's `completed` is still permanently wordless
+    because `session.idle` carries one field, its session id. OpenCode 2 reads the turn's own
+    `session.text.ended` into bounded final words and announces an interruption; its terminal
+    failure and both limit kinds remain unclaimed. The docs must state both halves without
+    leaving an operator waiting for words the v2 turn carries.
     """
     readme = (_ROOT / "README.md").read_text(encoding="utf-8").lower()
     runbook = (_ROOT / "docs" / "operator-runbook.md").read_text(encoding="utf-8").lower()
+    workflow = (
+        (_ROOT / "docs" / "workflows" / "opencode-control.md").read_text(encoding="utf-8").lower()
+    )
 
     assert "install-agent-hooks --provider opencode" in readme
     assert "install-agent-hooks --provider opencode --remove" in runbook
     assert "no closing sentence" in readme + runbook, (
-        "the negative half: an OpenCode completion is wordless permanently, not pending"
+        "OpenCode 1's completion is wordless permanently, and the docs must still say so"
     )
+    assert "opencode 1" in readme and "opencode 1" in runbook
+    assert "bounded final words" in readme + runbook
+    assert "`session.text.ended`" in runbook or "session.text.ended" in runbook
+    assert "session.text.ended" in workflow
+    assert "terminal failure" in workflow and "unclaimed" in workflow
+    assert "never claims either limit kind" in readme or "neither limit kind" in readme
     offenders = [
         f"{path.relative_to(_ROOT)}:{number}: {sentence}"
         for path in _CURRENT_ACTIVITY_DOCS

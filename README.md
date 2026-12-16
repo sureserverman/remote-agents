@@ -57,9 +57,11 @@ remote-agents install-agent-hooks --provider claude
 
 Nothing else on the host is waiting on you for this. Codex's limits are asked of `codex
 app-server` and fall back to its own rollout files, so no hook of ours stands behind them.
-OpenCode publishes no rate limits at all, and Cursor's are read only once you switch that on
-in Settings. `remote-agents doctor` reports which state
-this host is in on its `claude_limits` line, without moving `healthy`.
+OpenCode's account limits and Cursor's are both read only once you switch them on in Settings;
+OpenCode's declared shape has no authorized measured sample yet, so its switch currently says
+*unqualified* and withholds any figure. `remote-agents doctor` reports which state this host is
+in on its `claude_limits`, `opencode_plugin` and `opencode_limits_source` lines, without moving
+`healthy`.
 
 To pass the script an option you need bash's `-s --`. A piped `bash --no-onboard` is bash's own
 option, and fails before the script runs at all:
@@ -132,6 +134,13 @@ exits non-zero; there is no restart to remember by hand. The one exception is a 
 tag before 0.48.0, whose own onboarding does not restart: `upgrade` says so and names the command. A service that was stopped is started,
 not restarted. Managed agent sessions keep running across it. `--version vX.Y.Z` names a tag
 explicitly, which is also how you roll back off a bad release.
+
+**Re-run the OpenCode plugin installer after upgrading**: `remote-agents install-agent-hooks
+--provider opencode`, then check the `opencode_plugin` line from `remote-agents doctor --json`.
+The plugin is generated when the installer runs, so a new release otherwise leaves the old one
+in place until `doctor` says `OpenCode plugin out of date`. Sessions already running keep the
+plugin they loaded until relaunched. See
+[OpenCode 2 control](docs/workflows/opencode-control.md).
 
 Asking `uv` to upgrade the tool is **not** the path, and this is the reason `remote-agents
 upgrade` exists. `uv tool upgrade` re-resolves the requirement the tool was installed with; that
@@ -293,10 +302,11 @@ a block on the bot's Sessions screen, and a limits pane on the `tui` dashboard b
 sessions and notifications panes. The three-pane console does not carry that pane — its panes
 are separate processes and the dashboard is not one of them.
 
-**The terminal's pane carries one row per agent that publishes rate limits at all** — today
-Claude, Codex and Cursor; OpenCode publishes none, ever, so it gets no row rather than a
-permanent line saying nothing will appear there. Cursor's row reads *off in Settings* until its
-switch is on. Cursor meters its month as two pools, each a percent of its own pool. Its row
+**The terminal's pane carries one row per agent it has a limits reader for** — today Claude,
+Codex, Cursor and OpenCode. Cursor's and OpenCode's rows read *off in Settings* until their
+Settings switches are on; OpenCode's switch then reports *unqualified* and withholds account
+figures while its declared shape has no authorized measured sample. OpenCode's per-session
+context still comes from local token accounting, not the account route. Cursor meters its month as two pools, each a percent of its own pool. Its row
 gets a header line of its own, `Cursor pool` and `other pool`, and the month's one countdown is
 drawn once. The month's total is not drawn. Every other window is keyed by its kind, so a weekly
 window is always under the weekly column. A window an agent did not publish is a dotted track,
@@ -377,6 +387,14 @@ command menu the project can read (Claude). An agent with no "finished" event re
 send rather than queueing it, because nothing would ever deliver it; Claude, Codex, OpenCode and
 Cursor Agent each have one once their hooks are installed (Cursor's since 2026-10-09).
 
+**OpenCode 2 adds a provider queue and an interrupt.** Its session screen lists the provider's
+own queued items separately from the local deferred message and offers **Interrupt** before the
+stops only for a verified running turn. OpenCode's inbox cannot affirm a cancellation, so a
+cancel reports its uncertainty and a replacement is withheld with the owner's text kept; a
+`steer` item is never replaced. A `/` command is refused on that provider route: OpenCode's
+command route is measured and deliberately not routed, so no surface offers command execution.
+See [OpenCode 2 control](docs/workflows/opencode-control.md).
+
 Resume uses a server-resolved catalogue selection. It may show a bounded provider-generated title
 or provider resume description (Claude's stored last prompt and Codex's thread preview when no
 title is available); provider IDs and transcript output remain server-side. The bot does not scan,
@@ -400,19 +418,23 @@ press the pane refuses — a turn running, a question open, text in the composer
 being sent, or a screen that is not the agent's prompt — answers `Remote Control: not changed`
 with that reason, and the stored reading stays as it was.
 
-The service also speaks first when a managed agent stops working: it has
+The service also speaks first when a managed agent reports an outcome: it has
 finished, it hit a usage limit, one reply hit its output length limit, or it is waiting for an
-answer. Those four are everything an agent reports about a session. The service's own messages —
+answer. Those are the kinds a provider can report about a session. The service's own messages —
 a scheduled run, a failed rollover, a provider resetting its limits early — are separate, and the
 operator runbook's *What each notification means* lists them. `claude`, `codex`, `opencode` and
 `cursor-agent` each report for themselves. Cursor Agent joined on 2026-10-09 and reports one of
 the four, through its `stop` hook: it has finished. OpenCode joined
-on 2026-09-06 through a generated plugin rather than a hook command, and reports two of the
-four: it has finished, and it is waiting for an answer. Its completion carries no closing
-sentence, permanently — the event it comes from has no field that could hold one. On OpenCode 2
-it also marks a turn at its start and its end, so a restart knows a turn was interrupted and the
-relay knows one is running, and an ask carries what is being approved: a permission ask names
-the command, and a form ask carries its question. v1 keeps what it had.
+on 2026-09-06 through a generated plugin rather than a hook command. OpenCode 1 reports two of
+the four — it has finished, and it is waiting for an answer — and its completion carries no
+closing sentence, permanently, because its `session.idle` event has one field, its own session
+id. On OpenCode 2 the plugin reports a finished turn with its bounded final words, a permission
+or form ask with what is being approved or asked (DEC-076 as amended 2026-12-13), and an
+interrupted turn; a failed turn ends its marker and announces nothing (a terminal-failure
+notice is unclaimed until observed), and neither limit kind is claimed. On OpenCode 2 it also
+marks a turn at its start and its end, so a restart knows a turn was interrupted and the relay
+knows one is running. See [OpenCode 2 control](docs/workflows/opencode-control.md) for the
+measured request, queue, pairing and opt-in limit boundaries.
 only about a session that is still live, and only when
 there is something to do about it: an agent reporting after the owner has already stopped its
 session is telling them their own action back. **One session gets one message, not one per
@@ -452,20 +474,31 @@ all — it names the class of thing being waited on, "about a shell command", an
 Codex does not claim rate- or output-limit notifications.
 OpenCode installs a generated plugin instead of hook commands, with
 `remote-agents install-agent-hooks --provider opencode`; the same command with `--remove` deletes
-the plugin file as well as its `opencode.json` entry. It reports `completed` and `needs_answer`,
-claims neither limit kind for the same reason Codex does not, and its `completed` carries no
-closing sentence — the event has no field that could hold one, so that is permanent rather than
-pending. On OpenCode 2 the plugin subscribes to the turn's two edges and both ways a turn ends
-without finishing, and admits the command on a permission ask and the question on a form ask
-(DEC-076 as amended 2026-12-13); an interrupted or failed turn ends its marker and announces
-nothing. **An OpenCode 2 ask is answerable from its session screen**: a permission request shows
-the command with Allow once, Always allow and Reject, and a form shows its question with its
-first four options and Dismiss. Each press re-reads what is pending, so a button that outlived
-its request says so instead of settling the next one. The console answers in the pane it shows,
-as it does for every agent. `/pair` is OpenCode's Remote Control: it reads whether the host's
-shared service is serving, offers the switch that reading allows, and mints one link that works
-once and expires in five minutes. Pairing with internet access is a separate press behind a
-sentence that states the exposure first.
+the plugin file as well as its `opencode.json` entry. It reports `completed`, `needs_answer` and
+`interrupted` on OpenCode 2, carries the bounded final words on `completed`, and never claims
+either limit kind; OpenCode 1 keeps its wordless completion and ask class only. On OpenCode 2
+managed sessions launch onto a per-session `opencode serve` instance this service owns, on a
+loopback port with a minted credential in the environment, so the plugin's turn edges, both
+non-finishing endings and its ask details are available without touching the shared background
+service. The plugin is a global config entry, but it returns without spooling unless the
+process carries a managed session identity, and its v2 handler drops sub-agents and other
+sessions. **An OpenCode 2 ask is answerable from its session screen**: a permission request
+shows the complete command and persistent grant pattern before Allow once, Always allow and
+Reject; a form shows every field with its options, descriptions and custom entry, paging and
+reviewing before Submit. Each press re-reads the exact pending request and displayed payload, so
+a button or typed answer that outlived, changed or was replaced refuses by name instead of
+settling the newer request; unknown field types and multi-select stay pane-only. The console
+answers in the pane it shows, as it does for every agent. `/pair` is OpenCode's Remote Control:
+it reads whether the host's shared service is configured, serving and verified, offers the
+actions that reading allows, and mints one local-only link that works once and expires in five
+minutes. A shared-service pairing reaches only sessions owned by that shared service; managed
+sessions on owned per-session servers are not reachable from a paired phone, so managed-phone
+parity is not proven. Internet exposure is a separate operation, currently withheld until its
+disposable-host check is qualified. Stopping the shared service does not revoke a paired
+client: route disablement and client revocation are separate confirmed actions. Re-run
+`remote-agents install-agent-hooks --provider opencode` after upgrading and check the
+`opencode_plugin` line from `remote-agents doctor --json`; sessions already running keep the
+plugin they loaded until relaunched.
 Cursor Agent installs a `stop` entry into its user-level `~/.cursor/hooks.json` with
 `remote-agents install-agent-hooks --provider cursor`, beside any hooks already there; `--remove`
 takes out only that entry. It reports a finished turn, which is what lets the prompt relay queue a

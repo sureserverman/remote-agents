@@ -1,0 +1,425 @@
+# OpenCode 2 control
+
+Draft contracts captured from the implemented source and measured OpenCode v2.5.1 behaviour.
+Human review is still required before they become canonical. OpenCode 1 keeps its earlier
+behaviour: the generated plugin reports `session.idle` completion and a permission ask's class,
+and it gains none of the v2 server, turn, form, pairing or account-limit workflows below.
+
+Scope and measurement records: `docs/acceptance-2026-12-14-opencode-events.md`,
+`docs/acceptance-2026-12-16-opencode-queue.md`,
+`docs/acceptance-2026-12-16-opencode-commands-not-routed.md`,
+`docs/acceptance-opencode-pairing-scope.md` and
+`docs/acceptance-opencode-metered-limits.md`. Three claims stay explicitly open:
+OD-10's authorized metered sample is blocked/unqualified, OD-11's disposable-host internet
+pairing receipt is outstanding (the product withholds internet exposure), and no terminal
+failure or OpenCode limit-stop screen has been observed.
+
+## WF-OC-001 — Review and answer an OpenCode request
+
+- **Entry:** Both surfaces' session detail when an OpenCode 2 session has a pending permission
+  request or form — `adapters/telegram/sessions.py` (`session.ask.*` callbacks),
+  `adapters/tui/screens/sessions.py` and `screens/form.py` — through the shared use case in
+  `application/services.py`, `application/session_form.py`, `ports/agent_control.py` and
+  `adapters/agents/opencode/{control,api}.py`.
+- **Preconditions:** A running managed OpenCode 2 session whose launch and control resolve to
+  one verified conversation root and canonical folder, a reachable owned server generation,
+  and a server-side pending request. OpenCode 1, a legacy `--standalone` session without an
+  owned server, an ended session or a server that does not hold the conversation offers no
+  remote answer; the pane remains the path.
+- **Steps:**
+  1. Read pending requests from the session's own server at the moment the surface is drawn.
+     Bind an opaque in-memory handle scoped to the message and request: owner, managed session,
+     provider conversation root, server generation, request id, ask kind, and the complete
+     displayed payload — every permission resource and save pattern, or every form field's key,
+     type, title, description, options (value, label and description) and custom/multiple flags
+     in wire order.
+  2. Permission requests show the complete escaped command and any persistent grant pattern
+     before the decision buttons: Allow once, Always allow and Reject. Multiple resources and
+     line breaks are shown faithfully; a request that cannot be shown completely (oversized or
+     unsafe to render) gets no approval buttons and points to the pane. A one-use approval never
+     authorises a wider rule the owner was not shown.
+  3. Forms show every field, paging eight options per page (four inline), with option
+     descriptions and separate wire values and labels. A field declaring `custom` gets a typed
+     route bound to that form and field index, capped at 1000 characters; Review precedes
+     Submit; Back submits nothing; Dismiss settles nothing and explicitly cancels. Only a
+     measured `string` field with options or a custom route is answerable. A multi-select or
+     unobserved field type stays pane-only; no surface settles the first field in place of a
+     form the owner never reviewed.
+  4. Every press or typed submit re-checks message ownership, the running session state, the
+     server generation, the exact pending request and the whole displayed payload under the
+     session lock. Sibling choices of one drawn request are consumed together. The provider's
+     acknowledgement is checked once; the surface distinguishes stale, refused, unavailable and
+     uncertain outcomes, refreshes after a restart or an ambiguous delivery, and never replays a
+     decision. A handle is invalidated when used, refreshed or cancelled.
+- **Postconditions:** An unchanged request receives at most one intended decision. A changed,
+  missing or replaced request receives none, and the replacement request is untouched. A refusal
+  names the reason and the remaining safe path (refresh or answer in the pane).
+- **Side effects:** One provider reply route call for a verified unchanged request
+  (`decision` once/always/reject, keyed form answer, or form cancel). No pane keystroke.
+- **Failure states and unavailable paths:** Missing or unreachable server, an old standalone
+  session, a conversation/folder/generation mismatch, an unreadable screen or request, an
+  oversized or malformed request, a stale or replaced request, a refused reply, an ambiguous
+  acknowledgement, and a request from another provider session all refuse or hold without
+  touching a different request. Unknown form types and multi-select refuse to the pane.
+- **Retention:** Request ids and payloads stay in surface memory and message-bound callback
+  handles; they are not written to SQLite callback rows or logs. The activity spool retains
+  only the bounded detail line the licence admits — the permission's `resources[0]` command or
+  the form's first field description/title — capped again by the feed's 240-character line.
+  Typed form answers are bounded to 1000 characters and sent once, not stored by this project.
+- **Confirmation and invariants:** Every answer is an explicit press or reviewed Submit; Dismiss
+  is explicit; Always allow shows the save pattern that will persist. Nothing is reinterpreted
+  as a command, path, key or shell input, and nothing is sent without a request still present
+  at issue time.
+- **State ownership:** OpenCode's server owns the pending request and settles it. This service
+  owns the session, server record and generation, conversation/folder binding, turn markers and
+  activity records. The surface owns only the short-lived handle bound to the displayed message.
+- **Last verified:** 2026-12-16 against branch `opencode-parity-2026-12-14` (v2.5.1 fixtures and
+  unit/frontend/security suites); exact-request replacement and full-review checks are pinned by
+  `tests/unit/adapters/agents/opencode/test_control.py`,
+  `tests/unit/adapters/telegram/test_session_ask_action.py` and
+  `tests/frontend_contract/test_form_answer_surfaces.py`.
+
+## WF-OC-002 — Turn notices, owned servers and restart recovery
+
+- **Entry:** Generated plugin at `$XDG_CONFIG_HOME/opencode/remote-agents-activity/index.mjs`
+  (installed by `remote-agents install-agent-hooks --provider opencode`) → `agent-event` spool
+  → `application/activity.py` notification policy; pane server lifecycle through
+  `adapters/agents/opencode/server.py` and `adapters/tmux/runtime.py`;
+  `application/interrupted_resume.py` on service start.
+- **Preconditions:** A managed OpenCode 2 session launched with the plugin installed and the
+  service's identity environment on both server and pane. The plugin is a global config entry;
+  it acts only when `REMOTE_AGENTS_SESSION_ID` and `REMOTE_AGENTS_OPENCODE_SESSION` carry a
+  managed identity, so unmanaged sessions spool nothing. OpenCode 1 uses the v1 handler only.
+- **Steps:**
+  1. The v2 handler subscribes to `session.execution.started|succeeded|interrupted|failed`,
+     `session.text.ended`, `permission.asked` and `form.created`, filtered to its root
+     conversation and dropping sub-agents. Each deliverable record is written by a bounded local
+     child (5 s wait); every path is guarded so the plugin can lose one record but not disturb
+     the agent. `session.text.ended` is held in memory for its turn, capped at 4096 bytes, and
+     attached only to that turn's `succeeded` record.
+  2. `started` leaves a turn marker and, under the owner guard, the content-free conversation
+     mark naming the provider session to resume. `succeeded` records a `completed` notice with
+     the bounded final words (blank text carries no quotation); `interrupted` records an
+     `interrupted` notice and is not a completion; `failed` ends the marker and announces
+     nothing (retries are not failures; a terminal failed notice is unclaimed). Neither limit
+     kind is claimed. A `permission.asked` or `form.created` carries its ask class and bounded
+     question detail into the same activity pipeline.
+  3. On launch, OpenCode 2 runs on a per-session server this service owns: `opencode serve
+     --hostname 127.0.0.1 --port <ephemeral>` with a minted `OPENCODE_PASSWORD` in its
+     environment (never argv), readiness through authenticated `/api/info`, and a 0600 state
+     record holding pid, port, credential and conversation under `opencode-servers/`. Ensure,
+     adoption, stop and sweep are serialized by a per-session cross-process lock; process
+     identity (start time, executable, owner, expected listener) is re-read before any signal.
+     A failed start is reaped; cleanup/force-stop stops the session's server; a reconciler
+     sweep stops only a provably idle orphan after a two-minute grace, holding when the server's
+     work state is running or unknown. A server that cannot start falls back to `--standalone`
+     as before; when an owned server record exists but cannot be verified or used, the launch
+     holds with `SERVER_UNAVAILABLE` rather than opening an unmanaged fallback.
+  4. Startup recovery uses the same folder authority and recorded preset as session
+     continuation (WF-CONT-004). It verifies the conversation and canonical folder before
+     reusing or adopting an owned server, holding on ambiguity, failed record write, failed
+     sibling probe or unreadable active map. The conversation-root payload binding, roster
+     conversation ids, private owner binding and marker/conversation-mark transfer bind an
+     adopted engine to the newest verified successor. A pending ask survives reattachment and
+     can be answered once. The provider's own work answer decides whether a surviving turn is
+     running: running or unknown receives nothing (`not nudged:work survived` or a hold); a
+     confirmed lost turn is resumed once and nudged once. Every restart decision is persisted
+     in `interrupted_resumes` before the first launch, so repeated starts or a crash mid-pass
+     never create a second successor or nudge.
+- **Postconditions:** Each turn's own ending produces its one correct notice for the original
+  root; a first-turn loss is recoverable; a surviving turn is left alone; an orphaned owned
+  server is stopped only after proof and grace; a second start produces no duplicate work.
+- **Side effects:** One owned server process and 0600 record per active OpenCode 2 session; a
+  tmux pane; bounded activity records and content-free markers/marks; one restart decision row.
+- **Failure states and unavailable paths:** An old plugin or a session with no conversation
+  mark is skipped on restart with `no-conversation`; a plugin that predates the start mark is
+  skipped likewise. `session.execution.failed` never becomes a terminal-failure notice; an
+  unreadable or ambiguous server/active/folder answer holds; a wrong folder or failed sibling
+  probe holds before any launch; a failed server start falls back only when nothing owned was
+  recorded; a plugin version mismatch is reported as `OpenCode plugin out of date`. The
+  unsent draft is lost with a lost tmux server (OD-13, 2026-12-16): OpenCode keeps drafts in
+  its client, and this project intentionally stores no prompt text or keystrokes to restore it.
+- **Retention:** `agent_activity` keeps the bounded final-words/detail line indefinitely
+  (DEC-037, owner-only store); the spool bounds detail at 240 characters after the plugin's
+  4096-byte pre-bound. Conversation marks hold only the provider session id; turn markers carry
+  a turn start time; the owned-server record holds the minted credential at 0600, hidden from
+  `repr`, argv and logs. No prompt, transcript, draft or keystroke is stored.
+- **Confirmation and invariants:** Recovery is automatic only under the existing
+  `restart.resume_interrupted` setting (default on). The plugin cannot answer, approve or type;
+  it only reports licensed events. Nothing is typed into a busy, drafted, nested, ambiguous or
+  unknown session, and no orphaned server is signalled without verified ownership.
+- **State ownership:** OpenCode owns its conversations, active work and requests. The plugin
+  runs inside the owned server. This service owns the tmux pane, the owned-server record,
+  locks, process identity, markers/marks, activity spool/feed and restart decision store. The
+  shared OpenCode background service is a separate host subject and is never used for managed
+  launches.
+- **Upgrade and verification:** Re-run `remote-agents install-agent-hooks --provider opencode`
+  after upgrading. `remote-agents doctor --json` reports `opencode_plugin` as `OpenCode plugin
+  current`, `OpenCode plugin out of date (run remote-agents install-agent-hooks)` or
+  `OpenCode plugin path holds something the installer did not write (move it aside, then run
+  remote-agents install-agent-hooks)` naming the path; it is plain diagnostic data and does not
+  move `healthy`.
+  The plugin loads when OpenCode's process starts, so sessions already running keep the plugin
+  they loaded until stopped/relaunched or their owned server ends; new sessions load the
+  reinstalled one. Sessions launched before this build on `--standalone` keep working for pane
+  and relay use but have no owned server and therefore no remote request, queue or interrupt
+  controls until restarted as a new managed session.
+- **Last verified:** 2026-12-16 against branch `opencode-parity-2026-12-14`; source units,
+  contract/frontend/e2e suites and the opt-in live restart-pass drill
+  (`tests/live/test_opencode_restart_pass_ownership.py`). Terminal failure and a screen-read
+  limit stop remain unobserved and unclaimed.
+
+## WF-OC-003 — Relay, provider queue, interrupt and command refusal
+
+- **Entry:** Session detail's **Send message** relay, provider queue block with cancel and
+  replacement, **Interrupt** row and stop actions on both surfaces; `application/prompt_relay.py`,
+  `application/session_queue.py`, `application/services.py` (`queued`, `cancel_queued`,
+  `replace_queued`, `interrupt`), `ports/prompt_rules.py` and
+  `adapters/agents/opencode/{control,api}.py`.
+- **Preconditions:** A running managed OpenCode 2 session with a verified conversation root and
+  reachable owned server for provider routes; the relay additionally needs a readable composer
+  and an empty idle composer to type; interrupt needs a verified running turn marker and busy
+  screen; stop uses the existing lifecycle. OpenCode 1 keeps the relay's existing screen rules
+  and has no provider queue/interrupt routes.
+- **Steps:**
+  1. **Relay.** An idle session pastes the bounded text into a freshly captured empty composer
+     under the key lock and reports Sent only after the composer clears. A busy or asking
+     session queues one local deferred message (newest replaces older) in `ui.sqlite3`, typed
+     only after that session's next `completed` event when the pane is checked again; a Cancel
+     is honest about a message already being typed. Refusals name the reason (`!` shell,
+     `/` command with no readable menu, draft, dialog, unreadable screen); an unconfirmed paste
+     is never retried.
+  2. **Provider queue.** Provider inbox items are listed separately from, and never mirrored
+     into, the local deferred queue. Only `user` items for the conversation with measured
+     delivery `queue` or `steer` and a non-empty id and whole text are bound. Cancel re-reads
+     the item and deletes only when id, delivery and full text still match. An item already gone
+     is reported gone. OpenCode 2.5.1's DELETE answers 204 even for an unavailable or delivered
+     item, so the provider declares no affirmative cancellation evidence: a delete that answers
+     success is reported `uncertain`, never cancelled.
+  3. **Replacement.** Replacement text passes the relay's own text rules plus a `/` refusal
+     before anything is removed. Only a `queue` item is replaceable; a `steer` item is never
+     replaced. On OpenCode, where cancellation cannot be confirmed, replacement is withheld
+     whole as `uncertain` before any delete or enqueue and the owner's replacement text is
+     preserved on both surfaces. On a provider with affirmative evidence, removal is confirmed
+     by re-reading before one enqueue with a `msg_`-prefixed idempotency id; a partial result
+     reports `removed-not-replaced` and keeps the text for manual recovery. No provider item
+     is ever cancelled and duplicated into the local queue.
+  4. **Interrupt.** The row appears only for a verified running turn whose marker start time is
+     drawn into the row. The press re-reads the record, the turn marker and the screen under
+     the session lock; a changed or absent turn is refused as stale and interrupts nothing. One
+     provider `POST /interrupt` is issued, and only the provider's own
+     `{"interrupted": true}` is reported as Interrupted. The session stays running, the pane
+     is untouched, and an unconfirmed reply is not dressed up as success.
+  5. **Commands never executed.** OpenCode 2.5.1's command route was measured and is not
+     routed: discovery names carry no immutable provider identifier, a project template can
+     shadow a built-in name, a 204 does not prove completion or a clear composer, and invalid
+     names/payloads answer 404/400. No surface offers a command row, picker, callback or
+     text-to-command path for OpenCode; a `/` line is refused on the provider replacement route
+     because an enqueue bypasses the composer's menu guard. Ordinary relay still meets the
+     composer's menu guard. Nothing here runs a shell command, raw argument, keystroke or
+     provider command route, and nothing retries an uncertain mutation blindly.
+- **Postconditions:** A message reaches the agent once through the intended path; provider and
+  local queues remain separate and correctly owned; cancellation/replacement never claims a
+  confirmation OpenCode cannot give; a stale interrupt affects no newer turn; no command is
+  run from a message.
+- **Side effects:** Existing guarded paste/Enter, local deferred row, one provider inbox delete
+  and/or enqueue where the provider allows it, one interrupt call, or one refusal with text
+  retained. No slash-command route or shell.
+- **Failure states and unavailable paths:** No owned server (including old standalone
+  sessions) or unreadable inbox leaves provider queue/cancel/replace unavailable; a `steer`
+  item is not replaceable; changed/delivered item is `changed`/`gone`; OpenCode cancel and
+  replacement are `uncertain`; refusal text keeps the draft; interrupt is stale, not running,
+  already done, unknown or unavailable with a distinct sentence; unsupported command is
+  refused, not guessed. Negative command coverage is pinned in
+  `docs/acceptance-2026-12-16-opencode-commands-not-routed.md`; the positive command case is
+  **NOT COVERED** and recorded as the plan's original refusal exception.
+- **Retention:** The local deferred queue remains in the existing owner-only UI store with its
+  existing bounds and newest-wins rule; provider queue text is read from the provider at draw
+  and mutation time and is not copied into a second durable store. The replacement text stays
+  only in the owner's surface/pane while a partial/uncertain result is shown. Commands and
+  arguments are never stored. Activity records carry only the bounded detail line already
+  licensed by WF-OC-001/002.
+- **Confirmation and invariants:** Send is one confirmed relay action; Cancel/replacement are
+  explicit actions whose outcome sentences distinguish confirmed, uncertain and partial; an
+  interrupt is one deliberate press and never a stop. No message is silently duplicated,
+  retried, reinterpreted or converted into a command; no provider item is acted on after it
+  changed.
+- **State ownership:** The provider owns its inbox items and running turn. This service owns
+  the local deferred message, session lock, turn marker and idempotency claim; surfaces own
+  only the bound row/handle and the typed replacement text.
+- **Last verified:** 2026-12-16 against branch `opencode-parity-2026-12-14`; queue and
+  interrupt decision tables, both-surface contract suites and the live queue-race replay
+  (`tests/live/test_opencode_queue_race.py`) pass. Positive command execution remains not
+  covered by design.
+
+## WF-OC-004 — OpenCode host pairing
+
+- **Entry:** Settings on both surfaces under **OpenCode Remote Control** (Telegram
+  `/settings` and terminal `F2`), with `/pair` as a shortcut to the same use case;
+  `application/host_remote_control.py` (`HostPairingService`, shared
+  `opencode_pairing_*` policy/labels), `ports/host_pairing.py` and
+  `adapters/agents/opencode/pairing.py`.
+- **Preconditions:** OpenCode 2's shared background service may or may not exist; its config
+  (`$XDG_CONFIG_HOME/opencode/service.json`), recorded state
+  (`$XDG_STATE_HOME/opencode/service.json`) and fixed loopback listener are read independently.
+  A local pairing link requires an enabled, verified-serving shared service. Internet exposure
+  is product-held: `REMOTE_EXPOSURE_QUALIFIED = False` until the separate OD-11 disposable-host
+  check is performed and reviewed.
+- **Scope verdict:** Host pairing reaches only sessions owned by the shared OpenCode service.
+  A paired host client cannot control a managed session on this service's owned per-session
+  server: reconstructed history/active/ask entries are read-only, replying with the owned ask
+  id answers 404, replying with the reconstructed id answers 204 without settling the owned ask
+  or pane, and a shared prompt starts a separate engine. Managed-phone parity is **held**, not
+  proven; moving managed sessions onto the shared daemon, forwarding an owned server password
+  or starting a public listener are rejected designs. Measured in
+  `docs/acceptance-opencode-pairing-scope.md`.
+- **Steps:**
+  1. Read independent facts — configured (`enabled`/`disabled`/`unreadable`), availability
+     (serving/stopped/absent/foreign listener/unreadable, with recorded identity verified
+     through a bounded loopback `/api/info` probe), remote route (`none`/`configured`/`broken`/
+     `unreadable`) — and derive one truthful state: running, stopped, disabled in OpenCode
+     settings, OpenCode not installed, port held by another process, remote route broken or
+     unreadable. A stored remote object alone is a broken route, never a working route; an
+     unreadable state is not shown as off.
+  2. Both surfaces render the same line, host-scope statement and state note. A loopback link
+     is labelled local-only and never a working phone connection; link redemption (single use,
+     five minutes) is distinguished from granted client access (about 400 days, survives
+     stopping/restarting the service, ended only by revocation).
+  3. Offer only the actions the reading allows: Start shared service (only when configured
+     enabled and stopped; never overrides OpenCode's disabled setting), Stop shared service,
+     Mint local-only link, Disable remote route, Revoke paired clients. Internet exposure is
+     withheld while unqualified and offered only after a fresh non-default confirmation on every
+     call once qualified. Every guarded transition has its own confirmation naming
+     consequences with a Cancel path; a stale confirmation is rejected from a reading snapshot
+     rather than re-proposed.
+  4. Confirmations re-read the current state under the in-process and cross-process lock,
+     refuse a changed state without claiming a key or mutating, then perform the provider
+     operation and re-read its postcondition. Cancel claims nothing and invokes nothing.
+  5. A minted link is delivered once through the existing protected path: one barless Telegram
+     message with no keyboard/edit/retry, or an ephemeral console modal with no snapshot,
+     history, log or announcement. The link is never in `repr`, logs, exception text, durable
+     callbacks or retained evidence; the adapter accepts only the expected `/auth/connect/`
+     route.
+- **Commands and provider operations:** Start/stop use `opencode service start|stop`; route
+  disablement uses `opencode service set remote false` (and restarts a running service so a
+  live tunnel closes); client revocation uses `opencode service unset password` then a restart
+  (or the next start), verifying the password rotated and the old credential now fails with
+  401. Stopping the process is **not** revocation: stored route, password and prior grants
+  survive a later start. The product never runs `opencode service set password <value>` (a
+  secret in argv), never starts a disabled service, never overrides a foreign listener or
+  unreadable state, never runs `opencode pair --remote --yes` while exposure is unqualified,
+  and never runs `opencode pair` against an owned per-session server for host pairing.
+  Provider children get an allowlisted environment and bounded output; the recorded service
+  password is only sent to a loopback URL and never copied or logged.
+- **Postconditions:** Both surfaces show the same verified status/route and offered actions;
+  each accepted transition is confirmed by re-read; a failed remote attempt rolls back route
+  and client credentials or reports that cleanup could not be verified; stopping does not
+  claim revocation; revocation is distinct from stopping and from disabling the route.
+- **Side effects:** One confirmed shared-service operation or link mint; at most one protected
+  link delivery. No change to the owner's OpenCode configuration apart from the explicit
+  route/password operation performed, and no managed session is moved to that service.
+- **Failure states and unavailable paths:** Disabled configuration, foreign listener, broken
+  route, unreadable state, missing executable/service, lock busy, stale reading, unconfirmed
+  action, provider mutation failure and cleanup failure each refuse by name without a false
+  success. Managed-phone parity and external internet reachability are unavailable/held;
+  internet exposure is withheld until OD-11 qualifies it. A physical phone demo remains a
+  separate owner-action item (OD-3).
+- **Retention:** No pairing code, link, password or token is stored by this project or written
+  to logs/callbacks/snapshots; the console modal is memory-only. OpenCode itself keeps
+  `service.json` and granted client state; the service's rotation changes its password. This
+  project keeps only ordinary idempotency rows for claimed confirmations.
+- **Confirmation and invariants:** Every mutating action except the local link mint requires a
+  fresh explicit confirmation naming its consequence; exposure requires a fresh confirmation
+  every time and is currently withheld; Cancel mutates nothing; stale/changed readings never
+  proceed. Nothing here exposes a listener, copies a credential or claims reachability from a
+  URL name.
+- **State ownership:** OpenCode owns its shared service configuration, route, password and
+  granted clients. This service owns only the reading, confirmation/handle state and the
+  claimed action row; no separate copy of the service state is stored.
+- **Last verified:** 2026-12-16 against branch `opencode-parity-2026-12-14`; local
+  unit/frontend/security/e2e suites and the isolated bubblewrap live scope/revocation probes
+  pass. The OD-11 external disposable-host check and revocation receipt remain outstanding;
+  exposure stays disabled in the product.
+
+## WF-OC-005 — Opt-in OpenCode account limits
+
+- **Entry:** Shared Settings row **OpenCode limits** on both surfaces (Telegram
+  `/settings` → Usage limits, terminal `F2` → Settings) through
+  `application/limits_source.py`; preference `limits.opencode_limits_source` in `config.toml`
+  (`"off"` default, optional, closed set `off` or `usage-api`) through `config.py`; readers
+  `adapters/agents/opencode/usage.py` (`OpenCodeLimitsSource`,
+  `OpenCodeAccountLimitsReader`); shared limit renderers
+  `application/session_views.py`/`adapters/{telegram,tui}`; `doctor`'s
+  `opencode_limits_source` line; opt-in live probe
+  `tests/live/test_opencode_metered_read.py`.
+- **Preconditions:** The preference is off unless the owner turns it on. Turning it on asks a
+  confirmation on both surfaces (label reads `on (unqualified: no measured sample; limits stay
+  withheld)` while the gate is false). There is no authorized measured sample: the OD-10
+  read-only check is blocked and no live receipt exists; the product gate
+  `METERED_SHAPE_QUALIFIED = False` withholds all unmeasured windows from normal display and
+  decisions.
+- **Steps:**
+  1. While the switch is `off`, the service reads no OpenCode shared-service state and makes
+     no account request; the OpenCode row still appears reading `off in Settings` beside other
+     providers' rows. Session context stays a separate local read: the newest counted assistant
+     token total from `opencode.db`'s `session_message`/`session` tables, opened read-only.
+  2. While the switch is on but the metered shape is unqualified, the product route returns
+     `LimitsAbsence.UNQUALIFIED` (`unqualified` on both surfaces) and makes zero account
+     requests. Turning the switch off again restores the off row and leaves other providers
+     untouched.
+  3. Once a separately authorized measured sample qualifies the shape, the account reader
+     would read the running shared service's 0600 state record, require a loopback URL, verify
+     its identity through `/api/info` (pid/version), then issue one bounded, unredirected GET to
+     `/api/experimental/usage/limits`, memoized at most once per minute per reader. `data:
+     null` becomes `NO_READING` with sign-in; missing, partial, unknown, malformed, denied,
+     timed-out or faulted answers become `UNREADABLE`; expired meters/budgets are dropped
+     rather than shown; nothing is estimated or invented.
+  4. Qualified readings render source (`via OpenCode API`), freshness (`as of …`), each
+     window's used percent and reset on both surfaces, preserving neighbour rows and off/
+     unreadable states. The reader never reads or copies the Console workspace login, never
+     starts the shared service, changes no OpenCode setting and spends no quota. The OD-10 probe
+     is a separate explicit opt-in path (`RA_OC_READ_METERED_LIMITS=1` with the live flag) that
+     calls the reader's `probe()` and writes a sanitized receipt marked `qualified: false` and
+     `live: false`; it must not be repeated as a substitute for qualification.
+  5. No OpenCode limit screen or terminal stop evidence has been captured, so OpenCode declares
+     no `limit_screen` and no limit-reached event; failed/interrupted events, near-full/stale/
+     absent readings and quoted limit messages create no inferred stop. The existing once-only
+     lift path (matching stop/window/fresh reset, switch/lock/fresh-composer guards, claim
+     before typing, no blind retry) is unchanged; a time-controlled OpenCode replay proves one
+     delivery across restart but a simulated lift is regression evidence only and cannot
+     qualify a measured reading.
+- **Postconditions:** Off makes no account call; on without a qualified sample reports
+  `unqualified` and makes no account call; no account identifier, credential or invented reset
+  reaches a surface or fixture; other providers' rows/decisions are unaffected.
+- **Side effects:** One preference write in `config.toml` on first Settings use; no provider
+  setting, login or credential write; bounded loopback read only when the shape is qualified.
+- **Failure states and unavailable paths:** No measured sample/OD-10 blocked → unqualified and
+  withheld; switch off → off in Settings; `data: null` → no reading/sign-in; malformed,
+  partial, denied, timeout or read fault → unreadable; stale reading dims and loses countdown;
+  missing terminal/screen evidence → no OpenCode stop or lift qualification. The Settings
+  confirmation states the unqualified state and withheld behavior explicitly; doctor reports
+  whether the switch is off or on with its cost.
+- **Retention:** The preference lives in the owner's config; readings are transient process
+  state (60 s memo); the service state record's password is never exposed; the sanitized
+  fixture and receipts contain no credentials, URLs, identifiers, transcript or raw responses.
+  No quota sample is deliberately induced and no owner login is copied or linked.
+- **Confirmation and invariants:** Enabling asks first on both surfaces; disabling asks
+  nothing; off reads nothing; unqualified windows are withheld from display, stop detection and
+  lift; no simulated or fixture reading is labelled live or qualified; source and freshness
+  travel with any qualified figure.
+- **State ownership:** The owner's config owns the preference. OpenCode's running shared
+  service owns the provider login and contacts opencode.ai; this service only reads its own
+  loopback record and documented read-only route when qualified. The local token reader owns
+  session context from `opencode.db`, read-only. Shared limit policy owns the rendered words
+  on both surfaces.
+- **Rollback:** Turn the switch off (or delete `limits.opencode_limits_source` from
+  `config.toml`) and keep other providers unchanged. Before rolling the code back below
+  0.84.0, delete `opencode_limits_source` from `[limits]` first: the Settings row writes it on
+  first use and older versions refuse an unknown config key. Re-run
+  `remote-agents install-agent-hooks --provider opencode` with the older version so its
+  generated plugin matches its parser, and expect existing OpenCode 2 sessions' new controls to
+  require a relaunch.
+- **Last verified:** 2026-12-16 against branch `opencode-parity-2026-12-14`; Tasks 5.1–5.3
+  suites, Stage 5 local gate (182 passed), wide/narrow parity and the opt-in probe marked
+  BLOCKED/unqualified. The OD-10 live metered receipt and captured stop evidence remain open
+  holds.

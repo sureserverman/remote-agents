@@ -1,0 +1,248 @@
+"""Current documents match OpenCode 2's implemented control, pairing and limit boundaries.
+
+These are documentation contracts, not feature tests. They pin the workflow index, the
+measured generation split, the doctor/install commands an operator actually has, the opt-in
+limit switch and its unqualified gate, the safe refusal paths, the commands the product never
+runs, and the rollback steps. Dated acceptance records stay historical and are only cited here.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from remote_agents.adapters.agents.opencode.server import servable_version
+from remote_agents.application.limits_source import (
+    OPENCODE_LIMITS_CONFIRM_LABEL,
+    OPENCODE_LIMITS_CONFIRM_QUESTION,
+    OPENCODE_LIMITS_SOURCE_LABELS,
+    OPENCODE_LIMITS_SOURCE_TITLE,
+)
+from remote_agents.bootstrap import _OPENCODE_PLUGIN_LINES
+from remote_agents.config import (
+    DEFAULT_OPENCODE_LIMITS_SOURCE,
+    OPENCODE_LIMITS_SOURCES,
+    read_opencode_limits_source,
+)
+from remote_agents.ports.host_pairing import REMOTE_EXPOSURE_QUALIFIED
+
+_ROOT = Path(__file__).resolve().parents[2]
+_WORKFLOWS = _ROOT / "docs" / "workflows"
+_OPENCODE = _WORKFLOWS / "opencode-control.md"
+_RUNBOOK = _ROOT / "docs" / "operator-runbook.md"
+_README = _ROOT / "README.md"
+_COMPATIBILITY = _ROOT / "docs" / "profile-compatibility.md"
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _workflow_ids(path: Path) -> list[str]:
+    return re.findall(r"^## (WF-[A-Z]+-\d{3}) — ", path.read_text(encoding="utf-8"), re.M)
+
+
+def _workflow_blocks(text: str) -> dict[str, str]:
+    blocks: dict[str, str] = {}
+    matches = list(re.finditer(r"^## (WF-[A-Z]+-\d{3}) — .*$", text, re.M))
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        blocks[match.group(1)] = text[match.start() : end]
+    return blocks
+
+
+def test_the_workflow_index_names_every_workflow_document_and_id_range() -> None:
+    index = (_WORKFLOWS / "README.md").read_text(encoding="utf-8")
+    documents = sorted(path.name for path in _WORKFLOWS.glob("*.md") if path.name != "README.md")
+
+    assert documents == ["opencode-control.md", "session-continuation.md"]
+    for name in documents:
+        assert f"]({name})" in index, f"workflow index does not link {name}"
+    assert "WF-OC-001 through WF-OC-005" in index
+    assert "WF-CONT-001 through WF-CONT-008" in index
+
+    assert _workflow_ids(_OPENCODE) == [f"WF-OC-{number:03d}" for number in range(1, 6)]
+    assert _workflow_ids(_WORKFLOWS / "session-continuation.md") == [
+        f"WF-CONT-{number:03d}" for number in range(1, 9)
+    ]
+
+
+def test_every_opencode_workflow_states_its_failure_retention_and_ownership_boundaries() -> None:
+    text = _OPENCODE.read_text(encoding="utf-8")
+    blocks = _workflow_blocks(text)
+    assert set(blocks) == {f"WF-OC-{number:03d}" for number in range(1, 6)}
+
+    required = (
+        "- **Entry:**",
+        "- **Preconditions:**",
+        "- **Steps:**",
+        "- **Postconditions:**",
+        "- **Side effects:**",
+        "- **Failure states",
+        "- **Retention:**",
+        "- **Confirmation",
+        "- **State ownership:**",
+        "- **Last verified:**",
+    )
+    for workflow_id, block in blocks.items():
+        for heading in required:
+            assert heading in block, f"{workflow_id} is missing {heading!r}"
+
+
+def test_documented_doctor_install_and_limit_commands_match_the_real_sources() -> None:
+    docs = {
+        name: _flat(raw)
+        for name, raw in (
+            ("README", _README.read_text(encoding="utf-8")),
+            ("runbook", _RUNBOOK.read_text(encoding="utf-8")),
+            ("workflow", _OPENCODE.read_text(encoding="utf-8")),
+            ("compatibility", _COMPATIBILITY.read_text(encoding="utf-8")),
+        )
+    }
+    for name, text in docs.items():
+        assert "install-agent-hooks --provider opencode" in text, name
+        assert "opencode_plugin" in text, name
+        assert "opencode_limits_source" in text, name
+    assert "install-agent-hooks --provider opencode --remove" in docs["runbook"]
+    assert "remote-agents doctor --json" in docs["runbook"]
+
+    for line in _OPENCODE_PLUGIN_LINES.values():
+        assert line in docs["runbook"] or line in docs["workflow"], line
+    assert "not ours" in docs["runbook"] or _OPENCODE_PLUGIN_LINES["not_ours"] in docs["runbook"]
+    assert "not ours" in docs["workflow"] or _OPENCODE_PLUGIN_LINES["not_ours"] in docs["workflow"]
+
+    assert OPENCODE_LIMITS_SOURCES == ("off", "usage-api")
+    assert DEFAULT_OPENCODE_LIMITS_SOURCE == "off"
+    assert "`off`" in docs["workflow"] and "`usage-api`" in docs["workflow"]
+    assert "limits.opencode_limits_source" in docs["workflow"]
+    assert "closed set `off` or `usage-api`" in docs["workflow"]
+    assert "`limits.opencode_limits_source`" in docs["compatibility"]
+    assert OPENCODE_LIMITS_SOURCE_TITLE in docs["runbook"]
+    assert OPENCODE_LIMITS_SOURCE_TITLE in docs["workflow"]
+    assert OPENCODE_LIMITS_SOURCE_LABELS["off"] == "off"
+    assert "unqualified" in OPENCODE_LIMITS_SOURCE_LABELS["usage-api"]
+    assert OPENCODE_LIMITS_CONFIRM_LABEL == "Yes, turn on OpenCode limits"
+    assert OPENCODE_LIMITS_CONFIRM_QUESTION.startswith("Turn on OpenCode limits?")
+    assert "unqualified" in docs["workflow"].lower()
+    assert "blocked" in docs["workflow"].lower()
+    # The switch is a real config key read from the file and is off by default.
+    assert "opencode_limits_source" in (_ROOT / "src" / "remote_agents" / "config.py").read_text(
+        encoding="utf-8"
+    )
+    assert read_opencode_limits_source(_ROOT / "pyproject.toml") == "off"
+
+
+def test_documented_generation_claims_match_the_provider_rule() -> None:
+    workflow = _OPENCODE.read_text(encoding="utf-8")
+    assert "v2.5.1" in workflow
+    assert "OpenCode 1" in workflow
+    assert "v1" in workflow.lower()
+    assert servable_version("2.5.1") is True
+    assert servable_version("opencode 2.5.1") is True
+    assert servable_version("1.18.16") is False
+    assert servable_version(None) is False
+    assert "v2" in workflow and "--standalone" in workflow
+    assert "2.x" not in workflow
+
+
+def test_current_claims_about_opencode_permanent_gaps_and_stale_buttons_are_corrected() -> None:
+    documents = {
+        name: _flat(raw)
+        for name, raw in (
+            ("README", _README.read_text(encoding="utf-8")),
+            ("runbook", _RUNBOOK.read_text(encoding="utf-8")),
+            ("workflow", _OPENCODE.read_text(encoding="utf-8")),
+            ("compatibility", _COMPATIBILITY.read_text(encoding="utf-8")),
+        )
+    }
+    retired = (
+        "OpenCode publishes no rate limits at all",
+        "OpenCode publishes none, ever",
+        "so it gets no row",
+        "a form's first four options plus Dismiss",
+        "Pairing with internet access is a separate press behind",
+        "a stale press answers nothing",
+        "OpenCode and Cursor publish no rate limits",
+        "its `completed` carries no closing sentence — the event",
+        "no closing sentence — the event it comes from has no field",
+    )
+    joined = "\n".join(documents.values())
+    for phrase in retired:
+        assert phrase not in joined, f"a current document still makes the retired claim: {phrase}"
+
+    # The corrected claims are present with their qualifying generation or bound.
+    assert "OpenCode 1" in documents["README"]
+    assert "no closing sentence" in documents["README"]
+    assert "bounded final words" in documents["README"]
+    assert "OpenCode 1's `completed` carries no closing sentence" in documents["runbook"]
+    assert "refuses by name" in documents["README"]
+    assert "exact pending request" in documents["README"]
+    assert "stale or changed request refuses by name" in documents["compatibility"]
+
+
+def test_documented_safe_refusal_paths_and_never_run_commands_are_pinned() -> None:
+    workflow = _flat(_OPENCODE.read_text(encoding="utf-8")).replace("**", "").lower()
+    runbook = _flat(_RUNBOOK.read_text(encoding="utf-8")).replace("**", "").lower()
+    readme = _flat(_README.read_text(encoding="utf-8")).replace("**", "").lower()
+
+    for phrase in (
+        "pane-only",
+        "uncertain",
+        "steer",
+        "never replaced",
+        "session.text.ended",
+        "server_unavailable",
+        "not nudged:work survived",
+        "od-13",
+    ):
+        assert phrase in workflow, phrase
+
+    assert "commands never executed" in workflow
+    for phrase in (
+        "never runs `opencode service set password",
+        "never starts a disabled service",
+        "never overrides a foreign listener",
+        "never runs `opencode pair --remote --yes`",
+        "never starts the shared service",
+        "never reads or copies the console",
+    ):
+        assert phrase in workflow, phrase
+    assert "commands never executed" in workflow or (
+        "command route was measured and is not" in workflow
+    )
+    assert "`/` line is refused" in workflow
+    assert "positive command case is" in workflow and "not covered" in workflow
+
+    assert REMOTE_EXPOSURE_QUALIFIED is False
+    for text in (workflow, runbook, readme):
+        assert "withheld" in text and "exposure" in text
+    assert "managed-phone parity" in workflow and "held" in workflow
+    assert "stopping" in workflow and "not revocation" in workflow
+    assert "disable remote route" in workflow or "route disablement" in workflow
+
+    assert "terminal failure" in workflow and "unclaimed" in workflow
+    assert "no opencode stop/lift is inferred" in workflow or "no opencode stop" in workflow
+    assert "zero account requests" in workflow
+    assert "makes zero account requests" in runbook or "zero account requests" in runbook
+    assert "off in settings" in workflow.lower()
+    assert "unqualified" in workflow
+
+
+def test_plugin_reinstall_session_handling_and_rollback_are_documented() -> None:
+    workflow = _flat(_OPENCODE.read_text(encoding="utf-8"))
+    runbook = _flat(_RUNBOOK.read_text(encoding="utf-8"))
+    compatibility = _flat(_COMPATIBILITY.read_text(encoding="utf-8"))
+
+    for text in (workflow, runbook):
+        assert "already running keep the plugin" in text or "already-running session" in text
+        assert "0.84.0" in text
+        assert "opencode_limits_source" in text
+        assert "install-agent-hooks --provider opencode" in text
+        assert "relaunch" in text.lower() or "relaunched" in text.lower()
+    assert "delete `opencode_limits_source`" in workflow
+    assert "delete `opencode_limits_source`" in runbook
+    assert "with the older version" in workflow
+    assert "with the older version" in runbook
+    assert "with the older version" in compatibility
+    assert "opencode_plugin" in compatibility
+    assert "out of date (run remote-agents install-agent-hooks)" in compatibility

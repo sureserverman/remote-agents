@@ -139,7 +139,9 @@ An inherited legacy source without a preset falls back to the current default. A
 running conversation is reused only when its pane and project/profile ownership are verified;
 unavailable or unreadable pane evidence holds without changing its preset. Unknown stored metadata is shown
 as unknown; it is never displayed as a fabricated default. Invalid values or an override for
-a provider without this capability refuse before a new pane. Stale buttons re-check capability.
+a provider without this capability refuse before a new pane. Stale buttons re-check capability;
+an OpenCode 2 ask additionally binds the exact request and displayed payload, so a changed,
+missing or replaced request refuses by name without settling a newer one.
 
 The stored value describes the requested launch configuration. Native in-pane edits are not
 tracked, and a managed policy may constrain or refuse a requested mode. An older CLI that
@@ -372,3 +374,87 @@ whether this host is enrolled — the preference outlives the daemon that serves
 it is not reported as off. `link broken` means the daemon answered and said its own connection
 to the relay is broken. `unreachable` means `codex` did not answer at all, which on a host
 without it installed is every path at once.
+
+## OpenCode 2 control and host pairing
+
+The full contracts are [OpenCode 2 control](workflows/opencode-control.md) (`WF-OC-001` through
+`WF-OC-005`). Measured on `opencode v2.5.1`; OpenCode 1 keeps its earlier plugin behaviour and
+gains no owned server, turn markers, remote ask answering, provider queue, interrupt or host
+pairing. The acceptance records are `docs/acceptance-2026-12-14-opencode-events.md`,
+`docs/acceptance-2026-12-16-opencode-queue.md`,
+`docs/acceptance-2026-12-16-opencode-commands-not-routed.md`,
+`docs/acceptance-opencode-pairing-scope.md` and
+`docs/acceptance-opencode-metered-limits.md`.
+
+- **Owned server and capability declarations.** OpenCode 2 sessions launch on per-session
+  `opencode serve` instances this service owns: a loopback ephemeral port, a minted
+  `OPENCODE_PASSWORD` in the server and pane environment (never argv), readiness through
+  authenticated `/api/info`, a 0600 state record per session and a per-session cross-process lock.
+  Server, ask-control and host-pairing factories are declared through the provider's runtime
+  descriptor; a v1 or unprobed version gets none of them. Fallback to `--standalone` remains
+  when no server can start; an existing owned record that cannot be verified holds the launch
+  (`SERVER_UNAVAILABLE`) rather than opening a second engine. Sessions launched before this
+  build on `--standalone` keep pane and relay use but expose no remote request/queue/interrupt
+  controls until restarted as a new managed session.
+- **Request review and turn outcomes.** A permission ask shows the complete command and any
+  persistent grant pattern before Allow once / Always allow / Reject; oversized or unfaithful
+  renderings offer only the pane. A form shows every field with paging, option descriptions and
+  custom entry, Review/Submit/Dismiss; multi-select and unobserved field types stay pane-only.
+  Every press or typed answer re-reads the exact request and displayed payload — a stale or
+  changed request refuses by name and never settles a replacement. Request payloads stay in
+  memory rather than SQLite callbacks. OpenCode 2 sends completion with bounded final words,
+  asks with their question/command detail, and a separate `interrupted` kind; a failed turn ends
+  its marker with no notice (terminal failure unclaimed) and no limit kind is reported.
+  Conversation marks are written at turn start and completion so a first-turn loss recovers;
+  recovery reattaches surviving owned work and holds on ambiguity, wrong folder, failed record
+  write, unreadable sibling or failed probe. An unsent draft is lost with a lost tmux server and
+  is not stored or restored (OD-13, 2026-12-16).
+- **Relay, provider queue, interrupt and commands.** The local deferred message and OpenCode's
+  provider inbox are shown separately and never mirrored. Cancel re-reads id, delivery and whole
+  text; because OpenCode answers 204 even for an unavailable or delivered item, a delete's
+  success is reported `uncertain`, never cancelled, and replacement is withheld whole with the
+  owner's text kept. A `steer` item is never replaced. Interrupt is offered before the stops
+  only for a verified running turn bound to its marker start time and reports only the
+  provider's own confirmation; it keeps the session running. OpenCode 2.5.1's command route was
+  measured and is not routed (no immutable identifier, a project template can shadow a built-in
+  name, and a 204 proves neither completion nor a clear composer); a `/` line is refused on the
+  provider replacement route, and no surface offers a command row or text-to-command path.
+- **Host pairing scope.** Settings shows **OpenCode Remote Control** on both surfaces, with
+  `/pair` as the shortcut. The verified reading separates configured state, service
+  availability/identity and remote route; disabled, foreign-listener, broken-route and
+  unreadable are never shown as off. Host pairing reaches only sessions owned by the shared
+  OpenCode service — a paired client sees reconstructed history/active/ask entries for managed
+  owned roots, but cannot answer or steer the owned server's live ask or pane. Managed-phone
+  parity is **held** pending a reviewed architecture change; moving managed sessions to the
+  shared daemon, forwarding an owned server password or exposing a public listener is rejected.
+  A local link is labelled local-only, delivered once through the protected path or ephemeral
+  console modal, and expires in five minutes; granted client access lasts about 400 days and
+  survives stopping/restarting the service. Start/stop, local link, route disablement and client
+  revocation are separate confirmed actions with stale-reading rejection and no-op Cancel.
+  Stopping is not revocation: route disablement uses `opencode service set remote false`
+  (restarting a serving service), and revocation uses `opencode service unset password` then a
+  restart, verifying old credentials fail. The product never runs `opencode service set
+  password <value>`, never starts a disabled service, never overrides a foreign listener or
+  unreadable state, and never runs `opencode pair --remote --yes` while exposure is withheld.
+  Internet exposure is held (`REMOTE_EXPOSURE_QUALIFIED = False`) until the separate disposable-
+  host check and revocation receipt are qualified; the physical phone demo remains separate
+  (OD-3).
+- **Opt-in account limits.** `limits.opencode_limits_source` is `off` by default and closed to
+  `off|usage-api`, with a shared Settings row and confirmation. Off reads no service state and
+  makes no request; on currently reports `unqualified` and still makes no account request
+  because `METERED_SHAPE_QUALIFIED = False` — the OD-10 metered sample is blocked/unqualified.
+  The local session context reader stays read-only on `opencode.db`; a qualified account reader
+  would only ask the already-running shared service's loopback read-only limits route, never
+  starting it, copying the Console login or changing provider settings. No OpenCode limit
+  screen or terminal stop evidence exists, so no stop/lift is inferred; a simulated lift is
+  regression evidence only. Before rolling back below 0.84.0 delete `opencode_limits_source`
+  from `[limits]` first, and re-run `remote-agents install-agent-hooks --provider opencode`
+  with the older version so its generated plugin matches its parser.
+- **Doctor and reinstall after upgrade.** Run `remote-agents install-agent-hooks --provider
+  opencode` after upgrading, then check `remote-agents doctor --json`: `opencode_plugin` reads
+  `OpenCode plugin current`, `OpenCode plugin out of date (run remote-agents install-agent-hooks)`
+  or a `not ours` refusal naming the path; `opencode_limits_source` reports `off` or the opt-in
+  cost. Both are plain data and do not move `healthy`. Existing OpenCode processes keep the
+  plugin they loaded until restarted; new sessions load the reinstalled one. Removal
+  (`--remove`) deletes the generated file only when it carries this project's marker and
+  restores `opencode.json` byte for byte.
