@@ -110,6 +110,7 @@ from remote_agents.application.early_reset_setting import (
     next_early_reset_notice,
 )
 from remote_agents.application.host_remote_control import (
+    OPENCODE_PAIRING_SCOPE,
     OPENCODE_PAIRING_STATE_NOTES,
     OPENCODE_PAIRING_TITLE,
     PairingAction,
@@ -944,10 +945,6 @@ class SettingsScreen(ChoiceScreen):
             reading = self._opencode_pairing.value
             actions = opencode_pairing_actions(reading)
             if not actions:
-                from remote_agents.application.host_remote_control import (
-                    OPENCODE_PAIRING_SCOPE,
-                )
-
                 self.announce(
                     f"{opencode_pairing_line(reading)}. "
                     f"{OPENCODE_PAIRING_STATE_NOTES[reading.state]} "

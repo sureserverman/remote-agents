@@ -397,17 +397,11 @@ class OpenCodePairing:
                 # by Start; an unreadable file is refused before touching the provider.
                 return False
             before = await self.reading()
-            if (
-                before.configured is ServiceConfiguration.ENABLED
-                and before.availability is ServiceAvailability.SERVING
-                and before.identity_verified
-            ):
+            if before.configured is not ServiceConfiguration.ENABLED:
+                return False
+            if before.availability is ServiceAvailability.SERVING and before.identity_verified:
                 return True
             if before.availability is not ServiceAvailability.STOPPED:
-                if before.availability is ServiceAvailability.FOREIGN_LISTENER:
-                    return False
-                if before.availability is ServiceAvailability.ABSENT:
-                    return False
                 return False
             status, _output = await self._run("service", "start")
             if status != 0:
@@ -744,10 +738,15 @@ def _run_sync(
 
 
 def _acquire_lock(path: Path) -> int | None:
-    directory = open_private_directory(path.parent)
-    if directory is None:
-        return None
+    parent = path.parent
     try:
+        if parent.is_symlink():
+            return None
+        if not parent.exists():
+            if open_private_directory(parent) is None:
+                return None
+        elif not parent.is_dir():
+            return None
         descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
