@@ -152,7 +152,7 @@ def test_the_documented_sample_round_trips_with_scope_units_and_resets(
         "rolling",
         "weekly",
         "monthly",
-        "budget-synthetic",
+        "Console budget",
     ]
     assert [window.used_percent for window in answer.windows] == [12.5, 61.0, 40.0, 25.0]
     assert answer.windows[0].resets_at == datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
@@ -252,7 +252,7 @@ def test_a_lapsed_meter_is_dropped_and_all_lapsed_is_no_reading(tmp_path: Path) 
     assert [window.label for window in answer.windows] == [
         "weekly",
         "monthly",
-        "budget-synthetic",
+        "Console budget",
     ]
 
     for meter in document["data"]["go"].values():

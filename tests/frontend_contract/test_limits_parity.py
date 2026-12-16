@@ -237,6 +237,60 @@ def _spent() -> tuple[LimitRow, ...]:
     )
 
 
+def _opencode_windows() -> tuple[UsageWindow, ...]:
+    return (
+        UsageWindow("rolling", 12.0, _in(timedelta(hours=1))),
+        UsageWindow("weekly", 61.0, _in(timedelta(days=2))),
+        UsageWindow("monthly", 40.0, _in(timedelta(days=10))),
+        UsageWindow("Console budget", 25.0, _in(timedelta(days=5))),
+    )
+
+
+def _opencode_account() -> tuple[LimitRow, ...]:
+    return limit_rows(
+        (
+            AgentLimits(
+                ProfileId("opencode"),
+                _opencode_windows(),
+                observed_at=datetime.now(UTC),
+                stale_source="OpenCode API",
+                live=True,
+            ),
+        ),
+        (ProfileId("opencode"),),
+    )
+
+
+def _opencode_stale() -> tuple[LimitRow, ...]:
+    observed = datetime.now(UTC) - timedelta(hours=2, minutes=5)
+    return limit_rows(
+        (
+            AgentLimits(
+                ProfileId("opencode"),
+                _opencode_windows(),
+                observed_at=observed,
+                stale_source="OpenCode API",
+                live=True,
+            ),
+        ),
+        (ProfileId("opencode"),),
+    )
+
+
+def _opencode_off_beside_unknown() -> tuple[LimitRow, ...]:
+    return limit_rows(
+        (
+            AgentLimits(ProfileId("codex"), absence=LimitsAbsence.UNREADABLE),
+            AgentLimits(
+                ProfileId("opencode"),
+                absence=LimitsAbsence.NOT_REPORTED,
+                note=LimitsNote.OFF,
+            ),
+        ),
+        (ProfileId("codex"), ProfileId("opencode")),
+    )
+
+
 def _plain(markup: str) -> str:
     return unescape(re.sub(r"<[^>]+>", "", markup))
 
@@ -386,6 +440,9 @@ SCENARIOS = {
     "spent": _spent,
     "cursor through grok": _cursor_through_grok,
     "grok unreadable": _grok_unreadable,
+    "opencode account": _opencode_account,
+    "opencode stale": _opencode_stale,
+    "opencode off beside other": _opencode_off_beside_unknown,
 }
 
 #: The terminal's stacked layout and its one-line layout. The bot has one layout, so the width
@@ -435,6 +492,10 @@ def test_limits_parity_the_scenarios_carry_every_kind_of_fact() -> None:
         "codex: as of 2h",
         "cursor-agent: as of 2h",
         "cursor-agent: via Grok usage",
+        "opencode: via OpenCode API",
+        "opencode: as of 2h",
+        "rolling: label, bar and 12%",
+        "Console budget: label, bar and 25%",
     ):
         assert any(kind in name for name in names), f"no scenario carries: {kind}"
 
@@ -474,6 +535,14 @@ def test_limits_parity_neither_surface_says_what_the_other_withholds(
     assert re.search(r"↻ \S|[▲▼┃]", stale) is None, "a stale reading still counts down or paces"
     assert re.search(r"(?<!\w)(?:3d|12d)(?!\w)", stale) is None, "a stale reading counts down"
     assert "opencode" not in render(_absences(), width), "a provider with no limits has a row"
+    opencode_stale = render(_opencode_stale(), width)
+    assert re.search(r"↻ \S|[▲▼┃]", opencode_stale) is None, (
+        "a stale OpenCode reading still counts down or paces"
+    )
+    assert re.search(r"(?<!\w)(?:1h|2d|10d|5d)(?!\w)", opencode_stale) is None
+    off = render(_opencode_off_beside_unknown(), width)
+    assert "opencode" in off and "off in Settings" in off
+    assert "codex" in off and "unreadable" in off
 
 
 @pytest.mark.parametrize("surface, render", SURFACES)

@@ -453,8 +453,9 @@ def _account_windows(data: object, *, now: object = None) -> tuple[UsageWindow, 
     budgets = data.get("budgets")
     if not isinstance(budgets, list):
         raise ValueError("budgets must be a list")
-    for budget in budgets:
-        window = _budget_window(budget, now=now)
+    for index, budget in enumerate(budgets, start=1):
+        label = "Console budget" if len(budgets) == 1 else f"Console budget {index}"
+        window = _budget_window(budget, label=label, now=now)
         if window is not None:
             windows.append(window)
     return tuple(windows)
@@ -478,10 +479,10 @@ def _meter_window(label: str, meter: object, *, now: object = None) -> UsageWind
     return _window(label, percent, resets_at, now=now)
 
 
-def _budget_window(budget: object, *, now: object = None) -> UsageWindow | None:
+def _budget_window(budget: object, *, label: str, now: object = None) -> UsageWindow | None:
     if not isinstance(budget, dict):
         raise ValueError("budget must be an object")
-    label = budget.get("id")
+    identifier = budget.get("id")
     limit = budget.get("limit")
     spent = budget.get("spent")
     resets_at = _epoch_millis(budget.get("resetsAt"))
@@ -493,8 +494,8 @@ def _budget_window(budget: object, *, now: object = None) -> UsageWindow | None:
     picked = budget.get("picked")
     shared = budget.get("shared")
     if (
-        not isinstance(label, str)
-        or not label
+        not isinstance(identifier, str)
+        or not identifier
         or not isinstance(limit, int | float)
         or isinstance(limit, bool)
         or not _finite(limit)

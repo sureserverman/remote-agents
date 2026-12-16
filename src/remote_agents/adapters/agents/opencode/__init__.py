@@ -114,6 +114,11 @@ def descriptor(
     `remote_control` stays a declared `None`: OpenCode has no host-level toggle (DEC-061 --
     absence is declared, never invented).
 
+    `limit_screen` stays a declared `None`: no terminal-failure or quota-stop screen was
+    measured for OpenCode, so no inferred stop is admitted from its pane. The account route's
+    documented meter has a `limited` flag, but the reader maps only measured fields and no
+    terminal-failure claim replaces captured evidence.
+
     `trust_dialog` stays a declared `None` too, and it is the one absence with a keypress behind
     it: OpenCode raises no folder-trust question on any host measured (fourteen seconds, twice,
     into a directory it had never been asked about -- `docs/acceptance-2026-09-09-trust-dialogs.md`
