@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from html import unescape
 from uuid import UUID
 
-from backends import SessionUseCaseDouble, backend_for
+from backends import FakeHostPairingService, SessionUseCaseDouble, backend_for
 from fake_telegram import FakeChat
 
 from remote_agents.adapters.sqlite.callback_state_store import SQLiteCallbackStateStore
@@ -32,7 +32,6 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
-from remote_agents.ports.host_pairing import PairingLink, PairingReading, PairingState
 
 OWNER = 7
 CHAT = 11
@@ -114,24 +113,11 @@ async def test_a_pairing_link_goes_out_protected_and_is_never_edited(tmp_path) -
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     sent: list[dict] = []
 
-    class Pairing:
-        async def reading(self):
-            return PairingReading(PairingState.SERVING, remote_route=False)
-
-        async def pair(self, *, remote):
-            return PairingLink("http://127.0.0.1:49374/auth/connect/redacted")
-
-        async def enable(self):
-            return True
-
-        async def disable(self):
-            return True
-
     boundary = build_private_bot(
         OWNER,
         CHAT,
         callbacks=_store(tmp_path),
-        backend=replace(backend_for(), host_pairing=Pairing()),
+        backend=replace(backend_for(), host_pairing=FakeHostPairingService()),
     )
 
     async def send_apart(_bot, arguments):
@@ -141,7 +127,7 @@ async def test_a_pairing_link_goes_out_protected_and_is_never_edited(tmp_path) -
     boundary.view.send_apart = send_apart
     await boundary.pair_command(chat.message_update("/pair"), None)
     anchor = chat.content_messages[0].message_id
-    await boundary.callback(chat.press(_token(chat.messages[anchor], "Pair a phone")), None)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "local-only link")), None)
 
     links = [item for item in sent if "auth/connect" in item["text"]]
     assert len(links) == 1

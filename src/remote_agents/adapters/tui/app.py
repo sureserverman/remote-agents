@@ -64,6 +64,8 @@ from remote_agents.adapters.tui.screens.confirm import (
     ConfirmScreen,
     HostPairingCodeModal,
     HostRemoteControlDirectionModal,
+    OpenCodePairingActionModal,
+    OpenCodePairingLinkModal,
 )
 from remote_agents.adapters.tui.screens.dashboard import SETTINGS_KEY
 from remote_agents.adapters.tui.screens.launch import ProjectsScreen
@@ -86,6 +88,7 @@ from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_TITLE,
     HostRemoteControlCommand,
     PairCommand,
+    PairingAction,
 )
 from remote_agents.application.permission_apply import permissions_notice
 from remote_agents.application.profiles import ProfileAvailability
@@ -138,6 +141,7 @@ from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.ports.agent_usage import ContextWindow
 from remote_agents.ports.console import StatusBarPalette
+from remote_agents.ports.host_pairing import PairingLink, PairingReading
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
 from remote_agents.ports.session_store import FreshOrigin
 from remote_agents.ports.state_events import StoreChanged, Unsubscribe
@@ -2285,6 +2289,26 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         the caller is a screen handler on its own pump (DEC-068), never a binding body.
         """
         return await self.push_screen_wait(HostRemoteControlDirectionModal(directions, explanation))
+
+    async def ask_for_opencode_pairing_action(
+        self, reading: PairingReading, actions: tuple[PairingAction, ...]
+    ) -> PairingAction | None:
+        """Ask which OpenCode pairing action; guarded actions confirm separately afterwards."""
+        try:
+            return await self._ask(OpenCodePairingActionModal(reading, actions)).wait()
+        except WorkerCancelled:
+            return None
+        except WorkerFailed as failure:
+            raise failure.error from None
+
+    async def show_opencode_pairing_link(self, link: PairingLink, *, remote: bool) -> None:
+        """Show one OpenCode pairing link in an ephemeral modal and forget it on dismissal."""
+        try:
+            await self._ask(OpenCodePairingLinkModal(link, remote=remote)).wait()
+        except WorkerCancelled:
+            return
+        except WorkerFailed as failure:
+            raise failure.error from None
 
     async def pair_host_remote_control(self, screen: DashboardScreen) -> None:
         """Mint one pairing code for one owner press and put it on screen once.

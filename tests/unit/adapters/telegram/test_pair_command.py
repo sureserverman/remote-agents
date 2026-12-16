@@ -1,49 +1,45 @@
-"""The bot's /pair screen: the reading, the two switches, and one link that is shown once.
+"""The bot's OpenCode pairing screen and Settings row: verified reading, guarded actions,
+local-only versus phone wording, and one protected link shown once.
 
-The pairing port is faked, so these assert this surface's decisions: which action each reading
-offers, that the exposure sentence stands between the owner and `--remote`, that a link is shown
-once and never repeated, and that a host with no pairing says so rather than offering a button.
+The pairing use case is faked with the same propose/confirm shape as `HostPairingService`, so
+these assert this surface's decisions: the shared action set, each guarded transition's
+separate confirmation, the exposure wording every time, that Cancel changes nothing, and that
+a loopback link is never offered as a working phone connection.
 """
 
 from __future__ import annotations
 
-from dataclasses import replace
 from html import unescape
 
-from backends import backend_for
+from backends import (
+    FakeHostPairingService,
+    backend_for,
+    fake_pairing_reading,
+)
 from fake_telegram import FakeChat
 
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot
-from remote_agents.ports.host_pairing import PairingLink, PairingReading, PairingState
+from remote_agents.application.host_remote_control import (
+    OPENCODE_PAIRING_EXPOSURE_CONFIRM,
+    OPENCODE_PAIRING_GRANT_NOTE,
+    OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
+    OPENCODE_PAIRING_SCOPE,
+    OPENCODE_PAIRING_TITLE,
+    PairingAction,
+    opencode_pairing_confirm_label,
+    opencode_pairing_line,
+)
+from remote_agents.ports.host_pairing import (
+    PairingFailure,
+    PairingState,
+    RemoteRouteState,
+    ServiceAvailability,
+    ServiceConfiguration,
+)
 
 OWNER = 7
 CHAT = 11
-
-
-class _Pairing:
-    def __init__(self, state: PairingState) -> None:
-        self.state = state
-        self.enabled = 0
-        self.disabled = 0
-        self.paired: list[bool] = []
-
-    async def reading(self) -> PairingReading:
-        return PairingReading(self.state, remote_route=False)
-
-    async def enable(self) -> bool:
-        self.enabled += 1
-        self.state = PairingState.SERVING
-        return True
-
-    async def disable(self) -> bool:
-        self.disabled += 1
-        self.state = PairingState.STOPPED
-        return True
-
-    async def pair(self, *, remote: bool) -> PairingLink | None:
-        self.paired.append(remote)
-        return PairingLink("http://127.0.0.1:49374/auth/connect/redacted")
 
 
 def _record_apart(boundary) -> list[dict]:
@@ -59,7 +55,7 @@ def _record_apart(boundary) -> list[dict]:
 
 
 def _boundary(pairing: object | None):
-    return build_private_bot(OWNER, CHAT, backend=replace(backend_for(), host_pairing=pairing))
+    return build_private_bot(OWNER, CHAT, backend=backend_for(host_pairing=pairing))
 
 
 def _labels(message) -> list[str]:
@@ -80,84 +76,230 @@ async def _pair_screen(chat: FakeChat, boundary) -> int:
     return chat.content_messages[0].message_id
 
 
-async def test_a_serving_host_offers_pairing_and_a_stop() -> None:
+async def test_a_serving_host_shows_status_scope_reachability_and_the_shared_action_set() -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
-    boundary = _boundary(_Pairing(PairingState.SERVING))
+    pairing = FakeHostPairingService(fake_pairing_reading())
+    boundary = _boundary(pairing)
 
     anchor = await _pair_screen(chat, boundary)
-
+    text = unescape(chat.messages[anchor].text)
     labels = _labels(chat.messages[anchor])
-    assert any("Pair a phone" in label for label in labels)
-    assert any("Stop the service" in label for label in labels)
-    assert "running" in unescape(chat.messages[anchor].text)
+
+    assert OPENCODE_PAIRING_TITLE in text
+    assert opencode_pairing_line(pairing.current) in text
+    assert OPENCODE_PAIRING_SCOPE in text
+    assert OPENCODE_PAIRING_LOCAL_ONLY_NOTE in text
+    assert OPENCODE_PAIRING_GRANT_NOTE in text
+    assert any("local-only link" in label for label in labels)
+    assert any("Expose and pair" in label for label in labels)
+    assert any("Stop shared service" in label for label in labels)
+    assert any("Revoke paired clients" in label for label in labels)
+    assert not any("Pair a phone" in label for label in labels), (
+        "a loopback link is never labelled as a working phone connection"
+    )
 
 
-async def test_a_stopped_host_offers_only_a_start() -> None:
+async def test_a_stopped_host_offers_start_only_after_a_separate_confirmation() -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
-    boundary = _boundary(_Pairing(PairingState.STOPPED))
-
-    anchor = await _pair_screen(chat, boundary)
-
-    labels = _labels(chat.messages[anchor])
-    assert any("Start the service" in label for label in labels)
-    assert not any("Pair a phone" in label for label in labels)
-
-
-async def test_starting_the_service_answers_with_the_reading_that_followed() -> None:
-    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
-    pairing = _Pairing(PairingState.STOPPED)
+    stopped = fake_pairing_reading(
+        PairingState.STOPPED,
+        availability=ServiceAvailability.STOPPED,
+    )
+    pairing = FakeHostPairingService(stopped)
     boundary = _boundary(pairing)
     anchor = await _pair_screen(chat, boundary)
 
-    await boundary.callback(chat.press(_token(chat.messages[anchor], "Start the service")), None)
+    labels = _labels(chat.messages[anchor])
+    assert any("Start shared service" in label for label in labels)
+    assert not any("local-only" in label for label in labels)
+    assert not any("Expose and pair" in label for label in labels)
 
-    assert pairing.enabled == 1
-    assert any("Pair a phone" in label for label in _labels(chat.messages[anchor]))
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Start shared service")), None)
+    assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls), (
+        "opening the confirmation must not mutate"
+    )
+    text = unescape(chat.messages[anchor].text)
+    assert "Start the shared OpenCode service?" in text
+    assert "never overrides a disabled configuration" in text
+    assert "Cancel" in _labels(chat.messages[anchor])
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Cancel")), None)
+    assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls), (
+        "Cancel invokes no mutation"
+    )
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Start shared service")), None)
+    await boundary.callback(
+        chat.press(
+            _token(
+                chat.messages[anchor],
+                opencode_pairing_confirm_label(PairingAction.START_SERVICE),
+            )
+        ),
+        None,
+    )
+    assert ("confirm", PairingAction.START_SERVICE, True) in pairing.calls
+    assert "running" in unescape(chat.messages[anchor].text)
 
 
-async def test_a_link_is_sent_once_in_a_protected_message_and_never_draws() -> None:
+async def test_a_disabled_host_does_not_offer_start_or_any_pairing() -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
-    pairing = _Pairing(PairingState.SERVING)
+    reading = fake_pairing_reading(
+        PairingState.DISABLED,
+        configured=ServiceConfiguration.DISABLED,
+        availability=ServiceAvailability.STOPPED,
+    )
+    pairing = FakeHostPairingService(reading)
+    boundary = _boundary(pairing)
+
+    anchor = await _pair_screen(chat, boundary)
+    labels = _labels(chat.messages[anchor])
+    text = unescape(chat.messages[anchor].text)
+
+    assert "disabled in OpenCode settings" in text
+    assert "Start will not override that" in text
+    assert not any("Start shared service" in label for label in labels)
+    assert not any("local-only" in label for label in labels)
+    assert not any("Expose and pair" in label for label in labels)
+
+
+async def test_foreign_listener_and_broken_route_are_distinguished_and_block_pairing() -> None:
+    for reading in (
+        fake_pairing_reading(
+            PairingState.FOREIGN_LISTENER,
+            availability=ServiceAvailability.FOREIGN_LISTENER,
+        ),
+        fake_pairing_reading(
+            PairingState.BROKEN_ROUTE,
+            route=RemoteRouteState.BROKEN,
+        ),
+    ):
+        chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+        boundary = _boundary(FakeHostPairingService(reading))
+        anchor = await _pair_screen(chat, boundary)
+        labels = _labels(chat.messages[anchor])
+        text = unescape(chat.messages[anchor].text)
+        assert opencode_pairing_line(reading) in text
+        if reading.state is PairingState.FOREIGN_LISTENER:
+            assert "port held by another process" in text
+            assert all("Back" in label for label in labels), labels
+        else:
+            assert "remote route broken" in text
+            assert any("local-only link" in label for label in labels)
+            assert not any("Expose and pair" in label for label in labels)
+
+
+async def test_a_local_link_is_sent_once_protected_and_labelled_local_only() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    pairing = FakeHostPairingService(fake_pairing_reading())
     boundary = _boundary(pairing)
     sent_messages = _record_apart(boundary)
     anchor = await _pair_screen(chat, boundary)
 
-    await boundary.callback(chat.press(_token(chat.messages[anchor], "Pair a phone")), None)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "local-only link")), None)
 
     links = [item for item in sent_messages if "auth/connect" in item["text"]]
     assert len(links) == 1, "one press, one link"
     sent = links[0]
     assert sent["protect_content"] is True
-    assert "http://127.0.0.1:49374/auth/connect/redacted" in sent["text"]
-    assert not getattr(sent.get("reply_markup"), "inline_keyboard", ()), (
-        "nothing under the link can re-send it"
-    )
-    assert "expires in five minutes" in sent["text"]
-    assert "auth/connect" not in unescape(chat.messages[anchor].text), "the screen never holds it"
-    assert pairing.paired == [False], "a local link is minted without the exposure"
+    assert not getattr(sent.get("reply_markup"), "inline_keyboard", ())
+    text = unescape(sent["text"])
+    assert pairing.local_link in text
+    assert "local-only link" in text
+    assert OPENCODE_PAIRING_LOCAL_ONLY_NOTE in text
+    assert OPENCODE_PAIRING_GRANT_NOTE in text
+    assert "phone pairing link" not in text
+    assert "auth/connect" not in unescape(chat.messages[anchor].text)
+    assert ("confirm", PairingAction.PAIR_LOCAL, True) in pairing.calls
 
 
-async def test_the_exposure_is_asked_before_it_is_used() -> None:
+async def test_every_remote_exposure_needs_a_fresh_confirmation_even_after_one_pairing() -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
-    pairing = _Pairing(PairingState.SERVING)
+    pairing = FakeHostPairingService(fake_pairing_reading())
     boundary = _boundary(pairing)
     sent_messages = _record_apart(boundary)
     anchor = await _pair_screen(chat, boundary)
 
-    await boundary.callback(chat.press(_token(chat.messages[anchor], "internet access")), None)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Expose and pair")), None)
+    assert OPENCODE_PAIRING_EXPOSURE_CONFIRM.splitlines()[0] in unescape(chat.messages[anchor].text)
+    assert "400 days" in unescape(chat.messages[anchor].text)
+    assert "stopping the service does not revoke" in unescape(chat.messages[anchor].text)
+    assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Cancel")), None)
+    assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
 
-    text = unescape(chat.messages[anchor].text)
-    assert "Expose this machine to the internet?" in text
-    assert pairing.paired == [], "nothing is exposed by opening the question"
+    for expected_count in (1, 2):
+        await boundary.callback(chat.press(_token(chat.messages[anchor], "Expose and pair")), None)
+        await boundary.callback(
+            chat.press(
+                _token(
+                    chat.messages[anchor],
+                    opencode_pairing_confirm_label(PairingAction.PAIR_REMOTE),
+                )
+            ),
+            None,
+        )
+        assert (
+            sum(
+                1
+                for call in pairing.calls
+                if isinstance(call, tuple) and call == ("confirm", PairingAction.PAIR_REMOTE, True)
+            )
+            == expected_count
+        )
+        links = [item for item in sent_messages if "auth/connect" in item["text"]]
+        assert len(links) == expected_count
+        text = unescape(links[-1]["text"])
+        assert pairing.remote_link in text
+        assert "phone pairing link" in text
+        assert "exposes this host to the internet" in text
+        assert "400 days" in text
 
-    assert pairing.paired == []
+
+async def test_the_exposure_confirmation_is_never_preconfirmed_by_a_previous_remote_route() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    reading = fake_pairing_reading(route=RemoteRouteState.CONFIGURED)
+    pairing = FakeHostPairingService(reading)
+    boundary = _boundary(pairing)
+
+    anchor = await _pair_screen(chat, boundary)
+    assert any("Expose and pair" in label for label in _labels(chat.messages[anchor]))
 
     await boundary.callback(chat.press(_token(chat.messages[anchor], "Expose and pair")), None)
+    assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls), (
+        "an existing route still requires opening the confirmation"
+    )
 
-    assert pairing.paired[-1] is True
-    links = [item for item in sent_messages if "auth/connect" in item["text"]]
-    assert len(links) == 1
-    assert "exposes this machine to the internet" in links[0]["text"]
+
+async def test_a_refused_transition_is_shown_without_mutation_or_claim() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    pairing = FakeHostPairingService(fake_pairing_reading())
+    pairing.propose_refusals[PairingAction.PAIR_REMOTE] = PairingFailure.CLEANUP_UNVERIFIED
+    boundary = _boundary(pairing)
+    anchor = await _pair_screen(chat, boundary)
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Expose and pair")), None)
+    assert "Revocation could not be verified" in unescape(chat.messages[anchor].text)
+    assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
+    assert pairing.claimed == set()
+
+
+async def test_the_settings_row_opens_the_same_use_case_screen() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    pairing = FakeHostPairingService(fake_pairing_reading())
+    boundary = _boundary(pairing)
+
+    await boundary.settings_command(chat.message_update("/settings"), None)
+    anchor = chat.content_messages[0].message_id
+    remote_token = _token(chat.messages[anchor], "Remote Control")
+    await boundary.callback(chat.press(remote_token), None)
+    remote_screen = chat.messages[anchor]
+    row = opencode_pairing_line(pairing.current)
+    assert any(row in label for label in _labels(remote_screen)), _labels(remote_screen)
+
+    await boundary.callback(chat.press(_token(remote_screen, row)), None)
+    assert OPENCODE_PAIRING_TITLE in unescape(chat.messages[anchor].text)
+    assert any("local-only link" in label for label in _labels(chat.messages[anchor]))
 
 
 async def test_a_host_with_no_pairing_says_so() -> None:

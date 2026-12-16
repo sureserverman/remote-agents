@@ -48,7 +48,10 @@ from remote_agents.application.backend import Backend
 from remote_agents.application.cli_generations import GenerationBinder
 from remote_agents.application.conversations import ConversationService
 from remote_agents.application.hook_roster import HookRosterPublisher
-from remote_agents.application.host_remote_control import HostRemoteControlService
+from remote_agents.application.host_remote_control import (
+    HostPairingService,
+    HostRemoteControlService,
+)
 from remote_agents.application.permission_apply import PermissionFailureWatch, preset_owed
 from remote_agents.application.permission_presets import PermissionSettings, SessionPermissions
 from remote_agents.application.profiles import ProfileAvailability
@@ -610,6 +613,14 @@ def compose_backend(
         owner = runtime.servers.get(str(profile_id))
         if owner is not None:
             owner.set_work_probe(control.working)
+    # The application boundary around the provider's host pairing: proposals, fresh
+    # confirmation, claims and a lock shared with the process's drain. Wrapping once here is
+    # what lets both surfaces drive one policy rather than reaching for the adapter directly.
+    host_pairing = (
+        None
+        if runtime.pairing is None
+        else HostPairingService(runtime.pairing, backend_store, backend_locks)
+    )
 
     return Backend(
         permission_presets=permission_settings,
@@ -653,7 +664,7 @@ def compose_backend(
                 )
             ),
         ),
-        host_pairing=runtime.pairing,
+        host_pairing=host_pairing,
         host_remote_control=_host_remote_control(
             descriptors, store=backend_store, locks=backend_locks, guard=daemon_guard
         ),

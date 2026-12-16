@@ -39,7 +39,13 @@ import re
 from datetime import UTC, datetime
 
 import pytest
-from backends import FakeHostRemoteControl, SessionUseCaseDouble, backend_for
+from backends import (
+    FakeHostPairingService,
+    FakeHostRemoteControl,
+    SessionUseCaseDouble,
+    backend_for,
+    fake_pairing_reading,
+)
 from textual.widgets import OptionList, Static
 from tui_feedback import announcements
 from tui_feedback import status as _status
@@ -47,13 +53,18 @@ from tui_feedback import status as _status
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens.confirm import (
+    ALL_CONFIRMS,
     ConfirmScreen,
     HostPairingCodeModal,
     HostRemoteControlConfirmModal,
     HostRemoteControlDirectionModal,
+    OpenCodePairingActionModal,
+    OpenCodePairingConfirmModal,
+    OpenCodePairingLinkModal,
 )
 from remote_agents.adapters.tui.screens.dashboard import (
     HOST_REMOTE_CONTROL_KEY,
+    SETTINGS_KEY,
     DashboardScreen,
     LimitsPaneScreen,
     host_remote_control_line,
@@ -61,6 +72,16 @@ from remote_agents.adapters.tui.screens.dashboard import (
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_LABELS,
     HOST_REMOTE_CONTROL_TITLE,
+    OPENCODE_PAIRING_EXPOSURE_CONFIRM,
+    OPENCODE_PAIRING_GRANT_NOTE,
+    OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
+    OPENCODE_PAIRING_SCOPE,
+    OPENCODE_PAIRING_STATE_NOTES,
+    OPENCODE_PAIRING_TITLE,
+    PairingAction,
+    opencode_pairing_actions,
+    opencode_pairing_confirm_label,
+    opencode_pairing_line,
 )
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
@@ -76,6 +97,11 @@ from remote_agents.domain.remote_control import (
     HostConnection,
     HostRemoteControlStatus,
     RemoteControlState,
+)
+from remote_agents.ports.host_pairing import (
+    PairingState,
+    RemoteRouteState,
+    ServiceAvailability,
 )
 
 _PROJECT = CatalogProject("opaque-existing", "existing", "infra", "Registered")
@@ -1103,3 +1129,263 @@ async def test_the_limits_pane_does_not_ask_when_it_already_fits() -> None:
         await pilot.pause(0.2)
 
     assert asked == [], asked
+
+
+# --- OpenCode host pairing row ---------------------------------------------------------
+
+
+def _pairing_context(pairing: FakeHostPairingService | None) -> TuiContext:
+    return TuiContext(
+        backend=backend_for(
+            sessions=_Launcher((_record(),)),  # type: ignore[arg-type]
+            projects=object(),  # type: ignore[arg-type]
+            refresh_catalogue=lambda: (_PROJECT,),
+            catalogue=(_PROJECT,),
+            host_pairing=pairing,
+        ),
+        profiles=(ProfileAvailability("claude", True),),
+        attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
+    )
+
+
+def _settings_rows(app: RemoteAgentsTui) -> list[str]:
+    choices = app.screen.query_one("#choices", OptionList)
+    return [str(choices.get_option_at_index(i).prompt) for i in range(choices.option_count)]
+
+
+async def _open_settings(app: RemoteAgentsTui, pilot) -> None:
+    from remote_agents.adapters.tui.screens.settings import SettingsScreen
+
+    await pilot.press(SETTINGS_KEY)
+    await pilot.pause()
+    assert isinstance(app.screen, SettingsScreen)
+
+
+async def _open_opencode_actions(app: RemoteAgentsTui, pilot) -> asyncio.Task[None]:
+    choices = app.screen.query_one("#choices", OptionList)
+    target = next(
+        i
+        for i in range(choices.option_count)
+        if OPENCODE_PAIRING_TITLE in str(choices.get_option_at_index(i).prompt)
+    )
+    while (choices.highlighted or 0) != target:
+        await pilot.press("down")
+        await pilot.pause()
+    task = asyncio.create_task(pilot.press("enter"))
+    await _until(
+        lambda: isinstance(app.screen, OpenCodePairingActionModal),
+        why="the OpenCode action chooser",
+    )
+    return task
+
+
+async def _choose_action(app: RemoteAgentsTui, pilot, action: PairingAction) -> None:
+    choices = app.screen.query_one("#choices", OptionList)
+    target = next(
+        i for i in range(choices.option_count) if choices.get_option_at_index(i).id == action.value
+    )
+    while (choices.highlighted or 0) != target:
+        await pilot.press("down")
+        await pilot.pause()
+    await pilot.press("enter")
+    await pilot.pause()
+
+
+async def test_the_settings_row_shows_the_shared_status_and_reachability() -> None:
+    reading = fake_pairing_reading(route=RemoteRouteState.CONFIGURED)
+    pairing = FakeHostPairingService(reading)
+    app = RemoteAgentsTui(_pairing_context(pairing))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_settings(app, pilot)
+        rows = _settings_rows(app)
+    assert any(opencode_pairing_line(reading) in row for row in rows), rows
+
+    app = RemoteAgentsTui(_pairing_context(None))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_settings(app, pilot)
+        assert any(opencode_pairing_line(None) in row for row in _settings_rows(app))
+
+
+async def test_cancelling_the_opencode_action_chooser_mutates_nothing() -> None:
+    pairing = FakeHostPairingService(fake_pairing_reading())
+    app = RemoteAgentsTui(_pairing_context(pairing))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_settings(app, pilot)
+        opening = await _open_opencode_actions(app, pilot)
+        modal = app.screen
+        assert isinstance(modal, OpenCodePairingActionModal)
+        choices = modal.query_one("#choices", OptionList)
+        options = [
+            (choices.get_option_at_index(i).id, str(choices.get_option_at_index(i).prompt))
+            for i in range(choices.option_count)
+        ]
+        assert options[0][1] == "Cancel"
+        shared_actions = opencode_pairing_actions(pairing.current)
+        assert [option[0] for option in options[1:]] == [a.value for a in shared_actions]
+        assert [option[1] for option in options[1:]] == [
+            opencode_pairing_confirm_label(a) for a in shared_actions
+        ]
+        await pilot.press("escape")
+        await asyncio.wait_for(opening, timeout=5)
+        await pilot.pause()
+    assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
+
+
+async def test_starting_the_shared_service_confirms_separately_and_runs_once() -> None:
+    stopped = fake_pairing_reading(PairingState.STOPPED, availability=ServiceAvailability.STOPPED)
+    pairing = FakeHostPairingService(stopped)
+    app = RemoteAgentsTui(_pairing_context(pairing))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_settings(app, pilot)
+        opening = await _open_opencode_actions(app, pilot)
+        await _choose_action(app, pilot, PairingAction.START_SERVICE)
+        await _until(
+            lambda: isinstance(app.screen, OpenCodePairingConfirmModal),
+            why="the start confirmation",
+        )
+        modal = app.screen
+        assert isinstance(modal, OpenCodePairingConfirmModal)
+        assert modal._question.startswith("Start the shared OpenCode service?")
+        assert (
+            modal._question.endswith(
+                "does not move managed sessions onto that service and it never overrides a "
+                "disabled configuration."
+            )
+            or "never overrides a disabled configuration" in modal._question
+        )
+        await pilot.press("escape")
+        await asyncio.wait_for(opening, timeout=5)
+        await pilot.pause()
+        assert not any(
+            isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls
+        ), "cancelling the confirmation changed the machine"
+
+        opening = await _open_opencode_actions(app, pilot)
+        await _choose_action(app, pilot, PairingAction.START_SERVICE)
+        await _until(
+            lambda: isinstance(app.screen, OpenCodePairingConfirmModal),
+            why="the start confirmation",
+        )
+        await pilot.press("down")
+        await pilot.press("enter")
+        await asyncio.wait_for(opening, timeout=5)
+        await pilot.pause()
+        assert ("confirm", PairingAction.START_SERVICE, True) in pairing.calls
+        assert any(opencode_pairing_line(pairing.current) in row for row in _settings_rows(app))
+
+
+async def test_remote_exposure_confirms_every_time_and_shows_an_ephemeral_link_modal() -> None:
+    pairing = FakeHostPairingService(fake_pairing_reading())
+    app = RemoteAgentsTui(_pairing_context(pairing))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_settings(app, pilot)
+        opening = await _open_opencode_actions(app, pilot)
+        await _choose_action(app, pilot, PairingAction.PAIR_REMOTE)
+        await _until(
+            lambda: isinstance(app.screen, OpenCodePairingConfirmModal),
+            why="the exposure confirmation",
+        )
+        modal = app.screen
+        assert isinstance(modal, OpenCodePairingConfirmModal)
+        assert OPENCODE_PAIRING_EXPOSURE_CONFIRM in modal._question
+        assert "400 days" in modal._question
+        await pilot.press("escape")
+        await asyncio.wait_for(opening, timeout=5)
+        await pilot.pause()
+        assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
+
+        for expected in (1, 2):
+            opening = await _open_opencode_actions(app, pilot)
+            await _choose_action(app, pilot, PairingAction.PAIR_REMOTE)
+            await _until(
+                lambda: isinstance(app.screen, OpenCodePairingConfirmModal),
+                why="the exposure confirmation again",
+            )
+            await pilot.press("down")
+            await pilot.press("enter")
+            await _until(
+                lambda: isinstance(app.screen, OpenCodePairingLinkModal),
+                why="the phone pairing link modal",
+            )
+            link_modal = app.screen
+            assert isinstance(link_modal, OpenCodePairingLinkModal)
+            rendered = link_modal.rendered_link()
+            assert pairing.remote_link in rendered
+            assert "phone pairing link" in rendered
+            assert "exposes this host to the internet" in rendered
+            assert OPENCODE_PAIRING_GRANT_NOTE in rendered
+            assert OPENCODE_PAIRING_SCOPE in rendered
+            assert getattr(OpenCodePairingLinkModal, "position", "") == ""
+            assert OpenCodePairingLinkModal not in ALL_CONFIRMS
+            assert pairing.remote_link not in repr(link_modal)
+            await pilot.press("escape")
+            await asyncio.wait_for(opening, timeout=5)
+            await pilot.pause()
+            assert not isinstance(app.screen, OpenCodePairingLinkModal)
+            assert all(pairing.remote_link not in said for said in announcements(app))
+            calls = [
+                call
+                for call in pairing.calls
+                if isinstance(call, tuple) and call == ("confirm", PairingAction.PAIR_REMOTE, True)
+            ]
+            assert len(calls) == expected
+
+
+async def test_a_local_link_modal_is_local_only_and_not_a_phone_connection() -> None:
+    pairing = FakeHostPairingService(fake_pairing_reading())
+    app = RemoteAgentsTui(_pairing_context(pairing))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_settings(app, pilot)
+        opening = await _open_opencode_actions(app, pilot)
+        await _choose_action(app, pilot, PairingAction.PAIR_LOCAL)
+        await _until(
+            lambda: isinstance(app.screen, OpenCodePairingLinkModal),
+            why="the local-only link modal",
+        )
+        modal = app.screen
+        assert isinstance(modal, OpenCodePairingLinkModal)
+        rendered = modal.rendered_link()
+        assert pairing.local_link in rendered
+        assert "local-only link" in rendered
+        assert OPENCODE_PAIRING_LOCAL_ONLY_NOTE in rendered
+        assert "phone pairing link" not in rendered
+        assert OPENCODE_PAIRING_GRANT_NOTE in rendered
+        assert pairing.local_link not in repr(modal)
+        await pilot.press("j")
+        await asyncio.wait_for(opening, timeout=5)
+        await pilot.pause()
+        assert not isinstance(app.screen, OpenCodePairingLinkModal)
+        assert all(pairing.local_link not in said for said in announcements(app))
+
+
+async def test_an_inaccessible_reading_offers_no_action_and_explains_itself() -> None:
+    foreign = fake_pairing_reading(
+        PairingState.FOREIGN_LISTENER,
+        availability=ServiceAvailability.FOREIGN_LISTENER,
+    )
+    pairing = FakeHostPairingService(foreign)
+    app = RemoteAgentsTui(_pairing_context(pairing))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_settings(app, pilot)
+        choices = app.screen.query_one("#choices", OptionList)
+        target = next(
+            i
+            for i in range(choices.option_count)
+            if OPENCODE_PAIRING_TITLE in str(choices.get_option_at_index(i).prompt)
+        )
+        while (choices.highlighted or 0) != target:
+            await pilot.press("down")
+            await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert not isinstance(app.screen, OpenCodePairingActionModal)
+        said = announcements(app)
+        assert any(OPENCODE_PAIRING_STATE_NOTES[PairingState.FOREIGN_LISTENER] in m for m in said)
+        assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)

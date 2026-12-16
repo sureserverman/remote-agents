@@ -84,7 +84,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from backends import SessionUseCaseDouble, backend_for
+from backends import FakeHostPairingService, SessionUseCaseDouble, backend_for
 from textual.widgets import Input
 from tui_positions import position
 
@@ -684,6 +684,7 @@ def _settings_context() -> TuiContext:
         backend=replace(
             context.backend,
             claude_remote_control_default=_ClaudeRemoteControlDefault(),
+            host_pairing=FakeHostPairingService(),
             claude_limits_source=_ClaudeLimitsSource(),
             # Wired for the rule above: unwired, the baseline would photograph a Cursor row
             # reading `unavailable` on a host where production always wires it.

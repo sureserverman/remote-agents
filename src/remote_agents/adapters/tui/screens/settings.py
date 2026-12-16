@@ -88,6 +88,7 @@ from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
 from remote_agents.adapters.tui.screens.confirm import (
     CursorLimitsConfirmModal,
     HostRemoteControlConfirmModal,
+    OpenCodePairingConfirmModal,
 )
 
 # From the dashboard rather than re-spelled here, and the direction of the import is what keeps
@@ -108,7 +109,17 @@ from remote_agents.application.early_reset_setting import (
     EARLY_RESET_TITLE,
     next_early_reset_notice,
 )
-from remote_agents.application.host_remote_control import host_remote_control_directions
+from remote_agents.application.host_remote_control import (
+    OPENCODE_PAIRING_STATE_NOTES,
+    OPENCODE_PAIRING_TITLE,
+    PairingAction,
+    host_remote_control_directions,
+    opencode_pairing_actions,
+    opencode_pairing_confirm_label,
+    opencode_pairing_confirm_text,
+    opencode_pairing_line,
+    opencode_pairing_refusal_text,
+)
 from remote_agents.application.limits_source import (
     CURSOR_LIMITS_ON,
     CURSOR_LIMITS_SOURCE_LABELS,
@@ -134,6 +145,7 @@ from remote_agents.application.resume_setting import RESUME_LABELS, RESUME_TITLE
 from remote_agents.application.rollover_setting import ROLLOVER_LABELS, ROLLOVER_TITLE
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import HostRemoteControlStatus, RemoteControlDefault
+from remote_agents.ports.host_pairing import PairingLink, PairingReading
 
 _LOG = logging.getLogger(__name__)
 
@@ -142,6 +154,7 @@ _LOG = logging.getLogger(__name__)
 #: provider the day a third one is added.
 _CLAUDE_ROW = "settings:claude-remote-control-default"
 _CODEX_ROW = "settings:codex-remote-control"
+_OPENCODE_ROW = "settings:opencode-remote-control"
 _PERMISSIONS_ROW = "settings:codex-permissions"
 _LIMITS_SOURCE_ROW = "settings:claude-limits-source"
 _CURSOR_LIMITS_ROW = "settings:cursor-limits-source"
@@ -162,6 +175,7 @@ _ORDER_ROW = "settings:project-order"
 SETTINGS_ROWS = (
     _CLAUDE_ROW,
     _CODEX_ROW,
+    _OPENCODE_ROW,
     _PERMISSIONS_ROW,
     _LIMITS_SOURCE_ROW,
     _CURSOR_LIMITS_ROW,
@@ -309,6 +323,7 @@ class SettingsScreen(ChoiceScreen):
         super().__init__()
         self._claude_default = _Reading[RemoteControlDefault](remote_control_default_line)
         self._host_status = _Reading[HostRemoteControlStatus](host_remote_control_line)
+        self._opencode_pairing = _Reading[PairingReading](opencode_pairing_line)
         self._permissions = _Reading[PermissionPreset](_permissions_line)
         self._limits_source = _Reading[str](_limits_source_line)
         self._cursor_limits = _Reading[str](_cursor_limits_line)
@@ -363,6 +378,8 @@ class SettingsScreen(ChoiceScreen):
         )
         host_status = backend.host_remote_control
         await self._host_status.refresh(host_status.status if host_status is not None else None)
+        pairing = backend.host_pairing
+        await self._opencode_pairing.refresh(pairing.reading if pairing is not None else None)
         permissions = backend.permission_presets
         await self._permissions.refresh(permissions.read if permissions is not None else None)
         limits_source = backend.claude_limits_source
@@ -398,6 +415,7 @@ class SettingsScreen(ChoiceScreen):
             (
                 (_CLAUDE_ROW, self._claude_default.line()),
                 (_CODEX_ROW, self._host_status.line()),
+                (_OPENCODE_ROW, self._opencode_pairing.line()),
                 (_PERMISSIONS_ROW, self._permissions.line()),
                 (_LIMITS_SOURCE_ROW, self._limits_source.line()),
                 (_CURSOR_LIMITS_ROW, self._cursor_limits.line()),
@@ -447,6 +465,9 @@ class SettingsScreen(ChoiceScreen):
             return
         if key == _CODEX_ROW:
             await self.confirm_codex_remote_control()
+            return
+        if key == _OPENCODE_ROW:
+            await self.confirm_opencode_pairing()
             return
         if key == _LIMITS_SOURCE_ROW:
             await self.advance_limits_source()
@@ -904,6 +925,92 @@ class SettingsScreen(ChoiceScreen):
                 return
         await self.tui.set_host_remote_control(chosen, self)
 
+    async def confirm_opencode_pairing(self) -> None:
+        """Choose and confirm one OpenCode host-pairing transition from this screen handler."""
+        pairing = self.services.backend.host_pairing
+        if pairing is None or self.tui.busy:
+            return
+        link_to_show: tuple[PairingLink, bool] | None = None
+        async with self.holding_the_guard():
+            await self._read_every_row()
+            if not self.showing:
+                return
+            self._draw_settings_rows()
+            if self._opencode_pairing.stale or self._opencode_pairing.value is None:
+                self.announce(
+                    f"{OPENCODE_PAIRING_TITLE} could not be read. Try refreshing Settings."
+                )
+                return
+            reading = self._opencode_pairing.value
+            actions = opencode_pairing_actions(reading)
+            if not actions:
+                from remote_agents.application.host_remote_control import (
+                    OPENCODE_PAIRING_SCOPE,
+                )
+
+                self.announce(
+                    f"{opencode_pairing_line(reading)}. "
+                    f"{OPENCODE_PAIRING_STATE_NOTES[reading.state]} "
+                    f"{OPENCODE_PAIRING_SCOPE}"
+                )
+                return
+            action = await self.tui.ask_for_opencode_pairing_action(reading, actions)
+            if action is None:
+                return
+            proposal = await pairing.propose(action)
+            if not proposal.allowed:
+                self._opencode_pairing.value = proposal.reading
+                self._opencode_pairing.stale = False
+                self._draw_settings_rows()
+                self.announce(opencode_pairing_refusal_text(proposal.refusal))
+                return
+            if action is not PairingAction.PAIR_LOCAL:
+                try:
+                    confirmed = await self.tui.ask_to_confirm(
+                        OpenCodePairingConfirmModal(
+                            opencode_pairing_confirm_text(action),
+                            opencode_pairing_confirm_label(action),
+                        )
+                    )
+                except Exception as error:
+                    _LOG.exception("the OpenCode pairing confirmation could not be shown")
+                    self.announce(
+                        f"The confirmation could not be shown: {error} Nothing was changed."
+                    )
+                    return
+                if not confirmed:
+                    return
+            try:
+                async with self.awaiting(f"Updating {OPENCODE_PAIRING_TITLE}…"):
+                    outcome = await pairing.confirm(
+                        proposal,
+                        idempotency_key=_pairing_idempotency_key(),
+                        confirmed=True,
+                    )
+            except Exception as error:
+                _LOG.error(
+                    "the OpenCode pairing action could not be confirmed: %s",
+                    type(error).__name__,
+                )
+                self.announce(
+                    f"{OPENCODE_PAIRING_TITLE} could not be confirmed: "
+                    "The shared service did not confirm the change."
+                )
+                return
+            self._opencode_pairing.value = outcome.reading
+            self._opencode_pairing.stale = False
+            self._draw_settings_rows()
+            if not outcome.succeeded:
+                self.announce(opencode_pairing_refusal_text(outcome.refusal))
+                return
+            if outcome.link is not None:
+                link_to_show = (outcome.link, action is PairingAction.PAIR_REMOTE)
+            else:
+                self.set_status(f"{opencode_pairing_line(outcome.reading)}.")
+        if link_to_show is not None:
+            link, remote = link_to_show
+            await self.tui.show_opencode_pairing_link(link, remote=remote)
+
     def mark_host_remote_control_unconfirmed(self) -> None:
         self._host_status.stale = True
         self._draw_settings_rows()
@@ -921,3 +1028,9 @@ class SettingsScreen(ChoiceScreen):
         self._host_status.stale = False
         self._draw_settings_rows()
         self.set_status(f"{host_remote_control_line(status)}.")
+
+
+def _pairing_idempotency_key() -> str:
+    from uuid import uuid4
+
+    return f"tui-{uuid4()}"

@@ -36,6 +36,12 @@ from datetime import UTC, datetime, timedelta
 
 from remote_agents.application.backend import Backend
 from remote_agents.application.errors import DuplicateCommandError
+from remote_agents.application.host_remote_control import (
+    PairingAction,
+    PairingImpact,
+    PairingOutcome,
+    PairingProposal,
+)
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import ProfileCompatibility
@@ -48,6 +54,16 @@ from remote_agents.domain.remote_control import (
 from remote_agents.domain.trust import TrustState
 from remote_agents.ports.agent_activity import AgentActivity
 from remote_agents.ports.agent_usage import AgentLimits, AgentUsage
+from remote_agents.ports.host_pairing import (
+    PairingFailure,
+    PairingLink,
+    PairingReading,
+    PairingState,
+    RemoteRouteState,
+    ServiceAvailability,
+    ServiceConfiguration,
+    ServiceIdentity,
+)
 
 _UNSET: object = object()
 """Distinguishes "the caller said nothing" from "the caller said None".
@@ -70,6 +86,7 @@ def backend_for(
     usage: Callable[[SessionId], Awaitable[AgentUsage | None]] | None = _UNSET,  # type: ignore[assignment]
     limits: Callable[[], Awaitable[tuple[AgentLimits, ...]]] | None = _UNSET,  # type: ignore[assignment]
     git_summary: Callable[[SessionId], Awaitable[object | None]] | None = _UNSET,  # type: ignore[assignment]
+    host_pairing: object | None = _UNSET,
     host_remote_control: object | None = _UNSET,
     claude_remote_control_default: object | None = _UNSET,
     claude_limits_source: object | None = _UNSET,
@@ -111,6 +128,7 @@ def backend_for(
         "capture": capture,
         "activity_feed": activity_feed,
         "usage": usage,
+        "host_pairing": host_pairing,
         "host_remote_control": host_remote_control,
         "claude_remote_control_default": claude_remote_control_default,
         "claude_limits_source": claude_limits_source,
@@ -361,3 +379,106 @@ class FakeStateEvents:
         change = StoreChanged(at=at or datetime.now(UTC))
         for listener in tuple(self.listeners):
             listener(change)
+
+
+def _pairing_identity() -> ServiceIdentity:
+    return ServiceIdentity(
+        verified=True,
+        service_id="svc-1",
+        version="2.5.1",
+        pid=4242,
+        url="http://127.0.0.1:49374",
+    )
+
+
+def fake_pairing_reading(
+    state: PairingState = PairingState.SERVING,
+    *,
+    configured: ServiceConfiguration = ServiceConfiguration.ENABLED,
+    availability: ServiceAvailability = ServiceAvailability.SERVING,
+    route: RemoteRouteState = RemoteRouteState.NONE,
+) -> PairingReading:
+    return PairingReading(
+        state,
+        route is RemoteRouteState.CONFIGURED,
+        configured=configured,
+        availability=availability,
+        route=route,
+        identity=_pairing_identity() if availability is ServiceAvailability.SERVING else None,
+    )
+
+
+class FakeHostPairingService:
+    """A scripted OpenCode host-pairing use case matching HostPairingService's surface."""
+
+    def __init__(self, reading: PairingReading | None = None) -> None:
+        self.current = reading or fake_pairing_reading()
+        self.calls: list[object] = []
+        self.claimed: set[str] = set()
+        self.local_link = "http://127.0.0.1:49374/auth/connect/secret-local"
+        self.remote_link = "https://relay.invalid/auth/connect/secret-remote"
+        self.propose_refusals: dict[PairingAction, PairingFailure] = {}
+        self.confirm_refusals: dict[PairingAction, PairingFailure] = {}
+        self.cleanup = True
+
+    async def reading(self) -> PairingReading:
+        self.calls.append("reading")
+        return self.current
+
+    async def cleanup_ready(self) -> bool:
+        return self.cleanup
+
+    async def propose(self, action: PairingAction) -> PairingProposal:
+        self.calls.append(("propose", action))
+        refusal = self.propose_refusals.get(action)
+        if refusal is None and self.current.state is PairingState.DISABLED:
+            if action in {
+                PairingAction.START_SERVICE,
+                PairingAction.PAIR_LOCAL,
+                PairingAction.PAIR_REMOTE,
+            }:
+                refusal = PairingFailure.DISABLED_CONFIGURATION
+        return PairingProposal(
+            action=action,
+            impact=PairingImpact(),
+            reading=self.current,
+            allowed=refusal is None,
+            refusal=refusal,
+        )
+
+    async def confirm(
+        self,
+        proposal: PairingProposal,
+        *,
+        idempotency_key: str,
+        confirmed: bool,
+    ) -> PairingOutcome:
+        self.calls.append(("confirm", proposal.action, confirmed))
+        if not confirmed:
+            return PairingOutcome(
+                proposal.action,
+                self.current,
+                refusal=PairingFailure.NOT_CONFIRMED,
+            )
+        if idempotency_key in self.claimed:
+            raise DuplicateCommandError("host pairing callback was already handled")
+        self.claimed.add(idempotency_key)
+        refusal = self.confirm_refusals.get(proposal.action)
+        if refusal is not None:
+            return PairingOutcome(proposal.action, self.current, refusal=refusal)
+        action = proposal.action
+        if action in {PairingAction.PAIR_LOCAL, PairingAction.PAIR_REMOTE}:
+            url = self.local_link if action is PairingAction.PAIR_LOCAL else self.remote_link
+            if action is PairingAction.PAIR_REMOTE:
+                self.current = fake_pairing_reading(route=RemoteRouteState.CONFIGURED)
+            return PairingOutcome(action, self.current, link=PairingLink(url))
+        if action is PairingAction.START_SERVICE:
+            self.current = fake_pairing_reading()
+        elif action is PairingAction.STOP_SERVICE:
+            self.current = fake_pairing_reading(
+                state=PairingState.STOPPED,
+                availability=ServiceAvailability.STOPPED,
+            )
+        elif action is PairingAction.DISABLE_ROUTE:
+            self.current = fake_pairing_reading()
+        return PairingOutcome(action, self.current)

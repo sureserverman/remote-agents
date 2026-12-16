@@ -19,11 +19,23 @@ from remote_agents.application.early_reset_setting import (
     EARLY_RESET_TITLE,
     next_early_reset_notice,
 )
+from remote_agents.application.errors import DuplicateCommandError
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_LABELS,
     HOST_REMOTE_CONTROL_TITLE,
+    OPENCODE_PAIRING_GRANT_NOTE,
+    OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
+    OPENCODE_PAIRING_SCOPE,
+    OPENCODE_PAIRING_STATE_NOTES,
+    OPENCODE_PAIRING_TITLE,
     HostRemoteControlCommand,
+    PairingAction,
     host_remote_control_directions,
+    opencode_pairing_actions,
+    opencode_pairing_confirm_label,
+    opencode_pairing_confirm_text,
+    opencode_pairing_line,
+    opencode_pairing_refusal_text,
     pair_available,
 )
 from remote_agents.application.limits_source import (
@@ -64,14 +76,44 @@ from remote_agents.domain.remote_control import (
 )
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
 
-PAIRING_TITLE = "OpenCode Remote Control"
+PAIRING_TITLE = OPENCODE_PAIRING_TITLE
 
-#: What each reading means, in this surface's words.
-PAIRING_READINGS = {
-    "serving": "The service is running; a link can be minted now.",
-    "stopped": "The service is not running, so a link would reach nothing.",
-    "disabled": "The shared service is turned off on this host.",
-    "unreachable": "OpenCode did not answer, so this host cannot say.",
+#: The Telegram button words for each shared action. The action set and order come from
+#: `opencode_pairing_actions`; only the surface's wording lives here (DEC-043).
+_PAIRING_ACTION_LABELS: dict[PairingAction, str] = {
+    action: opencode_pairing_confirm_label(action) for action in PairingAction
+}
+
+_PAIRING_ACTION_CALLBACKS: dict[PairingAction, tuple[str, bool]] = {
+    PairingAction.START_SERVICE: ("pair.start.ask", False),
+    PairingAction.STOP_SERVICE: ("pair.stop.ask", False),
+    PairingAction.PAIR_LOCAL: ("pair.link", True),
+    PairingAction.PAIR_REMOTE: ("pair.remote.ask", False),
+    PairingAction.DISABLE_ROUTE: ("pair.route.ask", False),
+    PairingAction.REVOKE_CLIENTS: ("pair.revoke.ask", False),
+}
+
+_PAIRING_ASK_ACTIONS: dict[str, PairingAction] = {
+    "pair.start.ask": PairingAction.START_SERVICE,
+    "pair.stop.ask": PairingAction.STOP_SERVICE,
+    "pair.remote.ask": PairingAction.PAIR_REMOTE,
+    "pair.route.ask": PairingAction.DISABLE_ROUTE,
+    "pair.revoke.ask": PairingAction.REVOKE_CLIENTS,
+}
+
+_PAIRING_CONFIRM_ACTIONS: dict[str, PairingAction] = {
+    "pair.start.confirm": PairingAction.START_SERVICE,
+    "pair.stop.confirm": PairingAction.STOP_SERVICE,
+    "pair.route.confirm": PairingAction.DISABLE_ROUTE,
+    "pair.revoke.confirm": PairingAction.REVOKE_CLIENTS,
+}
+
+_PAIRING_CONFIRM_CALLBACKS: dict[PairingAction, str] = {
+    PairingAction.START_SERVICE: "pair.start.confirm",
+    PairingAction.STOP_SERVICE: "pair.stop.confirm",
+    PairingAction.PAIR_REMOTE: "pair.remote.yes",
+    PairingAction.DISABLE_ROUTE: "pair.route.confirm",
+    PairingAction.REVOKE_CLIENTS: "pair.revoke.confirm",
 }
 
 _HOST_CONNECTION_WORDS: dict[HostConnection, str] = {
@@ -181,7 +223,11 @@ def available_sections(backend: Backend) -> tuple[tuple[str, str, bool], ...]:
             "Remote Control",
             any(
                 port is not None
-                for port in (backend.claude_remote_control_default, backend.host_remote_control)
+                for port in (
+                    backend.claude_remote_control_default,
+                    backend.host_remote_control,
+                    backend.host_pairing,
+                )
             ),
         ),
         (
@@ -249,77 +295,114 @@ class SettingsScreens(ScreenActions):
             reading = f"{reading} ({status.server_name})"
         return escape(reading)
 
-    async def pairing_reply(self) -> RenderedMessage:
-        """OpenCode's machine-wide pairing: the reading, and what can be done from here."""
+    async def pairing_reply(self, reading=None, notice: str = "") -> RenderedMessage:
+        """OpenCode's verified host pairing: status, reachability, scope and actions."""
         pairing = self.backend.host_pairing
         if pairing is None:
             return self._message("OpenCode pairing is unavailable on this host.")
-        reading = await pairing.reading()
+        if reading is None:
+            reading = await pairing.reading()
         lines = [
-            f"<b>{escape(PAIRING_TITLE)}</b>",
-            f"<code>{escape(PAIRING_READINGS[reading.state.value])}</code>",
+            f"<b>{escape(OPENCODE_PAIRING_TITLE)}</b>",
+            f"<code>{escape(opencode_pairing_line(reading))}</code>",
         ]
-        if reading.remote_route:
-            lines.append("A remote route is set up for this host.")
-        rows: list[Button] = []
-        serving = reading.state.value == "serving"
-        if serving:
+        if notice:
+            lines.append(escape(notice))
+        lines.extend(
+            (
+                escape(OPENCODE_PAIRING_STATE_NOTES[reading.state]),
+                "",
+                escape(OPENCODE_PAIRING_SCOPE),
+                escape(OPENCODE_PAIRING_LOCAL_ONLY_NOTE),
+                escape(OPENCODE_PAIRING_GRANT_NOTE),
+            )
+        )
+        rows: list[tuple[Button, ...]] = []
+        for action in opencode_pairing_actions(reading):
+            callback, mutation = _PAIRING_ACTION_CALLBACKS[action]
             rows.append(
-                Button(
-                    "📱 Pair a phone",
-                    self._callback("pair.link", "pair", mutation=True),
+                (
+                    Button(
+                        _PAIRING_ACTION_LABELS[action],
+                        self._callback(callback, "pair", mutation=mutation),
+                    ),
                 )
             )
-            rows.append(
-                Button(
-                    "Stop the service",
-                    self._callback("pair.stop", "pair", mutation=True),
-                )
-            )
-        elif reading.state.value in {"stopped", "disabled"}:
-            rows.append(
-                Button(
-                    "Start the service",
-                    self._callback("pair.start", "pair", mutation=True),
-                )
-            )
-        rows.append(Button("📡 Pair with internet access", self._callback("pair.remote", "pair")))
         return self._message(
             "\n".join(lines),
-            (tuple(rows),),
+            tuple(rows),
             back=self._callback("settings.section", "remote"),
             back_label="‹ Back to Remote Control",
         )
 
-    async def pairing_action_reply(self, action: str) -> RenderedMessage:
-        """Start or stop the shared service, then draw the reading that followed."""
+    async def pairing_confirm_reply(self, action: str) -> RenderedMessage:
+        """Ask a separate non-default confirmation for one guarded transition."""
         pairing = self.backend.host_pairing
-        if pairing is None:
-            return self._message("OpenCode pairing is unavailable on this host.")
-        if action == "pair.start":
-            await pairing.enable()
-        elif action == "pair.stop":
-            await pairing.disable()
-        return await self.pairing_reply()
-
-    def pairing_remote_confirm_reply(self) -> RenderedMessage:
-        """Ask before exposing the machine, in the words the exposure deserves."""
+        chosen = _PAIRING_ASK_ACTIONS.get(action)
+        if pairing is None or chosen is None:
+            return await self.pairing_reply()
+        proposal = await pairing.propose(chosen)
+        if not proposal.allowed:
+            return await self.pairing_reply(
+                reading=proposal.reading,
+                notice=opencode_pairing_refusal_text(proposal.refusal),
+            )
+        question = opencode_pairing_confirm_text(chosen)
+        confirm_label = opencode_pairing_confirm_label(chosen)
+        confirm_action = _PAIRING_CONFIRM_CALLBACKS[chosen]
         return self._message(
-            "<b>Expose this machine to the internet?</b>\n"
-            "The link works through OpenCode's relay, the traffic is encrypted, and anyone "
-            "who opens the link can drive every session this service serves until it expires.",
+            f"<b>{escape(OPENCODE_PAIRING_TITLE)}</b>\n{escape(question)}",
             (
+                (Button("Cancel", self._callback("pair.open", "pair")),),
                 (
                     Button(
-                        "Expose and pair",
-                        self._callback("pair.remote.yes", "pair", mutation=True),
+                        confirm_label,
+                        self._callback(confirm_action, "pair", mutation=True),
                     ),
                 ),
-                (Button("Cancel", self._callback("pair.open", "pair")),),
             ),
             back=self._callback("pair.open", "pair"),
             back_label="‹ Back to pairing",
         )
+
+    async def pairing_action_reply(
+        self, action: str, token: str = "", message_id: int = 0
+    ) -> RenderedMessage:
+        """Confirm one guarded transition once and redraw the fresh reading."""
+        pairing = self.backend.host_pairing
+        chosen = _PAIRING_CONFIRM_ACTIONS.get(action)
+        if pairing is None:
+            return self._message("OpenCode pairing is unavailable on this host.")
+        if chosen is None:
+            return await self.pairing_reply()
+        if not self.callbacks.claim_mutation(
+            token,
+            owner_id=self.owner_user_id,
+            chat_id=self.owner_chat_id,
+            message_id=message_id,
+        ):
+            return self._message("That action has already run.")
+        proposal = await pairing.propose(chosen)
+        if not proposal.allowed:
+            return await self.pairing_reply(
+                reading=proposal.reading,
+                notice=opencode_pairing_refusal_text(proposal.refusal),
+            )
+        try:
+            outcome = await pairing.confirm(proposal, idempotency_key=token, confirmed=True)
+        except DuplicateCommandError:
+            return self._message("That action has already run.")
+        except Exception:
+            return await self.pairing_reply(
+                reading=await pairing.reading(),
+                notice="The shared service did not confirm the change.",
+            )
+        if not outcome.succeeded:
+            return await self.pairing_reply(
+                reading=outcome.reading,
+                notice=opencode_pairing_refusal_text(outcome.refusal),
+            )
+        return await self.pairing_reply(reading=outcome.reading)
 
     def _host_unavailable(self) -> RenderedMessage:
         """What a composition that declared no host capability answers, at every door."""
@@ -501,6 +584,18 @@ class SettingsScreens(ScreenActions):
                     ),
                 )
             )
+        pairing = self.backend.host_pairing
+        if pairing is not None:
+            reading = await _read_value(OPENCODE_PAIRING_TITLE, pairing.reading, lines)
+            if reading is not None:
+                rows.append(
+                    (
+                        Button(
+                            f"{_REMOTE_EMOJI} {opencode_pairing_line(reading)}",
+                            self._callback("pair.open", "pair"),
+                        ),
+                    )
+                )
         return self._group(lines, rows)
 
     async def limits(
@@ -798,9 +893,22 @@ class SettingsScreens(ScreenActions):
             )
         )
 
+    async def _pairing_reply_for(self, action: str, token: str, message_id: int) -> RenderedMessage:
+        if action == "pair.open":
+            return await self.pairing_reply()
+        if action == "pair.remote":
+            return await self.pairing_confirm_reply("pair.remote.ask")
+        if action in _PAIRING_ASK_ACTIONS:
+            return await self.pairing_confirm_reply(action)
+        if action in _PAIRING_CONFIRM_ACTIONS:
+            return await self.pairing_action_reply(action, token, message_id)
+        return self._message("That pairing request is no longer available.")
+
     async def reply_for(
         self, action: str, entity_id: str, token: str, message_id: int
     ) -> dict[str, object]:
+        if action.startswith("pair."):
+            return _reply_arguments(await self._pairing_reply_for(action, token, message_id))
         if action == "settings.section":
             groups = {"remote": self.remote, "limits": self.limits, "recovery": self.recovery}
             group = groups.get(entity_id)

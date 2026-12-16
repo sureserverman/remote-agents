@@ -659,3 +659,200 @@ class HostPairingService:
                     refusal=PairingFailure.ROUTE_NOT_VALID,
                 )
         return PairingOutcome(action=action, reading=after, link=link)
+
+
+# ------------------------------------------------- OpenCode host pairing shared policy/words
+
+OPENCODE_PAIRING_TITLE = "OpenCode Remote Control"
+
+OPENCODE_PAIRING_STATUS_LABELS: dict[PairingState, str] = {
+    PairingState.SERVING: "running",
+    PairingState.STOPPED: "stopped",
+    PairingState.DISABLED: "disabled in OpenCode settings",
+    PairingState.ABSENT: "OpenCode not installed",
+    PairingState.FOREIGN_LISTENER: "port held by another process",
+    PairingState.BROKEN_ROUTE: "remote route broken",
+    PairingState.UNREADABLE: "unreadable",
+}
+
+OPENCODE_PAIRING_ROUTE_LABELS: dict[RemoteRouteState, str] = {
+    RemoteRouteState.NONE: "local only",
+    RemoteRouteState.CONFIGURED: "remote route configured",
+    RemoteRouteState.BROKEN: "remote route broken",
+    RemoteRouteState.UNREADABLE: "route unreadable",
+}
+
+OPENCODE_PAIRING_STATE_NOTES: dict[PairingState, str] = {
+    PairingState.SERVING: (
+        "The shared service answered its health check with its recorded identity."
+    ),
+    PairingState.STOPPED: "The shared service is not running.",
+    PairingState.DISABLED: (
+        "OpenCode's own settings disable the shared service; Start will not override that."
+    ),
+    PairingState.ABSENT: "The OpenCode executable or service installation is not present.",
+    PairingState.FOREIGN_LISTENER: (
+        "Something other than the recorded OpenCode service is listening on the fixed port; "
+        "it is not used or trusted."
+    ),
+    PairingState.BROKEN_ROUTE: (
+        "A remote route object is stored but carries no valid route; remote pairing is blocked."
+    ),
+    PairingState.UNREADABLE: (
+        "The service settings, status, identity or health check could not be read; this is "
+        "not shown as off."
+    ),
+}
+
+OPENCODE_PAIRING_SCOPE = (
+    "Host scope: host pairing reaches only sessions owned by the shared OpenCode service. "
+    "Managed sessions on owned per-session servers are not reachable from a paired phone; "
+    "managed-phone parity is not proven."
+)
+
+OPENCODE_PAIRING_LOCAL_ONLY_NOTE = (
+    "A link pointing at 127.0.0.1 is local to this host only and is not a working phone connection."
+)
+
+OPENCODE_PAIRING_GRANT_NOTE = (
+    "The link works once and its redemption code expires in five minutes. A paired client's "
+    "granted access lasts about 400 days, survives stopping or restarting the service, and is "
+    "ended only by revoking paired clients (rotating the service password)."
+)
+
+OPENCODE_PAIRING_EXPOSURE_CONFIRM = (
+    "Expose this host to the internet?\n"
+    "The pairing link works through OpenCode's tunnel. Anyone who opens it can drive every "
+    "session the shared OpenCode service owns. The link expires in five minutes, but a paired "
+    "client keeps access for about 400 days and stopping the service does not revoke it. "
+    "Disable the remote route and revoke paired clients to end it."
+)
+
+OPENCODE_PAIRING_START_CONFIRM = (
+    "Start the shared OpenCode service?\n"
+    "This starts the machine-wide background service that host pairing uses. It does not move "
+    "managed sessions onto that service and it never overrides a disabled configuration."
+)
+
+OPENCODE_PAIRING_STOP_CONFIRM = (
+    "Stop the shared OpenCode service?\n"
+    "Sessions attached to the shared service lose their connection and paired clients are "
+    "disconnected. This does not revoke access already granted: a paired client can reconnect "
+    "after the service starts again. The stored remote route is kept."
+)
+
+OPENCODE_PAIRING_DISABLE_ROUTE_CONFIRM = (
+    "Disable the remote access route?\n"
+    "This removes the stored remote route (and restarts a running shared service so a live "
+    "tunnel closes). Local pairing still works; already granted clients are not revoked."
+)
+
+OPENCODE_PAIRING_REVOKE_CONFIRM = (
+    "Revoke paired clients?\n"
+    "This rotates the shared service password and restarts a running service. Every previously "
+    "granted pairing token stops working; session history is kept."
+)
+
+_OPENCODE_CONFIRM_TEXT: dict[PairingAction, str] = {
+    PairingAction.PAIR_REMOTE: OPENCODE_PAIRING_EXPOSURE_CONFIRM,
+    PairingAction.START_SERVICE: OPENCODE_PAIRING_START_CONFIRM,
+    PairingAction.STOP_SERVICE: OPENCODE_PAIRING_STOP_CONFIRM,
+    PairingAction.DISABLE_ROUTE: OPENCODE_PAIRING_DISABLE_ROUTE_CONFIRM,
+    PairingAction.REVOKE_CLIENTS: OPENCODE_PAIRING_REVOKE_CONFIRM,
+}
+
+_OPENCODE_CONFIRM_LABELS: dict[PairingAction, str] = {
+    PairingAction.PAIR_LOCAL: "Mint local-only link",
+    PairingAction.PAIR_REMOTE: "Expose and pair",
+    PairingAction.START_SERVICE: "Start shared service",
+    PairingAction.STOP_SERVICE: "Stop shared service",
+    PairingAction.DISABLE_ROUTE: "Disable remote route",
+    PairingAction.REVOKE_CLIENTS: "Revoke paired clients",
+}
+
+OPENCODE_PAIRING_REFUSALS: dict[PairingFailure, str] = {
+    PairingFailure.NOT_CONFIRMED: "That action was not confirmed.",
+    PairingFailure.STALE_STATE: (
+        "The shared service changed since this screen was drawn. Refresh and try again."
+    ),
+    PairingFailure.DISABLED_CONFIGURATION: (
+        "OpenCode's settings disable the shared service; change that in OpenCode first."
+    ),
+    PairingFailure.UNREADABLE_STATE: "The shared service state could not be read.",
+    PairingFailure.SERVICE_NOT_SERVING: "The shared service is not verified as running.",
+    PairingFailure.FOREIGN_LISTENER: (
+        "The fixed port is held by another process, not the recorded OpenCode service."
+    ),
+    PairingFailure.ROUTE_NOT_VALID: "The stored remote route is not valid.",
+    PairingFailure.CLEANUP_UNVERIFIED: (
+        "Revocation could not be verified, so no credential was issued."
+    ),
+    PairingFailure.ALREADY_IN_STATE: "The shared service is already in that state.",
+    PairingFailure.LOCK_UNAVAILABLE: (
+        "Another pairing change is in progress or its lock could not be opened."
+    ),
+    PairingFailure.MUTATION_FAILED: "The shared service did not confirm the change.",
+}
+
+
+def opencode_pairing_line(reading: PairingReading | None) -> str:
+    """The one-line status and reachability row shared by both surfaces."""
+    if reading is None:
+        return f"{OPENCODE_PAIRING_TITLE} · unavailable"
+    return (
+        f"{OPENCODE_PAIRING_TITLE} · {OPENCODE_PAIRING_STATUS_LABELS[reading.state]}"
+        f" · {OPENCODE_PAIRING_ROUTE_LABELS[reading.route]}"
+    )
+
+
+def opencode_pairing_actions(reading: PairingReading | None) -> tuple[PairingAction, ...]:
+    """The actions the shared policy offers for this reading, in one order for both surfaces."""
+    if reading is None:
+        return ()
+    actions: list[PairingAction] = []
+    if (
+        reading.configured is ServiceConfiguration.ENABLED
+        and reading.availability is ServiceAvailability.STOPPED
+    ):
+        actions.append(PairingAction.START_SERVICE)
+    if reading.availability is ServiceAvailability.SERVING and reading.identity_verified:
+        if reading.configured is ServiceConfiguration.ENABLED:
+            actions.append(PairingAction.PAIR_LOCAL)
+            if reading.route is not RemoteRouteState.BROKEN:
+                actions.append(PairingAction.PAIR_REMOTE)
+        actions.append(PairingAction.STOP_SERVICE)
+    if reading.route in {RemoteRouteState.CONFIGURED, RemoteRouteState.BROKEN}:
+        actions.append(PairingAction.DISABLE_ROUTE)
+    if reading.configured is not ServiceConfiguration.UNREADABLE and reading.availability in {
+        ServiceAvailability.SERVING,
+        ServiceAvailability.STOPPED,
+    }:
+        actions.append(PairingAction.REVOKE_CLIENTS)
+    return tuple(actions)
+
+
+def opencode_pairing_confirm_text(action: PairingAction) -> str:
+    """The exact confirmation question for a guarded transition; empty for a local link."""
+    return _OPENCODE_CONFIRM_TEXT.get(action, "")
+
+
+def opencode_pairing_confirm_label(action: PairingAction) -> str:
+    """The confirming row/button's label, shared so the two surfaces cannot drift."""
+    return _OPENCODE_CONFIRM_LABELS[action]
+
+
+def opencode_pairing_refusal_text(failure: PairingFailure | None) -> str:
+    if failure is None:
+        return ""
+    return OPENCODE_PAIRING_REFUSALS[failure]
+
+
+def pairing_link_is_local(url: str) -> bool:
+    """Whether a minted link names loopback and therefore cannot reach this host from afar."""
+    from urllib.parse import urlparse
+
+    try:
+        hostname = urlparse(url).hostname
+    except ValueError:
+        return True
+    return hostname in {None, "", "127.0.0.1", "localhost", "::1"}

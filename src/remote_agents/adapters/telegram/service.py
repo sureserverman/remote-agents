@@ -89,8 +89,14 @@ from remote_agents.application.errors import (
 )
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_TITLE,
+    OPENCODE_PAIRING_GRANT_NOTE,
+    OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
+    OPENCODE_PAIRING_TITLE,
     PairCommand,
+    PairingAction,
+    opencode_pairing_refusal_text,
     pair_available,
+    pairing_link_is_local,
 )
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import (
@@ -1462,12 +1468,8 @@ class PrivateBotBoundary:
     ) -> dict[str, object]:
         if action == "resume.open" and self.backend.conversations is None:
             return _reply_arguments(self._message("Resume is unavailable."))
-        if action == "pair.open":
-            return _reply_arguments(await self.settings.pairing_reply())
-        if action in {"pair.start", "pair.stop"}:
-            return _reply_arguments(await self.settings.pairing_action_reply(action))
-        if action == "pair.remote":
-            return _reply_arguments(self.settings.pairing_remote_confirm_reply())
+        if action.startswith("pair."):
+            return await self.settings.reply_for(action, entity_id, token, message_id)
         if action == "limits.page":
             return _reply_arguments(await self.sessions.limits_reply(int(entity_id)))
         if action in {"nav.home", "nav.refresh"}:
@@ -1968,7 +1970,8 @@ class PrivateBotBoundary:
 
         The link is a credential for every session the shared service owns, so it follows the
         Codex code's path exactly: a protected `sendMessage` with no keyboard under it, never
-        an edit of the live view, and no copy in this process after it is sent.
+        an edit of the live view, and no copy in this process after it is sent. A loopback
+        link is labelled local-only and is never offered as a working phone connection.
         """
         pairing = self.backend.host_pairing
         if pairing is None:
@@ -1984,38 +1987,69 @@ class PrivateBotBoundary:
                 query, _reply_arguments(self._message("That action has already run."))
             )
             return
-        reading = await pairing.reading()
-        if reading.state.value != "serving":
-            # Nothing is minted against a service that is not answering: the link would reach
-            # nothing, which reads as a broken feature rather than an action never offered.
-            await self._render(query, _reply_arguments(await self.settings.pairing_reply()))
-            return
-        link = await pairing.pair(remote=remote)
-        # The safe screen acknowledges the press first, so the link is the last thing in the
-        # chat and no later redraw pushes it up.
-        await self._render(query, _reply_arguments(await self.settings.pairing_reply()))
-        if link is None:
-            await self.view.send_apart(
-                query.get_bot(),
+        chosen = PairingAction.PAIR_REMOTE if remote else PairingAction.PAIR_LOCAL
+        proposal = await pairing.propose(chosen)
+        if not proposal.allowed:
+            await self._render(
+                query,
                 _reply_arguments(
-                    render_message(
-                        "No link was minted — the service refused. Nothing changed.",
+                    await self.settings.pairing_reply(
+                        reading=proposal.reading,
+                        notice=opencode_pairing_refusal_text(proposal.refusal),
                     )
                 ),
             )
             return
-        exposure = (
-            "\nIt also exposes this machine to the internet: anyone who opens it can drive "
-            "every session the service serves until it expires."
-            if remote
-            else ""
+        try:
+            outcome = await pairing.confirm(proposal, idempotency_key=token, confirmed=True)
+        except Exception as error:  # noqa: BLE001 - never echo provider text or a link
+            _LOG.error("an OpenCode pairing link could not be minted: %s", type(error).__name__)
+            await self._render(
+                query,
+                _reply_arguments(
+                    await self.settings.pairing_reply(
+                        reading=await pairing.reading(),
+                        notice="The shared service did not confirm the link.",
+                    )
+                ),
+            )
+            return
+        notice = "" if outcome.succeeded else opencode_pairing_refusal_text(outcome.refusal)
+        # The safe screen acknowledges the press first, so the link is the last thing in the
+        # chat and no later redraw pushes it up.
+        await self._render(
+            query,
+            _reply_arguments(
+                await self.settings.pairing_reply(reading=outcome.reading, notice=notice)
+            ),
         )
+        link = outcome.link
+        if not outcome.succeeded or link is None:
+            await self.view.send_apart(
+                query.get_bot(),
+                _reply_arguments(
+                    render_message(
+                        "No link was minted — the shared service refused. Nothing changed.",
+                    )
+                ),
+            )
+            return
+        if pairing_link_is_local(link.url):
+            title = f"{OPENCODE_PAIRING_TITLE} local-only link"
+            notes = f"{OPENCODE_PAIRING_LOCAL_ONLY_NOTE}\n{OPENCODE_PAIRING_GRANT_NOTE}"
+        else:
+            title = f"{OPENCODE_PAIRING_TITLE} phone pairing link"
+            notes = (
+                "This exposes this host to the internet: anyone who opens it can drive every "
+                "session the shared OpenCode service owns.\n"
+                f"{OPENCODE_PAIRING_GRANT_NOTE}"
+            )
         arguments = _reply_arguments(
             render_message(
-                "<b>OpenCode pairing link</b>\n"
+                f"<b>{escape(title)}</b>\n"
                 f"<code>{escape(link.url)}</code>\n\n"
-                "It works once and expires in five minutes. Do not forward it."
-                f"{exposure}\n"
+                f"{escape(notes)}\n"
+                "Do not forward it.\n"
                 "<b>This message removes itself</b> the next time you use this bot.",
             ),
             protect_content=True,

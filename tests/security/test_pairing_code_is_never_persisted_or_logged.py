@@ -514,3 +514,99 @@ def test_the_pairing_action_is_the_one_the_live_view_must_not_remember() -> None
     from remote_agents.adapters.telegram.service import _UNREMEMBERED_ACTIONS
 
     assert _UNREMEMBERED_ACTIONS == frozenset({"host.remote.pair"})
+
+
+# --- OpenCode's one-time pairing link --------------------------------------------------
+
+OPENCODE_LINK_SECRET = "http://127.0.0.1:49374/auth/connect/OPENCODE-SECRET-LINK"
+
+
+def test_the_opencode_link_modal_is_ephemeral_unbaselined_and_clears_the_link() -> None:
+    from remote_agents.adapters.tui.screens.confirm import (
+        ALL_CONFIRMS,
+        OpenCodePairingLinkModal,
+    )
+    from remote_agents.ports.host_pairing import PairingLink
+
+    modal = OpenCodePairingLinkModal(PairingLink(OPENCODE_LINK_SECRET), remote=False)
+
+    rendered = modal.rendered_link()
+    assert OPENCODE_LINK_SECRET in rendered, "a modal that never showed the link proves nothing"
+    assert "local-only" in rendered
+    assert "phone pairing link" not in rendered
+    assert OPENCODE_LINK_SECRET not in repr(modal)
+    assert getattr(OpenCodePairingLinkModal, "position", "") == "", (
+        "a snapshot baseline of this modal would put a pairing link in the repository"
+    )
+    assert OpenCodePairingLinkModal not in ALL_CONFIRMS
+    widget = next(iter(modal.compose()))
+    assert getattr(widget, "_render_markup", True) is False or widget._content_type != "markup"
+    modal._forget()
+    assert OPENCODE_LINK_SECRET not in modal.rendered_link()
+
+
+def test_no_snapshot_baseline_contains_an_opencode_connect_link() -> None:
+    import pathlib
+
+    baselines = pathlib.Path(__file__).resolve().parents[1] / "unit/adapters/tui/snapshots"
+    offenders = [
+        path.name
+        for path in sorted(baselines.glob("*.svg"))
+        if "/auth/connect/" in path.read_text(encoding="utf-8")
+    ]
+    assert not offenders, f"a snapshot baseline holds a pairing link: {offenders}"
+
+
+async def test_the_opencode_remote_confirmation_and_link_are_never_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from backends import FakeHostPairingService, backend_for
+    from fake_telegram import FakeChat
+
+    from remote_agents.adapters.telegram.presenters import unpadded
+    from remote_agents.adapters.telegram.service import build_private_bot
+    from remote_agents.application.host_remote_control import (
+        OPENCODE_PAIRING_TITLE,
+        PairingAction,
+        opencode_pairing_confirm_label,
+    )
+
+    chat = FakeChat(chat_id=_CHAT, owner_id=_OWNER)
+    pairing = FakeHostPairingService()
+    secret_link = pairing.remote_link
+    boundary = build_private_bot(_OWNER, _CHAT, backend=backend_for(host_pairing=pairing))
+    sent: list[dict] = []
+
+    async def send_apart(_bot, arguments):
+        sent.append(arguments)
+        return 950
+
+    boundary.view.send_apart = send_apart
+
+    def token(message, label: str) -> str:
+        for row in message.reply_markup.inline_keyboard:
+            for button in row:
+                if label in unpadded(button.text):
+                    return button.callback_data
+        raise AssertionError(f"no {label} button")
+
+    with caplog.at_level(logging.DEBUG):
+        await boundary.pair_command(chat.message_update("/pair"), None)
+        anchor = chat.content_messages[0].message_id
+        assert OPENCODE_PAIRING_TITLE in chat.messages[anchor].text
+        await boundary.callback(chat.press(token(chat.messages[anchor], "Expose and pair")), None)
+        await boundary.callback(
+            chat.press(
+                token(
+                    chat.messages[anchor],
+                    opencode_pairing_confirm_label(PairingAction.PAIR_REMOTE),
+                )
+            ),
+            None,
+        )
+
+    links = [item for item in sent if "auth/connect" in item["text"]]
+    assert len(links) == 1 and secret_link in links[0]["text"]
+    assert links[0]["protect_content"] is True
+    assert secret_link not in caplog.text
+    assert secret_link not in chat.messages[anchor].text
