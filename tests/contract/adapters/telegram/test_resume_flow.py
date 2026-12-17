@@ -64,7 +64,7 @@ class Launcher(SessionUseCaseDouble):
                 SessionId.new(),
                 command.project_id,
                 command.profile_id,
-                SessionDisplayIdentity("opaque-editor", "claude", "resumed", 1),
+                SessionDisplayIdentity(str(command.project_id), "claude", "resumed", 1),
                 SessionState.RUNNING,
                 datetime.now(UTC),
             ),
@@ -111,6 +111,7 @@ async def test_resume_picker_is_opaque_paginated_and_is_a_single_mutating_press(
     result = await boundary.launch_resume._resume_reply(selection_state.entity_id, selection, 1)
 
     assert "Session resumed" in result["text"]
+    assert "opaque-editor" in result["text"] and project.opaque_id not in result["text"]
     assert len(launcher.commands) == 1
     assert launcher.commands[0].conversation == resolved
     replayed = await boundary.launch_resume._resume_reply(selection_state.entity_id, selection, 1)

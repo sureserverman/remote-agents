@@ -44,8 +44,16 @@ from remote_agents.application.host_remote_control import (
     opencode_pairing_result_text,
     opencode_pairing_state_key,
 )
+from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.reconcile import SessionLocks
-from remote_agents.domain.models import SessionId, SessionState
+from remote_agents.domain.models import (
+    ProfileId,
+    ProjectId,
+    SessionDisplayIdentity,
+    SessionId,
+    SessionRecord,
+    SessionState,
+)
 from remote_agents.domain.remote_control import (
     HostConnection,
     HostRemoteControlStatus,
@@ -1044,7 +1052,10 @@ async def test_local_pairing_discards_link_after_service_restart():
 
 def _session(name: str):
     return SimpleNamespace(
-        session_id=SessionId.new(), display=SimpleNamespace(rendered=name), profile_id="opencode"
+        session_id=SessionId.new(),
+        display=SimpleNamespace(rendered=name),
+        profile_id="opencode",
+        project_id="p" * 24,
     )
 
 
@@ -1382,3 +1393,27 @@ async def test_a_link_is_not_minted_once_its_confirmation_names_the_wrong_sessio
 def test_every_transition_has_a_question_of_its_own() -> None:
     questions = {opencode_pairing_confirm_text(a, PairingImpact()) for a in PairingAction}
     assert len(questions) == len(PairingAction) and "" not in questions
+
+
+async def test_the_sessions_are_named_as_every_other_screen_names_them() -> None:
+    """A record carries its project's opaque id, which no owner can match to a session."""
+    record = _NAMED["private"]
+    raw = SessionRecord(
+        record.session_id,
+        ProjectId("p" * 24),
+        ProfileId("opencode"),
+        SessionDisplayIdentity("p" * 24, "opencode", "regular", 3),
+        SessionState.RUNNING,
+        datetime.now(UTC),
+    )
+    use = SharedServiceUse(
+        _Records(raw),
+        {"opencode": _Servers({raw.session_id: False})},
+        {},
+        catalogue=lambda: (CatalogProject("p" * 24, "notes", "infra", "Registered"),),
+    )
+
+    found = await use.out_of_reach()
+
+    assert found is not None
+    assert [each.display.rendered for each in found.private] == ["notes · opencode · regular · #3"]

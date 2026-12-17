@@ -1846,9 +1846,10 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             await sessions.close_fresh_predecessor(source, successor, folder)
             self.return_to_projects()
         except Exception as error:
-            message = f"Fresh session: {error} Original: {source.display.rendered}."
+            pair = await self._with_names(tuple(r for r in (source, successor) if r is not None))
+            message = f"Fresh session: {error} Original: {pair[0].display.rendered}."
             if successor is not None:
-                message += f" Replacement: {successor.display.rendered}."
+                message += f" Replacement: {pair[1].display.rendered}."
                 if not isinstance(error, FreshCleanupRequired):
                     message += " Reopen the original and press F6 to retry."
             self.announce(message)

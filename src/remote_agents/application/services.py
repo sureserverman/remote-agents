@@ -655,7 +655,7 @@ class SessionService:
                 # changed after its replacement ended could never be given another.
                 if saved is not None and saved != origin:
                     raise ValueError(
-                        f"Replacement {existing.display.rendered} has a different confirmed "
+                        f"Replacement #{existing.display.sequence} has a different confirmed "
                         "source, folder or permissions."
                     )
                 return existing

@@ -1150,6 +1150,7 @@ class PrivateBotBoundary:
             _inspection_result=self._inspection_result,
             _listed_records=self._listed_records,
             _record=self._record,
+            _named=self._named,
             _session_name=self._session_name,
             glyphs=self.glyphs,
             profiles=self.profiles,

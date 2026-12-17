@@ -366,6 +366,7 @@ class SessionScreens(ScreenActions):
     _inspection_result: Callable[[str], Awaitable[InspectionResult | None]]
     _listed_records: Callable[[], Awaitable[tuple[SessionRecord, ...]]]
     _record: Callable[[str], Awaitable[SessionRecord | None]]
+    _named: Callable[[tuple[SessionRecord, ...]], Awaitable[tuple[SessionRecord, ...]]]
     _session_name: Callable[[str], Awaitable[str]]
     glyphs: Mapping[str, str]
     profiles: tuple[ProfileAvailability, ...]
@@ -971,6 +972,8 @@ class SessionScreens(ScreenActions):
         if attachable:
             origin = await self.backend.sessions.fresh_origin(record.session_id)
             source = await self.backend.sessions.fresh_source(origin.source) if origin else None
+            if source is not None:
+                (source,) = await self._named((source,))
             if source is not None and source.closed:
                 facts.append(("original", f"{source.display.rendered} already closed."))
             if source is not None and source.state in {
@@ -1179,6 +1182,7 @@ class SessionScreens(ScreenActions):
                     if not source.closed or successor is None:
                         raise ValueError("The original is no longer available. Open Sessions.")
                     detail = await self._detail_reply(str(successor.session_id), message_id)
+                    source, successor = await self._named((source, successor))
                     await publish(
                         RenderedMessage(
                             f"Original {escape(source.display.rendered)} already closed. "
@@ -1212,7 +1216,8 @@ class SessionScreens(ScreenActions):
             await sessions.close_fresh_predecessor(source, successor, origin.folder)
         except Exception as error:
             _LOG.info("Fresh could not finish", exc_info=True)
-            names = [r.display.rendered for r in (source, successor) if r is not None]
+            pair = await self._named(tuple(r for r in (source, successor) if r is not None))
+            names = [record.display.rendered for record in pair]
             details = " · ".join(escape(name) for name in names)
             await publish(
                 self._message(
@@ -1224,6 +1229,7 @@ class SessionScreens(ScreenActions):
             )
             return
         detail = await self._detail_reply(str(successor.session_id), message_id)
+        (source,) = await self._named((source,))
         try:
             await publish(
                 RenderedMessage(

@@ -28,12 +28,14 @@ import contextlib
 import hashlib
 import logging
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from remote_agents.application.errors import DuplicateCommandError
+from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.reconcile import SessionLocks
+from remote_agents.application.session_views import with_project_names
 from remote_agents.domain.models import ProfileId, SessionId, SessionRecord, SessionState
 from remote_agents.domain.remote_control import (
     HostConnection,
@@ -380,10 +382,12 @@ class SharedServiceUse:
         store: SessionStore,
         servers: Mapping[str, AgentServers | None],
         controls: Mapping[ProfileId, AgentControl],
+        catalogue: Callable[[], Iterable[CatalogProject]] = tuple,
     ) -> None:
         self._store = store
         self._servers = servers
         self._controls = controls
+        self._catalogue = catalogue
 
     async def read(self) -> ServiceUse | None:
         """None when the sessions cannot all be named, which a caller must not read as none."""
@@ -419,7 +423,8 @@ class SharedServiceUse:
                 if found is None:
                     return None
                 places |= found
-            records = await self._store.list(_USING_STATES)
+            # Under the names every other screen gives them: the owner is told which they are.
+            records = with_project_names(await self._store.list(_USING_STATES), self._catalogue())
         except Exception:
             _LOG.exception("could not read which sessions use the shared service")
             return None

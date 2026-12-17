@@ -1064,6 +1064,11 @@ async def test_settings_from_a_right_hand_console_pane_opens_in_the_projects_pan
 )
 async def test_fresh_verifies_both_sessions_before_ending_the_named_source(failure, monkeypatch):
     source, successor = _record(), _record(ordinal=2)
+    # As the lifecycle hands it over: under the project's opaque id, not its name.
+    successor = replace(
+        successor,
+        display=SessionDisplayIdentity(str(successor.project_id), "claude", "regular", 2),
+    )
     from remote_agents.ports.session_store import FreshOrigin
 
     folder = Path("/fixture/planning")
@@ -1119,7 +1124,8 @@ async def test_fresh_verifies_both_sessions_before_ending_the_named_source(failu
             message = flash.await_args.args[0]
             assert source.display.rendered in message
             if failure != "source-busy":
-                assert successor.display.rendered in message
+                assert _record(ordinal=2).display.rendered in message
+                assert str(successor.project_id) not in message
 
 
 @pytest.mark.parametrize("surface", [ProjectsPane, SessionsPane, FeedPane])

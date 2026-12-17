@@ -511,6 +511,8 @@ def test_compose_backend_builds_one_backend_from_the_real_helpers(composed_home,
         assert backend.max_label_length == 40
         assert callable(backend.refresh_catalogue)
         assert "existing" in {project.name for project in backend.refresh_catalogue()}
+        # The pairing screens name a session by its project, as the lists do.
+        assert "existing" in {project.name for project in backend.host_pairing._use._catalogue()}
         assert backend.capture is not None
         assert backend.limits is not None
     finally:

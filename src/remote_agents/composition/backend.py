@@ -650,7 +650,12 @@ def compose_backend(
             runtime.pairing,
             backend_store,
             backend_locks,
-            use=SharedServiceUse(backend_store, runtime.servers, controls),
+            use=SharedServiceUse(
+                backend_store,
+                runtime.servers,
+                controls,
+                catalogue=lambda: projects.snapshot.catalogue,
+            ),
         )
     )
 
