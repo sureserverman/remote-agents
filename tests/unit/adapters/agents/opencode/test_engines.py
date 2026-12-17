@@ -1,0 +1,313 @@
+"""Which engine a managed OpenCode session gets: its own private server or the shared service.
+
+The two engines are the real ones over fakes of the world outside: `World` is this host's
+processes, the pairing adapter's command line and probes are scripted, and everything in
+between (records, bindings, owner files, locks) is what production runs.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from test_server import _PID, World, _server
+
+from remote_agents.adapters.agents.opencode import descriptor
+from remote_agents.adapters.agents.opencode import pairing as pairing_module
+from remote_agents.adapters.agents.opencode import server as server_module
+from remote_agents.adapters.agents.opencode.engines import OpenCodeEngines
+from remote_agents.adapters.agents.opencode.pairing import OpenCodePairing
+from remote_agents.adapters.agents.opencode.server import ProcessIdentity
+from remote_agents.adapters.agents.opencode.shared import SharedOpenCodeServers
+from remote_agents.domain.models import SessionId
+from remote_agents.ports.agent_server import ServerHold
+
+_URL = "http://127.0.0.1:49374"
+_SERVICE_PID = 777
+
+
+class Host:
+    """One host: its OpenCode settings, its shared service, and the engines over both."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.world = World()
+        self.spawned: list[tuple[str, ...]] = []
+        self.commands: list[tuple[str, ...]] = []
+        self.serving = False
+        self.listener = False
+        self.settings = tmp_path / "home" / ".config" / "opencode" / "service.json"
+        self.record = tmp_path / "home" / ".local" / "state" / "opencode" / "service.json"
+        for path in (self.settings, self.record):
+            path.parent.mkdir(parents=True)
+        self.state = tmp_path / "state"
+        self.folder = tmp_path / "project"
+        self.folder.mkdir()
+
+        async def run(argv, environment):  # noqa: ANN001 - test double
+            self.commands.append(argv[1:])
+            if argv[1:] == ("service", "start"):
+                self.serve()
+            return 0, _URL if self.serving else "stopped"
+
+        async def verified(url, password, pid, version) -> bool:  # noqa: ANN001 - test double
+            return self.serving and pid == _SERVICE_PID
+
+        async def listening(host, port) -> bool:  # noqa: ANN001 - test double
+            return self.listener or self.serving
+
+        def identity(pid: int) -> ProcessIdentity | None:
+            if pid == os.getpid():
+                return ProcessIdentity(pid, 1.0, "/usr/bin/python", "owner")
+            return self.world.identity(pid)
+
+        monkeypatch.setattr(pairing_module, "process_identity", identity)
+        monkeypatch.setattr(server_module.os, "kill", self.world.kill)
+        private, _ = _server(self.state, world=self.world, spawned=self.spawned, answers=None)
+        self.private = private
+        pairing = OpenCodePairing(
+            Path("/usr/bin/opencode"),
+            self.settings,
+            run=run,
+            probe=verified,
+            listener=listening,
+        )
+        self.shared = SharedOpenCodeServers(pairing, self.state)
+        self.engines = OpenCodeEngines(private, self.shared, pairing)
+
+    def serve(self) -> None:
+        self.serving = True
+        self.world.start(_SERVICE_PID)
+        self.record.write_text(
+            json.dumps(
+                {
+                    "id": "service",
+                    "version": "2.5.1",
+                    "url": _URL,
+                    "pid": _SERVICE_PID,
+                    "password": "service-password",
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    def configure(self, **settings: object) -> None:
+        self.settings.write_text(json.dumps(settings), encoding="utf-8")
+
+    async def launch(self, session: SessionId, conversation: str = "ses_one"):
+        return await self.engines.ensure(
+            session, self.folder, {"REMOTE_AGENTS_OPENCODE_SESSION": conversation}
+        )
+
+    async def launch_private(self, session: SessionId, conversation: str = "ses_one"):
+        return await self.private.ensure(
+            session, self.folder, {"REMOTE_AGENTS_OPENCODE_SESSION": conversation}
+        )
+
+
+@pytest.fixture
+def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
+    return Host(tmp_path, monkeypatch)
+
+
+def _serving(host: Host) -> None:
+    host.serve()
+
+
+def _stopped(host: Host) -> None:
+    pass
+
+
+def _disabled(host: Host) -> None:
+    host.configure(disabled=True)
+
+
+def _disabled_but_running(host: Host) -> None:
+    host.configure(disabled=True)
+    host.serve()
+
+
+def _foreign(host: Host) -> None:
+    host.listener = True
+
+
+def _bad_settings(host: Host) -> None:
+    host.settings.write_text("{", encoding="utf-8")
+
+
+def _bad_record(host: Host) -> None:
+    host.serve()
+    host.record.write_text("{", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("state", "engine", "hold"),
+    [
+        (_serving, "shared", None),
+        (_stopped, "shared", None),
+        (_disabled, "private", None),
+        (_disabled_but_running, "private", None),
+        (_foreign, None, ServerHold.FOREIGN_LISTENER),
+        (_bad_settings, None, ServerHold.UNREADABLE),
+        (_bad_record, None, ServerHold.UNREADABLE),
+    ],
+)
+async def test_a_new_session_gets_the_engine_the_host_allows(host, state, engine, hold) -> None:
+    session = SessionId.new()
+    state(host)
+
+    address = await host.launch(session)
+
+    chosen = None if address is None else "shared" if address.base_url == _URL else "private"
+    assert chosen == engine
+    assert host.engines.held(session) is hold
+    assert await host.engines.address(session) == address
+    assert (("service", "start") in host.commands) is (state is _stopped)
+    assert bool(host.spawned) is (engine == "private")
+
+
+async def test_a_session_with_a_private_server_stays_on_it(host) -> None:
+    session = SessionId.new()
+    before = await host.launch_private(session)
+    host.serve()
+
+    assert await host.launch(session) == before
+    assert await host.engines.conversation(session) == "ses_one"
+    assert len(host.spawned) == 1
+    assert not host.shared.binds(session)
+
+
+async def test_a_conversation_live_on_a_private_server_is_never_bound_to_the_service(
+    host,
+) -> None:
+    """The running service lists a reconstructed copy of it. Answering that settles nothing."""
+    first, successor = SessionId.new(), SessionId.new()
+    before = await host.launch_private(first)
+    host.serve()
+
+    assert await host.launch(successor) == before
+    assert not host.shared.binds(successor)
+    assert len(host.spawned) == 1
+
+
+async def test_a_conversation_whose_private_server_is_gone_goes_to_the_service(host) -> None:
+    """No live engine holds it. The record of the dead one is another session's to clear."""
+    first, successor = SessionId.new(), SessionId.new()
+    await host.launch_private(first)
+    host.private._release_owner(first, host.private._read(first))
+    host.world.processes.pop(_PID)
+
+    address = await host.launch(successor)
+
+    assert address is not None and address.base_url == _URL
+
+
+async def test_a_private_record_that_cannot_be_read_holds(host) -> None:
+    """It may name this conversation, so it is not read as "no private server"."""
+    other = SessionId.new()
+    await host.launch_private(other, "ses_other")
+    host.private._path(other).write_text("{", encoding="utf-8")
+    session = SessionId.new()
+
+    assert await host.launch(session) is None
+    assert host.engines.held(session) is ServerHold.UNREADABLE
+
+
+@pytest.mark.parametrize("same_session", (True, False))
+async def test_a_conversation_on_both_engines_holds(host, same_session) -> None:
+    first = SessionId.new()
+    await host.launch(first)
+    second = first if same_session else SessionId.new()
+    host.private._write(second, await _private_record(host))
+
+    for session in {first, second, SessionId.new()}:
+        assert await host.launch(session) is None
+        assert host.engines.held(session) is ServerHold.CONFLICT
+
+
+async def _private_record(host: Host):
+    """A live private engine for `ses_one`, written by a session this test then discards."""
+    maker = SessionId.new()
+    host.shared._owners.forget("ses_one")
+    await host.launch_private(maker)
+    record = host.private._read(maker)
+    host.private._forget(maker)
+    return record
+
+
+async def test_a_session_on_both_engines_has_no_address(host) -> None:
+    session = SessionId.new()
+    await host.launch(session)
+    host.private._write(session, await _private_record(host))
+
+    assert await host.engines.address(session) is None
+    assert await host.engines.conversation(session) is None
+
+
+@pytest.mark.parametrize("running", (True, False))
+async def test_a_bound_conversation_is_not_given_a_private_server_when_the_service_is_disabled(
+    host, running
+) -> None:
+    """Its turn may still be on the service, and a private server would be a second engine."""
+    await host.launch(SessionId.new())
+    host.configure(disabled=True)
+    host.serving = running
+    successor = SessionId.new()
+
+    assert await host.launch(successor) is None
+    assert host.engines.held(successor) is ServerHold.CONFLICT
+    assert host.spawned == []
+
+
+async def test_a_hold_is_forgotten_once_the_launch_succeeds(host) -> None:
+    session = SessionId.new()
+    host.listener = True
+    await host.launch(session)
+    host.listener = False
+
+    assert await host.launch(session) is not None
+    assert host.engines.held(session) is None
+
+
+async def test_stop_reaches_only_the_engine_the_session_is_on(host) -> None:
+    private, shared = SessionId.new(), SessionId.new()
+    await host.launch_private(private, "ses_private")
+    await host.launch(shared, "ses_shared")
+
+    await host.engines.stop(shared)
+    assert host.world.killed == []
+    assert not host.shared.binds(shared)
+
+    await host.engines.stop(private)
+    assert [pid for pid, _signal in host.world.killed] == [_PID]
+    assert _SERVICE_PID in host.world.processes
+
+
+async def test_both_engines_are_swept_with_the_same_work_probe(host) -> None:
+    private, shared = SessionId.new(), SessionId.new()
+    await host.launch_private(private, "ses_private")
+    await host.launch(shared, "ses_shared")
+    for path in (host.private._path(private), host.shared._path(shared)):
+        os.utime(path, (1, 1))
+    asked = []
+
+    async def idle(session: SessionId) -> bool:
+        asked.append(session)
+        return False
+
+    host.engines.set_work_probe(idle)
+    await host.engines.sweep(set())
+
+    assert set(asked) == {private, shared}
+    assert not host.private.records(private)
+    assert not host.shared.binds(shared)
+    assert _SERVICE_PID in host.world.processes
+
+
+@pytest.mark.parametrize("version", ("1.18.32", None))
+def test_opencode_1_gets_no_engine(tmp_path, version) -> None:
+    context = SimpleNamespace(version=version, state_directory=tmp_path)
+
+    assert descriptor().runtime.servers(context) is None

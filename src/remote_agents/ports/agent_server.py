@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 from typing import Protocol
 
@@ -41,6 +42,17 @@ class AgentServerAddress:
     def __str__(self) -> str:
         """The base URL alone: a str() of this must never leak the credential."""
         return self.base_url
+
+
+class ServerHold(Enum):
+    """Why a launch is held instead of being given a server, for a surface to word."""
+
+    FOREIGN_LISTENER = "foreign listener"
+    """Another program holds the address the server needs."""
+    UNREADABLE = "unreadable"
+    """The state that says which server is safe to use cannot be read or verified."""
+    CONFLICT = "conflict"
+    """Two servers, or two sessions, may hold this conversation."""
 
 
 class AgentServers(Protocol):

@@ -1,0 +1,108 @@
+"""Which engine an OpenCode 2 session runs on: its own private server or the shared service.
+
+Only the shared service is reachable from a paired phone, so a new session goes there. Two
+things keep a session private: a private server that already holds its conversation, and the
+owner having switched the shared service off in OpenCode's own settings.
+
+**The choice is made from this project's records, never from what the service lists.** The
+service rebuilds every conversation in the same data directory, so it also lists sessions that
+run on a private server, with their pending requests. Answering such a copy is accepted and
+settles nothing (`docs/acceptance-opencode-pairing-scope.md`).
+
+**One conversation has one engine.** Whenever the records cannot rule out a second one, the
+launch is held and the reason kept for the surface to word.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Collection, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from remote_agents.adapters.agents.opencode.pairing import OpenCodePairing
+from remote_agents.adapters.agents.opencode.server import _CONVERSATION_VARIABLE, OpenCodeServer
+from remote_agents.adapters.agents.opencode.shared import SharedOpenCodeServers
+from remote_agents.domain.models import SessionId
+from remote_agents.ports.agent_server import AgentServerAddress, ServerHold
+from remote_agents.ports.host_pairing import ServiceAvailability, ServiceConfiguration
+
+
+@dataclass
+class OpenCodeEngines:
+    """Both engines behind one port, each session routed to the one that holds it."""
+
+    private: OpenCodeServer
+    shared: SharedOpenCodeServers
+    pairing: OpenCodePairing
+    _holds: dict[SessionId, ServerHold] = field(default_factory=dict, init=False, repr=False)
+
+    async def _choose(
+        self, session_id: SessionId, conversation: str
+    ) -> OpenCodeServer | SharedOpenCodeServers | ServerHold:
+        private = self.private.records(session_id) or await self.private.serves(conversation)
+        bound = self.shared.binds(session_id) or self.shared.holds(conversation)
+        if private is None or bound is None:
+            return ServerHold.UNREADABLE
+        if private:
+            return ServerHold.CONFLICT if bound else self.private
+        reading = await self.pairing.reading()
+        if reading.configured is ServiceConfiguration.DISABLED:
+            # A turn can outlive its pane on the service, so a bound conversation may still
+            # be running there. A private server beside it would be a second engine.
+            return ServerHold.CONFLICT if bound else self.private
+        if reading.availability is ServiceAvailability.FOREIGN_LISTENER:
+            return ServerHold.FOREIGN_LISTENER
+        # Unreadable settings or state go there too: it starts and serves nothing unverified.
+        return self.shared
+
+    def held(self, session_id: SessionId) -> ServerHold | None:
+        """Why this session's last `ensure` answered None, or None when it did not."""
+        return self._holds.get(session_id)
+
+    # -- the port --------------------------------------------------------
+
+    async def ensure(
+        self, session_id: SessionId, folder: Path, environment: Mapping[str, str]
+    ) -> AgentServerAddress | None:
+        self._holds.pop(session_id, None)
+        conversation = environment.get(_CONVERSATION_VARIABLE, "")
+        chosen = await self._choose(session_id, conversation)
+        if isinstance(chosen, ServerHold):
+            self._holds[session_id] = chosen
+            return None
+        address = await chosen.ensure(session_id, folder, environment)
+        if address is None:
+            taken = chosen is self.shared and self.shared.holds(conversation)
+            self._holds[session_id] = ServerHold.CONFLICT if taken else ServerHold.UNREADABLE
+        return address
+
+    def _engine(self, session_id: SessionId) -> OpenCodeServer | SharedOpenCodeServers | None:
+        """The one engine this session is recorded on. Recorded on both is neither."""
+        private, shared = self.private.records(session_id), self.shared.binds(session_id)
+        if private and shared:
+            return None
+        return self.private if private else self.shared if shared else None
+
+    async def address(self, session_id: SessionId) -> AgentServerAddress | None:
+        engine = self._engine(session_id)
+        return None if engine is None else await engine.address(session_id)
+
+    async def conversation(self, session_id: SessionId) -> str | None:
+        engine = self._engine(session_id)
+        return None if engine is None else await engine.conversation(session_id)
+
+    async def stop(self, session_id: SessionId) -> None:
+        """Stop the session's private server and drop its binding, whichever it has."""
+        self._holds.pop(session_id, None)
+        if self.private.records(session_id):
+            await self.private.stop(session_id)
+        if self.shared.binds(session_id):
+            await self.shared.stop(session_id)
+
+    def set_work_probe(self, probe: Callable[[SessionId], Awaitable[bool | None]]) -> None:
+        self.private.set_work_probe(probe)
+        self.shared.set_work_probe(probe)
+
+    async def sweep(self, live: Collection[SessionId] | None) -> None:
+        await self.private.sweep(live)
+        await self.shared.sweep(live)

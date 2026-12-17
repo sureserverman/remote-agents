@@ -132,7 +132,20 @@ class SharedOpenCodeServers:
             return False
         return True
 
-    def _others(self, session_id: SessionId) -> list[Binding] | None:
+    def binds(self, session_id: SessionId) -> bool:
+        """Whether this session has a binding, readable or not."""
+        return os.path.lexists(self._path(session_id))
+
+    def holds(self, conversation: str) -> bool | None:
+        """Whether any session is bound to this conversation, or None if a binding is unreadable."""
+        if not os.path.lexists(self._directory):
+            return False
+        bindings = self._others(None)
+        if bindings is None:
+            return None
+        return any(binding.conversation == conversation for binding in bindings)
+
+    def _others(self, session_id: SessionId | None) -> list[Binding] | None:
         """Every other session's binding, or None when one of them cannot be read."""
         found = []
         try:
@@ -140,7 +153,7 @@ class SharedOpenCodeServers:
         except OSError:
             return None
         for path in paths:
-            if path == self._path(session_id):
+            if session_id is not None and path == self._path(session_id):
                 continue
             binding = _read(path)
             if binding is None:
