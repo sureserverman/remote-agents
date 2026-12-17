@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -27,6 +28,11 @@ from remote_agents.adapters.agents.opencode.shared import SharedOpenCodeServers
 from remote_agents.adapters.agents.registry import (
     profiles_conversation_roots,
     profiles_named_by_payload,
+)
+from remote_agents.adapters.agents.turn_markers import (
+    FileConversationMarks,
+    FileConversationOwners,
+    FileTurnMarkers,
 )
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
@@ -113,10 +119,35 @@ class Host:
     def configure(self, **settings: object) -> None:
         self.settings.write_text(json.dumps(settings), encoding="utf-8")
 
-    async def launch(self, session: SessionId, conversation: str = "ses_one"):
+    async def launch(self, session: SessionId, conversation: str = "ses_one", live=None):
         return await self.engines.ensure(
-            session, self.folder, {"REMOTE_AGENTS_OPENCODE_SESSION": conversation}
+            session, self.folder, {"REMOTE_AGENTS_OPENCODE_SESSION": conversation}, live=live
         )
+
+    @property
+    def activity(self) -> Path:
+        return self.state / "activity"
+
+    def mid_turn(self, session: SessionId, conversation: str = "ses_one") -> None:
+        """What the hooks leave while this session's turn runs, and a binding from long ago."""
+        assert FileConversationMarks(self.activity).record(str(session), conversation)
+        FileTurnMarkers(self.activity).start(str(session), conversation)
+        if self.shared.binds(session):
+            os.utime(self.shared._path(session), (1, 1))
+
+    def held_by(self, conversation: str = "ses_one") -> dict[str, object]:
+        """Everything that says whose conversation this is."""
+        marks, turns = FileConversationMarks(self.activity), FileTurnMarkers(self.activity)
+        return {
+            "owner": FileConversationOwners(self.activity).owner(conversation),
+            "marks": sorted(s for s in marks.sessions() if marks.latest(s) == conversation),
+            "turns": sorted(s for s in turns.sessions() if turns.owner(s) == conversation),
+            "bindings": sorted(
+                str(uuid.UUID(path.stem))
+                for path in (self.state / "opencode-bindings").glob("*.json")
+                if json.loads(path.read_text())["conversation"] == conversation
+            ),
+        }
 
     async def launch_private(self, session: SessionId, conversation: str = "ses_one"):
         return await self.private.ensure(
@@ -477,3 +508,86 @@ async def test_only_a_turn_on_the_shared_service_has_to_be_ended_apart(host, mon
     assert await host.engines.end_turn(neither) is True
     assert await host.engines.end_turn(shared) is False
     assert asked == [shared]
+
+
+# -- recovery: the conversation goes back to the engine that holds it --
+
+
+def _all(session: SessionId, *, bound: bool = True) -> dict[str, object]:
+    held = [str(session)]
+    return {"owner": held[0], "marks": held, "turns": held, "bindings": held if bound else []}
+
+
+async def test_a_lost_sessions_conversation_moves_whole_to_its_successor(host) -> None:
+    lost, other, successor = SessionId.new(), SessionId.new(), SessionId.new()
+    await host.launch(lost)
+    await host.launch(other, "ses_other")
+    host.mid_turn(lost)
+
+    address = await host.launch(successor, live={other})
+
+    assert address is not None and address.base_url == _URL
+    assert host.held_by() == _all(successor)
+    assert host.held_by("ses_other")["owner"] == str(other)
+    assert await host.engines.address(lost) is None
+    # The same start again, and the next one, find nothing left to take from the lost session.
+    assert await host.launch(successor, live={other}) == address
+    assert host.held_by() == _all(successor)
+
+
+@pytest.mark.parametrize("case", ("live", "unknown", "just launched", "replaced folder"))
+async def test_a_conversation_that_may_still_be_someones_is_not_taken(host, case) -> None:
+    first, successor = SessionId.new(), SessionId.new()
+    await host.launch(first)
+    host.mid_turn(first)
+    if case == "just launched":
+        os.utime(host.shared._path(first))
+    if case == "replaced folder":
+        host.folder.rename(host.folder.with_name("moved"))
+        host.folder.mkdir()
+    live = {"live": {first}, "unknown": None}.get(case, set())
+
+    assert await host.launch(successor, live=live) is None
+    assert host.engines.held(successor) is ServerHold.CONFLICT
+    assert host.held_by() == _all(first)
+
+
+@pytest.mark.parametrize("live_private", (True, False))
+async def test_a_private_conversation_moves_to_the_service_only_when_its_server_is_gone(
+    host, live_private
+) -> None:
+    lost, successor = SessionId.new(), SessionId.new()
+    before = await host.launch_private(lost)
+    host.mid_turn(lost)
+    host.serve()
+    if not live_private:
+        host.world.processes.pop(_PID)
+
+    address = await host.launch(successor, live=set())
+
+    assert address == before if live_private else address.base_url == _URL
+    assert host.shared.binds(successor) is not live_private
+    assert host.held_by() == _all(successor, bound=not live_private)
+
+
+@pytest.mark.parametrize("fault", ("transfer", "address"))
+async def test_a_move_that_fails_leaves_the_old_owner_in_place(host, monkeypatch, fault) -> None:
+    lost, successor = SessionId.new(), SessionId.new()
+    await host.launch(lost)
+    host.mid_turn(lost)
+    record = FileConversationOwners.record
+
+    async def lost_service(_session):
+        return None
+
+    if fault == "transfer":
+        monkeypatch.setattr(
+            FileConversationOwners,
+            "record",
+            lambda self, c, owner: owner != str(successor) and record(self, c, owner),
+        )
+    else:
+        monkeypatch.setattr(host.shared, "address", lost_service)
+
+    assert await host.launch(successor, live=set()) is None
+    assert host.held_by() == _all(lost)

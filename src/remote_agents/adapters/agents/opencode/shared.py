@@ -36,6 +36,7 @@ from remote_agents.adapters.agents.opencode.server import (
     _CONVERSATION_VARIABLE,
     _file_lock,
     _folder_identity,
+    transfer_owner,
 )
 from remote_agents.adapters.agents.turn_markers import FileConversationOwners
 from remote_agents.domain.models import SessionId
@@ -50,6 +51,9 @@ _LOG = logging.getLogger(__name__)
 BINDINGS_DIRECTORY = "opencode-bindings"
 
 _MAXIMUM_BINDING_BYTES = 64 * 1024
+
+#: A binding younger than this may belong to a launch whose pane does not exist yet.
+_LAUNCHING_SECONDS = 30.0
 
 #: How long an interrupted turn has to leave the service's active map (measured: under 0.1 s).
 _END_TURN_SECONDS = 5.0
@@ -86,9 +90,8 @@ class SharedOpenCodeServers:
     _gate: asyncio.Lock = field(default_factory=asyncio.Lock, init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self._owners = FileConversationOwners(
-            self.activity_directory or self.state_directory / "activity"
-        )
+        self._activity = self.activity_directory or self.state_directory / "activity"
+        self._owners = FileConversationOwners(self._activity)
 
     # -- the bindings ----------------------------------------------------
 
@@ -153,11 +156,11 @@ class SharedOpenCodeServers:
         bindings = self._others(besides)
         if bindings is None:
             return None
-        return any(binding.conversation == conversation for binding in bindings)
+        return any(binding.conversation == conversation for binding in bindings.values())
 
-    def _others(self, session_id: SessionId | None) -> list[Binding] | None:
+    def _others(self, session_id: SessionId | None) -> dict[Path, Binding] | None:
         """Every other session's binding, or None when one of them cannot be read."""
-        found = []
+        found = {}
         try:
             paths = [path for path in self._directory.iterdir() if path.suffix == ".json"]
         except OSError:
@@ -168,36 +171,65 @@ class SharedOpenCodeServers:
             binding = _read(path)
             if binding is None:
                 return None
-            found.append(binding)
+            found[path] = binding
         return found
 
-    def _allows(self, session_id: SessionId, wanted: Binding) -> bool:
-        """Whether nothing recorded stands against this session taking this conversation."""
-        path = self._path(session_id)
-        return (
-            self.holds(wanted.conversation, besides=session_id) is False
-            and (not os.path.lexists(path) or _read(path) == wanted)
-            and self._owners.owner(wanted.conversation) in (None, str(session_id))
-        )
+    def _allows(
+        self, session_id: SessionId, wanted: Binding, live: Collection[SessionId] | None
+    ) -> tuple[bool, SessionId | None]:
+        """Whether this session may take this conversation, and the lost session it comes from.
+
+        The lost one is the session bound to it here, or else its recorded owner, whose private
+        server `OpenCodeEngines` found gone. Either must be known to have no running agent.
+        """
+        path, refused = self._path(session_id), (False, None)
+        others = self._others(session_id) if os.path.lexists(self._directory) else {}
+        if others is None or (os.path.lexists(path) and _read(path) != wanted):
+            return refused
+        holders = [p for p, other in others.items() if other.conversation == wanted.conversation]
+        owner = self._owners.owner(wanted.conversation)
+        try:
+            lost = {SessionId.parse(str(uuid.UUID(holder.stem))) for holder in holders}
+            if owner is not None and owner != str(session_id):
+                lost.add(SessionId.parse(owner))
+            if any(time.time() - p.stat().st_mtime < _LAUNCHING_SECONDS for p in holders):
+                return refused
+        except (OSError, ValueError):
+            return refused
+        if not lost:
+            return True, None
+        if live is None or len(lost) != 1 or any(others[p] != wanted for p in holders):
+            return refused
+        (predecessor,) = lost
+        return refused if predecessor in live else (True, predecessor)
 
     def _release(self, session_id: SessionId) -> None:
         """Forget one session: its binding, and the conversation if it is still its owner's."""
         binding = _read(self._path(session_id))
         if binding is not None and self._owners.owner(binding.conversation) == str(session_id):
             self._owners.forget(binding.conversation)
+        self._unbind(session_id)
+
+    def _unbind(self, session_id: SessionId) -> None:
         with contextlib.suppress(OSError):
             self._path(session_id).unlink()
 
     # -- the port --------------------------------------------------------
 
     async def ensure(
-        self, session_id: SessionId, folder: Path, environment: Mapping[str, str]
+        self,
+        session_id: SessionId,
+        folder: Path,
+        environment: Mapping[str, str],
+        *,
+        live: Collection[SessionId] | None = None,
     ) -> AgentServerAddress | None:
         """Bind this session to the running service, starting it when it is stopped.
 
         None holds the launch: the service could not be verified, or another session has this
-        conversation. A second launch at the same moment waits on the pairing adapter's own
-        lock and finds the service the first one started.
+        conversation. A session known to have lost its pane gives it up, and its marks with it.
+        A second launch at the same moment waits on the pairing adapter's own lock and finds the
+        service the first one started.
         """
         conversation = safe_session_id(environment.get(_CONVERSATION_VARIABLE))
         identity = _folder_identity(folder)
@@ -206,7 +238,7 @@ class SharedOpenCodeServers:
         wanted = Binding(conversation, str(folder), identity)
         # Asked again under the lock, which decides. This one keeps a launch that will be
         # refused from starting the owner's service.
-        if not self._allows(session_id, wanted):
+        if not self._allows(session_id, wanted, live)[0]:
             _LOG.error("the OpenCode bindings do not allow %s its conversation", session_id)
             return None
         try:
@@ -220,18 +252,28 @@ class SharedOpenCodeServers:
                 _LOG.error("could not lock the OpenCode bindings; holding %s", session_id)
                 return None
             fresh = not self.binds(session_id)
-            if not self._allows(session_id, wanted):
+            allowed, predecessor = self._allows(session_id, wanted, live)
+            if not allowed:
                 _LOG.error("the OpenCode bindings do not allow %s its conversation", session_id)
                 return None
             # Written again on a relaunch too: a new file is what keeps a sweep off it.
             if not self._write(session_id, wanted):
                 return None
-            address = None
+            address, moved = None, False
             try:
-                if self._owners.record(conversation, str(session_id)):
+                moved = transfer_owner(self._activity, conversation, predecessor, session_id)
+                if moved:
                     address = await self.address(session_id)
             finally:
-                if address is None and fresh:
+                if address is not None:
+                    if predecessor is not None:
+                        self._unbind(predecessor)
+                elif predecessor is not None:
+                    if not moved or transfer_owner(
+                        self._activity, conversation, session_id, predecessor
+                    ):
+                        self._unbind(session_id)
+                elif fresh:
                     self._release(session_id)
             return address
 

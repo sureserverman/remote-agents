@@ -53,7 +53,7 @@ class FakeServers:
     def shares(self, session_id: SessionId) -> bool | None:
         return None
 
-    async def ensure(self, session_id, folder, environment):  # noqa: ANN001
+    async def ensure(self, session_id, folder, environment, *, live=None):  # noqa: ANN001
         return None
 
     async def address(self, session_id):  # noqa: ANN001 - test double
@@ -207,7 +207,7 @@ async def test_failed_pane_reaps_server_and_intent_only_with_complete_inventory(
         async def folder(*_):
             return tmp_path
 
-        async def start(*_):
+        async def start(*_, **_kwargs):
             servers.records.add(session)
             return AgentServerAddress("http://127.0.0.1:1234", "unused")
 
@@ -307,3 +307,40 @@ def test_neither_a_sweep_nor_a_failed_launch_ends_a_turn(tmp_path: Path) -> None
     asyncio.run(terminal._release_failed_launch(SessionId.new()))
 
     assert servers.calls == []
+
+
+@pytest.mark.parametrize("readable", (True, False))
+async def test_a_launch_names_the_sessions_whose_agents_are_running(tmp_path, readable) -> None:
+    """A server owner may take a conversation only from a session whose pane is gone."""
+    seen = []
+
+    class Servers(FakeServers):
+        async def ensure(self, session_id, folder, environment, *, live=None):  # noqa: ANN001
+            seen.append(live)
+
+    running, preserved = SessionId.new(), SessionId.new()
+
+    async def folder_for(_session, _project):
+        return tmp_path
+
+    async def inventory():
+        if not readable:
+            raise RuntimeError("tmux did not answer")
+        panes = (
+            SimpleNamespace(session_id=running, live=True),
+            SimpleNamespace(session_id=preserved, live=False),
+        )
+        return SimpleNamespace(managed=panes, orphans=())
+
+    terminal = _terminal(tmp_path, Servers())
+    terminal._folder_for = folder_for
+    terminal._gateway.inventory = inventory  # type: ignore[attr-defined]
+    await terminal._launch_profile(
+        SessionId.new(),
+        ProjectId("p" * 24),
+        ProfileId("opencode"),
+        None,
+        resolve=lambda _: LaunchProfile("/bin/true", ("/bin/true",), {}, None),
+    )
+
+    assert seen == [{running} if readable else None]

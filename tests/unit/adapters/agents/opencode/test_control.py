@@ -24,7 +24,7 @@ class FakeServers:
         #: What the launch record says the conversation is. None models a host with no record.
         self.conversation_value: str | None = None
 
-    async def ensure(self, session_id, folder, environment):  # noqa: ANN001 - test double
+    async def ensure(self, session_id, folder, environment, *, live=None):  # noqa: ANN001 - test double
         return self.address_value
 
     async def address(self, session_id):  # noqa: ANN001 - test double

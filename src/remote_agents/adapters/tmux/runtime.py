@@ -535,6 +535,15 @@ class TmuxTerminal:
             ):
                 await self._release_failed_launch(session_id)
 
+    async def _running_sessions(self) -> frozenset[SessionId] | None:
+        """The sessions whose agents are running, or None when the inventory cannot be read."""
+        try:
+            inventory = await self._gateway.inventory()
+        except Exception:
+            _LOG.warning("could not read which sessions are running before a launch")
+            return None
+        return frozenset(pane.session_id for pane in inventory.managed if pane.live)
+
     async def _release_failed_launch(self, session_id: SessionId) -> None:
         try:
             inventory = await self._gateway.inventory()
@@ -614,7 +623,9 @@ class TmuxTerminal:
                         session_id, live=False, preserved=False, detail="invalid_intent"
                     )
                 try:
-                    address = await servers.ensure(session_id, cwd, preview.environment)
+                    address = await servers.ensure(
+                        session_id, cwd, preview.environment, live=await self._running_sessions()
+                    )
                 except Exception:
                     _LOG.exception("could not start the agent server for %s", session_id)
                 if address is None:

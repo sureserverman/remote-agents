@@ -267,6 +267,57 @@ async def _file_lock(path: Path):
         os.close(handle)
 
 
+def transfer_owner(
+    activity: Path, conversation: str, source: SessionId | None, target: SessionId
+) -> bool:
+    """Move the markers and owner together under the records lock, in either direction."""
+    owners = FileConversationOwners(activity)
+    if source is None:
+        return owners.record(conversation, str(target))
+    marks = FileConversationMarks(activity)
+    turns = FileTurnMarkers(activity)
+    old, new = str(source), str(target)
+    try:
+        previous = marks.latest_strict(old)
+        if previous not in (None, conversation):
+            return False
+        # A previous unlink may have failed after a successful copy. Only
+        # reconcile a byte-equivalent identity, never discard a different turn.
+        existing = marks.latest_strict(new)
+        if existing is not None and (existing != previous or not marks.forget(new)):
+            return False
+        started = turns.started_at(new)
+        if started is not None and (
+            started != turns.started_at(old)
+            or turns.owner(new) != turns.owner(old)
+            or not turns.forget(new)
+        ):
+            return False
+    except UntrustedMark:
+        return False
+    if not marks.adopt(old, new, forget_source=False):
+        return False
+    if not turns.adopt(old, new, forget_source=False):
+        marks.forget(new)
+        return False
+    if not owners.record(conversation, new):
+        marks.forget(new)
+        turns.forget(new)
+        return False
+    if marks.forget(old) and turns.forget(old):
+        return True
+    # Restore the old binding only when its
+    # recoverable state is complete. Keep the verified copy on a double fault.
+    if (
+        previous is None or marks.latest(old) == previous or marks.record(old, previous)
+    ) and owners.record(conversation, old):
+        marks.forget(new)
+        turns.forget(new)
+        return False
+    _LOG.error("Could not roll back marker cleanup for %s. Keeping the new owner.", source)
+    return True
+
+
 @dataclass
 class OpenCodeServer:
     """The owned servers for one host, one per managed session."""
@@ -700,52 +751,7 @@ class OpenCodeServer:
     def _transfer_owner(
         self, conversation: str, source: SessionId | None, target: SessionId
     ) -> bool:
-        """Move the markers and owner together under the records lock, in either direction."""
-        owners = FileConversationOwners(self._activity)
-        if source is None:
-            return owners.record(conversation, str(target))
-        marks = FileConversationMarks(self._activity)
-        turns = FileTurnMarkers(self._activity)
-        old, new = str(source), str(target)
-        try:
-            previous = marks.latest_strict(old)
-            if previous not in (None, conversation):
-                return False
-            # A previous unlink may have failed after a successful copy. Only
-            # reconcile a byte-equivalent identity, never discard a different turn.
-            existing = marks.latest_strict(new)
-            if existing is not None and (existing != previous or not marks.forget(new)):
-                return False
-            started = turns.started_at(new)
-            if started is not None and (
-                started != turns.started_at(old)
-                or turns.owner(new) != turns.owner(old)
-                or not turns.forget(new)
-            ):
-                return False
-        except UntrustedMark:
-            return False
-        if not marks.adopt(old, new, forget_source=False):
-            return False
-        if not turns.adopt(old, new, forget_source=False):
-            marks.forget(new)
-            return False
-        if not owners.record(conversation, new):
-            marks.forget(new)
-            turns.forget(new)
-            return False
-        if marks.forget(old) and turns.forget(old):
-            return True
-        # Restore the old binding only when its
-        # recoverable state is complete. Keep the verified copy on a double fault.
-        if (
-            previous is None or marks.latest(old) == previous or marks.record(old, previous)
-        ) and owners.record(conversation, old):
-            marks.forget(new)
-            turns.forget(new)
-            return False
-        _LOG.error("Could not roll back marker cleanup for %s. Keeping the new owner.", source)
-        return True
+        return transfer_owner(self._activity, conversation, source, target)
 
     async def _aliases(self, session_id: SessionId, record: ServerRecord) -> list[SessionId] | None:
         """Only identical records can inherit a shared engine. Conflicts hold cleanup."""

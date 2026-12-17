@@ -81,7 +81,12 @@ class OpenCodeEngines:
     # -- the port --------------------------------------------------------
 
     async def ensure(
-        self, session_id: SessionId, folder: Path, environment: Mapping[str, str]
+        self,
+        session_id: SessionId,
+        folder: Path,
+        environment: Mapping[str, str],
+        *,
+        live: Collection[SessionId] | None = None,
     ) -> AgentServerAddress | None:
         self._holds.pop(session_id, None)
         conversation = environment.get(_CONVERSATION_VARIABLE, "")
@@ -90,7 +95,7 @@ class OpenCodeEngines:
                 _LOG.error("could not lock the OpenCode launches; holding %s", session_id)
                 self._holds[session_id] = ServerHold.UNREADABLE
                 return None
-            return await self._ensure(session_id, conversation, folder, environment)
+            return await self._ensure(session_id, conversation, folder, environment, live)
 
     @contextlib.asynccontextmanager
     async def _launching(self):
@@ -113,12 +118,16 @@ class OpenCodeEngines:
         conversation: str,
         folder: Path,
         environment: Mapping[str, str],
+        live: Collection[SessionId] | None,
     ) -> AgentServerAddress | None:
         chosen = await self._choose(session_id, conversation)
         if isinstance(chosen, ServerHold):
             self._holds[session_id] = chosen
             return None
-        address = await chosen.ensure(session_id, folder, environment)
+        if chosen is self.shared:
+            address = await self.shared.ensure(session_id, folder, environment, live=live)
+        else:
+            address = await chosen.ensure(session_id, folder, environment)
         if address is None:
             taken = chosen is self.shared and self.shared.holds(conversation, besides=session_id)
             self._holds[session_id] = ServerHold.CONFLICT if taken else ServerHold.UNREADABLE

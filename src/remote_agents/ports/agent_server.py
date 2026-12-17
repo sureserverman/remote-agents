@@ -69,7 +69,12 @@ class AgentServers(Protocol):
     """One provider's servers, keyed by the managed session whose turns they run."""
 
     async def ensure(
-        self, session_id: SessionId, folder: Path, environment: Mapping[str, str]
+        self,
+        session_id: SessionId,
+        folder: Path,
+        environment: Mapping[str, str],
+        *,
+        live: Collection[SessionId] | None = None,
     ) -> AgentServerAddress | None:
         """An address listening for this session, starting one when none answers.
 
@@ -77,6 +82,10 @@ class AgentServers(Protocol):
         the identity that tells those hooks which session they belong to has to be in the
         server's environment, not only in the pane's. A shared server never receives it: it
         runs other sessions too, and only the conversation is read from it here.
+
+        `live` names the sessions whose agents are running, or is None when that could not be
+        read. A resumed conversation may be taken over from a session that is not among them,
+        and never from one that is.
 
         Returns None when no server could be verified. The caller holds the launch rather than
         opening a pane on an engine nobody tracks.

@@ -27,7 +27,7 @@ _FAKE = ProfileId("fake")
 class _Owner:
     """A stand-in for a servers owner; the fold only carries it to the control factory."""
 
-    async def ensure(self, session_id, folder, environment):  # noqa: ANN001
+    async def ensure(self, session_id, folder, environment, *, live=None):  # noqa: ANN001
         return None
 
     async def address(self, session_id):  # noqa: ANN001
