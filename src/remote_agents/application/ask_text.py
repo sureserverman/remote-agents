@@ -8,7 +8,24 @@ rule lives in one place and a surface cannot quietly restate it.
 
 from __future__ import annotations
 
+from remote_agents.ports.agent_control import PermissionAnswer
 from remote_agents.ports.terminal_text import encodable_text
+
+#: What one approval view may carry. Beyond it a surface cannot show the request faithfully.
+ASK_TEXT_LIMIT = 1500
+
+#: Each answer's name, on its button or row and in the sentence that reports it, on both surfaces.
+PERMISSION_LABELS = {
+    PermissionAnswer.ONCE: "Allow once",
+    PermissionAnswer.ALWAYS: "Always allow",
+    PermissionAnswer.REJECT: "Reject",
+}
+PERMISSION_TOO_LONG = "Too long to review here. Open the pane to answer it."
+PERMISSION_CHANGED = (
+    "The request changed since this was shown. Nothing was sent. Refresh the session."
+)
+PERMISSION_GRANT_UNSHOWN = "Review the persistent grant in the pane."
+PERMISSION_UNCONFIRMED = "The decision was not confirmed. Check the pane before acting again."
 
 
 def whole_request(texts: tuple[str, ...], limit: int) -> str | None:

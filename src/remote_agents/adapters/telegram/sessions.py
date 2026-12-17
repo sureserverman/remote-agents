@@ -34,7 +34,15 @@ from remote_agents.adapters.telegram.presenters import (
 from remote_agents.adapters.telegram.screen import ScreenActions
 from remote_agents.adapters.telegram.screen import reply_arguments as _reply_arguments
 from remote_agents.adapters.telegram.stops import CONFIRMED_FORCE, StopController
-from remote_agents.application.ask_text import whole_request
+from remote_agents.application.ask_text import (
+    ASK_TEXT_LIMIT,
+    PERMISSION_CHANGED,
+    PERMISSION_GRANT_UNSHOWN,
+    PERMISSION_LABELS,
+    PERMISSION_TOO_LONG,
+    PERMISSION_UNCONFIRMED,
+    whole_request,
+)
 from remote_agents.application.commands import (
     AnswerHookReviewCommand,
     AnswerTrustCommand,
@@ -209,12 +217,12 @@ _FORM_OPTIONS_PER_PAGE = 8
 
 #: What one approval view may carry. Beyond it the message cannot show the request faithfully,
 #: and an action nobody can read is not one this surface offers.
-_ASK_TEXT_LIMIT = 1500
+_ASK_TEXT_LIMIT = ASK_TEXT_LIMIT
 
 
 #: What each answer is called on its button and in the sentence that replaces it -- one word for
 #: both, so a press and its outcome cannot disagree.
-ASK_LABELS = {"once": "Allow once", "always": "Always allow", "reject": "Reject"}
+ASK_LABELS = {answer.value: label for answer, label in PERMISSION_LABELS.items()}
 
 #: The callback actions that settle a pending permission request, and the answer each means.
 ASK_CALLBACKS = {
@@ -745,10 +753,7 @@ class SessionScreens(ScreenActions):
             # and then authorises the whole thing is asking for a decision nobody made.
             shown = whole_request(pending_permission.resources, _ASK_TEXT_LIMIT)
             if shown is None:
-                ask_block = (
-                    "\n\n<b>Permission request</b>\n"
-                    "Too long to review here. Open the pane to answer it."
-                )
+                ask_block = f"\n\n<b>Permission request</b>\n{PERMISSION_TOO_LONG}"
             else:
                 grants = whole_request(pending_permission.save, _ASK_TEXT_LIMIT)
                 lines = ["", "", "<b>Permission request</b>", f"<code>$ {escape(shown)}</code>"]
@@ -1911,12 +1916,12 @@ class SessionScreens(ScreenActions):
             # the whole failure this binding exists for: sending the decision anyway would
             # approve the replacement, which nobody read.
             return self._message(
-                "The request changed since this was shown. Nothing was sent. Refresh the session.",
+                PERMISSION_CHANGED,
                 back=back,
                 back_label="Back",
             )
         if action == "session.ask.always" and whole_request(pending.save, _ASK_TEXT_LIMIT) is None:
-            return self._message("Review the persistent grant in the pane.", back=back)
+            return self._message(PERMISSION_GRANT_UNSHOWN, back=back)
         answer = ASK_CALLBACKS[action]
         answered = await self.backend.sessions.answer_permission(
             session_id, binding.request_id, answer, expected=pending
@@ -1924,7 +1929,7 @@ class SessionScreens(ScreenActions):
         said = (
             f"Answered: {ASK_LABELS[action.rsplit('.', 1)[-1]]}."
             if answered
-            else "The decision was not confirmed. Check the pane before acting again."
+            else PERMISSION_UNCONFIRMED
         )
         return self._message(escape(said), back=back, back_label="Back")
 

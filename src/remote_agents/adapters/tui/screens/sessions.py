@@ -44,6 +44,15 @@ from remote_agents.adapters.tui.screens.confirm import (
     RemoteControlConfirmModal,
 )
 from remote_agents.adapters.tui.screens.validation import LabelWithinBound
+from remote_agents.application.ask_text import (
+    ASK_TEXT_LIMIT,
+    PERMISSION_CHANGED,
+    PERMISSION_GRANT_UNSHOWN,
+    PERMISSION_LABELS,
+    PERMISSION_TOO_LONG,
+    PERMISSION_UNCONFIRMED,
+    whole_request,
+)
 from remote_agents.application.captures import render_capture
 from remote_agents.application.pane_reconnect import (
     STUCK_PANE,
@@ -92,6 +101,7 @@ from remote_agents.application.session_views import (
 )
 from remote_agents.domain.models import SessionId, SessionRecord, SessionState
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
 from remote_agents.ports.session_store import FreshOrigin
 from remote_agents.ports.state_events import StoreChanged, Unsubscribe
 
@@ -1928,6 +1938,8 @@ class SessionDetailScreen(ChoiceScreen):
         self._queued_rows: dict[str, QueueEntry] = {}
         #: The one item a Replace row was drawn for, if any.
         self._queue_replace: QueueEntry | None = None
+        #: The permission request this detail drew, so a press answers only that request.
+        self._permission_shown: PendingPermission | None = None
         #: The turn start time the Interrupt row was drawn for, so a press can refuse a turn
         #: that has since been replaced. None when no row was drawn.
         self._interrupt_started: object | None = None
@@ -2050,11 +2062,16 @@ class SessionDetailScreen(ChoiceScreen):
         said = await self._agent_said(record)
         marked = await self._context_mark(record)
         waits = await owner_dialog(self.services.backend.sessions, record)
-        form = await self._pending_form(record)
+        permission = await self._pending_permission(record)
+        # One ask at a time, as the bot reads them: a pending permission is the question.
+        form = None if permission is not None else await self._pending_form(record)
+        self._permission_shown = permission
         queued = await self._queued(record)
         turn_running, turn_started = await self._turn(record)
-        stuck = form is None and await reconnect_offered(
-            self.services.backend.pane_reconnect, record
+        stuck = (
+            form is None
+            and permission is None
+            and await reconnect_offered(self.services.backend.pane_reconnect, record)
         )
         if not self.showing:
             return
@@ -2103,6 +2120,7 @@ class SessionDetailScreen(ChoiceScreen):
             queued,
             turn_started,
             stuck,
+            permission,
         )
         # The git and agent-said rows are facts: the cursor rests on the first row that does
         # something, so enter on a fresh detail copies the attach command as it always did.
@@ -2189,7 +2207,8 @@ class SessionDetailScreen(ChoiceScreen):
         queued: tuple[QueueEntry, ...] = (),
         turn_started: object | None = None,
         stuck: bool = False,
-    ) -> tuple[tuple[str, str], ...]:
+        permission: PendingPermission | None = None,
+    ) -> tuple[tuple[str, str | Content], ...]:
         """The actions this session offers, taken from the policy and not decided here.
 
         The stop entries are exactly `available_actions(record.state, record.orphan_provenance)`
@@ -2208,11 +2227,27 @@ class SessionDetailScreen(ChoiceScreen):
         # policy, so this is the only part of the screen a merge would have to touch.
         # The git line first: a fact, not an action -- choosing it does nothing -- and the
         # bot's `git` fact in the same words (`session_views.git_line`, DEC-091).
-        entries: list[tuple[str, str]] = []
+        entries: list[tuple[str, str | Content]] = []
         # First, a dialog only the owner may answer (BL-146): the owner answers it in the pane
         # this console shows, and nothing here presses on it. A fact row, the bot's `dialog`.
         if waits is not None:
             entries.append((OWNER_DIALOG_ENTRY, waits))
+        # A permission request, whole, in the bot's words (WF-OC-001). Plain content, not
+        # markup: the command is the agent's text, and what is approved must be what is read.
+        shown = grants = None
+        if permission is not None:
+            shown = whole_request(permission.resources, ASK_TEXT_LIMIT)
+            if shown is None:
+                entries.append(
+                    (PERMISSION_ENTRY, Content(f"Permission request: {PERMISSION_TOO_LONG}"))
+                )
+            else:
+                entries.append((PERMISSION_ENTRY, Content(f"Permission request: $ {shown}")))
+                grants = whole_request(permission.save, ASK_TEXT_LIMIT)
+                if grants is not None:
+                    entries.append(
+                        (PERMISSION_GRANT_ENTRY, Content(f"Always allow would permit: {grants}"))
+                    )
         # A question that only a pane can answer is a fact too, in the bot's words: the form is
         # pending but this project has no measured way to fill it (several values, or nothing
         # to fill), so the row says so rather than offering a press that would refuse itself.
@@ -2234,6 +2269,13 @@ class SessionDetailScreen(ChoiceScreen):
         # the facts so the resting cursor still lands on a row that does something.
         if form is not None and answerable_form(form):
             entries.append(("form", "Answer question"))
+        # The answers to a request shown whole; "always" only when its grant was shown too.
+        if shown is not None:
+            entries.extend(
+                (key, PERMISSION_LABELS[answer])
+                for key, answer in PERMISSION_KEYS.items()
+                if answer is not PermissionAnswer.ALWAYS or grants is not None
+            )
         # The agent's own queue, one row per held item: the local deferred message is not here
         # because it is not this queue. The row binds the item that was shown, and the use case
         # re-reads it before deleting anything.
@@ -2303,6 +2345,8 @@ class SessionDetailScreen(ChoiceScreen):
             await self.tui.go_back()
         elif key == "form":
             await self.show_form()
+        elif key in PERMISSION_KEYS:
+            await self.answer_permission(PERMISSION_KEYS[key])
         elif key == INTERRUPT:
             await self.show_interrupt()
         elif key == RECONNECT:
@@ -2746,6 +2790,60 @@ class SessionDetailScreen(ChoiceScreen):
             await self.refuse("There is no queued message to replace.")
             return
         await self.advance_to(QueueReplaceScreen(self.session_value, entry))
+
+    async def _pending_permission(self, record: SessionRecord) -> PendingPermission | None:
+        """The permission request this session is blocked on, or None; read as the form is."""
+        if record.state is not SessionState.RUNNING:
+            return None
+        try:
+            return await self.services.backend.sessions.pending_permission(record.session_id)
+        except Exception:
+            _LOG.debug("the pending permission request could not be read", exc_info=True)
+            return None
+
+    async def answer_permission(self, answer: PermissionAnswer) -> None:
+        """Answer the request this detail drew, only if it is still the one pending.
+
+        Re-read under the guard, as the bot's handle is: a request that changed in between is
+        one nobody read, so it is refused and the detail redrawn. The use case checks the
+        drawn request against the server once more before it sends.
+        """
+        drawn = self._permission_shown
+        async with self.holding_the_guard():
+            try:
+                record = await self.tui.current_record(self.session_value)
+            except Exception as error:
+                self.tui.report_store_failure(error, self)
+                return
+            if record is None:
+                await self.refuse()
+                return
+            pending = await self._pending_permission(record)
+            if drawn is None or pending is None or pending != drawn:
+                await self.refuse(PERMISSION_CHANGED)
+                return
+            if answer is PermissionAnswer.ALWAYS and (
+                whole_request(pending.save, ASK_TEXT_LIMIT) is None
+            ):
+                await self.refuse(PERMISSION_GRANT_UNSHOWN)
+                return
+            if whole_request(pending.resources, ASK_TEXT_LIMIT) is None:
+                await self.refuse(PERMISSION_TOO_LONG)
+                return
+            try:
+                answered = await self.services.backend.sessions.answer_permission(
+                    record.session_id, pending.request_id, answer, expected=pending
+                )
+            except Exception:
+                _LOG.exception("answering a permission request failed")
+                answered = False
+        if not self.showing:
+            return
+        if answered:
+            self.announce(f"Answered: {PERMISSION_LABELS[answer]}.", severity="information")
+        else:
+            self.announce(PERMISSION_UNCONFIRMED, severity="warning")
+        await self.render_detail()
 
     async def _pending_form(self, record: SessionRecord):
         """The form this session is blocked on, or None.
@@ -3242,6 +3340,19 @@ FORM_PANE_ENTRY = "\x00form-pane"
 SERVER_ENTRY = "\x00server"
 """Where the session's agent server runs: a fact row in the bot's words."""
 
+PERMISSION_ENTRY = "\x00permission"
+"""A pending permission request's whole command, or why it is answered in the pane: a fact row."""
+
+PERMISSION_GRANT_ENTRY = "\x00permission-grant"
+"""What "Always allow" would permit, shown whole: a fact row."""
+
+PERMISSION_KEYS = {
+    "ask.once": PermissionAnswer.ONCE,
+    "ask.always": PermissionAnswer.ALWAYS,
+    "ask.reject": PermissionAnswer.REJECT,
+}
+"""The rows that answer a drawn permission request, and the answer each sends."""
+
 FACT_ENTRIES = frozenset(
     {
         GIT_ENTRY,
@@ -3250,6 +3361,8 @@ FACT_ENTRIES = frozenset(
         OWNER_DIALOG_ENTRY,
         FORM_PANE_ENTRY,
         SERVER_ENTRY,
+        PERMISSION_ENTRY,
+        PERMISSION_GRANT_ENTRY,
     }
 )
 """The detail's rows that state something and do nothing; they lead, and the cursor skips them."""
