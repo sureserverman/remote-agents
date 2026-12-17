@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 from opencode_shared import (
+    DELEGATE,
     SLOW,
     VERSION,
     LabFailure,
@@ -150,6 +151,20 @@ def test_a_stuck_pane_a_stop_and_a_lost_terminal(tmp_path: Path) -> None:
 
 
 # --------------------------------------------------------------------- inside the namespace
+
+
+def test_stopping_a_session_ends_its_subagent_and_no_other_session(tmp_path: Path) -> None:
+    """Its own turn is over by then: the subagent works on in a conversation of its own."""
+    assert _measured("subagent", tmp_path) == {
+        "own_turn_over": True,
+        "still_at_work": True,
+        "pane_shows_the_subagents_request": True,
+        "stuck": False,
+        "stop_left_nothing_to_report": True,
+        "running_after_the_stop": ["b"],
+        "other_waits": True,
+        "places_left": ["b"],
+    }
 
 
 def _pairing(lab: SharedServiceLab) -> OpenCodePairing:
@@ -568,6 +583,50 @@ async def _recovery(lab: SharedServiceLab) -> dict[str, Any]:
     }
 
 
+async def _subagent(lab: SharedServiceLab) -> dict[str, Any]:
+    from test_opencode_restart_pass_ownership import _send
+
+    paths, rig, sessions = await _composed(lab, "a", "b")
+    use, control = (
+        rig.backend.sessions,
+        OpenCodeControl(rig.runtime.servers["opencode"], paths.activity_directory),
+    )
+    roots = {opencode_session_id(str(session)): key for key, session in sessions.items()}
+    await _send(rig, sessions["b"], "MARKER_B hello")
+    await _send(rig, sessions["a"], f"{DELEGATE} hello")
+    if await _soon(partial(use.pending_permission, sessions["b"])) is None:
+        raise LabFailure("session b never asked")
+
+    async def delegated() -> bool:
+        return (
+            await control.asking(sessions["a"]) is True
+            and await control.working(sessions["a"]) is False
+            and "Allow once" in await rig.terminal.capture(sessions["a"])
+        )
+
+    if not await _soon(delegated):
+        raise LabFailure("the subagent never asked")
+    facts = {
+        "own_turn_over": await control.working(sessions["a"]) is False,
+        "still_at_work": await control.at_work(sessions["a"]),
+        "pane_shows_the_subagents_request": await rig.terminal.shows_dialog(sessions["a"]),
+        "stuck": await rig.backend.pane_reconnect.stale(sessions["a"]),
+    }
+    stopped = await use.force_stop(ForceStopCommand(sessions["a"]))
+    await asyncio.sleep(2)  # a parent that was woken would have started its turn by now
+    running = http("/api/session/active", password=lab.token)[1]["data"]
+    return facts | {
+        "stop_left_nothing_to_report": stopped.detail == "",
+        "running_after_the_stop": [roots.get(each, "another") for each in running],
+        "other_waits": await use.pending_permission(sessions["b"]) is not None,
+        "places_left": [
+            key
+            for key, session in sessions.items()
+            if binding_path(paths.state_directory, session).exists()
+        ],
+    }
+
+
 async def _active(lab: SharedServiceLab, session: SessionId) -> bool:
     status, answer = http("/api/session/active", password=lab.token)
     if status != 200:
@@ -582,6 +641,7 @@ if __name__ == "__main__":
         "managed": _managed,
         "service-restart": _service_restart,
         "recovery": _recovery,
+        "subagent": _subagent,
     }
     _scenario, _result = sys.argv[1], Path(sys.argv[2])
     with SharedServiceLab(_result.parent / _scenario) as _lab:

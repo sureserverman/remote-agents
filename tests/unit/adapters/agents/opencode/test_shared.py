@@ -33,7 +33,7 @@ from remote_agents.ports.agent_usage import LimitsAbsence
 
 _VERSION = "2.5.1"
 _SERVICE = """
-import base64, json, os, sys
+import base64, json, os, sys, threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 expected = "Basic " + base64.b64encode(("opencode:" + sys.argv[2]).encode()).decode()
@@ -46,14 +46,22 @@ class Handler(BaseHTTPRequestHandler):
         conversation = self.path.split("/")[3]
         if conversation in Handler.running and conversation != "ses_stubborn":
             Handler.running.remove(conversation)
+            parent = Handler.parents.get(conversation)
+            if parent is not None:
+                threading.Timer(0.1, Handler.running.append, (parent,)).start()
         self.do_GET()
-    running = ["ses_one", "ses_two", "ses_stubborn"]
+    running = ["ses_one", "ses_two", "ses_stubborn", "ses_child"]
+    parents = {"ses_child": "ses_idle", "ses_idle": None}
     posts = []
     def do_GET(self):
         allowed = self.headers.get("Authorization") == expected
         document = {"pid": os.getpid(), "version": sys.argv[3]}
         if self.path == "/api/session/active":
             document = {"data": {name: {"type": "running"} for name in Handler.running}}
+        if self.path.startswith("/api/session/") and self.path.count("/") == 3:
+            name = self.path.split("/")[3]
+            if name != "active":
+                document = {"data": {"id": name, "parentID": Handler.parents.get(name)}}
         if self.path == "/posts":
             document = Handler.posts
         body = json.dumps(document).encode()
@@ -501,7 +509,7 @@ async def test_ending_one_turn_interrupts_it_once_and_leaves_the_others(
 
     assert await _asked(servers, two, "/posts") == ["/api/session/ses_one/interrupt"]
     running = (await _asked(servers, two, "/api/session/active"))["data"]
-    assert sorted(running) == ["ses_stubborn", "ses_two"]
+    assert sorted(running) == ["ses_child", "ses_stubborn", "ses_two"]
     assert service.process is process
     assert service.running
 
@@ -542,9 +550,57 @@ async def test_a_conversation_another_session_owns_is_never_interrupted(
     assert await _asked(servers, session, "/posts") == []
 
 
-@pytest.mark.parametrize("working,kept", ((True, True), (False, False), (None, False)))
-async def test_stop_keeps_the_place_of_a_turn_known_to_be_running(
-    tmp_path, service, folder, working, kept
+async def test_ending_a_turn_ends_its_subagent_and_the_turn_that_wakes(
+    tmp_path, service, folder
+) -> None:
+    """A subagent runs while its parent is idle, and its end starts a new turn in the parent."""
+    session = SessionId.new()
+    servers = _servers(tmp_path, service)
+    await servers.ensure(session, folder, _launch("ses_idle"))
+
+    assert await servers.end_turn(session) is True
+
+    assert await _asked(servers, session, "/posts") == [
+        "/api/session/ses_child/interrupt",
+        "/api/session/ses_idle/interrupt",
+    ]
+    running = (await _asked(servers, session, "/api/session/active"))["data"]
+    assert sorted(running) == ["ses_one", "ses_stubborn", "ses_two"]
+
+
+async def test_a_turn_counts_as_over_only_after_two_quiet_readings_in_a_row(
+    tmp_path, service, folder, monkeypatch
+) -> None:
+    """A reading that failed is not a quiet one."""
+    session = SessionId.new()
+    servers = _servers(tmp_path, service)
+    await servers.ensure(session, folder, _launch("ses_idle"))
+    readings = [(), None, (), ()]
+
+    async def at_work(_api, _conversation):
+        return readings.pop(0)
+
+    monkeypatch.setattr(shared_module.OpenCodeApi, "at_work", at_work)
+    monkeypatch.setattr(shared_module, "_QUIET_SECONDS", 0.01)
+
+    assert await servers.end_turn(session) is True
+    assert readings == []
+
+
+@pytest.mark.parametrize(
+    "working,failed,kept",
+    (
+        (True, False, True),
+        (False, False, False),
+        (None, False, False),
+        # A failed launch interrupted nothing, and a conversation it took over may be at work.
+        (True, True, True),
+        (False, True, False),
+        (None, True, True),
+    ),
+)
+async def test_stop_keeps_the_place_of_a_turn_that_may_be_running(
+    tmp_path, service, folder, working, failed, kept
 ) -> None:
     """Giving it up would let a second engine take the conversation, and lose its notices."""
     session = SessionId.new()
@@ -552,6 +608,6 @@ async def test_stop_keeps_the_place_of_a_turn_known_to_be_running(
     await servers.ensure(session, folder, _launch())
     servers.set_work_probe(_answers(working))
 
-    await servers.stop(session)
+    await servers.stop(session, failed_launch=failed)
 
     assert _binding(tmp_path, session).exists() is kept

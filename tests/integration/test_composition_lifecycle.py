@@ -576,6 +576,9 @@ def test_both_surfaces_read_where_a_session_runs_from_the_servers_the_launch_use
         # Reconnect closes a pane, so it has to hold the locks the stops hold.
         assert backend.pane_reconnect._locks is backend.sessions._locks
         assert set(backend.pane_reconnect._controls) == {ProfileId("opencode")}
+        # A turn that is over may have left a subagent at work, so neither engine is let go then.
+        control = backend.pane_reconnect._controls[ProfileId("opencode")]
+        assert engines.private.busy == engines.shared.busy == control.at_work
     finally:
         connection.close()
 

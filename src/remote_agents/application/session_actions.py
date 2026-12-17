@@ -68,6 +68,7 @@ from remote_agents.ports.terminal import (
     KEYS_BUSY,
     NOT_IDLE,
     OWNERSHIP_LOST,
+    OWNERSHIP_LOST_TURN_MAY_CONTINUE,
     TURN_MAY_CONTINUE,
     TURN_RUNNING,
     UNKNOWN_SESSION,
@@ -781,17 +782,23 @@ telling the owner to force stop a session that was already gone. Two tables make
 unreachable rather than merely unlikely.
 """
 
-#: The cause *force* stop can report, kept apart from the graceful table above so neither
-#: reader can reach the other's wording. One entry today; the separation is structural, not a
-#: reflection of how many there are.
+_PANE_NOT_FOUND = (
+    "The session is no longer in this host's managed inventory, so nothing was killed: it "
+    "was destroyed outside this app, or its ownership metadata drifted. The record has "
+    "been cleared either way, so the session will not come back to the list. If an agent "
+    "may still be running behind it, look for it with "
+    "`tmux -L remote-agents list-panes -a` and end it there."
+)
+
+#: The causes *force* stop can report, kept apart from the graceful table above so neither
+#: reader can reach the other's wording.
 _FORCE_FAILURES: dict[str, tuple[str, str]] = {
-    OWNERSHIP_LOST: (
-        "This host had no pane left to stop.",
-        "The session is no longer in this host's managed inventory, so nothing was killed: it "
-        "was destroyed outside this app, or its ownership metadata drifted. The record has "
-        "been cleared either way, so the session will not come back to the list. If an agent "
-        "may still be running behind it, look for it with "
-        "`tmux -L remote-agents list-panes -a` and end it there.",
+    OWNERSHIP_LOST: ("This host had no pane left to stop.", _PANE_NOT_FOUND),
+    OWNERSHIP_LOST_TURN_MAY_CONTINUE: (
+        "This host had no pane left to stop, and its agent may still be working.",
+        f"{_PANE_NOT_FOUND} The shared service did not confirm that the running turn stopped "
+        "either, so it may go on changing files. Check the project before you start new work "
+        "in it.",
     ),
 }
 """The odd one out among the stop causes, because it does not describe a stop that left the
@@ -865,9 +872,10 @@ def force_stop_failure(observation: _StopObservation) -> StopFailure | None:
 
     So this is deliberately the mirror image of its sibling's fail-closed default: an
     unrecognised detail answers `None`, meaning "nothing to report". `TmuxRuntime.force_stop`
-    sets a detail only for `ownership_lost`; the ordinary kill carries none. Defaulting the
-    unknown to a failure here would announce one on every successful force the moment a future
-    detail is added for some unrelated reason, which is the louder wrong answer.
+    sets a detail only for a pane it did not find or a turn it could not confirm ended; the
+    ordinary kill carries none. Defaulting the unknown to a failure here would announce one on
+    every successful force the moment a future detail is added for some unrelated reason, which
+    is the louder wrong answer.
 
     **Failing open quietly is not the same as failing open**, which is the correction the Stage
     3 gate evaluator made to the paragraph above. An *empty* detail is the ordinary kill and

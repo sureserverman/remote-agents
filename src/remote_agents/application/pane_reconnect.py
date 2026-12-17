@@ -69,12 +69,12 @@ _SENTENCES = {
         "Whether the pane is stuck could not be read, so it was left as it is."
     ),
     ReconnectOutcome.NOT_CLOSED: (
-        "The conversation could not be reopened, so the pane was left as it is. Try again in a "
-        "moment."
+        "The conversation could not be reopened, so the pane was left as it is. Its folder or its "
+        "agent's server may be unavailable."
     ),
     ReconnectOutcome.FAILED: (
-        "The pane did not come back in time. The conversation is kept. Refresh the session; if its "
-        "pane is gone, resume the conversation from the resume list."
+        "The agent was started again, but its pane did not become ready. The conversation is kept. "
+        "Refresh the session; if its pane is gone, resume the conversation from the resume list."
     ),
 }
 

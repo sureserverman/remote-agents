@@ -115,6 +115,8 @@ measured mid-turn)."""
 OWNERSHIP_LOST = "ownership_lost"
 TURN_MAY_CONTINUE = "turn_may_continue"
 """The session ended, and the server that outlives it did not confirm that its turn stopped."""
+OWNERSHIP_LOST_TURN_MAY_CONTINUE = "ownership_lost_turn_may_continue"
+"""Both at once: no pane was found to end, and its turn may still run on the server."""
 NOT_AWAITING_TRUST = "not_awaiting_trust"
 """A live pane that is no longer sitting on its folder-trust question.
 

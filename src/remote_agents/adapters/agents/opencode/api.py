@@ -83,6 +83,45 @@ class OpenCodeApi:
             return None
         return tuple(str(conversation) for conversation in data)
 
+    async def lineage(self, conversation: str) -> tuple[str, ...] | None:
+        """This conversation and every one above it, or None when that cannot be read.
+
+        Measured 2026-12-17: a subagent has a conversation of its own, which names its
+        parent's as `parentID`.
+        """
+        found: list[str] = []
+        current: object = conversation
+        while isinstance(current, str):
+            if current in found:
+                return None
+            found.append(current)
+            status, document = await self._request("GET", f"/api/session/{current}")
+            data = document.get("data") if isinstance(document, Mapping) else None
+            if status != 200 or not isinstance(data, Mapping):
+                return None
+            current = data.get("parentID")
+        return tuple(found) if current is None else None
+
+    async def at_work(self, conversation: str) -> tuple[str, ...] | None:
+        """What runs of this conversation: its subagents, then itself. None when unreadable.
+
+        Measured 2026-12-17: a subagent runs on while its parent is idle and out of the active
+        map, so the parent's own entry says nothing about it.
+        """
+        running = await self.running()
+        if running is None:
+            return None
+        found = []
+        for other in running:
+            if other == conversation:
+                continue
+            line = await self.lineage(other)
+            if line is None:
+                return None
+            if conversation in line:
+                found.append(other)
+        return (*found, conversation) if conversation in running else tuple(found)
+
     async def waiting(self, conversation: str) -> bool | None:
         """Whether a permission request or a form waits here, or None when it is unreadable."""
         for kind in ("permission", "form"):

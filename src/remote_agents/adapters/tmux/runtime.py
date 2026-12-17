@@ -83,6 +83,7 @@ from remote_agents.ports.terminal import (
     NOT_AWAITING_TRUST,
     NOT_IDLE,
     OWNERSHIP_LOST,
+    OWNERSHIP_LOST_TURN_MAY_CONTINUE,
     SERVER_UNAVAILABLE,
     TERMINAL_NOT_LIVE,
     TURN_MAY_CONTINUE,
@@ -600,6 +601,9 @@ class TmuxTerminal:
         except Exception:
             _LOG.warning("could not read which sessions are running before a launch")
             return None
+        if getattr(inventory, "orphans", ()) and not getattr(inventory, "complete", False):
+            _LOG.warning("an unidentified pane may hold a running session; none is named")
+            return None
         return frozenset(pane.session_id for pane in inventory.managed if pane.live)
 
     async def _release_failed_launch(self, session_id: SessionId) -> None:
@@ -612,7 +616,7 @@ class TmuxTerminal:
             pane.session_id == session_id and pane.live for pane in inventory.managed
         ):
             return
-        await self._stop_server(session_id)
+        await self._stop_server(session_id, failed_launch=True)
         directory = self._gateway.intent_directory
         try:
             if directory.resolve(strict=True) == directory.absolute():
@@ -1392,7 +1396,7 @@ class TmuxTerminal:
                 ended = False
         return ended
 
-    async def _stop_server(self, session_id: SessionId) -> None:
+    async def _stop_server(self, session_id: SessionId, *, failed_launch: bool = False) -> None:
         """Stop the server this session runs on, whoever launched it.
 
         **Every owner is asked, not just the profile this process launched.** The bot's service
@@ -1405,23 +1409,28 @@ class TmuxTerminal:
         self._server_sessions.pop(session_id, None)
         for servers in self._servers.values():
             try:
-                await servers.stop(session_id)
+                await servers.stop(session_id, failed_launch=failed_launch)
             except Exception:
                 _LOG.exception("could not stop the agent server for %s", session_id)
 
     async def force_stop(self, session_id: SessionId) -> TerminalObservation:
         """Recheck present trusted ownership immediately before exact target removal."""
         inventory = await self._gateway.inventory()
-        left = "" if await self._end_turn(session_id) else TURN_MAY_CONTINUE
+        ended = await self._end_turn(session_id)
         if not any(pane.session_id == session_id for pane in inventory.managed):
             return TerminalObservation(
-                session_id, live=False, preserved=False, detail=left or "ownership_lost"
+                session_id,
+                live=False,
+                preserved=False,
+                detail=OWNERSHIP_LOST if ended else OWNERSHIP_LOST_TURN_MAY_CONTINUE,
             )
         await self._gateway.destroy(session_id)
         self._session_profiles.pop(session_id, None)
         await self._stop_server(session_id)
         (self._gateway.intent_directory / f"{session_id}.json").unlink(missing_ok=True)
-        return TerminalObservation(session_id, live=False, preserved=False, detail=left)
+        return TerminalObservation(
+            session_id, live=False, preserved=False, detail="" if ended else TURN_MAY_CONTINUE
+        )
 
     async def inspect(self, session_id: SessionId) -> TerminalObservation | None:
         """Convert trusted dedicated-server pane evidence into terminal liveness."""

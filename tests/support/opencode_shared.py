@@ -150,6 +150,9 @@ def _markers(message: Mapping[str, Any]) -> list[str]:
 SLOW = "MARKER_SLOW"
 """A prompt whose answer is fifteen seconds of text with no approval in it."""
 
+DELEGATE = "MARKER_DELEGATE"
+"""A prompt handed to a subagent, which then waits on an approval of its own."""
+
 
 class _Model(BaseHTTPRequestHandler):
     """A loopback model: one shell approval per turn, then `verified <the prompt's marker>`."""
@@ -171,6 +174,9 @@ class _Model(BaseHTTPRequestHandler):
         )
         if marker == SLOW and request.get("tools"):
             self._write_slowly()
+            return
+        if marker == DELEGATE and asks:
+            self._delegate()
             return
         if approved:
             self.server.continued.append(marker)
@@ -200,6 +206,17 @@ class _Model(BaseHTTPRequestHandler):
             if reason:
                 chunk["usage"] = {"prompt_tokens": 80, "completion_tokens": 7, "total_tokens": 87}
             self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+        self.wfile.write(b"data: [DONE]\n\n")
+
+    def _delegate(self) -> None:
+        task = {"description": "Drill", "prompt": "MARKER_CHILD hello", "agent": "general"}
+        call = {"name": "subagent", "arguments": json.dumps(task)}
+        tool = {"index": 0, "id": "delegate", "type": "function", "function": call}
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        self._chunk({"role": "assistant", "tool_calls": [tool]}, None)
+        self._chunk({}, "tool_calls")
         self.wfile.write(b"data: [DONE]\n\n")
 
     def _write_slowly(self) -> None:

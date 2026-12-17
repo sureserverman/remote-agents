@@ -148,6 +148,14 @@ class AgentControl(Protocol):
         """
         ...
 
+    async def at_work(self, session_id: SessionId) -> bool | None:
+        """Whether anything of this session runs, its subagents included. None when unknown.
+
+        `working` is about the session's own turn, which can be over while a subagent works on.
+        This one is for a caller about to take the session's server away.
+        """
+        ...
+
     async def asking(self, session_id: SessionId) -> bool | None:
         """Whether a request waits that this session's pane may be showing. None when unknown.
 

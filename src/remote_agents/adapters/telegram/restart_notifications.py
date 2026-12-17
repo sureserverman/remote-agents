@@ -71,6 +71,7 @@ _WHY_NOT_NUDGED = {
     "keys_busy": "someone else was typing into it",
     "generation_unverified": "it was not verified whether it runs Cursor or Grok",
     "not_running": "the resumed session was not running",
+    "stuck_pane": "its pane showed a question that was no longer waiting",
     "no_composer": "this agent has no input to type into",
     "unrecognised": "its screen was not recognised",
     "tmux_error": "tmux failed before anything was typed",

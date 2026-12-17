@@ -709,7 +709,14 @@ async def test_before_its_first_turn_a_session_has_nothing_to_control():
 # -- is a request waiting that this session's pane may be showing --
 
 
-def _asking(tmp_path, *, active: object, waiting: dict[str, object], owners: dict[str, str]):
+def _asking(
+    tmp_path,
+    *,
+    active: object,
+    waiting: dict[str, object],
+    owners: dict[str, str],
+    parents: dict[str, object] | None = None,
+):
     """A control over a server with these active conversations and these waiting requests."""
     root = "ses_root"
     recorded = FileConversationOwners(tmp_path)
@@ -720,6 +727,11 @@ def _asking(tmp_path, *, active: object, waiting: dict[str, object], owners: dic
         assert method == "GET", "a look may not change anything"
         if path == "/api/session/active":
             return 200, {"data": active}
+        if path.count("/") == 3:
+            found = (parents or {}).get(path.split("/")[3])
+            if isinstance(found, int):
+                return found, None
+            return 200, {"data": {"id": path.split("/")[3], "parentID": found}}
         _, _, _, conversation, kind = path.split("/")
         rows = waiting.get(f"{conversation}/{kind}", [])
         return (rows, None) if isinstance(rows, int) else (200, {"data": rows})
@@ -755,3 +767,49 @@ async def test_whether_a_request_waits_that_the_pane_may_be_showing(
     control = _asking(tmp_path, active=active, waiting=waiting, owners=owners)
 
     assert await control.asking(SessionId.new()) is expected
+
+
+@pytest.mark.parametrize(
+    "parents,waiting,owners,expected",
+    (
+        # This session's own subagent, also one level further down.
+        ({"ses_x": "ses_root"}, {"ses_x/permission": [{"id": "per_2"}]}, {}, True),
+        ({"ses_x": "ses_y", "ses_y": "ses_root"}, {"ses_x/form": [{"id": "f"}]}, {}, True),
+        ({"ses_x": "ses_root"}, {"ses_x/permission": 500}, {}, None),
+        ({"ses_x": "ses_root"}, {}, {}, False),
+        # Another session's subagent is drawn in that session's pane.
+        ({"ses_x": "ses_y"}, {"ses_x/permission": [{"id": "p"}]}, {"ses_y": "other"}, False),
+        # One whose parent cannot be read may be anybody's.
+        ({"ses_x": 500}, {"ses_x/permission": [{"id": "per_2"}]}, {}, None),
+    ),
+)
+async def test_whose_subagent_waits_decides_whether_this_pane_shows_it(
+    tmp_path, parents, waiting, owners, expected
+) -> None:
+    control = _asking(
+        tmp_path, active={"ses_x": {}}, waiting=waiting, owners=owners, parents=parents
+    )
+
+    assert await control.asking(SessionId.new()) is expected
+
+
+@pytest.mark.parametrize(
+    "active,parents,expected",
+    (
+        ({}, {}, False),
+        ({"ses_root": {"type": "running"}}, {}, True),
+        ({"ses_x": {"type": "running"}}, {"ses_x": "ses_root"}, True),
+        ({"ses_x": {"type": "running"}}, {"ses_x": "ses_y", "ses_y": "ses_root"}, True),
+        ({"ses_x": {"type": "running"}}, {"ses_x": None}, False),
+        ({"ses_x": {"type": "running"}}, {"ses_x": 404}, None),
+        ({"ses_x": {"type": "running"}}, {"ses_x": "ses_x"}, None),
+        ([], {}, None),
+    ),
+)
+async def test_a_session_is_at_work_while_only_its_subagent_runs(
+    tmp_path, active, parents, expected
+) -> None:
+    """The parent leaves the active map while its subagent works on."""
+    control = _asking(tmp_path, active=active, waiting={}, owners={}, parents=parents)
+
+    assert await control.at_work(SessionId.new()) is expected

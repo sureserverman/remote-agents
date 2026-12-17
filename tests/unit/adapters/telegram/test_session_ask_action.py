@@ -199,7 +199,8 @@ async def test_a_press_with_nothing_pending_says_so_and_answers_nothing() -> Non
     await boundary.callback(chat.press(token), None)
 
     assert sessions.answers == []
-    assert "The request changed" in unescape(chat.messages[anchor].text)
+    said = unescape(chat.messages[anchor].text)
+    assert "The request changed" in said and "Refresh the session" in said
 
 
 def _form() -> PendingForm:

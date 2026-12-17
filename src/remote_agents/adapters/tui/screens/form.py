@@ -25,6 +25,7 @@ from remote_agents.adapters.tui.model import _BACK
 from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
 from remote_agents.application.session_form import (
     MAX_ANSWER_CHARS,
+    QUESTION_CHANGED,
     answerable_form,
     form_exact,
 )
@@ -100,7 +101,7 @@ class SessionFormScreen(ChoiceScreen):
             self._settle("The question could not be read. Nothing was sent.")
             return None
         if form is None or form_exact(form) != self._exact:
-            self._settle("The question changed since this was shown. Nothing was sent.")
+            self._settle(QUESTION_CHANGED)
             return None
         return form
 

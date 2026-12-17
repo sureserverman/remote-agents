@@ -36,7 +36,7 @@ async def orphan_sweep(home):
     results = {}
 
     class Observed(owner.OpenCodeServer):
-        async def ensure(self, sid, folder, environment):
+        async def ensure(self, sid, folder, environment, *, live=None):
             if not hasattr(self, "first"):
                 self.first = sid
                 return await super().ensure(sid, folder, environment)

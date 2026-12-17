@@ -51,8 +51,11 @@ class World:
             stuck=self._stuck,
         )
         self.stuck: set[SessionId] = set()
+        self.unreadable = False
 
     async def _stuck(self, session_id: SessionId) -> bool:
+        if self.unreadable:
+            raise RuntimeError("the session could not be read")
         return session_id in self.stuck
 
     def session(self, profile: str = "claude", state: SessionState = SessionState.RUNNING):
@@ -420,3 +423,18 @@ def test_only_a_dialog_is_checked_for_a_stuck_pane(world) -> None:
     world.arm(_BUSY)
 
     assert asyncio.run(world.relay.submit(session, "hello")).outcome is RelayOutcome.QUEUED
+
+
+@pytest.mark.parametrize("waiting", (False, True))
+def test_a_pane_that_cannot_be_checked_keeps_the_message_waiting(world, waiting) -> None:
+    """A failed read is not "stuck". The message waits as it does for any other dialog."""
+    session = world.session()
+    world.unreadable = True
+    world.arm(_DIALOG)
+    result = asyncio.run(world.relay.submit(session, "hello"))
+    if waiting:
+        world.arm(_DIALOG)
+        result = asyncio.run(world.relay.retry(session))
+
+    assert (result.outcome, result.reason) == (RelayOutcome.QUEUED, PromptReason.DIALOG)
+    assert world.relay.pending(session) is not None

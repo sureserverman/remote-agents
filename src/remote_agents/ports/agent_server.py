@@ -122,11 +122,12 @@ class AgentServers(Protocol):
         """
         ...
 
-    async def stop(self, session_id: SessionId) -> None:
+    async def stop(self, session_id: SessionId, *, failed_launch: bool = False) -> None:
         """Stop this session's server and forget it; a session with none is a no-op.
 
         A shared server is left running: only the session's place on it is given up, and not
-        even that while the session's turn is known to be running there.
+        even that while the session's turn is known to be running there. `failed_launch` says
+        that no turn was ended first, so the place is then kept while that is unknown too.
         """
         ...
 

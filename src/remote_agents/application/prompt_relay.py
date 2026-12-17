@@ -23,6 +23,7 @@ The owner's rulings, in order:
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
@@ -32,6 +33,8 @@ from remote_agents.ports.queued_prompts import QueuedPrompt, QueuedPromptStore
 from remote_agents.ports.session_store import SessionStore
 from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptReason, TerminalPort
 from remote_agents.ports.turn_markers import TurnMarkers
+
+_LOG = logging.getLogger(__name__)
 
 WAITABLE: frozenset[PromptReason] = frozenset(
     {
@@ -113,11 +116,19 @@ class PromptRelay:
         if (
             delivery.outcome is PromptOutcome.REFUSED
             and delivery.reason is PromptReason.DIALOG
-            and self._stuck is not None
-            and await self._stuck(session_id)
+            and await self._is_stuck(session_id)
         ):
             return PromptDelivery(PromptOutcome.REFUSED, PromptReason.STUCK_PANE)
         return delivery
+
+    async def _is_stuck(self, session_id: SessionId) -> bool:
+        if self._stuck is None:
+            return False
+        try:
+            return await self._stuck(session_id)
+        except Exception:
+            _LOG.exception("could not read whether the pane of %s is stuck", session_id)
+            return False
 
     def cancel(self, session_id: SessionId) -> bool:
         return self._queue.cancel(str(session_id))

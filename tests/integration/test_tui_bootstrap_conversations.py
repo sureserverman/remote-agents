@@ -323,6 +323,9 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         # Whether one session's agent server is the shared service a paired phone reaches: a
         # fact about a session, drawn as a detail row on both surfaces.
         "shared_server",
+        # Closes and reopens one session's stuck pane: an act on a session, offered as a row on
+        # both surfaces, and never by a host whose agents keep no server.
+        "pane_reconnect",
         # The account-wide sibling of `usage`, and shared for the same reason with one
         # difference that is the whole point of it existing: it names no session. Both
         # providers that publish a rate-limit window publish it for the *plan*, so the fact is

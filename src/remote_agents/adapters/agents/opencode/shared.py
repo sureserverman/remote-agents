@@ -58,6 +58,13 @@ _LAUNCHING_SECONDS = 30.0
 #: How long an interrupted turn has to leave the service's active map (measured: under 0.1 s).
 _END_TURN_SECONDS = 5.0
 
+#: How long nothing may run before a turn counts as ended. A subagent that is interrupted wakes
+#: its parent, which then starts a turn of its own (measured: within 0.01 s).
+_QUIET_SECONDS = 0.3
+
+#: When to interrupt again what still runs: the same conversation may have started a new turn.
+_INTERRUPT_AGAIN_SECONDS = 1.0
+
 
 def binding_path(state_directory: Path, session_id: SessionId) -> Path:
     """Where this session's place on the shared service is recorded."""
@@ -291,10 +298,12 @@ class SharedOpenCodeServers:
         return None if binding is None else binding.conversation
 
     async def end_turn(self, session_id: SessionId) -> bool:
-        """Interrupt this session's conversation once, and confirm that nothing of it runs.
+        """Interrupt what runs of this session, and confirm that nothing of it runs any more.
 
-        False when that cannot be confirmed. A service that does not answer is one of those
-        cases: OpenCode continues an interrupted turn when its service comes back.
+        Its subagents are interrupted too: each has a conversation of its own that an interrupt
+        of the parent leaves running. False when that cannot be confirmed. A service that does
+        not answer is one of those cases: OpenCode continues an interrupted turn when its
+        service comes back.
         """
         address, conversation = await self.address(session_id), await self.conversation(session_id)
         if address is None or conversation is None:
@@ -302,23 +311,33 @@ class SharedOpenCodeServers:
         if self._owners.owner(conversation) not in (None, str(session_id)):
             return False
         api = OpenCodeApi(address)
-        await api.interrupt(conversation)
+        asked: dict[str, float] = {}
+        quiet = False
         deadline = time.monotonic() + _END_TURN_SECONDS
         while True:
-            status, kind, parsed = await api.active(conversation)
-            if status == 200 and parsed and kind is None:
+            found = await api.at_work(conversation)
+            if found == () and quiet:
                 return True
+            quiet = found == ()
+            for each in found or ():
+                if time.monotonic() - asked.get(each, float("-inf")) >= _INTERRUPT_AGAIN_SECONDS:
+                    await api.interrupt(each)
+                    asked[each] = time.monotonic()
             if time.monotonic() >= deadline:
                 return False
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(_QUIET_SECONDS if quiet else 0.05)
 
-    async def stop(self, session_id: SessionId) -> None:
+    async def stop(self, session_id: SessionId, *, failed_launch: bool = False) -> None:
         """Remove this session's binding, unless its turn is known to be running still.
 
         Without the binding another engine could take the conversation beside that turn, and
         the turn's notices would name no session. The sweep removes it once the turn is over.
+
+        A failed launch interrupted nothing, and the conversation it took over may be at work.
+        So its binding goes only when that is known to be over.
         """
-        if self.busy is not None and await self.busy(session_id) is True:
+        working = False if self.busy is None else await self.busy(session_id)
+        if working is True or (failed_launch and working is None):
             return
         async with self._locked() as locked:
             if locked:

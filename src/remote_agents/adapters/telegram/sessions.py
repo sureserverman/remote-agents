@@ -87,6 +87,7 @@ from remote_agents.application.session_actions import (
 )
 from remote_agents.application.session_form import (
     MAX_ANSWER_CHARS,
+    QUESTION_CHANGED,
     answerable_form,
     form_exact,
     settles_inline,
@@ -1533,7 +1534,7 @@ class SessionScreens(ScreenActions):
         form = await self.backend.sessions.pending_form(session_id)
         if form is None or form_exact(form) != progress.exact:
             self.form_progress.pop(handle, None)
-            return self._message("The question changed since this was shown. Nothing was sent.")
+            return self._message(QUESTION_CHANGED)
         index = max(0, min(progress.index, len(form.fields) - 1))
         field = form.fields[index]
         lines = [
@@ -1622,7 +1623,7 @@ class SessionScreens(ScreenActions):
         form = await self.backend.sessions.pending_form(session_id)
         if form is None or form_exact(form) != progress.exact:
             self.form_progress.pop(handle, None)
-            return self._message("The question changed since this was shown. Nothing was sent.")
+            return self._message(QUESTION_CHANGED)
         field = form.fields[progress.index]
         if position >= len(field.options):
             return await self._form_render(handle)
@@ -1658,7 +1659,7 @@ class SessionScreens(ScreenActions):
         form = await self.backend.sessions.pending_form(session_id)
         if form is None or form_exact(form) != progress.exact:
             self.form_progress.pop(handle, None)
-            return self._message("The question changed since this was shown. Nothing was sent.")
+            return self._message(QUESTION_CHANGED)
         if index != progress.index or index >= len(form.fields):
             return self._message("That field is no longer the one on screen. Nothing was sent.")
         field = form.fields[index]
@@ -1711,7 +1712,7 @@ class SessionScreens(ScreenActions):
         form = await self.backend.sessions.pending_form(session_id)
         if form is None or form_exact(form) != progress.exact:
             self.form_progress.pop(handle, None)
-            return self._message("The question changed since this was shown. Nothing was sent.")
+            return self._message(QUESTION_CHANGED)
         missing = [field for field in form.fields if field.key not in progress.answers]
         if missing:
             self.form_progress[handle] = progress.advanced(index=form.fields.index(missing[0]))
@@ -1757,7 +1758,7 @@ class SessionScreens(ScreenActions):
         form = await self.backend.sessions.pending_form(session_id)
         if form is None or form_exact(form) != progress.exact:
             return self._message(
-                "The question changed since this was shown. Nothing was sent.",
+                QUESTION_CHANGED,
                 back=back,
                 back_label="Back",
             )
@@ -1845,7 +1846,7 @@ class SessionScreens(ScreenActions):
         pending = await self.backend.sessions.pending_form(session_id)
         if pending is None or form_exact(pending) != binding.exact:
             return self._message(
-                "The question changed since this was shown. Nothing was sent.",
+                QUESTION_CHANGED,
                 back=back,
                 back_label="Back",
             )
@@ -1866,7 +1867,7 @@ class SessionScreens(ScreenActions):
             )
         if pending.options[index][0] != value:
             return self._message(
-                "The options changed since this was shown. Nothing was sent.",
+                "The options changed since this was shown. Nothing was sent. Refresh the session.",
                 back=back,
                 back_label="Back",
             )
@@ -1904,7 +1905,7 @@ class SessionScreens(ScreenActions):
             # the whole failure this binding exists for: sending the decision anyway would
             # approve the replacement, which nobody read.
             return self._message(
-                "The request changed since this was shown. Nothing was sent.",
+                "The request changed since this was shown. Nothing was sent. Refresh the session.",
                 back=back,
                 back_label="Back",
             )

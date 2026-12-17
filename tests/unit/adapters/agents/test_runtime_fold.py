@@ -42,7 +42,7 @@ class _Owner:
     async def end_turn(self, session_id):  # noqa: ANN001
         return True
 
-    async def stop(self, session_id):  # noqa: ANN001
+    async def stop(self, session_id, *, failed_launch=False):  # noqa: ANN001
         return None
 
     def set_work_probe(self, probe):  # noqa: ANN001

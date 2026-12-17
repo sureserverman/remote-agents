@@ -18,6 +18,8 @@ from remote_agents.adapters.tmux.runtime import LaunchProfile, TmuxTerminal
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.ports.agent_server import AgentServerAddress, ServerHold
 from remote_agents.ports.terminal import (
+    OWNERSHIP_LOST,
+    OWNERSHIP_LOST_TURN_MAY_CONTINUE,
     SERVER_UNAVAILABLE,
     TURN_MAY_CONTINUE,
     TerminalObservation,
@@ -44,6 +46,7 @@ class FakeServers:
         #: What ending a session's turn answers, and the order the calls arrived in.
         self.ends: bool | Exception = True
         self.calls: list[str] = []
+        self.failed_launches: list[bool] = []
 
     async def end_turn(self, session_id: SessionId) -> bool:
         self.calls.append("end_turn")
@@ -66,7 +69,8 @@ class FakeServers:
     def set_work_probe(self, probe) -> None:  # noqa: ANN001 - test double
         self.work_probe = probe
 
-    async def stop(self, session_id: SessionId) -> None:
+    async def stop(self, session_id: SessionId, *, failed_launch: bool = False) -> None:
+        self.failed_launches.append(failed_launch)
         if session_id in self.records:
             self.records.discard(session_id)
             self.stopped.append(session_id)
@@ -287,7 +291,9 @@ def test_a_turn_is_ended_before_its_pane_and_an_unconfirmed_end_is_said(
     assert detail == ("" if ends is True else TURN_MAY_CONTINUE)
 
 
-@pytest.mark.parametrize("ends,detail", ((True, "ownership_lost"), (False, TURN_MAY_CONTINUE)))
+@pytest.mark.parametrize(
+    "ends,detail", ((True, OWNERSHIP_LOST), (False, OWNERSHIP_LOST_TURN_MAY_CONTINUE))
+)
 def test_a_force_stop_with_no_pane_left_still_ends_the_turn(tmp_path: Path, ends, detail) -> None:
     """The tmux server can be lost while the shared service keeps the turn running."""
     servers = FakeServers()
@@ -309,10 +315,23 @@ def test_neither_a_sweep_nor_a_failed_launch_ends_a_turn(tmp_path: Path) -> None
     asyncio.run(terminal._release_failed_launch(SessionId.new()))
 
     assert servers.calls == []
+    assert servers.failed_launches == [True], "the owner must know nothing was interrupted"
 
 
-@pytest.mark.parametrize("readable", (True, False))
-async def test_a_launch_names_the_sessions_whose_agents_are_running(tmp_path, readable) -> None:
+@pytest.mark.parametrize(
+    "orphans,complete,readable",
+    (
+        ((), True, True),
+        ((), True, False),
+        # A pane that decodes to nothing may hold the very agent the launch would replace.
+        (("unidentified",), False, False),
+        # The console's own parked slot does not.
+        (("a console slot",), True, True),
+    ),
+)
+async def test_a_launch_names_the_sessions_whose_agents_are_running(
+    tmp_path, orphans, complete, readable
+) -> None:
     """A server owner may take a conversation only from a session whose pane is gone."""
     seen = []
 
@@ -326,13 +345,13 @@ async def test_a_launch_names_the_sessions_whose_agents_are_running(tmp_path, re
         return tmp_path
 
     async def inventory():
-        if not readable:
+        if not readable and not orphans:
             raise RuntimeError("tmux did not answer")
         panes = (
             SimpleNamespace(session_id=running, live=True),
             SimpleNamespace(session_id=preserved, live=False),
         )
-        return SimpleNamespace(managed=panes, orphans=())
+        return SimpleNamespace(managed=panes, orphans=orphans, complete=complete)
 
     terminal = _terminal(tmp_path, Servers())
     terminal._folder_for = folder_for

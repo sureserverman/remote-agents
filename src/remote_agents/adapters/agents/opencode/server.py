@@ -773,7 +773,8 @@ class OpenCodeServer:
             if owners.owner(record.conversation) == str(session_id):
                 owners.forget(record.conversation)
 
-    async def stop(self, session_id: SessionId) -> None:
+    async def stop(self, session_id: SessionId, *, failed_launch: bool = False) -> None:
+        """End the private server and whatever runs on it, failed launch or not."""
         await self._stop(session_id)
 
     async def _stop(

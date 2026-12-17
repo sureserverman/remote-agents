@@ -638,7 +638,7 @@ def compose_backend(
     for profile_id, control in controls.items():
         owner = runtime.servers.get(str(profile_id))
         if owner is not None:
-            owner.set_work_probe(control.working)
+            owner.set_work_probe(control.at_work)
     # The application boundary around the provider's host pairing: proposals, fresh
     # confirmation, claims and a lock shared with the process's drain. Wrapping once here is
     # what lets both surfaces drive one policy rather than reaching for the adapter directly.

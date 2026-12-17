@@ -124,12 +124,21 @@ class OpenCodeControl:
             return None
         return kind == "running"
 
+    async def at_work(self, session_id: SessionId) -> bool | None:
+        """Whether this session's conversation or a subagent of it has work running."""
+        target = await self._target(session_id)
+        if target is None:
+            return None
+        api, conversation = target
+        found = await api.at_work(conversation)
+        return None if found is None else bool(found)
+
     async def asking(self, session_id: SessionId) -> bool | None:
         """Whether a request waits that this session's pane may be showing.
 
-        A pane can leave the conversation it was opened on, and a subagent has one of its own.
-        So a request waiting in a running conversation that no other session owns may be what
-        this pane draws, and the answer is then unknown.
+        A subagent has a conversation of its own, and its parent's pane draws its requests. A
+        pane can also leave the conversation it was opened on, so a request waiting in a running
+        conversation that belongs to no session may be what this one draws: that is unknown.
         """
         target = await self._target(session_id)
         if target is None:
@@ -143,10 +152,14 @@ class OpenCodeControl:
             return None
         owners = FileConversationOwners(self.activity_directory)
         for other in running:
-            if other == conversation or owners.owner(other) not in (None, str(session_id)):
+            if other == conversation:
                 continue
-            if await api.waiting(other) is not False:
-                return None
+            line = await api.lineage(other) or (other,)
+            if any(owners.owner(each) not in (None, str(session_id)) for each in line):
+                continue
+            waiting = await api.waiting(other)
+            if waiting is not False:
+                return waiting if conversation in line else None
         return False
 
     async def turn_started_at(self, session_id: SessionId) -> datetime | None:

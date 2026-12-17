@@ -39,6 +39,12 @@ SUPPORTED_TYPES: frozenset[str] = frozenset({"string"})
 MAX_ANSWER_CHARS = 1000
 
 
+QUESTION_CHANGED = (
+    "The question changed since this was shown. Nothing was sent. Refresh the session."
+)
+"""What both surfaces say to an answer for a form that is no longer the one shown."""
+
+
 def form_exact(form: PendingForm) -> tuple:
     """Everything about a form that an answer is an answer to.
 

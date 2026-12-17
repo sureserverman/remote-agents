@@ -100,7 +100,9 @@ _SENTENCES = {
     QueueMutation.CANCELLED: "Cancelled that queued message.",
     QueueMutation.REPLACED: "Replaced the queued message.",
     QueueMutation.GONE: "That message had already gone — it was delivered or cancelled.",
-    QueueMutation.CHANGED: "The queued message changed since this was shown. Nothing was sent.",
+    QueueMutation.CHANGED: (
+        "The queued message changed since this was shown. Nothing was sent. Refresh the session."
+    ),
     QueueMutation.UNKNOWN: "The queue could not be read. Nothing was sent.",
     QueueMutation.UNAVAILABLE: "This session's agent keeps no queue this surface can manage.",
     QueueMutation.NOT_ATTEMPTED: "The old message was not removed. Nothing was sent.",

@@ -151,13 +151,13 @@ class OpenCodeEngines:
     async def end_turn(self, session_id: SessionId) -> bool:
         return not self.shared.binds(session_id) or await self.shared.end_turn(session_id)
 
-    async def stop(self, session_id: SessionId) -> None:
+    async def stop(self, session_id: SessionId, *, failed_launch: bool = False) -> None:
         """Stop the session's private server and drop its binding, whichever it has."""
         self._holds.pop(session_id, None)
         if self.private.records(session_id):
             await self.private.stop(session_id)
         if self.shared.binds(session_id):
-            await self.shared.stop(session_id)
+            await self.shared.stop(session_id, failed_launch=failed_launch)
 
     def set_work_probe(self, probe: Callable[[SessionId], Awaitable[bool | None]]) -> None:
         self.private.set_work_probe(probe)
