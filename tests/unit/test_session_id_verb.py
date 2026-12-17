@@ -785,6 +785,18 @@ def test_session_id_command_names_nobody_in_a_shell_of_an_unmanaged_conversation
     assert _run(shell, capsys) == (3, "")
 
 
+@pytest.mark.parametrize("rostered", [True, False])
+def test_session_id_command_names_nobody_where_another_agents_pane_started_the_server(
+    shell: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], rostered: bool
+) -> None:
+    """A Claude pane's shell can start the service, which then carries that pane's id alone."""
+    if rostered:
+        _opencode_roster(shell, _entry(str(SessionId.new()), "ses_a"))
+    monkeypatch.setenv("REMOTE_AGENTS_SESSION_ID", str(SessionId.new()))
+    monkeypatch.setenv("OPENCODE_SESSION_ID", "ses_owners")
+    assert _run(shell, capsys) == (3, "")
+
+
 def test_session_id_command_names_the_session_of_a_matching_shell_before_any_roster(
     shell: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

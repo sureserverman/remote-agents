@@ -138,8 +138,8 @@ explicitly, which is also how you roll back off a bad release.
 **Re-run the OpenCode plugin installer after upgrading**: `remote-agents install-agent-hooks
 --provider opencode`, then check the `opencode_plugin` line from `remote-agents doctor --json`.
 The plugin is generated when the installer runs, so a new release otherwise leaves the old one
-in place until `doctor` says `OpenCode plugin out of date`. Sessions already running keep the
-plugin they loaded until relaunched. See
+in place and `doctor` says `OpenCode plugin out of date`. Until then new OpenCode 2 sessions send
+no notices. Open ones load the new plugin by themselves. See
 [OpenCode 2 control](docs/workflows/opencode-control.md).
 
 Asking `uv` to upgrade the tool is **not** the path, and this is the reason `remote-agents
@@ -477,12 +477,10 @@ OpenCode installs a generated plugin instead of hook commands, with
 the plugin file as well as its `opencode.json` entry. It reports `completed`, `needs_answer` and
 `interrupted` on OpenCode 2, carries the bounded final words on `completed`, and never claims
 either limit kind; OpenCode 1 keeps its wordless completion and ask class only. On OpenCode 2
-managed sessions launch onto a per-session `opencode serve` instance this service owns, on a
-loopback port with a minted credential in the environment, so the plugin's turn edges, both
-non-finishing endings and its ask details are available without touching the shared background
-service. The plugin is a global config entry, but it returns without spooling unless the
-process carries a managed session identity, and its v2 handler drops sub-agents and other
-sessions. **OpenCode 2 requests** show the command in Telegram. Always allow requires a
+managed sessions run on OpenCode's shared background service. With that service turned off in
+OpenCode's settings, each runs on a private `opencode serve` this service owns, on a loopback
+port with a minted credential. The plugin is a global config entry, but it spools nothing for a
+session that remote-agents did not launch, and its v2 handler drops sub-agents. **OpenCode 2 requests** show the command in Telegram. Always allow requires a
 fully visible grant rule. Oversized requests, unknown field types and multi-select stay in the
 pane. Telegram and the console page through supported forms for review before Submit. Each
 decision rechecks the running session, engine and exact pending request. Telegram refuses by name
@@ -495,8 +493,7 @@ parity is not proven. Internet exposure is a separate operation, currently withh
 disposable-host check is qualified. Stopping the shared service does not revoke a paired
 client: route disablement and client revocation are separate confirmed actions. Re-run
 `remote-agents install-agent-hooks --provider opencode` after upgrading and check the
-`opencode_plugin` line from `remote-agents doctor --json`; sessions already running keep the
-plugin they loaded until relaunched.
+`opencode_plugin` line from `remote-agents doctor --json`.
 Cursor Agent installs a `stop` entry into its user-level `~/.cursor/hooks.json` with
 `remote-agents install-agent-hooks --provider cursor`, beside any hooks already there; `--remove`
 takes out only that entry. It reports a finished turn, which is what lets the prompt relay queue a

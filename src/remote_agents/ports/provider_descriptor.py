@@ -549,7 +549,7 @@ class ProviderRuntime:
     """
 
     servers: Callable[[RuntimeContext], AgentServers | None] | None = None
-    """Starts and owns this provider's per-session server, or None when it needs none."""
+    """Gives each session the server its turns run on, or None when it needs none."""
     control: Callable[[AgentServers, RuntimeContext], AgentControl] | None = None
     """Reads and answers this provider's asks over that server, or None.
 

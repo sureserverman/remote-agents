@@ -234,7 +234,9 @@ def test_plugin_reinstall_session_handling_and_rollback_are_documented() -> None
     compatibility = _flat(_COMPATIBILITY.read_text(encoding="utf-8"))
 
     for text in (workflow, runbook):
-        assert "already running keep the plugin" in text or "already-running session" in text
+        # Measured 2026-12-17 on 2.5.1: a running server takes the new file up by itself.
+        assert "loads the reinstalled plugin by itself" in text
+        assert "keep the plugin they loaded" not in text
         assert "0.84.0" in text
         assert "opencode_limits_source" in text
         assert "install-agent-hooks --provider opencode" in text

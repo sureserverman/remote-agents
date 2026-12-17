@@ -702,15 +702,14 @@ The full workflow contracts are in
 [OpenCode 2 control](workflows/opencode-control.md) (`WF-OC-001` through `WF-OC-005`). This
 section is the operator summary.
 
-- **Launch and ownership.** OpenCode 2 sessions launch on a per-session `opencode serve`
-  instance this service owns: loopback ephemeral port, a minted `OPENCODE_PASSWORD` in the
+- **Launch and ownership.** OpenCode 2 sessions launch on OpenCode's shared background service,
+  started when it is stopped. When it is turned off in OpenCode's settings they launch on a
+  per-session `opencode serve` instance this service owns: loopback ephemeral port, a minted `OPENCODE_PASSWORD` in the
   server's and pane's environment (never argv), readiness through authenticated `/api/info`,
   and a 0600 record under the private state directory's `opencode-servers/`. Stop, cleanup and
   force-stop stop that server; an orphaned idle server is swept after a two-minute grace, with
-  running or unknown work left alone. A server that cannot start falls back to `--standalone`;
-  an existing owned record that cannot be verified holds the launch instead of opening a second
-  unmanaged engine. The shared background service is never used for managed launches and is
-  never started by catalogue listing.
+  running or unknown work left alone. A server that cannot be started or verified holds the
+  launch, and the message says why. Listing conversations never starts the shared service.
 - **Turn notices and recovery.** The generated plugin reports a finished turn with bounded final
   words, permission and form asks with their question/command detail, and an interrupted turn;
   a failed turn ends its turn marker and announces nothing (terminal failure is unclaimed), and
@@ -777,9 +776,9 @@ section is the operator summary.
   `remote-agents doctor --json` and check `opencode_plugin`: `OpenCode plugin current` is ready;
   `OpenCode plugin out of date (run remote-agents install-agent-hooks)` means run the installer;
   a `not ours` message means something else stands at the generated path and must be moved
-  aside first. `opencode_limits_source` reports `off` or the opt-in cost. The plugin loads when
-  OpenCode starts, so sessions already running keep the plugin they loaded until stopped and
-  relaunched (or their owned server ends); new sessions load the reinstalled one. Sessions
+  aside first. `opencode_limits_source` reports `off` or the opt-in cost. Until the
+  installer runs, sessions on the shared service send no notices. A running OpenCode 2 server
+  loads the reinstalled plugin by itself, with no restart. Sessions
   launched before this build on `--standalone` keep pane and relay use but have no owned server,
   so request, queue and interrupt actions stay unavailable until restarted as a new managed
   session. Remove the plugin with `remote-agents install-agent-hooks --provider opencode
@@ -1245,7 +1244,7 @@ this. The terminal never does.
   marked, nor is an `opencode run` started inside another agent's running turn. That needs the
   plugin this build generates, so run `remote-agents install-agent-hooks --provider opencode`
   after upgrading; until then `doctor` prints `OpenCode plugin out of date (run remote-agents
-  install-agent-hooks)`. Sessions already running keep the plugin they loaded until relaunched.
+  install-agent-hooks)`. Running OpenCode 2 sessions load the new plugin by themselves.
   On OpenCode 2 a surviving owned server is reattached instead of restarted, and its own work
   status decides whether a running turn is left alone (`not nudged:work survived`; unknown
   holds). Sessions that were in the middle of a turn are
@@ -1516,8 +1515,10 @@ package and delete its generated code. `remote-agents doctor --json` reports `op
 or `OpenCode plugin path holds something the installer did not write (move it aside, then run
 remote-agents install-agent-hooks)` when something else occupies the generated path.
 
-OpenCode 2 managed panes launch onto a server this service starts: `opencode serve` on a
-loopback port it picked, with a credential it minted, and the pane is `opencode --server
+OpenCode 2 managed panes launch onto OpenCode's shared background service: the pane is `opencode
+--session <id>` and carries no session identity, because that service runs other sessions too.
+When the service is turned off in OpenCode's settings, the pane gets a server this service
+starts: `opencode serve` on a loopback port it picked, with a credential it minted, and the pane is `opencode --server
 http://127.0.0.1:<port> --session <id>`. The credential is in the pane's and the server's
 environment (`OPENCODE_PASSWORD`), never in argv; the server's environment also carries the
 session's identity, because the plugin runs inside the server rather than in the pane. The
@@ -1525,10 +1526,9 @@ service keeps the pid, port and credential in `opencode-servers/<session-id>.jso
 state directory, mode 0600, and stops that server when the session ends, is cleaned up or is
 force-stopped; a reconciler pass stops an orphan after a two-minute grace only when the
 provider says no work runs (running or unknown work holds). Start, adoption, stop and sweep are
-serialized by a per-session lock and verify process identity before any signal. If the server
-cannot start, the launch falls back to `--standalone` and behaves as before; if an owned server
-record exists but cannot be verified, the launch holds (`SERVER_UNAVAILABLE`) instead of
-opening a second engine. The plugin matches the root session before reporting
+serialized by a per-session lock and verify process identity before any signal. If a server
+cannot be started or verified, the launch holds (`SERVER_UNAVAILABLE`) instead of opening a
+second engine. The plugin matches the managed conversation before reporting
 `session.execution.succeeded` as completion with bounded final words, `session.execution.interrupted`
 as an interruption, or `permission.asked`/`form.created` as a wait; a permission ask carries its
 class and the command (`resources[0]`), a form ask carries its question, and transcript text
@@ -1548,17 +1548,16 @@ OpenCode 1 uses the same package's v1 handler for `session.idle` and `permission
 
 **Like Claude's hook, the plugin loads in every OpenCode session on the host, managed or not.**
 It is a global config entry, so a plain `opencode` you start from a shell loads it too, as
-JavaScript inside OpenCode's own process for the life of the session. Both handlers return at
-once unless the environment carries the identifier this service gives its panes
-(`REMOTE_AGENTS_SESSION_ID`; OpenCode 2 also needs `REMOTE_AGENTS_OPENCODE_SESSION`), and every
-path is inside a `try`, so an unmanaged session spools nothing. **OpenCode 1's `completed`
+JavaScript inside OpenCode's own process for the life of the session. OpenCode 1's handler returns
+at once unless the environment carries the identifier this service gives its panes
+(`REMOTE_AGENTS_SESSION_ID`). OpenCode 2's reads the private roster of managed conversations for
+each event and sends nothing for any other, so an unmanaged session spools nothing. **OpenCode 1's `completed`
 carries no closing sentence, permanently**: its `session.idle` has one field, its own session id
 (`docs/acceptance-2026-09-06-opencode-activity.md`). On OpenCode 2 the plugin holds the turn's
 `session.text.ended` text in memory (bounded at 4096 bytes) and attaches it only to that turn's
 succeeded completion; the spool's 240-character detail bound still applies. Neither limit kind
 is reported: OpenCode 1 has no event to read one from, and the OpenCode 2 handler subscribes to
-no limit event. The plugin loads when OpenCode starts, so an already-running session keeps the
-plugin it loaded until stopped and relaunched; new sessions load the reinstalled one.
+no limit event. A running OpenCode 2 server loads a reinstalled plugin by itself.
 
 `install-agent-hooks --provider cursor` adds one `stop` entry to the user-level
 `~/.cursor/hooks.json`, in Cursor's own shape (`{"version": 1, "hooks": {"stop": [{"command":

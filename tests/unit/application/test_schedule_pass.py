@@ -28,6 +28,7 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
+from remote_agents.ports.agent_server import ServerHold
 from remote_agents.ports.schedules import Once, Repeat, Schedule
 from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptReason
 
@@ -62,6 +63,8 @@ class Rig:
     working: set[str] = field(default_factory=set)
     launch_error: Exception | None = None
     launched_state: SessionState = SessionState.RUNNING
+    refused: dict[str, object] = field(default_factory=dict)
+    """What the launch outcome says about why it started no pane."""
     clock: list[datetime] = field(default_factory=list)
     ready: object | None = None
     """What the pass waits on before it types, when a test hands one in."""
@@ -78,7 +81,7 @@ class Rig:
             self.launched_state,
             FIRE,
         )
-        return _Launched(record)
+        return _Launched(record, **self.refused)
 
     async def send(self, session_id: SessionId, text: str) -> PromptDelivery:
         self.sends.append((session_id, text))
@@ -117,6 +120,8 @@ class Rig:
 @dataclass(frozen=True)
 class _Launched:
     record: SessionRecord
+    folder_unavailable: bool = False
+    server_hold: ServerHold | None = None
     remote_control: bool = False
 
 
@@ -334,6 +339,25 @@ async def test_a_launch_recorded_failed_is_reported_and_types_nothing() -> None:
 
     assert report.outcome is FireOutcome.LAUNCH_FAILED
     assert rig.sends == []
+
+
+@pytest.mark.parametrize(
+    ("refused", "reason"),
+    [
+        ({}, "not_ready"),
+        ({"folder_unavailable": True}, "folder_unavailable"),
+        *(({"server_hold": hold}, f"server_{hold.name.lower()}") for hold in ServerHold),
+    ],
+)
+async def test_a_launch_that_started_no_pane_is_reported_with_why(
+    refused: dict[str, object], reason: str
+) -> None:
+    store = MemoryScheduleStore(_schedule())
+    rig = Rig(launched_state=SessionState.FAILED, refused=refused)
+
+    (report,) = await _run(store, rig, FIRE)
+
+    assert (report.outcome, report.reason) == (FireOutcome.LAUNCH_FAILED, reason)
 
 
 def _branches() -> dict[str, tuple[Rig, timedelta, str | None]]:

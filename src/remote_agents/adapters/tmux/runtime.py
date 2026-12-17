@@ -438,9 +438,9 @@ class TmuxTerminal:
         self._startup_timeout = startup_timeout
         self.invalidate_next_intent = False
         self._session_profiles: dict[SessionId, LaunchProfile] = {}
-        # The servers this service owns, by profile. Injected like `trust_dialogs` and for the
-        # same reason: which provider needs one, how it is started and how it is spoken to are
-        # provider facts, and this adapter must not import them. An empty mapping launches
+        # Where each profile's sessions get a server, owned or shared. Injected like
+        # `trust_dialogs` and for the same reason: which provider needs one, how it is started
+        # and how it is spoken to are provider facts, and this adapter must not import them. An empty mapping launches
         # every profile the way it did before this existed.
         self._servers = dict(servers or {})
         #: Which sessions were launched onto an owned server, so teardown knows to stop one
@@ -591,9 +591,9 @@ class TmuxTerminal:
                 session_id, live=False, preserved=False, detail=FOLDER_UNAVAILABLE
             )
         if profile is None:
-            # The folder is resolved first because an owned server starts in it, and the argv
+            # The folder is resolved first because a private server starts in it, and the argv
             # cannot be built until that server has an address. `ensure` answers None when no
-            # server could be verified or held; an owned-server profile then holds too, never
+            # server could be verified or held; the launch then holds too, never
             # falling through to an unmanaged private engine.
             address = None
             servers = self._servers.get(str(profile_id))

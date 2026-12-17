@@ -377,7 +377,6 @@ def test_the_handler_called_with_no_argument_does_not_throw(tmp_path: Path) -> N
 
 _V2_HARNESS = """
 import { readFileSync, writeFileSync } from "node:fs";
-import plugin from "./index.mjs";
 const events = JSON.parse(readFileSync("events.json", "utf8"));
 const ctx = { event: { async *subscribe() {
   for (const event of events) {
@@ -385,8 +384,13 @@ const ctx = { event: { async *subscribe() {
     else yield event;
   }
 } } };
-const cleanup = plugin.setup(ctx);
-if (cleanup) await cleanup();
+const running = [];
+for (let copy = 0; copy < Number(process.argv[3]); copy += 1) {
+  // A query makes each import its own module, as each load in one service is.
+  const plugin = (await import(`./index.mjs?copy=${copy}`)).default;
+  running.push(plugin.setup(ctx));
+}
+for (const cleanup of running) await cleanup();
 """
 
 
@@ -397,6 +401,7 @@ def _v2(
     *,
     roster: str | None = None,
     default_directory: bool = False,
+    copies: int = 1,
 ) -> list[dict]:
     """What the v2 half hands its spool command for `events`, with nothing in its environment."""
     home = tmp_path / "home"
@@ -430,7 +435,7 @@ def _v2(
     (tmp_path / "probe.mjs").write_text(_V2_HARNESS, encoding="utf-8")
     (tmp_path / "events.json").write_text(json.dumps(events), encoding="utf-8")
     subprocess.run(
-        [_node(), "probe.mjs", str(path)],
+        [_node(), "probe.mjs", str(path), str(copies)],
         cwd=tmp_path,
         env={"HOME": str(home), "PATH": "/bin:/usr/bin"},
         check=True,
@@ -490,6 +495,20 @@ def test_v2_delivers_each_licensed_event_with_its_id_and_its_conversation(tmp_pa
         record(turn[2], detail="the final words"),
         record(ask, permission="shell", detail="private fixture"),
         record(form, detail="Which target?"),
+    ]
+
+
+def test_v2_one_copy_sends_each_event_when_a_service_loads_several(tmp_path: Path) -> None:
+    """A send blocks the whole service, so the other copies' sends would stall every session."""
+    turns = [*_turn("ses_root", "first"), *_turn("ses_root", "second")]
+
+    delivered = _v2(tmp_path, turns, copies=3)
+
+    assert [(row["event_id"], row.get("detail")) for row in delivered] == [
+        (turns[0]["id"], None),
+        (turns[2]["id"], "first"),
+        (turns[3]["id"], None),
+        (turns[5]["id"], "second"),
     ]
 
 

@@ -57,8 +57,7 @@ class _PrivateSession:
 
 
 # The shared v2 server outlives its client and runs every session on the host, so a pane on it
-# carries no identity. The private server inherits only this pane's identity, and its plugin
-# can compare each event to the root chosen here.
+# carries no identity. A private server runs this pane's session alone, so it inherits it.
 _PRIVATE_SESSIONS = {
     "opencode": _PrivateSession(
         re.compile(r"^(?:opencode\s+)?v?2\."),

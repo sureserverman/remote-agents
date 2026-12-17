@@ -14,6 +14,7 @@ from remote_agents.adapters.telegram.schedule_notifications import (
 from remote_agents.application.notification_policy import schedule_told
 from remote_agents.application.schedules import FireOutcome, FireReport
 from remote_agents.domain.models import ProfileId, ProjectId
+from remote_agents.ports.agent_server import ServerHold
 from remote_agents.ports.schedules import Repeat, Schedule
 
 FIRE = datetime(2026, 10, 2, 7, 0, tzinfo=UTC)
@@ -105,6 +106,16 @@ def test_a_failed_launch_says_so() -> None:
     assert "did not become ready" in _message(
         _report(FireOutcome.LAUNCH_FAILED, reason="not_ready")
     )
+
+
+@pytest.mark.parametrize(
+    "reason", ["folder_unavailable", *(f"server_{hold.name.lower()}" for hold in ServerHold)]
+)
+def test_a_launch_that_started_no_pane_says_why(reason: str) -> None:
+    text = _message(_report(FireOutcome.LAUNCH_FAILED, reason=reason))
+    assert "did not start — " in text
+    assert "did not become ready" not in text
+    assert "the launch failed" not in text
 
 
 def test_an_html_special_project_name_is_escaped_once() -> None:

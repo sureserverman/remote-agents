@@ -87,14 +87,16 @@ failure alert remains unclaimed.
   → `application/activity.py` notification policy; pane server lifecycle through
   `adapters/agents/opencode/server.py` and `adapters/tmux/runtime.py`;
   `application/interrupted_resume.py` on service start.
-- **Preconditions:** A managed OpenCode 2 session launched with the plugin installed and the
-  service's identity environment on both server and pane. The plugin is a global config entry;
-  it acts only when `REMOTE_AGENTS_SESSION_ID` and `REMOTE_AGENTS_OPENCODE_SESSION` carry a
-  managed identity, so unmanaged sessions spool nothing. OpenCode 1 uses the v1 handler only.
+- **Preconditions:** A managed OpenCode 2 session launched with the plugin installed. The
+  plugin is a global config entry. Its v2 handler reads no identity from its environment: it
+  sends only the events of conversations in the private roster this service writes
+  (`identity/opencode.json`), so unmanaged sessions spool nothing. OpenCode 1 uses the v1
+  handler only.
 - **Steps:**
   1. The v2 handler subscribes to `session.execution.started|succeeded|interrupted|failed`,
-     `session.text.ended`, `permission.asked` and `form.created`, filtered to its root
-     conversation and dropping sub-agents. Each deliverable record is written by a bounded local
+     `session.text.ended`, `permission.asked` and `form.created`, filtered to managed
+     conversations and dropping sub-agents. The shared service loads several copies of the
+     plugin; one sends each event, and the spool counts each event id once. Each deliverable record is written by a bounded local
      child (5 s wait); every path is guarded so the plugin can lose one record but not disturb
      the agent. `session.text.ended` is held in memory for its turn, capped at 4096 bytes, and
      attached only to that turn's `succeeded` record.
@@ -105,17 +107,19 @@ failure alert remains unclaimed.
      nothing (retries are not failures; a terminal failed notice is unclaimed). Neither limit
      kind is claimed. A `permission.asked` or `form.created` carries its ask class and bounded
      question detail into the same activity pipeline.
-  3. On launch, OpenCode 2 runs on a per-session server this service owns: `opencode serve
-     --hostname 127.0.0.1 --port <ephemeral>` with a minted `OPENCODE_PASSWORD` in its
+  3. On launch, OpenCode 2 runs on its shared background service, started when it is stopped:
+     the pane is `opencode --session <id>`, and a 0600 binding names the session's conversation.
+     When that service is turned off in OpenCode's settings, the session gets a per-session
+     server this service owns: `opencode serve --hostname 127.0.0.1 --port <ephemeral>` with a minted `OPENCODE_PASSWORD` in its
      environment (never argv), readiness through authenticated `/api/info`, and a 0600 state
      record holding pid, port, credential and conversation under `opencode-servers/`. Ensure,
      adoption, stop and sweep are serialized by a per-session cross-process lock; process
      identity (start time, executable, owner, expected listener) is re-read before any signal.
      A failed start is reaped; cleanup/force-stop stops the session's server; a reconciler
      sweep stops only a provably idle orphan after a two-minute grace, holding when the server's
-     work state is running or unknown. A server that cannot start falls back to `--standalone`
-     as before; when an owned server record exists but cannot be verified or used, the launch
-     holds with `SERVER_UNAVAILABLE` rather than opening an unmanaged fallback.
+     work state is running or unknown. A server that cannot be started or verified holds the
+     launch with `SERVER_UNAVAILABLE`, and both surfaces say why. Nothing falls back to an
+     unmanaged engine.
   4. Startup recovery uses the same folder authority and recorded preset as session
      continuation (WF-CONT-004). It verifies the conversation and canonical folder before
      reusing or adopting an owned server. The stored device and inode must still match.
@@ -131,14 +135,14 @@ failure alert remains unclaimed.
 - **Postconditions:** Each turn's own ending produces its one correct notice for the original
   root; a first-turn loss is recoverable; a surviving turn is left alone; an orphaned owned
   server is stopped only after proof and grace; a second start produces no duplicate work.
-- **Side effects:** One owned server process and 0600 record per active OpenCode 2 session; a
+- **Side effects:** One 0600 binding per active OpenCode 2 session on the shared service, or one
+  owned server process and 0600 record on a private server; a
   tmux pane; bounded activity records and content-free markers/marks; one restart decision row.
 - **Failure states and unavailable paths:** An old plugin or a session with no conversation
   mark is skipped on restart with `no-conversation`; a plugin that predates the start mark is
   skipped likewise. `session.execution.failed` never becomes a terminal-failure notice; an
   unreadable or ambiguous server/active/folder answer holds; a wrong folder or failed sibling
-  probe holds before any launch; a failed server start falls back only when nothing owned was
-  recorded; a plugin version mismatch is reported as `OpenCode plugin out of date`. The
+  probe holds before any launch; a failed server start holds the launch; a plugin version mismatch is reported as `OpenCode plugin out of date`. The
   unsent draft is lost with a lost tmux server (OD-13, 2026-12-16): OpenCode keeps drafts in
   its client, and this project intentionally stores no prompt text or keystrokes to restore it.
 - **Retention:** `agent_activity` keeps the bounded final-words/detail line indefinitely
@@ -151,19 +155,18 @@ failure alert remains unclaimed.
   it only reports licensed events. Nothing is typed into a busy, drafted, nested, ambiguous or
   unknown session, and no orphaned server is signalled without verified ownership.
 - **State ownership:** OpenCode owns its conversations, active work and requests. The plugin
-  runs inside the owned server. This service owns the tmux pane, the owned-server record,
-  locks, process identity, markers/marks, activity spool/feed and restart decision store. The
-  shared OpenCode background service is a separate host subject and is never used for managed
-  launches.
+  runs inside the session's server. This service owns the tmux pane, the bindings, the
+  owned-server record, locks, process identity, markers/marks, activity spool/feed and restart
+  decision store. The shared OpenCode background service belongs to the host and also runs the
+  owner's own sessions.
 - **Upgrade and verification:** Re-run `remote-agents install-agent-hooks --provider opencode`
   after upgrading. `remote-agents doctor --json` reports `opencode_plugin` as `OpenCode plugin
   current`, `OpenCode plugin out of date (run remote-agents install-agent-hooks)` or
   `OpenCode plugin path holds something the installer did not write (move it aside, then run
   remote-agents install-agent-hooks)` naming the path; it is plain diagnostic data and does not
   move `healthy`.
-  The plugin loads when OpenCode's process starts, so sessions already running keep the plugin
-  they loaded until stopped/relaunched or their owned server ends; new sessions load the
-  reinstalled one. Sessions launched before this build on `--standalone` keep working for pane
+  Until it is reinstalled, sessions on the shared service send no notices. A running OpenCode 2
+  server loads the reinstalled plugin by itself, with no restart. Sessions launched before this build on `--standalone` keep working for pane
   and relay use but have no owned server and therefore no remote request, queue or interrupt
   controls until restarted as a new managed session.
 - **Last verified:** 2026-12-17 against branch `opencode-parity-2026-12-14` using

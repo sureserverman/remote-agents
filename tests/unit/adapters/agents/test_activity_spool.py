@@ -22,7 +22,9 @@ from remote_agents.adapters.agents.activity_spool import (
 from remote_agents.adapters.agents.codex import hooks as codex_hooks
 from remote_agents.adapters.agents.hook_identity import RosterEntry, roster_path, write_roster
 from remote_agents.adapters.agents.hook_licences import hook_licence
+from remote_agents.adapters.agents.opencode.shared import binding_path
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileTurnMarkers
+from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_activity import MAXIMUM_DETAIL_CHARACTERS
 
 _STOP_PAYLOAD: dict[str, Any] = {
@@ -1981,7 +1983,7 @@ def test_two_events_with_the_same_words_make_two_written(tmp_path: Path) -> None
     assert [record["detail"] for record in _written(directory)] == ["echo same"] * 2
 
 
-@pytest.mark.parametrize("event_id", [None, "", 7, ["evt_1"], "x" * 300])
+@pytest.mark.parametrize("event_id", ["", 7, ["evt_1"], "x" * 300])
 def test_a_v2_event_without_a_usable_id_moves_nothing_and_records_nothing(
     tmp_path: Path, event_id: object
 ) -> None:
@@ -1993,6 +1995,29 @@ def test_a_v2_event_without_a_usable_id_moves_nothing_and_records_nothing(
 
     assert FileTurnMarkers(directory).started_at("managed") is None
     assert _written(directory) == []
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_an_older_plugins_event_counts_only_on_a_private_server(
+    tmp_path: Path, shared: bool
+) -> None:
+    """It sends no id. A private server loads one copy, so there is nothing to count twice."""
+    directory = _spool(tmp_path)
+    session = SessionId.new()
+    write_roster(
+        roster_path(directory, "opencode"),
+        [RosterEntry(str(session), "/work", datetime.now(UTC), None, "ses_root")],
+    )
+    if shared:
+        binding = binding_path(directory.parent, session)
+        binding.parent.mkdir(mode=0o700)
+        binding.write_text("{}", encoding="utf-8")
+
+    _deliver(directory, _v2("session.execution.started"))
+    assert (FileTurnMarkers(directory).started_at(str(session)) is None) is shared
+    _deliver(directory, _v2("session.execution.succeeded", detail="done"))
+
+    assert [record["detail"] for record in _written(directory)] == ([] if shared else ["done"])
 
 
 def test_an_event_that_cannot_be_claimed_is_lost_and_never_doubled(tmp_path: Path) -> None:

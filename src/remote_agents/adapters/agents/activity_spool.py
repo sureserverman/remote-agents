@@ -163,7 +163,8 @@ def spool_agent_event(
     names the session and the environment is not read at all (DEC-126): a provider that runs its
     hooks in a shared daemon hands every hook the environment of whichever pane started that
     daemon, so the variable names the wrong session -- or an ended one, or none. With no roster
-    the variable decides, as it always has. Reading the roster is one `open` that fails on the
+    the variable decides, except for an event that names another conversation than the one the
+    variables do. Reading the roster is one `open` that fails on the
     "not mine" path of every provider the service writes none for.
     """
     try:
@@ -289,12 +290,18 @@ def spool_agent_event(
             and found.once_per_event_field is not None
             and event in found.identity_events
             and owner is not None
+            and not (
+                fields.get(found.once_per_event_field) is None
+                and found.on_shared_server is not None
+                and not found.on_shared_server(activity_directory, session_id)
+            )
             and not FileClaimedEvents(activity_directory).first(
                 session_id, fields.get(found.once_per_event_field)
             )
         ):
             # Another copy of the plugin delivered this event, or nothing names it. Taken before
-            # any marker moves, so a late copy of a start cannot reopen a finished turn.
+            # any marker moves, so a late copy of a start cannot reopen a finished turn. A plugin
+            # from before ids is still heard on a private server, which loads a single copy.
             return 0
         # Past the session gate, where the licence lookup has loaded the descriptor port anyway.
         from remote_agents.ports.provider_descriptor import TurnEdge

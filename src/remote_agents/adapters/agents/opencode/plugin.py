@@ -255,6 +255,11 @@ function managed(conversation) {
   }
 }
 
+// A shared service loads this file several times in one process, and every copy sees every event.
+// They share this, so one copy sends each: a send blocks the service, and everybody on it.
+const SENT_EVENTS = 1024;
+const SENT = (globalThis[Symbol.for("remote-agents.activity.sent")] ??= new Set());
+
 export default {
   id: "remote-agents.activity",
   server: RemoteAgentsActivity,
@@ -367,6 +372,9 @@ export default {
         if (record === null) continue;
         // The provider's own id for this event, the same in every copy of this file that saw it.
         if (typeof event.id === "string" && SESSION_TOKEN.test(event.id)) {
+          if (SENT.has(event.id)) continue;
+          SENT.add(event.id);
+          if (SENT.size > SENT_EVENTS) SENT.delete(SENT.values().next().value);
           record.event_id = event.id;
         }
         // The private server terminates async children as soon as a headless turn ends.

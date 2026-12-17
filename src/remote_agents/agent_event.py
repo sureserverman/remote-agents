@@ -184,15 +184,16 @@ def resolve_session_id(
             variable, shell_variable = found.conversation_variable, found.shell_variable
             passed_on = None if variable is None else safe_session_id(environment.get(variable))
             if shell_variable is not None and environment.get(shell_variable) is not None:
-                # The provider's own word for this one shell, so it decides alone. A shell with
-                # no conversation from this project is an OpenCode 1 one, or no OpenCode pane's
-                # at all: those keep the rules below.
+                # The provider's own word for this one shell, so it decides alone. A shell it
+                # places nowhere is nobody's: the server it runs in may have been started from
+                # any agent's pane, whose id is then all that the shell inherited.
                 stated = safe_session_id(environment.get(shell_variable))
                 session_id = place(stated)
                 if session_id is not None:
                     return session_id
                 if passed_on is not None:
                     return inherited if roster is None and stated == passed_on else None
+                return None
             elif passed_on is not None:
                 session_id = place(passed_on)
                 if session_id is None and roster is None:
