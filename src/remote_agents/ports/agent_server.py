@@ -105,10 +105,19 @@ class AgentServers(Protocol):
         """
         ...
 
+    async def end_turn(self, session_id: SessionId) -> bool:
+        """End this session's running turn where its server outlives it. False when the server
+        did not confirm that nothing of it runs any more.
+
+        True with nothing done when `stop` ends the server itself, or when there is no server.
+        """
+        ...
+
     async def stop(self, session_id: SessionId) -> None:
         """Stop this session's server and forget it; a session with none is a no-op.
 
-        A shared server is left running: only the session's place on it is given up.
+        A shared server is left running: only the session's place on it is given up, and not
+        even that while the session's turn is known to be running there.
         """
         ...
 

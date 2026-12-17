@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,15 +17,17 @@ from remote_agents.adapters.agents.registry import profile_servers
 from remote_agents.adapters.tmux.runtime import LaunchProfile, TmuxTerminal
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.ports.agent_server import ServerHold
-from remote_agents.ports.terminal import SERVER_UNAVAILABLE
+from remote_agents.ports.terminal import SERVER_UNAVAILABLE, TURN_MAY_CONTINUE
 
 
 class FakeGateway:
     def __init__(self, directory: Path) -> None:
         self.intent_directory = directory
         self.destroyed: list[SessionId] = []
+        self.calls: list[str] = []
 
     async def destroy(self, session_id: SessionId) -> None:
+        self.calls.append("destroy")
         self.destroyed.append(session_id)
 
 
@@ -34,6 +37,15 @@ class FakeServers:
         #: The sessions this owner holds a server record for; a real owner stops only those.
         self.records: set[SessionId] = set()
         self.hold: ServerHold | None = None
+        #: What ending a session's turn answers, and the order the calls arrived in.
+        self.ends: bool | Exception = True
+        self.calls: list[str] = []
+
+    async def end_turn(self, session_id: SessionId) -> bool:
+        self.calls.append("end_turn")
+        if isinstance(self.ends, Exception):
+            raise self.ends
+        return self.ends
 
     def held(self, session_id: SessionId) -> ServerHold | None:
         return self.hold
@@ -239,3 +251,59 @@ async def test_failed_launch_never_unlinks_an_intent_through_a_refused_directory
     terminal._gateway.inventory = inventory
     await terminal._release_failed_launch(session)
     assert intent.read_text() == "unrelated"
+
+
+def _managed(terminal: TmuxTerminal, *sessions: SessionId) -> None:
+    """Make the fake gateway's inventory hold these sessions' panes."""
+
+    async def inventory():
+        panes = tuple(SimpleNamespace(session_id=session, live=True) for session in sessions)
+        return SimpleNamespace(managed=panes, orphans=())
+
+    terminal._gateway.inventory = inventory  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("ends", (True, False, RuntimeError("unreachable")))
+@pytest.mark.parametrize("action", ("cleanup", "force"))
+def test_a_turn_is_ended_before_its_pane_and_an_unconfirmed_end_is_said(
+    tmp_path: Path, action: str, ends
+) -> None:
+    servers = FakeServers()
+    servers.ends = ends
+    terminal = _terminal(tmp_path, servers)
+    terminal._gateway.calls = servers.calls
+    session = SessionId.new()
+    _managed(terminal, session)
+
+    if action == "cleanup":
+        detail = asyncio.run(terminal.cleanup(session))
+    else:
+        detail = asyncio.run(terminal.force_stop(session)).detail
+
+    assert servers.calls == ["end_turn", "destroy"]
+    assert terminal._gateway.destroyed == [session], "the owner asked for the pane to close"
+    assert detail == ("" if ends is True else TURN_MAY_CONTINUE)
+
+
+@pytest.mark.parametrize("ends,detail", ((True, "ownership_lost"), (False, TURN_MAY_CONTINUE)))
+def test_a_force_stop_with_no_pane_left_still_ends_the_turn(tmp_path: Path, ends, detail) -> None:
+    """The tmux server can be lost while the shared service keeps the turn running."""
+    servers = FakeServers()
+    servers.ends = ends
+    terminal = _terminal(tmp_path, servers)
+    _managed(terminal)
+
+    assert asyncio.run(terminal.force_stop(SessionId.new())).detail == detail
+    assert servers.calls == ["end_turn"]
+    assert terminal._gateway.destroyed == []
+
+
+def test_neither_a_sweep_nor_a_failed_launch_ends_a_turn(tmp_path: Path) -> None:
+    servers = FakeServers()
+    terminal = _terminal(tmp_path, servers)
+    _managed(terminal)
+
+    asyncio.run(terminal.sweep_servers(set()))
+    asyncio.run(terminal._release_failed_launch(SessionId.new()))
+
+    assert servers.calls == []

@@ -39,6 +39,9 @@ class _Owner:
     def shares(self, session_id):  # noqa: ANN001
         return None
 
+    async def end_turn(self, session_id):  # noqa: ANN001
+        return True
+
     async def stop(self, session_id):  # noqa: ANN001
         return None
 

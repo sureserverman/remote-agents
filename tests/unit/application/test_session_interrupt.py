@@ -21,6 +21,7 @@ from remote_agents.application.session_actions import (
     interrupt_offered,
     interrupt_sentence,
 )
+from remote_agents.application.stops import execute_stop
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -29,7 +30,9 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
+from remote_agents.domain.state_machine import transition
 from remote_agents.ports.agent_control import PermissionAnswer
+from remote_agents.ports.terminal import TURN_MAY_CONTINUE, TerminalObservation
 
 PROFILE = ProfileId("opencode")
 
@@ -254,3 +257,40 @@ def test_a_stale_record_replaced_under_the_interrupt_is_read_again() -> None:
 
     assert outcome is InterruptOutcome.NOT_RUNNING
     assert control.interrupts == 0
+
+
+@pytest.mark.parametrize("action", ("graceful", "cleanup", "force"))
+@pytest.mark.parametrize("left", ("", TURN_MAY_CONTINUE))
+async def test_every_stop_says_when_the_turn_may_still_be_running(action: str, left: str) -> None:
+    """The session ends either way: the owner asked for it, and the pane is closed."""
+
+    class Terminal(FakeTerminal):
+        async def graceful_stop(self, session_id, profile_id):  # noqa: ANN001
+            return TerminalObservation(session_id, live=False, preserved=True)
+
+        async def cleanup(self, session_id):  # noqa: ANN001
+            return left
+
+        async def force_stop(self, session_id):  # noqa: ANN001
+            return TerminalObservation(session_id, live=False, preserved=False, detail=left)
+
+    class Store(_Store):
+        async def record_event(self, _session_id, event) -> None:  # noqa: ANN001
+            self.record = replace(self.record, state=transition(self.record.state, event).to_state)
+
+    state = SessionState.PRESERVED if action == "cleanup" else SessionState.RUNNING
+    store = Store(_record(state))
+    service = SessionService(store, Terminal())  # type: ignore[arg-type]
+
+    outcome = await execute_stop(
+        action,
+        store.record.session_id,
+        sessions=service,
+        read_record=lambda: store.get(store.record.session_id),
+    )
+
+    assert store.record.state is SessionState.ENDED
+    assert (outcome.failure is not None) is bool(left)
+    if outcome.failure is not None:
+        assert outcome.failure.ended
+        assert "may still be working" in outcome.failure.summary

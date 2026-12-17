@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import Enum
 from hashlib import sha256
@@ -1379,11 +1379,11 @@ class SessionService:
             return observation
         await self._store.record_event(command.session_id, LifecycleEvent.PANE_EXITED)
         await self._leave_the_console(command.session_id)
-        await self._terminal.cleanup(command.session_id)
+        left = await self._terminal.cleanup(command.session_id)
         await self._store.record_event(command.session_id, LifecycleEvent.CLEANUP_CONFIRMED)
-        return observation
+        return replace(observation, detail=left) if left else observation
 
-    async def cleanup(self, command: CleanupCommand) -> None:
+    async def cleanup(self, command: CleanupCommand) -> str:
         """Discard a preserved pane, refusing any state the policy does not offer it from.
 
         The policy check is not redundant with the `transition` below, and the gap it covers
@@ -1411,8 +1411,9 @@ class SessionService:
             # Sub-plan 3 will let the owner display. "Every stop path" has to include the one
             # that only discards.
             await self._leave_the_console(command.session_id)
-            await self._terminal.cleanup(command.session_id)
+            left = await self._terminal.cleanup(command.session_id)
             await self._store.record_event(command.session_id, LifecycleEvent.CLEANUP_CONFIRMED)
+            return left
 
     async def force_stop(self, command: ForceStopCommand) -> TerminalObservation:
         """End the session, and hand back what the terminal actually observed.

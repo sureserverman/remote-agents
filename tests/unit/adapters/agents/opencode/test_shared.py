@@ -22,6 +22,8 @@ from pathlib import Path
 
 import pytest
 
+from remote_agents.adapters.agents.opencode import shared as shared_module
+from remote_agents.adapters.agents.opencode.api import request_sync
 from remote_agents.adapters.agents.opencode.pairing import OpenCodePairing
 from remote_agents.adapters.agents.opencode.shared import SharedOpenCodeServers
 from remote_agents.adapters.agents.opencode.usage import OpenCodeAccountLimitsReader
@@ -39,9 +41,22 @@ expected = "Basic " + base64.b64encode(("opencode:" + sys.argv[2]).encode()).dec
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *arguments):
         pass
+    def do_POST(self):
+        Handler.posts.append(self.path)
+        conversation = self.path.split("/")[3]
+        if conversation in Handler.running and conversation != "ses_stubborn":
+            Handler.running.remove(conversation)
+        self.do_GET()
+    running = ["ses_one", "ses_two", "ses_stubborn"]
+    posts = []
     def do_GET(self):
         allowed = self.headers.get("Authorization") == expected
-        body = json.dumps({"pid": os.getpid(), "version": sys.argv[3]}).encode()
+        document = {"pid": os.getpid(), "version": sys.argv[3]}
+        if self.path == "/api/session/active":
+            document = {"data": {name: {"type": "running"} for name in Handler.running}}
+        if self.path == "/posts":
+            document = Handler.posts
+        body = json.dumps(document).encode()
         self.send_response(200 if allowed else 401)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -463,3 +478,80 @@ async def test_a_public_state_directory_holds_the_launch(tmp_path, service, fold
     assert await _servers(tmp_path, service).ensure(SessionId.new(), folder, _launch()) is None
     assert list(elsewhere.iterdir()) == []
     shutil.rmtree(elsewhere)
+
+
+async def _asked(servers: SharedOpenCodeServers, session: SessionId, path: str) -> object:
+    address = await servers.address(session)
+    assert address is not None
+    status, document = await asyncio.to_thread(request_sync, address, "GET", path, None, 5.0)
+    assert status == 200
+    return document
+
+
+async def test_ending_one_turn_interrupts_it_once_and_leaves_the_others(
+    tmp_path, service, folder
+) -> None:
+    one, two = SessionId.new(), SessionId.new()
+    servers = _servers(tmp_path, service)
+    await servers.ensure(one, folder, _launch("ses_one"))
+    await servers.ensure(two, folder, _launch("ses_two"))
+    process = service.process
+
+    assert await servers.end_turn(one) is True
+
+    assert await _asked(servers, two, "/posts") == ["/api/session/ses_one/interrupt"]
+    running = (await _asked(servers, two, "/api/session/active"))["data"]
+    assert sorted(running) == ["ses_stubborn", "ses_two"]
+    assert service.process is process
+    assert service.running
+
+
+async def test_a_turn_that_does_not_stop_is_not_confirmed(
+    tmp_path, service, folder, monkeypatch
+) -> None:
+    session = SessionId.new()
+    servers = _servers(tmp_path, service)
+    await servers.ensure(session, folder, _launch("ses_stubborn"))
+    monkeypatch.setattr(shared_module, "_END_TURN_SECONDS", 0.2)
+
+    assert await servers.end_turn(session) is False
+    assert await _asked(servers, session, "/posts") == ["/api/session/ses_stubborn/interrupt"]
+
+
+async def test_a_turn_on_a_service_that_does_not_answer_is_not_confirmed(
+    tmp_path, service, folder
+) -> None:
+    """OpenCode continues an interrupted turn when its service comes back."""
+    session = SessionId.new()
+    servers = _servers(tmp_path, service)
+    await servers.ensure(session, folder, _launch())
+    service.end()
+
+    assert await servers.end_turn(session) is False
+
+
+async def test_a_conversation_another_session_owns_is_never_interrupted(
+    tmp_path, service, folder
+) -> None:
+    session = SessionId.new()
+    servers = _servers(tmp_path, service)
+    await servers.ensure(session, folder, _launch())
+    FileConversationOwners(tmp_path / "activity").record("ses_one", str(SessionId.new()))
+
+    assert await servers.end_turn(session) is False
+    assert await _asked(servers, session, "/posts") == []
+
+
+@pytest.mark.parametrize("working,kept", ((True, True), (False, False), (None, False)))
+async def test_stop_keeps_the_place_of_a_turn_known_to_be_running(
+    tmp_path, service, folder, working, kept
+) -> None:
+    """Giving it up would let a second engine take the conversation, and lose its notices."""
+    session = SessionId.new()
+    servers = _servers(tmp_path, service)
+    await servers.ensure(session, folder, _launch())
+    servers.set_work_probe(_answers(working))
+
+    await servers.stop(session)
+
+    assert _binding(tmp_path, session).exists() is kept

@@ -458,3 +458,22 @@ def test_a_fresh_launch_is_bound_and_on_the_roster_before_its_pane_starts(
     assert seen["intent"]["argv"] == ["/usr/bin/opencode", "--session", conversation]
     assert "REMOTE_AGENTS_SESSION_ID" not in seen["intent"]["environment"]
     connection.close()
+
+
+async def test_only_a_turn_on_the_shared_service_has_to_be_ended_apart(host, monkeypatch) -> None:
+    """Stopping a private server ends its turn; the shared service outlives the session."""
+    private, shared, neither = SessionId.new(), SessionId.new(), SessionId.new()
+    await host.launch_private(private, "ses_private")
+    await host.launch(shared, "ses_shared")
+    asked = []
+
+    async def end_turn(session: SessionId) -> bool:
+        asked.append(session)
+        return False
+
+    monkeypatch.setattr(host.shared, "end_turn", end_turn)
+
+    assert await host.engines.end_turn(private) is True
+    assert await host.engines.end_turn(neither) is True
+    assert await host.engines.end_turn(shared) is False
+    assert asked == [shared]

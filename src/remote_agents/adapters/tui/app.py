@@ -2553,7 +2553,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
                 # another, and would tell the owner to retry something that already happened.
                 opening = (
                     f"{_ACTION_LABELS[action]}: the session has ended."
-                    if action == FORCE
+                    if action == FORCE or failure.ended
                     else f"{_ACTION_LABELS[action]} did not take effect."
                 )
                 screen.report_stop_result(f"{opening} {failure.summary}")

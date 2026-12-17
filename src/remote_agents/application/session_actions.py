@@ -68,6 +68,7 @@ from remote_agents.ports.terminal import (
     KEYS_BUSY,
     NOT_IDLE,
     OWNERSHIP_LOST,
+    TURN_MAY_CONTINUE,
     TURN_RUNNING,
     UNKNOWN_SESSION,
     RemoteControlRefusal,
@@ -661,6 +662,8 @@ class StopFailure:
     detail: str
     summary: str
     remedy: str
+    ended: bool = False
+    """The session ended all the same; what failed is something the stop was also to do."""
 
 
 class _StopObservation(Protocol):
@@ -802,6 +805,24 @@ an oversight to be "restored".
 """
 
 
+def work_left(detail: str | None) -> StopFailure | None:
+    """What an ended session may have left running on a server it shares, for every stop.
+
+    Outside both tables above on purpose: it is the one cause all three stops can report, and
+    none of them failed.
+    """
+    if detail != TURN_MAY_CONTINUE:
+        return None
+    return StopFailure(
+        detail,
+        "Its agent may still be working in the shared service.",
+        "The pane is closed, but the service did not confirm that the running turn stopped, so "
+        "it may go on changing files there until it finishes. Check the project before you "
+        "start new work in it.",
+        ended=True,
+    )
+
+
 def stop_failure(observation: _StopObservation) -> StopFailure | None:
     """Why the stop did not take effect, or `None` when it did.
 
@@ -812,7 +833,7 @@ def stop_failure(observation: _StopObservation) -> StopFailure | None:
     wording names the raw detail so a cause nobody has a sentence for is still traceable.
     """
     if observation.preserved:
-        return None
+        return work_left(observation.detail)
     known = _GRACEFUL_FAILURES.get(observation.detail)
     if known is None:
         return StopFailure(
@@ -854,6 +875,8 @@ def force_stop_failure(observation: _StopObservation) -> StopFailure | None:
     owner cannot clear is a worse failure than an over-confident message. This is the message.
     """
     known = _FORCE_FAILURES.get(observation.detail)
+    if known is None and (left := work_left(observation.detail)) is not None:
+        return left
     if known is None:
         if observation.detail:
             _LOG.warning(

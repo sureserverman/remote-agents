@@ -85,6 +85,7 @@ from remote_agents.ports.terminal import (
     OWNERSHIP_LOST,
     SERVER_UNAVAILABLE,
     TERMINAL_NOT_LIVE,
+    TURN_MAY_CONTINUE,
     TURN_RUNNING,
     UNKNOWN_SESSION,
     WORKTREE_REMOVED,
@@ -1271,14 +1272,18 @@ class TmuxTerminal:
             return TerminalObservation(session_id, live=False, preserved=False, detail="not_ready")
         return observation
 
-    async def cleanup(self, session_id: SessionId) -> None:
+    async def cleanup(self, session_id: SessionId) -> str:
         """Remove only the exact managed session after preserved-output inspection.
+
+        Answers `TURN_MAY_CONTINUE` when a server that outlives the session did not confirm
+        that its turn stopped, and nothing otherwise.
 
         A pane that is already gone leaves nothing to kill but still leaves this process
         holding its profile and its intent file, so the removal is treated as done rather
         than raised. Cleaning up after a session the terminal destroyed on its own is the
         case that most needs to succeed.
         """
+        ended = await self._end_turn(session_id)
         try:
             await self._gateway.destroy(session_id)
         except TerminalTargetMissing:
@@ -1286,6 +1291,7 @@ class TmuxTerminal:
         self._session_profiles.pop(session_id, None)
         await self._stop_server(session_id)
         (self._gateway.intent_directory / f"{session_id}.json").unlink(missing_ok=True)
+        return "" if ended else TURN_MAY_CONTINUE
 
     async def sweep_servers(self, live: Collection[SessionId] | None) -> None:
         """Stop the owned servers no live session answers for, once per reconcile pass.
@@ -1301,6 +1307,20 @@ class TmuxTerminal:
                 await servers.sweep(live)
             except Exception:
                 _LOG.exception("sweeping the agent servers failed")
+
+    async def _end_turn(self, session_id: SessionId) -> bool:
+        """End the turn a server would keep running without this session. False: not confirmed.
+
+        Only a stop the owner asked for comes here. A sweep or a failed launch ends nothing.
+        """
+        ended = True
+        for servers in self._servers.values():
+            try:
+                ended = await servers.end_turn(session_id) and ended
+            except Exception:
+                _LOG.exception("could not end the turn of %s", session_id)
+                ended = False
+        return ended
 
     async def _stop_server(self, session_id: SessionId) -> None:
         """Stop the server this session runs on, whoever launched it.
@@ -1322,15 +1342,16 @@ class TmuxTerminal:
     async def force_stop(self, session_id: SessionId) -> TerminalObservation:
         """Recheck present trusted ownership immediately before exact target removal."""
         inventory = await self._gateway.inventory()
+        left = "" if await self._end_turn(session_id) else TURN_MAY_CONTINUE
         if not any(pane.session_id == session_id for pane in inventory.managed):
             return TerminalObservation(
-                session_id, live=False, preserved=False, detail="ownership_lost"
+                session_id, live=False, preserved=False, detail=left or "ownership_lost"
             )
         await self._gateway.destroy(session_id)
         self._session_profiles.pop(session_id, None)
         await self._stop_server(session_id)
         (self._gateway.intent_directory / f"{session_id}.json").unlink(missing_ok=True)
-        return TerminalObservation(session_id, live=False, preserved=False)
+        return TerminalObservation(session_id, live=False, preserved=False, detail=left)
 
     async def inspect(self, session_id: SessionId) -> TerminalObservation | None:
         """Convert trusted dedicated-server pane evidence into terminal liveness."""

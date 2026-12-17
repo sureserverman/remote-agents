@@ -237,9 +237,10 @@ class FakeTerminal:
         self._observations[session_id] = observation
         return observation
 
-    async def cleanup(self, session_id: SessionId) -> None:
+    async def cleanup(self, session_id: SessionId) -> str:
         """Remove a preserved fake session."""
         self._observations.pop(session_id, None)
+        return ""
 
     async def send_binding_line(self, session_id: SessionId, line: str) -> PromptDelivery:
         self.binding_lines.append((session_id, line))

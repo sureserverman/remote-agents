@@ -139,6 +139,9 @@ class OpenCodeEngines:
         engine = self._engine(session_id)
         return None if engine is None else await engine.conversation(session_id)
 
+    async def end_turn(self, session_id: SessionId) -> bool:
+        return not self.shared.binds(session_id) or await self.shared.end_turn(session_id)
+
     async def stop(self, session_id: SessionId) -> None:
         """Stop the session's private server and drop its binding, whichever it has."""
         self._holds.pop(session_id, None)

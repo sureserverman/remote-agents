@@ -10,8 +10,9 @@ and that folder's identity. Never the password: OpenCode records the running ser
 own private file, and `address` reads it there each time, so a restart or a rotated password is
 picked up instead of being answered from memory.
 
-**It never stops the service.** `stop` and `sweep` remove bindings and nothing else. Ending one
-session must not end the others, and this class has no code that signals a process.
+**It never stops the service.** `stop` and `sweep` remove bindings and nothing else, and
+`end_turn` interrupts one conversation. Ending one session must not end the others, and this
+class has no code that signals a process.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from remote_agents.adapters.agents.opencode.api import OpenCodeApi
 from remote_agents.adapters.agents.opencode.pairing import OpenCodePairing, ServingService
 from remote_agents.adapters.agents.opencode.server import (
     _CONVERSATION_VARIABLE,
@@ -48,6 +50,9 @@ _LOG = logging.getLogger(__name__)
 BINDINGS_DIRECTORY = "opencode-bindings"
 
 _MAXIMUM_BINDING_BYTES = 64 * 1024
+
+#: How long an interrupted turn has to leave the service's active map (measured: under 0.1 s).
+_END_TURN_SECONDS = 5.0
 
 
 def binding_path(state_directory: Path, session_id: SessionId) -> Path:
@@ -243,8 +248,36 @@ class SharedOpenCodeServers:
         binding = _read(self._path(session_id))
         return None if binding is None else binding.conversation
 
+    async def end_turn(self, session_id: SessionId) -> bool:
+        """Interrupt this session's conversation once, and confirm that nothing of it runs.
+
+        False when that cannot be confirmed. A service that does not answer is one of those
+        cases: OpenCode continues an interrupted turn when its service comes back.
+        """
+        address, conversation = await self.address(session_id), await self.conversation(session_id)
+        if address is None or conversation is None:
+            return False
+        if self._owners.owner(conversation) not in (None, str(session_id)):
+            return False
+        api = OpenCodeApi(address)
+        await api.interrupt(conversation)
+        deadline = time.monotonic() + _END_TURN_SECONDS
+        while True:
+            status, kind, parsed = await api.active(conversation)
+            if status == 200 and parsed and kind is None:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            await asyncio.sleep(0.05)
+
     async def stop(self, session_id: SessionId) -> None:
-        """Remove this session's binding. The service, and any turn on it, is left alone."""
+        """Remove this session's binding, unless its turn is known to be running still.
+
+        Without the binding another engine could take the conversation beside that turn, and
+        the turn's notices would name no session. The sweep removes it once the turn is over.
+        """
+        if self.busy is not None and await self.busy(session_id) is True:
+            return
         async with self._locked() as locked:
             if locked:
                 self._release(session_id)
