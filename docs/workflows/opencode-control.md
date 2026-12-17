@@ -117,12 +117,13 @@ failure or OpenCode limit-stop screen has been observed.
      holds with `SERVER_UNAVAILABLE` rather than opening an unmanaged fallback.
   4. Startup recovery uses the same folder authority and recorded preset as session
      continuation (WF-CONT-004). It verifies the conversation and canonical folder before
-     reusing or adopting an owned server, holding on ambiguity, failed record write, failed
-     sibling probe or unreadable active map. The conversation-root payload binding, roster
-     conversation ids, private owner binding and marker/conversation-mark transfer bind an
+     reusing or adopting an owned server. The stored device and inode must still match.
+     A missing identity (including an older record), a replacement directory, a failed
+     write or probe, and an unreadable active map each hold recovery. The root binding,
+     roster, private owner record and transfer of both marks bind an
      adopted engine to the newest verified successor. A pending ask survives reattachment and
-     can be answered once. The provider's own work answer decides whether a surviving turn is
-     running: running or unknown receives nothing (`not nudged:work survived` or a hold); a
+     can be answered once. Recovery checks the new owner after transfer.
+     A running or unknown turn receives nothing (`not nudged:work survived` or a hold). A
      confirmed lost turn is resumed once and nudged once. Every restart decision is persisted
      in `interrupted_resumes` before the first launch, so repeated starts or a crash mid-pass
      never create a second successor or nudge.

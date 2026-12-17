@@ -386,7 +386,11 @@ import plugin from "./index.mjs";
 const events = [
   ["permission.asked", "ses_unrelated"], ["session.execution.succeeded", "ses_child"],
   ["session.execution.started", "ses_root"], ["session.execution.interrupted", "ses_root"],
-  ["session.execution.failed", "ses_root"], ["session.text.ended", "ses_root"],
+  ["session.execution.succeeded", "ses_root"],
+  ["session.execution.started", "ses_root"], ["session.execution.failed", "ses_root"],
+  ["session.execution.succeeded", "ses_root"],
+  ["session.execution.started", "ses_root"], ["session.text.ended", "ses_root"],
+  ["session.execution.succeeded", "ses_root"],
   ["session.execution.succeeded", "ses_root"],
   ["permission.asked", "ses_root"], ["form.created", "ses_root"]
 ];
@@ -415,7 +419,9 @@ if (cleanup) await cleanup();
     assert [json.loads(row) for row in records.read_text().splitlines()] == [
         {"hook_event_name": "session.execution.started", "session_id": "ses_root"},
         {"hook_event_name": "session.execution.interrupted", "session_id": "ses_root"},
+        {"hook_event_name": "session.execution.started", "session_id": "ses_root"},
         {"hook_event_name": "session.execution.failed", "session_id": "ses_root"},
+        {"hook_event_name": "session.execution.started", "session_id": "ses_root"},
         {
             "hook_event_name": "session.execution.succeeded",
             "session_id": "ses_root",

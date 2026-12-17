@@ -497,6 +497,7 @@ def _private_boundary(
                 # A turn that survived the pane is not nudged: the provider's own server says
                 # it is still running, and only the provider can say (repair 2.3).
                 working=backend.sessions.working,
+                owned_profiles=frozenset(runtime.servers),
                 # Grok reopens only an id its own record holds for that folder (Task 4.2).
                 confirm=resume_checks(
                     profile_resume_checks(descriptors),

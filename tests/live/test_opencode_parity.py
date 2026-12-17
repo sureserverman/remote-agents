@@ -21,7 +21,7 @@ import tempfile
 import threading
 import time
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from html import unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -36,9 +36,7 @@ from remote_agents.adapters.agents.opencode.control import OpenCodeControl
 from remote_agents.adapters.agents.opencode.server import OpenCodeServer
 from remote_agents.adapters.agents.registry import install_agent_hooks
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileTurnMarkers
-from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
 from remote_agents.adapters.sqlite.database import open_database
-from remote_agents.adapters.sqlite.limit_stop_store import SQLiteLimitStopStore
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.telegram.notifications import activity_text
@@ -48,8 +46,6 @@ from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.adapters.tmux.profiles import build_launch_profile, build_resume_profile
 from remote_agents.adapters.tui.screens.feed import feed_rows
 from remote_agents.application.activity import drain_activity
-from remote_agents.application.limit_lifts import LimitLiftWatcher
-from remote_agents.application.limit_resume import NUDGE, RESUMED, LimitResume
 from remote_agents.application.limit_stops import classify
 from remote_agents.application.notification_policy import SessionGroup
 from remote_agents.application.profiles import ProfileAvailability
@@ -71,10 +67,9 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.profiles import closed_profiles
-from remote_agents.ports.agent_activity import ActivityKind, AgentActivity, LimitHit
+from remote_agents.ports.agent_activity import ActivityKind, LimitHit
 from remote_agents.ports.agent_control import PermissionAnswer
 from remote_agents.ports.agent_usage import AgentLimits, UsageWindow
-from remote_agents.ports.terminal import PromptDelivery, PromptOutcome
 
 pytestmark = pytest.mark.live_acceptance
 
@@ -85,6 +80,9 @@ class _Model:
     """Loopback OpenAI-compatible model with deterministic ask, block and answer turns."""
 
     def __init__(self) -> None:
+        self.tool_results: list[str] = []
+        self.retry_count = 0
+        self.bad_request = threading.Event()
         self.started_slow = threading.Event()
         self.release_slow = threading.Event()
         self.seen: list[str] = []
@@ -114,11 +112,27 @@ class _Model:
                     if text not in model.seen:
                         model.seen.append(text)
                 has_tool = any(m.get("role") == "tool" for m in messages[last_index + 1 :])
+                if has_tool:
+                    model.tool_results.append(text)
                 tool_names = [tool["function"]["name"] for tool in request.get("tools", [])]
                 asks = "ask" in text and not has_tool and bool(tool_names)
                 always = "always" in text and not has_tool and bool(tool_names)
                 reject = "reject" in text and not has_tool and bool(tool_names)
                 form_ask = "form" in text and not has_tool and "question" in tool_names
+                if tool_names and ("faultprobe" in text or "retryprobe" in text):
+                    terminal = "faultprobe" in text
+                    if not terminal:
+                        model.retry_count += 1
+                    if terminal or model.retry_count == 1:
+                        if terminal:
+                            model.bad_request.set()
+                        self.send_response(400 if terminal else 500)
+                        self.send_header("Content-Type", "application/json")
+                        self.end_headers()
+                        self.wfile.write(
+                            b'{"error":{"message":"fault","type":"invalid_request_error"}}'
+                        )
+                        return
                 slow = "slow" in text
                 if slow:
                     model.started_slow.set()
@@ -144,7 +158,7 @@ class _Model:
                     content = "slow done"
                 delta = {"role": "assistant", "content": content}
                 if asks or always or reject:
-                    command = "echo proof"
+                    command = "echo proof" if "huge" not in text else "echo " + "z" * 1600
                     if always:
                         command = "echo always"
                     elif reject:
@@ -171,6 +185,7 @@ class _Model:
                             "questions": [
                                 {
                                     "question": "Which target?",
+                                    "multiple": "multi" in text,
                                     "header": "Target",
                                     "options": [
                                         {"label": "Local machine", "description": "Here"},
@@ -297,10 +312,38 @@ async def test_disposable_local_model_drill_records_observed_receipts(
     project.mkdir()
     settings = _settings(root, server.server_port)
     spool = root / "activity"
+    wire = tmp_path / "wire"
+    probe = tmp_path / "probe"
+    # Interpose on the installed plugin's stdin pipe, before the application's parser.
+    # Save only the shape, root identity and equality with the synthetic fixture.
+    probe.write_text(
+        f"#!{sys.executable}\n"
+        + f"target={str(wire)!r}\n"
+        + r"""
+import json, os, sys, tempfile
+raw=sys.stdin.buffer.read()
+event=json.loads(raw)
+record=[event["session_id"],event["hook_event_name"],sorted(event),event.get("detail")=="beta done"]
+with open(target,"a") as stream:
+    stream.write(json.dumps(record)+"\n")
+with tempfile.TemporaryFile() as stream:
+    stream.write(raw)
+    stream.seek(0)
+    os.dup2(stream.fileno(),0)
+    os.execv(sys.executable,[sys.executable,*sys.argv[1:]])
+"""
+    )
+    probe.chmod(0o700)
+
+    def observed(root_id):
+        return [
+            row[1:] for row in map(json.loads, wire.read_text().splitlines()) if row[0] == root_id
+        ]
+
     install_agent_hooks(
         settings,
         provider="opencode",
-        executable=Path(sys.executable),
+        executable=probe,
         activity_directory=spool,
     )
     environment = {
@@ -506,6 +549,22 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         )
         beta_tg, beta_feed = both_surfaces(beta_event)
         assert "beta done" in beta_tg and "beta done" in beta_feed
+        success = "session.execution.succeeded"
+        started = "session.execution.started"
+        plain = ["hook_event_name", "session_id"]
+        filled = [success, ["detail", *plain], True]
+        assert observed(sources[second])[-1] == filled
+        remember(
+            "events.completion_final_words",
+            {
+                "final_words_exact": beta_event.detail == "beta done",
+                "bounded": len(beta_event.detail) <= 240,
+                "wire_fixture_pinned": observed(sources[second])[-1] == filled,
+            },
+            ("telegram", "console"),
+            positive=beta_event.detail in beta_tg and beta_event.detail in beta_feed,
+            negative="echo proof" not in beta_tg + beta_feed,
+        )
         stale = await telegram_review(ask, "Allow once")
         allow = await telegram_review(ask, "Allow once")
         assert "Answered: Allow once" in await allow()
@@ -714,6 +773,19 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         assert "blockquote" not in str(blank_tg)
         assert "beta done" not in blank_feed
 
+        empty = [success, plain, False]
+        assert observed(sources[second])[-1] == empty
+        remember(
+            "events.completion_blank",
+            {
+                "blank_no_quote": not blank_event.detail and "blockquote" not in blank_tg,
+                "wire_fixture_pinned": observed(sources[second])[-1] == empty,
+            },
+            ("telegram", "console"),
+            positive="Finished its work" in blank_tg,
+            negative="beta done" not in blank_feed + blank_tg,
+        )
+
         # Quoted limit text and near-full readings never become a stop claim.
         tmux(sockets[1], "send-keys", "quote", "Enter")
         quoted_events = await _events(
@@ -764,6 +836,122 @@ async def test_disposable_local_model_drill_records_observed_receipts(
             negative=not any(event.kind.name == "LIMIT_REACHED" for event in quoted_events),
         )
 
+        # Fail a request transiently, then permanently. Only the recovered turn completes.
+        offset = len(observed(sources[second]))
+        tmux(sockets[1], "send-keys", "retryprobe", "Enter")
+        retried = await _events(
+            spool,
+            lambda rows: any(row.kind == ActivityKind.COMPLETED for row in rows),
+            timeout=30,
+            why="no retry completion",
+        )
+        trace = observed(sources[second])[offset:]
+        assert (
+            model.retry_count == 2 and len(retried) == 1 and retried[0].detail == "successor exact"
+        ), (model.retry_count, trace)
+        assert all("successor exact" in text for text in both_surfaces(retried[0]))
+        assert [row[0] for row in trace] == [started, success], trace
+        offset += len(trace)
+        tmux(sockets[1], "send-keys", "faultprobe", "Enter")
+
+        async def failed():
+            return (
+                model.bad_request.is_set()
+                and any(
+                    row[0] == "session.execution.failed"
+                    for row in observed(sources[second])[offset:]
+                )
+                and markers.started_at(str(second)) is None
+            )
+
+        await _wait(failed, timeout=18, why="failure did not close its marker")
+        failure = observed(sources[second])[offset:]
+        assert failure == [[started, plain, False], ["session.execution.failed", plain, False]], (
+            failure
+        )
+        await asyncio.sleep(0.5)
+        silent = not list(drain_activity(spool))
+        assert silent
+        remember(
+            "events.terminal_failure_unclaimed",
+            {
+                "failed_ends_marker": markers.started_at(str(second)) is None,
+                "no_failure_notice": silent,
+                "retry_not_failure": len(retried) == 1 and model.retry_count == 2,
+            },
+            ("telegram", "console"),
+            positive=model.bad_request.is_set() and trace[-1][0] == success,
+            negative=silent,
+        )
+
+        # Feed interleaved and duplicate events through the installed subscription and
+        # its real spool command. Keep the two test roots live throughout the injection.
+        module = next(root.rglob("remote-agents-activity/index.mjs"))
+        harness = tmp_path / "events.mjs"
+        harness.write_text("""
+import {pathToFileURL} from "node:url";
+const plugin=(await import(pathToFileURL(process.argv[2]))).default;
+const current=process.env.REMOTE_AGENTS_OPENCODE_SESSION;
+const ctx={event:{async *subscribe(){
+    for(const [type,sessionID,text] of JSON.parse(process.argv[3])){
+        yield {type,data:{sessionID:sessionID || current,text}};
+    }
+}}};
+const done=plugin.setup(ctx);
+if (done) await done();
+""")
+
+        def simulate(rows, *, managed=True):
+            env = environment | {"REMOTE_AGENTS_OPENCODE_SESSION": sources[second]}
+            if managed:
+                env["REMOTE_AGENTS_SESSION_ID"] = str(second)
+            subprocess.run(
+                ["node", str(harness), str(module), json.dumps(rows)],
+                check=True,
+                env=env,
+                capture_output=True,
+                timeout=15,
+            )
+
+        prior = wire.read_bytes()
+        simulate([[started, None], [success, None]], managed=False)
+        unmanaged = wire.read_bytes() == prior and not list(drain_activity(spool))
+        simulate([[started, "ses_child"], [success, "ses_child"], [started, sources[first]]])
+        nested = (
+            markers.started_at(str(second)) is None and marks.latest(str(second)) == sources[second]
+        )
+        child = wire.read_bytes() == prior and not list(drain_activity(spool))
+        assert unmanaged and nested and child
+        simulate(
+            [
+                [started, None],
+                ["session.text.ended", None, "unique finish"],
+                ["session.text.ended", "ses_child", "wrong"],
+                [success, None],
+                [success, None],
+            ]
+        )
+        replay = list(drain_activity(spool))
+        assert (
+            len(replay) == 1
+            and replay[0].detail == "unique finish"
+            and replay[0].session_id == str(second)
+        )
+        once = all(text.count("unique finish") == 1 for text in both_surfaces(replay[0]))
+        assert once
+        remember(
+            "events.duplicate_nested_suppression",
+            {
+                "duplicate_suppressed": once,
+                "nested_not_marked": nested,
+                "subagent_dropped": child,
+                "unmanaged_silent": unmanaged,
+            },
+            ("telegram", "console"),
+            positive=once,
+            negative=child and unmanaged,
+        )
+
         # A new managed UUID resumes the same conversation root and adopts the same engine.
         resumed_base = build_resume_profile(
             definition,
@@ -781,6 +969,7 @@ async def test_disposable_local_model_drill_records_observed_receipts(
             timeout=15,
             why="the unsent draft was never observed in the composer",
         )
+        draft_seen = "unsent draft" in capture(sockets[0])
         tmux(sockets[0], "kill-server")
         await asyncio.sleep(0.5)
         successor = SessionId.new()
@@ -810,6 +999,26 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         assert result.returncode == 0, result.stderr
         await asyncio.sleep(2.0)
         assert "unsent draft" not in capture(tmp_path / "c.sock")
+        saved = any(
+            b"unsent draft" in file.read_bytes()
+            for directory in (spool, servers._directory())
+            for file in directory.rglob("*")
+            if file.is_file()
+        )
+        policy = Path("docs/workflows/opencode-control.md").read_text()
+        documented = "unsent draft is lost with a lost tmux server" in policy
+        assert documented and not saved and not any("unsent draft" in line for line in model.seen)
+        remember(
+            "recovery.draft_loss_documented",
+            {
+                "draft_observed_before_loss": draft_seen,
+                "draft_preserved": "unsent draft" in capture(tmp_path / "c.sock"),
+                "prompt_text_stored": saved,
+                "loss_documented": documented,
+            },
+            positive=draft_seen and documented,
+            negative=not saved,
+        )
         tmux(tmp_path / "c.sock", "send-keys", "after", "Enter")
         after_events = await _events(
             spool,
@@ -950,103 +1159,8 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         assert refused_replacement.reason
         assert "kept draft" in capture(tmp_path / "c.sock")
 
-        # Time-controlled OpenCode lift replay across a reopened outcome store.
-        from types import SimpleNamespace
-
-        stop_at = datetime(2026, 12, 16, 9, 0, tzinfo=UTC)
-        reset_at = stop_at + timedelta(hours=2)
-        replay_now = reset_at + timedelta(minutes=2)
-        replay_session = "11111111-1111-4111-8111-111111111111"
-
-        async def replay_limits() -> tuple[AgentLimits, ...]:
-            return (
-                AgentLimits(
-                    "opencode",
-                    (UsageWindow("rolling", 80.0, reset_at),),
-                    observed_at=stop_at + timedelta(minutes=5),
-                    stale_source="OpenCode API",
-                    live=True,
-                ),
-            )
-
-        async def no_events() -> tuple[()]:
-            return ()
-
-        replay_sessions = SimpleNamespace(
-            list=lambda states=None: asyncio.sleep(
-                0,
-                result=[
-                    SimpleNamespace(
-                        session_id=replay_session,
-                        profile_id="opencode",
-                        state=SessionState.RUNNING,
-                    )
-                ],
-            ),
-            events=lambda *_a: no_events(),
-        )
-        sent: list[tuple[str, str]] = []
-
-        async def send(session_id, text):
-            sent.append((str(session_id), text))
-            return PromptDelivery(PromptOutcome.SENT)
-
-        async def enabled():
-            return True
-
-        async def settled(_stop):
-            return True
-
-        async def retire(_stop):
-            return True
-
-        async def amend(_stop, _reason):
-            return True
-
-        def replay_watcher(connection):
-            return LimitLiftWatcher(
-                replay_sessions,
-                SQLiteLimitStopStore(connection),
-                replay_limits,
-                retire,
-                resume=LimitResume(
-                    send=send,
-                    enabled=enabled,
-                    settled=settled,
-                    amend=amend,
-                    now=lambda: replay_now,
-                ),
-                now=lambda: replay_now,
-            )
-
-        replay_path = root / "lift-replay.sqlite3"
-        first_db = open_database(replay_path, migrations=MIGRATIONS)
-        try:
-            await SQLiteActivityStore(first_db).append(
-                AgentActivity(
-                    replay_session,
-                    ActivityKind.LIMIT_REACHED,
-                    None,
-                    stop_at,
-                    limit=LimitHit("rolling", reset_at),
-                )
-            )
-            assert await replay_watcher(first_db).pass_once() == 1
-            first_db.close()
-            second_db = open_database(replay_path, migrations=MIGRATIONS)
-            try:
-                assert await replay_watcher(second_db).pass_once() == 0
-                outcomes = [
-                    row[0] for row in second_db.execute("SELECT outcome FROM limit_stop_outcomes")
-                ]
-                assert outcomes == [RESUMED]
-            finally:
-                second_db.close()
-            assert sent == [(replay_session, NUDGE)]
-        finally:
-            with contextlib.suppress(Exception):
-                first_db.close()
-
+        # The actual early-lift replay uses the production terminal and durable store
+        # in test_session_controls_and_early_lift.
         cleanup_sessions = [first, second, successor]
         cleanup_ok = False
     finally:

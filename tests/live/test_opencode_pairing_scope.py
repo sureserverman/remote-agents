@@ -129,6 +129,35 @@ def test_host_pairing_reaches_only_the_shared_service(tmp_path: Path, request) -
     _assert_summary(summary)
     host = summary["routes"]["host_pair_to_owned_roots"]
     bridge = host["control_to_root"]
+    access = host["granted_access"]
+    direct = summary["routes"]["owned_server_direct_pair"]
+    held = summary["routes"]["managed_phone_parity"]["verdict"] == "held"
+    report_measurement(
+        request,
+        "host.verified_route_and_scope",
+        {
+            "host_only_scope": host["verdict"] == "host-only"
+            and direct["token_rejected_by_shared_service"],
+            "managed_phone_parity_held": held,
+            "remote_exposure_withheld": direct["owned_info_urls_loopback_only"]
+            and not direct["provider_supported_external_bridge"],
+        },
+        positive=access["token_after_restart_status"] == 200,
+        negative=held and not bridge["shared_reconstructed_answer_settles_owned_root"],
+    )
+    assert access["five_minutes"] and access["link_single_use"]
+    report_measurement(
+        request,
+        "host.protected_one_time_link",
+        {
+            "link_once_protected": access["link_single_use"]
+            and access["used_link_after_restart_status"] == 401,
+            "link_expires_five_minutes": access["five_minutes"],
+            "secret_not_persisted_or_logged": access["redacted"],
+        },
+        positive=access["token_after_restart_status"] == 200,
+        negative=access["link_single_use"],
+    )
     report_measurement(
         request,
         "host.managed_root_negative_scope",
@@ -206,7 +235,19 @@ def test_revocation_procedure_works_in_isolation(tmp_path: Path, request) -> Non
         )
     summary = json.loads(result_path.read_text(encoding="utf-8"))
     assert summary["measured_version"] == VERSION
+    from opencode_parity import report_measurement
+
+    for case, facts in summary["observations"].items():
+        assert all(facts.values()), (case, facts)
+        report_measurement(
+            request,
+            case,
+            facts,
+            positive=summary["enable_verified_serving"],
+            negative=summary["old_token_after_revocation"] == 401,
+        )
     assert summary["started_from_stopped"] is True
+    assert summary["link_redacted"]
     assert summary["enable_verified_serving"] is True
     assert summary["granted_token_before_restart"] == 200
     assert summary["stop_does_not_revoke"] is True
@@ -217,8 +258,6 @@ def test_revocation_procedure_works_in_isolation(tmp_path: Path, request) -> Non
     assert summary["new_password_differs"] is True
     assert summary["old_token_after_revocation"] == 401
     assert summary["old_password_after_revocation"] == 401
-    from opencode_parity import report_measurement
-
     assert summary["new_password_after_revocation"] == 200
     report_measurement(
         request,
@@ -790,6 +829,9 @@ async def _run_scope(root: Path) -> dict[str, Any]:
             raise _ScopeFailure("opencode pair printed no connect route")
         code = match.group(1)
         secrets.add(code)
+        cli_expiry = "5 minutes" in pair.stdout
+        if not cli_expiry:
+            raise _ScopeFailure("CLI no longer reports five minutes")
         link = re.search(r"https?://[^\s]*/auth/connect/[^\s]+", pair.stdout)
         if link is None or "127.0.0.1" not in link.group(0) or str(FIXED_PORT) not in link.group(0):
             raise _ScopeFailure("host pair link was not the expected loopback link")
@@ -1267,6 +1309,10 @@ async def _run_scope(root: Path) -> dict[str, Any]:
                         "token_after_restart_status": token_after_restart_status,
                         "used_link_after_restart_status": used_link_after_restart_status,
                         "link_single_use": reused_status == 401,
+                        "five_minutes": cli_expiry,
+                        "redacted": code not in json.dumps(before_restart)
+                        and code not in json.dumps(after_restart)
+                        and code not in str(collect_plugin_events()),
                         "token_lifetime_days": token_lifetime_days,
                     },
                     "owned_continuation_visible_in_original_pane": owned_continuation,
@@ -1384,16 +1430,103 @@ async def _run_revocation(root: Path) -> dict[str, Any]:
     shared_url = f"http://127.0.0.1:{FIXED_PORT}"
     secrets: set[str] = set()
     try:
+        from remote_agents.adapters.agents.opencode.usage import (
+            OpenCodeAccountLimitsReader,
+            OpenCodeLimitsSource,
+        )
+        from remote_agents.adapters.sqlite.database import open_database
+        from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+        from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+        from remote_agents.application.host_remote_control import HostPairingService, PairingAction
+        from remote_agents.application.reconcile import SessionLocks
+        from remote_agents.config import read_opencode_limits_source
+        from remote_agents.ports.agent_usage import LimitsAbsence, LimitsNote
+        from remote_agents.ports.host_pairing import PairingFailure, PairingState
+
+        database = open_database(root / "session.sqlite3", migrations=MIGRATIONS)
+        store = SQLiteSessionStore(database)
+        service = HostPairingService(pairing, store, SessionLocks())
+        proposal = await service.propose(PairingAction.START_SERVICE)
+        assert proposal.allowed
+        changes = database.total_changes
+        cancelled = await service.confirm(proposal, idempotency_key="cancel", confirmed=False)
+        no_claim = (
+            changes == database.total_changes and cancelled.refusal is PairingFailure.NOT_CONFIRMED
+        )
+        unchanged = await pairing.reading() == proposal.reading and not settings.exists()
+        settings.write_text('{"disabled":true}')
+        disabled = await pairing.reading()
+        disabled_held = not await pairing.enable() and disabled.state is PairingState.DISABLED
+        stale = await service.confirm(proposal, idempotency_key="stale", confirmed=True)
+        settings.write_text("{")
+        unreadable = await pairing.reading()
+        settings.unlink()
+        with socket.socket() as foreign_socket:
+            foreign_socket.bind(("127.0.0.1", FIXED_PORT))
+            foreign_socket.listen()
+            foreign = await pairing.reading()
+            foreign_held = (
+                not foreign.identity_verified
+                and not await pairing.enable()
+                and await pairing.pair(remote=False) is None
+            )
         reading = await pairing.reading()
         started_from_stopped = reading.state.value == "stopped"
-        enabled = await pairing.enable()
+        start = await service.confirm(proposal, idempotency_key="start", confirmed=True)
+        enabled = start.succeeded
         after_enable = await pairing.reading()
         enable_verified = (
             enabled
             and after_enable.availability.value == "serving"
             and after_enable.identity_verified
         )
-        link = await pairing.pair(remote=False)
+        assert enable_verified
+        initial = settings.read_bytes()
+        settings.write_text(json.dumps(dict(json.loads(initial), remote={})))
+        broken = await pairing.reading()
+        settings.write_bytes(initial)
+        matrix = {
+            row.state for row in (reading, disabled, unreadable, foreign, broken, after_enable)
+        }
+        assert not (await service.propose(PairingAction.PAIR_REMOTE)).allowed
+        assert await pairing.pair(remote=True, confirmed=True) is None
+        declined = []
+        for action in PairingAction:
+            candidate = await service.propose(action)
+            before = database.total_changes
+            outcome = await service.confirm(
+                candidate, idempotency_key=action.value, confirmed=False
+            )
+            declined.append(
+                outcome.refusal is PairingFailure.NOT_CONFIRMED
+                and database.total_changes == before
+                and settings.read_bytes() == initial
+            )
+        # Count the real disposable service reads. Neither client touches the owner's home.
+        state_path = pairing._state_record_path()
+        reads = []
+
+        class Reader(OpenCodeAccountLimitsReader):
+            def _fetch(self, address, path, timeout):
+                reads.append(path)
+                return super()._fetch(address, path, timeout)
+
+        saved_record = state_path.read_bytes()
+        reader = Reader(state_path=state_path)
+
+        def switch():
+            return read_opencode_limits_source(root / "defaults.toml")
+
+        off = OpenCodeLimitsSource(switch, reader, None).limits()
+        zero = not reads
+        empty = reader.probe()
+        count = len(reads)
+        if count != 2 or empty.absence is not LimitsAbsence.NO_READING:
+            raise _ScopeFailure(f"unexpected local reading: {count} {empty.absence}")
+        approved = await service.confirm(
+            await service.propose(PairingAction.PAIR_LOCAL), idempotency_key="link", confirmed=True
+        )
+        link = approved.link
         if link is None:
             raise _ScopeFailure("local pair returned no link after a verified serving read")
         secrets.add(link.url)
@@ -1405,7 +1538,24 @@ async def _run_revocation(root: Path) -> dict[str, Any]:
             raise _ScopeFailure("pair link redemption returned no token")
         secrets.add(token)
         token_before = _http(f"{shared_url}/api/session", password=token)[0]
-        stopped = await pairing.disable()
+        link_redacted = (
+            link.url not in repr(link)
+            and link.url not in repr(approved)
+            and link.url not in "".join(database.iterdump())
+            and link.url not in settings.read_text()
+        )
+        stopped = (
+            await service.confirm(
+                await service.propose(PairingAction.STOP_SERVICE),
+                idempotency_key="stop",
+                confirmed=True,
+            )
+        ).succeeded
+        # Replay the previously verified record after shutdown. A real connection fails.
+        stale_path = root / "stale.json"
+        stale_path.write_bytes(saved_record)
+        failed = Reader(state_path=stale_path).probe()
+        stale_path.unlink()
         reenabled = await pairing.enable()
         token_after_stop_restart = _http(f"{shared_url}/api/session", password=token)[0]
         stop_does_not_revoke = (
@@ -1416,7 +1566,13 @@ async def _run_revocation(root: Path) -> dict[str, Any]:
         document = json.loads(settings.read_text(encoding="utf-8"))
         document["remote"] = {"route": "isolated-route"}
         settings.write_text(json.dumps(document), encoding="utf-8")
-        route_disable_verified = await pairing.disable_route()
+        route_disable_verified = (
+            await service.confirm(
+                await service.propose(PairingAction.DISABLE_ROUTE),
+                idempotency_key="disable-route",
+                confirmed=True,
+            )
+        ).succeeded
         after_route = await pairing.reading()
         route_absent = "remote" not in json.loads(settings.read_text(encoding="utf-8"))
         route_keeps_serving = (
@@ -1428,7 +1584,13 @@ async def _run_revocation(root: Path) -> dict[str, Any]:
         if not isinstance(old_password, str) or not old_password:
             raise _ScopeFailure("serving service wrote no password to rotate")
         secrets.add(old_password)
-        revoked = await pairing.revoke_clients()
+        revoked = (
+            await service.confirm(
+                await service.propose(PairingAction.REVOKE_CLIENTS),
+                idempotency_key="revoke",
+                confirmed=True,
+            )
+        ).succeeded
         after_revoke = await pairing.reading()
         final = json.loads(settings.read_text(encoding="utf-8"))
         new_password = final.get("password")
@@ -1445,6 +1607,44 @@ async def _run_revocation(root: Path) -> dict[str, Any]:
         summary = {
             "measured_version": version,
             "started_from_stopped": started_from_stopped,
+            "observations": {
+                "host.state_matrix": {
+                    "states_distinct": len(matrix) == 6,
+                    "unreadable_not_off": unreadable.state is PairingState.UNREADABLE,
+                    "foreign_listener_detected": foreign.state is PairingState.FOREIGN_LISTENER,
+                    "broken_route_detected": broken.state is PairingState.BROKEN_ROUTE,
+                },
+                "host.disabled_and_foreign": {
+                    "disabled_start_refused": disabled_held,
+                    "foreign_listener_not_trusted": foreign_held,
+                },
+                "host.confirmed_toggles": {
+                    "confirm_each_action": all(declined)
+                    and enabled
+                    and approved.succeeded
+                    and stopped
+                    and route_disable_verified
+                    and revoked,
+                    "cancel_no_mutation": unchanged,
+                    "stale_state_rejected": stale.refusal is PairingFailure.STALE_STATE,
+                },
+                "host.cancellation": {
+                    "cancel_no_claim": no_claim,
+                    "cancel_no_mutation": unchanged and all(declined),
+                },
+                "limits.off_makes_no_request": {
+                    "off_default": switch() == "off",
+                    "zero_account_requests": zero and count == 2,
+                    "row_off_in_settings": off.note is LimitsNote.OFF,
+                },
+                "limits.null_and_failure": {
+                    "null_no_reading_sign_in": empty.absence is LimitsAbsence.NO_READING
+                    and empty.note is LimitsNote.SIGN_IN,
+                    "failure_unreadable": failed.absence is LimitsAbsence.UNREADABLE,
+                    "no_invented_reset": not empty.windows and not failed.windows,
+                },
+            },
+            "link_redacted": link_redacted,
             "enable_verified_serving": enable_verified,
             "granted_token_before_restart": token_before,
             "stop_does_not_revoke": stop_does_not_revoke,
@@ -1463,6 +1663,7 @@ async def _run_revocation(root: Path) -> dict[str, Any]:
         leaked = [secret for secret in secrets if secret and secret in serialized]
         if leaked:
             raise _ScopeFailure(f"redaction guard caught {len(leaked)} secrets in the summary")
+        database.close()
         return summary
     finally:
         try:

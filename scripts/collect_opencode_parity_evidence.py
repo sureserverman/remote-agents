@@ -32,7 +32,19 @@ PARITY_DRILL = (
     "test_disposable_local_model_drill_records_observed_receipts"
 )
 
+FIRST_LOSS = (
+    "tests/live/test_opencode_restart_pass_ownership.py::test_loss_of_first_turn_and_busy_probe"
+)
+SESSION_CONTROLS = (
+    "tests/live/test_opencode_restart_pass_ownership.py::test_session_controls_and_early_lift"
+)
+QUEUE_PROBE = "tests/live/test_opencode_frontends.py::test_live_queue_refusals"
 LIVE_TESTS = (
+    QUEUE_PROBE,
+    SESSION_CONTROLS,
+    FIRST_LOSS,
+    "tests/live/test_opencode_lifecycle.py::test_real_start_sweep_and_teardown",
+    "tests/live/test_opencode_frontends.py::test_live_frontend_decisions",
     "tests/live/test_opencode_restart_pass_ownership.py::test_real_restart_pass_keeps_owner_markers_interrupt_and_completion",
     "tests/live/test_opencode_queue_race.py::test_a_delivery_racing_replacement_never_receives_the_synthetic_prompt",
     "tests/live/test_opencode_v2.py::test_managed_v2_approval_completion_catalogue_resume_and_usage",
@@ -101,7 +113,7 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "recovery.first_turn_loss": {
         "host": (
-            "tests/live/test_opencode_restart_pass_ownership.py::test_real_restart_pass_keeps_owner_markers_interrupt_and_completion",
+            FIRST_LOSS,
             f"{TG_RESTART_E2E}::test_a_killed_server_resumes_each_session_once_and_nudges_the_mid_turn_one",
             f"{RESUME_PASS}::test_nudge_a_marked_session_gets_exactly_one_send",
             "tests/unit/application/test_interrupted_resume.py::test_a_session_lost_with_an_absent_server_resumes_in_its_marked_conversation",
@@ -116,6 +128,7 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "recovery.busy_survivor": {
         "host": (
+            FIRST_LOSS,
             f"{TG_RESTART_E2E}::test_a_second_project_keeps_its_surviving_work_while_the_first_is_resumed",
             "tests/unit/application/test_interrupted_resume.py::test_a_turn_that_survived_in_the_agents_server_is_not_nudged",
             "tests/unit/application/test_interrupted_resume.py::test_an_unknown_work_answer_holds_instead_of_nudging",
@@ -129,10 +142,22 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "recovery.changed_worktree_hold": {
         "host": (
+            "tests/live/test_opencode_restart_pass_ownership.py::test_real_restart_pass_keeps_owner_markers_interrupt_and_completion",
+            f"{SERVER}::test_same_name_replacement_folder_cannot_adopt_a_running_root",
             f"{RESUME_PASS}::test_a_worktree_record_resumes_in_its_worktree",
             f"{RESUME_PASS}::test_a_removed_worktree_is_skipped_and_never_the_main_checkout",
             f"{SERVER}::test_a_resume_in_another_folder_holds_instead_of_adopting_or_spawning",
         )
+    },
+    "events.interruption": {
+        "telegram": (
+            SESSION_CONTROLS,
+            "tests/unit/adapters/telegram/test_notifications.py::test_every_kind_says_something_distinct",
+        ),
+        "console": (
+            SESSION_CONTROLS,
+            "tests/unit/adapters/tui/test_tui_session_interrupt.py::test_pressing_interrupt_asks_once_and_announces_the_shared_sentence",
+        ),
     },
     "events.terminal_failure_unclaimed": {
         "telegram": (
@@ -223,11 +248,13 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "actions.interrupt_vs_stop": {
         "telegram": (
+            SESSION_CONTROLS,
             "tests/unit/adapters/telegram/test_session_interrupt_action.py::test_a_verified_running_turn_offers_interrupt_before_the_stops",
             "tests/unit/adapters/telegram/test_session_interrupt_action.py::test_a_press_interrupts_once_and_says_what_the_provider_confirmed",
             "tests/unit/adapters/telegram/test_session_interrupt_action.py::test_a_second_press_cannot_interrupt_again_after_the_turn_ends",
         ),
         "console": (
+            SESSION_CONTROLS,
             "tests/unit/adapters/tui/test_tui_session_interrupt.py::test_a_verified_running_turn_lists_interrupt_before_the_stops",
             "tests/unit/adapters/tui/test_tui_session_interrupt.py::test_pressing_interrupt_asks_once_and_announces_the_shared_sentence",
             "tests/unit/adapters/tui/test_tui_session_interrupt.py::test_an_unconfirmed_interrupt_says_so_and_stops_nothing",
@@ -236,26 +263,36 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "actions.inspect": {
         "telegram": (
+            SESSION_CONTROLS,
             f"{TG_E2E}::test_fake_journey_contract_covers_commands_recovery_and_oversized_inspection",
             f"{TG_E2E}::test_inspect_document_is_its_own_message_and_goes_when_the_session_does",
             "tests/unit/adapters/telegram/test_inspection.py::test_clean_bounded_text_is_returned_inline_with_redaction_notice",
         ),
         "console": (
+            SESSION_CONTROLS,
             "tests/unit/adapters/tui/test_tui_inspect.py::test_inspect_renders_the_captured_output",
             "tests/unit/adapters/tui/test_tui_inspect.py::test_ansi_escapes_are_stripped_by_the_shared_sanitizer",
             "tests/unit/adapters/tui/test_tui_inspect.py::test_configured_redactions_are_applied",
         ),
     },
     "actions.rename": {
-        "telegram": (f"{TG_E2E}::test_rename_applies_the_new_name_and_redraws_the_detail",),
+        "telegram": (
+            SESSION_CONTROLS,
+            f"{TG_E2E}::test_rename_applies_the_new_name_and_redraws_the_detail",
+        ),
         "console": (
+            SESSION_CONTROLS,
             "tests/unit/adapters/tui/test_tui_rename.py::test_submitting_a_name_renames_the_session_and_comes_back_naming_it",
             "tests/unit/adapters/tui/test_tui_rename.py::test_a_repeated_enter_renames_once_and_does_not_pop_twice",
         ),
     },
     "actions.copy_attach": {
-        "telegram": (f"{TG_E2E}::test_pressing_copy_attach_asks_the_use_case_once",),
+        "telegram": (
+            SESSION_CONTROLS,
+            f"{TG_E2E}::test_pressing_copy_attach_asks_the_use_case_once",
+        ),
         "console": (
+            SESSION_CONTROLS,
             "tests/unit/adapters/tui/test_tui_copy_attach.py::test_the_attach_command_is_rendered_byte_for_byte",
             "tests/unit/adapters/tui/test_tui_copy_attach.py::test_the_command_actually_reaches_the_clipboard",
             "tests/unit/adapters/tui/test_tui_copy_attach.py::test_an_unavailable_attach_copies_nothing",
@@ -263,6 +300,7 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "actions.relay": {
         "telegram": (
+            SESSION_CONTROLS,
             "tests/unit/adapters/telegram/test_prompt_relay_flow.py::test_the_reply_reaches_the_relay_and_the_box_is_removed",
             "tests/unit/adapters/telegram/test_prompt_relay_flow.py::test_a_second_message_replacing_the_waiting_one_says_so",
             "tests/unit/adapters/telegram/test_prompt_relay_flow.py::test_a_delivered_waiting_message_is_announced",
@@ -271,6 +309,7 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "tests/unit/application/test_prompt_relay.py::test_a_second_message_replaces_the_waiting_one_and_says_so",
         ),
         "console": (
+            SESSION_CONTROLS,
             "tests/unit/adapters/tmux/test_send_prompt.py::test_a_dialog_that_appears_after_the_paste_gets_no_enter",
             "tests/unit/adapters/tmux/test_send_prompt.py::test_a_capture_that_does_not_show_the_draft_gets_no_enter",
             "tests/unit/adapters/tmux/test_send_prompt.py::test_a_slash_command_whose_menu_cannot_be_read_gets_no_enter",
@@ -279,6 +318,7 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "queue.local_cancel_and_replace": {
         "telegram": (
+            SESSION_CONTROLS,
             "tests/unit/application/test_prompt_relay.py::test_a_second_message_replaces_the_waiting_one_and_says_so",
             "tests/unit/application/test_prompt_relay.py::test_cancel_removes_the_waiting_message",
             "tests/unit/application/test_prompt_relay.py::test_a_sent_message_drops_an_older_waiting_one",
@@ -286,6 +326,7 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "tests/unit/adapters/telegram/test_prompt_relay_flow.py::test_a_second_message_replacing_the_waiting_one_says_so",
         ),
         "console": (
+            SESSION_CONTROLS,
             "tests/unit/application/test_prompt_relay.py::test_a_second_message_replaces_the_waiting_one_and_says_so",
             "tests/unit/application/test_prompt_relay.py::test_cancel_removes_the_waiting_message",
             "tests/unit/application/test_prompt_relay.py::test_a_sent_message_drops_an_older_waiting_one",
@@ -304,23 +345,61 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
             f"{QUEUE_SURFACES}::test_both_surfaces_bind_the_item_they_showed",
         ),
     },
+    "queue.provider_replace_withheld": {
+        "telegram": (
+            QUEUE_PROBE,
+            f"{TG_QUEUE}::test_an_uncertain_replacement_keeps_the_text_and_claims_nothing_replaced",
+            f"{TG_QUEUE}::test_a_steer_message_offers_no_replace_button",
+        ),
+        "console": (
+            QUEUE_PROBE,
+            f"{TUI_QUEUE}::test_an_uncertain_replacement_keeps_text_and_does_not_claim_replaced",
+            f"{TUI_QUEUE}::test_only_a_queued_item_offers_replacement",
+        ),
+    },
+    "queue.provider_cancel_uncertain": {
+        "telegram": (
+            QUEUE_PROBE,
+            f"{TG_QUEUE}::test_an_uncertain_cancel_never_claims_cancelled_or_unsent",
+        ),
+        "console": (
+            QUEUE_PROBE,
+            f"{TUI_QUEUE}::test_an_uncertain_cancel_is_warned_and_never_claims_cancelled",
+        ),
+    },
+    "queue.preserved_draft": {
+        "telegram": (
+            QUEUE_PROBE,
+            f"{TG_QUEUE}::test_a_replacement_is_not_offered_while_a_turn_is_running",
+            f"{QUEUE}::test_a_slash_line_is_refused_on_the_provider_route_that_bypasses_the_paste_guard",
+        ),
+        "console": (
+            QUEUE_PROBE,
+            f"{TUI_QUEUE}::test_a_replacement_is_not_offered_while_a_turn_is_running",
+            f"{QUEUE}::test_a_slash_line_is_refused_on_the_provider_route_that_bypasses_the_paste_guard",
+        ),
+    },
     "queue.partial_failure": {
         "telegram": (
+            QUEUE_PROBE,
             f"{QUEUE}::test_a_removal_then_a_refused_enqueue_reports_both_halves",
             f"{TG_QUEUE}::test_a_partial_replacement_keeps_the_owners_text_in_the_chat",
         ),
         "console": (
+            QUEUE_PROBE,
             f"{QUEUE}::test_a_removal_then_a_refused_enqueue_reports_both_halves",
             f"{TUI_QUEUE}::test_a_partial_replacement_keeps_the_text_in_front_of_the_owner",
         ),
     },
     "queue.command_refusal_exception": {
         "telegram": (
+            QUEUE_PROBE,
             f"{QUEUE}::test_a_slash_line_is_refused_on_the_provider_route_that_bypasses_the_paste_guard",
             f"{QUEUE}::test_a_slash_that_is_not_at_the_start_is_ordinary_text",
             "tests/contract/test_opencode_control_docs.py::test_documented_safe_refusal_paths_and_never_run_commands_are_pinned",
         ),
         "console": (
+            QUEUE_PROBE,
             f"{QUEUE}::test_a_slash_line_is_refused_on_the_provider_route_that_bypasses_the_paste_guard",
             f"{QUEUE}::test_a_slash_that_is_not_at_the_start_is_ordinary_text",
             "tests/contract/test_opencode_control_docs.py::test_documented_safe_refusal_paths_and_never_run_commands_are_pinned",
@@ -328,12 +407,14 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "host.state_matrix": {
         "telegram": (
+            "tests/live/test_opencode_pairing_scope.py::test_revocation_procedure_works_in_isolation",
             f"{OPENCODE_PAIRING}::test_reads_identity_configuration_availability_and_route_independently",
             f"{OPENCODE_PAIRING}::test_a_remote_object_alone_proves_no_route",
             f"{OPENCODE_PAIRING}::test_absent_malformed_foreign_and_unreadable_are_distinct",
             f"{OPENCODE_PAIRING}::test_a_stopped_service_is_stopped_when_nothing_listens",
         ),
         "console": (
+            "tests/live/test_opencode_pairing_scope.py::test_revocation_procedure_works_in_isolation",
             f"{OPENCODE_PAIRING}::test_reads_identity_configuration_availability_and_route_independently",
             f"{OPENCODE_PAIRING}::test_a_remote_object_alone_proves_no_route",
             f"{OPENCODE_PAIRING}::test_absent_malformed_foreign_and_unreadable_are_distinct",
@@ -342,12 +423,14 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "host.confirmed_toggles": {
         "telegram": (
+            "tests/live/test_opencode_pairing_scope.py::test_revocation_procedure_works_in_isolation",
             f"{HOST_SERVICE}::test_pairing_proposals_are_read_only_and_name_their_impact",
             f"{HOST_SERVICE}::test_a_stale_proposal_never_mutates_or_reports_success",
             f"{HOST_SERVICE}::test_every_remote_exposure_needs_a_fresh_confirmed_decision",
             STAGE4,
         ),
         "console": (
+            "tests/live/test_opencode_pairing_scope.py::test_revocation_procedure_works_in_isolation",
             f"{HOST_SERVICE}::test_pairing_proposals_are_read_only_and_name_their_impact",
             f"{HOST_SERVICE}::test_a_stale_proposal_never_mutates_or_reports_success",
             f"{HOST_SERVICE}::test_every_remote_exposure_needs_a_fresh_confirmed_decision",
@@ -356,12 +439,14 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "host.protected_one_time_link": {
         "telegram": (
+            "tests/live/test_opencode_pairing_scope.py::test_host_pairing_reaches_only_the_shared_service",
             f"{OPENCODE_PAIRING}::test_the_link_is_taken_by_its_route_never_repr_logged_or_stored",
             f"{TG_PAIR}::test_a_local_link_is_sent_once_protected_and_labelled_local_only",
             "tests/security/test_pairing_code_is_never_persisted_or_logged.py::test_the_default_pair_screen_withholds_remote_exposure_and_keeps_local_link_secret",
             "tests/security/test_pairing_code_is_never_persisted_or_logged.py::test_the_opencode_remote_confirmation_and_link_are_never_logged",
         ),
         "console": (
+            "tests/live/test_opencode_pairing_scope.py::test_host_pairing_reaches_only_the_shared_service",
             f"{OPENCODE_PAIRING}::test_the_link_is_taken_by_its_route_never_repr_logged_or_stored",
             "tests/security/test_pairing_code_is_never_persisted_or_logged.py::test_the_opencode_link_modal_is_ephemeral_unbaselined_and_clears_the_link",
             "tests/security/test_pairing_code_is_never_persisted_or_logged.py::test_the_default_pair_screen_withholds_remote_exposure_and_keeps_local_link_secret",
@@ -370,6 +455,7 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "host.disabled_and_foreign": {
         "telegram": (
+            "tests/live/test_opencode_pairing_scope.py::test_revocation_procedure_works_in_isolation",
             f"{OPENCODE_PAIRING}::test_absent_malformed_foreign_and_unreadable_are_distinct",
             f"{OPENCODE_PAIRING}::test_enable_refuses_disabled_or_unreadable_configuration_without_provider_call",
             f"{HOST_SERVICE}::test_disabled_malformed_foreign_broken_route_and_unverified_cleanup_refuse",
@@ -377,6 +463,7 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
             f"{TG_PAIR}::test_foreign_listener_and_broken_route_are_distinguished_and_block_pairing",
         ),
         "console": (
+            "tests/live/test_opencode_pairing_scope.py::test_revocation_procedure_works_in_isolation",
             f"{OPENCODE_PAIRING}::test_absent_malformed_foreign_and_unreadable_are_distinct",
             f"{OPENCODE_PAIRING}::test_enable_refuses_disabled_or_unreadable_configuration_without_provider_call",
             f"{HOST_SERVICE}::test_disabled_malformed_foreign_broken_route_and_unverified_cleanup_refuse",
@@ -385,12 +472,14 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "host.verified_route_and_scope": {
         "telegram": (
+            "tests/live/test_opencode_pairing_scope.py::test_host_pairing_reaches_only_the_shared_service",
             f"{OPENCODE_PAIRING}::test_remote_pair_is_held_until_od_11_qualifies_exposure",
             f"{OPENCODE_PAIRING}::test_qualification_subclass_is_the_only_path_that_issues_a_remote_link",
             f"{HOST_SERVICE}::test_remote_exposure_is_held_while_local_revocation_and_route_controls_remain",
             f"{PAIRING_SURFACES}::test_remote_exposure_is_withheld_while_local_pairing_and_revocation_remain",
         ),
         "console": (
+            "tests/live/test_opencode_pairing_scope.py::test_host_pairing_reaches_only_the_shared_service",
             f"{OPENCODE_PAIRING}::test_remote_pair_is_held_until_od_11_qualifies_exposure",
             f"{OPENCODE_PAIRING}::test_qualification_subclass_is_the_only_path_that_issues_a_remote_link",
             f"{HOST_SERVICE}::test_remote_exposure_is_held_while_local_revocation_and_route_controls_remain",
@@ -399,11 +488,13 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "host.cancellation": {
         "telegram": (
+            "tests/live/test_opencode_pairing_scope.py::test_revocation_procedure_works_in_isolation",
             f"{HOST_SERVICE}::test_cancel_invokes_no_mutation_claim_or_reread",
             f"{TG_PAIR}::test_a_stale_confirmation_never_runs_even_when_the_action_remains_allowed",
             STAGE4,
         ),
         "console": (
+            "tests/live/test_opencode_pairing_scope.py::test_revocation_procedure_works_in_isolation",
             f"{HOST_SERVICE}::test_cancel_invokes_no_mutation_claim_or_reread",
             f"{TUI_PAIR}::test_cancelling_the_opencode_action_chooser_mutates_nothing",
             STAGE4,
@@ -445,6 +536,7 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "limits.off_makes_no_request": {
         "telegram": (
+            "tests/live/test_opencode_pairing_scope.py::test_revocation_procedure_works_in_isolation",
             f"{USAGE_LIMITS}::test_off_makes_zero_account_calls_and_still_delegates_session_reads",
             f"{USAGE_LIMITS}::test_every_value_but_the_one_literal_is_off",
             "tests/unit/test_config.py::test_opencode_limits_source_defaults_to_off",
@@ -452,6 +544,7 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "tests/contract/adapters/telegram/test_settings_actions.py::test_opencode_limits_asks_before_turning_on_and_reads_usage_api_back",
         ),
         "console": (
+            "tests/live/test_opencode_pairing_scope.py::test_revocation_procedure_works_in_isolation",
             f"{USAGE_LIMITS}::test_off_makes_zero_account_calls_and_still_delegates_session_reads",
             f"{USAGE_LIMITS}::test_every_value_but_the_one_literal_is_off",
             "tests/unit/test_config.py::test_opencode_limits_source_defaults_to_off",
@@ -461,6 +554,7 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "limits.null_and_failure": {
         "telegram": (
+            "tests/live/test_opencode_pairing_scope.py::test_revocation_procedure_works_in_isolation",
             f"{USAGE_LIMITS}::test_null_data_is_not_signed_in_and_is_not_an_invented_window",
             f"{USAGE_LIMITS}::test_unknown_or_partial_payloads_are_unreadable_and_invent_nothing",
             f"{USAGE_LIMITS}::test_timeout_denied_and_service_faults_are_unreadable",
@@ -469,6 +563,7 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
             f"{LIMIT_PARITY}::test_the_bot_names_the_source_that_could_not_be_read",
         ),
         "console": (
+            "tests/live/test_opencode_pairing_scope.py::test_revocation_procedure_works_in_isolation",
             f"{USAGE_LIMITS}::test_null_data_is_not_signed_in_and_is_not_an_invented_window",
             f"{USAGE_LIMITS}::test_unknown_or_partial_payloads_are_unreadable_and_invent_nothing",
             f"{USAGE_LIMITS}::test_timeout_denied_and_service_faults_are_unreadable",

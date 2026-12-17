@@ -244,12 +244,16 @@ export default {
       "permission.asked",
       "form.created",
     ];
+    // A replay of the terminal event must not deliver the same completion twice.
+    // Re-arm on the next start, even when two turns have identical final text.
+    let ended = false;
     const recordFor = (event) => {
       const data = event.data;
       // The event's own wire name is the record's name. Normalizing here would put a name in
       // the record that no installed event delivers, which the provider contract refuses --
       // and rightly, since that is how a rename silently stops being admitted.
       if (event.type === "session.execution.started") {
+        ended = false;
         finalText = "";
         return {hook_event_name: "session.execution.started", session_id: root};
       }
@@ -258,6 +262,12 @@ export default {
         // for it. Bounded so a runaway answer costs a truncated string, not the process.
         finalText = typeof data.text === "string" ? data.text.slice(0, 4096) : finalText;
         return null;
+      }
+      if (event.type === "session.execution.succeeded" ||
+          event.type === "session.execution.interrupted" ||
+          event.type === "session.execution.failed") {
+        if (ended) return null;
+        ended = true;
       }
       if (event.type === "session.execution.succeeded") {
         return {hook_event_name: "session.execution.succeeded", session_id: root};

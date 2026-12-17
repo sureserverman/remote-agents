@@ -856,3 +856,26 @@ async def test_adoption_rolls_back_if_source_marker_cannot_be_removed(
     assert await server.ensure(new, tmp_path, _conversation(root))
     await server.stop(new)
     assert FileConversationOwners(activity).owner(root) == str(old)
+
+
+async def test_same_name_replacement_folder_cannot_adopt_a_running_root(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    spawned = []
+    server, world = _server(tmp_path, spawned=spawned, answers=None)
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+    original = SessionId.new()
+    root = _conversation("ses_directory")
+    assert await server.ensure(original, project, root)
+    previous = tmp_path / "original"
+    project.rename(previous)
+    project.mkdir()
+    assert await server.ensure(original, project, root) is None
+    assert await server.ensure(SessionId.new(), project, root) is None
+    project.rmdir()
+    project.symlink_to(previous, target_is_directory=True)
+    assert await server.ensure(SessionId.new(), project, root) is None
+    project.unlink()
+    previous.rename(project)
+    assert await server.ensure(SessionId.new(), project, root)
+    assert len(spawned) == 1

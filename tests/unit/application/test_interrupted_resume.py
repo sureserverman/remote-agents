@@ -597,6 +597,7 @@ def _nudging_pass(
     deliveries: list[PromptDelivery],
     *,
     working=None,
+    owned_profiles=frozenset(),
 ) -> tuple[InterruptedResumePass, list[tuple[SessionId, str]], list[float]]:
     """A pass whose resume starts `resumed` and whose send answers `deliveries` in turn, then
     SENT; every send and every wait is recorded."""
@@ -626,6 +627,7 @@ def _nudging_pass(
         key_claimed=unclaimed,
         send=send,
         working=working,
+        owned_profiles=owned_profiles,
         sleep=sleep,
         now=lambda: REBOOTED,
     )
@@ -921,3 +923,29 @@ async def test_a_provably_idle_session_is_still_nudged_once() -> None:
 
     assert report.outcome == f"resumed:{resumed.session_id}"
     assert len(sends) == 1
+
+
+@pytest.mark.parametrize("owned", [True, False])
+@pytest.mark.parametrize("running", [True, False, None])
+async def test_restart_asks_the_session_that_still_controls_the_work(owned, running):
+    profile = ProfileId("opencode") if owned else CODEX
+    original = _record(profile=profile)
+    successor = _record(profile=profile, created=REBOOTED, resume_source_id="conv-a")
+    snapshot = _snapshot(
+        _lost(original),
+        markers=(original,),
+        marks={original: "conv-a"},
+        resumable=frozenset({profile}),
+    )
+    asked = []
+
+    async def probe(sid):
+        asked.append(sid)
+        return running
+
+    recovery, sends, _ = _nudging_pass(
+        _Outcomes(), successor, [], working=probe, owned_profiles=frozenset({"opencode"})
+    )
+    await recovery.run(snapshot)
+    assert asked == [successor.session_id if owned else original.session_id]
+    assert [session for session, _ in sends] == ([successor.session_id] if running is False else [])

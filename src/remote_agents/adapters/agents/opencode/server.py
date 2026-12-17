@@ -103,6 +103,15 @@ class ServerRecord:
     a resume is.
     """
 
+    folder_identity: tuple[int, int] | None = None
+
+    def matches_folder(self, folder: Path) -> bool:
+        return (
+            self.folder == str(folder)
+            and self.folder_identity is not None
+            and self.folder_identity == _folder_identity(folder)
+        )
+
     @property
     def address(self) -> AgentServerAddress:
         return AgentServerAddress(f"http://127.0.0.1:{self.port}", self.password)
@@ -119,6 +128,17 @@ _CONVERSATION_VARIABLE = "REMOTE_AGENTS_OPENCODE_SESSION"
 
 #: Whether a server on this port accepts this credential.
 Probe = Callable[[int, str], Awaitable[bool]]
+
+
+def _folder_identity(folder: Path) -> tuple[int, int] | None:
+    """A directory moved away and replaced at the same path is a different worktree."""
+    try:
+        if folder.resolve(strict=True) != folder:
+            return None
+        info = folder.stat(follow_symlinks=False)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return (info.st_dev, info.st_ino) if stat.S_ISDIR(info.st_mode) else None
 
 
 def _free_port() -> int:
@@ -296,8 +316,23 @@ class OpenCodeServer:
         conversation = document.get("conversation")
         if conversation is not None and not isinstance(conversation, str):
             return None
+        identity = document.get("folder_identity")
+        if identity is not None and (
+            not isinstance(identity, list)
+            or len(identity) != 2
+            or any(type(n) is not int or n < 0 for n in identity)
+        ):
+            return None
         return ServerRecord(
-            pid, port, password, start_time, executable, owner, folder, conversation
+            pid,
+            port,
+            password,
+            start_time,
+            executable,
+            owner,
+            folder,
+            conversation,
+            None if identity is None else (identity[0], identity[1]),
         )
 
     def _write(self, session_id: SessionId, record: ServerRecord) -> bool:
@@ -326,6 +361,7 @@ class OpenCodeServer:
                         "executable": record.executable,
                         "owner": record.owner,
                         "folder": record.folder,
+                        "folder_identity": record.folder_identity,
                         "conversation": record.conversation,
                     },
                     handle,
@@ -446,13 +482,7 @@ class OpenCodeServer:
                 return "hold", None, None
             if record.conversation != conversation:
                 continue
-            if record.folder is None:
-                return "hold", None, None
-            try:
-                same_folder = os.path.realpath(record.folder) == os.path.realpath(str(folder))
-            except (OSError, ValueError):
-                return "hold", None, None
-            if not same_folder:
+            if not record.matches_folder(folder):
                 return "hold", None, None
             try:
                 predecessor = SessionId.parse(str(uuid.UUID(path.stem)))
@@ -494,7 +524,7 @@ class OpenCodeServer:
                     return "hold", None, None
                 owners = marked
             predecessor, record = owners[0]
-        if not await self._answers(record):
+        if not await self._answers(record) or not record.matches_folder(folder):
             return "hold", None, None
         return "adopt", record, predecessor
 
@@ -516,18 +546,16 @@ class OpenCodeServer:
             record = self._read(session_id)
             if record is None and os.path.lexists(self._path(session_id)):
                 return None
+            requested = (environment or {}).get(_CONVERSATION_VARIABLE)
+            if record is not None and (
+                record.conversation != requested
+                or ((requested or record.folder is not None) and not record.matches_folder(folder))
+            ):
+                return None
             if record is not None and self._still_ours(record):
-                requested = (environment or {}).get(_CONVERSATION_VARIABLE)
-                if (
-                    record.conversation != requested
-                    or (
-                        record.folder is not None
-                        and os.path.realpath(record.folder) != os.path.realpath(folder)
-                    )
-                    or (requested and not record.folder)
-                ):
-                    return None
                 if await self._answers(record):
+                    if record.folder is not None and not record.matches_folder(folder):
+                        return None
                     if record.conversation:
                         owners = FileConversationOwners(self._activity)
                         if owners.owner(record.conversation) not in (None, str(session_id)):
@@ -784,6 +812,9 @@ class OpenCodeServer:
         if self._directory() is None:
             _LOG.error("the OpenCode server directory is not private; refusing to start one")
             return None
+        directory = _folder_identity(folder)
+        if directory is None:
+            return None
         port = _free_port()
         password = secrets.token_urlsafe(32)
         environment = (
@@ -827,6 +858,7 @@ class OpenCodeServer:
             executable=None if identity is None else identity.executable,
             owner=None if identity is None else identity.owner,
             folder=str(folder),
+            folder_identity=directory,
             conversation=launch_environment.get(_CONVERSATION_VARIABLE),
         )
         published = False
@@ -841,7 +873,7 @@ class OpenCodeServer:
                 if process.returncode is not None:
                     return None
                 if await self._answers(record):
-                    if not self._still_ours(record):
+                    if not self._still_ours(record) or not record.matches_folder(folder):
                         return None
                     if record.conversation and not FileConversationOwners(self._activity).record(
                         record.conversation, str(session_id)

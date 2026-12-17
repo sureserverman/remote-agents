@@ -88,14 +88,8 @@ PROVIDER = _HookProvider(
 
 #: What an OpenCode payload may contribute as DETAIL, and since when.
 #:
-#: **A finished turn still carries no agent words, and that is still permanent for this event.**
-#: `session.idle` has a payload of exactly one field, OpenCode's own session id
-#: (`docs/acceptance-2026-09-06-opencode-activity.md`, 2 of 2 samples; re-measured as
-#: `session.execution.succeeded` on 2.5.1). Getting the agent's last words means asking the
-#: server for the session's messages, which is a different mechanism reading conversation
-#: content and therefore a DEC-013 retention decision rather than a parser widening. Not
-#: proposed here.
-#:
+#: The legacy idle event carries no final text. In v2 the plugin bounds the last text
+#: event of the current root and passes it only with successful completion.
 #: **An ask now carries the command, by the owner's decision of 2026-12-13.** DEC-076 refused
 #: `patterns` and `metadata.command` -- the literal command -- for an OpenCode permission ask,
 #: and the owner has since ruled that an OpenCode ask shows what is being approved, as Claude's
@@ -133,8 +127,7 @@ HOOK_LICENCE = HookLicence(
             "session.execution.succeeded": EventLicence(
                 kind=ActivityKind.COMPLETED,
                 turn=TurnEdge.ENDS,
-                # The agent's own final words, resolved after the turn from the session's own
-                # messages (measured 2026-12-16). Bounded by the spool like every detail.
+                # The plugin supplies only the successful turn's bounded final text.
                 detail_fields=("detail",),
             ),
             "session.execution.interrupted": EventLicence(
