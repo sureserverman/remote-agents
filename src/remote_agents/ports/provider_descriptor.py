@@ -454,6 +454,21 @@ class HookLicence:
     Read by `remote-agents session-id` for a `PAYLOAD_CONVERSATION` provider: its tool shells
     inherit the server's environment across adoption, so the shell names its session by this
     exact conversation id against the roster/current owner rather than the inherited pane id.
+    This project sets it at launch, so it is still inherited: `shell_variable` outranks it.
+    """
+
+    shell_variable: str | None = None
+    """The variable the provider itself sets in each tool shell, naming that shell's conversation.
+
+    Where it is set it is the only evidence: a shell whose conversation is no managed session's
+    belongs to nobody, whatever it inherited. OpenCode 2's alone (measured 2026-12-17).
+    """
+
+    on_shared_server: Callable[[Path, str], bool] | None = None
+    """Whether this session, under this activity directory, runs on a server it shares.
+
+    Such a server may carry the identity of whichever pane started it, so an inherited variable
+    names none of its sessions (DEC-128). None for a provider that has no shared server.
     """
 
     conversation_root: Callable[[str], str] | None = None

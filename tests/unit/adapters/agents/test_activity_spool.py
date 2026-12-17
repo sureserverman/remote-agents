@@ -1714,6 +1714,7 @@ def test_a_grok_stop_through_the_codex_hook_without_a_roster_records_nothing(tmp
 def test_a_first_turn_start_leaves_the_conversation_a_restart_resumes(tmp_path) -> None:
     """Repair 2.3: the start names the conversation, so a turn lost before its end is resumable."""
     directory = _spool(tmp_path)
+    _opencode_roster(directory, RosterEntry("s-42", "/work", datetime.now(UTC), None, "ses_first"))
 
     assert (
         _run(
@@ -1737,6 +1738,7 @@ def test_a_first_turn_start_leaves_the_conversation_a_restart_resumes(tmp_path) 
 def test_a_start_inside_another_agents_running_turn_marks_no_conversation(tmp_path) -> None:
     """The owner guard is unchanged: a nested run cannot adopt the parent's conversation."""
     directory = _spool(tmp_path)
+    _opencode_roster(directory, RosterEntry("s-42", "/work", datetime.now(UTC), None, "ses_nested"))
     FileConversationMarks(directory).record("s-42", "claude-conversation")
     FileTurnMarkers(directory).start("s-42", owner="claude-owner")
 
@@ -2050,3 +2052,27 @@ def test_another_providers_repeated_event_is_still_two_written(tmp_path: Path) -
 
     assert len(_written(directory)) == 2
     assert not (directory / "events").exists()
+
+
+def test_before_any_roster_a_leaked_identity_claims_no_other_conversations_event(
+    tmp_path: Path,
+) -> None:
+    """A shared server may carry the pane that started it; its event still names its own."""
+    directory = _spool(tmp_path)
+    leaked = {SESSION_ID_VARIABLE: "s-42", "REMOTE_AGENTS_OPENCODE_SESSION": "ses_a"}
+
+    def deliver(conversation: str, event_id: str) -> None:
+        payload = _v2("permission.asked", event_id, permission="shell")
+        spool_agent_event(
+            _stream(payload | {"session_id": conversation}),
+            activity_directory=directory,
+            environment=leaked,
+            now=_clock(),
+            licence=lambda: hook_licence("opencode"),
+            hook_name="opencode",
+        )
+
+    deliver("ses_owners", "evt_1")
+    assert _written(directory) == []
+    deliver("ses_a", "evt_2")
+    assert [record["session_id"] for record in _written(directory)] == ["s-42"]

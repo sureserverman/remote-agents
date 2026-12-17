@@ -213,11 +213,23 @@ def spool_agent_event(
             ):
                 # No service roster on this host's spool: a v2 event names its conversation
                 # root, and the server adapter records which live managed session adopted it.
+                # Without that record the inherited id stands only for the conversation it was
+                # launched with: a shared server runs others, the owner's own included.
                 conversation = safe_session_id(fields.get("session_id"))
-                if conversation is not None:
-                    adopted = FileConversationOwners(activity_directory).owner(conversation)
-                    if adopted is not None:
-                        session_id = adopted
+                launched = found.conversation_variable
+                adopted = (
+                    None
+                    if conversation is None
+                    else FileConversationOwners(activity_directory).owner(conversation)
+                )
+                if adopted is not None:
+                    session_id = adopted
+                elif (
+                    conversation is None
+                    or launched is None
+                    or environment.get(launched) != conversation
+                ):
+                    return 0
         else:
             candidate = safe_session_id(environment.get(SESSION_ID_VARIABLE))
             live_pane = (

@@ -50,6 +50,11 @@ BINDINGS_DIRECTORY = "opencode-bindings"
 _MAXIMUM_BINDING_BYTES = 64 * 1024
 
 
+def binding_path(state_directory: Path, session_id: SessionId) -> Path:
+    """Where this session's place on the shared service is recorded."""
+    return state_directory / BINDINGS_DIRECTORY / f"{session_id.value.hex}.json"
+
+
 @dataclass(frozen=True, slots=True)
 class Binding:
     """One session's place on the shared service. Holds no credential."""
@@ -87,7 +92,7 @@ class SharedOpenCodeServers:
         return self.state_directory / BINDINGS_DIRECTORY
 
     def _path(self, session_id: SessionId) -> Path:
-        return self._directory / f"{session_id.value.hex}.json"
+        return binding_path(self.state_directory, session_id)
 
     @contextlib.asynccontextmanager
     async def _locked(self):

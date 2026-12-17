@@ -18,6 +18,7 @@ licence's `reports` claims only the two kinds those events can carry: a completi
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from types import MappingProxyType
 
@@ -28,6 +29,7 @@ from remote_agents.adapters.agents.opencode.plugin import (
     PLUGIN_RELATIVE_PATH,
     plugin_source,
 )
+from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import opencode_session_id
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
 from remote_agents.ports.provider_descriptor import (
@@ -115,6 +117,20 @@ PROVIDER = _HookProvider(
 #: configuration directory where a hand-edit is possible, and the spool reads a file a different
 #: process wrote; a boundary that trusts what it is handed because something upstream was careful
 #: is not a boundary.
+
+
+def _on_shared_server(activity_directory: Path, session_id: str) -> bool:
+    """Whether the session has a place on the shared service, readable or not."""
+    # Imported here: every OpenCode hook loads this module, and only `session-id` asks this.
+    from remote_agents.adapters.agents.opencode.shared import binding_path
+
+    try:
+        session = SessionId.parse(session_id)
+    except ValueError:
+        return False
+    return os.path.lexists(binding_path(activity_directory.parent, session))
+
+
 HOOK_LICENCE = HookLicence(
     events=MappingProxyType(
         {
@@ -166,6 +182,8 @@ HOOK_LICENCE = HookLicence(
     identity=HookIdentity.PAYLOAD_CONVERSATION,
     conversation_root=opencode_session_id,
     conversation_variable="REMOTE_AGENTS_OPENCODE_SESSION",
+    shell_variable="OPENCODE_SESSION_ID",
+    on_shared_server=_on_shared_server,
     # v1's `session.idle` keeps its pane environment; v2 turn events name the root conversation.
     identity_events=(
         "session.execution.started",
