@@ -11,15 +11,19 @@ import asyncio
 import json
 import os
 import sys
+import time
+from collections.abc import Awaitable, Callable
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 from opencode_shared import (
+    SLOW,
     VERSION,
     LabFailure,
     SharedServiceLab,
+    http,
     run_isolated,
     unavailable,
     wait_until,
@@ -29,14 +33,24 @@ from remote_agents.adapters.agents.opencode.control import OpenCodeControl
 from remote_agents.adapters.agents.opencode.engines import OpenCodeEngines
 from remote_agents.adapters.agents.opencode.pairing import OpenCodePairing
 from remote_agents.adapters.agents.opencode.server import OpenCodeServer
-from remote_agents.adapters.agents.opencode.shared import SharedOpenCodeServers
+from remote_agents.adapters.agents.opencode.shared import (
+    _LAUNCHING_SECONDS,
+    SharedOpenCodeServers,
+    binding_path,
+)
 from remote_agents.adapters.agents.registry import install_agent_hooks
-from remote_agents.adapters.sqlite.database import open_database
+from remote_agents.adapters.sqlite.database import (
+    open_database,
+    open_ui_database,
+    ui_database_path,
+)
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+from remote_agents.adapters.sqlite.queued_prompt_store import SQLiteQueuedPromptStore
 from remote_agents.adapters.tmux.profiles import build_launch_profile
 from remote_agents.adapters.tmux.runtime import LaunchProfile
 from remote_agents.application.activity import drain_activity
-from remote_agents.application.commands import LaunchCommand
+from remote_agents.application.commands import ForceStopCommand, LaunchCommand
+from remote_agents.application.prompt_relay import PromptRelay
 from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import closed_profiles, opencode_session_id
 from remote_agents.ports.agent_control import PermissionAnswer
@@ -95,6 +109,43 @@ def test_each_managed_turn_is_reported_once_and_a_turn_by_hand_is_not(tmp_path: 
     # The plugin was then replaced under the running service, which was not restarted.
     assert facts["notices_after_the_update"] == {"a": once, "b": once}
     assert facts["reported_by_the_new_plugin"] > 0
+    assert facts["one_service_process"]
+
+
+def test_a_service_restart_is_survived_and_an_old_button_answers_nothing(tmp_path: Path) -> None:
+    """Session a waits on an approval and b is writing text when the service is stopped."""
+    facts = _measured("service-restart", tmp_path)
+
+    assert facts["approval_came_back_under_a_new_id"]
+    assert facts["the_old_button_was_refused"]
+    assert facts["the_approval_still_waited"]
+    assert facts["the_new_button_was_taken"]
+    assert facts["continuations"] == 1
+    # Recorded for Task 4.1's wording: OpenCode goes on with the answer by itself.
+    assert facts["slow_answers"] == 2
+    assert facts["the_writing_turn_finished"]
+
+
+def test_a_stuck_pane_a_stop_and_a_lost_terminal(tmp_path: Path) -> None:
+    facts = _measured("recovery", tmp_path)
+
+    assert facts["interrupted"] == "interrupted"
+    assert facts["stuck"] == {"a": True, "b": False}
+    assert facts["message"] == ["refused", "stuck_pane"]
+    assert not facts["message_was_typed"]
+    assert facts["reconnect"] == {"a": "reconnected", "b": "not-stuck"}
+    assert facts["same_record_after"]
+    assert facts["stuck_after"] is False
+    assert facts["turn_after_reconnect"] == 1
+    # The stop of c: its turn ends, b's approval still waits and a's pane is still open.
+    assert facts["stopped_turn_ended"]
+    assert facts["others_after_the_stop"] == {"a_live": True, "b_waits": True}
+    # Then the tmux server was lost, and the service process that reads all this started twice.
+    assert facts["successors"] == {"first": 1, "second": 0}
+    assert facts["same_conversation"]
+    assert facts["not_nudged"]
+    assert facts["answered_in_the_successor"]
+    assert facts["turn_after_the_loss"] == 1
     assert facts["one_service_process"]
 
 
@@ -327,8 +378,211 @@ async def _managed(lab: SharedServiceLab) -> dict[str, Any]:
     }
 
 
+async def _soon(condition: Callable[[], Awaitable[Any]], *, timeout: float = 30.0) -> Any:
+    deadline = asyncio.get_running_loop().time() + timeout
+    while not (value := await condition()):
+        if asyncio.get_running_loop().time() > deadline:
+            return value
+        await asyncio.sleep(0.2)
+    return value
+
+
+async def _composed(lab: SharedServiceLab, *keys: str):
+    """The composed runtime with one running session per key, as `_managed` builds it."""
+    from test_opencode_restart_pass_ownership import OPENCODE, _Rig, _running
+
+    # The folder above, because a socket path may hold only 107 bytes.
+    os.environ.update(lab.environment | {"TMUX_TMPDIR": str(lab.root.parent)})
+    paths = _composed_home(lab)
+    _install_plugin(lab, paths, "plugin")
+    rig = _Rig(paths, open_database(paths.database_path, migrations=MIGRATIONS))
+    sessions = {}
+    for key in keys:
+        outcome = await rig.backend.sessions.launch(
+            LaunchCommand(rig.project_id, OPENCODE, f"drill-{key}", key)
+        )
+        if outcome.server_hold is not None:
+            raise LabFailure(f"session {key} was held: {outcome.server_hold}")
+        await _running(rig, outcome.record.session_id)
+        sessions[key] = outcome.record.session_id
+    lab.pair()
+    return paths, rig, sessions
+
+
+async def _service_restart(lab: SharedServiceLab) -> dict[str, Any]:
+    from test_opencode_restart_pass_ownership import _send
+
+    _paths, rig, sessions = await _composed(lab, "a", "b")
+    use = rig.backend.sessions
+    await _send(rig, sessions["a"], "MARKER_A hello")
+    before = await _soon(lambda: use.pending_permission(sessions["a"]))
+    await _send(rig, sessions["b"], f"{SLOW} hello")
+
+    async def writing() -> bool:
+        return "word3" in await rig.terminal.capture(sessions["b"])
+
+    if before is None or not await _soon(writing):
+        raise LabFailure("the two turns did not start")
+    old = lab.service()
+    if old is None or lab.cli("service", "stop") != 0:
+        raise LabFailure("the shared service did not stop")
+    if await asyncio.to_thread(lab.service_after, old["pid"]) is None:
+        raise LabFailure("no pane brought the service back")
+
+    async def asked_again():
+        now = await use.pending_permission(sessions["a"])
+        return now if now is not None and now.request_id != before.request_id else None
+
+    after = await _soon(asked_again)
+    if after is None:
+        raise LabFailure("the approval did not come back")
+
+    async def press(shown) -> bool:
+        return await use.answer_permission(
+            sessions["a"], shown.request_id, PermissionAnswer.ONCE, expected=shown
+        )
+
+    old_taken = await press(before)
+    still = await use.pending_permission(sessions["a"])
+    new_taken = await press(after)
+    went_on = await asyncio.to_thread(wait_until, partial(lab.continuations, "MARKER_A"))
+
+    async def finished() -> bool:
+        return await use.working(sessions["b"]) is False
+
+    return {
+        "approval_came_back_under_a_new_id": True,
+        "the_old_button_was_refused": not old_taken,
+        "the_approval_still_waited": still is not None and still.request_id == after.request_id,
+        "the_new_button_was_taken": new_taken,
+        "continuations": went_on,
+        "the_writing_turn_finished": await _soon(finished, timeout=60),
+        "slow_answers": lab.slow_answers,
+    }
+
+
+async def _recovery(lab: SharedServiceLab) -> dict[str, Any]:
+    from test_opencode_restart_pass_ownership import (
+        _close_tmux,
+        _restart,
+        _Rig,
+        _running,
+        _send,
+    )
+
+    paths, rig, sessions = await _composed(lab, "a", "b", "c")
+    use, reconnect = rig.backend.sessions, rig.backend.pane_reconnect
+    service = lab.service()
+    for key in sessions:
+        await _send(rig, sessions[key], f"MARKER_{key.upper()} hello")
+    for key in sessions:
+        if await _soon(partial(use.pending_permission, sessions[key])) is None:
+            raise LabFailure(f"session {key} never asked")
+
+    started = await use.turn_started_at(sessions["a"])
+    interrupted = await use.interrupt(sessions["a"], expected_started_at=started)
+    stuck = {
+        "a": await _soon(partial(reconnect.stale, sessions["a"])),
+        "b": await reconnect.stale(sessions["b"]),
+    }
+    relay = PromptRelay(
+        rig.terminal,
+        SQLiteQueuedPromptStore(open_ui_database(ui_database_path(paths.database_path))),
+        rig.store,
+        queues_for=lambda _profile: True,
+        stuck=reconnect.stale,
+    )
+    message = await relay.submit(sessions["a"], "NEVER_TYPED")
+    typed = "NEVER_TYPED" in await rig.terminal.capture(sessions["a"])
+    record = await rig.store.get(sessions["a"])
+    outcomes = {key: (await reconnect.reconnect(sessions[key])).value for key in ("a", "b")}
+    same = await rig.store.get(sessions["a"]) == record
+    stuck_after = await reconnect.stale(sessions["a"])
+
+    async def approve(session: SessionId, marker: str) -> tuple[bool, int]:
+        shown = await _soon(partial(use.pending_permission, session))
+        if shown is None:
+            raise LabFailure(f"{marker} never asked")
+        taken = await use.answer_permission(
+            session, shown.request_id, PermissionAnswer.ONCE, expected=shown
+        )
+        await asyncio.to_thread(wait_until, partial(lab.continuations, marker))
+        return taken, lab.continuations(marker)
+
+    await _send(rig, sessions["a"], "MARKER_D hello")
+    _, after_reconnect = await approve(sessions["a"], "MARKER_D")
+
+    await use.force_stop(ForceStopCommand(sessions["c"]))
+    ended = lab.asks(opencode_session_id(str(sessions["c"]))) == [] and not await _active(
+        lab, sessions["c"]
+    )
+    left = await rig.terminal.inspect(sessions["a"])
+    others = {
+        "a_live": left is not None and left.live,
+        "b_waits": await use.pending_permission(sessions["b"]) is not None,
+    }
+
+    async def idle() -> bool:
+        return await use.working(sessions["a"]) is False
+
+    await _soon(idle)
+    # A young binding belongs to a session that may still be starting, and is never taken.
+    bound = binding_path(paths.state_directory, sessions["b"])
+
+    async def old_enough() -> bool:
+        return time.time() - bound.stat().st_mtime > _LAUNCHING_SECONDS
+
+    await _soon(old_enough, timeout=2 * _LAUNCHING_SECONDS)
+    await _close_tmux()
+    rig.connection.close()
+    rig = _Rig(paths, open_database(paths.database_path, migrations=MIGRATIONS))
+    use = rig.backend.sessions
+    first = await _restart(rig)
+    second = await _restart(rig)
+    if len(first) != 1:
+        raise LabFailure(f"{len(first)} sessions came back")
+    (successor,) = first
+    await _running(rig, successor)
+    root = opencode_session_id(str(sessions["b"]))
+    conversation = await rig.runtime.servers["opencode"].conversation(successor)
+    taken, after_loss = await approve(successor, "MARKER_B")
+    prompts = http(f"/api/session/{root}/message", password=lab.token)[1]
+    after = lab.service()
+    return {
+        "interrupted": interrupted.value,
+        "stuck": stuck,
+        "message": [message.outcome.value, message.reason.value if message.reason else None],
+        "message_was_typed": typed,
+        "reconnect": outcomes,
+        "same_record_after": same,
+        "stuck_after": stuck_after,
+        "turn_after_reconnect": after_reconnect,
+        "stopped_turn_ended": ended,
+        "others_after_the_stop": others,
+        "successors": {"first": len(first), "second": len(second)},
+        "same_conversation": conversation == root,
+        "not_nudged": json.dumps(prompts).count('"type": "user"') == 1,
+        "answered_in_the_successor": taken,
+        "turn_after_the_loss": after_loss,
+        "one_service_process": after is not None and after["pid"] == service["pid"],
+    }
+
+
+async def _active(lab: SharedServiceLab, session: SessionId) -> bool:
+    status, answer = http("/api/session/active", password=lab.token)
+    if status != 200:
+        raise LabFailure(f"the active conversations answered {status}")
+    return opencode_session_id(str(session)) in answer["data"]
+
+
 if __name__ == "__main__":
-    _SCENARIOS = {"control": _control, "restart": _restart, "managed": _managed}
+    _SCENARIOS = {
+        "control": _control,
+        "restart": _restart,
+        "managed": _managed,
+        "service-restart": _service_restart,
+        "recovery": _recovery,
+    }
     _scenario, _result = sys.argv[1], Path(sys.argv[2])
     with SharedServiceLab(_result.parent / _scenario) as _lab:
         _facts = asyncio.run(_SCENARIOS[_scenario](_lab))

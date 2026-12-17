@@ -12,6 +12,7 @@ a result, and it refuses one that contains a password, link or token the lab has
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import re
@@ -146,6 +147,10 @@ def _markers(message: Mapping[str, Any]) -> list[str]:
     return _MARKER.findall(content) if isinstance(content, str) else []
 
 
+SLOW = "MARKER_SLOW"
+"""A prompt whose answer is fifteen seconds of text with no approval in it."""
+
+
 class _Model(BaseHTTPRequestHandler):
     """A loopback model: one shell approval per turn, then `verified <the prompt's marker>`."""
 
@@ -164,6 +169,9 @@ class _Model(BaseHTTPRequestHandler):
         asks = not approved and any(
             tool["function"]["name"] == "shell" for tool in request.get("tools", [])
         )
+        if marker == SLOW and request.get("tools"):
+            self._write_slowly()
+            return
         if approved:
             self.server.continued.append(marker)
         # A request with neither is the title the client asks for. It must not carry the
@@ -194,12 +202,33 @@ class _Model(BaseHTTPRequestHandler):
             self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
         self.wfile.write(b"data: [DONE]\n\n")
 
+    def _write_slowly(self) -> None:
+        self.server.slow_answers += 1
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        with contextlib.suppress(OSError):  # the service that asked was stopped mid-answer
+            for number in range(60):
+                self._chunk({"role": "assistant", "content": f"word{number} "}, None)
+                self.wfile.flush()
+                time.sleep(0.25)
+            self._chunk({}, "stop")
+            self.wfile.write(b"data: [DONE]\n\n")
+
+    def _chunk(self, delta: dict[str, Any], reason: str | None) -> None:
+        choice = {"index": 0, "delta": delta, "finish_reason": reason}
+        chunk = {"id": "chatcmpl-slow", "object": "chat.completion.chunk", "created": 1}
+        self.wfile.write(
+            f"data: {json.dumps(chunk | {'model': 'drill', 'choices': [choice]})}\n\n".encode()
+        )
+
 
 class _ModelServer(ThreadingHTTPServer):
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), _Model)
         self.continued: list[str] = []
         """The marker of every turn that went on after its approval, in order."""
+        self.slow_answers = 0
 
 
 class SharedServiceLab:
@@ -346,6 +375,11 @@ class SharedServiceLab:
     def continuations(self, marker: str) -> int:
         """How many times the model went on with this prompt after its approval."""
         return self._model.continued.count(marker)
+
+    @property
+    def slow_answers(self) -> int:
+        """How many times the model was asked to write the slow answer."""
+        return self._model.slow_answers
 
     # -- the panes --------------------------------------------------------
 
