@@ -417,7 +417,10 @@ failure or OpenCode limit-stop screen has been observed.
   on both surfaces.
 - **Rollback:** Turn the switch off (or delete `limits.opencode_limits_source` from
   `config.toml`) and keep other providers unchanged. Before rolling the code back below
-  0.84.0, delete `opencode_limits_source` from `[limits]` first: the Settings row writes it on
+  0.84.0, finish all managed OpenCode sessions, let the service
+  publish an empty roster, then stop the service and console. Run
+  `remote-agents install-agent-hooks --provider opencode --prepare-downgrade` with 0.84.0.
+  Keep the service stopped and delete `opencode_limits_source` from `[limits]` first: the Settings row writes it on
   first use and older versions refuse an unknown config key. Re-run
   `remote-agents install-agent-hooks --provider opencode` with the older version so its
   generated plugin matches its parser, and expect existing OpenCode 2 sessions' new controls to

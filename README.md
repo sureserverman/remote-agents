@@ -482,13 +482,11 @@ loopback port with a minted credential in the environment, so the plugin's turn 
 non-finishing endings and its ask details are available without touching the shared background
 service. The plugin is a global config entry, but it returns without spooling unless the
 process carries a managed session identity, and its v2 handler drops sub-agents and other
-sessions. **An OpenCode 2 ask is answerable from its session screen**: a permission request
-shows the complete command and persistent grant pattern before Allow once, Always allow and
-Reject; a form shows every field with its options, descriptions and custom entry, paging and
-reviewing before Submit. Each press re-reads the exact pending request and displayed payload, so
-a button or typed answer that outlived, changed or was replaced refuses by name instead of
-settling the newer request; unknown field types and multi-select stay pane-only. The console
-answers in the pane it shows, as it does for every agent. `/pair` is OpenCode's Remote Control:
+sessions. **OpenCode 2 requests** show the command in Telegram. Always allow requires a
+fully visible grant rule. Oversized requests, unknown field types and multi-select stay in the
+pane. Telegram and the console page through supported forms for review before Submit. Each
+decision rechecks the running session, engine and exact pending request. Telegram refuses by name
+when a request changes. Console permissions use the native pane. `/pair` is OpenCode's Remote Control:
 it reads whether the host's shared service is configured, serving and verified, offers the
 actions that reading allows, and mints one local-only link that works once and expires in five
 minutes. A shared-service pairing reaches only sessions owned by that shared service; managed

@@ -47,11 +47,13 @@ The payload's folder is compared here and never written anywhere (DEC-013 clause
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import stat
 import tempfile
 from collections.abc import Iterable, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -87,6 +89,22 @@ class RosterEntry:
     """The provider conversation this session resumed, when it resumed one."""
     conversation_id: str | None = None
     """The provider conversation this session owns, including a fresh derived root."""
+
+
+@contextmanager
+def publishing_rosters(activity_directory: Path, *, retiring: bool = False):
+    """The installed publisher holds a shared lease for its entire lifetime.
+
+    A downgrade needs exclusive access even between two writes of the empty roster.
+    Lock the spool, since each published file is replaced atomically.
+    """
+    fd = os.open(activity_directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        mode = fcntl.LOCK_EX if retiring else fcntl.LOCK_SH
+        fcntl.flock(fd, mode | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
 
 
 def roster_path(activity_directory: Path, hook_name: str) -> Path:

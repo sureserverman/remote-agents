@@ -121,6 +121,9 @@ from remote_agents.adapters.agents.hook_settings import (
     _write_plugin,
     read_settings_document,
 )
+from remote_agents.adapters.agents.opencode.downgrade import (
+    prepare_opencode_downgrade,
+)
 from remote_agents.adapters.agents.opencode.hooks import PROVIDER as _OPENCODE
 from remote_agents.adapters.agents.opencode.plugin import (
     LEGACY_PLUGIN_PATH,
@@ -1134,6 +1137,14 @@ def claude_status_line_hop_installed(settings_path: Path) -> bool:
 
 #: The generated plugin is a few KB; a file past this is not one this project rendered.
 _PLUGIN_READ_LIMIT = 65_536
+
+
+def prepare_hook_downgrade(provider: str, spool: Path) -> None:
+    """Only the OpenCode adapter owns a pre-0.84 roster migration."""
+    prepare = {_OPENCODE.name: prepare_opencode_downgrade}.get(provider)
+    if prepare is None:
+        raise HookInstallError("Only --provider opencode supports --prepare-downgrade.")
+    prepare(spool)
 
 
 def opencode_plugin_state(settings_path: Path) -> str | None:

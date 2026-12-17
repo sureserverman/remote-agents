@@ -1461,6 +1461,37 @@ def test_opencode_0_81_2_upgrade_verifies_notifications_idempotence_and_real_rol
         assert not repeated.changed, f"{generation} repeat was not idempotent"
         assert settings.read_bytes() == after_upgrade
 
+        # A running host cannot be downgraded, nor can its roster be silently lost.
+        from remote_agents.adapters.agents.hook_identity import publishing_rosters
+
+        prepare = [
+            "install-agent-hooks",
+            "--provider",
+            "opencode",
+            "--prepare-downgrade",
+            "--activity-dir",
+            str(spool),
+        ]
+        roster = roster_path(spool, "opencode")
+        other = roster_path(spool, "codex")
+        write_roster(other, ())
+        original_other = other.read_bytes()
+        assert main(prepare) == 1 and roster.exists()
+        # Closing the last managed pane causes the publisher to write an empty roster.
+        write_roster(roster, ())
+        with publishing_rosters(spool):
+            assert main(prepare) == 1 and roster.exists()
+        servers = root / "opencode-servers"
+        servers.mkdir(mode=0o700, exist_ok=True)
+        orphan = servers / "orphan.json"
+        orphan.write_text("unreadable")
+        assert main(prepare) == 1 and roster.exists()
+        orphan.unlink()
+        assert main(prepare) == 0 and not roster.exists()
+        assert main(prepare) == 0
+        assert other.read_bytes() == original_other
+        assert settings.read_bytes() == after_upgrade
+
         # Real rollback: re-run the historical 0.81.2 installer, not plugin removal.
         rolled_back = _run_historical(
             source,
@@ -1485,7 +1516,7 @@ def test_opencode_0_81_2_upgrade_verifies_notifications_idempotence_and_real_rol
         else:
             assert settings.read_bytes() == historical_settings
         assert "session.execution.started" not in historical_plugin.read_text(encoding="utf-8")
-        roster_path(spool, "opencode").unlink(missing_ok=True)
+        assert not roster.exists()
         assert (
             _plugin_event(
                 historical_plugin,
@@ -1514,3 +1545,22 @@ def test_opencode_0_81_2_upgrade_verifies_notifications_idempotence_and_real_rol
         assert _delivered_kinds(spool) == [(session, "completed")]
         assert json.loads(settings.read_text(encoding="utf-8"))["plugin"][0] == foreign
         assert json.loads(settings.read_text(encoding="utf-8"))["theme"] == "dark"
+
+
+def test_preparing_a_downgrade_refuses_invalid_state_and_other_providers(tmp_path):
+    from remote_agents.adapters.agents.hook_identity import roster_path
+
+    spool = tmp_path / "activity"
+    roster = roster_path(spool, "opencode")
+    roster.parent.mkdir(parents=True)
+    roster.write_text("invalid")
+    roster.chmod(0o600)
+    args = ["install-agent-hooks", "--prepare-downgrade", "--activity-dir", str(spool)]
+    for options in ([], ["--provider", "opencode", "--remove"], ["--provider", "opencode"]):
+        assert main([*args, *options]) == 1
+        assert roster.read_text() == "invalid"
+    sentinel = tmp_path / "foreign"
+    roster.rename(sentinel)
+    roster.symlink_to(sentinel)
+    assert main([*args, "--provider", "opencode"]) == 1
+    assert roster.is_symlink() and sentinel.read_text() == "invalid"

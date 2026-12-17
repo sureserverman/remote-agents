@@ -243,6 +243,8 @@ def test_plugin_reinstall_session_handling_and_rollback_are_documented() -> None
     assert "delete `opencode_limits_source`" in runbook
     assert "with the older version" in workflow
     assert "with the older version" in runbook
+    for doc in (workflow, runbook, compatibility):
+        assert "install-agent-hooks --provider opencode --prepare-downgrade" in doc
     assert "with the older version" in compatibility
     assert "opencode_plugin" in compatibility
     assert "out of date (run remote-agents install-agent-hooks)" in compatibility

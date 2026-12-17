@@ -767,8 +767,10 @@ section is the operator summary.
   login or changes provider settings. Local session context still comes from read-only
   `opencode.db` token accounting. No OpenCode limit screen or terminal stop evidence exists, so
   no OpenCode stop/lift is inferred; the existing once-only lift path is unchanged and a
-  simulated lift is regression evidence only. **Rolling back below 0.84.0:** delete
-  `opencode_limits_source` from `[limits]` first (the switch writes it on first use and older
+  simulated lift is regression evidence only. **Rolling back below 0.84.0:** finish all managed OpenCode sessions, let the service
+  publish an empty roster, then stop the service and console. Run
+  `remote-agents install-agent-hooks --provider opencode --prepare-downgrade` with 0.84.0.
+  Keep the service stopped and delete `opencode_limits_source` from `[limits]` first (the switch writes it on first use and older
   versions refuse unknown keys), and re-run `remote-agents install-agent-hooks --provider
   opencode` with the older version so its generated plugin matches its parser.
 - **After upgrading.** Run `remote-agents install-agent-hooks --provider opencode`, then
@@ -2972,12 +2974,22 @@ group, so it would stay behind. It would be harmless: the older hook records the
 alone, which its drain discards, and never the prompt. Removing it first just leaves nothing
 behind. **Rolling back below 0.68.0: the same, for `SessionStart`.** Remove the hooks while 0.68.0
 is installed. Left behind, the older hook records that event's name and its drain discards it.
-**Rolling back below 0.84.0: delete `opencode_limits_source` from `[limits]` first**, if the
-Settings switch wrote it, for the same reason as the keys below: an older version refuses an
-unknown config key. Re-run `remote-agents install-agent-hooks --provider opencode` with the
-older version after the rollback so its generated plugin matches its parser; existing OpenCode 2
-sessions' new request, queue and interrupt controls require a relaunch. Do not move their
-owned-server records by hand; leave them for the older version's own cleanup.
+**Rolling back below 0.84.0**
+
+1. While 0.84.0 is running, finish and close managed OpenCode sessions. Allow the service
+   to reconcile the engines and publish an empty roster. Close the console and stop the
+   service using the supervisor instructions above. Keep both stopped throughout the change.
+2. With the 0.84.0 executable run
+   `remote-agents install-agent-hooks --provider opencode --prepare-downgrade`.
+   Older hooks discard notifications even beside an empty candidate roster. The command
+   removes only that empty OpenCode roster and refuses a running publisher, outstanding
+   engine records or an unreadable roster. On refusal, stay on 0.84.0, reconcile the
+   indicated state and retry. Never delete server records to bypass the check.
+3. Delete `opencode_limits_source` from `[limits]` if present. Install the earlier version,
+   run `remote-agents install-agent-hooks --provider opencode` with that version, then
+   restart the service. Relaunch OpenCode and check for a permission notice and completion.
+   If abandoning the downgrade, restart the candidate service to republish the roster.
+
 **Rolling back 0.81.0 to 0.80.0: take the OpenCode plugin out first, while 0.81.0 is still
 installed.** Run `remote-agents install-agent-hooks --provider opencode --remove`, then
 `remote-agents upgrade --version v0.80.0`, then `remote-agents install-agent-hooks --provider

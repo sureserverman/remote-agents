@@ -447,7 +447,10 @@ pairing. The acceptance records are `docs/acceptance-2026-12-14-opencode-events.
   would only ask the already-running shared service's loopback read-only limits route, never
   starting it, copying the Console login or changing provider settings. No OpenCode limit
   screen or terminal stop evidence exists, so no stop/lift is inferred; a simulated lift is
-  regression evidence only. Before rolling back below 0.84.0 delete `opencode_limits_source`
+  regression evidence only. Before rolling back below 0.84.0 finish all managed OpenCode sessions, let the service
+  publish an empty roster, then stop the service and console. Run
+  `remote-agents install-agent-hooks --provider opencode --prepare-downgrade` with 0.84.0.
+  Keep the service stopped and delete `opencode_limits_source`
   from `[limits]` first, and re-run `remote-agents install-agent-hooks --provider opencode`
   with the older version so its generated plugin matches its parser.
 - **Doctor and reinstall after upgrade.** Run `remote-agents install-agent-hooks --provider
