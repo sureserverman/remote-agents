@@ -202,8 +202,8 @@ def _bad_record(host: Host) -> None:
         (_disabled, "private", None),
         (_disabled_but_running, "private", None),
         (_foreign, None, ServerHold.FOREIGN_LISTENER),
-        (_bad_settings, None, ServerHold.UNREADABLE),
-        (_bad_record, None, ServerHold.UNREADABLE),
+        (_bad_settings, None, ServerHold.STATE_UNREADABLE),
+        (_bad_record, None, ServerHold.STATE_UNREADABLE),
     ],
 )
 async def test_a_new_session_gets_the_engine_the_host_allows(host, state, engine, hold) -> None:

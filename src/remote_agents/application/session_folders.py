@@ -38,6 +38,10 @@ SERVER_HOLD_SENTENCES = {
     ServerHold.UNREADABLE: (
         "This agent's server could not be started or verified. No pane was started."
     ),
+    ServerHold.STATE_UNREADABLE: (
+        "The state or settings of this agent's shared service could not be read. "
+        "No pane was started."
+    ),
     ServerHold.CONFLICT: (
         "This conversation may still be running on another server or in another session. "
         "No pane was started."

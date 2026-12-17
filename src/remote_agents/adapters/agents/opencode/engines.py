@@ -137,8 +137,22 @@ class OpenCodeEngines:
             address = await chosen.ensure(session_id, folder, environment)
         if address is None:
             taken = chosen is self.shared and self.shared.holds(conversation, besides=session_id)
-            self._holds[session_id] = ServerHold.CONFLICT if taken else ServerHold.UNREADABLE
+            self._holds[session_id] = (
+                ServerHold.CONFLICT
+                if taken
+                else ServerHold.STATE_UNREADABLE
+                if chosen is self.shared and await self._state_unreadable()
+                else ServerHold.UNREADABLE
+            )
         return address
+
+    async def _state_unreadable(self) -> bool:
+        """Whether the shared service's own state or settings cannot be read, read again now."""
+        reading = await self.pairing.reading()
+        return (
+            reading.configured is ServiceConfiguration.UNREADABLE
+            or reading.availability is ServiceAvailability.UNREADABLE
+        )
 
     def _engine(self, session_id: SessionId) -> OpenCodeServer | SharedOpenCodeServers | None:
         """The one engine this session is recorded on. Recorded on both is neither."""

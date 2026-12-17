@@ -60,7 +60,9 @@ class ServerHold(Enum):
     FOREIGN_LISTENER = "foreign listener"
     """Another program holds the address the server needs."""
     UNREADABLE = "unreadable"
-    """No server could be started or verified: its state is unreadable, or it did not come up."""
+    """No server could be started or verified: it did not come up, or did not answer as itself."""
+    STATE_UNREADABLE = "state unreadable"
+    """The shared service's own state or settings cannot be read, so it is not used."""
     CONFLICT = "conflict"
     """Two servers, or two sessions, may hold this conversation."""
 
