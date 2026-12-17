@@ -15,6 +15,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -706,3 +707,36 @@ def test_every_source_file_of_the_provider_voids_an_earlier_receipt() -> None:
     files = {str(path.relative_to(_ROOT)) for path in package.glob("*.py")}
 
     assert files <= set(checker.RELEVANT_IMPLEMENTATION_PATHS)
+
+
+def _named_tests(value: object) -> set[str]:
+    if isinstance(value, str):
+        return {value} if value.startswith("tests/") and "::" in value else set()
+    if isinstance(value, dict):
+        return set().union(*map(_named_tests, value.keys()), *map(_named_tests, value.values()))
+    if isinstance(value, (tuple, list, set, frozenset)):
+        return set().union(set(), *map(_named_tests, value))
+    return set()
+
+
+def test_every_test_the_collector_names_still_exists() -> None:
+    """A renamed test leaves a receipt nobody can earn; the collector then stops half way."""
+    root = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location(
+        "collect_evidence_names", root / "scripts" / "collect_opencode_parity_evidence.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    named = set().union(*(_named_tests(value) for value in vars(module).values()))
+    assert len(named) > 50, "the walk found the collector's node ids"
+    missing = []
+    for node in sorted(named):
+        path, _, name = node.partition("::")
+        source = root / path
+        function = name.split("::")[-1].split("[")[0]
+        if not source.is_file() or not re.search(
+            rf"^\s*(async )?def {re.escape(function)}\(", source.read_text(), re.MULTILINE
+        ):
+            missing.append(node)
+    assert missing == []

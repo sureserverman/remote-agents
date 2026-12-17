@@ -165,14 +165,16 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "events.terminal_failure_unclaimed": {
         "telegram": (
-            "tests/provider_contract/per_provider/test_opencode_plugin.py::test_v2_subscription_routes_only_the_managed_root",
+            "tests/provider_contract/per_provider/test_opencode_plugin.py::test_v2_delivers_each_licensed_event_with_its_id_and_its_conversation",
+            "tests/provider_contract/per_provider/test_opencode_plugin.py::test_v2_spawns_nothing_for_a_conversation_that_is_not_managed",
             "tests/provider_contract/per_provider/test_opencode_activity_spool.py::test_a_start_and_a_failure_move_the_marker_and_write_no_record",
             "tests/provider_contract/per_provider/test_event_meanings.py::test_opencode_and_cursor_events_mean_what_the_drain_said_they_meant",
             "tests/unit/adapters/agents/opencode/test_limit_evidence.py::test_opencode_claims_no_inferred_limit_stop_and_has_no_measured_limit_screen",
             "tests/unit/adapters/telegram/test_notifications.py::test_every_kind_says_something_distinct",
         ),
         "console": (
-            "tests/provider_contract/per_provider/test_opencode_plugin.py::test_v2_subscription_routes_only_the_managed_root",
+            "tests/provider_contract/per_provider/test_opencode_plugin.py::test_v2_delivers_each_licensed_event_with_its_id_and_its_conversation",
+            "tests/provider_contract/per_provider/test_opencode_plugin.py::test_v2_spawns_nothing_for_a_conversation_that_is_not_managed",
             "tests/provider_contract/per_provider/test_opencode_activity_spool.py::test_a_start_and_a_failure_move_the_marker_and_write_no_record",
             "tests/provider_contract/per_provider/test_event_meanings.py::test_opencode_and_cursor_events_mean_what_the_drain_said_they_meant",
             "tests/unit/adapters/agents/opencode/test_limit_evidence.py::test_opencode_claims_no_inferred_limit_stop_and_has_no_measured_limit_screen",
@@ -182,7 +184,8 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
         "telegram": (
             "tests/provider_contract/per_provider/test_opencode_plugin.py::test_a_child_sessions_idle_delivers_nothing",
             "tests/provider_contract/per_provider/test_opencode_plugin.py::test_the_parents_idle_after_its_childs_is_still_delivered",
-            "tests/provider_contract/per_provider/test_opencode_plugin.py::test_v2_subscription_routes_only_the_managed_root",
+            "tests/provider_contract/per_provider/test_opencode_plugin.py::test_v2_delivers_each_licensed_event_with_its_id_and_its_conversation",
+            "tests/provider_contract/per_provider/test_opencode_plugin.py::test_v2_spawns_nothing_for_a_conversation_that_is_not_managed",
             "tests/unit/adapters/agents/test_activity_spool.py::test_an_unmanaged_or_malformed_session_starts_no_marker",
             "tests/unit/application/test_notification_policy.py::test_the_same_kind_said_twice_is_one_sentence_carrying_the_newer_words",
             "tests/live/test_opencode_v2.py::test_managed_v2_approval_completion_catalogue_resume_and_usage",
@@ -191,7 +194,8 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
         "console": (
             "tests/provider_contract/per_provider/test_opencode_plugin.py::test_a_child_sessions_idle_delivers_nothing",
             "tests/provider_contract/per_provider/test_opencode_plugin.py::test_the_parents_idle_after_its_childs_is_still_delivered",
-            "tests/provider_contract/per_provider/test_opencode_plugin.py::test_v2_subscription_routes_only_the_managed_root",
+            "tests/provider_contract/per_provider/test_opencode_plugin.py::test_v2_delivers_each_licensed_event_with_its_id_and_its_conversation",
+            "tests/provider_contract/per_provider/test_opencode_plugin.py::test_v2_spawns_nothing_for_a_conversation_that_is_not_managed",
             "tests/unit/adapters/agents/test_activity_spool.py::test_an_unmanaged_or_malformed_session_starts_no_marker",
             "tests/unit/application/test_notification_policy.py::test_the_same_kind_said_twice_is_one_sentence_carrying_the_newer_words",
             "tests/live/test_opencode_v2.py::test_managed_v2_approval_completion_catalogue_resume_and_usage",
