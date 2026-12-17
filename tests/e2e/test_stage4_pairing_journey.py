@@ -77,6 +77,9 @@ class _NoSessions:
     async def read(self) -> ServiceUse:
         return ServiceUse()
 
+    async def out_of_reach(self) -> ServiceUse:
+        return ServiceUse()
+
 
 def _identity() -> ServiceIdentity:
     return ServiceIdentity(
@@ -316,6 +319,10 @@ async def test_one_status_confirm_redeem_and_revoke_journey_through_both_surface
 
         # Confirm: TUI mints and shows a local-only link once; Telegram redeems its own.
         opening = await _open_action(app, pilot, PairingAction.PAIR_LOCAL)
+        await _wait_modal(app, pilot, OpenCodePairingConfirmModal)
+        assert "pair:local" not in adapter.calls
+        await pilot.press("down")
+        await pilot.press("enter")
         link_modal = await _wait_modal(app, pilot, OpenCodePairingLinkModal)
         rendered = link_modal.rendered_link()
         assert LOCAL in rendered and "local-only link" in rendered
@@ -324,7 +331,11 @@ async def test_one_status_confirm_redeem_and_revoke_journey_through_both_surface
         await asyncio.wait_for(opening, timeout=5)
         await pilot.pause()
 
-        await bot.callback(chat.press(_token(chat.messages[anchor], "Mint local-only link")), None)
+        for _press in ("ask", "confirm"):
+            assert not any("auth/connect" in item["text"] for item in sent)
+            await bot.callback(
+                chat.press(_token(chat.messages[anchor], "Mint local-only link")), None
+            )
         links = [item for item in sent if "auth/connect" in item["text"]]
         assert len(links) == 1
         assert LOCAL in links[0]["text"]

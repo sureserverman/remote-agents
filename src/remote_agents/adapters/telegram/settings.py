@@ -93,21 +93,17 @@ _PAIRING_ACTION_LABELS: dict[PairingAction, str] = {
     action: opencode_pairing_confirm_label(action) for action in PairingAction
 }
 
-_PAIRING_ACTION_CALLBACKS: dict[PairingAction, tuple[str, bool]] = {
-    PairingAction.START_SERVICE: ("pair.start.ask", False),
-    PairingAction.STOP_SERVICE: ("pair.stop.ask", False),
-    PairingAction.PAIR_LOCAL: ("pair.link", True),
-    PairingAction.PAIR_REMOTE: ("pair.remote.ask", False),
-    PairingAction.DISABLE_ROUTE: ("pair.route.ask", False),
-    PairingAction.REVOKE_CLIENTS: ("pair.revoke.ask", False),
-}
-
 _PAIRING_ASK_ACTIONS: dict[str, PairingAction] = {
     "pair.start.ask": PairingAction.START_SERVICE,
     "pair.stop.ask": PairingAction.STOP_SERVICE,
+    "pair.local.ask": PairingAction.PAIR_LOCAL,
     "pair.remote.ask": PairingAction.PAIR_REMOTE,
     "pair.route.ask": PairingAction.DISABLE_ROUTE,
     "pair.revoke.ask": PairingAction.REVOKE_CLIENTS,
+}
+
+_PAIRING_ACTION_CALLBACKS: dict[PairingAction, str] = {
+    action: callback for callback, action in _PAIRING_ASK_ACTIONS.items()
 }
 
 _PAIRING_CONFIRM_ACTIONS: dict[str, PairingAction] = {
@@ -120,6 +116,7 @@ _PAIRING_CONFIRM_ACTIONS: dict[str, PairingAction] = {
 _PAIRING_CONFIRM_CALLBACKS: dict[PairingAction, str] = {
     PairingAction.START_SERVICE: "pair.start.confirm",
     PairingAction.STOP_SERVICE: "pair.stop.confirm",
+    PairingAction.PAIR_LOCAL: "pair.link",
     PairingAction.PAIR_REMOTE: "pair.remote.yes",
     PairingAction.DISABLE_ROUTE: "pair.route.confirm",
     PairingAction.REVOKE_CLIENTS: "pair.revoke.confirm",
@@ -329,12 +326,11 @@ class SettingsScreens(ScreenActions):
         )
         rows: list[tuple[Button, ...]] = []
         for action in opencode_pairing_actions(reading):
-            callback, mutation = _PAIRING_ACTION_CALLBACKS[action]
             rows.append(
                 (
                     Button(
                         _PAIRING_ACTION_LABELS[action],
-                        self._callback(callback, "pair", mutation=mutation),
+                        self._callback(_PAIRING_ACTION_CALLBACKS[action], "pair"),
                     ),
                 )
             )

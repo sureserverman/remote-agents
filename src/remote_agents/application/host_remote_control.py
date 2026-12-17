@@ -324,6 +324,8 @@ class PairingImpact:
     """How many of them are working, a subagent of theirs included."""
     unanswered: tuple[str, ...] = ()
     """The ones that could not say whether they are working."""
+    out_of_reach: tuple[str, ...] | None = ()
+    """The managed sessions a paired client cannot control; None when they could not be read."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -336,7 +338,7 @@ class ServiceUse:
     unknown: tuple[SessionRecord, ...] = ()
     """Those of `sessions` that could not say whether they are working."""
     private: tuple[SessionRecord, ...] = ()
-    """The ones on a server of their own, which a client of the shared service cannot control."""
+    """The ones off the shared service, which a client of it cannot control."""
 
     def signature(self) -> tuple[object, ...]:
         """Everything a confirmation says about them, so it is stale once any of it changed.
@@ -345,7 +347,7 @@ class ServiceUse:
         """
         return tuple(
             tuple(sorted(str(record.session_id) for record in group))
-            for group in (self.sessions, self.working, self.unknown)
+            for group in (self.sessions, self.working, self.unknown, self.private)
         )
 
 
@@ -385,6 +387,31 @@ class SharedServiceUse:
 
     async def read(self) -> ServiceUse | None:
         """None when the sessions cannot all be named, which a caller must not read as none."""
+        placed = await self._placed()
+        if placed is None:
+            return None
+        shared = placed[0]
+        answers = await self._answers(shared, ANSWER_WAIT_SECONDS)
+        asked = tuple(zip(shared, answers, strict=True))
+        return ServiceUse(
+            shared,
+            working=tuple(record for record, answer in asked if answer is True),
+            unknown=tuple(record for record, answer in asked if answer is None),
+        )
+
+    async def out_of_reach(self) -> ServiceUse | None:
+        """Only the sessions a client of the service cannot control. None when unreadable."""
+        placed = await self._placed()
+        return None if placed is None else ServiceUse(private=placed[1])
+
+    async def _placed(
+        self,
+    ) -> tuple[tuple[SessionRecord, ...], tuple[SessionRecord, ...]] | None:
+        """The sessions whose agent may be running: on the shared service, and not on it.
+
+        A session with no record of a server runs its engine in its own pane, which is as far
+        out of a client's reach as a server of its own.
+        """
         try:
             places: dict[SessionId, bool] = {}
             for servers in self._servers.values():
@@ -396,14 +423,10 @@ class SharedServiceUse:
         except Exception:
             _LOG.exception("could not read which sessions use the shared service")
             return None
-        shared = tuple(record for record in records if places.get(record.session_id) is True)
-        answers = await self._answers(shared, ANSWER_WAIT_SECONDS)
-        asked = tuple(zip(shared, answers, strict=True))
-        return ServiceUse(
-            shared,
-            working=tuple(record for record, answer in asked if answer is True),
-            unknown=tuple(record for record, answer in asked if answer is None),
-            private=tuple(record for record in records if places.get(record.session_id) is False),
+        served = [record for record in records if self._servers.get(str(record.profile_id))]
+        return (
+            tuple(record for record in served if places.get(record.session_id) is True),
+            tuple(record for record in served if places.get(record.session_id) is not True),
         )
 
     async def not_back(self, sessions: Sequence[SessionRecord]) -> tuple[SessionRecord, ...]:
@@ -508,12 +531,13 @@ def _impact(
 ) -> PairingImpact:
     impact = _action_impact(action, reading)
     if use is None:
-        return impact
+        return replace(impact, out_of_reach=None)
     return replace(
         impact,
         managed_sessions=len(use.sessions),
         running_turns=len(use.working),
         unanswered=tuple(record.display.rendered for record in use.unknown),
+        out_of_reach=tuple(record.display.rendered for record in use.private),
     )
 
 
@@ -546,6 +570,9 @@ def _action_impact(action: PairingAction, reading: PairingReading) -> PairingImp
         disconnects_clients=True,
     )
 
+
+#: The transitions that hand a client control of the sessions on the service.
+_GRANTS = frozenset({PairingAction.PAIR_LOCAL, PairingAction.PAIR_REMOTE})
 
 #: The transitions that stop or restart the service under whoever is using it.
 _INTERRUPTS = frozenset(
@@ -599,12 +626,15 @@ class HostPairingService:
             if action in {PairingAction.PAIR_REMOTE, PairingAction.REVOKE_CLIENTS}
             else None
         )
-        return self._proposal(action, reading, await self._interrupted(action, reading), cleanup)
+        return self._proposal(action, reading, await self._concerned(action, reading), cleanup)
 
-    async def _interrupted(
-        self, action: PairingAction, reading: PairingReading
-    ) -> ServiceUse | None:
-        """Who this transition interrupts. A service that is not running interrupts nobody."""
+    async def _concerned(self, action: PairingAction, reading: PairingReading) -> ServiceUse | None:
+        """Who this transition interrupts, or who a link it grants cannot reach.
+
+        A service that is not running interrupts nobody.
+        """
+        if action in _GRANTS:
+            return await self._use.out_of_reach()
         if action not in _INTERRUPTS or reading.availability is not ServiceAvailability.SERVING:
             return ServiceUse()
         return await self._use.read()
@@ -731,7 +761,7 @@ class HostPairingService:
             )
         async with self._locks.operation(), self._host_lock:
             current = await self.reading()
-            use = await self._interrupted(proposal.action, current)
+            use = await self._concerned(proposal.action, current)
             if _signature(current, use) != _signature(proposal.reading, proposal.use):
                 return PairingOutcome(
                     action=proposal.action,
@@ -888,6 +918,8 @@ class HostPairingService:
 
 
 def _use_refusal(action: PairingAction, use: ServiceUse | None) -> PairingFailure | None:
+    if action in _GRANTS:
+        return None  # It interrupts nobody, and the confirmation says what it could not read.
     if use is None:
         return PairingFailure.UNREADABLE_STATE
     if action is PairingAction.STOP_SERVICE and use.sessions:
@@ -941,9 +973,9 @@ OPENCODE_PAIRING_STATE_NOTES: dict[PairingState, str] = {
 }
 
 OPENCODE_PAIRING_SCOPE = (
-    "Host scope: host pairing reaches only sessions owned by the shared OpenCode service. "
-    "Managed sessions on owned per-session servers are not reachable from a paired phone; "
-    "managed-phone parity is not proven."
+    "Host scope: a paired client can see every OpenCode session on this host. It can answer "
+    "and send prompts to each one on the shared service, where new managed sessions run. A "
+    "session on a private server may be listed, but an answer sent there does nothing."
 )
 
 OPENCODE_PAIRING_LOCAL_ONLY_NOTE = (
@@ -956,6 +988,14 @@ OPENCODE_PAIRING_GRANT_NOTE = (
     "ended only by revoking paired clients (rotating the service password)."
 )
 
+OPENCODE_PAIRING_LOCAL_CONFIRM = (
+    "Mint a pairing link?\n"
+    "A client paired with it can see every OpenCode session on this host, and can answer "
+    "approvals and send prompts in each one on the shared service, managed sessions included. "
+    "The link expires in five minutes, but a paired client keeps access for about 400 days. "
+    "Only revoking paired clients ends it."
+)
+
 OPENCODE_PAIRING_EXPOSURE_CONFIRM = (
     "Expose this host to the internet?\n"
     "The pairing link works through OpenCode's tunnel. Anyone who opens it can drive every "
@@ -966,8 +1006,9 @@ OPENCODE_PAIRING_EXPOSURE_CONFIRM = (
 
 OPENCODE_PAIRING_START_CONFIRM = (
     "Start the shared OpenCode service?\n"
-    "This starts the machine-wide background service that host pairing uses. It does not move "
-    "managed sessions onto that service and it never overrides a disabled configuration."
+    "This starts the machine-wide background service that new managed sessions and host "
+    "pairing use. It does not move a session that already runs on a private server, and it "
+    "never overrides a disabled configuration."
 )
 
 OPENCODE_PAIRING_STOP_CONFIRM = (
@@ -990,6 +1031,7 @@ OPENCODE_PAIRING_REVOKE_CONFIRM = (
 )
 
 _OPENCODE_CONFIRM_TEXT: dict[PairingAction, str] = {
+    PairingAction.PAIR_LOCAL: OPENCODE_PAIRING_LOCAL_CONFIRM,
     PairingAction.PAIR_REMOTE: OPENCODE_PAIRING_EXPOSURE_CONFIRM,
     PairingAction.START_SERVICE: OPENCODE_PAIRING_START_CONFIRM,
     PairingAction.STOP_SERVICE: OPENCODE_PAIRING_STOP_CONFIRM,
@@ -1079,11 +1121,24 @@ def opencode_pairing_actions(reading: PairingReading | None) -> tuple[PairingAct
 
 
 def opencode_pairing_confirm_text(action: PairingAction, impact: PairingImpact) -> str:
-    """The exact confirmation question for a guarded transition; empty for a local link."""
-    question = _OPENCODE_CONFIRM_TEXT.get(action, "")
+    """The exact confirmation question for a transition, every one of which has one."""
+    question = _OPENCODE_CONFIRM_TEXT[action]
+    if action in _GRANTS:
+        return "\n".join(filter(None, (question, _out_of_reach(impact))))
     if action not in _INTERRUPTS or not impact.interrupts_shared_service:
         return question
     return f"{question}\n{_interruption(impact)}"
+
+
+def _out_of_reach(impact: PairingImpact) -> str:
+    if impact.out_of_reach is None:
+        return "Which managed sessions a paired client cannot control could not be read."
+    if not impact.out_of_reach:
+        return ""
+    return (
+        "A paired client cannot control these managed sessions, because they do not run on the "
+        f"shared service: {', '.join(impact.out_of_reach)}."
+    )
 
 
 def _sessions(count: int) -> str:

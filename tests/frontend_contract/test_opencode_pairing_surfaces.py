@@ -25,6 +25,7 @@ from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens.confirm import (
     OpenCodePairingActionModal,
+    OpenCodePairingConfirmModal,
     OpenCodePairingLinkModal,
 )
 from remote_agents.adapters.tui.screens.dashboard import SETTINGS_KEY
@@ -37,6 +38,7 @@ from remote_agents.application.host_remote_control import (
     OPENCODE_PAIRING_STOP_CONFIRM,
     OPENCODE_PAIRING_TITLE,
     PairingAction,
+    PairingImpact,
     opencode_pairing_actions,
     opencode_pairing_confirm_label,
     opencode_pairing_line,
@@ -169,7 +171,8 @@ async def _tui_facts(pairing: FakeHostPairingService) -> tuple[str, list[str]]:
         return row + "\n" + status, labels
 
 
-async def _telegram_press(pairing, label: str) -> tuple[FakeChat, int, list[dict]]:
+async def _telegram_press(pairing, *labels: str) -> tuple[FakeChat, int, list[dict]]:
+    """Press these buttons in turn, each on the screen the one before it drew."""
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     boundary = _telegram_boundary(pairing)
     sent: list[dict] = []
@@ -181,8 +184,17 @@ async def _telegram_press(pairing, label: str) -> tuple[FakeChat, int, list[dict
     boundary.view.send_apart = send_apart
     await boundary.pair_command(chat.message_update("/pair"), None)
     anchor = chat.content_messages[0].message_id
-    await boundary.callback(chat.press(_button_token(chat.messages[anchor], label)), None)
+    for label in labels:
+        await boundary.callback(chat.press(_button_token(chat.messages[anchor], label)), None)
     return chat, anchor, sent
+
+
+def _links(sent: list[dict]) -> list[str]:
+    return [item["text"] for item in sent if "auth/connect" in item["text"]]
+
+
+def _confirmed(pairing) -> bool:
+    return any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
 
 
 SURFACES = surface_pairs(telegram=_telegram_facts, tui=_tui_facts)
@@ -249,14 +261,14 @@ async def test_both_surfaces_confirm_stop_and_label_a_local_link_only() -> None:
     pairing = FakeHostPairingService(_reading())
     chat, anchor, sent = await _telegram_press(pairing, "Stop shared service")
     assert OPENCODE_PAIRING_STOP_CONFIRM.splitlines()[0] in _plain(chat.messages[anchor].text)
-    await _telegram_boundary(pairing).callback(
-        chat.press(_button_token(chat.messages[anchor], "Cancel")), None
-    )
-    assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
-    assert not any("auth/connect" in item["text"] for item in sent)
+    chat, anchor, sent = await _telegram_press(pairing, "Stop shared service", "Cancel")
+    assert opencode_pairing_line(pairing.current) in _plain(chat.messages[anchor].text)
+    assert not _confirmed(pairing) and _links(sent) == []
 
     local_pairing = FakeHostPairingService(_reading())
-    chat, anchor, sent = await _telegram_press(local_pairing, "Mint local-only link")
+    chat, anchor, sent = await _telegram_press(
+        local_pairing, "Mint local-only link", "Mint local-only link"
+    )
     links = [item for item in sent if "auth/connect" in item["text"]]
     assert len(links) == 1
     text = _plain(links[0]["text"])
@@ -287,7 +299,9 @@ async def test_both_surfaces_confirm_stop_and_label_a_local_link_only() -> None:
             await pilot.press("down")
             await pilot.pause()
         await pilot.press("enter")
-        await pilot.pause()
+        await _until_screen(app, pilot, OpenCodePairingConfirmModal)
+        await pilot.press("down")
+        await pilot.press("enter")
         for _ in range(100):
             await pilot.pause()
             if isinstance(app.screen, OpenCodePairingLinkModal):
@@ -303,3 +317,54 @@ async def test_both_surfaces_confirm_stop_and_label_a_local_link_only() -> None:
         await asyncio.wait_for(pressing, timeout=5)
         await pilot.pause()
         assert all(tui_pairing.local_link not in said for said in announcements(app))
+
+
+async def _until_screen(app, pilot, kind) -> None:
+    for _ in range(100):
+        await pilot.pause()
+        if isinstance(app.screen, kind):
+            return
+    raise AssertionError(f"never reached {kind.__name__}")
+
+
+async def _asked_on_telegram(pairing: FakeHostPairingService) -> str:
+    chat, anchor, sent = await _telegram_press(pairing, "Mint local-only link")
+    asked = _plain(chat.messages[anchor].text)
+    assert not _confirmed(pairing) and _links(sent) == []
+    _chat, _anchor, sent = await _telegram_press(pairing, "Mint local-only link", "Cancel")
+    assert _links(sent) == []
+    return asked
+
+
+async def _asked_in_the_tui(pairing: FakeHostPairingService) -> str:
+    app = RemoteAgentsTui(_tui_context(pairing))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press(SETTINGS_KEY)
+        await pilot.pause()
+        pressing = asyncio.create_task(app.screen.confirm_opencode_pairing())
+        await _until_screen(app, pilot, OpenCodePairingActionModal)
+        app.screen.dismiss(PairingAction.PAIR_LOCAL)
+        await _until_screen(app, pilot, OpenCodePairingConfirmModal)
+        asked = app.screen._question
+        assert not _confirmed(pairing)
+        # Enter on the resting choice, which is Cancel.
+        await pilot.press("enter")
+        await asyncio.wait_for(pressing, timeout=5)
+        await pilot.pause()
+        assert not isinstance(app.screen, OpenCodePairingLinkModal)
+    return asked
+
+
+@pytest.mark.parametrize(
+    "surface,asked", surface_pairs(telegram=_asked_on_telegram, tui=_asked_in_the_tui)
+)
+async def test_both_surfaces_say_what_a_link_grants_before_one_exists(surface: str, asked) -> None:
+    pairing = FakeHostPairingService(_reading())
+    pairing.impact = PairingImpact(out_of_reach=("demo - opencode - #1",))
+
+    said = await asked(pairing)
+
+    assert "every OpenCode session on this host" in said, surface
+    assert "demo - opencode - #1" in said, surface
+    assert not _confirmed(pairing), "Cancel minted a link"

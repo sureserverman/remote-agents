@@ -596,9 +596,10 @@ async def test_the_default_pair_screen_withholds_remote_exposure_and_keeps_local
             for button in row
         ]
         assert not any("Expose and pair" in label for label in labels)
-        await boundary.callback(
-            chat.press(token(chat.messages[anchor], "Mint local-only link")), None
-        )
+        for _press in ("ask", "confirm"):
+            await boundary.callback(
+                chat.press(token(chat.messages[anchor], "Mint local-only link")), None
+            )
 
     links = [item for item in sent if "auth/connect" in item["text"]]
     assert len(links) == 1 and secret_link in links[0]["text"]

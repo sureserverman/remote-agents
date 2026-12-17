@@ -127,7 +127,8 @@ async def test_a_pairing_link_goes_out_protected_and_is_never_edited(tmp_path) -
     boundary.view.send_apart = send_apart
     await boundary.pair_command(chat.message_update("/pair"), None)
     anchor = chat.content_messages[0].message_id
-    await boundary.callback(chat.press(_token(chat.messages[anchor], "local-only link")), None)
+    for _press in ("ask", "confirm"):
+        await boundary.callback(chat.press(_token(chat.messages[anchor], "local-only link")), None)
 
     links = [item for item in sent if "auth/connect" in item["text"]]
     assert len(links) == 1

@@ -207,6 +207,8 @@ async def test_a_local_link_is_sent_once_protected_and_labelled_local_only() -> 
     anchor = await _pair_screen(chat, boundary)
 
     await boundary.callback(chat.press(_token(chat.messages[anchor], "local-only link")), None)
+    assert not any("auth/connect" in item["text"] for item in sent_messages), "it only asks"
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "local-only link")), None)
 
     links = [item for item in sent_messages if "auth/connect" in item["text"]]
     assert len(links) == 1, "one press, one link"
@@ -339,6 +341,24 @@ async def test_a_stale_confirmation_never_runs_even_when_the_action_remains_allo
         None,
     )
     assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in serving.calls)
+    assert "changed since this screen was drawn" in unescape(chat.messages[anchor].text)
+    assert not any("auth/connect" in item["text"] for item in sent)
+
+
+async def test_a_local_link_whose_confirmation_went_stale_is_not_minted() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    pairing = FakeHostPairingService(fake_pairing_reading())
+    boundary = _boundary(pairing)
+    sent = _record_apart(boundary)
+    anchor = await _pair_screen(chat, boundary)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "local-only link")), None)
+    identity = pairing.current.identity
+    assert identity is not None
+    pairing.current = replace(pairing.current, identity=replace(identity, pid=identity.pid + 1))
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "local-only link")), None)
+
+    assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
     assert "changed since this screen was drawn" in unescape(chat.messages[anchor].text)
     assert not any("auth/connect" in item["text"] for item in sent)
 

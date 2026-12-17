@@ -1257,13 +1257,8 @@ async def test_starting_the_shared_service_confirms_separately_and_runs_once() -
         modal = app.screen
         assert isinstance(modal, OpenCodePairingConfirmModal)
         assert modal._question.startswith("Start the shared OpenCode service?")
-        assert (
-            modal._question.endswith(
-                "does not move managed sessions onto that service and it never overrides a "
-                "disabled configuration."
-            )
-            or "never overrides a disabled configuration" in modal._question
-        )
+        assert "new managed sessions" in modal._question
+        assert "never overrides a disabled configuration" in modal._question
         await pilot.press("escape")
         await asyncio.wait_for(opening, timeout=5)
         await pilot.pause()
@@ -1353,6 +1348,13 @@ async def test_a_local_link_modal_is_local_only_and_not_a_phone_connection() -> 
         await _open_settings(app, pilot)
         opening = await _open_opencode_actions(app, pilot)
         await _choose_action(app, pilot, PairingAction.PAIR_LOCAL)
+        await _until(
+            lambda: isinstance(app.screen, OpenCodePairingConfirmModal),
+            why="the question a link is minted after",
+        )
+        assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
+        await pilot.press("down")
+        await pilot.press("enter")
         await _until(
             lambda: isinstance(app.screen, OpenCodePairingLinkModal),
             why="the local-only link modal",

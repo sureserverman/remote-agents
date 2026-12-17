@@ -36,6 +36,7 @@ from remote_agents.application.host_remote_control import (
     HostRemoteControlService,
     PairCommand,
     PairingAction,
+    PairingImpact,
     ServiceUse,
     SharedServiceUse,
     opencode_pairing_actions,
@@ -629,6 +630,10 @@ class FakeUse:
 
     async def read(self) -> ServiceUse | None:
         return self.uses.pop(0) if len(self.uses) > 1 else self.uses[0]
+
+    async def out_of_reach(self) -> ServiceUse | None:
+        found = await self.read()
+        return None if found is None else ServiceUse(private=found.private)
 
     async def not_back(self, sessions) -> tuple:
         self.asked.append(tuple(sessions))
@@ -1232,12 +1237,20 @@ class _Control:
         return answer
 
 
-_NAMED = {name: _session(name) for name in ("busy", "idle", "odd", "private", "ended", "kept")}
+_NAMED = {
+    name: _session(name)
+    for name in ("busy", "idle", "odd", "private", "unrecorded", "other", "ended", "kept")
+}
+_NAMED["other"].profile_id = "other"
 for _name, _record in _NAMED.items():
     _record.state = {"ended": SessionState.ENDED, "kept": SessionState.PRESERVED}.get(
         _name, SessionState.RUNNING
     )
-_PLACES = {record.session_id: name != "private" for name, record in _NAMED.items()}
+_PLACES = {
+    record.session_id: name != "private"
+    for name, record in _NAMED.items()
+    if name not in {"unrecorded", "other"}
+}
 
 
 def _use(places=_PLACES, *, broken: bool = False, **answers) -> SharedServiceUse:  # noqa: ANN001, ANN003
@@ -1257,7 +1270,7 @@ async def test_the_sessions_counted_are_the_running_ones_on_the_shared_service()
     assert named == {"busy", "idle", "odd"}, "an ended or exited session restarts nothing"
     assert [record.display.rendered for record in use.working] == ["busy"]
     assert [record.display.rendered for record in use.unknown] == ["odd"]
-    assert [record.display.rendered for record in use.private] == ["private"]
+    assert use.private == ()
 
 
 async def test_a_session_whose_provider_fails_is_unknown_and_not_idle() -> None:
@@ -1316,3 +1329,56 @@ async def test_a_service_that_hangs_costs_one_wait_however_many_sessions_there_a
     assert read is not None and len(read.unknown) == len(read.sessions) == 3
     assert await use.not_back(read.sessions) == read.sessions
     assert time.monotonic() - started < 0.55, "the sessions were asked one after another"
+
+
+async def test_the_sessions_out_of_reach_are_the_running_ones_off_the_service() -> None:
+    """One with no server record runs its engine in its own pane, so no client reaches it."""
+    use = await _use().out_of_reach()
+
+    assert use is not None and use.sessions == use.working == use.unknown == ()
+    named = [record.display.rendered for record in use.private]
+    assert named == ["private", "unrecorded"], "another provider's sessions are not its own"
+    assert await _use(None).out_of_reach() is None
+
+
+async def test_a_link_is_confirmed_with_what_it_grants_and_what_it_cannot_reach() -> None:
+    fake = FakePairing(_serving())
+    service, store = _pairing_service(fake, use=FakeUse(ServiceUse(private=(_A,))))
+
+    proposal = await service.propose(PairingAction.PAIR_LOCAL)
+    said = opencode_pairing_confirm_text(PairingAction.PAIR_LOCAL, proposal.impact)
+
+    assert "every OpenCode session on this host" in said and "400 days" in said
+    assert "cannot control" in said and "project - a" in said
+    assert (_mutations(fake), store.claims) == ([], set())
+
+
+async def test_a_link_says_when_the_sessions_it_cannot_reach_are_unread() -> None:
+    service, _ = _pairing_service(FakePairing(_serving()), use=FakeUse(None))
+
+    proposal = await service.propose(PairingAction.PAIR_LOCAL)
+
+    assert proposal.allowed
+    said = opencode_pairing_confirm_text(PairingAction.PAIR_LOCAL, proposal.impact)
+    assert "could not be read" in said
+    service, _ = _pairing_service(FakePairing(_serving()))
+    proposal = await service.propose(PairingAction.PAIR_LOCAL)
+    said = opencode_pairing_confirm_text(PairingAction.PAIR_LOCAL, proposal.impact)
+    assert "could not be read" not in said and "cannot control" not in said
+
+
+@pytest.mark.parametrize("now", (ServiceUse(), ServiceUse(private=(_A, _B)), None))
+async def test_a_link_is_not_minted_once_its_confirmation_names_the_wrong_sessions(now) -> None:
+    fake = FakePairing(_serving())
+    service, store = _pairing_service(fake, use=FakeUse(ServiceUse(private=(_A,)), now))
+
+    proposal = await service.propose(PairingAction.PAIR_LOCAL)
+    outcome = await service.confirm(proposal, idempotency_key="k", confirmed=True)
+
+    assert (outcome.refusal, outcome.link) == (PairingFailure.STALE_STATE, None)
+    assert (_mutations(fake), store.claims) == ([], set())
+
+
+def test_every_transition_has_a_question_of_its_own() -> None:
+    questions = {opencode_pairing_confirm_text(a, PairingImpact()) for a in PairingAction}
+    assert len(questions) == len(PairingAction) and "" not in questions

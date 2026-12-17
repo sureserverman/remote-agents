@@ -1023,22 +1023,19 @@ class SettingsScreen(ChoiceScreen):
                 self._draw_settings_rows()
                 self.announce(opencode_pairing_result_text(proposal))
                 return
-            if action is not PairingAction.PAIR_LOCAL:
-                try:
-                    confirmed = await self.tui.ask_to_confirm(
-                        OpenCodePairingConfirmModal(
-                            opencode_pairing_confirm_text(action, proposal.impact),
-                            opencode_pairing_confirm_label(action),
-                        )
+            try:
+                confirmed = await self.tui.ask_to_confirm(
+                    OpenCodePairingConfirmModal(
+                        opencode_pairing_confirm_text(action, proposal.impact),
+                        opencode_pairing_confirm_label(action),
                     )
-                except Exception as error:
-                    _LOG.exception("the OpenCode pairing confirmation could not be shown")
-                    self.announce(
-                        f"The confirmation could not be shown: {error} Nothing was changed."
-                    )
-                    return
-                if not confirmed:
-                    return
+                )
+            except Exception as error:
+                _LOG.exception("the OpenCode pairing confirmation could not be shown")
+                self.announce(f"The confirmation could not be shown: {error} Nothing was changed.")
+                return
+            if not confirmed:
+                return
             try:
                 async with self.awaiting(f"Updating {OPENCODE_PAIRING_TITLE}…"):
                     outcome = await pairing.confirm(

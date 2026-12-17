@@ -426,6 +426,7 @@ class FakeHostPairingService:
         self.propose_refusals: dict[PairingAction, PairingFailure] = {}
         self.confirm_refusals: dict[PairingAction, PairingFailure] = {}
         self.cleanup = True
+        self.impact = PairingImpact()
 
     async def reading(self) -> PairingReading:
         self.calls.append("reading")
@@ -446,7 +447,7 @@ class FakeHostPairingService:
                 refusal = PairingFailure.DISABLED_CONFIGURATION
         return PairingProposal(
             action=action,
-            impact=PairingImpact(),
+            impact=self.impact,
             reading=self.current,
             allowed=refusal is None,
             refusal=refusal,

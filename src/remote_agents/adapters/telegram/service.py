@@ -1976,7 +1976,7 @@ class PrivateBotBoundary:
         token: str,
         message_id: int,
         remote: bool,
-        snapshot: str = "",
+        snapshot: str,
     ) -> None:
         """Mint one OpenCode link and send it once, apart from every remembered screen.
 
@@ -2001,7 +2001,7 @@ class PrivateBotBoundary:
             return
         chosen = PairingAction.PAIR_REMOTE if remote else PairingAction.PAIR_LOCAL
         proposal = await pairing.propose(chosen)
-        if remote and (not snapshot or snapshot != opencode_pairing_state_key(proposal)):
+        if snapshot != opencode_pairing_state_key(proposal):
             await self._render(
                 query,
                 _reply_arguments(
