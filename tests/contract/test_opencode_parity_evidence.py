@@ -87,7 +87,19 @@ def repo(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
     restored = _commit(root, "restored relevant file")
     tree = _git(root, "rev-parse", f"{revision}^{{tree}}")
     orphan = subprocess.check_output(
-        ["git", "-C", str(root), "commit-tree", tree, "-m", "orphan"],
+        [
+            "git",
+            "-C",
+            str(root),
+            "-c",
+            "user.name=Parity Test",
+            "-c",
+            "user.email=parity@example.invalid",
+            "commit-tree",
+            tree,
+            "-m",
+            "orphan",
+        ],
         text=True,
         timeout=30,
     ).strip()
