@@ -1,12 +1,14 @@
-"""A provider server this service starts for one managed session and owns.
+"""The provider server one managed session's turns run in, owned by this service or shared.
 
 Some agents run their turns in a process outside the pane: Codex in its shared app-server
 daemon, and OpenCode 2 either in the shared background service or in a private server. Where
 the pane is only a client, the pane cannot be asked what the agent is doing, and it cannot be
 told to answer an ask -- both live on the server.
 
-This port is the narrow part of owning one: an address and a credential for a session, kept
-alive across a pane restart and stopped with the session. It says nothing about which program
+This port is the narrow part of using one: an address and a credential for a session. A server
+this service owns is kept alive across a pane restart and stopped with the session. A shared
+one belongs to the provider and the owner, so what starts and stops here is only the session's
+place on it. It says nothing about which program
 is behind it, what it speaks, or how many the host could run; each vertical implements it.
 """
 
@@ -23,11 +25,12 @@ from remote_agents.domain.models import SessionId
 
 @dataclass(frozen=True, slots=True)
 class AgentServerAddress:
-    """Where an owned server listens, and the credential that reaches it.
+    """Where a session's server listens, and the credential that reaches it.
 
-    Both halves are runtime facts, not configuration: the port is chosen when the server starts
-    and the password is minted with it, so neither is ever read from the operator's files. The
-    password is a secret and is never written to a log, a notification or a decision record.
+    Both halves are runtime facts, not configuration. For an owned server the port is chosen and
+    the password minted when it starts; for a shared one both are read from the record the
+    provider's running server keeps. The password is a secret and is never written to a log, a
+    notification or a decision record.
     """
 
     base_url: str
@@ -63,21 +66,20 @@ class ServerHold(Enum):
 
 
 class AgentServers(Protocol):
-    """One provider's owned servers, keyed by the managed session that owns them."""
+    """One provider's servers, keyed by the managed session whose turns they run."""
 
     async def ensure(
         self, session_id: SessionId, folder: Path, environment: Mapping[str, str]
     ) -> AgentServerAddress | None:
         """An address listening for this session, starting one when none answers.
 
-        `environment` is the launch's own: the server is where an agent's hooks run, so the
-        identity that tells those hooks which session they belong to has to be in the
-        server's environment, not only in the pane's. It is also where the credential is
-        returned from -- as a value, never a stored secret.
+        `environment` is the launch's own: an owned server is where an agent's hooks run, so
+        the identity that tells those hooks which session they belong to has to be in the
+        server's environment, not only in the pane's. A shared server never receives it: it
+        runs other sessions too, and only the conversation is read from it here.
 
-        Returns None when no server could be brought up; the caller then launches the pane
-        the way it did before this port existed, so a provider that cannot be served still
-        starts rather than failing the launch.
+        Returns None when no server could be verified. The caller holds the launch rather than
+        opening a pane on an engine nobody tracks.
         """
         ...
 
@@ -95,7 +97,10 @@ class AgentServers(Protocol):
         ...
 
     async def stop(self, session_id: SessionId) -> None:
-        """Stop this session's server and forget it; a session with none is a no-op."""
+        """Stop this session's server and forget it; a session with none is a no-op.
+
+        A shared server is left running: only the session's place on it is given up.
+        """
         ...
 
     def set_work_probe(self, probe: Callable[[SessionId], Awaitable[bool | None]]) -> None:
@@ -108,7 +113,7 @@ class AgentServers(Protocol):
         ...
 
     async def sweep(self, live: Collection[SessionId] | None) -> None:
-        """Stop servers whose session is not among `live`, after a grace period.
+        """Do what `stop` does for sessions not among `live`, after a grace period.
 
         `None` means the caller could not take a trustworthy inventory, and answers "do
         nothing": an empty set from a failed read would stop every server on the host.

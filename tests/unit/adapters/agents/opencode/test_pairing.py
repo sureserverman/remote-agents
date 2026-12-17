@@ -1020,3 +1020,52 @@ async def test_local_pairing_refuses_unverified_link_origin(layout):
             return _serving_handler(settings, state)(argv, env)
 
         assert await _pairing(settings, state, Runner(handler=handle)).pair(remote=False) is None
+
+
+@pytest.mark.parametrize(
+    ("holds", "availability"),
+    [
+        (False, ServiceAvailability.FOREIGN_LISTENER),
+        (None, ServiceAvailability.UNREADABLE),
+    ],
+)
+async def test_the_password_stays_here_unless_the_service_holds_its_port(
+    layout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, holds, availability
+) -> None:
+    settings, state = layout
+    _write(settings, {"disabled": False})
+    _write(state, _state_document())
+    monkeypatch.setattr(pairing_module, "holds_listener", lambda *_args: holds)
+
+    def sent(*_args: object) -> None:
+        raise AssertionError("the password was sent")
+
+    monkeypatch.setattr(pairing_module.urllib.request, "build_opener", sent)
+    pairing = _pairing(
+        settings, state, Runner(handler=lambda argv, env: (0, f"{_URL}\n"), listening=True)
+    )
+    pairing.probe = None
+
+    assert (await pairing.reading()).availability is availability
+
+
+@pytest.mark.parametrize("outcome", list(pairing_module._ProbeOutcome))
+async def test_only_a_refusal_by_the_service_proves_the_old_password_is_revoked(
+    layout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, outcome
+) -> None:
+    settings, state = layout
+    _write(settings, {"disabled": False, "password": "old-password"})
+    _write(state, _state_document(password="old-password"))
+    runner = Runner(handler=lambda argv, env: _revoke_handler(argv, env, settings, state))
+    pairing = _pairing(settings, state, runner)
+    pairing.probe = None
+
+    def probed(_url: str, password: str, *_rest: object):
+        current = json.loads(state.read_text())["password"]
+        return pairing_module._ProbeOutcome.VERIFIED if password == current else outcome
+
+    monkeypatch.setattr(pairing_module, "_probe_identity_sync", probed)
+
+    revoked = await pairing.revoke_clients()
+
+    assert revoked is (outcome is pairing_module._ProbeOutcome.REJECTED)

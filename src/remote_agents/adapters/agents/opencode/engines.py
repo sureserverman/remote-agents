@@ -10,21 +10,35 @@ run on a private server, with their pending requests. Answering such a copy is a
 settles nothing (`docs/acceptance-opencode-pairing-scope.md`).
 
 **One conversation has one engine.** Whenever the records cannot rule out a second one, the
-launch is held and the reason kept for the surface to word.
+launch is held and the reason kept for the surface to word. The choice and the launch happen
+under one lock across processes: each engine locks only its own records, so two launches could
+otherwise choose differently before either had written anything.
 """
 
 from __future__ import annotations
 
+import contextlib
+import logging
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from remote_agents.adapters.agents.opencode.pairing import OpenCodePairing
-from remote_agents.adapters.agents.opencode.server import _CONVERSATION_VARIABLE, OpenCodeServer
-from remote_agents.adapters.agents.opencode.shared import SharedOpenCodeServers
+from remote_agents.adapters.agents.opencode.server import (
+    _CONVERSATION_VARIABLE,
+    OpenCodeServer,
+    _file_lock,
+)
+from remote_agents.adapters.agents.opencode.shared import (
+    BINDINGS_DIRECTORY,
+    SharedOpenCodeServers,
+)
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_server import AgentServerAddress, ServerHold
 from remote_agents.ports.host_pairing import ServiceAvailability, ServiceConfiguration
+from remote_agents.ports.private_directory import open_private_directory
+
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass
@@ -66,13 +80,42 @@ class OpenCodeEngines:
     ) -> AgentServerAddress | None:
         self._holds.pop(session_id, None)
         conversation = environment.get(_CONVERSATION_VARIABLE, "")
+        async with self._launching() as locked:
+            if not locked:
+                _LOG.error("could not lock the OpenCode launches; holding %s", session_id)
+                self._holds[session_id] = ServerHold.UNREADABLE
+                return None
+            return await self._ensure(session_id, conversation, folder, environment)
+
+    @contextlib.asynccontextmanager
+    async def _launching(self):
+        """One launch at a time on this host. Yields False when that cannot be had."""
+        directory = open_private_directory(self.shared.state_directory / BINDINGS_DIRECTORY)
+        if directory is None:
+            yield False
+            return
+        async with contextlib.AsyncExitStack() as stack:
+            try:
+                await stack.enter_async_context(_file_lock(directory / ".launch.lock"))
+            except OSError:
+                yield False
+                return
+            yield True
+
+    async def _ensure(
+        self,
+        session_id: SessionId,
+        conversation: str,
+        folder: Path,
+        environment: Mapping[str, str],
+    ) -> AgentServerAddress | None:
         chosen = await self._choose(session_id, conversation)
         if isinstance(chosen, ServerHold):
             self._holds[session_id] = chosen
             return None
         address = await chosen.ensure(session_id, folder, environment)
         if address is None:
-            taken = chosen is self.shared and self.shared.holds(conversation)
+            taken = chosen is self.shared and self.shared.holds(conversation, besides=session_id)
             self._holds[session_id] = ServerHold.CONFLICT if taken else ServerHold.UNREADABLE
         return address
 

@@ -27,7 +27,6 @@ from remote_agents.adapters.agents.opencode.shared import SharedOpenCodeServers
 from remote_agents.adapters.agents.opencode.usage import OpenCodeAccountLimitsReader
 from remote_agents.adapters.agents.turn_markers import FileConversationOwners
 from remote_agents.domain.models import SessionId
-from remote_agents.ports.agent_server import AgentServerAddress
 from remote_agents.ports.agent_usage import LimitsAbsence
 
 _VERSION = "2.5.1"
@@ -309,6 +308,17 @@ async def test_a_launch_must_name_its_conversation_and_keep_it(tmp_path, service
     assert await servers.conversation(session) == "ses_one"
 
 
+async def test_a_launch_that_is_not_allowed_does_not_start_the_service(
+    tmp_path, service, folder
+) -> None:
+    servers = _servers(tmp_path, service)
+    await servers.ensure(SessionId.new(), folder, _launch())
+    service.end()
+
+    assert await servers.ensure(SessionId.new(), folder, _launch()) is None
+    assert service.starts == 1
+
+
 async def test_a_conversation_already_bound_elsewhere_is_held(tmp_path, service, folder) -> None:
     first, second = SessionId.new(), SessionId.new()
     servers = _servers(tmp_path, service)
@@ -453,7 +463,3 @@ async def test_a_public_state_directory_holds_the_launch(tmp_path, service, fold
     assert await _servers(tmp_path, service).ensure(SessionId.new(), folder, _launch()) is None
     assert list(elsewhere.iterdir()) == []
     shutil.rmtree(elsewhere)
-
-
-def test_an_address_without_an_instance_is_unchanged() -> None:
-    assert AgentServerAddress("http://127.0.0.1:1", "pw").instance == ""

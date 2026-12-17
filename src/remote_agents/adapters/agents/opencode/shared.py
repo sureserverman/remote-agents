@@ -136,11 +136,11 @@ class SharedOpenCodeServers:
         """Whether this session has a binding, readable or not."""
         return os.path.lexists(self._path(session_id))
 
-    def holds(self, conversation: str) -> bool | None:
-        """Whether any session is bound to this conversation, or None if a binding is unreadable."""
+    def holds(self, conversation: str, besides: SessionId | None = None) -> bool | None:
+        """Whether a session, `besides` one, is bound to it. None if a binding is unreadable."""
         if not os.path.lexists(self._directory):
             return False
-        bindings = self._others(None)
+        bindings = self._others(besides)
         if bindings is None:
             return None
         return any(binding.conversation == conversation for binding in bindings)
@@ -160,6 +160,15 @@ class SharedOpenCodeServers:
                 return None
             found.append(binding)
         return found
+
+    def _allows(self, session_id: SessionId, wanted: Binding) -> bool:
+        """Whether nothing recorded stands against this session taking this conversation."""
+        path = self._path(session_id)
+        return (
+            self.holds(wanted.conversation, besides=session_id) is False
+            and (not os.path.lexists(path) or _read(path) == wanted)
+            and self._owners.owner(wanted.conversation) in (None, str(session_id))
+        )
 
     def _release(self, session_id: SessionId) -> None:
         """Forget one session: its binding, and the conversation if it is still its owner's."""
@@ -185,6 +194,11 @@ class SharedOpenCodeServers:
         if conversation is None or identity is None:
             return None
         wanted = Binding(conversation, str(folder), identity)
+        # Asked again under the lock, which decides. This one keeps a launch that will be
+        # refused from starting the owner's service.
+        if not self._allows(session_id, wanted):
+            _LOG.error("the OpenCode bindings do not allow %s its conversation", session_id)
+            return None
         try:
             if not await self.pairing.enable():
                 return None
@@ -195,15 +209,8 @@ class SharedOpenCodeServers:
             if not locked:
                 _LOG.error("could not lock the OpenCode bindings; holding %s", session_id)
                 return None
-            path = self._path(session_id)
-            fresh = not os.path.lexists(path)
-            others = self._others(session_id)
-            if (
-                others is None
-                or any(other.conversation == conversation for other in others)
-                or (not fresh and _read(path) != wanted)
-                or self._owners.owner(conversation) not in (None, str(session_id))
-            ):
+            fresh = not self.binds(session_id)
+            if not self._allows(session_id, wanted):
                 _LOG.error("the OpenCode bindings do not allow %s its conversation", session_id)
                 return None
             # Written again on a relaunch too: a new file is what keeps a sweep off it.

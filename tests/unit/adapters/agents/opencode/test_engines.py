@@ -7,6 +7,7 @@ between (records, bindings, owner files, locks) is what production runs.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -38,6 +39,7 @@ class Host:
         self.commands: list[tuple[str, ...]] = []
         self.serving = False
         self.listener = False
+        self.startable = True
         self.settings = tmp_path / "home" / ".config" / "opencode" / "service.json"
         self.record = tmp_path / "home" / ".local" / "state" / "opencode" / "service.json"
         for path in (self.settings, self.record):
@@ -48,7 +50,7 @@ class Host:
 
         async def run(argv, environment):  # noqa: ANN001 - test double
             self.commands.append(argv[1:])
-            if argv[1:] == ("service", "start"):
+            if argv[1:] == ("service", "start") and self.startable:
                 self.serve()
             return 0, _URL if self.serving else "stopped"
 
@@ -311,3 +313,48 @@ def test_opencode_1_gets_no_engine(tmp_path, version) -> None:
     context = SimpleNamespace(version=version, state_directory=tmp_path)
 
     assert descriptor().runtime.servers(context) is None
+
+
+async def test_a_service_that_will_not_start_is_not_called_a_conflict(host) -> None:
+    """The session's own binding survives a reboot; it conflicts with nothing."""
+    session = SessionId.new()
+    await host.launch(session)
+    host.serving = False
+    host.startable = False
+
+    assert await host.launch(session) is None
+    assert host.engines.held(session) is ServerHold.UNREADABLE
+
+
+async def test_two_processes_choosing_at_once_settle_on_one_engine(host) -> None:
+    """One reads "switched off", the owner switches it on, and the other launches meanwhile."""
+    first, second = SessionId.new(), SessionId.new()
+    other = OpenCodeEngines(
+        host.private,
+        SharedOpenCodeServers(host.engines.pairing, host.state),
+        host.engines.pairing,
+    )
+    host.configure(disabled=True)
+    chosen, release = asyncio.Event(), asyncio.Event()
+    choose = host.engines._choose
+
+    async def slow(session: SessionId, conversation: str):
+        answer = await choose(session, conversation)
+        chosen.set()
+        await release.wait()
+        return answer
+
+    host.engines._choose = slow
+    launching = asyncio.create_task(host.launch(first))
+    await chosen.wait()
+    host.configure(disabled=False)
+    racing = asyncio.create_task(
+        other.ensure(second, host.folder, {"REMOTE_AGENTS_OPENCODE_SESSION": "ses_one"})
+    )
+    await asyncio.sleep(0.3)
+    release.set()
+    addresses = await asyncio.gather(launching, racing)
+
+    engines = {address.base_url for address in addresses if address is not None}
+    assert len(engines) == 1
+    assert not (await host.private.serves("ses_one") and host.shared.holds("ses_one"))

@@ -768,7 +768,10 @@ def _probe_identity_sync(
     if address is None:
         # Never put the service password on the wire to a non-loopback address.
         return _ProbeOutcome.REJECTED
-    if not holds_listener(expected_pid, *address):
+    holds = holds_listener(expected_pid, *address)
+    if holds is None:
+        return _ProbeOutcome.UNREACHABLE
+    if not holds:
         return _ProbeOutcome.NOT_ASKED
     credential = base64.b64encode(f"opencode:{password}".encode()).decode()
     request = urllib.request.Request(

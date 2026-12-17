@@ -879,3 +879,60 @@ async def test_same_name_replacement_folder_cannot_adopt_a_running_root(tmp_path
     previous.rename(project)
     assert await server.ensure(SessionId.new(), project, root)
     assert len(spawned) == 1
+
+
+def test_a_clock_correction_does_not_change_who_a_process_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """psutil reports start times on the wall clock, which the network time service moves."""
+    import psutil
+
+    before = server_module.process_identity(os.getpid())
+    wall_clock = psutil.Process().create_time()
+    module = psutil._psplatform
+    if not hasattr(module, "boot_time"):
+        pytest.skip("this platform's start times do not derive from the boot time")
+    real = module.boot_time
+    monkeypatch.setattr(module, "boot_time", lambda: real() + 5)
+
+    assert psutil.Process().create_time() != wall_clock, "the clock did not move"
+    assert before is not None
+    assert server_module.process_identity(os.getpid()) == before
+
+
+@pytest.mark.parametrize(
+    ("state", "served"),
+    [("live", True), ("gone", False), ("another process", None), ("unreadable", None)],
+)
+async def test_whether_a_live_private_server_holds_a_conversation(
+    tmp_path: Path, state: str, served: bool | None
+) -> None:
+    server, world = _server(tmp_path)
+    session = SessionId.new()
+    assert await server.serves("ses_one") is False
+    await server.ensure(session, tmp_path, {"REMOTE_AGENTS_OPENCODE_SESSION": "ses_one"})
+    if state == "gone":
+        world.processes.clear()
+    elif state == "another process":
+        world.start(created=900.0)
+    elif state == "unreadable":
+        server._path(session).write_text("{", encoding="utf-8")
+
+    assert await server.serves("ses_one") is served
+    assert server.records(session)
+    assert not server.records(SessionId.new())
+
+
+@pytest.mark.parametrize(("failure", "answer"), [("NoSuchProcess", False), ("AccessDenied", None)])
+def test_a_listener_that_cannot_be_checked_is_not_called_a_stranger(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, failure, answer
+) -> None:
+    import psutil
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise getattr(psutil, failure)(os.getpid())
+
+    monkeypatch.setattr(psutil.Process, "net_connections", refuse)
+
+    assert server_module.holds_listener(os.getpid(), "127.0.0.1", 1) is answer
+    assert (failure in caplog.text) is (answer is None)

@@ -186,25 +186,31 @@ def process_identity(pid: int) -> ProcessIdentity | None:
     psutil rather than `/proc`, so a macOS host answers the same question the same way; a
     process this user may not inspect answers None, which refrains from signalling rather than
     guessing.
+
+    The start time is the monotonic one. psutil's public `create_time` is on the wall clock, so
+    a correction by the network time service would make a running server look like another
+    process. Only its platform layer offers the other, and the psutil version is pinned.
     """
     try:
         import psutil
 
         process = psutil.Process(pid)
-        return ProcessIdentity(pid, process.create_time(), process.exe(), process.username())
+        created = process._proc.create_time(monotonic=True)
+        return ProcessIdentity(pid, created, process.exe(), process.username())
     except Exception:
         return None
 
 
-def holds_listener(pid: int, host: str, port: int) -> bool:
+def holds_listener(pid: int, host: str, port: int) -> bool | None:
     """Whether this very process, run by this user, is what listens on the address.
 
     Asked before a recorded credential is sent: a record outlives its process, and by then the
-    pid, the port or both can belong to somebody else.
+    pid, the port or both can belong to somebody else. None when it could not be checked, which
+    sends nothing either but accuses nobody of taking the port.
     """
-    try:
-        import psutil
+    import psutil
 
+    try:
         process = psutil.Process(pid)
         return process.username() == psutil.Process().username() and any(
             connection.status == psutil.CONN_LISTEN
@@ -212,8 +218,11 @@ def holds_listener(pid: int, host: str, port: int) -> bool:
             and (host == "localhost" or connection.laddr.ip in (host, "0.0.0.0", "::"))  # noqa: S104
             for connection in process.net_connections(kind="tcp")
         )
-    except Exception:
+    except psutil.NoSuchProcess:
         return False
+    except Exception as error:
+        _LOG.warning("could not check which process listens: %s", type(error).__name__)
+        return None
 
 
 def _alive(pid: int) -> bool:

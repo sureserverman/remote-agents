@@ -360,7 +360,7 @@ class OpenCodeAccountLimitsReader:
         state_path: Path | None = None,
         transport: Transport | None = None,
         now: object = None,
-        listens: Callable[[int, str, int], bool] = holds_listener,
+        listens: Callable[[int, str, int], bool | None] = holds_listener,
     ) -> None:
         self._home = home if home is not None else Path.home()
         self._state_path = state_path
@@ -429,7 +429,9 @@ class OpenCodeAccountLimitsReader:
         address = AgentServerAddress(str(record["url"]).rstrip("/"), str(record["password"]))
         parsed = urlparse(address.base_url)
         if not self._listens(int(record["pid"]), parsed.hostname or "", parsed.port or 0):
-            raise _LimitsFault("OpenCode API: the recorded service is not running", asked=False)
+            raise _LimitsFault(
+                "OpenCode API: the recorded service could not be confirmed", asked=False
+            )
         info_status, info = self._transport(address, _INFO_PATH, _REQUEST_TIMEOUT_SECONDS)
         if info_status != 200 or not isinstance(info, Mapping):
             raise _LimitsFault(f"OpenCode API: info HTTP {info_status}")

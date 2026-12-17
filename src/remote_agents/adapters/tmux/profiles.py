@@ -56,8 +56,9 @@ class _PrivateSession:
     shared_arguments: tuple[str, ...] | None = None
 
 
-# The shared v2 server outlives its client. The private server inherits only this pane's
-# identity, and its plugin can compare each event to the root chosen here.
+# The shared v2 server outlives its client and runs every session on the host, so a pane on it
+# carries no identity. The private server inherits only this pane's identity, and its plugin
+# can compare each event to the root chosen here.
 _PRIVATE_SESSIONS = {
     "opencode": _PrivateSession(
         re.compile(r"^(?:opencode\s+)?v?2\."),
