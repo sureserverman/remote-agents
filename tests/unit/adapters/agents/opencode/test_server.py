@@ -936,3 +936,14 @@ def test_a_listener_that_cannot_be_checked_is_not_called_a_stranger(
 
     assert server_module.holds_listener(os.getpid(), "127.0.0.1", 1) is answer
     assert (failure in caplog.text) is (answer is None)
+
+
+def test_a_private_servers_address_names_the_run_it_belongs_to() -> None:
+    """A successor on the same port with the same credential is another engine."""
+
+    def address(pid: int, started: float):
+        return ServerRecord(pid, 4096, "pw", start_time=started).address
+
+    assert address(7, 1.0).instance
+    assert address(7, 1.0) == address(7, 1.0)
+    assert address(7, 1.0).instance != address(7, 2.0).instance != address(8, 2.0).instance

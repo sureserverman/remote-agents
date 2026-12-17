@@ -45,9 +45,14 @@ _DECISIONS = {
 
 
 def _generation(api: OpenCodeApi, root: str) -> str:
-    """Opaque identity of this conversation on this authenticated engine."""
+    """Opaque identity of this conversation on this run of this authenticated engine.
+
+    A restart keeps the address and the password and replaces every pending request, so without
+    the run an answer drawn before it could settle a request the owner never saw.
+    """
+    address = api.address
     return sha256(
-        json.dumps((api.address.base_url, api.address.password, root)).encode()
+        json.dumps((address.base_url, address.password, address.instance, root)).encode()
     ).hexdigest()
 
 
@@ -95,7 +100,7 @@ class OpenCodeControl:
         if safe_session_id(conversation) is None:
             return None
         api = self._apis.get(address.base_url)
-        if api is None or api.address.password != address.password:
+        if api is None or api.address != address:
             api = self.api_factory(address)
             self._apis[address.base_url] = api
         return api, conversation
@@ -155,7 +160,8 @@ class OpenCodeControl:
         api, conversation = target
         rows = await api.inbox(conversation)
         if rows is None:
-            return None
+            # OpenCode creates the conversation at its first prompt. Until then nothing waits.
+            return () if await api.session_status(conversation) == 404 else None
         items: list[QueuedItem] = []
         for row in rows:
             if row.get("type") != "user":
@@ -190,6 +196,8 @@ class OpenCodeControl:
         if target is None:
             return False
         api, conversation = target
+        if await api.session_status(conversation) != 200:
+            return False
         return await api.enqueue(conversation, text, token=token, delivery=delivery)
 
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:

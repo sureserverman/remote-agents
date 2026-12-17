@@ -35,6 +35,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, field
+from hashlib import sha256
 from pathlib import Path
 
 from remote_agents.adapters.agents.opencode.api import request_json_sync
@@ -114,7 +115,8 @@ class ServerRecord:
 
     @property
     def address(self) -> AgentServerAddress:
-        return AgentServerAddress(f"http://127.0.0.1:{self.port}", self.password)
+        started = sha256(json.dumps((self.pid, self.start_time)).encode()).hexdigest()
+        return AgentServerAddress(f"http://127.0.0.1:{self.port}", self.password, started)
 
 
 #: How a server process is spawned, so a test can answer without one.

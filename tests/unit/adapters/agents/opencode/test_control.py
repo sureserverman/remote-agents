@@ -401,7 +401,7 @@ def test_enqueue_sends_the_measured_identifier_shape() -> None:
     )
 
     assert asyncio.run(control.enqueue(session, "new text", token="abc123", delivery="queue"))
-    assert seen == [
+    assert [call for call in seen if call[0] == "POST"] == [
         (
             "POST",
             f"/api/session/{conversation}/prompt",
@@ -644,3 +644,61 @@ async def test_invalid_and_duplicate_ask_identifiers_are_not_routable():
         )
         assert await control.pending_permission(session) is None
         assert await control.pending_form(session) is None
+
+
+# -- a server that restarted kept its address and its password, and none of its requests --
+
+
+def _restartable(answered: list[str], *, held: int = 200):
+    """One control over a server whose `instance` a test can change, as a restart does."""
+    root = "ses_root"
+    row = {"id": "per_1", "sessionID": root, "action": "shell", "resources": ["ls"], "save": []}
+    form = {"id": "frm_1", "sessionID": root, "fields": [{"key": "k", "type": "string"}]}
+
+    async def call(method, path, body):
+        if method != "GET":
+            answered.append(path)
+            return 200, {"data": {}}
+        if held != 200:
+            return held, None
+        rows = {"permission": [row], "form": [form], "inbox": []}
+        return 200, {"data": rows.get(path.rsplit("/", 1)[1], {})}
+
+    servers = FakeServers(AgentServerAddress("http://127.0.0.1:9", "pw", "run-1"))
+    servers.conversation_value = root
+    control = OpenCodeControl(servers, api_factory=lambda address: OpenCodeApi(address, call=call))
+    return control, servers
+
+
+async def test_an_answer_bound_before_a_restart_is_refused_and_the_fresh_one_is_sent_once():
+    answered: list[str] = []
+    control, servers = _restartable(answered)
+    session = SessionId.new()
+    ask = await control.pending_permission(session)
+    form = await control.pending_form(session)
+
+    servers.address_value = AgentServerAddress("http://127.0.0.1:9", "pw", "run-2")
+
+    once = PermissionAnswer.ONCE
+    assert not await control.answer_permission(session, "per_1", once, expected=ask)
+    assert not await control.answer_form(session, "frm_1", {"k": "v"}, expected=form)
+    assert not await control.cancel_form(session, "frm_1", expected=form)
+    assert answered == []
+
+    fresh = await control.pending_permission(session)
+    assert (fresh.request_id, fresh.payload_digest) == (ask.request_id, ask.payload_digest)
+    assert await control.answer_permission(session, "per_1", once, expected=fresh)
+    assert answered == ["/api/session/ses_root/permission/per_1/reply"]
+
+
+async def test_before_its_first_turn_a_session_has_nothing_to_control():
+    """OpenCode 2 creates the conversation at the first prompt; until then it answers 404."""
+    sent: list[str] = []
+    control, _servers = _restartable(sent, held=404)
+    session = SessionId.new()
+
+    assert await control.pending_permission(session) is None
+    assert await control.pending_form(session) is None
+    assert await control.queued(session) == ()
+    assert not await control.enqueue(session, "hello", token="t", delivery="queue")
+    assert sent == []
