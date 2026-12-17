@@ -11,8 +11,9 @@ Scope and measurement records: `docs/acceptance-2026-12-14-opencode-events.md`,
 `docs/acceptance-opencode-pairing-scope.md` and
 `docs/acceptance-opencode-metered-limits.md`. Three claims stay explicitly open:
 OD-10's authorized metered sample is blocked/unqualified, OD-11's disposable-host internet
-pairing receipt is outstanding (the product withholds internet exposure), and no terminal
-failure or OpenCode limit-stop screen has been observed.
+pairing receipt is outstanding (the product withholds internet exposure), and no OpenCode
+limit-stop screen has been observed. The local model produced a terminal failure. A dedicated
+failure alert remains unclaimed.
 
 ## WF-OC-001 — Review and answer an OpenCode request
 
@@ -165,10 +166,10 @@ failure or OpenCode limit-stop screen has been observed.
   reinstalled one. Sessions launched before this build on `--standalone` keep working for pane
   and relay use but have no owned server and therefore no remote request, queue or interrupt
   controls until restarted as a new managed session.
-- **Last verified:** 2026-12-16 against branch `opencode-parity-2026-12-14`; source units,
-  contract/frontend/e2e suites and the opt-in live restart-pass drill
-  (`tests/live/test_opencode_restart_pass_ownership.py`). Terminal failure and a screen-read
-  limit stop remain unobserved and unclaimed.
+- **Last verified:** 2026-12-17 against branch `opencode-parity-2026-12-14` using
+  `tests/live/test_opencode_restart_pass_ownership.py` and `tests/live/test_opencode_parity.py`.
+  A controlled HTTP 400 ended the turn silently. A retry after HTTP 500 produced a single
+  completion on success. A screen-read limit stop remains unobserved and unclaimed.
 
 ## WF-OC-003 — Relay, provider queue, interrupt and command refusal
 

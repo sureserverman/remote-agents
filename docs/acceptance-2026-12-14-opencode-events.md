@@ -110,3 +110,13 @@ password; `build_launch_profile(..., server=address)` produced `--server <url> -
 with `OPENCODE_PASSWORD` in the environment; the pane came up on that server, one prompt
 produced `session.execution.succeeded` in the spool, and `stop` left no process and a closed
 port.
+
+
+## Follow-up on 2026-12-17
+
+The local model in `tests/live/test_opencode_parity.py` returned HTTP 400 to OpenCode
+2.5.1. The terminal failure ended the active marker without a completion or a failure
+alert. A separate transient HTTP 500 followed by a successful response produced one
+completion. The installed plugin also suppressed repeated endings for a single turn.
+These observations supersede the earlier uncertainty about the failure event. A
+dedicated failure alert remains unclaimed. Neither case establishes a quota stop.
