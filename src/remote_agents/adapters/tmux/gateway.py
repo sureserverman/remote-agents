@@ -33,6 +33,7 @@ from remote_agents.adapters.tmux.codec import (
     console_zoom_args,
     console_zoom_pane_args,
     decode_selection,
+    displaced_slot,
     display_message_args,
     exact_pane_target,
     exact_session_target,
@@ -244,6 +245,11 @@ class TmuxInventory:
 
     managed: tuple[ManagedPane, ...]
     orphans: tuple[OrphanEvidence, ...]
+
+    @property
+    def complete(self) -> bool:
+        """A console slot paired with a visible displaced pane hides no missing agent."""
+        return all(displaced_slot(item.raw, self.managed) for item in self.orphans)
 
 
 class TmuxGateway:

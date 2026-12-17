@@ -1830,6 +1830,31 @@ def is_console_view(line: str) -> bool:
     return len(fields) == 10 and fields[0] == CONSOLE_SESSION_NAME and fields[6] == ""
 
 
+def displaced_slot(line: str, managed: tuple[ManagedPane, ...]) -> bool:
+    """A console swap leaves one unmarked slot at the displaced pane's home."""
+    fields = line.rstrip("\n").split(_DELIMITER)
+    if len(fields) != 10 or any(fields[6:]) or fields[4:6] != ["0", ""]:
+        return False
+    home, host_id, pane_id, pid = fields[:4]
+    return (
+        host_id.startswith("$")
+        and host_id[1:].isdigit()
+        and pane_id.startswith("%")
+        and pane_id[1:].isdigit()
+        and pid.isascii()
+        and len(pid) <= 10
+        and pid.isdigit()
+        and int(pid) > 1
+        and any(
+            pane.session_name == CONSOLE_SESSION_NAME
+            and pane.live
+            and pane.pane_id != pane_id
+            and home == f"ra-{pane.session_id}"
+            for pane in managed
+        )
+    )
+
+
 def parse_pane(line: str) -> ManagedPane:
     """Decode one managed tmux pane or refuse ambiguous and untrusted metadata."""
     fields = line.rstrip("\n").split(_DELIMITER)

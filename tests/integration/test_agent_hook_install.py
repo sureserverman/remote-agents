@@ -1488,8 +1488,12 @@ def test_opencode_0_81_2_upgrade_verifies_notifications_idempotence_and_real_rol
         orphan.write_text("unreadable")
         assert main(prepare) == 1 and roster.exists()
         orphan.unlink()
+        # The real engine leaves its private diagnostic log behind after termination.
+        log = servers / ("a" * 32 + ".log")
+        log.write_text("historical diagnostics")
         assert main(prepare) == 0 and not roster.exists()
         assert main(prepare) == 0
+        assert log.read_text() == "historical diagnostics"
         assert other.read_bytes() == original_other
         assert settings.read_bytes() == after_upgrade
 

@@ -44,6 +44,7 @@ RELEVANT_IMPLEMENTATION_PATHS: tuple[str, ...] = (
     "src/remote_agents/composition/tui.py",
     "src/remote_agents/ports/agent_control.py",
     "src/remote_agents/adapters/tmux/gateway.py",
+    "src/remote_agents/adapters/tmux/codec.py",
     "src/remote_agents/application/limit_lifts.py",
     "src/remote_agents/application/limit_stops.py",
     "src/remote_agents/application/limit_resume.py",

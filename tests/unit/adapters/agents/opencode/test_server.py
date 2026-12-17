@@ -803,3 +803,56 @@ async def test_timeout_with_unconfirmed_exit_preserves_record(tmp_path, monkeypa
     sid = SessionId.new()
     assert await server.ensure(sid, tmp_path) is None
     assert server._read(sid) is not None
+
+
+async def test_abandoned_adoption_returns_markers_and_owner_or_holds(tmp_path, monkeypatch):
+    server, world = _server(tmp_path, answers=None)
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+    old, new = SessionId.new(), SessionId.new()
+    root = "ses_root"
+    activity = tmp_path / "activity"
+    turns = FileTurnMarkers(activity)
+    marks = FileConversationMarks(activity)
+    owners = FileConversationOwners(activity)
+    assert await server.ensure(old, tmp_path, _conversation(root))
+    turns.start(str(old), owner=root)
+    start = turns.started_at(str(old))
+    marks.record(str(old), root)
+    assert await server.ensure(new, tmp_path, _conversation(root))
+    with monkeypatch.context() as patch:
+        patch.setattr(FileConversationOwners, "record", lambda *_: False)
+        await server.stop(new)
+        assert server._path(new).exists() and owners.owner(root) == str(new)
+        assert turns.started_at(str(new)) == start and marks.latest(str(new)) == root
+    await server.stop(new)
+    assert not server._path(new).exists() and not world.killed
+    assert owners.owner(root) == str(old)
+    assert turns.started_at(str(old)) == start and marks.latest(str(old)) == root
+    assert turns.started_at(str(new)) is None and marks.latest(str(new)) is None
+
+
+@pytest.mark.parametrize("marker", [FileConversationMarks, FileTurnMarkers])
+async def test_adoption_rolls_back_if_source_marker_cannot_be_removed(
+    tmp_path, monkeypatch, marker
+):
+    server, world = _server(tmp_path, answers=None)
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+    old, new = SessionId.new(), SessionId.new()
+    root = "ses_root"
+    activity = tmp_path / "activity"
+    assert await server.ensure(old, tmp_path, _conversation(root))
+    FileTurnMarkers(activity).start(str(old), owner=root)
+    FileConversationMarks(activity).record(str(old), root)
+    original = marker.forget
+    with monkeypatch.context() as patch:
+        patch.setattr(marker, "forget", lambda this, key: key != str(old) and original(this, key))
+        assert await server.ensure(new, tmp_path, _conversation(root)) is None
+    assert not server._path(new).exists()
+    assert FileConversationOwners(activity).owner(root) == str(old)
+    assert FileTurnMarkers(activity).owner(str(old)) == root
+    assert FileConversationMarks(activity).latest(str(old)) == root
+    assert FileTurnMarkers(activity).started_at(str(new)) is None
+    assert FileConversationMarks(activity).latest(str(new)) is None
+    assert await server.ensure(new, tmp_path, _conversation(root))
+    await server.stop(new)
+    assert FileConversationOwners(activity).owner(root) == str(old)

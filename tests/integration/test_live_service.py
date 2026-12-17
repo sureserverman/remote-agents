@@ -711,9 +711,10 @@ def test_telegram_ui_audit_reads_only_the_private_environment_file(
 class _Paths:
     def __init__(self, database_path) -> None:
         self.database_path = database_path
+        self.activity_directory = database_path.parent / "activity"
 
     def ensure_directories(self, **_kwargs) -> None:
-        return None
+        self.activity_directory.mkdir(mode=0o700, exist_ok=True)
 
     def require_private_environment(self):
         return None

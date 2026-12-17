@@ -545,7 +545,12 @@ class TmuxTerminal:
         ):
             return
         await self._stop_server(session_id)
-        (self._gateway.intent_directory / f"{session_id}.json").unlink(missing_ok=True)
+        directory = self._gateway.intent_directory
+        try:
+            if directory.resolve(strict=True) == directory.absolute():
+                (directory / f"{session_id}.json").unlink(missing_ok=True)
+        except OSError:
+            _LOG.warning("Could not safely retire the launch intent for %s", session_id)
 
     async def _start_profile(
         self,
@@ -2302,7 +2307,7 @@ class TmuxTerminal:
         absent server is not a failure: it is the one way to observe zero managed panes.
         """
         inventory = await self._gateway.inventory()
-        if getattr(inventory, "orphans", ()):
+        if getattr(inventory, "orphans", ()) and not getattr(inventory, "complete", False):
             raise RuntimeError("incomplete terminal inventory, holding reconciliation")
         return tuple(
             TerminalObservation(

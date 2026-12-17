@@ -678,11 +678,11 @@ def _build_checks(env: Mapping[str, str]) -> dict[str, object]:
         check=False,
     )
     if suite.returncode != 0:
-        raise SystemExit("full suite failed:\n" + suite.stdout[-12_000:] + suite.stderr[-4000:])
+        raise SystemExit("full suite failed:\n" + suite.stdout[-32_000:] + suite.stderr[-4000:])
     combined = suite.stdout + suite.stderr
     if "skipped" not in combined or "passed" not in combined:
         raise SystemExit("full suite summary did not report both passed and skipped counts")
-    print("full_suite:", combined.strip().splitlines()[-1])
+    print("full_suite:", suite.stdout.strip().splitlines()[-1])
     return {
         "uv_lock_check": results["uv_lock_check"],
         "uv_sync_locked": results["uv_sync_locked"],

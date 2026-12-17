@@ -2,6 +2,7 @@
 
 import fcntl
 import os
+import re
 from pathlib import Path
 
 from remote_agents.adapters.agents.hook_identity import (
@@ -31,7 +32,13 @@ def prepare_opencode_downgrade(spool: Path) -> None:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 if any(
-                    path.suffix != ".lock" and path.name != ".lock" for path in engines.iterdir()
+                    path.is_symlink()
+                    or not path.is_file()
+                    or (
+                        path.name != ".lock"
+                        and re.fullmatch(r"[0-9a-f]{32}\.(lock|log)", path.name) is None
+                    )
+                    for path in engines.iterdir()
                 ):
                     raise ValueError(
                         "Drain owned OpenCode engines with the candidate before rollback."

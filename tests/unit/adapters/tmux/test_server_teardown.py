@@ -201,3 +201,23 @@ async def test_failed_pane_reaps_server_and_intent_only_with_complete_inventory(
         assert result.detail == "launch_failed"
         assert (session in servers.records) == incomplete
         assert (tmp_path / f"{session}.json").exists() == incomplete
+
+
+async def test_failed_launch_never_unlinks_an_intent_through_a_refused_directory(tmp_path):
+    from types import SimpleNamespace
+
+    session = SessionId.new()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    intent = elsewhere / f"{session}.json"
+    intent.write_text("unrelated")
+    linked = tmp_path / "link"
+    linked.symlink_to(elsewhere, target_is_directory=True)
+    terminal = _terminal(linked, FakeServers())
+
+    async def inventory():
+        return SimpleNamespace(managed=(), orphans=())
+
+    terminal._gateway.inventory = inventory
+    await terminal._release_failed_launch(session)
+    assert intent.read_text() == "unrelated"

@@ -74,6 +74,7 @@ class _Model:
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
+        self.tool_replies = 0
         self.second_started = threading.Event()
         self.release_second = threading.Event()
 
@@ -104,7 +105,12 @@ class _Model:
                 if "second" in text and not has_tool_reply:
                     model.second_started.set()
                     model.release_second.wait(30)
+                if "first" in text and has_tool_reply:
+                    with model.lock:
+                        model.tool_replies += 1
                 content = "verified"
+                if "fourth" in text and "third done" in json.dumps(messages[:last_index]):
+                    content = "fourth done"
                 if "third" in text:
                     content = "third done"
                 delta = {"role": "assistant", "content": content}
@@ -395,7 +401,7 @@ async def _close_tmux() -> None:
 
 
 async def test_real_restart_pass_keeps_owner_markers_interrupt_and_completion(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request
 ) -> None:
     if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1" or not shutil.which("opencode"):
         pytest.skip("requires live acceptance and installed OpenCode 2.5.1")
@@ -561,6 +567,64 @@ async def test_real_restart_pass_keeps_owner_markers_interrupt_and_completion(
         assert mark.latest(str(latest)) == source
         assert FileConversationOwners(paths.activity_directory).owner(source) == str(latest)
         assert mark.latest(str(successor)) is None
+
+        # This time lose the owned process itself, leaving its records behind.
+        # A fresh engine must reopen the same provider history, not a fourth root.
+        await _close_tmux()
+        previous = third_owner._read(latest)
+        assert previous is not None and third_owner._still_ours(previous)
+        assert await third_owner._terminate(previous)
+        assert await third_owner.address(latest) is None
+        connections.append(open_database(paths.database_path, migrations=MIGRATIONS))
+        fourth = _Rig(paths, connections[-1])
+        replacement = fourth.runtime.servers["opencode"]
+        servers.append(replacement)
+        after_loss = await _restart(fourth)
+        assert len(after_loss) == 1
+        recovered = after_loss[0]
+        sessions.append(recovered)
+        await _running(fourth, recovered)
+
+        async def restored_history():
+            return "third done" in await fourth.terminal.capture(recovered)
+
+        await _wait_for(
+            restored_history, timeout=15, why="the pane never displayed the previous response"
+        )
+        await _wait_idle(fourth, recovered)
+        current = replacement._read(recovered)
+        assert current is not None and current.pid != previous.pid
+        assert current.conversation == source
+        assert FileConversationOwners(paths.activity_directory).owner(source) == str(recovered)
+        await _send(fourth, recovered, "fourth")
+        final = await _collect_events(
+            paths,
+            lambda events: any(
+                e.kind.name == "COMPLETED" and e.detail == "fourth done" for e in events
+            ),
+            timeout=30,
+            why="the restored provider history did not continue",
+        )
+        assert {e.session_id for e in final} == {str(recovered)}
+        assert mark.latest(str(recovered)) == source
+        assert await _restart(fourth) == ()
+        assert model.tool_replies == 1
+        from opencode_parity import report_measurement
+
+        report_measurement(
+            request,
+            "recovery.lost_server_restart_twice",
+            {
+                "restart_twice_no_duplicate": len(resumed)
+                == len(resumed_again)
+                == len(after_loss)
+                == 1,
+                "ask_answered_once": model.tool_replies == 1,
+                "ownership_transferred": mark.latest(str(recovered)) == source,
+            },
+            positive=latest_address.base_url == old_address.base_url,
+            negative=current.pid != previous.pid,
+        )
     finally:
         model.release_second.set()
         with contextlib.suppress(Exception):
@@ -575,3 +639,4 @@ async def test_real_restart_pass_keeps_owner_markers_interrupt_and_completion(
         server.shutdown()
         server.server_close()
         shutil.rmtree(tmux_directory, ignore_errors=True)
+    assert all(not servers[-1]._path(session).exists() for session in sessions)

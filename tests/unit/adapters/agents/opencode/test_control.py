@@ -373,7 +373,7 @@ def test_a_row_for_another_session_or_an_unmeasured_delivery_is_not_bound() -> N
         }
     )
 
-    assert asyncio.run(control.queued(session)) == ()
+    assert asyncio.run(control.queued(session)) is None
 
 
 def test_an_unreadable_inbox_is_not_an_empty_one() -> None:
@@ -603,3 +603,44 @@ async def test_adapter_checks_the_reviewed_row_again_at_the_write_boundary():
     assert not await control.answer_form(session, "frm_x", {"q": "yes"}, expected=question)
     assert not await control.cancel_form(session, "frm_x", expected=question)
     assert all(method == "GET" for method, *_ in calls)
+
+
+async def test_an_incomplete_or_ambiguous_list_cannot_prove_absence_or_bind_a_request():
+    session = SessionId.new()
+    conversation = f"ses_{session.value.hex}"
+    root = "/api/session/" + conversation
+    request = {"id": "per_1", "resources": ["echo text"]}
+    item = _inbox_row(conversation)
+    for rows in ([None, item], [item, item], [{"type": "user", "id": "msg_1"}]):
+        control = _control(
+            responses={
+                ("GET", root + "/inbox"): (200, {"data": rows}),
+                ("GET", root + "/permission"): (200, {"data": [None, request]}),
+            }
+        )
+        assert await control.queued(session) is None
+        assert await control.pending_permission(session) is None
+
+
+async def test_cancel_distinguishes_transport_failure_and_provider_refusal():
+    session = SessionId.new()
+    path = f"/api/session/ses_{session.value.hex}/inbox/msg_1"
+    for code, expected in ((0, None), (503, None), (403, False), (408, None), (204, True)):
+        control = _control(responses={("DELETE", path): (code, None)})
+        assert await control.cancel_queued(session, "msg_1") is expected
+
+
+async def test_invalid_and_duplicate_ask_identifiers_are_not_routable():
+    session = SessionId.new()
+    root = f"/api/session/ses_{session.value.hex}"
+    ask = {"id": "per_1", "resources": ["shown"]}
+    form = {"id": "frm_1", "fields": [{"key": "a", "type": False, "custom": True}]}
+    for rows in ([ask, ask], [{**ask, "id": "other/path"}]):
+        control = _control(
+            responses={
+                ("GET", root + "/permission"): (200, {"data": rows}),
+                ("GET", root + "/form"): (200, {"data": [form]}),
+            }
+        )
+        assert await control.pending_permission(session) is None
+        assert await control.pending_form(session) is None

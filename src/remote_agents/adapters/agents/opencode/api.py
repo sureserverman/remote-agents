@@ -142,11 +142,13 @@ class OpenCodeApi:
         data = document.get("data")
         if not isinstance(data, list):
             return None
-        return [row for row in data if isinstance(row, Mapping)]
+        return data if all(isinstance(row, dict) for row in data) else None
 
-    async def cancel(self, conversation: str, inbox_id: str) -> bool:
+    async def cancel(self, conversation: str, inbox_id: str) -> bool | None:
         status, _ = await self._request("DELETE", f"/api/session/{conversation}/inbox/{inbox_id}")
-        return status in (200, 204)
+        if status in (200, 204):
+            return True
+        return False if 400 <= status < 500 and status != 408 else None
 
     async def command(self, conversation: str, name: str, text: str) -> bool:
         status, _ = await self._request(
@@ -171,7 +173,11 @@ def _rows(status: int, document: object) -> list[dict[str, Any]]:
     rows = document.get("data")
     if not isinstance(rows, list):
         return []
-    return [row for row in rows if isinstance(row, dict)]
+    if any(not isinstance(row, dict) or not isinstance(row.get("id"), str) for row in rows):
+        return []
+    if len({row["id"] for row in rows}) != len(rows):
+        return []
+    return rows
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

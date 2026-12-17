@@ -42,6 +42,7 @@ from remote_agents.adapters.agents.turn_markers import (
     FileConversationMarks,
     FileConversationOwners,
     FileTurnMarkers,
+    UntrustedMark,
 )
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_server import AgentServerAddress
@@ -573,54 +574,10 @@ class OpenCodeServer:
                             session_id,
                         )
                         return None
-                    owners = FileConversationOwners(self._activity)
-                    turns = FileTurnMarkers(self._activity)
-                    marks = FileConversationMarks(self._activity)
-                    marks_copied = False
-                    turn_copied = False
-
-                    def rollback() -> None:
-                        if marks_copied:
-                            marks.forget(str(session_id))
-                        if turn_copied:
-                            turns.forget(str(session_id))
+                    if not self._transfer_owner(conversation, predecessor, session_id):
                         self._forget(session_id)
-
-                    if predecessor is not None:
-                        if not marks.adopt(str(predecessor), str(session_id), forget_source=False):
-                            rollback()
-                            _LOG.error(
-                                "could not transfer the conversation mark for %s; holding",
-                                session_id,
-                            )
-                            return None
-                        marks_copied = True
-                        if not turns.adopt(str(predecessor), str(session_id), forget_source=False):
-                            rollback()
-                            _LOG.error(
-                                "could not transfer the turn marker for %s; holding",
-                                session_id,
-                            )
-                            return None
-                        turn_copied = True
-                    if not owners.record(conversation, str(session_id)):
-                        rollback()
-                        _LOG.error(
-                            "could not record the owner of %s's adopted conversation; holding",
-                            session_id,
-                        )
+                        _LOG.error("Could not transfer the server owner to %s", session_id)
                         return None
-                    if predecessor is not None:
-                        if not marks.forget(str(predecessor)):
-                            _LOG.error(
-                                "could not remove the predecessor conversation mark for %s",
-                                session_id,
-                            )
-                        if not turns.forget(str(predecessor)):
-                            _LOG.error(
-                                "could not remove the predecessor turn marker for %s",
-                                session_id,
-                            )
                     _LOG.info(
                         "session %s shares the server already serving its conversation",
                         session_id,
@@ -662,41 +619,75 @@ class OpenCodeServer:
             if generation is not None:
                 await self._stop(session, expected=generation, cutoff=cutoff)
 
-    async def _shared(self, session_id: SessionId, record: ServerRecord) -> bool | None:
-        """Whether another session's record names this same process."""
+    def _transfer_owner(
+        self, conversation: str, source: SessionId | None, target: SessionId
+    ) -> bool:
+        """Move the markers and owner together under the records lock, in either direction."""
+        owners = FileConversationOwners(self._activity)
+        if source is None:
+            return owners.record(conversation, str(target))
+        marks = FileConversationMarks(self._activity)
+        turns = FileTurnMarkers(self._activity)
+        old, new = str(source), str(target)
+        try:
+            previous = marks.latest_strict(old)
+            if previous not in (None, conversation):
+                return False
+            # A previous unlink may have failed after a successful copy. Only
+            # reconcile a byte-equivalent identity, never discard a different turn.
+            existing = marks.latest_strict(new)
+            if existing is not None and (existing != previous or not marks.forget(new)):
+                return False
+            started = turns.started_at(new)
+            if started is not None and (
+                started != turns.started_at(old)
+                or turns.owner(new) != turns.owner(old)
+                or not turns.forget(new)
+            ):
+                return False
+        except UntrustedMark:
+            return False
+        if not marks.adopt(old, new, forget_source=False):
+            return False
+        if not turns.adopt(old, new, forget_source=False):
+            marks.forget(new)
+            return False
+        if not owners.record(conversation, new):
+            marks.forget(new)
+            turns.forget(new)
+            return False
+        if marks.forget(old) and turns.forget(old):
+            return True
+        # Restore the old binding only when its
+        # recoverable state is complete. Keep the verified copy on a double fault.
+        if (
+            previous is None or marks.latest(old) == previous or marks.record(old, previous)
+        ) and owners.record(conversation, old):
+            marks.forget(new)
+            turns.forget(new)
+            return False
+        _LOG.error("Could not roll back marker cleanup for %s. Keeping the new owner.", source)
+        return True
+
+    async def _aliases(self, session_id: SessionId, record: ServerRecord) -> list[SessionId] | None:
+        """Only identical records can inherit a shared engine. Conflicts hold cleanup."""
         siblings = await self._siblings()
         if siblings is None:
             return None
+        aliases = []
         for path, other in siblings:
-            if path.stem == session_id.value.hex:
+            if path.stem == session_id.value.hex or other.pid != record.pid:
                 continue
-            if other.pid == record.pid and other.port == record.port:
-                return True
-        return False
+            if other != record:
+                return None
+            aliases.append(SessionId.parse(str(uuid.UUID(path.stem))))
+        return aliases
 
-    async def _release_owner(self, session_id: SessionId, record: ServerRecord) -> None:
-        """Drop this session's conversation-owner binding, or hand it to a shared sibling."""
-        if not record.conversation:
-            return
-        owners = FileConversationOwners(self._activity)
-        if owners.owner(record.conversation) != str(session_id):
-            return
-        remaining: list[SessionId] = []
-        siblings = await self._siblings()
-        if siblings is None:
-            return
-        for path, other in siblings:
-            if path.stem == session_id.value.hex:
-                continue
-            if other.pid != record.pid or other.port != record.port:
-                continue
-            try:
-                remaining.append(SessionId.parse(str(uuid.UUID(path.stem))))
-            except ValueError:
-                continue
-        if len(remaining) == 1 and owners.record(record.conversation, str(remaining[0])):
-            return
-        owners.forget(record.conversation)
+    def _release_owner(self, session_id: SessionId, record: ServerRecord) -> None:
+        if record.conversation:
+            owners = FileConversationOwners(self._activity)
+            if owners.owner(record.conversation) == str(session_id):
+                owners.forget(record.conversation)
 
     async def stop(self, session_id: SessionId) -> None:
         await self._stop(session_id)
@@ -726,27 +717,38 @@ class OpenCodeServer:
                             return
                     except Exception:
                         return
-            shared = await self._shared(session_id, record)
+            if self._gone(record.pid):
+                # A new generation may already own the conversation. Never hand
+                # ownership back to another stale alias of a confirmed dead engine.
+                self._children.pop(session_id.value.hex, None)
+                self._release_owner(session_id, record)
+                self._forget(session_id)
+                return
+            shared = await self._aliases(session_id, record)
             if shared is None:
                 return
-            self._children.pop(session_id.value.hex, None)
             if shared:
+                if record.conversation:
+                    owner = FileConversationOwners(self._activity).owner(record.conversation)
+                    if owner == str(session_id):
+                        if len(shared) != 1 or not self._transfer_owner(
+                            record.conversation, session_id, shared[0]
+                        ):
+                            return
+                    elif owner not in {str(alias) for alias in shared}:
+                        return
+                self._children.pop(session_id.value.hex, None)
                 # Another pane is attached to this engine (a resume shares it). Ending one
                 # session must not take the other's server, so only this record goes.
                 _LOG.info(
                     "session %s stopped; its server is still used by another session",
                     session_id,
                 )
-                await self._release_owner(session_id, record)
                 self._forget(session_id)
                 return
+            self._children.pop(session_id.value.hex, None)
             current = self._identity(record.pid)
             if current is None:
-                if not self._gone(record.pid):
-                    return
-                # The process is gone: the record is stale and nothing is owed a signal.
-                await self._release_owner(session_id, record)
-                self._forget(session_id)
                 return
             if not self._still_ours(record):
                 _LOG.error(
@@ -754,11 +756,11 @@ class OpenCodeServer:
                     record.pid,
                     session_id,
                 )
-                await self._release_owner(session_id, record)
+                self._release_owner(session_id, record)
                 self._forget(session_id)
                 return
             if await self._terminate(record):
-                await self._release_owner(session_id, record)
+                self._release_owner(session_id, record)
                 self._forget(session_id)
             else:
                 _LOG.error(

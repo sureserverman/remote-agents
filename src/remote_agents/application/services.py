@@ -1614,18 +1614,34 @@ class SessionService:
                 removed = await control.cancel_queued(session_id, entry.item_id)
             except Exception:
                 _LOG.exception("cancelling a queued prompt on %s failed", session_id)
-                return QueueReceipt(QueueMutation.UNCERTAIN)
-            if not removed:
-                return QueueReceipt(
-                    QueueMutation.UNCERTAIN, "Cancellation was not acknowledged. Refresh the queue."
-                )
-            if not getattr(control, "affirmative_cancellation", True):
-                return QueueReceipt(
-                    QueueMutation.UNCERTAIN,
-                    "the provider cannot confirm that the item was cancelled rather than "
-                    "already delivered.",
-                )
+                removed = None
+            if not removed or not getattr(control, "affirmative_cancellation", True):
+                return await self._uncertain_cancel(session_id, entry, removed)
             return QueueReceipt(QueueMutation.CANCELLED)
+
+    async def _uncertain_cancel(
+        self, session_id: SessionId, entry: QueueEntry, removed: bool | None
+    ) -> QueueReceipt:
+        """Check presence once, without retrying or assigning a cause to an absence."""
+        if removed is None:
+            reason = "The cancellation received no reliable reply."
+        elif not removed:
+            reason = "The provider refused cancellation."
+        else:
+            reason = "The provider cannot distinguish cancellation from delivery."
+        try:
+            current = (
+                await self.queued(session_id) if await self._running_control(session_id) else None
+            )
+        except Exception:
+            current = None
+        if current is None:
+            presence = "The queue could not be checked."
+        elif any(item.item_id == entry.item_id for item in current):
+            presence = "The item was still listed at the last check."
+        else:
+            presence = "The item was no longer listed at the last check."
+        return QueueReceipt(QueueMutation.UNCERTAIN, f"{reason} {presence}")
 
     async def replace_queued(
         self, session_id: SessionId, entry: QueueEntry, text: str
@@ -1679,9 +1695,9 @@ class SessionService:
                 removed = await control.cancel_queued(session_id, entry.item_id)
             except Exception:
                 _LOG.exception("removing the queued prompt on %s failed", session_id)
-                return QueueReceipt(QueueMutation.UNKNOWN)
+                removed = None
             if not removed:
-                return QueueReceipt(QueueMutation.GONE)
+                return await self._uncertain_cancel(session_id, entry, removed)
             if not await self._removal_confirmed(session_id, entry.item_id):
                 return QueueReceipt(QueueMutation.NOT_ATTEMPTED)
             try:
@@ -1702,6 +1718,8 @@ class SessionService:
         self, session_id: SessionId, entry: QueueEntry
     ) -> tuple[QueueEntry | None, QueueReceipt]:
         """The item as it is now, or the receipt saying why it is not the one that was shown."""
+        if await self._running_control(session_id) is None:
+            return None, QueueReceipt(QueueMutation.UNAVAILABLE)
         current = await self.queued(session_id)
         if current is None:
             return None, QueueReceipt(QueueMutation.UNKNOWN)

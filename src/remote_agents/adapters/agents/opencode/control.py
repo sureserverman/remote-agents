@@ -34,6 +34,7 @@ from remote_agents.ports.agent_control import (
     QueuedItem,
 )
 from remote_agents.ports.agent_server import AgentServerAddress, AgentServers
+from remote_agents.ports.session_identity import safe_session_id
 
 #: The decision tokens the route accepts, measured on 2.5.1.
 _DECISIONS = {
@@ -91,6 +92,8 @@ class OpenCodeControl:
         if marked and recorded and marked != recorded:
             return None
         conversation = recorded or marked or opencode_session_id(str(session_id))
+        if safe_session_id(conversation) is None:
+            return None
         api = self._apis.get(address.base_url)
         if api is None or api.address.password != address.password:
             api = self.api_factory(address)
@@ -143,8 +146,8 @@ class OpenCodeControl:
         Only the `user` kind is surfaced: a synthetic, compaction or move entry is the agent's
         own machinery, and offering to cancel it would be offering to change work nobody
         queued. A row without an id or text, addressed to another session, or carrying a
-        delivery word this project has not measured is dropped rather than bound: a cancel is
-        checked against the delivery, so a guessed one would authorise the wrong item.
+        delivery word this project has not measured makes the list unreliable. A partial
+        list could falsely confirm that an item was gone.
         """
         target = await self._target(session_id)
         if target is None:
@@ -163,20 +166,22 @@ class OpenCodeControl:
             delivery = row.get("delivery")
             addressed = row.get("sessionID")
             if addressed is not None and addressed != conversation:
-                continue
+                return None
             if delivery not in ("queue", "steer"):
-                continue
-            if not isinstance(item_id, str) or not item_id:
-                continue
+                return None
+            if safe_session_id(item_id) is None:
+                return None
             if not isinstance(text, str) or not text:
-                continue
+                return None
+            if any(other.item_id == item_id for other in items):
+                return None
             items.append(QueuedItem(item_id=item_id, delivery=delivery, text=text))
         return tuple(items)
 
-    async def cancel_queued(self, session_id: SessionId, item_id: str) -> bool:
+    async def cancel_queued(self, session_id: SessionId, item_id: str) -> bool | None:
         target = await self._target(session_id)
-        if target is None:
-            return False
+        if target is None or safe_session_id(item_id) is None:
+            return None
         api, conversation = target
         return await api.cancel(conversation, item_id)
 
@@ -201,7 +206,7 @@ class OpenCodeControl:
             return None
         row = rows[0]
         request_id = row.get("id")
-        if not isinstance(request_id, str) or not request_id:
+        if safe_session_id(request_id) is None:
             return None
         action = row.get("action")
         resources = _texts(row.get("resources", []))
@@ -253,7 +258,7 @@ class OpenCodeControl:
             return None
         row = rows[0]
         form_id = row.get("id")
-        if not isinstance(form_id, str) or not form_id:
+        if safe_session_id(form_id) is None:
             return None
         raw_fields = row.get("fields")
         fields: list[FormField] = []
@@ -314,7 +319,9 @@ def _field(raw: object) -> FormField | None:
     key = raw.get("key")
     if not isinstance(key, str) or not key:
         return None
-    kind = raw.get("type")
+    kind = raw.get("type", "string")
+    if not isinstance(kind, str) or not kind:
+        return None
     options: list[FormOption] = []
     raw_options = raw.get("options", [])
     if not isinstance(raw_options, list) or any(
@@ -335,7 +342,7 @@ def _field(raw: object) -> FormField | None:
         )
     return FormField(
         key=key,
-        type=kind if isinstance(kind, str) and kind else "string",
+        type=kind,
         title=bounded_detail_line(raw.get("title")),
         description=bounded_detail_line(raw.get("description")),
         options=tuple(options),

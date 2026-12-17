@@ -506,3 +506,22 @@ async def test_approval_claim_binds_generation_state_and_all_sibling_choices():
     results = await asyncio.gather(decide(expected), decide(expected, PermissionAnswer.REJECT))
     assert sorted(results) == [False, True] and len(writes) == 1
     assert all("per_A" not in key and "echo" not in key for key in claims)
+
+
+async def test_uncertain_delete_checks_current_presence_and_never_retries():
+    record, item = _record(), _item()
+    for answer, failure, phrase in (
+        (False, None, "refused"),
+        (None, None, "no reliable reply"),
+        (True, None, "no longer listed"),
+        (False, TimeoutError(), "no reliable reply"),
+    ):
+        store, control = _one(record, item)
+        control.affirmative_cancellation = False
+        control.cancel_answer = answer
+        control.cancel_raises = failure
+        receipt = await _service(store, control).cancel_queued(record.session_id, _entry(item))
+        assert receipt.mutation is QueueMutation.UNCERTAIN and phrase in receipt.reason.lower()
+        assert control.reads == 2 and len(control.cancels) == 1 and not control.enqueues
+        if not answer:
+            assert "still listed" in receipt.reason
