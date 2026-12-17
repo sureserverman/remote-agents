@@ -273,7 +273,8 @@ def recorded_sessions(directory: Path) -> frozenset[SessionId] | None:
         names = [path.stem for path in directory.iterdir() if path.suffix == ".json"]
         return frozenset(SessionId.parse(str(uuid.UUID(name))) for name in names)
     except FileNotFoundError:
-        return frozenset()
+        # A link to nothing is not an empty folder.
+        return None if os.path.lexists(directory) else frozenset()
     except (OSError, ValueError):
         return None
 

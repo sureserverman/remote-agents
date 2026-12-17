@@ -611,12 +611,14 @@ async def test_the_places_name_every_recorded_session_and_its_engine(host) -> No
 
 
 @pytest.mark.parametrize("folder", (BINDINGS_DIRECTORY, RECORDS_DIRECTORY))
-@pytest.mark.parametrize("fault", ("not a folder", "a stranger's file"))
+@pytest.mark.parametrize("fault", ("not a folder", "a stranger's file", "a link to nothing"))
 async def test_places_that_cannot_be_read_are_not_empty(host, folder, fault) -> None:
     directory = host.state / folder
     host.state.mkdir(exist_ok=True)
     if fault == "not a folder":
         directory.write_text("", encoding="utf-8")
+    elif fault == "a link to nothing":
+        directory.symlink_to(host.state / "gone")
     else:
         directory.mkdir(mode=0o700)
         (directory / "notes.json").write_text("{}", encoding="utf-8")

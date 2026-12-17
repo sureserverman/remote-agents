@@ -66,9 +66,9 @@ launched a session first. The current build then took over the same database and
 | Mint a link | Asked first. Names the 0.81.2 session and the private one as out of reach, and not the shared one |
 | The paired client answers the 0.81.2 session and the private one | Their panes go on waiting. The owner then answers |
 | The owner's turn, then the client's turn, in the shared session | Each runs once, in the same pane |
-| Stop the service | Refused: one managed session uses it |
+| Stop the service | Refused: one managed session uses it. The service keeps its process |
 | The same two turns after a service restart | Each runs once, in the same pane, with the same client token |
-| Revoke clients | Asked first, with the count. The client's token answers 200 before and 401 after |
+| Revoke clients, while the shared session waits on an approval | Asked first, with the count. The client's token answers 200 before and 401 after. The approval comes back under a new id, and the owner's answer finishes the turn |
 | The owner's next turn | Runs, in the same pane |
 | Internet pairing | Not offered |
 

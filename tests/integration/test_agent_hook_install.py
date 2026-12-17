@@ -14,6 +14,7 @@ event array pass unnoticed.
 
 from __future__ import annotations
 
+import fcntl
 import io
 import json
 import os
@@ -1491,6 +1492,7 @@ def test_opencode_0_81_2_upgrade_verifies_notifications_idempotence_and_real_rol
         bindings = root / "opencode-bindings"
         bindings.mkdir(mode=0o700, exist_ok=True)
         (bindings / ".lock").touch(mode=0o600)
+        (bindings / ".launch.lock").touch(mode=0o600)
         (bindings / ("b" * 32 + ".lock")).touch(mode=0o600)
         bound = bindings / ("b" * 32 + ".json")
         bound.write_text("unreadable")
@@ -1618,8 +1620,26 @@ def test_preparing_a_downgrade_refuses_while_a_session_is_on_the_shared_service(
 def test_preparing_a_downgrade_clears_an_empty_bindings_folder_with_no_roster(tmp_path):
     bindings = tmp_path / "opencode-bindings"
     bindings.mkdir(mode=0o700)
+    # Every launch leaves the lock it took.
+    (bindings / ".launch.lock").touch(mode=0o600)
     (tmp_path / "activity").mkdir(mode=0o700)
     args = ["install-agent-hooks", "--provider", "opencode", "--prepare-downgrade"]
 
     assert main([*args, "--activity-dir", str(tmp_path / "activity")]) == 0
     assert not bindings.exists()
+
+
+@pytest.mark.parametrize("held", [".lock", ".launch.lock"])
+def test_preparing_a_downgrade_waits_for_a_launch_or_binding_in_progress(tmp_path, held, capsys):
+    bindings = tmp_path / "opencode-bindings"
+    bindings.mkdir(mode=0o700)
+    (tmp_path / "activity").mkdir(mode=0o700)
+    args = ["install-agent-hooks", "--provider", "opencode", "--prepare-downgrade"]
+    handle = os.open(bindings / held, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        assert main([*args, "--activity-dir", str(tmp_path / "activity")]) == 1
+    finally:
+        os.close(handle)
+    assert "Stop the service" in capsys.readouterr().err
+    assert (bindings / held).exists()

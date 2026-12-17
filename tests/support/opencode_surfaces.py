@@ -76,6 +76,8 @@ class Phone:
     async def approve(self, session: str) -> None:
         await self._open(session)
         await self._press("Allow once")
+        if "changed" in self.shows():
+            raise LabFailure(f"the bot answered an old request:\n{self.shows()}")
 
     async def _pairing(self, action: str) -> str:
         await self._bot.pair_command(self._chat.message_update("/pair"), None)

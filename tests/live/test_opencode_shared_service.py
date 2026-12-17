@@ -853,13 +853,21 @@ async def _journey(surface_name: str, lab: SharedServiceLab) -> dict[str, Any]:
         return await finished(name, marker)
 
     async def out_of_reach(name: str, marker: str) -> bool:
-        """Whether the paired client's answers leave the pane waiting for its owner."""
+        """Whether the pane waits for its owner after the paired client answered all it could.
+
+        The client answers every request it lists and the one the session's own server holds.
+        Not controlled means none of those answers was taken and the pane still asks. A private
+        session must have a request to try; a released one has no server, so the client lists
+        none for it.
+        """
         await sent(name, marker)
         own = await use.pending_permission(ids[name])
-        for request in {*lab.asks(roots[name]), *([own.request_id] if own else [])}:
-            lab.reply(roots[name], request)
+        seen = lab.asks(roots[name])
+        if (own is None) != (name == "released") or seen:
+            raise LabFailure(f"{name}: its own request {own}, the client lists {seen}")
+        answers = [lab.reply(roots[name], own.request_id)] if own else []
         await asyncio.sleep(3)
-        still = await asking(name)
+        still = await asking(name) and not {200, 204} & set(answers)
         if own is not None:
             await surface.approve(name)
         else:
@@ -873,6 +881,8 @@ async def _journey(surface_name: str, lab: SharedServiceLab) -> dict[str, Any]:
 
     try:
         offered = await surface.offers()
+        if "Stop shared service" not in offered or "Mint local-only link" not in offered:
+            raise LabFailure(f"the pairing actions were not read: {offered!r}")
         question, link = await surface.link()
         lab.redeem(link)
         facts: dict[str, Any] = {
@@ -896,9 +906,15 @@ async def _journey(surface_name: str, lab: SharedServiceLab) -> dict[str, Any]:
                 "client": await by_client("shared", "MARKER_B"),
             },
         }
+        serving = lab.service()
         stopping = await surface.stop_service()
-        facts["stop_refused"] = "1 managed session uses the shared service" in stopping
         running = lab.service()
+        facts["stop_refused"] = (
+            "1 managed session uses the shared service" in stopping
+            and serving is not None
+            and running is not None
+            and serving["pid"] == running["pid"]
+        )
         if running is None or lab.cli("service", "stop") != 0:
             raise LabFailure("the shared service did not stop")
         if await asyncio.to_thread(lab.service_after, running["pid"]) is None:
@@ -908,11 +924,23 @@ async def _journey(surface_name: str, lab: SharedServiceLab) -> dict[str, Any]:
             "client": await by_client("shared", "MARKER_D"),
         }
         facts["status_before_the_revocation"] = http("/api/session", password=lab.token)[0]
+        # The revocation restarts the service while a turn waits on its approval.
+        await sent("shared", "MARKER_E")
+        waiting = await use.pending_permission(ids["shared"])
         question, said = await surface.revoke()
         facts["revoke_question"], facts["revoke_result"] = question, said
         facts["revoke_question_counts_one_session"] = "1 managed session uses it" in question
         facts["status_after_the_revocation"] = http("/api/session", password=lab.token)[0]
-        facts["turns_after_the_revocation"] = {"owner": await by_owner("shared", "MARKER_E")}
+
+        async def asked_again() -> Any:
+            now = await use.pending_permission(ids["shared"])
+            moved = now is not None and waiting is not None
+            return now if moved and now.request_id != waiting.request_id else None
+
+        await eventually(asked_again, "asked again for the approval it waited on", timeout=60)
+        await eventually(partial(asking, "shared"), "drew the approval again")
+        await surface.approve("shared")
+        facts["turns_after_the_revocation"] = {"owner": await finished("shared", "MARKER_E")}
         after = _pane_processes()
         facts["panes_kept"] = {
             name: after.get(str(session)) == panes[str(session)] for name, session in ids.items()

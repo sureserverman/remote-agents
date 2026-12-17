@@ -428,7 +428,9 @@ class SharedServiceUse:
         except Exception:
             _LOG.exception("could not read which sessions use the shared service")
             return None
-        served = [record for record in records if self._servers.get(str(record.profile_id))]
+        served = [
+            record for record in records if self._servers.get(str(record.profile_id)) is not None
+        ]
         return (
             tuple(record for record in served if places.get(record.session_id) is True),
             tuple(record for record in served if places.get(record.session_id) is not True),
