@@ -16,8 +16,12 @@ import pytest
 from remote_agents.adapters.agents.registry import profile_servers
 from remote_agents.adapters.tmux.runtime import LaunchProfile, TmuxTerminal
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
-from remote_agents.ports.agent_server import ServerHold
-from remote_agents.ports.terminal import SERVER_UNAVAILABLE, TURN_MAY_CONTINUE
+from remote_agents.ports.agent_server import AgentServerAddress, ServerHold
+from remote_agents.ports.terminal import (
+    SERVER_UNAVAILABLE,
+    TURN_MAY_CONTINUE,
+    TerminalObservation,
+)
 
 
 class FakeGateway:
@@ -197,8 +201,6 @@ def test_a_reconcile_pass_asks_the_owner_to_sweep(tmp_path: Path) -> None:
 async def test_failed_pane_reaps_server_and_intent_only_with_complete_inventory(tmp_path):
     from types import SimpleNamespace
 
-    from remote_agents.ports.agent_server import AgentServerAddress
-
     for incomplete in (True, False):
         servers = FakeServers()
         session = SessionId.new()
@@ -344,3 +346,87 @@ async def test_a_launch_names_the_sessions_whose_agents_are_running(tmp_path, re
     )
 
     assert seen == [{running} if readable else None]
+
+
+async def test_reopening_a_pane_keeps_its_conversation_and_its_server(tmp_path) -> None:
+    """One pane is replaced in place. Nothing is destroyed, stopped or interrupted."""
+    session, project, opencode = SessionId.new(), ProjectId("p" * 24), ProfileId("opencode")
+    respawned, resumed = [], []
+
+    class Servers(FakeServers):
+        async def conversation(self, _session_id):  # noqa: ANN001
+            return "ses_kept"
+
+        async def ensure(self, session_id, folder, environment, *, live=None):  # noqa: ANN001
+            self.calls.append("ensure")
+            return AgentServerAddress("http://127.0.0.1:1234", "unused")
+
+    def factory(session_id, source_id, server):  # noqa: ANN001, ANN202
+        resumed.append((session_id, source_id.value, server is not None))
+        return LaunchProfile("/bin/true", ("/bin/true",), {}, None)
+
+    async def folder_for(_session, _project):
+        return tmp_path
+
+    async def respawn(*arguments):
+        respawned.append(arguments)
+        raise RuntimeError("the agent did not start")
+
+    servers = Servers()
+    terminal = _terminal(tmp_path, servers)
+    terminal._resume_profile_factories = {opencode: factory}
+    terminal._folder_for = folder_for
+    terminal._gateway.respawn = respawn  # type: ignore[attr-defined]
+    _managed(terminal, session)
+
+    observation = await terminal.reopen(session, project, opencode)
+
+    assert observation.detail == "launch_failed"
+    assert respawned == [(session, project, opencode, tmp_path)]
+    assert resumed == [(session, "ses_kept", False), (session, "ses_kept", True)]
+    assert servers.calls == ["ensure"]
+    assert (servers.stopped, terminal._gateway.destroyed) == ([], [])
+
+
+async def test_a_session_with_no_recorded_conversation_is_not_reopened(tmp_path) -> None:
+    class Servers(FakeServers):
+        async def conversation(self, _session_id):  # noqa: ANN001
+            return None
+
+    terminal = _terminal(tmp_path, Servers())
+    _managed(terminal)
+
+    observation = await terminal.reopen(SessionId.new(), ProjectId("p"), ProfileId("opencode"))
+
+    assert observation.detail == "invalid_intent"
+
+
+@pytest.mark.parametrize(
+    "screen,live,expected",
+    (
+        ("idle", True, (True, "")),
+        ("blank", True, (False, "startup_timeout")),
+        ("blank", False, (False, "")),
+    ),
+)
+async def test_a_reopened_pane_counts_only_once_its_agent_has_drawn(
+    tmp_path, monkeypatch, screen, live, expected
+) -> None:
+    """A pane is live the moment it is respawned, before its agent has started at all."""
+    session, opencode = SessionId.new(), ProfileId("opencode")
+    terminal = _terminal(tmp_path, FakeServers())
+    terminal._startup_timeout = 0.05
+    seen = TerminalObservation(session, live=live, preserved=not live)
+
+    async def observed(_session):
+        return seen
+
+    async def drawn(_session, _profile):
+        return screen == "idle"
+
+    monkeypatch.setattr(terminal, "inspect", observed)
+    monkeypatch.setattr(terminal, "_draws_a_known_screen", drawn)
+
+    result = await terminal._await_screen(session, opencode, seen)
+
+    assert (result.live, result.detail) == expected

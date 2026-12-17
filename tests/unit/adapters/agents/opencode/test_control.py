@@ -10,9 +10,11 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 
+import pytest
+
 from remote_agents.adapters.agents.opencode.api import OpenCodeApi
 from remote_agents.adapters.agents.opencode.control import OpenCodeControl
-from remote_agents.adapters.agents.turn_markers import FileConversationMarks
+from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileConversationOwners
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_control import PermissionAnswer
 from remote_agents.ports.agent_server import AgentServerAddress
@@ -702,3 +704,54 @@ async def test_before_its_first_turn_a_session_has_nothing_to_control():
     assert await control.queued(session) == ()
     assert not await control.enqueue(session, "hello", token="t", delivery="queue")
     assert sent == []
+
+
+# -- is a request waiting that this session's pane may be showing --
+
+
+def _asking(tmp_path, *, active: object, waiting: dict[str, object], owners: dict[str, str]):
+    """A control over a server with these active conversations and these waiting requests."""
+    root = "ses_root"
+    recorded = FileConversationOwners(tmp_path)
+    for conversation, session in owners.items():
+        assert recorded.record(conversation, session)
+
+    async def call(method, path, body):
+        assert method == "GET", "a look may not change anything"
+        if path == "/api/session/active":
+            return 200, {"data": active}
+        _, _, _, conversation, kind = path.split("/")
+        rows = waiting.get(f"{conversation}/{kind}", [])
+        return (rows, None) if isinstance(rows, int) else (200, {"data": rows})
+
+    servers = FakeServers(AgentServerAddress("http://127.0.0.1:9", "pw", "run-1"))
+    servers.conversation_value = root
+    return OpenCodeControl(
+        servers, tmp_path, api_factory=lambda address: OpenCodeApi(address, call=call)
+    )
+
+
+@pytest.mark.parametrize(
+    "active,waiting,owners,expected",
+    (
+        ({}, {}, {}, False),
+        ({}, {"ses_root/permission": [{"id": "per_1"}]}, {}, True),
+        ({}, {"ses_root/form": [{"id": "frm_1"}]}, {}, True),
+        ({}, {"ses_root/permission": 500}, {}, None),
+        ({}, {"ses_root/permission": 404}, {}, None),
+        ({}, {"ses_root/form": {"not": "a list"}}, {}, None),
+        ([], {}, {}, None),
+        # A conversation nobody manages may be the one this pane was moved to, or its subagent.
+        ({"ses_x": {}}, {"ses_x/permission": [{"id": "per_2"}]}, {}, None),
+        ({"ses_x": {}}, {"ses_x/permission": 500}, {}, None),
+        ({"ses_x": {}}, {}, {}, False),
+        # Another managed session shows its own.
+        ({"ses_x": {}}, {"ses_x/permission": [{"id": "per_2"}]}, {"ses_x": "other"}, False),
+    ),
+)
+async def test_whether_a_request_waits_that_the_pane_may_be_showing(
+    tmp_path, active, waiting, owners, expected
+) -> None:
+    control = _asking(tmp_path, active=active, waiting=waiting, owners=owners)
+
+    assert await control.asking(SessionId.new()) is expected

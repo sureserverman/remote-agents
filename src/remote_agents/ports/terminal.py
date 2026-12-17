@@ -237,6 +237,9 @@ class PromptReason(StrEnum):
     COMPOSING = "composing"
     """The composer already holds text; a paste would be joined to it."""
     DIALOG = "dialog"
+    STUCK_PANE = "stuck_pane"
+    """The pane shows a dialog whose request is gone and no turn runs, so nothing would ever
+    free it for a waiting message (`application.pane_reconnect`)."""
     UNRECOGNISED = "unrecognised"
     DRAFT_NOT_SEEN = "draft_not_seen"
     """After pasting, the composer did not show the text, so `Enter` was not pressed."""
@@ -320,6 +323,12 @@ class TerminalPort(Protocol):
     async def answer_trust(self, session_id: SessionId) -> TrustAnswer: ...
     async def decline_trust(self, session_id: SessionId) -> TerminalObservation: ...
     async def pane_idle(self, session_id: SessionId) -> bool: ...
+
+    async def shows_dialog(self, session_id: SessionId) -> bool | None: ...
+
+    async def reopen(
+        self, session_id: SessionId, project_id: ProjectId, profile_id: ProfileId
+    ) -> TerminalObservation: ...
 
     async def inspect(self, session_id: SessionId) -> TerminalObservation | None: ...
     async def confirm_ready(

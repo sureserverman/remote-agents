@@ -510,6 +510,64 @@ class TmuxTerminal:
             resolve=lambda server: factory(session_id, source_id, server),
         )
 
+    async def reopen(
+        self, session_id: SessionId, project_id: ProjectId, profile_id: ProfileId
+    ) -> TerminalObservation:
+        """Start this session's agent again, in its own pane and its own conversation.
+
+        The pane is touched only once the session's server has answered, so a refusal before
+        that leaves it as it was. A pane that does not come up keeps the session's server and
+        its place there, unlike a failed launch: the conversation is still the session's.
+        """
+        factory = self._resume_profile_factories.get(profile_id)
+        servers = self._servers.get(str(profile_id))
+        conversation = None if servers is None else await servers.conversation(session_id)
+        if factory is None or conversation is None:
+            return TerminalObservation(
+                session_id, live=False, preserved=False, detail="invalid_intent"
+            )
+        source = ProviderConversationId(conversation)
+        started = await self._start_profile(
+            session_id,
+            project_id,
+            profile_id,
+            None,
+            resolve=lambda server: factory(session_id, source, server),
+            start=self._gateway.respawn,
+        )
+        if not started.live:
+            return started
+        return await self._await_screen(session_id, profile_id, started)
+
+    async def _await_screen(
+        self, session_id: SessionId, profile_id: ProfileId, started: TerminalObservation
+    ) -> TerminalObservation:
+        """Wait until a reopened agent draws a screen it declares, dies, or runs out of time.
+
+        A resume has no readiness marker and the session's old marks are still there, so the
+        launch calls the pane ready the moment it is live.
+        """
+        deadline = asyncio.get_running_loop().time() + self._startup_timeout
+        while asyncio.get_running_loop().time() < deadline:
+            observation = await self.inspect(session_id)
+            if observation is None or not observation.live:
+                return observation or replace(started, live=False, detail="startup_timeout")
+            if await self._draws_a_known_screen(session_id, profile_id):
+                return observation
+            await asyncio.sleep(0.01)
+        return replace(started, live=False, detail="startup_timeout")
+
+    async def _draws_a_known_screen(self, session_id: SessionId, profile_id: ProfileId) -> bool:
+        descriptor = await self._screens(session_id, profile_id)
+        if descriptor is None or descriptor.composer is None:
+            return False
+        try:
+            title = (await self._gateway.pane_title(session_id)).rstrip("\n")
+            capture = await self._gateway.capture(session_id, styled=True)
+        except RuntimeError:
+            return False
+        return classify(capture, descriptor, title) is not PaneState.UNKNOWN
+
     async def _launch_profile(
         self,
         session_id: SessionId,
@@ -570,6 +628,7 @@ class TmuxTerminal:
         profile: LaunchProfile | None,
         *,
         resolve: Callable[[AgentServerAddress | None], LaunchProfile] | None = None,
+        start: Callable[[SessionId, ProjectId, ProfileId, Path], Awaitable[None]] | None = None,
     ) -> TerminalObservation:
         """Persist and execute one already-curated profile through the fixed tmux runner."""
         try:
@@ -703,7 +762,7 @@ class TmuxTerminal:
         except OSError:
             return refused
         try:
-            await self._gateway.launch(session_id, project_id, profile_id, cwd)
+            await (start or self._gateway.launch)(session_id, project_id, profile_id, cwd)
         except RuntimeError:
             return TerminalObservation(
                 session_id, live=False, preserved=False, detail="launch_failed"
@@ -1386,6 +1445,21 @@ class TmuxTerminal:
                     host_session=pane.session_name,
                 )
         return None
+
+    async def shows_dialog(self, session_id: SessionId) -> bool | None:
+        """Whether one managed pane shows a question its agent declares, or None if unreadable."""
+        observation = await self.inspect(session_id)
+        if observation is None or not observation.live:
+            return None
+        descriptor = await self._screens(session_id, observation.profile_id)
+        if descriptor is None or descriptor.composer is None:
+            return None
+        try:
+            title = (await self._gateway.pane_title(session_id)).rstrip("\n")
+            capture = await self._gateway.capture(session_id, styled=True)
+        except RuntimeError:
+            return None
+        return classify(capture, descriptor, title) is PaneState.DIALOG
 
     async def pane_idle(self, session_id: SessionId) -> bool:
         """Whether one managed pane shows its agent's empty composer, with no turn running and

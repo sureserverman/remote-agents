@@ -75,6 +75,25 @@ class OpenCodeApi:
             return status, None, False
         return status, "running", True
 
+    async def running(self) -> tuple[str, ...] | None:
+        """Every conversation with work running on this server, or None when it is unreadable."""
+        status, document = await self._request("GET", "/api/session/active")
+        data = document.get("data") if isinstance(document, Mapping) else None
+        if status != 200 or not isinstance(data, Mapping):
+            return None
+        return tuple(str(conversation) for conversation in data)
+
+    async def waiting(self, conversation: str) -> bool | None:
+        """Whether a permission request or a form waits here, or None when it is unreadable."""
+        for kind in ("permission", "form"):
+            status, document = await self._request("GET", f"/api/session/{conversation}/{kind}")
+            data = document.get("data") if isinstance(document, Mapping) else None
+            if status != 200 or not isinstance(data, list):
+                return None
+            if data:
+                return True
+        return False
+
     async def session_status(self, conversation: str) -> int:
         """The status of `GET /api/session/{id}`: 200 when this server holds that session."""
         status, _ = await self._request("GET", f"/api/session/{conversation}")

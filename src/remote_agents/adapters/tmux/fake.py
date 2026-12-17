@@ -125,6 +125,16 @@ class FakeTerminal:
         """Return the current fake terminal observation, if it remains managed."""
         return self._observations.get(session_id)
 
+    async def shows_dialog(self, session_id: SessionId) -> bool | None:
+        del session_id
+        return None
+
+    async def reopen(
+        self, session_id: SessionId, project_id: ProjectId, profile_id: ProfileId
+    ) -> TerminalObservation:
+        del project_id, profile_id
+        return TerminalObservation(session_id, live=False, preserved=False, detail="invalid_intent")
+
     async def pane_idle(self, session_id: SessionId) -> bool:
         observation = await self.inspect(session_id)
         return observation is not None and observation.live

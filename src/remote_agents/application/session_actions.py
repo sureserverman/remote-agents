@@ -120,6 +120,14 @@ vocabulary the owner learns once and meets on every surface.
 
 INTERRUPT_LABEL = "Interrupt"
 
+RECONNECT = "reconnect"
+"""Reopening a stuck pane in its own conversation (`application.pane_reconnect`).
+
+Outside the lifecycle table for `INTERRUPT`'s reason: the session's state does not change.
+"""
+
+RECONNECT_LABEL = "Reconnect"
+
 
 class InterruptOutcome(StrEnum):
     """What came of asking the provider to interrupt the running turn."""

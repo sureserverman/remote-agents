@@ -19,6 +19,7 @@ from pathlib import Path
 from remote_agents.adapters.agents.opencode.api import OpenCodeApi
 from remote_agents.adapters.agents.turn_markers import (
     FileConversationMarks,
+    FileConversationOwners,
     FileTurnMarkers,
     UntrustedMark,
 )
@@ -122,6 +123,31 @@ class OpenCodeControl:
             # it is what lets a sweep stop a server or a replacement remove an item.
             return None
         return kind == "running"
+
+    async def asking(self, session_id: SessionId) -> bool | None:
+        """Whether a request waits that this session's pane may be showing.
+
+        A pane can leave the conversation it was opened on, and a subagent has one of its own.
+        So a request waiting in a running conversation that no other session owns may be what
+        this pane draws, and the answer is then unknown.
+        """
+        target = await self._target(session_id)
+        if target is None:
+            return None
+        api, conversation = target
+        waiting = await api.waiting(conversation)
+        if waiting is not False:
+            return waiting
+        running = await api.running()
+        if running is None or self.activity_directory is None:
+            return None
+        owners = FileConversationOwners(self.activity_directory)
+        for other in running:
+            if other == conversation or owners.owner(other) not in (None, str(session_id)):
+                continue
+            if await api.waiting(other) is not False:
+                return None
+        return False
 
     async def turn_started_at(self, session_id: SessionId) -> datetime | None:
         """The start time the plugin recorded for this session's running turn, or None."""

@@ -1356,12 +1356,7 @@ class TmuxGateway:
             session_name,
             "-c",
             str(cwd),
-            sys.executable,
-            "-m",
-            "remote_agents.adapters.tmux.session_runner",
-            str(session_id),
-            "--intent-dir",
-            str(self._intent_directory),
+            *self._runner_argv(session_id),
         )
         # `-p`, so the pane keeps its own copy. `remain-on-exit` is a *window* option, and a
         # window option does not travel with a pane: armed at window scope, an agent swapped
@@ -1379,6 +1374,39 @@ class TmuxGateway:
         # names live in the codec with the builder; this method knows only that it marks.
         for mark in pane_mark_args(session_id, project_id, profile_id):
             await self._runner.run(*self._base_argv(), *mark)
+
+    async def respawn(
+        self, session_id: SessionId, project_id: ProjectId, profile_id: ProfileId, cwd: Path
+    ) -> None:
+        """Replace what runs in one managed pane with the fixed runner, in the same pane.
+
+        `respawn-pane -k` ends the old agent and starts the new one under the same pane id
+        (measured 2026-12-17 with OpenCode 2.5.1). The pane keeps its marks, its
+        `remain-on-exit` and its place in the console, and no session is ever without a pane.
+        """
+        if not cwd.is_absolute() or not cwd.is_dir():
+            raise ValueError("launch working directory must be an existing absolute directory")
+        target = await self._following_target(session_id)
+        async with self._keys_for(session_id):
+            try:
+                await self._runner.run(
+                    *self._base_argv(),
+                    *("respawn-pane", "-k", "-t", target, "-c", str(cwd)),
+                    *self._runner_argv(session_id),
+                )
+            except RuntimeError as error:
+                raise _target_missing_or(error, f"ra-{session_id}") from error
+
+    def _runner_argv(self, session_id: SessionId) -> tuple[str, ...]:
+        """The only program a managed pane is ever started with."""
+        return (
+            sys.executable,
+            "-m",
+            "remote_agents.adapters.tmux.session_runner",
+            str(session_id),
+            "--intent-dir",
+            str(self._intent_directory),
+        )
 
     async def console_exists(self) -> bool:
         """Ask whether the console session is present; an absent server is a plain no."""

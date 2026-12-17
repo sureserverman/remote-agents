@@ -148,6 +148,14 @@ class AgentControl(Protocol):
         """
         ...
 
+    async def asking(self, session_id: SessionId) -> bool | None:
+        """Whether a request waits that this session's pane may be showing. None when unknown.
+
+        `pending_permission` and `pending_form` answer None both for "nothing" and for "could
+        not be read". This one keeps them apart, for a caller about to call a pane stuck.
+        """
+        ...
+
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
         """The request this session is blocked on, or None when it is not waiting on one."""
         ...

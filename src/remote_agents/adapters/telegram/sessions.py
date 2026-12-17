@@ -241,6 +241,10 @@ _RELAY_REASON_WORDS: dict[PromptReason, str] = {
     PromptReason.BUSY_ON_SCREEN: "the agent is working",
     PromptReason.COMPOSING: "the agent's input already holds text",
     PromptReason.DIALOG: "the agent is asking a question",
+    PromptReason.STUCK_PANE: (
+        "the pane is stuck on a question that is no longer waiting; open the session and choose "
+        "Reconnect"
+    ),
     PromptReason.UNRECOGNISED: "the agent's screen wasn't recognised",
     PromptReason.DRAFT_NOT_SEEN: "the text never showed in the input, so Enter wasn't pressed",
     PromptReason.MENU: "the agent's command menu couldn't confirm that / command",
