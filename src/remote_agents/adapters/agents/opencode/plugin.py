@@ -9,9 +9,14 @@ two providers: the interpreter that can import this package is known at install 
 reliably on the agent's `PATH`, so it is written into the file rather than resolved at run time.
 A static asset could not carry it.
 
-The directory entrypoint exports both generations. V2 subscribes to successful execution
-and permission requests on a private server. Its own caller-chosen root id filters out
-subagents and unrelated sessions. Only the root id and permission action may reach the spool.
+The directory entrypoint exports both generations. V2 runs inside a server, which may be the
+host's shared one: that server runs every session, the owner's own included, and may carry the
+environment of whichever pane started it. So the v2 half reads no identity from its environment.
+Each event names its conversation, and the service's roster says which conversations are
+managed; subagents and unrelated sessions are on no roster and send nothing. That check only
+saves a process: the spool decides whose event it is (DEC-126). One server loads this file more
+than once, and every copy sees every event, so each record carries the provider's event id for
+the spool to count once.
 
 **What it is allowed to read is the acceptance document's licensing section, written as
 JavaScript** (`docs/acceptance-2026-09-06-opencode-activity.md`, measured against
@@ -102,6 +107,9 @@ _SOURCE = """// remote-agents activity plugin for OpenCode -- GENERATED FILE, do
 // record and nothing else.
 
 import { spawn, spawnSync } from "node:child_process";
+import { lstatSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 const COMMAND = %(command)s;
 const SESSION_VARIABLE = "REMOTE_AGENTS_SESSION_ID";
@@ -222,12 +230,35 @@ const RemoteAgentsActivity = async () => ({
   },
 });
 
+// The roster beside the spool this file's own command writes to. Without `--activity-dir` the
+// command uses the service's directory under the home, so this does too.
+const named = COMMAND.indexOf("--activity-dir");
+const ROSTER = join(
+  named === -1 ? join(homedir(), ".local/state/remote-agents/activity") : COMMAND[named + 1],
+  "identity", "opencode.json",
+);
+const ROSTER_BYTES = 262144;
+const CONVERSATIONS = 256;
+
+// Whether the service lists this conversation as a managed session's. Read again for every
+// event, because sessions come and go while a server runs. No roster, or one that cannot be
+// read, names nobody. The type and size are checked first: opening a pipe would block the host.
+function managed(conversation) {
+  try {
+    const found = lstatSync(ROSTER);
+    if (!found.isFile() || found.size > ROSTER_BYTES) return false;
+    return JSON.parse(readFileSync(ROSTER, "utf8")).sessions.some(
+      (session) => session.conversation_id === conversation,
+    );
+  } catch (error) {
+    return false;
+  }
+}
+
 export default {
   id: "remote-agents.activity",
   server: RemoteAgentsActivity,
   setup(ctx) {
-    const root = process.env.REMOTE_AGENTS_OPENCODE_SESSION;
-    if (!process.env[SESSION_VARIABLE] || !root || !SESSION_TOKEN.test(root)) return;
     const controller = new AbortController();
     // Turn edges, the ask, and the form. Measured 2026-12-14 on 2.5.1
     // (`docs/acceptance-2026-12-14-opencode-events.md`): `execution.started` and `succeeded`
@@ -244,33 +275,51 @@ export default {
       "permission.asked",
       "form.created",
     ];
-    // A replay of the terminal event must not deliver the same completion twice.
-    // Re-arm on the next start, even when two turns have identical final text.
-    let ended = false;
-    const recordFor = (event) => {
+    // One turn per conversation: whether it ended, and the last text it wrote. A replay of the
+    // terminal event must not deliver the same completion twice; the next start re-arms it,
+    // even when two turns have identical final text. The text is held in memory for the record
+    // that ends the turn. Measured 2026-12-16 on 2.5.1: `session.text.ended` carries the whole
+    // answer in `text`, and it arrives before `session.execution.succeeded`. Reading the
+    // session's messages instead needed a request the private server would answer only if it
+    // outlived the turn's end -- in a headless run it does not, and the words were lost.
+    // Bounded, the least recently used dropped: a shared server can run for weeks.
+    const turns = new Map();
+    const turnOf = (root) => {
+      const turn = turns.get(root) || { ended: false, words: "" };
+      turns.delete(root);
+      turns.set(root, turn);
+      if (turns.size > CONVERSATIONS) turns.delete(turns.keys().next().value);
+      return turn;
+    };
+    const recordFor = (event, root, turn) => {
       const data = event.data;
       // The event's own wire name is the record's name. Normalizing here would put a name in
       // the record that no installed event delivers, which the provider contract refuses --
       // and rightly, since that is how a rename silently stops being admitted.
       if (event.type === "session.execution.started") {
-        ended = false;
-        finalText = "";
+        turn.ended = false;
+        turn.words = "";
         return {hook_event_name: "session.execution.started", session_id: root};
       }
       if (event.type === "session.text.ended") {
         // Held, never sent: this event is not a record by itself, and the spool admits no name
         // for it. Bounded so a runaway answer costs a truncated string, not the process.
-        finalText = typeof data.text === "string" ? data.text.slice(0, 4096) : finalText;
+        if (typeof data.text === "string") turn.words = data.text.slice(0, 4096);
         return null;
       }
       if (event.type === "session.execution.succeeded" ||
           event.type === "session.execution.interrupted" ||
           event.type === "session.execution.failed") {
-        if (ended) return null;
-        ended = true;
-      }
-      if (event.type === "session.execution.succeeded") {
-        return {hook_event_name: "session.execution.succeeded", session_id: root};
+        if (turn.ended) return null;
+        turn.ended = true;
+        const words = turn.words;
+        turn.words = "";
+        if (event.type === "session.execution.succeeded") {
+          // Only a succeeded turn carries words, and only the ones its own turn wrote.
+          return words === ""
+            ? {hook_event_name: "session.execution.succeeded", session_id: root}
+            : {hook_event_name: "session.execution.succeeded", session_id: root, detail: words};
+        }
       }
       if (event.type === "session.execution.interrupted") {
         return {hook_event_name: "session.execution.interrupted", session_id: root};
@@ -303,13 +352,6 @@ export default {
     };
     // Where each event names its session. A form puts it one level down, inside `form`;
     // every other admitted event carries it at the top. Measured 2026-12-14.
-    // The turn's own final text, held in memory for the record that ends it. Measured
-    // 2026-12-16 on 2.5.1: `session.text.ended` carries the whole answer in `text`, and it
-    // arrives before `session.execution.succeeded`. Reading the session's messages instead
-    // needed a request the private server would answer only if it outlived the turn's end --
-    // in a headless run it does not, and the words were lost.
-    let finalText = "";
-
     const sessionOf = (event) => {
       const data = event.data;
       if (!data) return undefined;
@@ -319,12 +361,13 @@ export default {
     const consume = async () => {
       for await (const event of ctx.event.subscribe({types, signal: controller.signal})) {
         if (!types.includes(event.type)) continue;
-        if (sessionOf(event) !== root) continue;
-        const record = recordFor(event);
+        const root = sessionOf(event);
+        if (typeof root !== "string" || !SESSION_TOKEN.test(root) || !managed(root)) continue;
+        const record = recordFor(event, root, turnOf(root));
         if (record === null) continue;
-        if (event.type === "session.execution.succeeded" && finalText !== "") {
-          // Only a succeeded turn carries words, and only the ones its own turn wrote.
-          record.detail = finalText;
+        // The provider's own id for this event, the same in every copy of this file that saw it.
+        if (typeof event.id === "string" && SESSION_TOKEN.test(event.id)) {
+          record.event_id = event.id;
         }
         // The private server terminates async children as soon as a headless turn ends.
         // Complete this small local write before yielding that final event back to it.
