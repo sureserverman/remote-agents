@@ -623,6 +623,14 @@ class HostPairingService:
                     refusal=PairingFailure.MUTATION_FAILED,
                 )
             after = await self.reading()
+            if (
+                proposal.action is PairingAction.PAIR_LOCAL
+                and after.availability is ServiceAvailability.SERVING
+                and after != current
+            ):
+                return PairingOutcome(
+                    action=proposal.action, reading=after, refusal=PairingFailure.STALE_STATE
+                )
             return self._outcome(proposal.action, after, ok, link)
 
     def _outcome(
@@ -670,8 +678,9 @@ class HostPairingService:
                     reading=after,
                     refusal=PairingFailure.MUTATION_FAILED,
                 )
-            if action is PairingAction.PAIR_REMOTE and (
-                after.route is not RemoteRouteState.CONFIGURED
+            if (action is PairingAction.PAIR_LOCAL and not after.accepts_local_link(link.url)) or (
+                action is PairingAction.PAIR_REMOTE
+                and after.route is not RemoteRouteState.CONFIGURED
             ):
                 return PairingOutcome(
                     action=action,

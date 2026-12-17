@@ -985,3 +985,17 @@ async def test_qualification_subclass_is_the_only_path_that_issues_a_remote_link
     )
     assert await blocked.pair(remote=True, confirmed=True) is None
     assert all(call[1:2] != ("pair",) for call in blocked_runner.calls)
+
+
+async def test_local_pairing_refuses_unverified_link_origin(layout):
+    settings, state = layout
+    _write(settings, {"disabled": False})
+    _write(state, _state_document())
+    for url in ("https://example.invalid", "http://127.0.0.1:49999", "http://user@127.0.0.1:49374"):
+
+        def handle(argv, env):
+            if argv[1:] == ("pair",):
+                return 0, url + "/auth/connect/synthetic"
+            return _serving_handler(settings, state)(argv, env)
+
+        assert await _pairing(settings, state, Runner(handler=handle)).pair(remote=False) is None

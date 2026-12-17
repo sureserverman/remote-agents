@@ -987,3 +987,24 @@ async def test_a_confirmation_rechecks_freshness_before_claiming() -> None:
     assert outcome.refusal is PairingFailure.STALE_STATE
     assert _mutations(fake) == []
     assert store.claims == set()
+
+
+async def test_local_pairing_never_publishes_a_nonlocal_link():
+    fake = FakePairing(_serving())
+    fake.link = PairingLink("https://example.invalid/auth/connect/synthetic")
+    service, _ = _pairing_service(fake)
+    proposal = await service.propose(PairingAction.PAIR_LOCAL)
+    outcome = await service.confirm(proposal, idempotency_key="single-pair", confirmed=True)
+    assert not outcome.succeeded and outcome.link is None
+
+
+async def test_local_pairing_discards_link_after_service_restart():
+    from dataclasses import replace
+
+    current = _serving()
+    fake = FakePairing(current)
+    fake.pair_after = replace(current, identity=replace(current.identity, pid=9001))
+    service, _ = _pairing_service(fake)
+    proposal = await service.propose(PairingAction.PAIR_LOCAL)
+    outcome = await service.confirm(proposal, idempotency_key="restarted", confirmed=True)
+    assert outcome.refusal is PairingFailure.STALE_STATE and outcome.link is None

@@ -18,9 +18,11 @@ DEC-092). The port carries no owner wording -- surfaces state the impact in thei
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Protocol
+from urllib.parse import urlsplit
 
 
 class PairingState(Enum):
@@ -137,6 +139,24 @@ class PairingReading:
     def identity_verified(self) -> bool:
         """Whether a recorded service identity answered and matched its own record."""
         return self.identity is not None and self.identity.verified
+
+    def accepts_local_link(self, url: str) -> bool:
+        """Accept one connect token on the same verified loopback origin only."""
+        if not self.identity_verified or not self.identity or not self.identity.url:
+            return False
+        origin = self.identity.url.rstrip("/")
+        if not re.fullmatch(r"https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?", origin):
+            return False
+        try:
+            if urlsplit(origin).port == 0:
+                return False
+        except ValueError:
+            return False
+        prefix = origin + "/auth/connect/"
+        if not url.startswith(prefix):
+            return False
+        token = url[len(prefix) :]
+        return token not in (".", "..") and re.fullmatch(r"[A-Za-z0-9._~-]+", token) is not None
 
 
 class HostPairingCleanupError(Exception):

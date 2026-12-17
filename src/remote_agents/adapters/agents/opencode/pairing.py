@@ -565,8 +565,10 @@ class OpenCodePairing:
                 or not after.identity_verified
             ):
                 return None
-            found = _LINK.search(output)
-            return None if found is None else PairingLink(found.group(0))
+            links = _LINK.findall(output)
+            if after != before or len(links) != 1 or not after.accepts_local_link(links[0]):
+                return None
+            return PairingLink(links[0])
 
     async def _disable_route_locked(self) -> bool:
         configured, route, _port, _document, _unreadable = self._settings()
