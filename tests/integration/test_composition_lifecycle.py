@@ -473,7 +473,9 @@ def composed_home(tmp_path):
     return root
 
 
-def test_compose_backend_builds_one_backend_from_the_real_helpers(composed_home, tmp_path):
+def test_compose_backend_builds_one_backend_from_the_real_helpers(
+    composed_home, tmp_path, monkeypatch
+):
     """Both surfaces are composed from this, so it must carry what either one drives.
 
     The helpers it reuses (`_local_runtime`, `_conversation_service`, `_project_creator`,
@@ -487,6 +489,11 @@ def test_compose_backend_builds_one_backend_from_the_real_helpers(composed_home,
     from remote_agents.config import load_config
     from remote_agents.production import ProductionPaths
 
+    # Host pairing is composed only where an agent that declares it is installed; this host
+    # may have none. A stand-in keeps the wiring under test on every host.
+    monkeypatch.setattr(
+        "remote_agents.composition.tui.profile_pairing", lambda *_args, **_kwargs: object()
+    )
     paths = ProductionPaths.for_home(composed_home)
     config = load_config(_config_file(composed_home, paths))
     connection = open_database(tmp_path / "sessions.sqlite3")
