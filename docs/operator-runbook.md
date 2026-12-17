@@ -699,7 +699,7 @@ scratch tmux server. It spends a few short agent turns, so a plain run skips it.
 ## OpenCode 2 control
 
 The full workflow contracts are in
-[OpenCode 2 control](workflows/opencode-control.md) (`WF-OC-001` through `WF-OC-005`). This
+[OpenCode 2 control](workflows/opencode-control.md) (`WF-OC-001` through `WF-OC-006`). This
 section is the operator summary.
 
 - **Launch and ownership.** OpenCode 2 sessions launch on OpenCode's shared background service,
@@ -707,14 +707,16 @@ section is the operator summary.
   per-session `opencode serve` instance this service owns: loopback ephemeral port, a minted `OPENCODE_PASSWORD` in the
   server's and pane's environment (never argv), readiness through authenticated `/api/info`,
   and a 0600 record under the private state directory's `opencode-servers/`. Stop, cleanup and
-  force-stop stop that server; an orphaned idle server is swept after a two-minute grace, with
+  force-stop interrupt the session's running turn and its subagents first. They then stop a
+  private server; they never stop the shared service, because other sessions run on it. On a
+  private server an orphaned idle server is swept after a two-minute grace, with
   running or unknown work left alone. A server that cannot be started or verified holds the
   launch, and the message says why. Listing conversations never starts the shared service.
 - **Turn notices and recovery.** The generated plugin reports a finished turn with bounded final
   words, permission and form asks with their question/command detail, and an interrupted turn;
   a failed turn ends its turn marker and announces nothing (terminal failure is unclaimed), and
   no limit kind is claimed. A first-turn loss is resumable because the conversation mark is
-  written at turn start; a surviving owned server is reattached rather than restarted, and its
+  written at turn start; a surviving engine is reattached rather than restarted, and its
   work-status answer prevents a duplicate nudge. Ambiguous ownership, wrong folder, failed
   record write, unreadable sibling or failed probe holds. A pending ask survives reattachment
   and is answered once. **An unsent draft is lost with a lost tmux server** (OD-13,
@@ -742,10 +744,13 @@ section is the operator summary.
   a command row or text-to-command path.
 - **Host pairing.** Settings shows **OpenCode Remote Control** on both surfaces, with `/pair` as
   a shortcut. The reading reports configured, serving and route facts separately; disabled,
-  foreign-listener, broken-route and unreadable states are not shown as off. The scope is
-  host-only: a paired host client reaches sessions owned by the shared OpenCode service, not
-  managed sessions on owned per-session servers, so managed-phone parity is not proven. A local
-  link is labelled local-only, shown once in a protected message or ephemeral console modal, and
+  foreign-listener, broken-route and unreadable states are not shown as off. Pairing is
+  host-wide: a paired client can see every OpenCode session on this host and can answer and
+  prompt each one on the shared service, where new managed sessions run. Minting a link says so
+  first, and names the managed sessions on a private server, which it cannot control. **Stop
+  shared service** is refused, with their number, while managed sessions use it. Revoking clients
+  and disabling the route restart the service: the confirmation gives the number of sessions
+  interrupted, their panes stay open, and OpenCode continues their turns. A local link is labelled local-only, shown once in a protected message or ephemeral console modal, and
   expires in five minutes; a granted client's access lasts about 400 days and survives stopping
   or restarting the service. Start/stop, local link, route disablement and client revocation are
   separate confirmed actions with their consequences; a stale confirmation is refused without
@@ -767,7 +772,8 @@ section is the operator summary.
   `opencode.db` token accounting. No OpenCode limit screen or terminal stop evidence exists, so
   no OpenCode stop/lift is inferred; the existing once-only lift path is unchanged and a
   simulated lift is regression evidence only. **Rolling back below 0.84.0:** finish all managed OpenCode sessions, let the service
-  publish an empty roster, then stop the service and console. Run
+  publish an empty roster, then stop the service and console. The command below refuses while a
+  managed session is still on the shared service or on a private server. Run
   `remote-agents install-agent-hooks --provider opencode --prepare-downgrade` with 0.84.0.
   Keep the service stopped and delete `opencode_limits_source` from `[limits]` first (the switch writes it on first use and older
   versions refuse unknown keys), and re-run `remote-agents install-agent-hooks --provider
@@ -779,7 +785,7 @@ section is the operator summary.
   aside first. `opencode_limits_source` reports `off` or the opt-in cost. Until the
   installer runs, sessions on the shared service send no notices. A running OpenCode 2 server
   loads the reinstalled plugin by itself, with no restart. Sessions
-  launched before this build on `--standalone` keep pane and relay use but have no owned server,
+  launched before this build on `--standalone` keep pane and relay use but have no server,
   so request, queue and interrupt actions stay unavailable until restarted as a new managed
   session. Remove the plugin with `remote-agents install-agent-hooks --provider opencode
   --remove`; removal deletes the generated file only if it carries this project's marker and
@@ -1245,7 +1251,7 @@ this. The terminal never does.
   plugin this build generates, so run `remote-agents install-agent-hooks --provider opencode`
   after upgrading; until then `doctor` prints `OpenCode plugin out of date (run remote-agents
   install-agent-hooks)`. Running OpenCode 2 sessions load the new plugin by themselves.
-  On OpenCode 2 a surviving owned server is reattached instead of restarted, and its own work
+  On OpenCode 2 a surviving engine is reattached instead of restarted, and its own work
   status decides whether a running turn is left alone (`not nudged:work survived`; unknown
   holds). Sessions that were in the middle of a turn are
   then sent the same one-line nudge as a session resumed after a usage limit. Idle ones are
@@ -1260,8 +1266,8 @@ this. The terminal never does.
   shows no busy line when the service looks -- Codex streaming its answer, or between tool calls
   -- is read as a boot, waited out, and nudged after it ends. A Codex session that starts a turn
   of its own before the nudge is typed is left alone too, with the same reason. Codex and
-  OpenCode 2 are read this way (an OpenCode 2 turn runs in this service's owned server and is
-  reattached); every other agent's turn ends with its pane, so its busy screen is waited out.
+  OpenCode 2 are read this way (an OpenCode 2 turn runs in a server outside its
+  pane and is reattached); every other agent's turn ends with its pane, so its busy screen is waited out.
   **The stale marker (BL-138).** A turn's marker names the conversation that started the turn.
   If you interrupt a turn, run `/clear`, or submit a new prompt before the old turn's marker has
   ended, the older conversation can stay marked. A restart then resumes and nudges that one.
@@ -1539,9 +1545,9 @@ form field with paging, option descriptions, custom entry, Review, Submit and Di
 field types and multi-select stay pane-only. Every press or typed answer re-reads the exact
 request and full displayed payload, so a stale or changed request refuses by name and never
 settles a newer one. `/pair` reads the host's shared service and offers the actions that
-verified reading allows; a local link is local-only, shown once in a protected message or
-ephemeral console modal, and expires in five minutes. Host pairing reaches only sessions owned
-by the shared service, not owned per-session servers, and internet exposure is withheld until
+verified reading allows; a local link is confirmed first, is local-only, is shown once in a protected
+message or ephemeral console modal, and expires in five minutes. A paired client can control
+every session on the shared service and none on a private server, and internet exposure is withheld until
 its disposable-host check is qualified. The spool keeps the provider conversation ID in the
 resume mark. A plain OpenCode 2 launch has no managed root and creates no subscription.
 OpenCode 1 uses the same package's v1 handler for `session.idle` and `permission.asked`.

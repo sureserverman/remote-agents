@@ -146,7 +146,9 @@ qualification remains an independent final gate.
      yes -- or cannot say -- the surviving work is left alone and the session is recorded
      `not nudged:work survived`. A sweep may not stop such a server either: an age-based
      orphan test reads a running session with no pane exactly like an abandoned one, and the
-     provider's own answer is the only evidence that separates them. Measured 2026-12-15 on
+     provider's own answer is the only evidence that separates them. An OpenCode 2 session on the
+     shared service resumes there. One whose private server is gone may resume on the shared
+     service; one whose private server still runs stays on it. Measured 2026-12-15 on
      OpenCode 2.5.1: after tmux loss the root still reported `running`, the permission request
      was still actionable once after reattachment, and the unsent draft was gone.
   6. Startup recovery reopens a profile that can reopen an exact conversation

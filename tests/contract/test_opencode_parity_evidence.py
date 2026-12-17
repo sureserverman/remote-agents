@@ -676,3 +676,33 @@ def test_collection_rejects_dirty_checkout_and_false_revision(collector, tmp_pat
     path.write_text("2")
     with pytest.raises(SystemExit, match="clean checkout"):
         collector._verified_revision(head)
+
+
+def test_a_receipt_still_claiming_the_old_host_only_scope_is_red(
+    tmp_path: Path, repo: SimpleNamespace
+) -> None:
+    """Managed sessions moved to the shared service, so "held" no longer describes the product."""
+    evidence = tmp_path / "evidence"
+    _write_all(evidence, repo)
+    for surface in ("telegram", "console"):
+        path = evidence / f"host.verified_route_and_scope.{surface}.json"
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+        receipt["facts"] = {
+            "host_only_scope": True,
+            "managed_phone_parity_held": True,
+            "remote_exposure_withheld": True,
+        }
+        _rewrite(path, receipt)
+
+    report = _report(evidence, repo)
+
+    assert report.verdict == "red"
+    assert {"case": "host.verified_route_and_scope", "surface": "telegram"} in report.uncovered
+    assert {"case": "host.verified_route_and_scope", "surface": "console"} in report.uncovered
+
+
+def test_every_source_file_of_the_provider_voids_an_earlier_receipt() -> None:
+    package = _ROOT / "src/remote_agents/adapters/agents/opencode"
+    files = {str(path.relative_to(_ROOT)) for path in package.glob("*.py")}
+
+    assert files <= set(checker.RELEVANT_IMPLEMENTATION_PATHS)

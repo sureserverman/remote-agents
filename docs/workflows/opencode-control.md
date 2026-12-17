@@ -8,7 +8,8 @@ and it gains none of the v2 server, turn, form, pairing or account-limit workflo
 Scope and measurement records: `docs/acceptance-2026-12-14-opencode-events.md`,
 `docs/acceptance-2026-12-16-opencode-queue.md`,
 `docs/acceptance-2026-12-16-opencode-commands-not-routed.md`,
-`docs/acceptance-opencode-pairing-scope.md` and
+`docs/acceptance-opencode-pairing-scope.md`,
+`docs/acceptance-2026-12-17-opencode-shared-service.md` and
 `docs/acceptance-opencode-metered-limits.md`. Three claims stay explicitly open:
 OD-10's authorized metered sample is blocked/unqualified, OD-11's disposable-host internet
 pairing receipt is outstanding (the product withholds internet exposure), and no OpenCode
@@ -23,9 +24,9 @@ failure alert remains unclaimed.
   `application/services.py`, `application/session_form.py`, `ports/agent_control.py` and
   `adapters/agents/opencode/{control,api}.py`.
 - **Preconditions:** A running managed OpenCode 2 session whose launch and control resolve to
-  one verified conversation root and canonical folder, a reachable owned server generation,
-  and a server-side pending request. OpenCode 1, a legacy `--standalone` session without an
-  owned server, an ended session or a server that does not hold the conversation offers no
+  one verified conversation root and canonical folder, a reachable server generation (the shared service,
+  or the session's private server), and a server-side pending request. OpenCode 1, a legacy
+  `--standalone` session without a server, an ended session or a server that does not hold the conversation offers no
   remote answer; the pane remains the path.
 - **Steps:**
   1. Read pending requests from the session's own server at the moment the surface is drawn.
@@ -80,7 +81,7 @@ failure alert remains unclaimed.
   `tests/unit/adapters/telegram/test_session_ask_action.py` and
   `tests/frontend_contract/test_form_answer_surfaces.py`.
 
-## WF-OC-002 — Turn notices, owned servers and restart recovery
+## WF-OC-002 — Turn notices, engines and restart recovery
 
 - **Entry:** Generated plugin at `$XDG_CONFIG_HOME/opencode/remote-agents-activity/index.mjs`
   (installed by `remote-agents install-agent-hooks --provider opencode`) → `agent-event` spool
@@ -115,26 +116,32 @@ failure alert remains unclaimed.
      record holding pid, port, credential and conversation under `opencode-servers/`. Ensure,
      adoption, stop and sweep are serialized by a per-session cross-process lock; process
      identity (start time, executable, owner, expected listener) is re-read before any signal.
-     A failed start is reaped; cleanup/force-stop stops the session's server; a reconciler
+     Every stop first interrupts the session's running turn and its subagents, and no other
+     session's. A failed start is reaped; cleanup/force-stop stops the session's private server; a reconciler
      sweep stops only a provably idle orphan after a two-minute grace, holding when the server's
      work state is running or unknown. A server that cannot be started or verified holds the
      launch with `SERVER_UNAVAILABLE`, and both surfaces say why. Nothing falls back to an
      unmanaged engine.
   4. Startup recovery uses the same folder authority and recorded preset as session
      continuation (WF-CONT-004). It verifies the conversation and canonical folder before
-     reusing or adopting an owned server. The stored device and inode must still match.
+     reusing or adopting an engine. A session on the shared service comes back there. One whose
+     private server is gone may move to the shared service; one whose private server still runs
+     stays on it. The stored device and inode must still match.
      A missing identity (including an older record), a replacement directory, a failed
      write or probe, and an unreadable active map each hold recovery. The root binding,
      roster, private owner record and transfer of both marks bind an
      adopted engine to the newest verified successor. A pending ask survives reattachment and
      can be answered once. Recovery checks the new owner after transfer.
      A running or unknown turn receives nothing (`not nudged:work survived` or a hold). A
-     confirmed lost turn is resumed once and nudged once. Every restart decision is persisted
+     confirmed lost turn is resumed once and nudged once. A restart of the shared service alone
+     loses no turn: OpenCode continues it by itself, and a waiting request returns under a new
+     id, so a button drawn before the restart answers nothing. Every restart decision is persisted
      in `interrupted_resumes` before the first launch, so repeated starts or a crash mid-pass
      never create a second successor or nudge.
 - **Postconditions:** Each turn's own ending produces its one correct notice for the original
   root; a first-turn loss is recoverable; a surviving turn is left alone; an orphaned owned
-  server is stopped only after proof and grace; a second start produces no duplicate work.
+  server is stopped only after proof and grace; the shared service is
+  never stopped with a session; a second start produces no duplicate work.
 - **Side effects:** One 0600 binding per active OpenCode 2 session on the shared service, or one
   owned server process and 0600 record on a private server; a
   tmux pane; bounded activity records and content-free markers/marks; one restart decision row.
@@ -167,7 +174,7 @@ failure alert remains unclaimed.
   move `healthy`.
   Until it is reinstalled, sessions on the shared service send no notices. A running OpenCode 2
   server loads the reinstalled plugin by itself, with no restart. Sessions launched before this build on `--standalone` keep working for pane
-  and relay use but have no owned server and therefore no remote request, queue or interrupt
+  and relay use but have no server and therefore no remote request, queue or interrupt
   controls until restarted as a new managed session.
 - **Last verified:** 2026-12-17 against branch `opencode-parity-2026-12-14` using
   `tests/live/test_opencode_restart_pass_ownership.py` and `tests/live/test_opencode_parity.py`.
@@ -182,7 +189,7 @@ failure alert remains unclaimed.
   `replace_queued`, `interrupt`), `ports/prompt_rules.py` and
   `adapters/agents/opencode/{control,api}.py`.
 - **Preconditions:** A running managed OpenCode 2 session with a verified conversation root and
-  reachable owned server for provider routes; the relay additionally needs a readable composer
+  a reachable server for provider routes; the relay additionally needs a readable composer
   and an empty idle composer to type; interrupt needs a verified running turn marker and busy
   screen; stop uses the existing lifecycle. OpenCode 1 keeps the relay's existing screen rules
   and has no provider queue/interrupt routes.
@@ -230,7 +237,7 @@ failure alert remains unclaimed.
 - **Side effects:** Existing guarded paste/Enter, local deferred row, one provider inbox delete
   and/or enqueue where the provider allows it, one interrupt call, or one refusal with text
   retained. No slash-command route or shell.
-- **Failure states and unavailable paths:** No owned server (including old standalone
+- **Failure states and unavailable paths:** No server (including old standalone
   sessions) or unreadable inbox leaves provider queue/cancel/replace unavailable; a `steer`
   item is not replaceable; changed/delivered item is `changed`/`gone`; OpenCode cancel and
   replacement are `uncertain`; refusal text keeps the draft; interrupt is stale, not running,
@@ -273,14 +280,14 @@ failure alert remains unclaimed.
   `_remote_exposure_allowed` guard; only the test-only qualification subclass under
   `tests/support/opencode_pairing_qualification.py`, constructed after the disposable-host
   attestation and double-tested first, may exercise the real OD-11 workflow.
-- **Scope verdict:** Host pairing reaches only sessions owned by the shared OpenCode service.
-  A paired host client cannot control a managed session on this service's owned per-session
-  server: reconstructed history/active/ask entries are read-only, replying with the owned ask
-  id answers 404, replying with the reconstructed id answers 204 without settling the owned ask
-  or pane, and a shared prompt starts a separate engine. Managed-phone parity is **held**, not
-  proven; moving managed sessions onto the shared daemon, forwarding an owned server password
-  or starting a public listener are rejected designs. Measured in
-  `docs/acceptance-opencode-pairing-scope.md`.
+- **Scope verdict:** Pairing is host-wide. A paired client can see every OpenCode session on
+  this host, and can answer, prompt and continue each one on the shared service, managed or
+  not; the original pane follows. A managed session on a private server is out of its reach:
+  the service may list it and a copy of its request, but answering there settles nothing (404,
+  or a 204 for the copy), and a prompt sent there starts a separate engine. Forwarding a private
+  server's password and starting a public listener are rejected designs. Measured on loopback in
+  `docs/acceptance-opencode-pairing-scope.md` and
+  `docs/acceptance-2026-12-17-opencode-shared-service.md`; a real phone has not been tried.
 - **Steps:**
   1. Read independent facts — configured (`enabled`/`disabled`/`unreadable`), availability
      (serving/stopped/absent/foreign listener/unreadable, with recorded identity verified
@@ -297,12 +304,18 @@ failure alert remains unclaimed.
      enabled and stopped; never overrides OpenCode's disabled setting), Stop shared service,
      Mint local-only link, Disable remote route, Revoke paired clients. Internet exposure is
      withheld while unqualified and offered only after a fresh non-default confirmation on every
-     call once qualified. Every guarded transition has its own confirmation naming
-     consequences with a Cancel path; a stale confirmation is rejected from a reading snapshot
-     rather than re-proposed.
+     call once qualified. Every transition, a local link included, has its own confirmation
+     naming consequences with a Cancel path. A link's says that it grants access to every
+     OpenCode session on this host, and names the managed sessions it cannot control, or says
+     that they could not be read. Stop is refused, with their number, while managed sessions use
+     the service: an open pane starts it again at once. Revoking clients and disabling the route
+     say how many managed sessions the restart interrupts, how many of them are working, and
+     which could not say; a stale confirmation is rejected from a snapshot of the reading and those
+     sessions rather than re-proposed.
   4. Confirmations re-read the current state under the in-process and cross-process lock,
      refuse a changed state without claiming a key or mutating, then perform the provider
-     operation and re-read its postcondition. Cancel claims nothing and invokes nothing.
+     operation and re-read its postcondition. After a restart each managed session is asked
+     again, for up to ten seconds, and one that does not answer is named. Cancel claims nothing and invokes nothing.
   5. A minted link is delivered once through the existing protected path: one barless Telegram
      message with no keyboard/edit/retry, or an ephemeral console modal with no snapshot,
      history, log or announcement. The link is never in `repr`, logs, exception text, durable
@@ -316,7 +329,7 @@ failure alert remains unclaimed.
   survive a later start. The product never runs `opencode service set password <value>` (a
   secret in argv), never starts a disabled service, never overrides a foreign listener or
   unreadable state, never runs `opencode pair --remote --yes` while exposure is unqualified,
-  and never runs `opencode pair` against an owned per-session server for host pairing.
+  and never runs `opencode pair` against a private server for host pairing.
   Provider children get an allowlisted environment and bounded output; the recorded service
   password is only sent to a loopback URL and never copied or logged.
 - **Postconditions:** Both surfaces show the same verified status/route and offered actions;
@@ -325,18 +338,20 @@ failure alert remains unclaimed.
   claim revocation; revocation is distinct from stopping and from disabling the route.
 - **Side effects:** One confirmed shared-service operation or link mint; at most one protected
   link delivery. No change to the owner's OpenCode configuration apart from the explicit
-  route/password operation performed, and no managed session is moved to that service.
+  route/password operation performed, and no running session is moved to that service. A
+  restart interrupts the sessions on it; their panes stay open and OpenCode continues their turns.
 - **Failure states and unavailable paths:** Disabled configuration, foreign listener, broken
-  route, unreadable state, missing executable/service, lock busy, stale reading, unconfirmed
-  action, provider mutation failure and cleanup failure each refuse by name without a false
-  success. Managed-phone parity and external internet reachability are unavailable/held;
+  route, unreadable state, missing executable/service, lock busy, stale reading, managed sessions
+  in use (Stop), an unreadable list of managed sessions (Stop, revoke, disable route),
+  unconfirmed action, provider mutation failure and cleanup failure each refuse by name without a
+  false success. External internet reachability is unavailable;
   internet exposure is withheld until OD-11 qualifies it. A physical phone demo remains a
   separate owner-action item (OD-3).
 - **Retention:** No pairing code, link, password or token is stored by this project or written
   to logs/callbacks/snapshots; the console modal is memory-only. OpenCode itself keeps
   `service.json` and granted client state; the service's rotation changes its password. This
   project keeps only ordinary idempotency rows for claimed confirmations.
-- **Confirmation and invariants:** Every mutating action except the local link mint requires a
+- **Confirmation and invariants:** Every mutating action, a local link mint included, requires a
   fresh explicit confirmation naming its consequence; exposure requires a fresh confirmation
   every time and is currently withheld; Cancel mutates nothing; stale/changed readings never
   proceed. Nothing here exposes a listener, copies a credential or claims reachability from a
@@ -344,9 +359,9 @@ failure alert remains unclaimed.
 - **State ownership:** OpenCode owns its shared service configuration, route, password and
   granted clients. This service owns only the reading, confirmation/handle state and the
   claimed action row; no separate copy of the service state is stored.
-- **Last verified:** 2026-12-16 against branch `opencode-parity-2026-12-14`; local
-  unit/frontend/security/e2e suites and the isolated bubblewrap live scope/revocation probes
-  pass. The OD-11 external disposable-host check and revocation receipt remain outstanding;
+- **Last verified:** 2026-12-17 against branch `opencode-parity-2026-12-14`; local
+  unit/frontend/security/e2e suites and the isolated bubblewrap live scope, revocation and
+  shared-service probes pass. The OD-11 external disposable-host check and revocation receipt remain outstanding;
   exposure stays disabled in the product.
 
 ## WF-OC-005 — Opt-in OpenCode account limits
@@ -423,7 +438,8 @@ failure alert remains unclaimed.
 - **Rollback:** Turn the switch off (or delete `limits.opencode_limits_source` from
   `config.toml`) and keep other providers unchanged. Before rolling the code back below
   0.84.0, finish all managed OpenCode sessions, let the service
-  publish an empty roster, then stop the service and console. Run
+  publish an empty roster, then stop the service and console. The command below refuses while a
+  managed session is still on the shared service or on a private server. Run
   `remote-agents install-agent-hooks --provider opencode --prepare-downgrade` with 0.84.0.
   Keep the service stopped and delete `opencode_limits_source` from `[limits]` first: the Settings row writes it on
   first use and older versions refuse an unknown config key. Re-run
@@ -434,3 +450,37 @@ failure alert remains unclaimed.
   suites, Stage 5 local gate (182 passed), wide/narrow parity and the opt-in probe marked
   BLOCKED/unqualified. The OD-10 live metered receipt and captured stop evidence remain open
   holds.
+
+## WF-OC-006 — Reconnect a stuck pane
+
+- **Entry:** Session detail on both surfaces, **Reconnect**, offered only for a pane that is
+  stuck — `adapters/telegram/sessions.py`, `adapters/tui/screens/sessions.py` — through
+  `application/pane_reconnect.py` and the terminal port's `reopen`.
+- **Preconditions:** A running managed OpenCode 2 session whose pane draws a question that no
+  longer waits: the server holds no pending request for the session or its subagents, and no turn
+  runs. Measured on 2.5.1: interrupting a turn that waits on an approval ends both, and the pane
+  keeps drawing the question for good.
+- **Steps:**
+  1. Read the pane, then the pending requests, then the running turn. Wait two seconds and read
+     them again. Both looks must agree, because a pane draws an answered question a moment
+     longer. Any doubt offers nothing.
+  2. The detail says that the pane is stuck and offers **Reconnect**. **Send message** is
+     refused with the same explanation. A failed read makes a message wait instead.
+  3. Reconnect asks first, and warns that text typed in the pane but not sent is lost. Cancel
+     changes nothing.
+  4. On the press, read everything again under the session's lock. Then close this one pane and
+     open the same conversation again on the same server.
+- **Postconditions:** The session keeps its record, name, server and conversation, and its pane
+  shows the composer. Every other session is untouched.
+- **Side effects:** One pane closed and one opened. Nothing is typed, no request is answered and
+  no server is stopped.
+- **Failure states and unavailable paths:** Not running, no longer stuck and unreadable each leave
+  the pane as it is and say so. A folder or server that cannot be used leaves the pane open. An
+  agent that was started again but did not become ready is reported, with the conversation kept
+  for the resume list.
+- **Retention:** Nothing is stored. An unsent draft is lost (OD-13).
+- **Confirmation and invariants:** One confirmation that names the loss. No key is ever typed into
+  a stuck pane: it might answer something the owner cannot see.
+- **State ownership:** OpenCode owns the conversation and its requests. This service owns the pane.
+- **Last verified:** 2026-12-17 against branch `opencode-parity-2026-12-14` using the `stuck pane`
+  scenario of `tests/live/test_opencode_shared_service.py` on OpenCode 2.5.1.

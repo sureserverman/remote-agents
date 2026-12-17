@@ -1488,10 +1488,18 @@ def test_opencode_0_81_2_upgrade_verifies_notifications_idempotence_and_real_rol
         orphan.write_text("unreadable")
         assert main(prepare) == 1 and roster.exists()
         orphan.unlink()
+        bindings = root / "opencode-bindings"
+        bindings.mkdir(mode=0o700, exist_ok=True)
+        (bindings / ".lock").touch(mode=0o600)
+        (bindings / ("b" * 32 + ".lock")).touch(mode=0o600)
+        bound = bindings / ("b" * 32 + ".json")
+        bound.write_text("unreadable")
+        assert main(prepare) == 1 and roster.exists() and bound.exists()
+        bound.unlink()
         # The real engine leaves its private diagnostic log behind after termination.
         log = servers / ("a" * 32 + ".log")
         log.write_text("historical diagnostics")
-        assert main(prepare) == 0 and not roster.exists()
+        assert main(prepare) == 0 and not roster.exists() and not bindings.exists()
         assert main(prepare) == 0
         assert log.read_text() == "historical diagnostics"
         assert other.read_bytes() == original_other
@@ -1583,3 +1591,35 @@ def test_preparing_a_downgrade_refuses_invalid_state_and_other_providers(tmp_pat
     roster.symlink_to(sentinel)
     assert main([*args, "--provider", "opencode"]) == 1
     assert roster.is_symlink() and sentinel.read_text() == "invalid"
+
+
+@pytest.mark.parametrize("left", ("binding", "half-written", "stranger", "link"))
+def test_preparing_a_downgrade_refuses_while_a_session_is_on_the_shared_service(tmp_path, left):
+    """The older build reads no binding, so it would open a second engine on the conversation."""
+    from remote_agents.adapters.agents.hook_identity import roster_path, write_roster
+
+    spool = tmp_path / "activity"
+    roster = roster_path(spool, "opencode")
+    roster.parent.mkdir(parents=True, mode=0o700)
+    write_roster(roster, ())
+    bindings = tmp_path / "opencode-bindings"
+    if left == "link":
+        bindings.symlink_to(tmp_path / "elsewhere")
+    else:
+        bindings.mkdir(mode=0o700)
+        name = {"binding": ".json", "half-written": ".json.tmp", "stranger": ".txt"}[left]
+        (bindings / ("c" * 32 + name)).write_text("{}")
+    args = ["install-agent-hooks", "--provider", "opencode", "--prepare-downgrade"]
+
+    assert main([*args, "--activity-dir", str(spool)]) == 1
+    assert roster.exists() and os.path.lexists(bindings)
+
+
+def test_preparing_a_downgrade_clears_an_empty_bindings_folder_with_no_roster(tmp_path):
+    bindings = tmp_path / "opencode-bindings"
+    bindings.mkdir(mode=0o700)
+    (tmp_path / "activity").mkdir(mode=0o700)
+    args = ["install-agent-hooks", "--provider", "opencode", "--prepare-downgrade"]
+
+    assert main([*args, "--activity-dir", str(tmp_path / "activity")]) == 0
+    assert not bindings.exists()

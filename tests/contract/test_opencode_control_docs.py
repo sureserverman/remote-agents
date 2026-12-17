@@ -58,10 +58,10 @@ def test_the_workflow_index_names_every_workflow_document_and_id_range() -> None
     assert documents == ["opencode-control.md", "session-continuation.md"]
     for name in documents:
         assert f"]({name})" in index, f"workflow index does not link {name}"
-    assert "WF-OC-001 through WF-OC-005" in index
+    assert "WF-OC-001 through WF-OC-006" in index
     assert "WF-CONT-001 through WF-CONT-008" in index
 
-    assert _workflow_ids(_OPENCODE) == [f"WF-OC-{number:03d}" for number in range(1, 6)]
+    assert _workflow_ids(_OPENCODE) == [f"WF-OC-{number:03d}" for number in range(1, 7)]
     assert _workflow_ids(_WORKFLOWS / "session-continuation.md") == [
         f"WF-CONT-{number:03d}" for number in range(1, 9)
     ]
@@ -70,7 +70,7 @@ def test_the_workflow_index_names_every_workflow_document_and_id_range() -> None
 def test_every_opencode_workflow_states_its_failure_retention_and_ownership_boundaries() -> None:
     text = _OPENCODE.read_text(encoding="utf-8")
     blocks = _workflow_blocks(text)
-    assert set(blocks) == {f"WF-OC-{number:03d}" for number in range(1, 6)}
+    assert set(blocks) == {f"WF-OC-{number:03d}" for number in range(1, 7)}
 
     required = (
         "- **Entry:**",
@@ -216,7 +216,13 @@ def test_documented_safe_refusal_paths_and_never_run_commands_are_pinned() -> No
     assert REMOTE_EXPOSURE_QUALIFIED is False
     for text in (workflow, runbook, readme):
         assert "withheld" in text and "exposure" in text
-    assert "managed-phone parity" in workflow and "held" in workflow
+    # Both halves of what a link grants, and no document that still has the older scope.
+    for text in (workflow, runbook, _flat(_COMPATIBILITY.read_text(encoding="utf-8")).lower()):
+        assert "pairing is host-wide" in text
+        assert "managed-phone parity" not in text
+        assert "reaches only sessions owned by the shared" not in text
+    assert "every opencode session on this host" in readme
+    assert "stop is refused, with their number" in workflow
     assert "stopping" in workflow and "not revocation" in workflow
     assert "disable remote route" in workflow or "route disablement" in workflow
 

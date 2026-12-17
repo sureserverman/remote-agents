@@ -1,5 +1,9 @@
 # OpenCode host pairing: what it reaches (measured scope verdict)
 
+> **Superseded in part on 2026-12-17.** New managed sessions now run on the shared service, so a
+> paired client controls them. The rows below about a private server still hold. See
+> [the new record](acceptance-2026-12-17-opencode-shared-service.md).
+
 Date: 2026-12-16
 Task: 2026-12-15 repair plan, Task 4.1. Honors DEC-126, DEC-145. Implements ARCH-04.
 Measured build: `opencode v2.5.1`, Linux x86-64, tmux 3.4, local loopback model, private HOME.

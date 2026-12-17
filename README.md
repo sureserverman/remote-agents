@@ -487,10 +487,10 @@ decision rechecks the running session, engine and exact pending request. Telegra
 when a request changes. Console permissions use the native pane. `/pair` is OpenCode's Remote Control:
 it reads whether the host's shared service is configured, serving and verified, offers the
 actions that reading allows, and mints one local-only link that works once and expires in five
-minutes. A shared-service pairing reaches only sessions owned by that shared service; managed
-sessions on owned per-session servers are not reachable from a paired phone, so managed-phone
-parity is not proven. Internet exposure is a separate operation, currently withheld until its
-disposable-host check is qualified. Stopping the shared service does not revoke a paired
+minutes. It first asks, because a paired client can see every OpenCode session on this host and
+control each one on the shared service; managed sessions it cannot control are
+named. Internet exposure is a separate operation, currently withheld until its disposable-host
+check is qualified. Stopping the shared service does not revoke a paired
 client: route disablement and client revocation are separate confirmed actions. Re-run
 `remote-agents install-agent-hooks --provider opencode` after upgrading and check the
 `opencode_plugin` line from `remote-agents doctor --json`.
