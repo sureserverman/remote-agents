@@ -354,7 +354,14 @@ class OpenCodePairing:
                 availability, identity = await self._running_availability(url)
             elif stopped:
                 if await self._listening("127.0.0.1", port):
-                    availability = ServiceAvailability.FOREIGN_LISTENER
+                    # OpenCode says "stopped" when it cannot read its own state, while its
+                    # service still listens: whose listener it is cannot then be told.
+                    _record, malformed = self._state_record()
+                    availability = (
+                        ServiceAvailability.UNREADABLE
+                        if malformed
+                        else ServiceAvailability.FOREIGN_LISTENER
+                    )
                 else:
                     availability = ServiceAvailability.STOPPED
             else:

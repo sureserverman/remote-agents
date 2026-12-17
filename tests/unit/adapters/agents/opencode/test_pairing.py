@@ -286,6 +286,20 @@ async def test_absent_malformed_foreign_and_unreadable_are_distinct(
     assert reading.availability is ServiceAvailability.FOREIGN_LISTENER
     assert reading.state is PairingState.FOREIGN_LISTENER
 
+    # OpenCode says "stopped" when it cannot read its own state, while its service still
+    # listens (measured on 2.5.1). Whose listener that is cannot be told, so it is unreadable.
+    for broken in ("{not json", None):
+        if broken is None:
+            _write(state, _state_document())
+            state.chmod(0)
+        else:
+            state.write_text(broken, encoding="utf-8")
+        reading = await _pairing(settings, state, stopped_but_listening).reading()
+        assert reading.availability is ServiceAvailability.UNREADABLE
+        assert reading.state is PairingState.UNREADABLE
+        state.chmod(0o600)
+        state.unlink()
+
     _write(settings, {"disabled": False})
     _write(state, _state_document())
     identity_mismatch = Runner(

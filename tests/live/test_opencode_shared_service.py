@@ -862,9 +862,9 @@ async def _journey(surface_name: str, lab: SharedServiceLab) -> dict[str, Any]:
         """
         await sent(name, marker)
         own = await use.pending_permission(ids[name])
-        seen = lab.asks(roots[name])
-        if (own is None) != (name == "released") or seen:
-            raise LabFailure(f"{name}: its own request {own}, the client lists {seen}")
+        status, seen = lab.listing(roots[name])
+        if (own is None) != (name == "released") or seen or status not in {200, 404}:
+            raise LabFailure(f"{name}: its own request {own}, the client lists {seen} ({status})")
         answers = [lab.reply(roots[name], own.request_id)] if own else []
         await asyncio.sleep(3)
         still = await asking(name) and not {200, 204} & set(answers)

@@ -381,9 +381,13 @@ class SharedServiceLab:
 
     def asks(self, conversation: str) -> list[str]:
         """The conversation's pending approvals, as the paired client lists them."""
+        return self.listing(conversation)[1]
+
+    def listing(self, conversation: str) -> tuple[int, list[str]]:
+        """The status of that listing beside it, so "none" can be told from "not answered"."""
         status, answer = http(f"/api/session/{conversation}/permission", password=self.token)
         rows = answer.get("data") if status == 200 and isinstance(answer, dict) else None
-        return [row["id"] for row in rows or []]
+        return status, [row["id"] for row in rows or []]
 
     def reply(self, conversation: str, request: str) -> int:
         """Approve one request once, as the paired client."""
