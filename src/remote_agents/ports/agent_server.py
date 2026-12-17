@@ -101,6 +101,14 @@ class AgentServers(Protocol):
         when it is recorded on neither or on both."""
         ...
 
+    def places(self) -> Mapping[SessionId, bool] | None:
+        """Every session that has a record here: True on a shared server, False on its own.
+
+        None when the records cannot all be named, which is never the same as none. A record
+        whose content is unreadable still names its session.
+        """
+        ...
+
     async def address(self, session_id: SessionId) -> AgentServerAddress | None:
         """The address this session already has and that still answers, or None."""
         ...

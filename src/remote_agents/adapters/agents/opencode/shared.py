@@ -36,6 +36,7 @@ from remote_agents.adapters.agents.opencode.server import (
     _CONVERSATION_VARIABLE,
     _file_lock,
     _folder_identity,
+    recorded_sessions,
     transfer_owner,
 )
 from remote_agents.adapters.agents.turn_markers import FileConversationOwners
@@ -151,6 +152,10 @@ class SharedOpenCodeServers:
                 temporary.unlink()
             return False
         return True
+
+    def bound(self) -> frozenset[SessionId] | None:
+        """Every session with a binding, readable or not. None when they cannot be named."""
+        return recorded_sessions(self._directory)
 
     def binds(self, session_id: SessionId) -> bool:
         """Whether this session has a binding, readable or not."""

@@ -1445,7 +1445,11 @@ async def _run_revocation(root: Path) -> dict[str, Any]:
         from remote_agents.adapters.sqlite.database import open_database
         from remote_agents.adapters.sqlite.migrations import MIGRATIONS
         from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-        from remote_agents.application.host_remote_control import HostPairingService, PairingAction
+        from remote_agents.application.host_remote_control import (
+            HostPairingService,
+            PairingAction,
+            SharedServiceUse,
+        )
         from remote_agents.application.reconcile import SessionLocks
         from remote_agents.config import read_opencode_limits_source
         from remote_agents.ports.agent_usage import LimitsAbsence, LimitsNote
@@ -1453,7 +1457,9 @@ async def _run_revocation(root: Path) -> dict[str, Any]:
 
         database = open_database(root / "session.sqlite3", migrations=MIGRATIONS)
         store = SQLiteSessionStore(database)
-        service = HostPairingService(pairing, store, SessionLocks())
+        service = HostPairingService(
+            pairing, store, SessionLocks(), use=SharedServiceUse(store, {}, {})
+        )
         proposal = await service.propose(PairingAction.START_SERVICE)
         assert proposal.allowed
         changes = database.total_changes

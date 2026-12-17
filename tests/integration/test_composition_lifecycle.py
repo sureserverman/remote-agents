@@ -579,6 +579,10 @@ def test_both_surfaces_read_where_a_session_runs_from_the_servers_the_launch_use
         # A turn that is over may have left a subagent at work, so neither engine is let go then.
         control = backend.pane_reconnect._controls[ProfileId("opencode")]
         assert engines.private.busy == engines.shared.busy == control.at_work
+        # A host action counts the sessions on the servers the launches use, and asks each one.
+        counted = backend.host_pairing._use
+        assert counted._servers["opencode"] is engines
+        assert counted._controls[ProfileId("opencode")] is control
     finally:
         connection.close()
 

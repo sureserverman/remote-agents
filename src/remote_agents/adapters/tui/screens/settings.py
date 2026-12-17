@@ -120,7 +120,7 @@ from remote_agents.application.host_remote_control import (
     opencode_pairing_confirm_label,
     opencode_pairing_confirm_text,
     opencode_pairing_line,
-    opencode_pairing_refusal_text,
+    opencode_pairing_result_text,
 )
 from remote_agents.application.limits_source import (
     CURSOR_LIMITS_ON,
@@ -1021,13 +1021,13 @@ class SettingsScreen(ChoiceScreen):
                 self._opencode_pairing.value = proposal.reading
                 self._opencode_pairing.stale = False
                 self._draw_settings_rows()
-                self.announce(opencode_pairing_refusal_text(proposal.refusal))
+                self.announce(opencode_pairing_result_text(proposal))
                 return
             if action is not PairingAction.PAIR_LOCAL:
                 try:
                     confirmed = await self.tui.ask_to_confirm(
                         OpenCodePairingConfirmModal(
-                            opencode_pairing_confirm_text(action),
+                            opencode_pairing_confirm_text(action, proposal.impact),
                             opencode_pairing_confirm_label(action),
                         )
                     )
@@ -1060,10 +1060,12 @@ class SettingsScreen(ChoiceScreen):
             self._opencode_pairing.stale = False
             self._draw_settings_rows()
             if not outcome.succeeded:
-                self.announce(opencode_pairing_refusal_text(outcome.refusal))
+                self.announce(opencode_pairing_result_text(outcome))
                 return
             if outcome.link is not None:
                 link_to_show = (outcome.link, action is PairingAction.PAIR_REMOTE)
+            elif outcome.not_back:
+                self.announce(opencode_pairing_result_text(outcome))
             else:
                 self.set_status(f"{opencode_pairing_line(outcome.reading)}.")
         if link_to_show is not None:

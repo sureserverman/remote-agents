@@ -26,17 +26,23 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
-from dataclasses import dataclass
+import logging
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from remote_agents.application.errors import DuplicateCommandError
 from remote_agents.application.reconcile import SessionLocks
+from remote_agents.domain.models import ProfileId, SessionId, SessionRecord, SessionState
 from remote_agents.domain.remote_control import (
     HostConnection,
     HostRemoteControlStatus,
     PairingCode,
     RemoteControlState,
 )
+from remote_agents.ports.agent_control import AgentControl
+from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.host_pairing import (
     REMOTE_EXPOSURE_QUALIFIED,
     HostPairing,
@@ -94,6 +100,8 @@ _DIRECTIONS: dict[HostConnection, tuple[RemoteControlState, ...]] = {
     # naming this "errored" -- see the member's own docstring.
     HostConnection.UNREACHABLE: (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE),
 }
+
+_LOG = logging.getLogger(__name__)
 
 
 def host_remote_control_directions(
@@ -310,6 +318,120 @@ class PairingImpact:
     disables_remote_route: bool = False
     revokes_granted_access: bool = False
     issues_credential: bool = False
+    managed_sessions: int = 0
+    """How many managed sessions run on the service this transition stops or restarts."""
+    running_turns: int = 0
+    """How many of them are working, a subagent of theirs included."""
+    unanswered: tuple[str, ...] = ()
+    """The ones that could not say whether they are working."""
+
+
+@dataclass(frozen=True, slots=True)
+class ServiceUse:
+    """The managed sessions at one moment, by the server they run on."""
+
+    sessions: tuple[SessionRecord, ...] = ()
+    """The ones on the shared service."""
+    working: tuple[SessionRecord, ...] = ()
+    unknown: tuple[SessionRecord, ...] = ()
+    """Those of `sessions` that could not say whether they are working."""
+    private: tuple[SessionRecord, ...] = ()
+    """The ones on a server of their own, which a client of the shared service cannot control."""
+
+    def signature(self) -> tuple[object, ...]:
+        """Everything a confirmation says about them, so it is stale once any of it changed.
+
+        A turn that ended counts too: the owner confirmed a number of working sessions.
+        """
+        return tuple(
+            tuple(sorted(str(record.session_id) for record in group))
+            for group in (self.sessions, self.working, self.unknown)
+        )
+
+
+#: The states whose agent may be running. One that has exited keeps no hold on the service.
+_USING_STATES = frozenset(
+    {
+        SessionState.STARTING,
+        SessionState.UNTRUSTED,
+        SessionState.RUNNING,
+        SessionState.STOP_REQUESTED,
+        SessionState.ORPHANED,
+    }
+)
+
+#: How long the sessions have to answer again after the service was restarted.
+BACK_WAIT_SECONDS = 10.0
+
+#: How long one session may take to say whether it is working. They are asked together, so a
+#: service that hangs costs an owner's press this much once, however many sessions there are.
+ANSWER_WAIT_SECONDS = 5.0
+
+_BACK_POLL_SECONDS = 0.5
+
+
+class SharedServiceUse:
+    """Reads who depends on the shared service, from the records and from each session itself."""
+
+    def __init__(
+        self,
+        store: SessionStore,
+        servers: Mapping[str, AgentServers | None],
+        controls: Mapping[ProfileId, AgentControl],
+    ) -> None:
+        self._store = store
+        self._servers = servers
+        self._controls = controls
+
+    async def read(self) -> ServiceUse | None:
+        """None when the sessions cannot all be named, which a caller must not read as none."""
+        try:
+            places: dict[SessionId, bool] = {}
+            for servers in self._servers.values():
+                found = {} if servers is None else servers.places()
+                if found is None:
+                    return None
+                places |= found
+            records = await self._store.list(_USING_STATES)
+        except Exception:
+            _LOG.exception("could not read which sessions use the shared service")
+            return None
+        shared = tuple(record for record in records if places.get(record.session_id) is True)
+        answers = await self._answers(shared, ANSWER_WAIT_SECONDS)
+        asked = tuple(zip(shared, answers, strict=True))
+        return ServiceUse(
+            shared,
+            working=tuple(record for record, answer in asked if answer is True),
+            unknown=tuple(record for record, answer in asked if answer is None),
+            private=tuple(record for record in records if places.get(record.session_id) is False),
+        )
+
+    async def not_back(self, sessions: Sequence[SessionRecord]) -> tuple[SessionRecord, ...]:
+        """Those of these sessions that still do not answer after the service was restarted."""
+        left = tuple(sessions)
+        deadline = time.monotonic() + BACK_WAIT_SECONDS
+        while True:
+            remaining = deadline - time.monotonic()
+            answers = await self._answers(left, min(ANSWER_WAIT_SECONDS, max(remaining, 0)))
+            left = tuple(r for r, answer in zip(left, answers, strict=True) if answer is None)
+            if not left or time.monotonic() + _BACK_POLL_SECONDS >= deadline:
+                return left
+            await asyncio.sleep(_BACK_POLL_SECONDS)
+
+    async def _answers(self, records: Sequence[SessionRecord], seconds: float) -> list[bool | None]:
+        return await asyncio.gather(*(self._at_work(record, seconds) for record in records))
+
+    async def _at_work(self, record: SessionRecord, seconds: float) -> bool | None:
+        control = self._controls.get(record.profile_id)
+        if control is None:
+            return None
+        try:
+            return await asyncio.wait_for(control.at_work(record.session_id), seconds)
+        except TimeoutError:
+            return None
+        except Exception:
+            _LOG.exception("could not read whether %s is working", record.session_id)
+            return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -324,6 +446,8 @@ class PairingProposal:
     reading: PairingReading
     allowed: bool
     refusal: PairingFailure | None
+    use: ServiceUse | None = ServiceUse()
+    """Who the transition interrupts. None when that could not be read."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,6 +458,9 @@ class PairingOutcome:
     reading: PairingReading
     refusal: PairingFailure | None = None
     link: PairingLink | None = None
+    impact: PairingImpact = PairingImpact()
+    not_back: tuple[str, ...] = ()
+    """The managed sessions that did not answer again after the service was restarted."""
 
     @property
     def succeeded(self) -> bool:
@@ -365,14 +492,32 @@ def _reading_signature(reading: PairingReading) -> tuple[object, ...]:
     )
 
 
-def opencode_pairing_state_key(reading: PairingReading | None) -> str:
-    """Opaque stable key for one reading, so a Telegram confirmation can detect staleness."""
-    if reading is None:
-        return ""
-    return hashlib.sha256(repr(_reading_signature(reading)).encode("utf-8")).hexdigest()[:24]
+def _signature(reading: PairingReading, use: ServiceUse | None) -> tuple[object, ...]:
+    """What a confirmation was drawn from: the service, and who was using it."""
+    return (_reading_signature(reading), None if use is None else use.signature())
 
 
-def _impact(action: PairingAction, reading: PairingReading) -> PairingImpact:
+def opencode_pairing_state_key(proposal: PairingProposal) -> str:
+    """Opaque stable key for one proposal, so a Telegram confirmation can detect staleness."""
+    drawn = repr(_signature(proposal.reading, proposal.use))
+    return hashlib.sha256(drawn.encode("utf-8")).hexdigest()[:24]
+
+
+def _impact(
+    action: PairingAction, reading: PairingReading, use: ServiceUse | None
+) -> PairingImpact:
+    impact = _action_impact(action, reading)
+    if use is None:
+        return impact
+    return replace(
+        impact,
+        managed_sessions=len(use.sessions),
+        running_turns=len(use.working),
+        unanswered=tuple(record.display.rendered for record in use.unknown),
+    )
+
+
+def _action_impact(action: PairingAction, reading: PairingReading) -> PairingImpact:
     serving = reading.availability is ServiceAvailability.SERVING
     if action is PairingAction.START_SERVICE:
         return PairingImpact(starts_shared_service=True)
@@ -402,6 +547,12 @@ def _impact(action: PairingAction, reading: PairingReading) -> PairingImpact:
     )
 
 
+#: The transitions that stop or restart the service under whoever is using it.
+_INTERRUPTS = frozenset(
+    {PairingAction.STOP_SERVICE, PairingAction.DISABLE_ROUTE, PairingAction.REVOKE_CLIENTS}
+)
+
+
 class HostPairingService:
     """Coordinate OpenCode's host pairing with claims, freshness and explicit confirmation.
 
@@ -418,8 +569,11 @@ class HostPairingService:
         pairing: HostPairing,
         store: SessionStore,
         locks: SessionLocks,
+        *,
+        use: SharedServiceUse,
     ) -> None:
         self._pairing = pairing
+        self._use = use
         self._store = store
         self._locks = locks
         self._host_lock = asyncio.Lock()
@@ -445,22 +599,34 @@ class HostPairingService:
             if action in {PairingAction.PAIR_REMOTE, PairingAction.REVOKE_CLIENTS}
             else None
         )
-        return self._proposal(action, reading, cleanup)
+        return self._proposal(action, reading, await self._interrupted(action, reading), cleanup)
+
+    async def _interrupted(
+        self, action: PairingAction, reading: PairingReading
+    ) -> ServiceUse | None:
+        """Who this transition interrupts. A service that is not running interrupts nobody."""
+        if action not in _INTERRUPTS or reading.availability is not ServiceAvailability.SERVING:
+            return ServiceUse()
+        return await self._use.read()
 
     def _proposal(
         self,
         action: PairingAction,
         reading: PairingReading,
+        use: ServiceUse | None,
         cleanup_ok: bool | None,
     ) -> PairingProposal:
-        impact = _impact(action, reading)
+        impact = _impact(action, reading, use)
         refusal = self._refusal(action, reading, cleanup_ok)
+        if refusal is None:
+            refusal = _use_refusal(action, use)
         return PairingProposal(
             action=action,
             impact=impact,
             reading=reading,
             allowed=refusal is None,
             refusal=refusal,
+            use=use,
         )
 
     def _refusal(
@@ -553,8 +719,8 @@ class HostPairingService:
         """Apply a proposed transition only after a fresh explicit confirmation.
 
         `confirmed=False` is Cancel: it returns NOT_CONFIRMED without reading, claiming or
-        mutating. A proposal whose reading no longer matches is STALE_STATE and mutates
-        nothing. Every remote exposure needs this fresh confirmation on each call, even when
+        mutating. A proposal whose reading or whose sessions no longer match is STALE_STATE and
+        mutates nothing. Every remote exposure needs this fresh confirmation on each call, even when
         the route was already configured by a previous pairing.
         """
         if not confirmed:
@@ -565,7 +731,8 @@ class HostPairingService:
             )
         async with self._locks.operation(), self._host_lock:
             current = await self.reading()
-            if _reading_signature(current) != _reading_signature(proposal.reading):
+            use = await self._interrupted(proposal.action, current)
+            if _signature(current, use) != _signature(proposal.reading, proposal.use):
                 return PairingOutcome(
                     action=proposal.action,
                     reading=current,
@@ -576,62 +743,70 @@ class HostPairingService:
                 if proposal.action in {PairingAction.PAIR_REMOTE, PairingAction.REVOKE_CLIENTS}
                 else None
             )
-            fresh = self._proposal(proposal.action, current, cleanup)
+            fresh = self._proposal(proposal.action, current, use, cleanup)
             if not fresh.allowed:
                 return PairingOutcome(
                     action=proposal.action,
                     reading=current,
                     refusal=fresh.refusal,
+                    impact=fresh.impact,
                 )
             if not await self._store.claim_idempotency_key(idempotency_key):
                 raise DuplicateCommandError("host pairing callback was already handled")
-            link: PairingLink | None = None
-            try:
-                if proposal.action is PairingAction.START_SERVICE:
-                    ok = await self._pairing.enable()
-                elif proposal.action is PairingAction.STOP_SERVICE:
-                    ok = await self._pairing.disable()
-                elif proposal.action is PairingAction.PAIR_LOCAL:
-                    link = await self._pairing.pair(remote=False, confirmed=True)
-                    ok = link is not None
-                elif proposal.action is PairingAction.PAIR_REMOTE:
-                    link = await self._pairing.pair(remote=True, confirmed=True)
-                    ok = link is not None
-                elif proposal.action is PairingAction.DISABLE_ROUTE:
-                    ok = await self._pairing.disable_route()
-                else:
-                    ok = await self._pairing.revoke_clients()
-            except HostPairingLockError:
-                after = await self.reading()
-                return PairingOutcome(
-                    action=proposal.action,
-                    reading=after,
-                    refusal=PairingFailure.LOCK_UNAVAILABLE,
-                )
-            except HostPairingCleanupError:
-                after = await self.reading()
-                return PairingOutcome(
-                    action=proposal.action,
-                    reading=after,
-                    refusal=PairingFailure.CLEANUP_FAILED,
-                )
-            except (ProviderUnavailable, OSError):
-                after = await self.reading()
-                return PairingOutcome(
-                    action=proposal.action,
-                    reading=after,
-                    refusal=PairingFailure.MUTATION_FAILED,
-                )
+            outcome = await self._driven(proposal.action, current)
+            if use is None or not use.sessions:
+                return outcome
+            # Asked whatever the outcome was: an action that failed may have restarted it too.
+            left = await self._use.not_back(use.sessions)
+            return replace(outcome, not_back=tuple(record.display.rendered for record in left))
+
+    async def _driven(self, action: PairingAction, current: PairingReading) -> PairingOutcome:
+        """Run the provider's side of a claimed transition and read what it left."""
+        link: PairingLink | None = None
+        try:
+            if action is PairingAction.START_SERVICE:
+                ok = await self._pairing.enable()
+            elif action is PairingAction.STOP_SERVICE:
+                ok = await self._pairing.disable()
+            elif action is PairingAction.PAIR_LOCAL:
+                link = await self._pairing.pair(remote=False, confirmed=True)
+                ok = link is not None
+            elif action is PairingAction.PAIR_REMOTE:
+                link = await self._pairing.pair(remote=True, confirmed=True)
+                ok = link is not None
+            elif action is PairingAction.DISABLE_ROUTE:
+                ok = await self._pairing.disable_route()
+            else:
+                ok = await self._pairing.revoke_clients()
+        except HostPairingLockError:
             after = await self.reading()
-            if (
-                proposal.action is PairingAction.PAIR_LOCAL
-                and after.availability is ServiceAvailability.SERVING
-                and after != current
-            ):
-                return PairingOutcome(
-                    action=proposal.action, reading=after, refusal=PairingFailure.STALE_STATE
-                )
-            return self._outcome(proposal.action, after, ok, link)
+            return PairingOutcome(
+                action=action,
+                reading=after,
+                refusal=PairingFailure.LOCK_UNAVAILABLE,
+            )
+        except HostPairingCleanupError:
+            after = await self.reading()
+            return PairingOutcome(
+                action=action,
+                reading=after,
+                refusal=PairingFailure.CLEANUP_FAILED,
+            )
+        except (ProviderUnavailable, OSError):
+            after = await self.reading()
+            return PairingOutcome(
+                action=action,
+                reading=after,
+                refusal=PairingFailure.MUTATION_FAILED,
+            )
+        after = await self.reading()
+        if (
+            action is PairingAction.PAIR_LOCAL
+            and after.availability is ServiceAvailability.SERVING
+            and after != current
+        ):
+            return PairingOutcome(action=action, reading=after, refusal=PairingFailure.STALE_STATE)
+        return self._outcome(action, after, ok, link)
 
     def _outcome(
         self,
@@ -710,6 +885,16 @@ class HostPairingService:
                     refusal=PairingFailure.MUTATION_FAILED,
                 )
         return PairingOutcome(action=action, reading=after, link=link)
+
+
+def _use_refusal(action: PairingAction, use: ServiceUse | None) -> PairingFailure | None:
+    if use is None:
+        return PairingFailure.UNREADABLE_STATE
+    if action is PairingAction.STOP_SERVICE and use.sessions:
+        return PairingFailure.SESSIONS_IN_USE
+    # A session that cannot say whether it is working is counted and named, and does not stand
+    # in the way: revoking a leaked credential must not wait for it.
+    return None
 
 
 # ------------------------------------------------- OpenCode host pairing shared policy/words
@@ -850,6 +1035,10 @@ OPENCODE_PAIRING_REFUSALS: dict[PairingFailure, str] = {
         "Another pairing change is in progress or its lock could not be opened."
     ),
     PairingFailure.MUTATION_FAILED: "The shared service did not confirm the change.",
+    PairingFailure.SESSIONS_IN_USE: (
+        "Managed sessions use the shared service. Stop them first: an open pane starts the "
+        "service again."
+    ),
 }
 
 
@@ -889,9 +1078,54 @@ def opencode_pairing_actions(reading: PairingReading | None) -> tuple[PairingAct
     return tuple(actions)
 
 
-def opencode_pairing_confirm_text(action: PairingAction) -> str:
+def opencode_pairing_confirm_text(action: PairingAction, impact: PairingImpact) -> str:
     """The exact confirmation question for a guarded transition; empty for a local link."""
-    return _OPENCODE_CONFIRM_TEXT.get(action, "")
+    question = _OPENCODE_CONFIRM_TEXT.get(action, "")
+    if action not in _INTERRUPTS or not impact.interrupts_shared_service:
+        return question
+    return f"{question}\n{_interruption(impact)}"
+
+
+def _sessions(count: int) -> str:
+    return "1 managed session uses" if count == 1 else f"{count} managed sessions use"
+
+
+def _interruption(impact: PairingImpact) -> str:
+    """What the restart does to the sessions, measured on OpenCode 2.5.1."""
+    if not impact.managed_sessions:
+        return "No managed session uses it now."
+    turns = impact.running_turns
+    working = "none" if not turns else str(turns)
+    unread = (
+        f" Whether these are working could not be read: {', '.join(impact.unanswered)}."
+        if impact.unanswered
+        else ""
+    )
+    return (
+        f"{_sessions(impact.managed_sessions)} it, and {working} of them "
+        f"{'is' if turns <= 1 else 'are'}{' known to be' if unread else ''} working.{unread} "
+        "Their panes stay open. OpenCode continues a turn that the restart interrupts, and asks "
+        "again for an approval that was waiting."
+    )
+
+
+def opencode_pairing_result_text(result: PairingProposal | PairingOutcome) -> str:
+    """Why a transition was refused and which sessions it left behind; empty for neither."""
+    said = opencode_pairing_refusal_text(result.refusal)
+    impact = result.impact
+    if result.refusal is PairingFailure.SESSIONS_IN_USE:
+        said = (
+            f"{_sessions(impact.managed_sessions)} the shared service. Stop "
+            f"{'it' if impact.managed_sessions == 1 else 'them'} first: an open pane starts the "
+            "service again."
+        )
+    if isinstance(result, PairingOutcome) and result.not_back:
+        left = (
+            "These sessions did not answer afterwards: "
+            f"{', '.join(result.not_back)}. Open them to check."
+        )
+        said = f"{said} {left}".strip()
+    return said
 
 
 def opencode_pairing_confirm_label(action: PairingAction) -> str:

@@ -19,8 +19,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from dataclasses import asdict
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 
@@ -34,9 +36,15 @@ from remote_agents.application.host_remote_control import (
     HostRemoteControlService,
     PairCommand,
     PairingAction,
+    ServiceUse,
+    SharedServiceUse,
     opencode_pairing_actions,
+    opencode_pairing_confirm_text,
+    opencode_pairing_result_text,
+    opencode_pairing_state_key,
 )
 from remote_agents.application.reconcile import SessionLocks
+from remote_agents.domain.models import SessionId, SessionState
 from remote_agents.domain.remote_control import (
     HostConnection,
     HostRemoteControlStatus,
@@ -611,11 +619,30 @@ class FakePairing:
         return False
 
 
+class FakeUse:
+    """Who depends on the service: a scripted reading, and who answers after a restart."""
+
+    def __init__(self, *uses: ServiceUse | None) -> None:
+        self.uses = list(uses) or [ServiceUse()]
+        self.gone: tuple = ()
+        self.asked: list[tuple] = []
+
+    async def read(self) -> ServiceUse | None:
+        return self.uses.pop(0) if len(self.uses) > 1 else self.uses[0]
+
+    async def not_back(self, sessions) -> tuple:
+        self.asked.append(tuple(sessions))
+        return self.gone
+
+
 def _pairing_service(
-    fake: FakePairing, store: Store | None = None
+    fake: FakePairing, store: Store | None = None, use: FakeUse | None = None
 ) -> tuple[HostPairingService, Store]:
     actual_store = store or Store()
-    return HostPairingService(fake, actual_store, SessionLocks()), actual_store
+    return (
+        HostPairingService(fake, actual_store, SessionLocks(), use=use or FakeUse()),
+        actual_store,
+    )
 
 
 def _mutations(fake: FakePairing) -> list[object]:
@@ -1008,3 +1035,284 @@ async def test_local_pairing_discards_link_after_service_restart():
     proposal = await service.propose(PairingAction.PAIR_LOCAL)
     outcome = await service.confirm(proposal, idempotency_key="restarted", confirmed=True)
     assert outcome.refusal is PairingFailure.STALE_STATE and outcome.link is None
+
+
+def _session(name: str):
+    return SimpleNamespace(
+        session_id=SessionId.new(), display=SimpleNamespace(rendered=name), profile_id="opencode"
+    )
+
+
+_A, _B = _session("project - a"), _session("project - b")
+_RESTARTS = (PairingAction.REVOKE_CLIENTS, PairingAction.DISABLE_ROUTE)
+
+
+async def test_stop_is_refused_with_the_number_of_sessions_that_use_the_service() -> None:
+    """A pane starts the service again at once, so the stop would not even hold."""
+    fake = FakePairing(_serving())
+    service, store = _pairing_service(fake, use=FakeUse(ServiceUse((_A, _B))))
+
+    proposal = await service.propose(PairingAction.STOP_SERVICE)
+    outcome = await service.confirm(proposal, idempotency_key="k", confirmed=True)
+
+    assert proposal.refusal is outcome.refusal is PairingFailure.SESSIONS_IN_USE
+    assert "2 managed sessions" in opencode_pairing_result_text(proposal)
+    assert "2 managed sessions" in opencode_pairing_result_text(outcome)
+    assert _mutations(fake) == []
+    assert store.claims == set()
+
+
+async def test_stop_is_allowed_once_no_session_uses_the_service() -> None:
+    fake = FakePairing(_serving())
+    fake.after_reading = _stopped()
+    service, _ = _pairing_service(fake)
+
+    proposal = await service.propose(PairingAction.STOP_SERVICE)
+    outcome = await service.confirm(proposal, idempotency_key="k", confirmed=True)
+
+    assert outcome.succeeded and "disable" in fake.calls
+
+
+@pytest.mark.parametrize("action", (PairingAction.STOP_SERVICE, *_RESTARTS))
+async def test_an_unreadable_count_refuses(action: PairingAction) -> None:
+    """It is not zero, and a surface that said so would promise an interruption of nothing."""
+    fake = FakePairing(_serving(RemoteRouteState.CONFIGURED))
+    service, store = _pairing_service(fake, use=FakeUse(None))
+
+    proposal = await service.propose(action)
+    outcome = await service.confirm(proposal, idempotency_key="k", confirmed=True)
+
+    assert proposal.refusal is outcome.refusal is PairingFailure.UNREADABLE_STATE
+    assert (_mutations(fake), store.claims) == ([], set())
+
+
+@pytest.mark.parametrize("action", _RESTARTS)
+async def test_a_session_that_cannot_say_whether_it_works_is_named_and_blocks_nothing(
+    action: PairingAction,
+) -> None:
+    """Revoking a leaked credential must not wait for one session that gives no answer."""
+    fake = FakePairing(_serving(RemoteRouteState.CONFIGURED))
+    fake.after_reading = _serving()
+    service, _ = _pairing_service(fake, use=FakeUse(ServiceUse((_A, _B), unknown=(_B,))))
+
+    proposal = await service.propose(action)
+    said = opencode_pairing_confirm_text(action, proposal.impact)
+    outcome = await service.confirm(proposal, idempotency_key="k", confirmed=True)
+
+    assert "2 managed sessions" in said and "none of them is known to be working" in said
+    assert "could not be read: project - b." in said
+    assert outcome.succeeded
+
+
+@pytest.mark.parametrize("action", _RESTARTS)
+async def test_a_restart_is_confirmed_with_both_counts(action: PairingAction) -> None:
+    fake = FakePairing(_serving(RemoteRouteState.CONFIGURED))
+    fake.after_reading = _serving()
+    use = FakeUse(ServiceUse((_A, _B), working=(_A,)))
+    service, _ = _pairing_service(fake, use=use)
+
+    proposal = await service.propose(action)
+    assert (proposal.impact.managed_sessions, proposal.impact.running_turns) == (2, 1)
+    said = opencode_pairing_confirm_text(action, proposal.impact)
+    assert "2 managed sessions" in said and "1 of them is working" in said
+
+    outcome = await service.confirm(proposal, idempotency_key="k", confirmed=True)
+    assert outcome.succeeded
+    assert use.asked == [(_A, _B)]
+    assert opencode_pairing_result_text(outcome) == ""
+
+
+@pytest.mark.parametrize("action", _RESTARTS)
+async def test_a_confirmation_for_no_session_names_no_interruption(action) -> None:
+    service, _ = _pairing_service(FakePairing(_serving(RemoteRouteState.CONFIGURED)))
+
+    proposal = await service.propose(action)
+
+    assert "No managed session uses it" in opencode_pairing_confirm_text(action, proposal.impact)
+
+
+@pytest.mark.parametrize(
+    "now",
+    (
+        ServiceUse((_A, _B)),
+        ServiceUse((_B,)),
+        ServiceUse(),
+        ServiceUse((_A,), working=(_A,)),
+        None,
+    ),
+)
+@pytest.mark.parametrize("action", _RESTARTS)
+async def test_a_count_that_changed_after_it_was_shown_changes_nothing(action, now) -> None:
+    fake = FakePairing(_serving(RemoteRouteState.CONFIGURED))
+    service, store = _pairing_service(fake, use=FakeUse(ServiceUse((_A,)), now))
+
+    proposal = await service.propose(action)
+    outcome = await service.confirm(proposal, idempotency_key="k", confirmed=True)
+
+    assert outcome.refusal is PairingFailure.STALE_STATE
+    assert (_mutations(fake), store.claims) == ([], set())
+
+
+async def test_the_key_a_telegram_button_carries_follows_the_counts() -> None:
+    keys = set()
+    for use in (ServiceUse(), ServiceUse((_A,)), ServiceUse((_B,)), ServiceUse((_A,), (_A,))):
+        service, _ = _pairing_service(FakePairing(_serving()), use=FakeUse(use))
+        keys.add(opencode_pairing_state_key(await service.propose(PairingAction.REVOKE_CLIENTS)))
+    assert len(keys) == 4
+    again, _ = _pairing_service(FakePairing(_serving()), use=FakeUse(ServiceUse((_A,))))
+    assert opencode_pairing_state_key(await again.propose(PairingAction.REVOKE_CLIENTS)) in keys
+
+
+@pytest.mark.parametrize("revoked", (True, False, ProviderUnavailable("gone")))
+async def test_a_session_that_did_not_come_back_is_named(revoked, monkeypatch) -> None:
+    """Also when the action itself failed: the restart may have happened all the same."""
+    fake = FakePairing(_serving())
+    if isinstance(fault := revoked, Exception):
+
+        async def revoke_clients() -> bool:
+            raise fault
+
+        monkeypatch.setattr(fake, "revoke_clients", revoke_clients)
+        revoked = False
+    fake.revoke_ok = revoked
+    use = FakeUse(ServiceUse((_A, _B)))
+    use.gone = (_B,)
+    service, _ = _pairing_service(fake, use=use)
+
+    proposal = await service.propose(PairingAction.REVOKE_CLIENTS)
+    outcome = await service.confirm(proposal, idempotency_key="k", confirmed=True)
+
+    assert outcome.succeeded is revoked
+    said = opencode_pairing_result_text(outcome)
+    assert "project - b" in said and "project - a" not in said
+    assert ("did not confirm the change" in said) is not revoked
+
+
+async def test_only_a_running_service_has_sessions_to_interrupt() -> None:
+    """A stopped one interrupts nobody, so revoking its clients needs no count."""
+    use = FakeUse(None)
+    service, _ = _pairing_service(FakePairing(_stopped()), use=use)
+
+    assert (await service.propose(PairingAction.REVOKE_CLIENTS)).allowed
+    assert (await service.propose(PairingAction.START_SERVICE)).allowed
+
+
+# -- who uses the service --
+
+
+class _Servers:
+    def __init__(self, places, reachable=True) -> None:  # noqa: ANN001
+        self._places, self.reachable = places, reachable
+
+    def places(self):  # noqa: ANN201
+        return self._places
+
+
+class _Records(Store):
+    def __init__(self, *records, broken: bool = False) -> None:  # noqa: ANN002
+        super().__init__()
+        self.records, self.broken = records, broken
+
+    async def list(self, states=None):  # noqa: ANN001, ANN201
+        if self.broken:
+            raise OSError("locked")
+        return [record for record in self.records if states is None or record.state in states]
+
+
+class _Control:
+    def __init__(self, **answers) -> None:  # noqa: ANN003
+        self.answers = answers
+
+    async def at_work(self, session_id):  # noqa: ANN001, ANN201
+        answer = self.answers[next(n for n, s in _NAMED.items() if s.session_id == session_id)]
+        if isinstance(answer, list):
+            answer = answer.pop(0) if len(answer) > 1 else answer[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+_NAMED = {name: _session(name) for name in ("busy", "idle", "odd", "private", "ended", "kept")}
+for _name, _record in _NAMED.items():
+    _record.state = {"ended": SessionState.ENDED, "kept": SessionState.PRESERVED}.get(
+        _name, SessionState.RUNNING
+    )
+_PLACES = {record.session_id: name != "private" for name, record in _NAMED.items()}
+
+
+def _use(places=_PLACES, *, broken: bool = False, **answers) -> SharedServiceUse:  # noqa: ANN001, ANN003
+    answers = {"busy": True, "idle": False, "odd": None} | answers
+    return SharedServiceUse(
+        _Records(*_NAMED.values(), broken=broken),
+        {"opencode": _Servers(places), "other": None},
+        {"opencode": _Control(**answers)},
+    )
+
+
+async def test_the_sessions_counted_are_the_running_ones_on_the_shared_service() -> None:
+    use = await _use().read()
+
+    assert use is not None
+    named = {record.display.rendered for record in use.sessions}
+    assert named == {"busy", "idle", "odd"}, "an ended or exited session restarts nothing"
+    assert [record.display.rendered for record in use.working] == ["busy"]
+    assert [record.display.rendered for record in use.unknown] == ["odd"]
+    assert [record.display.rendered for record in use.private] == ["private"]
+
+
+async def test_a_session_whose_provider_fails_is_unknown_and_not_idle() -> None:
+    use = await _use(idle=RuntimeError("refused")).read()
+
+    assert use is not None
+    assert [record.display.rendered for record in use.unknown] == ["idle", "odd"]
+
+
+@pytest.mark.parametrize("case", ("places", "records"))
+async def test_who_uses_the_service_is_none_when_either_side_is_unreadable(case: str) -> None:
+    found = _use(None) if case == "places" else _use(broken=True)
+
+    assert await found.read() is None
+
+
+async def test_a_session_is_back_once_it_answers_again(monkeypatch) -> None:
+    """Right after the restart nobody answers yet, so one look would name every session."""
+    monkeypatch.setattr(host_remote_control_module, "BACK_WAIT_SECONDS", 0.3)
+    monkeypatch.setattr(host_remote_control_module, "_BACK_POLL_SECONDS", 0.02)
+    use = _use(busy=[None, None, True], idle=RuntimeError("down"))
+
+    left = await use.not_back((_NAMED["busy"], _NAMED["idle"]))
+
+    assert [record.display.rendered for record in left] == ["idle"]
+
+
+async def test_the_real_count_reaches_the_refusal_and_no_provider_command_runs() -> None:
+    fake = FakePairing(_serving())
+    use = _use(busy=RuntimeError("down"))
+    service = HostPairingService(fake, Store(), SessionLocks(), use=use)
+
+    proposal = await service.propose(PairingAction.STOP_SERVICE)
+    outcome = await service.confirm(proposal, idempotency_key="k", confirmed=True)
+
+    assert proposal.refusal is outcome.refusal is PairingFailure.SESSIONS_IN_USE
+    assert "3 managed sessions" in opencode_pairing_result_text(outcome)
+    assert _mutations(fake) == []
+
+
+async def test_a_service_that_hangs_costs_one_wait_however_many_sessions_there_are(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(host_remote_control_module, "ANSWER_WAIT_SECONDS", 0.2)
+    monkeypatch.setattr(host_remote_control_module, "BACK_WAIT_SECONDS", 0.2)
+
+    class Hanging:
+        async def at_work(self, session_id):  # noqa: ANN001, ANN202
+            await asyncio.sleep(60)
+
+    use = SharedServiceUse(
+        _Records(*_NAMED.values()), {"opencode": _Servers(_PLACES)}, {"opencode": Hanging()}
+    )
+    started = time.monotonic()
+    read = await use.read()
+    assert read is not None and len(read.unknown) == len(read.sessions) == 3
+    assert await use.not_back(read.sessions) == read.sessions
+    assert time.monotonic() - started < 0.55, "the sessions were asked one after another"

@@ -101,6 +101,8 @@ class PairingFailure(Enum):
     ALREADY_IN_STATE = "already_in_state"
     LOCK_UNAVAILABLE = "lock_unavailable"
     MUTATION_FAILED = "mutation_failed"
+    SESSIONS_IN_USE = "sessions_in_use"
+    """Managed sessions run on the service: a stop would cut them off, and not even hold."""
 
 
 @dataclass(frozen=True, slots=True)

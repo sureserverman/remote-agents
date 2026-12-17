@@ -95,6 +95,7 @@ from remote_agents.application.host_remote_control import (
     PairCommand,
     PairingAction,
     opencode_pairing_refusal_text,
+    opencode_pairing_result_text,
     opencode_pairing_state_key,
     pair_available,
     pairing_link_is_local,
@@ -2000,7 +2001,7 @@ class PrivateBotBoundary:
             return
         chosen = PairingAction.PAIR_REMOTE if remote else PairingAction.PAIR_LOCAL
         proposal = await pairing.propose(chosen)
-        if remote and (not snapshot or snapshot != opencode_pairing_state_key(proposal.reading)):
+        if remote and (not snapshot or snapshot != opencode_pairing_state_key(proposal)):
             await self._render(
                 query,
                 _reply_arguments(
@@ -2017,7 +2018,7 @@ class PrivateBotBoundary:
                 _reply_arguments(
                     await self.settings.pairing_reply(
                         reading=proposal.reading,
-                        notice=opencode_pairing_refusal_text(proposal.refusal),
+                        notice=opencode_pairing_result_text(proposal),
                     )
                 ),
             )
@@ -2036,7 +2037,7 @@ class PrivateBotBoundary:
                 ),
             )
             return
-        notice = "" if outcome.succeeded else opencode_pairing_refusal_text(outcome.refusal)
+        notice = opencode_pairing_result_text(outcome)
         # The safe screen acknowledges the press first, so the link is the last thing in the
         # chat and no later redraw pushes it up.
         await self._render(

@@ -23,8 +23,12 @@ from remote_agents.adapters.agents.opencode import pairing as pairing_module
 from remote_agents.adapters.agents.opencode import server as server_module
 from remote_agents.adapters.agents.opencode.engines import OpenCodeEngines
 from remote_agents.adapters.agents.opencode.pairing import OpenCodePairing
-from remote_agents.adapters.agents.opencode.server import ProcessIdentity
-from remote_agents.adapters.agents.opencode.shared import SharedOpenCodeServers
+from remote_agents.adapters.agents.opencode.server import RECORDS_DIRECTORY, ProcessIdentity
+from remote_agents.adapters.agents.opencode.shared import (
+    BINDINGS_DIRECTORY,
+    SharedOpenCodeServers,
+    binding_path,
+)
 from remote_agents.adapters.agents.registry import (
     profiles_conversation_roots,
     profiles_named_by_payload,
@@ -591,3 +595,30 @@ async def test_a_move_that_fails_leaves_the_old_owner_in_place(host, monkeypatch
 
     assert await host.launch(successor, live=set()) is None
     assert host.held_by() == _all(lost)
+
+
+async def test_the_places_name_every_recorded_session_and_its_engine(host) -> None:
+    shared, private = SessionId.new(), SessionId.new()
+    assert host.engines.places() == {}
+    await host.launch(shared)
+    await host.launch_private(private)
+
+    assert host.engines.places() == {shared: True, private: False}
+
+    # Unreadable is still bound: its pane is as live as any other.
+    binding_path(host.state, shared).write_text("{", encoding="utf-8")
+    assert host.engines.places() == {shared: True, private: False}
+
+
+@pytest.mark.parametrize("folder", (BINDINGS_DIRECTORY, RECORDS_DIRECTORY))
+@pytest.mark.parametrize("fault", ("not a folder", "a stranger's file"))
+async def test_places_that_cannot_be_read_are_not_empty(host, folder, fault) -> None:
+    directory = host.state / folder
+    host.state.mkdir(exist_ok=True)
+    if fault == "not a folder":
+        directory.write_text("", encoding="utf-8")
+    else:
+        directory.mkdir(mode=0o700)
+        (directory / "notes.json").write_text("{}", encoding="utf-8")
+
+    assert host.engines.places() is None

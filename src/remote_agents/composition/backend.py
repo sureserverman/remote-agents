@@ -52,6 +52,7 @@ from remote_agents.application.hook_roster import HookRosterPublisher
 from remote_agents.application.host_remote_control import (
     HostPairingService,
     HostRemoteControlService,
+    SharedServiceUse,
 )
 from remote_agents.application.pane_reconnect import PaneReconnect
 from remote_agents.application.permission_apply import PermissionFailureWatch, preset_owed
@@ -645,7 +646,12 @@ def compose_backend(
     host_pairing = (
         None
         if runtime.pairing is None
-        else HostPairingService(runtime.pairing, backend_store, backend_locks)
+        else HostPairingService(
+            runtime.pairing,
+            backend_store,
+            backend_locks,
+            use=SharedServiceUse(backend_store, runtime.servers, controls),
+        )
     )
 
     return Backend(

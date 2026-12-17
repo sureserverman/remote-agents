@@ -267,6 +267,17 @@ async def _file_lock(path: Path):
         os.close(handle)
 
 
+def recorded_sessions(directory: Path) -> frozenset[SessionId] | None:
+    """The sessions that have a record in this folder, or None when one cannot be named."""
+    try:
+        names = [path.stem for path in directory.iterdir() if path.suffix == ".json"]
+        return frozenset(SessionId.parse(str(uuid.UUID(name))) for name in names)
+    except FileNotFoundError:
+        return frozenset()
+    except (OSError, ValueError):
+        return None
+
+
 def transfer_owner(
     activity: Path, conversation: str, source: SessionId | None, target: SessionId
 ) -> bool:
@@ -609,6 +620,10 @@ class OpenCodeServer:
         if not await self._answers(record) or not record.matches_folder(folder):
             return "hold", None, None
         return "adopt", record, predecessor
+
+    def recorded(self) -> frozenset[SessionId] | None:
+        """Every session with a server record, readable or not. None when they cannot be named."""
+        return recorded_sessions(self.state_directory / RECORDS_DIRECTORY)
 
     def records(self, session_id: SessionId) -> bool:
         """Whether this session has a server record, readable or not."""

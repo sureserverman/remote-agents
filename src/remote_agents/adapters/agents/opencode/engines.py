@@ -78,6 +78,13 @@ class OpenCodeEngines:
         engine = self._engine(session_id)
         return None if engine is None else engine is self.shared
 
+    def places(self) -> Mapping[SessionId, bool] | None:
+        private, shared = self.private.recorded(), self.shared.bound()
+        if private is None or shared is None:
+            return None
+        # Recorded on both counts as shared: what interrupts the service may interrupt it.
+        return dict.fromkeys(private, False) | dict.fromkeys(shared, True)
+
     # -- the port --------------------------------------------------------
 
     async def ensure(

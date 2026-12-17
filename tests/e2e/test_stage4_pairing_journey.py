@@ -33,6 +33,7 @@ from remote_agents.application.host_remote_control import (
     OPENCODE_PAIRING_TITLE,
     HostPairingService,
     PairingAction,
+    ServiceUse,
     opencode_pairing_confirm_label,
     opencode_pairing_line,
 )
@@ -70,6 +71,11 @@ class _Store:
             return False
         self.claims.add(key)
         return True
+
+
+class _NoSessions:
+    async def read(self) -> ServiceUse:
+        return ServiceUse()
 
 
 def _identity() -> ServiceIdentity:
@@ -258,7 +264,7 @@ async def _wait_modal(app: RemoteAgentsTui, pilot, modal_type):
 
 async def test_one_status_confirm_redeem_and_revoke_journey_through_both_surfaces() -> None:
     adapter = DisposablePairing()
-    service = HostPairingService(adapter, _Store(), SessionLocks())  # type: ignore[arg-type]
+    service = HostPairingService(adapter, _Store(), SessionLocks(), use=_NoSessions())  # type: ignore[arg-type]
     backend = _backend(service)
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     bot = build_private_bot(OWNER, CHAT, backend=backend)
@@ -369,7 +375,8 @@ async def test_one_status_confirm_redeem_and_revoke_journey_through_both_surface
         # disabled through Telegram so neither surface's state is left stale.
         opening = await _open_action(app, pilot, PairingAction.REVOKE_CLIENTS)
         modal = await _wait_modal(app, pilot, OpenCodePairingConfirmModal)
-        assert modal._question == OPENCODE_PAIRING_REVOKE_CONFIRM
+        assert modal._question.startswith(OPENCODE_PAIRING_REVOKE_CONFIRM)
+        assert "No managed session uses it now." in modal._question
         await pilot.press("down")
         await pilot.press("enter")
         await asyncio.wait_for(opening, timeout=5)

@@ -36,6 +36,7 @@ from remote_agents.application.host_remote_control import (
     opencode_pairing_confirm_text,
     opencode_pairing_line,
     opencode_pairing_refusal_text,
+    opencode_pairing_result_text,
     opencode_pairing_state_key,
     pair_available,
 )
@@ -354,9 +355,9 @@ class SettingsScreens(ScreenActions):
         if not proposal.allowed:
             return await self.pairing_reply(
                 reading=proposal.reading,
-                notice=opencode_pairing_refusal_text(proposal.refusal),
+                notice=opencode_pairing_result_text(proposal),
             )
-        question = opencode_pairing_confirm_text(chosen)
+        question = opencode_pairing_confirm_text(chosen, proposal.impact)
         confirm_label = opencode_pairing_confirm_label(chosen)
         confirm_action = _PAIRING_CONFIRM_CALLBACKS[chosen]
         return self._message(
@@ -368,7 +369,7 @@ class SettingsScreens(ScreenActions):
                         confirm_label,
                         self._callback(
                             confirm_action,
-                            opencode_pairing_state_key(proposal.reading),
+                            opencode_pairing_state_key(proposal),
                             mutation=True,
                         ),
                     ),
@@ -396,7 +397,7 @@ class SettingsScreens(ScreenActions):
         ):
             return self._message("That action has already run.")
         proposal = await pairing.propose(chosen)
-        if not snapshot or snapshot != opencode_pairing_state_key(proposal.reading):
+        if not snapshot or snapshot != opencode_pairing_state_key(proposal):
             return await self.pairing_reply(
                 reading=proposal.reading,
                 notice=opencode_pairing_refusal_text(PairingFailure.STALE_STATE),
@@ -404,7 +405,7 @@ class SettingsScreens(ScreenActions):
         if not proposal.allowed:
             return await self.pairing_reply(
                 reading=proposal.reading,
-                notice=opencode_pairing_refusal_text(proposal.refusal),
+                notice=opencode_pairing_result_text(proposal),
             )
         try:
             outcome = await pairing.confirm(proposal, idempotency_key=token, confirmed=True)
@@ -415,12 +416,9 @@ class SettingsScreens(ScreenActions):
                 reading=await pairing.reading(),
                 notice="The shared service did not confirm the change.",
             )
-        if not outcome.succeeded:
-            return await self.pairing_reply(
-                reading=outcome.reading,
-                notice=opencode_pairing_refusal_text(outcome.refusal),
-            )
-        return await self.pairing_reply(reading=outcome.reading)
+        return await self.pairing_reply(
+            reading=outcome.reading, notice=opencode_pairing_result_text(outcome)
+        )
 
     def _host_unavailable(self) -> RenderedMessage:
         """What a composition that declared no host capability answers, at every door."""
