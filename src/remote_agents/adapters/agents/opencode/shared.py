@@ -225,7 +225,7 @@ class SharedOpenCodeServers:
         service = await self.pairing.serving()
         if service is None:
             return None
-        return AgentServerAddress(service.url, service.password, _instance(service))
+        return AgentServerAddress(service.url, service.password, _instance(service), shared=True)
 
     async def conversation(self, session_id: SessionId) -> str | None:
         binding = _read(self._path(session_id))

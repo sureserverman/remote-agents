@@ -38,6 +38,13 @@ class AgentServerAddress:
     A server that restarts can keep its address and its password while every pending request
     in it is replaced. Two addresses with different instances are two different engines.
     """
+    shared: bool = False
+    """Whether other sessions, the owner's own included, run on this same server.
+
+    A pane on a shared server finds it through the provider's own settings and is handed
+    neither the credential nor this service's name for the session: a shared server started by
+    that pane would pass both on to every session it runs.
+    """
 
     def __str__(self) -> str:
         """The base URL alone: a str() of this must never leak the credential."""

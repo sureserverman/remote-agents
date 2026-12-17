@@ -13,14 +13,19 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from opencode_shared import LabFailure, SharedServiceLab, run_isolated, unavailable
+from opencode_shared import VERSION, LabFailure, SharedServiceLab, run_isolated, unavailable
 
 from remote_agents.adapters.agents.opencode.control import OpenCodeControl
+from remote_agents.adapters.agents.opencode.engines import OpenCodeEngines
 from remote_agents.adapters.agents.opencode.pairing import OpenCodePairing
+from remote_agents.adapters.agents.opencode.server import OpenCodeServer
 from remote_agents.adapters.agents.opencode.shared import SharedOpenCodeServers
+from remote_agents.adapters.tmux.profiles import build_launch_profile
+from remote_agents.adapters.tmux.runtime import LaunchProfile
 from remote_agents.domain.models import SessionId
-from remote_agents.domain.profiles import opencode_session_id
+from remote_agents.domain.profiles import closed_profiles, opencode_session_id
 from remote_agents.ports.agent_control import PermissionAnswer
+from remote_agents.ports.agent_server import AgentServerAddress
 
 pytestmark = pytest.mark.live_acceptance
 
@@ -72,23 +77,49 @@ def _pairing(lab: SharedServiceLab) -> OpenCodePairing:
     )
 
 
+def _engines(lab: SharedServiceLab) -> OpenCodeEngines:
+    pairing, state = _pairing(lab), lab.root / "state"
+    return OpenCodeEngines(
+        OpenCodeServer(lab.executable, state, lab.environment),
+        SharedOpenCodeServers(pairing, state),
+        pairing,
+    )
+
+
+def _profile(
+    lab: SharedServiceLab, session: SessionId, server: AgentServerAddress | None
+) -> LaunchProfile:
+    definition = next(p for p in closed_profiles() if str(p.profile_id) == "opencode")
+    return build_launch_profile(
+        definition, lab.executable, session, lab.environment, version=VERSION, server=server
+    )
+
+
+async def _launch(
+    lab: SharedServiceLab, servers: OpenCodeEngines, session: SessionId
+) -> LaunchProfile:
+    """The pane production would open: a preview names the conversation, then the address."""
+    preview = _profile(lab, session, None)
+    address = await servers.ensure(session, lab.project, preview.environment)
+    if address is None or not address.shared:
+        raise LabFailure("the session was not put on the shared service")
+    return _profile(lab, session, address)
+
+
 async def _control(lab: SharedServiceLab) -> dict[str, Any]:
-    activity = lab.root / "activity"
-    activity.mkdir(mode=0o700)
-    servers = SharedOpenCodeServers(_pairing(lab), lab.root / "state", activity)
+    activity = lab.root / "state" / "activity"
+    activity.mkdir(mode=0o700, parents=True)
+    servers = _engines(lab)
     sessions = {key: SessionId.new() for key in ("a", "b")}
     roots = {key: opencode_session_id(str(session)) for key, session in sessions.items()}
-    for key in roots:
-        launch = {"REMOTE_AGENTS_OPENCODE_SESSION": roots[key]}
-        if await servers.ensure(sessions[key], lab.project, launch) is None:
-            raise LabFailure(f"session {key} was not bound to the shared service")
+    panes = {key: await _launch(lab, servers, session) for key, session in sessions.items()}
     service = lab.service()
     if service is None:
         raise LabFailure("the started service left no live record")
     lab.pair()
     control = OpenCodeControl(servers, activity)
     for key in roots:
-        lab.open_pane(key, (str(lab.executable), "--session", roots[key]), lab.environment)
+        lab.open_pane(key, panes[key].argv, panes[key].environment)
     for key in roots:
         lab.send(key, f"MARKER_{key.upper()}")
     requests = {key: lab.pending(key, roots[key]) for key in roots}
@@ -132,14 +163,15 @@ async def _control(lab: SharedServiceLab) -> dict[str, Any]:
 
 async def _restart(lab: SharedServiceLab) -> dict[str, Any]:
     facts: dict[str, Any] = {}
+    servers = _engines(lab)
     for name, extra in (("with", _IDENTITY), ("without", {})):
         if not await _pairing(lab).enable():
             raise LabFailure("the shared service did not start")
         service = lab.service()
         if service is None or lab.identity_names(service["pid"]):
             raise LabFailure("the service did not start clean")
-        argv = (str(lab.executable), "--session", opencode_session_id(str(SessionId.new())))
-        lab.open_pane(name, argv, lab.environment | extra)
+        pane = await _launch(lab, servers, SessionId.new())
+        lab.open_pane(name, pane.argv, pane.environment | extra)
         if lab.cli("service", "stop") != 0:
             raise LabFailure("the shared service did not stop")
         restarted = lab.service_after(service["pid"])

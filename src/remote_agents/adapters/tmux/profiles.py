@@ -52,6 +52,8 @@ class _PrivateSession:
     #: server this adapter can own.
     served_arguments: tuple[str, ...] | None = None
     password_variable: str | None = None
+    #: The recipe on the provider's own shared server, which the CLI finds by itself.
+    shared_arguments: tuple[str, ...] | None = None
 
 
 # The shared v2 server outlives its client. The private server inherits only this pane's
@@ -64,6 +66,7 @@ _PRIVATE_SESSIONS = {
         opencode_session_id,
         served_arguments=("--server", "{server}", "--session"),
         password_variable="OPENCODE_PASSWORD",
+        shared_arguments=("--session",),
     ),
 }
 
@@ -272,7 +275,9 @@ def build_launch_profile(
         str(executable),
         argv,
         _with_session_identity(
-            environment | _PROFILE_ENVIRONMENT.get(str(definition.profile_id), {}), session_id
+            environment | _PROFILE_ENVIRONMENT.get(str(definition.profile_id), {}),
+            session_id,
+            shared=_on_shared_server(definition.profile_id, version, server),
         ),
         _READINESS_MARKERS[str(definition.profile_id)],
         definition.graceful_keys,
@@ -305,10 +310,19 @@ def private_session_launch(
     credential minted for it travel in the argv and the environment. The password is a secret:
     it goes into the pane's environment because that is the only channel the server reads it
     from, and the intent document that records this launch is written 0600 for that reason.
+
+    On a shared server the pane carries neither, nor the conversation variable: when that
+    server is stopped the pane starts it with its own environment, and every session on the
+    host would inherit what this one carried.
     """
     recipe = _PRIVATE_SESSIONS.get(str(profile_id))
     if recipe and recipe.version.match(version or ""):
         conversation = resume_id or recipe.new_id(str(session_id))
+        if server is not None and server.shared and recipe.shared_arguments is not None:
+            private = (recipe.variable, recipe.password_variable)
+            return (argv[0], *recipe.shared_arguments, conversation), {
+                name: value for name, value in environment.items() if name not in private
+            }
         if server is not None and recipe.served_arguments is not None:
             arguments = tuple(
                 server.base_url if argument == "{server}" else argument
@@ -324,13 +338,29 @@ def private_session_launch(
     return argv, environment
 
 
-def _with_session_identity(environment: dict[str, str], session_id: SessionId) -> dict[str, str]:
+def _on_shared_server(
+    profile_id: ProfileId, version: str | None, server: AgentServerAddress | None
+) -> bool:
+    """Whether this pane is a client of a server other sessions run on too."""
+    return server is not None and server.shared and supports_private_session(profile_id, version)
+
+
+def _with_session_identity(
+    environment: dict[str, str], session_id: SessionId, *, shared: bool = False
+) -> dict[str, str]:
     """Name the session in its own environment, without writing into the shared curated one.
 
     `bootstrap._local_runtime` builds one allowed-environment mapping and closes over it for
     every profile factory, so mutating it would leak one session's identity into the next
     launch. A copy per profile is what keeps the variables per-session.
+
+    A pane on a shared server gets the command alone: it is one string for the whole host,
+    while the id and the handoff versions would leak into every session that server runs.
     """
+    if shared:
+        identity = (SESSION_ID_VARIABLE, HANDOFF_VERSIONS_VARIABLE)
+        kept = {name: value for name, value in environment.items() if name not in identity}
+        return kept | {SUPERVISOR_ID_COMMAND_VARIABLE: supervisor_id_command()}
     return environment | {
         HANDOFF_VERSIONS_VARIABLE: ",".join(map(str, SUPPORTED_HANDOFF_VERSIONS)),
         SESSION_ID_VARIABLE: str(session_id),
@@ -410,7 +440,9 @@ def build_resume_profile(
         str(executable),
         argv,
         _with_session_identity(
-            environment | _PROFILE_ENVIRONMENT.get(str(definition.profile_id), {}), session_id
+            environment | _PROFILE_ENVIRONMENT.get(str(definition.profile_id), {}),
+            session_id,
+            shared=_on_shared_server(definition.profile_id, version, server),
         ),
         # A resumed agent never reprints the banner in _READINESS_MARKERS, so requiring one
         # here marked every resumed session failed once its startup window elapsed, while
