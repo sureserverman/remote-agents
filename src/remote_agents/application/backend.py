@@ -46,7 +46,7 @@ from remote_agents.application.permission_presets import PermissionChange, Permi
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.session_views import SessionGit
-from remote_agents.domain.models import MAX_LABEL_LENGTH, SessionId
+from remote_agents.domain.models import MAX_LABEL_LENGTH, SessionId, SessionRecord
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.agent_activity import AgentActivity
 from remote_agents.ports.agent_usage import AgentLimits, AgentUsage
@@ -172,6 +172,10 @@ class Backend:
     the project's shared checkout -- and which base a worktree is measured against are
     composition-time knowledge. Bounded at two seconds, and `None` on any failure, a folder
     outside git included: the surfaces then render no line. Never stored (DEC-090)."""
+
+    shared_server: Callable[[SessionRecord], bool | None] | None = None
+    """Whether one session's agent server is the provider's shared one, which a paired phone can
+    reach: False for a private one, None for a session that has no server."""
 
     limits: Callable[[], Awaitable[tuple[AgentLimits, ...]]] | None = None
     """Read every installed agent's account-wide rate-limit windows. Takes no session.

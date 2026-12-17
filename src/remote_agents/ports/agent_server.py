@@ -83,6 +83,15 @@ class AgentServers(Protocol):
         """
         ...
 
+    def held(self, session_id: SessionId) -> ServerHold | None:
+        """Why this session's last `ensure` answered None, or None when no reason was kept."""
+        ...
+
+    def shares(self, session_id: SessionId) -> bool | None:
+        """Whether this session is recorded on a shared server: False for one of its own, None
+        when it is recorded on neither or on both."""
+        ...
+
     async def address(self, session_id: SessionId) -> AgentServerAddress | None:
         """The address this session already has and that still answers, or None."""
         ...

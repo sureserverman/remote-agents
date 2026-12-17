@@ -19,7 +19,10 @@ from remote_agents.application.commands import ResumeCommand
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.services import ResumeOutcome
-from remote_agents.application.session_folders import WORKTREE_REMOVED_SENTENCE
+from remote_agents.application.session_folders import (
+    SERVER_HOLD_SENTENCES,
+    WORKTREE_REMOVED_SENTENCE,
+)
 from remote_agents.domain.conversations import (
     ConversationCataloguePage,
     ConversationReference,
@@ -37,6 +40,7 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
+from remote_agents.ports.agent_server import ServerHold
 
 _PROJECT = CatalogProject("opaque-existing", "existing", "infra", "Registered")
 _SECRET_PATH = "/home/user/.claude/projects/opaque/abc123def456.jsonl"
@@ -675,5 +679,30 @@ async def test_an_unavailable_resume_folder_is_named_and_offers_no_attach_comman
     assert len(launcher.resumed) == 1
     assert FOLDER_UNAVAILABLE_SENTENCE in said
     assert "No pane was started." in said
+    assert "Attach with" not in line
+    assert app.return_value is None
+
+
+@pytest.mark.parametrize("hold", list(ServerHold))
+async def test_a_resume_held_for_its_server_is_named_and_offers_no_attach_command(hold):
+    class Held(_Launcher):
+        async def resume(self, command):
+            self.resumed.append(command)
+            failed = replace(self.record, state=SessionState.FAILED)
+            return ResumeOutcome(failed, created=True, server_hold=hold)
+
+    conversations = _Conversations({1: (_summary(1),)}, caps=_capable("claude"))
+    launcher = Held()
+    app = RemoteAgentsTui(_context(conversations, launcher))
+    async with app.run_test() as pilot:
+        await app.action_resume()
+        await pilot.pause()
+        for choice in ("opaque-existing", "claude", str(_summary(1).reference)):
+            await app.screen.choose(choice)
+            await pilot.pause()
+        said, line = " ".join(announcements(app)), str(_status(app))
+
+    assert len(launcher.resumed) == 1
+    assert SERVER_HOLD_SENTENCES[hold] in said
     assert "Attach with" not in line
     assert app.return_value is None

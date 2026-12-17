@@ -46,6 +46,7 @@ from pathlib import Path
 
 import pytest
 from native_isolation import opencode_command, owner_opencode_login
+from opencode_roster import put_on_roster
 
 from remote_agents.adapters.agents.registry import install_agent_hooks, remove_agent_hooks
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks
@@ -219,6 +220,8 @@ def _run_opencode(
         if managed := environment.get(SESSION_ID_VARIABLE):
             root = opencode_session_id(managed)
             environment = environment | {"REMOTE_AGENTS_OPENCODE_SESSION": root}
+            spool = workspace.parent / "activity"
+            put_on_roster(spool, workspace, {SessionId.parse(managed): root})
             options.extend(("--session", root))
     try:
         completed = subprocess.run(

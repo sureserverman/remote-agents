@@ -14,6 +14,7 @@ from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.trust import TrustState
+from remote_agents.ports.agent_server import ServerHold
 from remote_agents.ports.hook_review import HookAnswer, HookReview
 
 
@@ -140,7 +141,8 @@ FOLDER_UNAVAILABLE = "folder_unavailable"
 """The selected folder could not be resolved to a usable directory; no pane was started."""
 
 SERVER_UNAVAILABLE = "server_unavailable"
-"""The owned agent server could not be verified or held; no pane was started."""
+"""No agent server could be verified for the session; no pane was started. The observation's
+`server_hold` says why."""
 
 WORKTREE_REMOVED = "worktree_removed"
 """A launch or resume was refused because the session is bound to a worktree that is gone.
@@ -193,6 +195,9 @@ class TerminalObservation:
     Defaulted to False so every existing construction keeps its exact meaning: an adapter
     that cannot tell says nothing rather than guessing.
     """
+
+    server_hold: ServerHold | None = None
+    """Why no agent server was given; set exactly when `detail` is `SERVER_UNAVAILABLE`."""
 
 
 class PromptOutcome(StrEnum):

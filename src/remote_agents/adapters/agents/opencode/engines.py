@@ -73,6 +73,11 @@ class OpenCodeEngines:
         """Why this session's last `ensure` answered None, or None when it did not."""
         return self._holds.get(session_id)
 
+    def shares(self, session_id: SessionId) -> bool | None:
+        """Whether this session is on the shared service, which a paired phone can reach."""
+        engine = self._engine(session_id)
+        return None if engine is None else engine is self.shared
+
     # -- the port --------------------------------------------------------
 
     async def ensure(

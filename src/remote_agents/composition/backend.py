@@ -83,9 +83,16 @@ from remote_agents.config import (
     read_cursor_limits_source,
     read_opencode_limits_source,
 )
-from remote_agents.domain.models import ProfileId, ProjectId, SessionId, SessionState
+from remote_agents.domain.models import (
+    ProfileId,
+    ProjectId,
+    SessionId,
+    SessionRecord,
+    SessionState,
+)
 from remote_agents.domain.profiles import ProfileCompatibility, closed_profiles
 from remote_agents.ports.agent_activity import AgentActivity
+from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, UsageQuery
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout, GitError, GitSummary
@@ -341,6 +348,12 @@ _GIT_SUMMARY_SECONDS = 2.0
 _GIT_MEASUREMENTS_AT_ONCE = 4
 """How many folders are measured at once, process-wide. Each measurement is several git
 processes, and one that outlived its reader's budget still holds its slot until git ends."""
+
+
+def _shares_server(servers: Mapping[str, AgentServers], record: SessionRecord) -> bool | None:
+    """Whether this session runs on its provider's shared server; None without any server."""
+    owner = servers.get(str(record.profile_id))
+    return None if owner is None else owner.shares(record.session_id)
 
 
 def _git_summary_reader(
@@ -722,6 +735,7 @@ def compose_backend(
             if worktrees is None
             else _git_summary_reader(backend_store, folders, worktrees.store, worktrees.git)
         ),
+        shared_server=partial(_shares_server, runtime.servers),
         limits=_limits_reader(provider_usage),
         close_usage_readers=provider_usage.aclose,
         forget_usage_records=_usage_record_sweep(backend_store, provider_usage),

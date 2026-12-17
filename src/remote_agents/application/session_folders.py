@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Protocol
 
 from remote_agents.domain.models import ProjectId, SessionId
+from remote_agents.ports.agent_server import ServerHold
 from remote_agents.ports.worktree_store import Worktree
 
 FOLDER_UNAVAILABLE_SENTENCE = (
@@ -29,6 +30,20 @@ FOLDER_UNAVAILABLE_SENTENCE = (
 
 WORKTREE_REMOVED_SENTENCE = "This session's worktree has been removed."
 """How both surfaces word a launch or resume refused with `WORKTREE_REMOVED`."""
+
+SERVER_HOLD_SENTENCES = {
+    ServerHold.FOREIGN_LISTENER: (
+        "Another program is using the port this agent's shared service needs. No pane was started."
+    ),
+    ServerHold.UNREADABLE: (
+        "The state of this agent's server could not be read or verified. No pane was started."
+    ),
+    ServerHold.CONFLICT: (
+        "This conversation may still be running on another server or in another session. "
+        "No pane was started."
+    ),
+}
+"""How both surfaces word a launch or resume refused with `SERVER_UNAVAILABLE`."""
 
 
 def live_folder(worktree: Worktree) -> Path | None:

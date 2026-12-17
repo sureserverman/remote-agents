@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 from test_server import _PID, World, _server
 
+from remote_agents.adapters.agents.hook_identity import FileHookRoster, read_roster, roster_path
 from remote_agents.adapters.agents.opencode import descriptor
 from remote_agents.adapters.agents.opencode import pairing as pairing_module
 from remote_agents.adapters.agents.opencode import server as server_module
@@ -23,7 +24,21 @@ from remote_agents.adapters.agents.opencode.engines import OpenCodeEngines
 from remote_agents.adapters.agents.opencode.pairing import OpenCodePairing
 from remote_agents.adapters.agents.opencode.server import ProcessIdentity
 from remote_agents.adapters.agents.opencode.shared import SharedOpenCodeServers
-from remote_agents.domain.models import SessionId
+from remote_agents.adapters.agents.registry import (
+    profiles_conversation_roots,
+    profiles_named_by_payload,
+)
+from remote_agents.adapters.sqlite.database import open_database
+from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+from remote_agents.adapters.sqlite.worktree_store import SQLiteWorktreeStore
+from remote_agents.adapters.tmux.profiles import build_launch_profile
+from remote_agents.adapters.tmux.runtime import TmuxTerminal
+from remote_agents.application.commands import LaunchCommand
+from remote_agents.application.hook_roster import HookRosterPublisher
+from remote_agents.application.services import SessionService
+from remote_agents.application.session_folders import SessionFolders
+from remote_agents.domain.models import ProfileId, ProjectId, SessionId
+from remote_agents.domain.profiles import closed_profiles, opencode_session_id
 from remote_agents.ports.agent_server import ServerHold
 
 _URL = "http://127.0.0.1:49374"
@@ -358,3 +373,88 @@ async def test_two_processes_choosing_at_once_settle_on_one_engine(host) -> None
     engines = {address.base_url for address in addresses if address is not None}
     assert len(engines) == 1
     assert not (await host.private.serves("ses_one") and host.shared.holds("ses_one"))
+
+
+def test_the_engines_say_where_a_session_runs(host: Host) -> None:
+    async def scenario() -> None:
+        shared, private = SessionId.new(), SessionId.new()
+        host.serve()
+        assert host.engines.shares(shared) is None
+        await host.launch(shared)
+        await host.launch_private(private, "ses_two")
+        assert host.engines.shares(shared) is True
+        assert host.engines.shares(private) is False
+        await host.engines.stop(shared)
+        assert host.engines.shares(shared) is None
+
+    asyncio.run(scenario())
+
+
+def test_a_fresh_launch_is_bound_and_on_the_roster_before_its_pane_starts(
+    host: Host, tmp_path: Path
+) -> None:
+    """The plugin reads the roster on its first event, seconds after the pane appears."""
+    project = ProjectId("editor")
+    profile = ProfileId("opencode")
+    activity = host.state / "activity"
+    activity.mkdir(mode=0o700, parents=True)
+    intents = tmp_path / "intents"
+    definition = next(p for p in closed_profiles() if p.profile_id == profile)
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    store = SQLiteSessionStore(connection)
+    folders = SessionFolders({project: host.folder}, SQLiteWorktreeStore(connection))
+    seen: dict[str, object] = {}
+
+    class Gateway:
+        intent_directory = intents
+
+        async def launch(self, session_id, *_where) -> None:  # noqa: ANN001 - test double
+            seen["shared"] = host.engines.shares(session_id)
+            seen["roster"] = read_roster(roster_path(activity, "opencode"))
+            seen["intent"] = json.loads((intents / f"{session_id}.json").read_text())
+            raise RuntimeError("no pane in this test")
+
+        async def inventory(self):  # noqa: ANN202 - test double
+            return SimpleNamespace(managed=(), orphans=())
+
+    def factory(session_id, _remote, server):  # noqa: ANN001, ANN202
+        return build_launch_profile(
+            definition,
+            Path("/usr/bin/opencode"),
+            session_id,
+            {},
+            version="opencode v2.5.1",
+            server=server,
+        )
+
+    async def scenario() -> SessionId:
+        terminal = TmuxTerminal(
+            Gateway(),
+            {project: host.folder},
+            {},
+            startup_timeout=1.0,
+            profile_factories={profile: factory},
+            servers={"opencode": host.engines},
+        )
+        publisher = HookRosterPublisher(
+            store,
+            folders.folder_for,
+            profiles_named_by_payload(),
+            FileHookRoster(activity),
+            roots=profiles_conversation_roots(),
+        )
+        service = SessionService(store, terminal, before_pane=publisher.publish)
+        host.serve()
+        outcome = await service.launch(LaunchCommand(project, profile, "k1"))
+        assert host.engines.shares(outcome.record.session_id) is None, "a failed launch lets go"
+        return outcome.record.session_id
+
+    session = asyncio.run(scenario())
+    conversation = opencode_session_id(str(session))
+    assert seen["shared"] is True
+    assert [(e.session_id, e.conversation_id) for e in seen["roster"]] == [
+        (str(session), conversation)
+    ]
+    assert seen["intent"]["argv"] == ["/usr/bin/opencode", "--session", conversation]
+    assert "REMOTE_AGENTS_SESSION_ID" not in seen["intent"]["environment"]
+    connection.close()

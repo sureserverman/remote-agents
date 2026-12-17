@@ -10,9 +10,12 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+import pytest
+
 from remote_agents.adapters.agents.registry import profile_servers
 from remote_agents.adapters.tmux.runtime import LaunchProfile, TmuxTerminal
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
+from remote_agents.ports.agent_server import ServerHold
 from remote_agents.ports.terminal import SERVER_UNAVAILABLE
 
 
@@ -30,6 +33,13 @@ class FakeServers:
         self.stopped: list[SessionId] = []
         #: The sessions this owner holds a server record for; a real owner stops only those.
         self.records: set[SessionId] = set()
+        self.hold: ServerHold | None = None
+
+    def held(self, session_id: SessionId) -> ServerHold | None:
+        return self.hold
+
+    def shares(self, session_id: SessionId) -> bool | None:
+        return None
 
     async def ensure(self, session_id, folder, environment):  # noqa: ANN001
         return None
@@ -119,8 +129,15 @@ def test_the_registry_offers_a_server_only_for_the_generation_it_serves(
     assert unserved == {} and absent == {}
 
 
-def test_an_owned_server_hold_never_falls_back_to_an_unmanaged_launch(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("hold", "said"), [*((hold, hold) for hold in ServerHold), (None, ServerHold.UNREADABLE)]
+)
+def test_an_owned_server_hold_never_falls_back_to_an_unmanaged_launch(
+    tmp_path: Path, hold: ServerHold | None, said: ServerHold
+) -> None:
+    """The reason goes with the refusal; an owner that names none could not verify a server."""
     servers = FakeServers()
+    servers.hold = hold
     session = SessionId.new()
     project = ProjectId("p" * 24)
 
@@ -150,6 +167,7 @@ def test_an_owned_server_hold_never_falls_back_to_an_unmanaged_launch(tmp_path: 
 
     assert observation.live is False
     assert observation.detail == SERVER_UNAVAILABLE
+    assert observation.server_hold is said
     assert not (tmp_path / f"{session}.json").exists(), "a held launch must write no intent"
     assert not terminal._server_sessions
 

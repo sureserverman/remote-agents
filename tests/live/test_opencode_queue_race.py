@@ -23,6 +23,7 @@ from uuid import uuid4
 
 import pytest
 from opencode_parity import report_measurement
+from opencode_roster import put_on_roster
 
 from remote_agents.adapters.agents.opencode.control import OpenCodeControl
 from remote_agents.adapters.agents.opencode.server import OpenCodeServer
@@ -43,7 +44,7 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
-from remote_agents.domain.profiles import closed_profiles
+from remote_agents.domain.profiles import closed_profiles, opencode_session_id
 
 pytestmark = pytest.mark.live_acceptance
 
@@ -174,6 +175,7 @@ async def test_a_delivery_racing_replacement_never_receives_the_synthetic_prompt
                 definition, exe, session, environment, version=version, server=address
             )
 
+        put_on_roster(spool, project, {session: opencode_session_id(str(session))})
         address = await servers.ensure(session, project, profile(None).environment)
         assert address is not None
         launch = profile(address)

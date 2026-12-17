@@ -35,7 +35,13 @@ from remote_agents.domain.models import (
 )
 from remote_agents.domain.remote_control import RemoteControlDefault
 from remote_agents.domain.state_machine import LifecycleEvent, transition
-from remote_agents.ports.terminal import TERMINAL_NOT_LIVE, WORKTREE_REMOVED, TerminalObservation
+from remote_agents.ports.agent_server import ServerHold
+from remote_agents.ports.terminal import (
+    SERVER_UNAVAILABLE,
+    TERMINAL_NOT_LIVE,
+    WORKTREE_REMOVED,
+    TerminalObservation,
+)
 
 
 class FakeStore:
@@ -211,6 +217,27 @@ async def test_a_launch_refused_for_a_removed_worktree_says_so_in_its_outcome() 
     assert refused.record.state is SessionState.FAILED
     assert refused.worktree_removed
     assert not failed.worktree_removed
+
+
+@pytest.mark.parametrize("hold", list(ServerHold))
+async def test_a_launch_held_for_its_server_carries_the_reason_in_its_outcome(hold) -> None:
+    class Held(FakeTerminal):
+        async def launch(self, session_id, project_id, profile_id, *, remote_control=False):
+            return TerminalObservation(
+                session_id,
+                live=False,
+                preserved=False,
+                detail=SERVER_UNAVAILABLE,
+                server_hold=hold,
+            )
+
+    command = LaunchCommand(ProjectId("opaque-editor"), ProfileId("claude"), "key-held")
+    held = await SessionService(FakeStore(), Held(live=False)).launch(command)
+    failed = await SessionService(FakeStore(), FakeTerminal(live=False)).launch(command)
+
+    assert held.record.state is SessionState.FAILED
+    assert held.server_hold is hold
+    assert failed.server_hold is None
 
 
 async def test_duplicate_launch_does_not_repeat_terminal_side_effect() -> None:
@@ -1045,3 +1072,47 @@ async def test_the_shipped_fake_records_the_flag_the_application_asked_it_for() 
         (ProfileId("claude"), True),
         (ProfileId("codex"), False),
     ], "the shipped fake must report one entry per launch, in order, and none for a resume"
+
+
+@pytest.mark.parametrize("hold", list(ServerHold))
+async def test_a_resume_held_for_its_server_carries_the_reason_and_lets_go(hold) -> None:
+    class Held(FakeTerminal):
+        async def resume(self, session_id, project_id, profile_id, source_id):
+            return TerminalObservation(
+                session_id,
+                live=False,
+                preserved=False,
+                detail=SERVER_UNAVAILABLE,
+                server_hold=hold,
+            )
+
+    class Store(FakeStore):
+        released = 0
+
+        async def get_by_resume_source(self, profile_id, source_id):
+            return None
+
+        async def release_resume_source(self, session_id):
+            self.released += 1
+            return self.records[session_id]
+
+    store = Store()
+    summary = ConversationSummary(
+        ConversationReference("c-0123456789abcdef"),
+        ProfileId("codex"),
+        ProjectId("opaque-editor"),
+        ConversationState.RESUMABLE,
+        datetime.now(UTC),
+    )
+    outcome = await SessionService(store, Held(live=False)).resume(
+        ResumeCommand(
+            ProjectId("opaque-editor"),
+            ProfileId("codex"),
+            ResolvedConversation(summary, ProviderConversationId("source-123")),
+            "resume-held",
+        )
+    )
+
+    assert outcome.record.state is SessionState.FAILED
+    assert outcome.server_hold is hold
+    assert store.released == 1

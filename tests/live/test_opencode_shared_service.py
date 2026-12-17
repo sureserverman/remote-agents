@@ -8,24 +8,40 @@ says anything about a phone, the internet or a paid account.
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import sys
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
-from opencode_shared import VERSION, LabFailure, SharedServiceLab, run_isolated, unavailable
+from opencode_shared import (
+    VERSION,
+    LabFailure,
+    SharedServiceLab,
+    run_isolated,
+    unavailable,
+    wait_until,
+)
 
 from remote_agents.adapters.agents.opencode.control import OpenCodeControl
 from remote_agents.adapters.agents.opencode.engines import OpenCodeEngines
 from remote_agents.adapters.agents.opencode.pairing import OpenCodePairing
 from remote_agents.adapters.agents.opencode.server import OpenCodeServer
 from remote_agents.adapters.agents.opencode.shared import SharedOpenCodeServers
+from remote_agents.adapters.agents.registry import install_agent_hooks
+from remote_agents.adapters.sqlite.database import open_database
+from remote_agents.adapters.sqlite.migrations import MIGRATIONS
 from remote_agents.adapters.tmux.profiles import build_launch_profile
 from remote_agents.adapters.tmux.runtime import LaunchProfile
+from remote_agents.application.activity import drain_activity
+from remote_agents.application.commands import LaunchCommand
 from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import closed_profiles, opencode_session_id
 from remote_agents.ports.agent_control import PermissionAnswer
 from remote_agents.ports.agent_server import AgentServerAddress
+from remote_agents.production import ProductionPaths
 
 pytestmark = pytest.mark.live_acceptance
 
@@ -65,6 +81,21 @@ def test_a_pane_restarts_a_stopped_service_with_the_panes_own_environment(tmp_pa
 
     assert facts["restarted_by_a_pane_with_identity"] == sorted(_IDENTITY)
     assert facts["restarted_by_a_pane_without_identity"] == []
+
+
+def test_each_managed_turn_is_reported_once_and_a_turn_by_hand_is_not(tmp_path: Path) -> None:
+    """The composed runtime, two managed sessions and one opened by hand, in one folder."""
+    facts = _measured("managed", tmp_path)
+
+    once = {"completed": 1, "needs_answer": 1}
+    assert facts["on_the_shared_service"] == {"a": True, "b": True}
+    assert facts["service_identity_names"] == []
+    assert facts["notices"] == {"a": once, "b": once}
+    assert facts["reported_by_the_replaced_plugin"] == 0
+    # The plugin was then replaced under the running service, which was not restarted.
+    assert facts["notices_after_the_update"] == {"a": once, "b": once}
+    assert facts["reported_by_the_new_plugin"] > 0
+    assert facts["one_service_process"]
 
 
 # --------------------------------------------------------------------- inside the namespace
@@ -183,8 +214,122 @@ async def _restart(lab: SharedServiceLab) -> dict[str, Any]:
     return facts
 
 
+def _composed_home(lab: SharedServiceLab) -> ProductionPaths:
+    """The lab's home as production finds one: its folders, configuration and one project."""
+    paths = ProductionPaths.for_home(lab.home)
+    paths.ensure_directories(include_unit_directory=False)
+    registry = lab.root / "registry.yaml"
+    entry = {"path": str(lab.project), "name": "drill", "area": "live", "enabled": True}
+    registry.write_text(
+        json.dumps({"version": 1, "projects": [entry | {"added": "2026-12-17"}]}),
+        encoding="utf-8",
+    )
+    (lab.root / "dev").mkdir()
+    paths.config_path.write_text(
+        "[paths]\n"
+        f"dev_root = {json.dumps(str(lab.root / 'dev'))}\n"
+        f"registry_path = {json.dumps(str(registry))}\n"
+        f"database_path = {json.dumps(str(paths.database_path))}\n\n"
+        "[limits]\nmax_label_length = 40\nproject_page_size = 10\nactivity_poll_seconds = 30\n",
+        encoding="utf-8",
+    )
+    return paths
+
+
+def _install_plugin(lab: SharedServiceLab, paths: ProductionPaths, name: str) -> Path:
+    """Install the product's plugin with a command that also notes each call it gets."""
+    note, command = lab.root / f"{name}.log", lab.root / f"{name}-python"
+    command.write_text(
+        f'#!/bin/sh\necho called >> "{note}"\nexec "{sys.executable}" "$@"\n', encoding="utf-8"
+    )
+    command.chmod(0o700)
+    install_agent_hooks(
+        lab.settings_path.parent / "opencode.json",
+        provider="opencode",
+        executable=command,
+        activity_directory=paths.activity_directory,
+    )
+    return note
+
+
+def _calls(note: Path) -> int:
+    return len(note.read_text(encoding="utf-8").split()) if note.exists() else 0
+
+
+async def _managed(lab: SharedServiceLab) -> dict[str, Any]:
+    # The rig is the restart drill's: `_local_runtime` and `compose_backend` as production
+    # calls them. Found beside this file, which runs as a script in here.
+    from test_opencode_restart_pass_ownership import OPENCODE, _Rig, _running, _send
+
+    os.environ.update(lab.environment | {"TMUX_TMPDIR": str(lab.root)})
+    paths = _composed_home(lab)
+    old = _install_plugin(lab, paths, "old")
+    rig = _Rig(paths, open_database(paths.database_path, migrations=MIGRATIONS))
+    records = {}
+    for key in ("a", "b"):
+        outcome = await rig.backend.sessions.launch(
+            LaunchCommand(rig.project_id, OPENCODE, f"drill-{key}", key)
+        )
+        if outcome.server_hold is not None:
+            raise LabFailure(f"session {key} was held: {outcome.server_hold}")
+        await _running(rig, outcome.record.session_id)
+        records[key] = outcome.record
+    service = lab.service()
+    if service is None:
+        raise LabFailure("the launches left no live service")
+    roots = {key: opencode_session_id(str(record.session_id)) for key, record in records.items()}
+    roots["hand"] = opencode_session_id(str(SessionId.new()))
+    lab.open_pane("hand", (str(lab.executable), "--session", roots["hand"]), lab.environment)
+    lab.pair()
+    labels = {str(record.session_id): key for key, record in records.items()}
+
+    async def turns(markers: dict[str, str]) -> dict[str, dict[str, int]]:
+        """One approved turn in every pane at once, and the notices they left."""
+        for key, marker in markers.items():
+            if key == "hand":
+                lab.send(key, marker)
+            else:
+                await _send(rig, records[key].session_id, f"{marker} hello")
+        for key, marker in markers.items():
+            asked = await asyncio.to_thread(wait_until, partial(lab.asks, roots[key]), timeout=30)
+            if not asked or len(asked) != 1 or lab.reply(roots[key], asked[0]) != 204:
+                raise LabFailure(f"the turn in {key} did not ask exactly once")
+            went_on = partial(lab.continuations, marker)
+            if not await asyncio.to_thread(wait_until, went_on, timeout=30):
+                raise LabFailure(f"the turn in {key} did not go on")
+        notices: dict[str, dict[str, int]] = {}
+        # Every copy of the plugin has reported long before this ends, a duplicate included.
+        for _ in range(12):
+            await asyncio.sleep(0.5)
+            for event in drain_activity(paths.activity_directory):
+                counts = notices.setdefault(labels.get(str(event.session_id), "unknown"), {})
+                counts[event.kind.value] = counts.get(event.kind.value, 0) + 1
+        return notices
+
+    first = await turns({"a": "MARKER_A", "b": "MARKER_B", "hand": "MARKER_C"})
+    reported_by_old = _calls(old)
+    new = _install_plugin(lab, paths, "new")
+    reported_early = _calls(new)
+    second = await turns({"a": "MARKER_D", "b": "MARKER_E", "hand": "MARKER_F"})
+    after = lab.service()
+    if not reported_by_old:
+        raise LabFailure("the first plugin reported nothing, so its replacement proves nothing")
+    return {
+        "on_the_shared_service": {
+            key: rig.backend.shared_server(record) for key, record in records.items()
+        },
+        "service_identity_names": lab.identity_names(service["pid"]),
+        "notices": first,
+        "reported_by_the_replaced_plugin": _calls(old) - reported_by_old,
+        "notices_after_the_update": second,
+        "reported_by_the_new_plugin": _calls(new) - reported_early,
+        "one_service_process": after is not None and after["pid"] == service["pid"],
+    }
+
+
 if __name__ == "__main__":
+    _SCENARIOS = {"control": _control, "restart": _restart, "managed": _managed}
     _scenario, _result = sys.argv[1], Path(sys.argv[2])
     with SharedServiceLab(_result.parent / _scenario) as _lab:
-        _facts = asyncio.run({"control": _control, "restart": _restart}[_scenario](_lab))
+        _facts = asyncio.run(_SCENARIOS[_scenario](_lab))
         _result.write_text(_lab.receipt(_facts), encoding="utf-8")

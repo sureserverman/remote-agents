@@ -207,7 +207,7 @@ def _local_runtime(
             resume_profile_factories[result.profile_id] = _resume_profile_factory(
                 definition, executable, allowed_environment, version=result.version
             )
-    # The servers this service owns, by profile: built by the registry from each vertical's
+    # The servers managed sessions run on, by profile: built by the registry from each vertical's
     # own declaration, so this root names no provider (see `profile_servers`).
     servers = profile_servers(
         executables,
@@ -215,6 +215,7 @@ def _local_runtime(
         paths.state_directory,
         allowed_environment,
         paths.home,
+        paths.activity_directory,
         descriptors=descriptors,
     )
     gateway = TmuxGateway(

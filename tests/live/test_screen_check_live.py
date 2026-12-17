@@ -51,6 +51,9 @@ def test_the_installed_agent_reads_pass(profile, tmp_path) -> None:
     executable = shutil.which(profile)
     if executable is None:
         pytest.skip(f"BLOCKED: {profile} is not installed")
+    if profile == "opencode":
+        # Off the owner's shared service, whose port is the machine's.
+        assert "--standalone" in descriptor.screen_check.arguments
     before = _owner()
     agent = installed_agents(lambda name: Path(executable) if name == profile else None)[profile]
     result = TmuxScreenChecker(tmp_path).check(descriptor, agent.executable, agent.version)

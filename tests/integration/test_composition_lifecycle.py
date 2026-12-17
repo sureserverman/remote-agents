@@ -517,6 +517,66 @@ def test_compose_backend_builds_one_backend_from_the_real_helpers(composed_home,
         connection.close()
 
 
+def test_both_surfaces_read_where_a_session_runs_from_the_servers_the_launch_used(
+    composed_home, tmp_path, monkeypatch
+):
+    """Composed for real, with only the probe of installed programs replaced."""
+    from types import SimpleNamespace
+
+    import remote_agents.composition.tui as composition
+    from remote_agents.adapters.agents.opencode.shared import binding_path
+    from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.application.session_folders import SessionFolders
+    from remote_agents.composition.backend import compose_backend
+    from remote_agents.config import load_config
+    from remote_agents.domain.models import ProfileId, SessionId
+    from remote_agents.domain.profiles import ProfileCompatibility
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.setattr(
+        composition,
+        "probe_profiles",
+        lambda definitions, resolve: tuple(
+            ProfileCompatibility(item.profile_id, True, "opencode v2.5.1", "available", None)
+            for item in definitions
+        ),
+    )
+    monkeypatch.setattr(
+        composition,
+        "_resolve_profile_executable",
+        lambda executable, home: Path(f"/tools/{executable}"),
+    )
+    paths = ProductionPaths.for_home(composed_home)
+    config = load_config(_config_file(composed_home, paths))
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        runtime = composition._local_runtime(
+            config,
+            paths,
+            {},
+            provider_descriptors(),
+            folder_for=SessionFolders({}, None).folder_for,
+        )
+        backend = compose_backend(config, connection, paths, runtime=runtime)
+        engines = runtime.servers["opencode"]
+        # Told, not guessed: each engine has a fallback of its own.
+        assert engines.private.activity_directory == paths.activity_directory
+        assert engines.shared.activity_directory == paths.activity_directory
+
+        session = SessionId.new()
+        record = SimpleNamespace(session_id=session, profile_id=ProfileId("opencode"))
+        assert backend.shared_server(record) is None
+        binding = binding_path(paths.state_directory, session)
+        binding.parent.mkdir(mode=0o700, parents=True)
+        binding.write_text("{}", encoding="utf-8")
+        assert backend.shared_server(record) is True
+        other = SimpleNamespace(session_id=session, profile_id=ProfileId("claude"))
+        assert backend.shared_server(other) is None
+    finally:
+        connection.close()
+
+
 async def test_compose_backend_wires_the_worktree_offer_through_the_real_parts(
     composed_home, tmp_path, monkeypatch
 ):

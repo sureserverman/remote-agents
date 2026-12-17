@@ -26,6 +26,7 @@ from uuid import uuid4
 import pytest
 import yaml
 
+from remote_agents.adapters.agents.opencode.engines import OpenCodeEngines
 from remote_agents.adapters.agents.opencode.server import OpenCodeServer
 from remote_agents.adapters.agents.registry import install_agent_hooks, provider_descriptors
 from remote_agents.adapters.agents.turn_markers import (
@@ -199,10 +200,15 @@ class _Rig:
             store=self.store,
             locks=self.locks,
         )
-        self.project_id = next(
-            (pid for pid, path in self.projects.paths.items() if path == paths.home / "project")
-        )
+        (self.project_id,) = self.projects.paths
         self.descriptors = descriptors
+
+
+def _private_server(rig: _Rig) -> OpenCodeServer:
+    """This home has the shared service switched off, so every session is on this engine."""
+    engines = rig.runtime.servers["opencode"]
+    assert isinstance(engines, OpenCodeEngines)
+    return engines.private
 
 
 async def _wait_for(predicate, *, timeout: float, why: str):
@@ -433,8 +439,7 @@ async def _running_root(tmp_path, monkeypatch):
         monkeypatch.setenv("XDG_CACHE_HOME", str(paths.home / ".cache"))
         connections.append(open_database(paths.database_path, migrations=MIGRATIONS))
         first = _Rig(paths, connections[-1])
-        server_owner = first.runtime.servers["opencode"]
-        assert isinstance(server_owner, OpenCodeServer)
+        server_owner = _private_server(first)
         servers.append(server_owner)
 
         outcome = await first.backend.sessions.launch(
@@ -505,8 +510,7 @@ async def test_real_restart_pass_keeps_owner_markers_interrupt_and_completion(
         await _close_tmux()
         connections.append(open_database(paths.database_path, migrations=MIGRATIONS))
         second = _Rig(paths, connections[-1])
-        second_owner = second.runtime.servers["opencode"]
-        assert isinstance(second_owner, OpenCodeServer)
+        second_owner = _private_server(second)
         servers.append(second_owner)
         resumed = await _restart(second)
         assert len(resumed) == 1
@@ -607,8 +611,7 @@ async def test_real_restart_pass_keeps_owner_markers_interrupt_and_completion(
         await _close_tmux()
         connections.append(open_database(paths.database_path, migrations=MIGRATIONS))
         third = _Rig(paths, connections[-1])
-        third_owner = third.runtime.servers["opencode"]
-        assert isinstance(third_owner, OpenCodeServer)
+        third_owner = _private_server(third)
         servers.append(third_owner)
         resumed_again = await _restart(third)
         assert len(resumed_again) == 1
@@ -631,7 +634,7 @@ async def test_real_restart_pass_keeps_owner_markers_interrupt_and_completion(
         assert await third_owner.address(latest) is None
         connections.append(open_database(paths.database_path, migrations=MIGRATIONS))
         fourth = _Rig(paths, connections[-1])
-        replacement = fourth.runtime.servers["opencode"]
+        replacement = _private_server(fourth)
         servers.append(replacement)
         after_loss = await _restart(fourth)
         assert len(after_loss) == 1
@@ -739,7 +742,7 @@ async def test_loss_of_first_turn_and_busy_probe(
         def reopen():
             connections.append(open_database(paths.database_path, migrations=MIGRATIONS))
             rig = _Rig(paths, connections[-1])
-            servers.append(rig.runtime.servers["opencode"])
+            servers.append(_private_server(rig))
             return rig
 
         second = reopen()

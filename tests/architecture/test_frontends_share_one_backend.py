@@ -568,8 +568,10 @@ def test_the_backend_capability_set_is_read_from_the_dataclass() -> None:
     # machine-wide pairing is a second host subject, beside the toggle that refuses two owners.
     # Thirty-two since `opencode_limits_source` joined them: both Settings screens draw the
     # provider's default-off account-reading switch.
-    assert len(fields) == 32, (
-        f"`Backend` now declares {len(fields)} fields, not 32. That is fine — but it widens "
+    # Thirty-three since `shared_server` joined them (2026-12-17-opencode-shared-service...): both
+    # details say whether a paired phone can reach the session.
+    assert len(fields) == 33, (
+        f"`Backend` now declares {len(fields)} fields, not 33. That is fine — but it widens "
         "what Rule 2 forbids probing for, so confirm the new field is a capability an adapter "
         "should read as a declared field rather than discover."
     )

@@ -111,6 +111,7 @@ from remote_agents.application.session_actions import (
 )
 from remote_agents.application.session_folders import (
     FOLDER_UNAVAILABLE_SENTENCE,
+    SERVER_HOLD_SENTENCES,
     WORKTREE_REMOVED_SENTENCE,
 )
 from remote_agents.application.session_views import (
@@ -2128,6 +2129,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
                 return
             folder_unavailable = outcome.created and outcome.folder_unavailable
             worktree_removed = outcome.created and outcome.worktree_removed
+            server_hold = outcome.server_hold if outcome.created else None
         except CodexRemoteControlBusy:
             # Refused before anything was recorded (BL-037); the conversation is untouched.
             await screen.redraw_after_failure()
@@ -2151,6 +2153,11 @@ class RemoteAgentsTui(App[AttachRequest | None]):
                 await screen.redraw_after_failure()
                 screen.set_status("Nothing was started. Go back and try again.")
                 screen.announce(WORKTREE_REMOVED_SENTENCE)
+                return
+            if record.state is SessionState.FAILED and server_hold is not None:
+                await screen.redraw_after_failure()
+                screen.set_status("Nothing was started. Go back and try again.")
+                screen.announce(SERVER_HOLD_SENTENCES[server_hold])
                 return
             if record.state is SessionState.FAILED:
                 # The command stays in the status line and the explanation goes to the toast,
@@ -3034,6 +3041,11 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             return LaunchFailure(
                 status="Nothing was started. Launch again, or go back to change the selection.",
                 explanation=WORKTREE_REMOVED_SENTENCE,
+            )
+        if record.state is SessionState.FAILED and outcome.server_hold is not None:
+            return LaunchFailure(
+                status="Nothing was started. Launch again, or go back to change the selection.",
+                explanation=SERVER_HOLD_SENTENCES[outcome.server_hold],
             )
         if record.state is SessionState.FAILED:
             return LaunchFailure(

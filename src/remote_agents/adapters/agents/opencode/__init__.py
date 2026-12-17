@@ -51,26 +51,31 @@ _SERVICE_RELATIVE_PATH = Path(".config/opencode/service.json")
 def _runtime() -> ProviderRuntime:
     """What OpenCode needs outside its pane, for the generation in hand.
 
-    Both factories ask the version first: generation 2 owns a per-session server and can pair
-    this host, generation 1 has neither, and a version nobody has probed answers like v1 rather
-    than starting a server that generation does not have.
+    Both factories ask the version first: generation 2 runs its sessions on a server and can
+    pair this host, generation 1 has neither, and a version nobody has probed answers like v1
+    rather than starting a server that generation does not have.
     """
     from remote_agents.adapters.agents.opencode.control import OpenCodeControl
+    from remote_agents.adapters.agents.opencode.engines import OpenCodeEngines
     from remote_agents.adapters.agents.opencode.pairing import OpenCodePairing
     from remote_agents.adapters.agents.opencode.server import (
         OpenCodeServer,
         servable_version,
     )
+    from remote_agents.adapters.agents.opencode.shared import SharedOpenCodeServers
 
     def servers(context: RuntimeContext):
-        if not servable_version(context.version):
+        pairing = host_pairing(context)
+        if pairing is None:
             return None
-        return OpenCodeServer(
+        private = OpenCodeServer(
             executable=context.executable,
             state_directory=context.state_directory,
             environment=context.environment,
             activity_directory=context.activity_directory,
         )
+        shared = SharedOpenCodeServers(pairing, context.state_directory, context.activity_directory)
+        return OpenCodeEngines(private, shared, pairing)
 
     def control(server_owner: AgentServers, context: RuntimeContext) -> AgentControl:
         return OpenCodeControl(server_owner, context.activity_directory)

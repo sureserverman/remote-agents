@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import pytest
 from backends import tui_context_for
 from tui_feedback import announcements, status
 from tui_positions import position
@@ -18,7 +19,9 @@ from remote_agents.application.commands import LaunchCommand
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.services import LaunchOutcome
+from remote_agents.application.session_folders import SERVER_HOLD_SENTENCES
 from remote_agents.domain.models import SessionId, SessionState
+from remote_agents.ports.agent_server import ServerHold
 
 _PROJECT = CatalogProject("opaque-existing", "existing", "dev-area", "Registered")
 
@@ -196,3 +199,24 @@ async def test_an_unavailable_folder_is_named_and_offers_no_attach_command():
     assert FOLDER_UNAVAILABLE_SENTENCE in " ".join(toasts)
     assert "No pane was started." in " ".join(toasts)
     assert "pane may still exist" not in " ".join(toasts)
+
+
+@pytest.mark.parametrize("hold", list(ServerHold))
+async def test_a_held_server_is_named_and_offers_no_attach_command(hold):
+    class Held(_Launcher):
+        async def launch(self, command):
+            self.commands.append(command)
+            return LaunchOutcome(
+                _Record(SessionId.new(), SessionState.FAILED), False, server_hold=hold
+            )
+
+    app = _app(Held(offered=False))
+    async with app.run_test() as pilot:
+        await _to_profiles(app, pilot)
+        await _choose(app, pilot, "claude")
+        line, toasts = status(app), " ".join(announcements(app))
+
+    assert "Nothing was started" in line
+    assert "Attach with" not in line
+    assert SERVER_HOLD_SENTENCES[hold] in toasts
+    assert "pane may still exist" not in toasts

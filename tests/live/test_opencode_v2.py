@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from opencode_roster import put_on_roster
 
 from remote_agents.adapters.agents.opencode import descriptor
 from remote_agents.adapters.agents.opencode.sessions import (
@@ -136,6 +137,7 @@ async def test_managed_v2_approval_completion_catalogue_resume_and_usage(tmp_pat
     managed = SessionId.new()
     launch = build_launch_profile(definition, exe, managed, env, version=version)
     source = launch.environment["REMOTE_AGENTS_OPENCODE_SESSION"]
+    put_on_roster(spool, project, {managed: source})
     try:
         cli([exe, "run", *launch.argv[1:], "--model", "proof/proof", "hello"], launch.environment)
         events = drain_activity(spool)

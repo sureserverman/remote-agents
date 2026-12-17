@@ -33,6 +33,12 @@ class _Owner:
     async def address(self, session_id):  # noqa: ANN001
         return None
 
+    def held(self, session_id):  # noqa: ANN001
+        return None
+
+    def shares(self, session_id):  # noqa: ANN001
+        return None
+
     async def stop(self, session_id):  # noqa: ANN001
         return None
 
@@ -142,6 +148,27 @@ def test_opencode_on_the_measured_generation_offers_all_three(monkeypatch) -> No
     assert set(servers) == {"opencode"}
     assert set(controls) == {_OPENCODE}
     assert pairing is not None
+
+
+def test_opencode_sessions_go_through_the_engine_choice(tmp_path: Path) -> None:
+    """Both engines keep conversation owners where the host's hooks look for them."""
+    from remote_agents.adapters.agents.opencode.engines import OpenCodeEngines
+
+    activity = tmp_path / "elsewhere"
+    servers = registry.profile_servers(
+        {_OPENCODE: Path("/tools/opencode")},
+        {_OPENCODE: "opencode v2.5.1"},
+        tmp_path / "state",
+        {},
+        tmp_path / "home",
+        activity,
+    )
+
+    engines = servers["opencode"]
+    assert isinstance(engines, OpenCodeEngines)
+    assert engines.private.activity_directory == activity
+    assert engines.shared.activity_directory == activity
+    assert engines.pairing.settings_path == tmp_path / "home/.config/opencode/service.json"
 
 
 def test_two_host_pairings_are_refused_rather_than_chosen(monkeypatch) -> None:

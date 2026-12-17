@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import pathlib
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -20,7 +21,10 @@ from remote_agents.application.notification_policy import SessionGroup
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.services import LaunchOutcome, ResumeOutcome
-from remote_agents.application.session_folders import WORKTREE_REMOVED_SENTENCE
+from remote_agents.application.session_folders import (
+    SERVER_HOLD_SENTENCES,
+    WORKTREE_REMOVED_SENTENCE,
+)
 from remote_agents.domain.conversations import (
     ConversationCataloguePage,
     ConversationReference,
@@ -39,6 +43,7 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.ports.agent_activity import ActivityConfidence, ActivityKind, AgentActivity
+from remote_agents.ports.agent_server import ServerHold
 
 OWNER = 7
 CHAT = 11
@@ -1227,6 +1232,36 @@ async def test_an_unavailable_folder_names_the_refusal_without_a_pane_warning(op
     assert "pane may still exist" not in text
     assert "after local attention" not in text
     assert "worktree" not in text
+
+
+@pytest.mark.parametrize("hold", list(ServerHold))
+@pytest.mark.parametrize("operation", ["launch", "resume"])
+async def test_a_held_server_names_its_reason_without_a_pane_warning(operation, hold):
+    class Held(_RemovedWorktreeLauncher):
+        async def launch(self, _command):
+            return LaunchOutcome(self.record, False, server_hold=hold)
+
+        async def resume(self, _command):
+            return ResumeOutcome(self.record, created=True, server_hold=hold)
+
+    boundary = _removed_worktree_boundary()
+    boundary.backend = replace(
+        boundary.backend, sessions=Held(replace(_record(), state=SessionState.FAILED))
+    )
+    entity = f"{PROJECT.opaque_id}|claude" if operation == "launch" else "c-0123456789abcdef"
+    token = boundary._callback(
+        "launch.profile" if operation == "launch" else "resume.confirm", entity, mutation=True
+    )
+    boundary.callbacks.bind_pending(CHAT, 1)
+    reply = (
+        await boundary.launch_resume._launch_reply(entity, token, 1)
+        if operation == "launch"
+        else await boundary.launch_resume._resume_reply(entity, token, 1)
+    )
+    text = html.unescape(str(reply["text"]))
+    assert SERVER_HOLD_SENTENCES[hold] in text
+    assert "pane may still exist" not in text
+    assert "after local attention" not in text
 
 
 @pytest.mark.parametrize("with_resume", [True, False])

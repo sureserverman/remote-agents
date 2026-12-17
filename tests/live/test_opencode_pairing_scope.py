@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from opencode_roster import put_on_roster
 
 from remote_agents.adapters.agents.opencode.pairing import OpenCodePairing
 from remote_agents.adapters.agents.opencode.server import OpenCodeServer
@@ -109,6 +110,7 @@ def test_host_pairing_reaches_only_the_shared_service(tmp_path: Path, request) -
         "HOME": str(tmp_path),
         "TMPDIR": str(tmp_path),
         "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "support"),
     }
     completed = subprocess.run(
         command,
@@ -224,7 +226,12 @@ def test_revocation_procedure_works_in_isolation(tmp_path: Path, request) -> Non
     ]
     environment = {
         key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL") if key in os.environ
-    } | {"HOME": str(tmp_path), "TMPDIR": str(tmp_path), "PYTHONDONTWRITEBYTECODE": "1"}
+    } | {
+        "HOME": str(tmp_path),
+        "TMPDIR": str(tmp_path),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "support"),
+    }
     completed = subprocess.run(
         command, env=environment, capture_output=True, text=True, timeout=120, check=False
     )
@@ -598,6 +605,7 @@ async def _run_scope(root: Path) -> dict[str, Any]:
 
     servers = OpenCodeServer(executable, root / "servers", base_environment)
     sessions = {"a": SessionId.new(), "b": SessionId.new()}
+    put_on_roster(spool, root, {item: opencode_session_id(str(item)) for item in sessions.values()})
     sockets: dict[str, Path] = {}
     panes: dict[str, dict[str, Any]] = {}
     secrets: set[str] = set()

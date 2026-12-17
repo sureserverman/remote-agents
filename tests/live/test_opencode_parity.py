@@ -30,6 +30,7 @@ import pytest
 from backends import backend_for
 from fake_telegram import FakeChat
 from opencode_parity import EvidenceWriter, cli_version, measured_controls
+from opencode_roster import put_on_roster
 
 from remote_agents.adapters.agents.opencode import descriptor
 from remote_agents.adapters.agents.opencode.control import OpenCodeControl
@@ -66,7 +67,7 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
-from remote_agents.domain.profiles import closed_profiles
+from remote_agents.domain.profiles import closed_profiles, opencode_session_id
 from remote_agents.ports.agent_activity import ActivityKind, LimitHit
 from remote_agents.ports.agent_control import PermissionAnswer
 from remote_agents.ports.agent_usage import AgentLimits, UsageWindow
@@ -358,6 +359,9 @@ with tempfile.TemporaryFile() as stream:
     definition = next(p for p in closed_profiles() if p.profile_id == ProfileId("opencode"))
     servers = OpenCodeServer(exe, root, environment)
     first, second = SessionId.new(), SessionId.new()
+    put_on_roster(
+        spool, project, {item: opencode_session_id(str(item)) for item in (first, second)}
+    )
     successor: SessionId | None = None
     sockets = (tmp_path / "a.sock", tmp_path / "b.sock")
     evidence_base = os.environ.get("RA_OPENCODE_PARITY_EVIDENCE")
@@ -551,7 +555,7 @@ with tempfile.TemporaryFile() as stream:
         assert "beta done" in beta_tg and "beta done" in beta_feed
         success = "session.execution.succeeded"
         started = "session.execution.started"
-        plain = ["hook_event_name", "session_id"]
+        plain = ["event_id", "hook_event_name", "session_id"]
         filled = [success, ["detail", *plain], True]
         assert observed(sources[second])[-1] == filled
         remember(
@@ -889,12 +893,17 @@ with tempfile.TemporaryFile() as stream:
         module = next(root.rglob("remote-agents-activity/index.mjs"))
         harness = tmp_path / "events.mjs"
         harness.write_text("""
+import {createHash, randomUUID} from "node:crypto";
 import {pathToFileURL} from "node:url";
 const plugin=(await import(pathToFileURL(process.argv[2]))).default;
 const current=process.env.REMOTE_AGENTS_OPENCODE_SESSION;
+// An event seen twice carries one id; the same event in another run is another event.
+const run=randomUUID();
+const id=(row)=>"evt_"+createHash("sha256").update(run+row).digest("hex").slice(0,26);
 const ctx={event:{async *subscribe(){
-    for(const [type,sessionID,text] of JSON.parse(process.argv[3])){
-        yield {type,data:{sessionID:sessionID || current,text}};
+    for(const row of JSON.parse(process.argv[3])){
+        const [type,sessionID,text]=row;
+        yield {id:id(JSON.stringify(row)),type,data:{sessionID:sessionID || current,text}};
     }
 }}};
 const done=plugin.setup(ctx);
@@ -902,9 +911,9 @@ if (done) await done();
 """)
 
         def simulate(rows, *, managed=True):
-            env = environment | {"REMOTE_AGENTS_OPENCODE_SESSION": sources[second]}
-            if managed:
-                env["REMOTE_AGENTS_SESSION_ID"] = str(second)
+            # The roster alone says which conversation is managed; this one is on none.
+            conversation = sources[second] if managed else "ses_byhand"
+            env = environment | {"REMOTE_AGENTS_OPENCODE_SESSION": conversation}
             subprocess.run(
                 ["node", str(harness), str(module), json.dumps(rows)],
                 check=True,
@@ -916,7 +925,7 @@ if (done) await done();
         prior = wire.read_bytes()
         simulate([[started, None], [success, None]], managed=False)
         unmanaged = wire.read_bytes() == prior and not list(drain_activity(spool))
-        simulate([[started, "ses_child"], [success, "ses_child"], [started, sources[first]]])
+        simulate([[started, "ses_child"], [success, "ses_child"]])
         nested = (
             markers.started_at(str(second)) is None and marks.latest(str(second)) == sources[second]
         )
@@ -976,6 +985,7 @@ if (done) await done();
         adopted = await servers.ensure(successor, project, resumed_base.environment)
         assert adopted is not None
         assert adopted.base_url == addresses[0].base_url, "a second engine was started"
+        put_on_roster(spool, project, {successor: sources[first], second: sources[second]})
         resumed = build_resume_profile(
             definition,
             exe,

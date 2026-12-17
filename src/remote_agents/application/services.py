@@ -70,6 +70,7 @@ from remote_agents.ports.agent_control import (
     PendingPermission,
     PermissionAnswer,
 )
+from remote_agents.ports.agent_server import ServerHold
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.hook_review import HookAnswer, HookReview
 from remote_agents.ports.host_remote_control import DaemonGuard
@@ -180,6 +181,8 @@ class ResumeOutcome:
     folder_unavailable: bool = False
     pane_unavailable: bool = False
     """An existing resume binding has no verified reachable pane; preserved without replacement."""
+    server_hold: ServerHold | None = None
+    """Why no agent server was given, so no pane was started; None when that is not the reason."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,6 +210,8 @@ class LaunchOutcome:
     is FAILED and no pane was started (BL-116)."""
     folder_unavailable: bool = False
     """The selected folder was refused before any pane was started."""
+    server_hold: ServerHold | None = None
+    """As `ResumeOutcome.server_hold`."""
 
 
 #: The states a fresh capture of the pane can still change the answer for, and **only** those.
@@ -798,6 +803,7 @@ class SessionService:
                     remote_control,
                     worktree_removed=observation.detail == WORKTREE_REMOVED,
                     folder_unavailable=observation.detail == FOLDER_UNAVAILABLE,
+                    server_hold=observation.server_hold,
                 )
 
     async def announce_sessions(self) -> None:
@@ -966,6 +972,7 @@ class SessionService:
                 created=True,
                 worktree_removed=observation.detail == WORKTREE_REMOVED,
                 folder_unavailable=observation.detail == FOLDER_UNAVAILABLE,
+                server_hold=observation.server_hold,
             )
 
     async def _resolve_permissions(

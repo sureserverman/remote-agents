@@ -320,6 +320,9 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         # session, the same whichever surface asks, and both render it -- the bot as a detail
         # fact and a row mark, the terminal as a detail row and a row mark.
         "git_summary",
+        # Whether one session's agent server is the shared service a paired phone reaches: a
+        # fact about a session, drawn as a detail row on both surfaces.
+        "shared_server",
         # The account-wide sibling of `usage`, and shared for the same reason with one
         # difference that is the whole point of it existing: it names no session. Both
         # providers that publish a rate-limit window publish it for the *plan*, so the fact is

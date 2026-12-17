@@ -97,6 +97,7 @@ from remote_agents.application.session_views import (
     limit_rows,
     owner_dialog,
     rollover_marks,
+    server_line,
     session_lines,
     session_row_parts,
     state_emoji,
@@ -1033,6 +1034,9 @@ class SessionScreens(ScreenActions):
         if marked is not None:
             facts.append(("context", marked))
         facts.extend(git_facts(await self._git_read(record)))
+        server = server_line(self._shared_server(record))
+        if server is not None:
+            facts.append(("server", server))
         if remote_control_available(record):
             facts.append(
                 (
@@ -2150,6 +2154,16 @@ class SessionScreens(ScreenActions):
             return await self.backend.git_summary(record.session_id)
         except Exception:
             logging.getLogger(__name__).debug("git summary read failed", exc_info=True)
+            return None
+
+    def _shared_server(self, record: SessionRecord) -> bool | None:
+        """Whether the session is on a shared agent server; a failed read costs only the fact."""
+        if self.backend.shared_server is None:
+            return None
+        try:
+            return self.backend.shared_server(record)
+        except Exception:
+            logging.getLogger(__name__).debug("the agent server read failed", exc_info=True)
             return None
 
     async def _git_reads(self, records: Sequence[SessionRecord]) -> dict[str, SessionGit]:

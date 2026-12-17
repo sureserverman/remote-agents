@@ -30,6 +30,7 @@ from remote_agents.application.resume_flow import (
 from remote_agents.application.session_actions import state_word
 from remote_agents.application.session_folders import (
     FOLDER_UNAVAILABLE_SENTENCE,
+    SERVER_HOLD_SENTENCES,
     WORKTREE_REMOVED_SENTENCE,
 )
 from remote_agents.application.session_views import selectable_area
@@ -261,6 +262,20 @@ class LaunchResumeScreens(ScreenActions):
                     ),
                 )
             )
+        if record.state is SessionState.FAILED and outcome.server_hold is not None:
+            return _reply_arguments(
+                self._message(
+                    f"<b>Session did not start</b>\n{escape(record.display.rendered)}\n"
+                    f"{escape(SERVER_HOLD_SENTENCES[outcome.server_hold])}",
+                    (
+                        (
+                            Button(
+                                "Details", self._callback("session.detail", str(record.session_id))
+                            ),
+                        ),
+                    ),
+                )
+            )
         if record.state is SessionState.FAILED and outcome.worktree_removed:
             # Refused before any pane existed, so "its pane may still exist" would send the
             # owner looking for one (BL-116).
@@ -453,6 +468,17 @@ class LaunchResumeScreens(ScreenActions):
             # Refused before any pane existed: there is nothing to attend to locally (BL-116).
             return _reply_arguments(
                 self._message(f"<b>Resume did not start</b>\n{WORKTREE_REMOVED_SENTENCE}")
+            )
+        if (
+            outcome.created
+            and record.state is SessionState.FAILED
+            and outcome.server_hold is not None
+        ):
+            return _reply_arguments(
+                self._message(
+                    "<b>Resume did not start</b>\n"
+                    f"{escape(SERVER_HOLD_SENTENCES[outcome.server_hold])}"
+                )
             )
         if outcome.created and record.state is SessionState.FAILED:
             # A resume this press really did create, whose pane did not come up. Stage 3's

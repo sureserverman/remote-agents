@@ -1693,6 +1693,14 @@ class SessionGit:
     shared: bool
 
 
+def server_line(shared: bool | None) -> str | None:
+    """Where the session's agent server runs, the same words on both surfaces; None when the
+    session has no server to speak of."""
+    if shared is None:
+        return None
+    return "shared service" if shared else "private server, not reachable from a paired phone"
+
+
 def git_line(summary: GitSummary, shared: bool) -> str:
     """The detail's git fact, the same on both surfaces (DEC-091), e.g.
     `ra/3f2a1b2c · 6 files +182 −74 · 2 ahead · dirty`; prefixed `checkout:` for a shared folder,

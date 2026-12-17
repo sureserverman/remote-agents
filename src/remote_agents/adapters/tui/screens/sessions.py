@@ -79,6 +79,7 @@ from remote_agents.application.session_views import (
     context_mark,
     git_line,
     owner_dialog,
+    server_line,
 )
 from remote_agents.domain.models import SessionId, SessionRecord, SessionState
 from remote_agents.domain.profiles import PermissionPreset
@@ -2136,6 +2137,17 @@ class SessionDetailScreen(ChoiceScreen):
             _LOG.debug("the session git summary could not be read", exc_info=True)
             return None
 
+    def _shared_server(self, record: SessionRecord) -> bool | None:
+        """Whether the session is on a shared agent server; a failed read costs only the row."""
+        reader = self.services.backend.shared_server
+        if reader is None:
+            return None
+        try:
+            return reader(record)
+        except Exception:
+            _LOG.debug("the agent server could not be read", exc_info=True)
+            return None
+
     async def _rollover_offer(self, record: SessionRecord) -> tuple[str, ...]:
         """The rollover actions this session offers, through `Backend.rollovers` (DEC-046).
 
@@ -2192,6 +2204,9 @@ class SessionDetailScreen(ChoiceScreen):
         if form is not None and not answerable_form(form):
             entries.append((FORM_PANE_ENTRY, "waits on a question - answer it in its pane"))
         entries.extend(git_entries(git))
+        server = server_line(self._shared_server(record))
+        if server is not None:
+            entries.append((SERVER_ENTRY, f"server   {server}"))
         # Then the agent's own words, under their label (BL-122): the bot draws the same line
         # after its facts. A fact row too; choosing it does nothing.
         if said is not None:
@@ -3169,8 +3184,18 @@ OWNER_DIALOG_ENTRY = "\x00dialog"
 FORM_PANE_ENTRY = "\x00form-pane"
 """A pending form this project has no measured way to fill: a fact row in the bot's words."""
 
+SERVER_ENTRY = "\x00server"
+"""Where the session's agent server runs: a fact row in the bot's words."""
+
 FACT_ENTRIES = frozenset(
-    {GIT_ENTRY, AGENT_SAID_ENTRY, CONTEXT_MARK_ENTRY, OWNER_DIALOG_ENTRY, FORM_PANE_ENTRY}
+    {
+        GIT_ENTRY,
+        AGENT_SAID_ENTRY,
+        CONTEXT_MARK_ENTRY,
+        OWNER_DIALOG_ENTRY,
+        FORM_PANE_ENTRY,
+        SERVER_ENTRY,
+    }
 )
 """The detail's rows that state something and do nothing; they lead, and the cursor skips them."""
 

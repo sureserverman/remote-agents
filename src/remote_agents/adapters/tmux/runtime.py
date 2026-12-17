@@ -68,7 +68,7 @@ from remote_agents.domain.profiles import (
 )
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.trust import TrustState
-from remote_agents.ports.agent_server import AgentServerAddress, AgentServers
+from remote_agents.ports.agent_server import AgentServerAddress, AgentServers, ServerHold
 from remote_agents.ports.hook_review import HookAnswer, HookReview
 from remote_agents.ports.private_directory import open_private_directory
 from remote_agents.ports.prompt_rules import pre_paste_refusal, prompt_text, text_refusal
@@ -621,7 +621,11 @@ class TmuxTerminal:
                     # private engine: a failed probe or ambiguous adoption must not become a
                     # second engine the owner cannot see.
                     return TerminalObservation(
-                        session_id, live=False, preserved=False, detail=SERVER_UNAVAILABLE
+                        session_id,
+                        live=False,
+                        preserved=False,
+                        detail=SERVER_UNAVAILABLE,
+                        server_hold=servers.held(session_id) or ServerHold.UNREADABLE,
                     )
                 self._server_sessions[session_id] = profile_id
             try:
