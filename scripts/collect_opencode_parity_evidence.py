@@ -39,6 +39,8 @@ SESSION_CONTROLS = (
     "tests/live/test_opencode_restart_pass_ownership.py::test_session_controls_and_early_lift"
 )
 QUEUE_PROBE = "tests/live/test_opencode_frontends.py::test_live_queue_refusals"
+JOURNEY_TELEGRAM = "tests/live/test_opencode_shared_service.py::test_the_journey_from_telegram"
+JOURNEY_CONSOLE = "tests/live/test_opencode_shared_service.py::test_the_journey_from_the_console"
 LIVE_TESTS = (
     QUEUE_PROBE,
     SESSION_CONTROLS,
@@ -48,8 +50,10 @@ LIVE_TESTS = (
     "tests/live/test_opencode_restart_pass_ownership.py::test_real_restart_pass_keeps_owner_markers_interrupt_and_completion",
     "tests/live/test_opencode_queue_race.py::test_a_delivery_racing_replacement_never_receives_the_synthetic_prompt",
     "tests/live/test_opencode_v2.py::test_managed_v2_approval_completion_catalogue_resume_and_usage",
-    "tests/live/test_opencode_pairing_scope.py::test_host_pairing_reaches_only_the_shared_service",
+    "tests/live/test_opencode_pairing_scope.py::test_host_pairing_controls_no_session_on_a_private_server",
     "tests/live/test_opencode_pairing_scope.py::test_revocation_procedure_works_in_isolation",
+    JOURNEY_TELEGRAM,
+    JOURNEY_CONSOLE,
 )
 
 SERVER = "tests/unit/adapters/agents/opencode/test_server.py"
@@ -439,14 +443,14 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "host.protected_one_time_link": {
         "telegram": (
-            "tests/live/test_opencode_pairing_scope.py::test_host_pairing_reaches_only_the_shared_service",
+            "tests/live/test_opencode_pairing_scope.py::test_host_pairing_controls_no_session_on_a_private_server",
             f"{OPENCODE_PAIRING}::test_the_link_is_taken_by_its_route_never_repr_logged_or_stored",
             f"{TG_PAIR}::test_a_local_link_is_sent_once_protected_and_labelled_local_only",
             "tests/security/test_pairing_code_is_never_persisted_or_logged.py::test_the_default_pair_screen_withholds_remote_exposure_and_keeps_local_link_secret",
             "tests/security/test_pairing_code_is_never_persisted_or_logged.py::test_the_opencode_remote_confirmation_and_link_are_never_logged",
         ),
         "console": (
-            "tests/live/test_opencode_pairing_scope.py::test_host_pairing_reaches_only_the_shared_service",
+            "tests/live/test_opencode_pairing_scope.py::test_host_pairing_controls_no_session_on_a_private_server",
             f"{OPENCODE_PAIRING}::test_the_link_is_taken_by_its_route_never_repr_logged_or_stored",
             "tests/security/test_pairing_code_is_never_persisted_or_logged.py::test_the_opencode_link_modal_is_ephemeral_unbaselined_and_clears_the_link",
             "tests/security/test_pairing_code_is_never_persisted_or_logged.py::test_the_default_pair_screen_withholds_remote_exposure_and_keeps_local_link_secret",
@@ -472,14 +476,14 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "host.verified_route_and_scope": {
         "telegram": (
-            "tests/live/test_opencode_pairing_scope.py::test_host_pairing_reaches_only_the_shared_service",
+            JOURNEY_TELEGRAM,
             f"{OPENCODE_PAIRING}::test_remote_pair_is_held_until_od_11_qualifies_exposure",
             f"{OPENCODE_PAIRING}::test_qualification_subclass_is_the_only_path_that_issues_a_remote_link",
             f"{HOST_SERVICE}::test_remote_exposure_is_held_while_local_revocation_and_route_controls_remain",
             f"{PAIRING_SURFACES}::test_remote_exposure_is_withheld_while_local_pairing_and_revocation_remain",
         ),
         "console": (
-            "tests/live/test_opencode_pairing_scope.py::test_host_pairing_reaches_only_the_shared_service",
+            JOURNEY_CONSOLE,
             f"{OPENCODE_PAIRING}::test_remote_pair_is_held_until_od_11_qualifies_exposure",
             f"{OPENCODE_PAIRING}::test_qualification_subclass_is_the_only_path_that_issues_a_remote_link",
             f"{HOST_SERVICE}::test_remote_exposure_is_held_while_local_revocation_and_route_controls_remain",
@@ -516,21 +520,21 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "host.managed_root_negative_scope": {
         "telegram": (
-            "tests/live/test_opencode_pairing_scope.py::test_host_pairing_reaches_only_the_shared_service",
+            "tests/live/test_opencode_pairing_scope.py::test_host_pairing_controls_no_session_on_a_private_server",
             f"{PAIRING_SURFACES}::test_both_surfaces_show_the_same_status_reachability_scope_and_actions",
         ),
         "console": (
-            "tests/live/test_opencode_pairing_scope.py::test_host_pairing_reaches_only_the_shared_service",
+            "tests/live/test_opencode_pairing_scope.py::test_host_pairing_controls_no_session_on_a_private_server",
             f"{PAIRING_SURFACES}::test_both_surfaces_show_the_same_status_reachability_scope_and_actions",
         ),
     },
     "host.no_effects_unrelated_sessions": {
         "telegram": (
-            "tests/live/test_opencode_pairing_scope.py::test_host_pairing_reaches_only_the_shared_service",
+            "tests/live/test_opencode_pairing_scope.py::test_host_pairing_controls_no_session_on_a_private_server",
             f"{PAIRING_SURFACES}::test_both_surfaces_show_the_same_status_reachability_scope_and_actions",
         ),
         "console": (
-            "tests/live/test_opencode_pairing_scope.py::test_host_pairing_reaches_only_the_shared_service",
+            "tests/live/test_opencode_pairing_scope.py::test_host_pairing_controls_no_session_on_a_private_server",
             f"{PAIRING_SURFACES}::test_both_surfaces_show_the_same_status_reachability_scope_and_actions",
         ),
     },

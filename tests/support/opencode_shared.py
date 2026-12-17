@@ -367,8 +367,13 @@ class SharedServiceLab:
         link = re.search(r"/auth/connect/([A-Za-z0-9._-]+)", self._command("pair").stdout)
         if link is None:
             raise LabFailure("`opencode pair` printed no connect link")
-        self._secrets |= {link.group(0), link.group(1)}
-        status, answer = http(link.group(0), password=None)
+        self.redeem(link.group(0))
+
+    def redeem(self, link: str) -> None:
+        """Open one pairing link, whoever minted it, and keep the token it grants."""
+        path = link[link.index("/auth/connect/") :]
+        self._secrets |= {path, path.rpartition("/")[2]}
+        status, answer = http(path, password=None)
         if status != 200 or not isinstance(answer, dict) or not answer.get("token"):
             raise LabFailure(f"redeeming the pairing link answered {status}")
         self.token = answer["token"]
@@ -386,6 +391,15 @@ class SharedServiceLab:
             f"/api/session/{conversation}/permission/{request}/reply",
             "POST",
             {"decision": "once"},
+            password=self.token,
+        )[0]
+
+    def prompt(self, conversation: str, text: str) -> int:
+        """Send one prompt, as the paired client."""
+        return http(
+            f"/api/session/{conversation}/prompt",
+            "POST",
+            {"text": text},
             password=self.token,
         )[0]
 

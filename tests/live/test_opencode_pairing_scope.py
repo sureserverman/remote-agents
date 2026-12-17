@@ -1,16 +1,20 @@
-"""Qualify what OpenCode 2's host pairing reaches: the shared service, not owned servers.
+"""Qualify what OpenCode 2's host pairing reaches beyond the shared service: nothing.
+
+New managed sessions run on the shared service and a paired client controls them, which
+`test_opencode_shared_service.py` proves through both surfaces. This drill is about the rest: a
+managed session on a private server, which a host gets with the shared service switched off.
 
 Measured on opencode v2.5.1 inside a private network namespace, a private HOME and a
 loopback model. The live run starts two managed roots, each on the per-session server this
 service owns, plus the machine-wide background service, and then redeems one host pairing
 link as a second client.
 
-The result is an explicit verdict per route, not a promise of phone parity:
+The result is an explicit verdict per route:
 
 * The shared-service route works on sessions that shared service owns: its redeemed token
   sees the pending ask, answers it once, and the original pane continues. The token keeps
   working across a service restart while the single-use link code does not.
-* Host pairing against the managed owned roots is **host-only**. The shared service lists
+* Host pairing does not control the roots on private servers. The shared service lists
   the same stored history because both servers use the same data directory, but its active
   map and pending asks are empty for those roots, and answering their live ask answers 404.
   A prompt sent through the shared service starts a separate engine on that conversation;
@@ -66,7 +70,7 @@ INNER_ARGUMENT = "--pairing-scope-inner"
 REVOCATION_ARGUMENT = "--pairing-revocation-inner"
 
 
-def test_host_pairing_reaches_only_the_shared_service(tmp_path: Path, request) -> None:
+def test_host_pairing_controls_no_session_on_a_private_server(tmp_path: Path, request) -> None:
     """Qualify the boundary in a private network namespace; fail closed without one."""
     if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1" or not shutil.which("opencode"):
         pytest.skip("requires live acceptance and installed OpenCode 2")
@@ -132,21 +136,6 @@ def test_host_pairing_reaches_only_the_shared_service(tmp_path: Path, request) -
     host = summary["routes"]["host_pair_to_owned_roots"]
     bridge = host["control_to_root"]
     access = host["granted_access"]
-    direct = summary["routes"]["owned_server_direct_pair"]
-    held = summary["routes"]["managed_phone_parity"]["verdict"] == "held"
-    report_measurement(
-        request,
-        "host.verified_route_and_scope",
-        {
-            "host_only_scope": host["verdict"] == "host-only"
-            and direct["token_rejected_by_shared_service"],
-            "managed_phone_parity_held": held,
-            "remote_exposure_withheld": direct["owned_info_urls_loopback_only"]
-            and not direct["provider_supported_external_bridge"],
-        },
-        positive=access["token_after_restart_status"] == 200,
-        negative=held and not bridge["shared_reconstructed_answer_settles_owned_root"],
-    )
     assert access["five_minutes"] and access["link_single_use"]
     report_measurement(
         request,
@@ -303,7 +292,7 @@ def _assert_summary(summary: dict[str, Any]) -> None:
     assert shared["after_restart"]["answer_via_token_status"] == 204
     assert shared["after_restart"]["continuation_in_original_pane"] is True
     host = routes["host_pair_to_owned_roots"]
-    assert host["verdict"] == "host-only"
+    assert host["verdict"] == "not-controlled"
     assert host["history_shared"] is True
     assert host["sessions_listed_via_token"] == 2
     assert host["root_to_control"] == {
@@ -351,14 +340,6 @@ def _assert_summary(summary: dict[str, Any]) -> None:
     assert owned["continuation_in_original_pane"] is True
     assert owned["owned_info_urls_loopback_only"] is True
     assert owned["provider_supported_external_bridge"] is False
-    assert routes["managed_phone_parity"] == {
-        "verdict": "held",
-        "reason": (
-            "host pairing reaches the shared service only; no provider-supported bridge "
-            "to owned per-session servers"
-        ),
-        "requires_reviewed_architecture_change": True,
-    }
 
 
 # --------------------------------------------------------------------------- inner probe
@@ -1267,7 +1248,7 @@ async def _run_scope(root: Path) -> dict[str, Any]:
                     },
                 },
                 "host_pair_to_owned_roots": {
-                    "verdict": "host-only",
+                    "verdict": "not-controlled",
                     "history_shared": before_restart["listed_roots"] == ["a", "b"],
                     "sessions_listed_via_token": len(before_restart["listed_roots"]),
                     "root_to_control": {
@@ -1342,14 +1323,6 @@ async def _run_scope(root: Path) -> dict[str, Any]:
                     "continuation_in_original_pane": owned_token_continuation,
                     "owned_info_urls_loopback_only": loopback_only,
                     "provider_supported_external_bridge": False,
-                },
-                "managed_phone_parity": {
-                    "verdict": "held",
-                    "reason": (
-                        "host pairing reaches the shared service only; no provider-supported "
-                        "bridge to owned per-session servers"
-                    ),
-                    "requires_reviewed_architecture_change": True,
                 },
             },
         }

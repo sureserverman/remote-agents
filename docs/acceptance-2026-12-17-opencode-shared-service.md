@@ -11,7 +11,7 @@ HOME, because port 49374 belongs to the whole machine. The owner's service, logi
 never contacted. No password, link, token or screen text is recorded here.
 
 ```text
-REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest -q tests/live/test_opencode_shared_service.py
+REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest -q tests/live/test_opencode_shared_service.py tests/live/test_opencode_pairing_scope.py
 ```
 
 The rows marked *probe* came from scratch probes in the same lab and have no kept test.
@@ -53,6 +53,27 @@ The rows marked *probe* came from scratch probes in the same lab and have no kep
 |---|---|
 | Stop the service | It does not hold. A pane starts it again at once, under a new process |
 | Revoke clients | New process, new password. Both panes stayed open; a waiting approval returned under a new id and was answered; the other pane ran another turn |
+
+## The whole journey, from each surface
+
+Run once from the bot (its production composition, with an in-memory chat for Telegram) and once
+from the real `remote-agents tui` process in a terminal. Release 0.81.2 installed its plugin and
+launched a session first. The current build then took over the same database and tmux server.
+
+| Step | Observed on both surfaces |
+|---|---|
+| A session launched by 0.81.2, after the upgrade | Same pane and process. It takes a message and finishes a turn |
+| Mint a link | Asked first. Names the 0.81.2 session and the private one as out of reach, and not the shared one |
+| The paired client answers the 0.81.2 session and the private one | Their panes go on waiting. The owner then answers |
+| The owner's turn, then the client's turn, in the shared session | Each runs once, in the same pane |
+| Stop the service | Refused: one managed session uses it |
+| The same two turns after a service restart | Each runs once, in the same pane, with the same client token |
+| Revoke clients | Asked first, with the count. The client's token answers 200 before and 401 after |
+| The owner's next turn | Runs, in the same pane |
+| Internet pairing | Not offered |
+
+While a pane comes back from a restart the bot answers "Not sent — the agent's screen wasn't
+recognised" and types nothing. A second press a moment later is sent.
 
 ## Not shown here
 

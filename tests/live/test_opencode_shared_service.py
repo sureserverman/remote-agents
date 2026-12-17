@@ -8,9 +8,12 @@ says anything about a phone, the internet or a paid account.
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
+import subprocess
 import sys
+import tarfile
 import time
 from collections.abc import Awaitable, Callable
 from functools import partial
@@ -52,7 +55,13 @@ from remote_agents.adapters.tmux.runtime import LaunchProfile
 from remote_agents.application.activity import drain_activity
 from remote_agents.application.commands import ForceStopCommand, LaunchCommand
 from remote_agents.application.prompt_relay import PromptRelay
-from remote_agents.domain.models import SessionId
+from remote_agents.domain.models import (
+    ProfileId,
+    ProjectId,
+    SessionId,
+    SessionRecord,
+    SessionState,
+)
 from remote_agents.domain.profiles import closed_profiles, opencode_session_id
 from remote_agents.ports.agent_control import PermissionAnswer
 from remote_agents.ports.agent_server import AgentServerAddress
@@ -148,6 +157,72 @@ def test_a_stuck_pane_a_stop_and_a_lost_terminal(tmp_path: Path) -> None:
     assert facts["answered_in_the_successor"]
     assert facts["turn_after_the_loss"] == 1
     assert facts["one_service_process"]
+
+
+def _journeyed(surface: str, folder: Path, request: pytest.FixtureRequest) -> None:
+    """The owner upgrades, pairs a client, works beside it, and revokes it, from one surface."""
+    reason = unavailable()
+    if reason is not None:
+        pytest.skip(reason)
+    _unpack_released(folder / "released")
+    facts = run_isolated(Path(__file__).resolve(), f"journey-{surface}", folder, timeout=280)
+
+    # One session per engine: the release the owner upgrades from, a host with the shared
+    # service switched off, and the default.
+    assert facts["released_version"] == "0.81.2"
+    assert facts["on_the_shared_service"] == {"released": None, "private": False, "shared": True}
+    assert facts["link_question_names"] == {"released": True, "private": True, "shared": False}
+    assert facts["not_controlled"] == {"released": True, "private": True}
+    assert facts["turns_before_the_restart"] == {"owner": 1, "client": 1}
+    assert facts["turns_after_the_restart"] == {"owner": 1, "client": 1}
+    assert facts["stop_refused"]
+    assert facts["revoke_question_counts_one_session"]
+    assert facts["status_before_the_revocation"] == 200
+    assert facts["status_after_the_revocation"] == 401
+    assert facts["turns_after_the_revocation"] == {"owner": 1}
+    assert facts["panes_kept"] == {"released": True, "private": True, "shared": True}
+    assert not facts["internet_offered"]
+
+    from opencode_parity import report_measurement
+
+    report_measurement(
+        request,
+        "host.verified_route_and_scope",
+        {
+            "managed_session_on_shared_service_controlled": facts["turns_after_the_restart"][
+                "client"
+            ]
+            == 1,
+            "session_on_private_server_not_controlled": facts["not_controlled"]["private"],
+            "remote_exposure_withheld": not facts["internet_offered"],
+        },
+        positive=facts["status_before_the_revocation"] == 200,
+        negative=facts["status_after_the_revocation"] == 401,
+    )
+
+
+def test_the_journey_from_telegram(tmp_path: Path, request: pytest.FixtureRequest) -> None:
+    _journeyed("telegram", tmp_path, request)
+
+
+def test_the_journey_from_the_console(tmp_path: Path, request: pytest.FixtureRequest) -> None:
+    _journeyed("console", tmp_path, request)
+
+
+def _unpack_released(folder: Path) -> None:
+    """The source of the release this one upgrades from, out of the local tag."""
+    root = Path(__file__).resolve().parents[2]
+    packed = subprocess.run(
+        ["git", "-C", str(root), "archive", "--format=tar", "v0.81.2", "src"],
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    if packed.returncode != 0:
+        pytest.skip("the local v0.81.2 tag is not available in this checkout")
+    folder.mkdir()
+    with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as bundle:
+        bundle.extractall(folder, filter="data")
 
 
 # --------------------------------------------------------------------- inside the namespace
@@ -627,6 +702,227 @@ async def _subagent(lab: SharedServiceLab) -> dict[str, Any]:
     }
 
 
+#: Run by the released source: launch one session as its own composition does, and leave it.
+_RELEASED_LAUNCH = """
+import asyncio, sys
+from pathlib import Path
+import remote_agents
+from remote_agents.adapters.sqlite.database import open_database
+from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+from remote_agents.application.commands import LaunchCommand
+from remote_agents.composition.tui import local_context
+from remote_agents.config import load_config
+from remote_agents.domain.models import ProfileId, ProjectId
+from remote_agents.production import ProductionPaths
+paths = ProductionPaths.for_home(Path(sys.argv[1]))
+database = open_database(paths.database_path, migrations=MIGRATIONS)
+backend = local_context(load_config(paths.config_path), database, paths).backend
+(project,) = backend.catalogue
+command = LaunchCommand(ProjectId(project.opaque_id), ProfileId("opencode"), "old", "released")
+outcome = asyncio.run(backend.sessions.launch(command))
+print(remote_agents.__version__, outcome.record.session_id)
+"""
+
+
+def _launch_with_the_release(lab: SharedServiceLab) -> tuple[str, SessionId]:
+    """Install the released plugin and start a session, both with the released code."""
+    environment = dict(os.environ) | {
+        "PYTHONPATH": str(lab.root.parent / "released" / "src"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    said = ""
+    for arguments in (
+        ("-m", "remote_agents", "install-agent-hooks", "--provider", "opencode"),
+        ("-c", _RELEASED_LAUNCH, str(lab.home)),
+    ):
+        ran = subprocess.run(
+            [sys.executable, *arguments],
+            cwd=lab.root,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=90,
+            check=False,
+        )
+        if ran.returncode != 0:
+            raise LabFailure(f"the released build failed:\n{ran.stderr[-2000:]}")
+        said = ran.stdout
+    version, session = said.split()
+    return version, SessionId.parse(session)
+
+
+def _pane_processes() -> dict[str, tuple[str, str]]:
+    """Each managed session's pane and the process in it."""
+    from remote_agents.ports.tmux_server import SOCKET_NAME
+
+    listed = subprocess.run(
+        ["tmux", "-L", SOCKET_NAME, "list-panes", "-a", "-F"]
+        + ["#{session_name} #{pane_id} #{pane_pid}"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=True,
+    ).stdout
+    rows = (line.split() for line in listed.splitlines())
+    return {name.removeprefix("ra-"): (pane, pid) for name, pane, pid in rows}
+
+
+async def _journey(surface_name: str, lab: SharedServiceLab) -> dict[str, Any]:
+    from opencode_surfaces import Console, Phone, eventually
+
+    from remote_agents.composition.telegram import _private_boundary
+    from remote_agents.config import TelegramSecrets, load_config
+    from remote_agents.ports.tmux_server import SOCKET_NAME
+
+    os.environ.update(lab.environment | {"TMUX_TMPDIR": str(lab.root.parent)})
+    paths = _composed_home(lab)
+    version, released = _launch_with_the_release(lab)
+
+    # The upgrade: its plugin, then its service over the same database and the same tmux.
+    _install_plugin(lab, paths, "plugin")
+    service = _private_boundary(
+        load_config(paths.config_path),
+        open_database(paths.database_path, migrations=MIGRATIONS),
+        paths,
+        TelegramSecrets("1:drill", 7, 11),
+        ui_connection=open_ui_database(ui_database_path(paths.database_path)),
+    )
+    backend = service.boundary.backend
+    use = backend.sessions
+    ids = {"released": released}
+    (project,) = backend.catalogue
+    for name in ("private", "shared"):
+        if name == "private":
+            lab.settings_path.write_text('{"disabled": true}', encoding="utf-8")
+        else:
+            lab.settings_path.unlink()
+        outcome = await use.launch(
+            LaunchCommand(ProjectId(project.opaque_id), ProfileId("opencode"), name, name)
+        )
+        if outcome.server_hold is not None:
+            raise LabFailure(f"session {name} was held: {outcome.server_hold}")
+        ids[name] = outcome.record.session_id
+
+    async def all_running() -> dict[SessionId, SessionRecord] | None:
+        rows = {each.session_id: each for each in await use.refresh_readiness()}
+        running = all(rows[each].state is SessionState.RUNNING for each in ids.values())
+        return rows if running else None
+
+    records = await eventually(all_running, "had every session running", timeout=60)
+    roots = {name: opencode_session_id(str(session)) for name, session in ids.items()}
+    panes = _pane_processes()
+    surface = (
+        Phone(service.boundary)
+        if surface_name == "telegram"
+        else Console(lab, paths.config_path, dict(os.environ))
+    )
+
+    async def asking(name: str) -> bool:
+        return "Allow once" in await service.terminal.capture(ids[name])
+
+    async def finished(name: str, marker: str) -> int:
+        """How often the turn went on, once its own pane has drawn the end of it."""
+
+        async def drawn() -> bool:
+            screen = await service.terminal.capture(ids[name])
+            return f"verified {marker}" in screen and "Allow once" not in screen
+
+        await eventually(drawn, f"finished {marker} in the pane of {name}")
+        return lab.continuations(marker)
+
+    async def sent(name: str, marker: str) -> None:
+        await surface.send(name, f"{marker} hello")
+        try:
+            await eventually(partial(asking, name), f"drew the request of {marker}")
+        except LabFailure as error:
+            pane = await service.terminal.capture(ids[name])
+            raise LabFailure(f"{error}\n{surface.shows()}\n--- its pane\n{pane}") from None
+
+    async def by_owner(name: str, marker: str) -> int:
+        await sent(name, marker)
+        await surface.approve(name)
+        return await finished(name, marker)
+
+    async def by_client(name: str, marker: str) -> int:
+        if lab.prompt(roots[name], f"{marker} hello") != 200:
+            raise LabFailure(f"the paired client could not send {marker}")
+        await eventually(partial(asking, name), f"drew the request of {marker}")
+        (request,) = lab.asks(roots[name])
+        if lab.reply(roots[name], request) != 204:
+            raise LabFailure(f"the paired client could not answer {marker}")
+        return await finished(name, marker)
+
+    async def out_of_reach(name: str, marker: str) -> bool:
+        """Whether the paired client's answers leave the pane waiting for its owner."""
+        await sent(name, marker)
+        own = await use.pending_permission(ids[name])
+        for request in {*lab.asks(roots[name]), *([own.request_id] if own else [])}:
+            lab.reply(roots[name], request)
+        await asyncio.sleep(3)
+        still = await asking(name)
+        if own is not None:
+            await surface.approve(name)
+        else:
+            # A session of the release has no server to ask, so it is answered in its pane.
+            pane, _pid = panes[str(ids[name])]
+            subprocess.run(
+                ["tmux", "-L", SOCKET_NAME, "send-keys", "-t", pane, "Enter"], check=True
+            )
+        await finished(name, marker)
+        return still
+
+    try:
+        offered = await surface.offers()
+        question, link = await surface.link()
+        lab.redeem(link)
+        facts: dict[str, Any] = {
+            "released_version": version,
+            "on_the_shared_service": {
+                name: backend.shared_server(records[session]) for name, session in ids.items()
+            },
+            "link_question_names": {
+                name: f"drill · opencode · {name}"
+                in question.replace(" · regular · #1", "").replace(" · regular · #2", "")
+                for name in ids
+            },
+            "link_question": question,
+            "internet_offered": "Expose" in offered,
+            "not_controlled": {
+                "released": await out_of_reach("released", "MARKER_R"),
+                "private": await out_of_reach("private", "MARKER_P"),
+            },
+            "turns_before_the_restart": {
+                "owner": await by_owner("shared", "MARKER_A"),
+                "client": await by_client("shared", "MARKER_B"),
+            },
+        }
+        stopping = await surface.stop_service()
+        facts["stop_refused"] = "1 managed session uses the shared service" in stopping
+        running = lab.service()
+        if running is None or lab.cli("service", "stop") != 0:
+            raise LabFailure("the shared service did not stop")
+        if await asyncio.to_thread(lab.service_after, running["pid"]) is None:
+            raise LabFailure("no pane brought the service back")
+        facts["turns_after_the_restart"] = {
+            "owner": await by_owner("shared", "MARKER_C"),
+            "client": await by_client("shared", "MARKER_D"),
+        }
+        facts["status_before_the_revocation"] = http("/api/session", password=lab.token)[0]
+        question, said = await surface.revoke()
+        facts["revoke_question"], facts["revoke_result"] = question, said
+        facts["revoke_question_counts_one_session"] = "1 managed session uses it" in question
+        facts["status_after_the_revocation"] = http("/api/session", password=lab.token)[0]
+        facts["turns_after_the_revocation"] = {"owner": await by_owner("shared", "MARKER_E")}
+        after = _pane_processes()
+        facts["panes_kept"] = {
+            name: after.get(str(session)) == panes[str(session)] for name, session in ids.items()
+        }
+        return facts
+    finally:
+        if isinstance(surface, Console):
+            surface.close()
+
+
 async def _active(lab: SharedServiceLab, session: SessionId) -> bool:
     status, answer = http("/api/session/active", password=lab.token)
     if status != 200:
@@ -642,6 +938,8 @@ if __name__ == "__main__":
         "service-restart": _service_restart,
         "recovery": _recovery,
         "subagent": _subagent,
+        "journey-telegram": partial(_journey, "telegram"),
+        "journey-console": partial(_journey, "console"),
     }
     _scenario, _result = sys.argv[1], Path(sys.argv[2])
     with SharedServiceLab(_result.parent / _scenario) as _lab:
