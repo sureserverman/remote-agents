@@ -9,9 +9,11 @@ The launch record and the hook marker must agree before a request can proceed.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 
 from remote_agents.adapters.agents.opencode.api import OpenCodeApi
@@ -39,6 +41,17 @@ _DECISIONS = {
     PermissionAnswer.ALWAYS: "always",
     PermissionAnswer.REJECT: "reject",
 }
+
+
+def _generation(api: OpenCodeApi, root: str) -> str:
+    """Opaque identity of this conversation on this authenticated engine."""
+    return sha256(
+        json.dumps((api.address.base_url, api.address.password, root)).encode()
+    ).hexdigest()
+
+
+def _digest(row: Mapping) -> str:
+    return sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()
 
 
 @dataclass
@@ -179,7 +192,7 @@ class OpenCodeControl:
         if target is None:
             return None
         api, conversation = target
-        if await api.session_status(conversation) == 404:
+        if await api.session_status(conversation) != 200:
             # The question "is anything pending" only means something on a server that holds
             # the conversation. A 404 is "not here", never "nothing to answer".
             return None
@@ -191,22 +204,38 @@ class OpenCodeControl:
         if not isinstance(request_id, str) or not request_id:
             return None
         action = row.get("action")
-        resources = _texts(row.get("resources"))
-        save = _texts(row.get("save"))
+        resources = _texts(row.get("resources", []))
+        save = _texts(row.get("save", []))
+        if resources is None or save is None or row.get("sessionID", conversation) != conversation:
+            return None
         return PendingPermission(
             request_id=request_id,
             action=action if isinstance(action, str) else None,
             resources=resources,
             save=save,
+            generation=_generation(api, conversation),
+            payload_digest=_digest(row),
         )
 
     async def answer_permission(
-        self, session_id: SessionId, request_id: str, answer: PermissionAnswer
+        self,
+        session_id: SessionId,
+        request_id: str,
+        answer: PermissionAnswer,
+        *,
+        expected: PendingPermission,
     ) -> bool:
         target = await self._target(session_id)
         if target is None:
             return False
         api, conversation = target
+        if expected.request_id != request_id or expected.generation != _generation(
+            api, conversation
+        ):
+            return False
+        rows = await api.pending_permissions(conversation)
+        if not rows or _digest(rows[0]) != expected.payload_digest:
+            return False
         decision = _DECISIONS.get(answer)
         if decision is None:
             return False
@@ -217,7 +246,7 @@ class OpenCodeControl:
         if target is None:
             return None
         api, conversation = target
-        if await api.session_status(conversation) == 404:
+        if await api.session_status(conversation) != 200:
             return None
         rows = await api.pending_forms(conversation)
         if not rows:
@@ -230,27 +259,51 @@ class OpenCodeControl:
         fields: list[FormField] = []
         for raw in raw_fields if isinstance(raw_fields, list) else ():
             field = _field(raw)
-            if field is not None:
-                fields.append(field)
-        if not fields:
+            if field is None or any(previous.key == field.key for previous in fields):
+                return None
+            fields.append(field)
+        if not fields or row.get("sessionID", conversation) != conversation:
             return None
         title = bounded_detail_line(row.get("title")) or "Question"
-        return PendingForm(form_id=form_id, title=title, fields=tuple(fields))
+        return PendingForm(
+            form_id=form_id,
+            title=title,
+            fields=tuple(fields),
+            generation=_generation(api, conversation),
+            payload_digest=_digest(row),
+        )
 
     async def answer_form(
-        self, session_id: SessionId, form_id: str, answer: dict[str, str]
+        self,
+        session_id: SessionId,
+        form_id: str,
+        answer: dict[str, str],
+        *,
+        expected: PendingForm,
     ) -> bool:
         target = await self._target(session_id)
         if target is None:
             return False
         api, conversation = target
+        if expected.form_id != form_id or expected.generation != _generation(api, conversation):
+            return False
+        rows = await api.pending_forms(conversation)
+        if not rows or _digest(rows[0]) != expected.payload_digest:
+            return False
         return await api.reply_form(conversation, form_id, answer)
 
-    async def cancel_form(self, session_id: SessionId, form_id: str) -> bool:
+    async def cancel_form(
+        self, session_id: SessionId, form_id: str, *, expected: PendingForm
+    ) -> bool:
         target = await self._target(session_id)
         if target is None:
             return False
         api, conversation = target
+        if expected.form_id != form_id or expected.generation != _generation(api, conversation):
+            return False
+        rows = await api.pending_forms(conversation)
+        if not rows or _digest(rows[0]) != expected.payload_digest:
+            return False
         return await api.cancel_form(conversation, form_id)
 
 
@@ -263,20 +316,23 @@ def _field(raw: object) -> FormField | None:
         return None
     kind = raw.get("type")
     options: list[FormOption] = []
-    raw_options = raw.get("options")
+    raw_options = raw.get("options", [])
+    if not isinstance(raw_options, list) or any(
+        name in raw and not isinstance(raw[name], bool) for name in ("multiple", "custom")
+    ):
+        return None
     for option in raw_options if isinstance(raw_options, list) else ():
         if not isinstance(option, Mapping):
-            continue
+            return None
         value = option.get("value")
         label = option.get("label")
-        if isinstance(value, str) and value:
-            options.append(
-                FormOption(
-                    value,
-                    label if isinstance(label, str) and label else value,
-                    bounded_detail_line(option.get("description")),
-                )
-            )
+        if not isinstance(value, str) or not value or any(o.value == value for o in options):
+            return None
+        if label is not None and (not isinstance(label, str) or not label):
+            return None
+        options.append(
+            FormOption(value, label or value, bounded_detail_line(option.get("description")))
+        )
     return FormField(
         key=key,
         type=kind if isinstance(kind, str) and kind else "string",
@@ -288,8 +344,10 @@ def _field(raw: object) -> FormField | None:
     )
 
 
-def _texts(value: object) -> tuple[str, ...]:
-    """The strings of a provider array, unabridged and in order; anything else is dropped."""
-    if not isinstance(value, list):
-        return ()
-    return tuple(item for item in value if isinstance(item, str))
+def _texts(value: object) -> tuple[str, ...] | None:
+    """A partially valid array must never become a shorter, approvable request."""
+    if not isinstance(value, list) or any(
+        not isinstance(item, str) or not item.strip() for item in value
+    ):
+        return None
+    return tuple(value)

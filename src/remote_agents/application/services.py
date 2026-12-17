@@ -9,9 +9,11 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
+from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4, uuid5
 
+from remote_agents.application.ask_text import whole_request
 from remote_agents.application.commands import (
     LAUNCH_WAIT_SECONDS,
     AnswerHookReviewCommand,
@@ -42,6 +44,7 @@ from remote_agents.application.session_actions import (
     pane_is_attachable,
 )
 from remote_agents.application.session_folders import SessionFolders, live_folder
+from remote_agents.application.session_form import MAX_ANSWER_CHARS, answerable_form
 from remote_agents.application.session_queue import (
     QueueEntry,
     QueueMutation,
@@ -1604,16 +1607,18 @@ class SessionService:
             current, receipt = await self._match_queued(session_id, entry)
             if current is None:
                 return receipt
-            control = await self._queue_control(session_id)
+            control = await self._running_control(session_id)
             if control is None:
                 return QueueReceipt(QueueMutation.UNAVAILABLE)
             try:
                 removed = await control.cancel_queued(session_id, entry.item_id)
             except Exception:
                 _LOG.exception("cancelling a queued prompt on %s failed", session_id)
-                return QueueReceipt(QueueMutation.UNKNOWN)
+                return QueueReceipt(QueueMutation.UNCERTAIN)
             if not removed:
-                return QueueReceipt(QueueMutation.GONE)
+                return QueueReceipt(
+                    QueueMutation.UNCERTAIN, "Cancellation was not acknowledged. Refresh the queue."
+                )
             if not getattr(control, "affirmative_cancellation", True):
                 return QueueReceipt(
                     QueueMutation.UNCERTAIN,
@@ -1646,7 +1651,7 @@ class SessionService:
             current, receipt = await self._match_queued(session_id, entry)
             if current is None:
                 return receipt
-            control = await self._queue_control(session_id)
+            control = await self._running_control(session_id)
             if control is None:
                 return QueueReceipt(QueueMutation.UNAVAILABLE)
             if not getattr(control, "affirmative_cancellation", True):
@@ -1714,7 +1719,7 @@ class SessionService:
             return False
         return all(item.item_id != item_id for item in current)
 
-    async def _queue_control(self, session_id: SessionId):
+    async def _running_control(self, session_id: SessionId):
         record = await self._store.get(session_id)
         if record is None or record.state is not SessionState.RUNNING:
             return None
@@ -1726,10 +1731,7 @@ class SessionService:
         Read at call time, never cached: the ask exists while the agent waits, and a surface
         that asked a moment ago may be showing a request that has since been answered.
         """
-        record = await self._store.get(session_id)
-        if record is None:
-            return None
-        control = self._control.get(record.profile_id)
+        control = await self._running_control(session_id)
         if control is None:
             return None
         try:
@@ -1739,27 +1741,25 @@ class SessionService:
             return None
 
     async def answer_permission(
-        self, session_id: SessionId, request_id: str, answer: PermissionAnswer
+        self,
+        session_id: SessionId,
+        request_id: str,
+        answer: PermissionAnswer,
+        *,
+        expected: PendingPermission | None = None,
     ) -> bool:
-        """Answer one permission request. False when the server refused or it had gone."""
-        record = await self._store.get(session_id)
-        if record is None:
+        if (
+            expected is None
+            or request_id != expected.request_id
+            or whole_request(expected.resources, 1500) is None
+            or (answer is PermissionAnswer.ALWAYS and whole_request(expected.save, 1500) is None)
+        ):
             return False
-        control = self._control.get(record.profile_id)
-        if control is None:
-            return False
-        try:
-            return await control.answer_permission(session_id, request_id, answer)
-        except Exception:
-            _LOG.exception("answering the pending permission for %s failed", session_id)
-            return False
+        return await self._settle_ask(session_id, expected, answer)
 
     async def pending_form(self, session_id: SessionId) -> PendingForm | None:
         """The form this session is blocked on, when its provider can be asked."""
-        record = await self._store.get(session_id)
-        if record is None:
-            return None
-        control = self._control.get(record.profile_id)
+        control = await self._running_control(session_id)
         if control is None:
             return None
         try:
@@ -1769,34 +1769,72 @@ class SessionService:
             return None
 
     async def answer_form(
-        self, session_id: SessionId, form_id: str, answer: dict[str, str]
+        self,
+        session_id: SessionId,
+        form_id: str,
+        answer: dict[str, str],
+        *,
+        expected: PendingForm | None = None,
     ) -> bool:
-        """Answer a form's fields by their keys. False when refused or gone."""
-        record = await self._store.get(session_id)
-        if record is None:
+        if (
+            expected is None
+            or expected.form_id != form_id
+            or not answerable_form(expected)
+            or set(answer) != {field.key for field in expected.fields}
+        ):
             return False
-        control = self._control.get(record.profile_id)
-        if control is None:
-            return False
-        try:
-            return await control.answer_form(session_id, form_id, answer)
-        except Exception:
-            _LOG.exception("answering the pending form for %s failed", session_id)
-            return False
+        for field in expected.fields:
+            value = answer[field.key]
+            if not isinstance(value, str) or (
+                value not in {option.value for option in field.options}
+                and not (field.custom and value.strip() and len(value) <= MAX_ANSWER_CHARS)
+            ):
+                return False
+        return await self._settle_ask(session_id, expected, dict(answer))
 
-    async def cancel_form(self, session_id: SessionId, form_id: str) -> bool:
-        """Settle a form without answering it."""
-        record = await self._store.get(session_id)
-        if record is None:
+    async def cancel_form(
+        self, session_id: SessionId, form_id: str, *, expected: PendingForm | None = None
+    ) -> bool:
+        if expected is None or expected.form_id != form_id:
             return False
-        control = self._control.get(record.profile_id)
-        if control is None:
-            return False
-        try:
-            return await control.cancel_form(session_id, form_id)
-        except Exception:
-            _LOG.exception("cancelling the pending form for %s failed", session_id)
-            return False
+        return await self._settle_ask(session_id, expected, None)
+
+    async def _settle_ask(
+        self,
+        session_id: SessionId,
+        expected: PendingPermission | PendingForm,
+        answer: PermissionAnswer | dict[str, str] | None,
+    ) -> bool:
+        """Serialize decisions, claim sibling choices together and never retry a lost reply."""
+        async with self._locks.for_session(session_id):
+            control = await self._running_control(session_id)
+            if control is None:
+                return False
+            try:
+                permission = isinstance(expected, PendingPermission)
+                pending = (
+                    await control.pending_permission(session_id)
+                    if permission
+                    else await control.pending_form(session_id)
+                )
+                if pending != expected or not expected.generation:
+                    return False
+                identity = expected.request_id if permission else expected.form_id
+                # Store an opaque claim only. Both frontends and every sibling decision
+                # share it, even if the provider times out after accepting a reply.
+                key = sha256(repr((permission, expected.generation, identity)).encode()).hexdigest()
+                if not await self._store.claim_idempotency_key("ask:" + key):
+                    return False
+                if permission:
+                    return await control.answer_permission(
+                        session_id, identity, answer, expected=expected
+                    )
+                if answer is None:
+                    return await control.cancel_form(session_id, identity, expected=expected)
+                return await control.answer_form(session_id, identity, answer, expected=expected)
+            except Exception:
+                _LOG.warning("Could not confirm the decision for %s", session_id)
+                return False
 
     async def _require_session(self, session_id: SessionId) -> SessionRecord:
         record = await self._store.get(session_id)

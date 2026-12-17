@@ -57,7 +57,7 @@ class _Sessions(SessionUseCaseDouble):
     async def pending_form(self, session_id):
         return None
 
-    async def answer_permission(self, session_id, request_id, answer):
+    async def answer_permission(self, session_id, request_id, answer, *, expected):
         self.answers.append(answer)
         self.pending = None
         return True

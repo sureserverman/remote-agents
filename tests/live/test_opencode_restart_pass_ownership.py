@@ -482,7 +482,7 @@ async def test_real_restart_pass_keeps_owner_markers_interrupt_and_completion(
         ask = await second.backend.sessions.pending_permission(successor)
         assert ask is not None
         assert await second.backend.sessions.answer_permission(
-            successor, ask.request_id, PermissionAnswer.ONCE
+            successor, ask.request_id, PermissionAnswer.ONCE, expected=ask
         )
         settled = await _collect_events(
             paths,

@@ -63,7 +63,7 @@ class _Sessions(SessionUseCaseDouble):
     async def pending_permission(self, session_id):
         return self.pending
 
-    async def answer_permission(self, session_id, request_id, answer):
+    async def answer_permission(self, session_id, request_id, answer, *, expected):
         self.answers.append((request_id, answer))
         if self.pending is None:
             return False
@@ -73,14 +73,14 @@ class _Sessions(SessionUseCaseDouble):
     async def pending_form(self, session_id):
         return self.form
 
-    async def answer_form(self, session_id, form_id, answer):
+    async def answer_form(self, session_id, form_id, answer, *, expected):
         self.form_answers.append((form_id, answer))
         if self.form is None:
             return False
         self.form = None
         return True
 
-    async def cancel_form(self, session_id, form_id):
+    async def cancel_form(self, session_id, form_id, *, expected):
         self.cancelled.append(form_id)
         if self.form is None:
             return False
@@ -624,3 +624,35 @@ async def test_a_question_whose_wording_changed_is_not_answered_by_old_buttons()
 
     assert sessions.form_answers == [], "the wording the owner read is part of the binding"
     assert "changed" in unescape(chat.messages[anchor].text)
+
+
+async def test_same_text_different_permission_id_never_receives_old_decision():
+    for decision in ("Allow once", "Always allow", "Reject"):
+        chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+        sessions = _Sessions(_record(), _pending())
+        boundary = _boundary(sessions)
+        anchor = await _detail(chat, boundary)
+        token = _token(chat.messages[anchor], decision)
+        sessions.pending = replace(_pending(), request_id="per_other")
+        await boundary.callback(chat.press(token), None)
+        assert sessions.answers == []
+
+
+async def test_persistent_grant_requires_a_visible_pattern():
+    for save in ((), ("s" * 1501,), ("ok", "hidden\x00")):
+        chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+        sessions = _Sessions(_record(), replace(_pending(), save=save))
+        boundary = _boundary(sessions)
+        anchor = await _detail(chat, boundary)
+        assert "Always allow" not in _labels(chat.messages[anchor])
+
+
+async def test_paged_dismiss_does_not_send_a_stale_delete():
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    sessions = _Sessions(_record(), None, _two_field_form())
+    boundary = _boundary(sessions)
+    anchor = await _detail(chat, boundary)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Answer question")), None)
+    sessions.form = replace(sessions.form, form_id="frm_new")
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Dismiss")), None)
+    assert sessions.cancelled == []

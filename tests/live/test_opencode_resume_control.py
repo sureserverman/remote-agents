@@ -207,7 +207,9 @@ async def test_a_resumed_pane_shares_the_engine_and_settles_the_ask_once(tmp_pat
         control = OpenCodeControl(servers, spool)
         ask = await control.pending_permission(successor)
         assert ask is not None, "the successor's controls cannot see the surviving ask"
-        assert await control.answer_permission(successor, ask.request_id, PermissionAnswer.REJECT)
+        assert await control.answer_permission(
+            successor, ask.request_id, PermissionAnswer.REJECT, expected=ask
+        )
         await asyncio.sleep(0.8)
         assert await control.pending_permission(successor) is None
         assert await control.pending_permission(session) is None, "the ask was settled once"

@@ -745,11 +745,7 @@ class SessionScreens(ScreenActions):
                     session_value=session_value,
                     kind="permission",
                     request_id=pending_permission.request_id,
-                    exact=(
-                        pending_permission.action,
-                        pending_permission.resources,
-                        pending_permission.save,
-                    ),
+                    exact=(pending_permission,),
                 )
                 handle = self._bind(binding)
                 buttons[:0] = [
@@ -759,6 +755,7 @@ class SessionScreens(ScreenActions):
                             self._callback(f"session.ask.{choice}", handle, mutation=True),
                         )
                         for choice in ("once", "always", "reject")
+                        if choice != "always" or grants is not None
                     )
                 ]
         elif pending_form is not None:
@@ -1056,11 +1053,20 @@ class SessionScreens(ScreenActions):
         # under their own label: a claim, not a fact (BL-122). Escaped like every line here.
         said = (await self._agent_said((record,))).get(str(record.session_id))
         said_line = "" if said is None else f"\n{escape(said)}"
-        return self._message(
+        detail = (
             f"<b>{escape(parts.identity)}</b> #{parts.sequence}\n"
             f"<code>{state_emoji(record.state)} {escape(parts.state)} · {parts.age}</code>\n"
             f"{_state_explanation(record.state, record.orphan_provenance)}"
-            f"{fact_lines}{said_line}{queue_block}{ask_block}",
+            f"{fact_lines}{said_line}{queue_block}"
+        )
+        if ask_block and bounded_text(detail + ask_block) != detail + ask_block:
+            return self._message(
+                "Open the pane to review the complete request.",
+                back=self._sessions_back(),
+                back_label=_BACK_TO_SESSIONS,
+            )
+        return self._message(
+            detail + ask_block,
             tuple(buttons),
             back=self._sessions_back(),
             back_label=_BACK_TO_SESSIONS,
@@ -1735,10 +1741,12 @@ class SessionScreens(ScreenActions):
                 "Some fields were left unanswered. Nothing was sent.", back=back, back_label="Back"
             )
         answered = await self.backend.sessions.answer_form(
-            session_id, form.form_id, dict(progress.answers)
+            session_id, form.form_id, dict(progress.answers), expected=form
         )
         said = (
-            "Answered." if answered else "The answer was not accepted — that form had already gone."
+            "Answered."
+            if answered
+            else "The answer was not confirmed. Check the pane before acting again."
         )
         return self._message(escape(said), back=back, back_label="Back")
 
@@ -1753,8 +1761,21 @@ class SessionScreens(ScreenActions):
             return self._message(
                 "That action is no longer available.", back=back, back_label="Back"
             )
-        cancelled = await self.backend.sessions.cancel_form(session_id, progress.form_id)
-        said = "Dismissed the question." if cancelled else "The question had already gone."
+        if progress.owner_user_id != self.owner_user_id:
+            return self._message("That answer is not yours.", back=back, back_label="Back")
+        form = await self.backend.sessions.pending_form(session_id)
+        if form is None or form_exact(form) != progress.exact:
+            return self._message(
+                "The question changed. Nothing was sent.", back=back, back_label="Back"
+            )
+        cancelled = await self.backend.sessions.cancel_form(
+            session_id, progress.form_id, expected=form
+        )
+        said = (
+            "Dismissed the question."
+            if cancelled
+            else "Dismissal was not confirmed. Check the pane."
+        )
         return self._message(escape(said), back=back, back_label="Back")
 
     async def _answer_form(self, handle: str, action: str) -> RenderedMessage:
@@ -1804,8 +1825,14 @@ class SessionScreens(ScreenActions):
                 back_label="Back",
             )
         if binding.kind == "form-cancel":
-            cancelled = await self.backend.sessions.cancel_form(session_id, pending.form_id)
-            said = "Dismissed the question." if cancelled else "The question had already gone."
+            cancelled = await self.backend.sessions.cancel_form(
+                session_id, pending.form_id, expected=pending
+            )
+            said = (
+                "Dismissed the question."
+                if cancelled
+                else "Dismissal was not confirmed. Check the pane."
+            )
             return self._message(escape(said), back=back, back_label="Back")
         index, value = binding.chosen
         if pending.field_key is None or index >= len(pending.options):
@@ -1819,12 +1846,12 @@ class SessionScreens(ScreenActions):
                 back_label="Back",
             )
         answered = await self.backend.sessions.answer_form(
-            session_id, pending.form_id, {pending.field_key: value}
+            session_id, pending.form_id, {pending.field_key: value}, expected=pending
         )
         said = (
             f"Answered: {escape(pending.options[index][1])}."
             if answered
-            else "The answer was not accepted — that form had already gone."
+            else "The answer was not confirmed. Check the pane before acting again."
         )
         return self._message(said, back=back, back_label="Back")
 
@@ -1843,7 +1870,11 @@ class SessionScreens(ScreenActions):
                 "That action is no longer available.", back=back, back_label="Back"
             )
         pending = await self.backend.sessions.pending_permission(session_id)
-        if pending is None or ((pending.action, pending.resources, pending.save) != binding.exact):
+        if (
+            pending is None
+            or pending.request_id != binding.request_id
+            or (pending,) != binding.exact
+        ):
             # The request on the server is not the one whose text this handle showed. That is
             # the whole failure this binding exists for: sending the decision anyway would
             # approve the replacement, which nobody read.
@@ -1852,14 +1883,16 @@ class SessionScreens(ScreenActions):
                 back=back,
                 back_label="Back",
             )
+        if action == "session.ask.always" and whole_request(pending.save, _ASK_TEXT_LIMIT) is None:
+            return self._message("Review the persistent grant in the pane.", back=back)
         answer = ASK_CALLBACKS[action]
         answered = await self.backend.sessions.answer_permission(
-            session_id, pending.request_id, answer
+            session_id, binding.request_id, answer, expected=pending
         )
         said = (
             f"Answered: {ASK_LABELS[action.rsplit('.', 1)[-1]]}."
             if answered
-            else "The answer was not accepted — that request had already gone."
+            else "The decision was not confirmed. Check the pane before acting again."
         )
         return self._message(escape(said), back=back, back_label="Back")
 

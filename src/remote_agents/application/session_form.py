@@ -49,6 +49,8 @@ def form_exact(form: PendingForm) -> tuple:
     """
     return (
         form.form_id,
+        form.generation,
+        form.payload_digest,
         # The question as it was displayed: a form whose title or field wording changed is not
         # the form the owner read, even when every key and option survived.
         form.title,

@@ -52,6 +52,8 @@ def _control(
         for (wanted_method, wanted_path), answer in (responses or {}).items():
             if (wanted_method, wanted_path) == (method, path):
                 return answer
+        if method == "GET" and path.startswith("/api/session/") and path.count("/") == 3:
+            return 200, {"id": path.rsplit("/", 1)[1]}
         return 204, None
 
     def factory(address_value: AgentServerAddress) -> OpenCodeApi:
@@ -89,22 +91,43 @@ def test_no_server_is_nothing_pending_not_an_error() -> None:
 
     assert asyncio.run(control.pending_permission(SessionId.new())) is None
     assert asyncio.run(control.pending_form(SessionId.new())) is None
-    assert (
-        asyncio.run(control.answer_permission(SessionId.new(), "per_1", PermissionAnswer.ONCE))
-        is False
-    )
+    assert asyncio.run(control.pending_permission(SessionId.new())) is None
+
+
+def _pending_rows(conversation):
+    root = f"/api/session/{conversation}"
+    return {
+        ("GET", root + "/permission"): (200, {"data": [{"id": "per_1", "save": ["echo *"]}]}),
+        ("GET", root + "/form"): (
+            200,
+            {
+                "data": [
+                    {"id": "frm_1", "fields": [{"key": "q0", "type": "string", "custom": True}]}
+                ]
+            },
+        ),
+    }
 
 
 def test_an_answer_takes_the_measured_decision_tokens() -> None:
     session = SessionId.new()
     conversation = "ses_" + str(session).replace("-", "")
     seen: list[tuple[str, str, object]] = []
-    control = _control(seen=seen)
+    control = _control(seen=seen, responses=_pending_rows(conversation))
+    ask = asyncio.run(control.pending_permission(session))
+    assert ask
 
-    assert asyncio.run(control.answer_permission(session, "per_1", PermissionAnswer.ONCE))
-    assert asyncio.run(control.answer_permission(session, "per_1", PermissionAnswer.ALWAYS))
-    assert asyncio.run(control.answer_permission(session, "per_1", PermissionAnswer.REJECT))
+    assert asyncio.run(
+        control.answer_permission(session, "per_1", PermissionAnswer.ONCE, expected=ask)
+    )
+    assert asyncio.run(
+        control.answer_permission(session, "per_1", PermissionAnswer.ALWAYS, expected=ask)
+    )
+    assert asyncio.run(
+        control.answer_permission(session, "per_1", PermissionAnswer.REJECT, expected=ask)
+    )
 
+    seen = [call for call in seen if call[0] == "POST"]
     bodies = [body for _method, _path, body in seen]
     assert bodies == [
         {"decision": "once"},
@@ -156,11 +179,12 @@ def test_a_form_answer_is_sent_by_field_key() -> None:
     session = SessionId.new()
     conversation = "ses_" + str(session).replace("-", "")
     seen: list[tuple[str, str, object]] = []
-    control = _control(seen=seen)
+    control = _control(seen=seen, responses=_pending_rows(conversation))
+    question = asyncio.run(control.pending_form(session))
+    assert question
+    assert asyncio.run(control.answer_form(session, "frm_1", {"q0": "Remote"}, expected=question))
 
-    assert asyncio.run(control.answer_form(session, "frm_1", {"q0": "Remote"}))
-
-    assert seen == [
+    assert [call for call in seen if call[0] == "POST"] == [
         ("POST", f"/api/session/{conversation}/form/frm_1/reply", {"answer": {"q0": "Remote"}})
     ]
 
@@ -177,7 +201,11 @@ def test_the_request_id_is_not_kept_by_the_adapter() -> None:
 
     pending = asyncio.run(control.pending_permission(session))
     assert pending is not None
-    asyncio.run(control.answer_permission(session, pending.request_id, PermissionAnswer.ONCE))
+    asyncio.run(
+        control.answer_permission(
+            session, pending.request_id, PermissionAnswer.ONCE, expected=pending
+        )
+    )
 
     rendered = repr(control)
     assert "per_secret_identifier" not in rendered
@@ -410,14 +438,74 @@ def test_a_resumed_sessions_controls_address_the_launch_conversation(tmp_path) -
     conversation = "ses_source-conversation"
     served = FakeServers(AgentServerAddress("http://127.0.0.1:9", "pw"))
     served.conversation_value = conversation
-    control = _control(activity_directory=tmp_path, servers=served)
+    calls = []
+    control = _control(
+        activity_directory=tmp_path,
+        servers=served,
+        seen=calls,
+        responses=_pending_rows(conversation),
+    )
+    ask = asyncio.run(control.pending_permission(session))
+    question = asyncio.run(control.pending_form(session))
+    assert ask and question
+    assert asyncio.run(
+        control.answer_permission(session, "per_1", PermissionAnswer.ONCE, expected=ask)
+    )
+    assert asyncio.run(control.answer_form(session, "frm_1", {"q0": "choice"}, expected=question))
+    assert asyncio.run(control.cancel_form(session, "frm_1", expected=question))
+    assert [(method, path) for method, path, _ in calls] == [
+        (method, f"/api/session/{conversation}" + suffix)
+        for method, suffix in [
+            ("GET", ""),
+            ("GET", "/permission"),
+            ("GET", ""),
+            ("GET", "/form"),
+            ("GET", "/permission"),
+            ("POST", "/permission/per_1/reply"),
+            ("GET", "/form"),
+            ("POST", "/form/frm_1/reply"),
+            ("GET", "/form"),
+            ("DELETE", "/form/frm_1"),
+        ]
+    ]
 
-    assert asyncio.run(control.pending_permission(session)) is None
-    # The read is addressed to the recorded conversation, not to the derived root.
-    assert (
-        f"/api/session/{conversation}/permission" in str(control._apis.get("http://127.0.0.1:9"))
-        or control._apis
-    ), "an api was resolved for the served address"
+
+async def test_unverified_session_never_queries_pending_rows():
+    session = SessionId.new()
+    path = f"/api/session/ses_{session.value.hex}"
+    for status in (0, 401, 404, 500):
+        calls = []
+        control = _control(seen=calls, responses={("GET", path): (status, None)})
+        assert await control.pending_form(session) is None
+        assert await control.pending_permission(session) is None
+        assert calls == [("GET", path, None)] * 2
+
+
+async def test_changed_form_suffix_and_malformed_requests_are_not_silently_normalized():
+    session = SessionId.new()
+    root = f"/api/session/ses_{session.value.hex}"
+    field = {
+        "type": "string",
+        "key": "q",
+        "options": [{"value": "yes"}],
+        "description": "x" * 300 + "a",
+    }
+    row = {"id": "frm_test", "fields": [field]}
+    request = {"id": "per_test", "resources": ["shown", None], "save": ["*"]}
+    control = _control(
+        responses={
+            ("GET", root + "/form"): (200, {"data": [row]}),
+            ("GET", root + "/permission"): (200, {"data": [request]}),
+        }
+    )
+    before = await control.pending_form(session)
+    field["description"] = "x" * 300 + "b"
+    assert before is not None and before != await control.pending_form(session)
+    row["fields"].append({})
+    assert await control.pending_form(session) is None
+    assert await control.pending_permission(session) is None
+    request.update(resources=["shown"], save=["ok", None])
+    assert await control.pending_permission(session) is None
 
 
 def test_a_malformed_active_map_is_not_idle() -> None:
@@ -462,7 +550,7 @@ async def test_conflicting_conversation_evidence_holds_reads_and_actions(tmp_pat
         },
     )
     assert await control.working(session) is None
-    assert not await control.answer_permission(session, "per_1", PermissionAnswer.ONCE)
+    assert await control.pending_permission(session) is None
     assert not calls
 
 
@@ -489,3 +577,29 @@ def test_session_transport_disables_proxy_redirect_and_oversized_answers(monkeyp
     assert request_sync(address, "POST", "/test", {}, 1, max_bytes=5) == (0, None)
     assert request_sync(address, "POST", "/test", {}, 1, max_bytes=6) == (200, 123456)
     assert "dummy" not in repr(address)
+
+
+async def test_adapter_checks_the_reviewed_row_again_at_the_write_boundary():
+    session = SessionId.new()
+    root = f"/api/session/ses_{session.value.hex}"
+    permission = {"id": "per_x", "action": "shell", "resources": ["echo original"]}
+    form = {"id": "frm_x", "fields": [{"key": "q", "type": "string", "custom": True}]}
+    calls = []
+    control = _control(
+        seen=calls,
+        responses={
+            ("GET", root + "/permission"): (200, {"data": [permission]}),
+            ("GET", root + "/form"): (200, {"data": [form]}),
+        },
+    )
+    request = await control.pending_permission(session)
+    question = await control.pending_form(session)
+    assert request and question
+    permission["resources"] = ["echo changed"]
+    form["title"] = "Changed"
+    assert not await control.answer_permission(
+        session, "per_x", PermissionAnswer.ONCE, expected=request
+    )
+    assert not await control.answer_form(session, "frm_x", {"q": "yes"}, expected=question)
+    assert not await control.cancel_form(session, "frm_x", expected=question)
+    assert all(method == "GET" for method, *_ in calls)

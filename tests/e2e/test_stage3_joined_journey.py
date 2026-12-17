@@ -87,12 +87,12 @@ class _Sessions(SessionUseCaseDouble):
     async def pending_form(self, _session_id):
         return self.form
 
-    async def answer_form(self, _session_id, form_id, answer):
+    async def answer_form(self, _session_id, form_id, answer, *, expected):
         self.form_answers.append(dict(answer))
         self.form = None
         return True
 
-    async def cancel_form(self, _session_id, _form_id):
+    async def cancel_form(self, _session_id, _form_id, *, expected):
         self.form = None
         return True
 

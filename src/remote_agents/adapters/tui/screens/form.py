@@ -342,7 +342,7 @@ class SessionFormScreen(ChoiceScreen):
             return
         try:
             answered = await self.services.backend.sessions.answer_form(
-                session_id, form.form_id, sent
+                session_id, form.form_id, sent, expected=form
             )
         except Exception:
             self.announce(
@@ -355,7 +355,7 @@ class SessionFormScreen(ChoiceScreen):
             self.announce("Answered.", severity="information")
         else:
             self.announce(
-                "The answer was not accepted — that question had already gone.",
+                "The answer was not confirmed. Check the pane before acting again.",
                 severity="warning",
             )
         await self.tui.go_back()
@@ -371,7 +371,9 @@ class SessionFormScreen(ChoiceScreen):
             self._settle("That session is no longer available.")
             return
         try:
-            cancelled = await self.services.backend.sessions.cancel_form(session_id, form.form_id)
+            cancelled = await self.services.backend.sessions.cancel_form(
+                session_id, form.form_id, expected=form
+            )
         except Exception:
             self.announce(
                 "The question may not have been dismissed. Check the session.",
@@ -379,7 +381,9 @@ class SessionFormScreen(ChoiceScreen):
             )
             return
         self.announce(
-            "Dismissed the question." if cancelled else "The question had already gone.",
+            "Dismissed the question."
+            if cancelled
+            else "Dismissal was not confirmed. Check the pane.",
             severity="information" if cancelled else "warning",
         )
         await self.tui.go_back()

@@ -13,7 +13,7 @@ nothing pending rather than answering something that moved.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Protocol
@@ -45,6 +45,8 @@ class PendingPermission:
     resources: tuple[str, ...]
     """Everything the request is about, in the provider's order, unabridged."""
     save: tuple[str, ...] = ()
+    generation: str = field(default="", repr=False)
+    payload_digest: str = field(default="", repr=False)
     """The patterns an "always allow" would grant. Part of what the owner is agreeing to."""
 
 
@@ -93,6 +95,8 @@ class PendingForm:
     form_id: str
     title: str
     fields: tuple[FormField, ...]
+    generation: str = field(default="", repr=False)
+    payload_digest: str = field(default="", repr=False)
 
     @property
     def first(self) -> FormField | None:
@@ -149,7 +153,12 @@ class AgentControl(Protocol):
         ...
 
     async def answer_permission(
-        self, session_id: SessionId, request_id: str, answer: PermissionAnswer
+        self,
+        session_id: SessionId,
+        request_id: str,
+        answer: PermissionAnswer,
+        *,
+        expected: PendingPermission,
     ) -> bool:
         """Answer one request. False when the server refused or the request is gone."""
         ...
@@ -209,11 +218,18 @@ class AgentControl(Protocol):
         ...
 
     async def answer_form(
-        self, session_id: SessionId, form_id: str, answer: dict[str, str]
+        self,
+        session_id: SessionId,
+        form_id: str,
+        answer: dict[str, str],
+        *,
+        expected: PendingForm,
     ) -> bool:
         """Answer a form's fields by their keys. False when refused or gone."""
         ...
 
-    async def cancel_form(self, session_id: SessionId, form_id: str) -> bool:
+    async def cancel_form(
+        self, session_id: SessionId, form_id: str, *, expected: PendingForm
+    ) -> bool:
         """Settle a form without an answer, when the owner dismisses it."""
         ...

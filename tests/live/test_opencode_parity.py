@@ -434,9 +434,14 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         )
         beta_tg, beta_feed = both_surfaces(beta_event)
         assert "beta done" in beta_tg and "beta done" in beta_feed
-        assert await control.answer_permission(first, ask.request_id, PermissionAnswer.ONCE)
+        assert await control.answer_permission(
+            first, ask.request_id, PermissionAnswer.ONCE, expected=ask
+        )
         assert (
-            await control.answer_permission(first, ask.request_id, PermissionAnswer.ONCE) is False
+            await control.answer_permission(
+                first, ask.request_id, PermissionAnswer.ONCE, expected=ask
+            )
+            is False
         )
         alpha_events = await _events(
             spool,
@@ -492,7 +497,7 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         assert always_ask.resources and always_ask.resources[0] == "echo always"
         assert always_ask.save
         assert await control.answer_permission(
-            first, always_ask.request_id, PermissionAnswer.ALWAYS
+            first, always_ask.request_id, PermissionAnswer.ALWAYS, expected=always_ask
         )
         always_events = await _events(
             spool,
@@ -529,7 +534,7 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         assert reject_ask is not None
         assert reject_ask.resources and reject_ask.resources[0] == "touch rejected-sentinel"
         assert await control.answer_permission(
-            first, reject_ask.request_id, PermissionAnswer.REJECT
+            first, reject_ask.request_id, PermissionAnswer.REJECT, expected=reject_ask
         )
         reject_events = await _events(
             spool,
@@ -574,7 +579,7 @@ async def test_disposable_local_model_drill_records_observed_receipts(
             field.key: field.options[0].value if field.options else "typed"
             for field in pending_form.fields
         }
-        assert await control.answer_form(first, pending_form.form_id, answer)
+        assert await control.answer_form(first, pending_form.form_id, answer, expected=pending_form)
         form_events = await _events(
             spool,
             lambda events: any(

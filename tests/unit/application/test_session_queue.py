@@ -453,3 +453,56 @@ def test_a_slash_that_is_not_at_the_start_is_ordinary_text() -> None:
     )
 
     assert receipt.mutation is QueueMutation.REPLACED
+
+
+async def test_failed_cancel_does_not_claim_delivery_or_removal():
+    record, item = _record(), _item()
+    store, control = _one(record, item)
+    control.affirmative_cancellation = False
+    control.cancel_answer = False
+    receipt = await _service(store, control).cancel_queued(record.session_id, _entry(item))
+    assert receipt.mutation is QueueMutation.UNCERTAIN
+    assert control.items[record.session_id] == [item]
+
+
+async def test_approval_claim_binds_generation_state_and_all_sibling_choices():
+    from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
+
+    r = _record()
+    store, control = _one(r)
+    claims = set()
+
+    async def claim(key):
+        if key in claims:
+            return False
+        claims.add(key)
+        return True
+
+    store.claim_idempotency_key = claim
+    expected = PendingPermission(
+        "per_A", "shell", ("echo example",), ("echo *",), generation="gen1"
+    )
+    writes = []
+
+    async def answer(*args, expected):
+        writes.append((args, expected))
+        return True
+
+    control.answer_permission = answer
+    control.pending_permission = lambda _: asyncio.sleep(0, result=expected)
+    service = _service(store, control)
+
+    async def decide(request, decision=PermissionAnswer.ONCE):
+        return await service.answer_permission(
+            r.session_id, request.request_id, decision, expected=request
+        )
+
+    assert not await decide(replace(expected, generation="gen2"))
+    assert not await decide(replace(expected, request_id="per_B"))
+    await store.save(replace(r, state=SessionState.ENDED))
+    assert not await decide(expected)
+    assert not writes and not claims
+    await store.save(r)
+    results = await asyncio.gather(decide(expected), decide(expected, PermissionAnswer.REJECT))
+    assert sorted(results) == [False, True] and len(writes) == 1
+    assert all("per_A" not in key and "echo" not in key for key in claims)

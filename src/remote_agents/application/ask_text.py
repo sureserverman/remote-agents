@@ -18,6 +18,8 @@ def whole_request(texts: tuple[str, ...], limit: int) -> str | None:
     the owner cannot see, and a total past `limit` is a message that cannot hold it. `None`
     means "offer the pane instead", never "show a shortened version".
     """
+    if not texts or any(not text.strip() or encodable_text(text) != text for text in texts):
+        return None
     joined = "\n".join(encodable_text(text) for text in texts)
     if not joined or len(joined) > limit:
         return None
