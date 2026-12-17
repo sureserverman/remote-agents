@@ -175,6 +175,8 @@ HOOK_LICENCE = HookLicence(
         "permission.asked",
         "form.created",
     ),
+    # One server loads the plugin several times, and every copy delivers every v2 event.
+    once_per_event_field="event_id",
     # v1 `session.idle` and v1 `permission.asked` (no payload session_id) are legacy pane events.
     pane_events=("session.idle", "permission.asked"),
 )

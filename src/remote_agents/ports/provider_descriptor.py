@@ -411,6 +411,14 @@ class HookLicence:
     holds the session, so a turn marker the screen read ended early costs no completion.
     """
 
+    once_per_event_field: str | None = None
+    """The payload field naming an event, when the provider may deliver one event several times.
+
+    OpenCode 2's alone (`event_id`). It applies to an event of `identity_events` whose payload
+    names its conversation. The first delivery takes the id, before any marker moves; the others
+    do nothing, and so does an event without a usable id, which could not be counted once.
+    """
+
     oversized: Callable[[Mapping[str, object]], Mapping[str, object] | None] | None = None
     """How to read a payload past the bound from its prefix, or None to record nothing for one.
 

@@ -6,6 +6,7 @@ import io
 import json
 import os
 import stat
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -1720,6 +1721,7 @@ def test_a_first_turn_start_leaves_the_conversation_a_restart_resumes(tmp_path) 
                 {
                     "hook_event_name": "session.execution.started",
                     "session_id": "ses_first",
+                    "event_id": "evt_first",
                 }
             ),
             directory,
@@ -1744,6 +1746,7 @@ def test_a_start_inside_another_agents_running_turn_marks_no_conversation(tmp_pa
                 {
                     "hook_event_name": "session.execution.started",
                     "session_id": "ses_nested",
+                    "event_id": "evt_nested",
                 }
             ),
             directory,
@@ -1868,6 +1871,7 @@ def test_opencode_v2_event_uses_the_exact_current_conversation_owner(tmp_path: P
                 {
                     "hook_event_name": "session.execution.succeeded",
                     "session_id": _OC_ROOT,
+                    "event_id": "evt_words",
                     "detail": "words",
                 }
             ),
@@ -1882,3 +1886,167 @@ def test_opencode_v2_event_uses_the_exact_current_conversation_owner(tmp_path: P
     assert record["session_id"] == _OC_OTHER
     assert FileConversationMarks(directory).latest(_OC_OTHER) == _OC_ROOT
     assert FileConversationMarks(directory).latest(_OC_SESSION) is None
+
+
+# -- one provider event, delivered by every copy of the plugin a shared server loaded --
+
+
+def _opencode_spool(tmp_path: Path) -> Path:
+    directory = _spool(tmp_path)
+    write_roster(
+        roster_path(directory, "opencode"),
+        [RosterEntry("managed", "/work", datetime.now(UTC), None, "ses_root")],
+    )
+    return directory
+
+
+def _v2(event: str, event_id: object = None, **fields: object) -> dict[str, object]:
+    named = {"hook_event_name": event, "session_id": "ses_root"} | fields
+    return named if event_id is None else named | {"event_id": event_id}
+
+
+def _written(directory: Path) -> list[dict[str, Any]]:
+    return [_read(path) for path in _records(directory)]
+
+
+def _deliver(directory: Path, payload: dict[str, object], **overrides: object) -> None:
+    assert _run(_stream(payload), directory, None, "opencode", **overrides) == 0
+
+
+class _CountedMarkers(FileTurnMarkers):
+    """The real markers, counting the changes asked of them."""
+
+    def __init__(self, directory: Path) -> None:
+        super().__init__(directory)
+        self.changes: list[str] = []
+
+    def start(self, session_id: str, owner: str | None = None) -> None:
+        self.changes.append("start")
+        super().start(session_id, owner=owner)
+
+    def end_if_owned_by(self, session_id: str, owner: object) -> None:
+        self.changes.append("end")
+        super().end_if_owned_by(session_id, owner)
+
+
+def _three_at_once(directory: Path, payload: dict[str, object], markers: FileTurnMarkers) -> None:
+    together = threading.Barrier(3)
+
+    def deliver() -> None:
+        together.wait(timeout=10)
+        _deliver(directory, payload, markers=markers)
+
+    workers = [threading.Thread(target=deliver) for _ in range(3)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=10)
+        assert not worker.is_alive()
+
+
+def test_three_copies_of_one_event_make_one_record_and_one_marker_change(tmp_path: Path) -> None:
+    directory = _opencode_spool(tmp_path)
+    markers = _CountedMarkers(directory)
+
+    _three_at_once(directory, _v2("session.execution.started", "evt_1"), markers)
+    _three_at_once(directory, _v2("session.execution.succeeded", "evt_2", detail="done"), markers)
+
+    assert markers.changes == ["start", "end"]
+    assert [record["detail"] for record in _written(directory)] == ["done"]
+
+
+def test_a_late_copy_of_a_start_does_not_reopen_the_finished_turn(tmp_path: Path) -> None:
+    directory = _opencode_spool(tmp_path)
+
+    _deliver(directory, _v2("session.execution.started", "evt_1"))
+    assert FileTurnMarkers(directory).started_at("managed") is not None
+    _deliver(directory, _v2("session.execution.succeeded", "evt_2"))
+    _deliver(directory, _v2("session.execution.started", "evt_1"))
+
+    assert FileTurnMarkers(directory).started_at("managed") is None
+
+
+def test_two_events_with_the_same_words_make_two_written(tmp_path: Path) -> None:
+    directory = _opencode_spool(tmp_path)
+
+    for event_id, second in (("evt_1", 1), ("evt_2", 2)):
+        _deliver(
+            directory,
+            _v2("permission.asked", event_id, permission="shell", detail="echo same"),
+            now=_clock(datetime(2026, 12, 17, 10, 0, second, tzinfo=UTC)),
+        )
+
+    assert [record["detail"] for record in _written(directory)] == ["echo same"] * 2
+
+
+@pytest.mark.parametrize("event_id", [None, "", 7, ["evt_1"], "x" * 300])
+def test_a_v2_event_without_a_usable_id_moves_nothing_and_records_nothing(
+    tmp_path: Path, event_id: object
+) -> None:
+    """Counting it would mean counting it once per copy."""
+    directory = _opencode_spool(tmp_path)
+
+    _deliver(directory, _v2("session.execution.started", event_id))
+    _deliver(directory, _v2("permission.asked", event_id, permission="shell"))
+
+    assert FileTurnMarkers(directory).started_at("managed") is None
+    assert _written(directory) == []
+
+
+def test_an_event_that_cannot_be_claimed_is_lost_and_never_doubled(tmp_path: Path) -> None:
+    directory = _opencode_spool(tmp_path)
+    (directory / "events").write_text("not a directory", encoding="utf-8")
+
+    for _ in range(3):
+        _deliver(directory, _v2("permission.asked", "evt_1", permission="shell"))
+
+    assert _written(directory) == []
+
+
+def test_an_event_of_no_managed_conversation_claims_nothing(tmp_path: Path) -> None:
+    directory = _opencode_spool(tmp_path)
+
+    _deliver(directory, _v2("permission.asked", "evt_1") | {"session_id": "ses_owner"})
+
+    assert not (directory / "events").exists()
+
+
+def test_a_claim_keeps_no_trace_of_the_providers_id(tmp_path: Path) -> None:
+    directory = _opencode_spool(tmp_path)
+
+    _deliver(directory, _v2("permission.asked", "evt_private", permission="shell"))
+
+    claims = [path for path in (directory / "events").iterdir() if path.name != ".pruned"]
+    assert len(claims) == 1
+    assert "evt_private" not in claims[0].name
+    assert claims[0].read_bytes() == b""
+    assert stat.S_IMODE(claims[0].stat().st_mode) == 0o600
+    assert all("evt_private" not in json.dumps(record) for record in _written(directory))
+
+
+def test_a_v1_event_needs_no_id(tmp_path: Path) -> None:
+    """OpenCode 1 runs one copy of the plugin in its own pane, and sends none."""
+    directory = _opencode_spool(tmp_path)
+
+    _run(
+        _stream({"hook_event_name": "permission.asked", "permission": "bash"}),
+        directory,
+        "managed",
+        "opencode",
+    )
+
+    assert len(_written(directory)) == 1
+
+
+def test_another_providers_repeated_event_is_still_two_written(tmp_path: Path) -> None:
+    directory = _spool(tmp_path)
+
+    for second in (1, 2):
+        _run(
+            _stream(_STOP_PAYLOAD | {"event_id": "evt_1"}),
+            directory,
+            now=_clock(datetime(2026, 12, 17, 10, 0, second, tzinfo=UTC)),
+        )
+
+    assert len(_written(directory)) == 2
+    assert not (directory / "events").exists()

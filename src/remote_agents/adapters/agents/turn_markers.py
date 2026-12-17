@@ -28,6 +28,8 @@ submit from a nested agent's, which must never win.
 
 `FileFinishedTurns`, under `<activity directory>/finished/`, records which turns of a provider
 that names them (Grok's `promptId`) have already ended, so each completes once.
+`FileClaimedEvents`, under `<activity directory>/events/`, records which events of a provider
+that names those (OpenCode's `evt_` id) have already been taken, so each counts once.
 """
 
 from __future__ import annotations
@@ -45,6 +47,7 @@ TURNS_DIRECTORY = "turns"
 CONVERSATIONS_DIRECTORY = "conversations"
 STARTED_DIRECTORY = "started"
 FINISHED_DIRECTORY = "finished"
+EVENTS_DIRECTORY = "events"
 CONVERSATION_OWNERS_DIRECTORY = "owners"
 
 #: Non-blocking, both: a read-only open of a FIFO planted at a marker's name waits for a writer,
@@ -588,28 +591,32 @@ _FINISHED_KEPT_SECONDS = 7 * 24 * 3600
 _PRUNE_EVERY_SECONDS = 3600
 
 
-class FileFinishedTurns:
-    """Which turns have already ended, one empty 0600 file per turn, for Grok's `promptId`.
+class _FileClaims:
+    """Which of a provider's ids have been taken, one empty 0600 file per id.
 
-    Under `<activity directory>/finished/`, named after the session and a digest of the turn
-    id: the provider's id is kept only as that digest, for a week. `first` creates that file
-    exclusively: of two hooks ending the same turn, exactly one is first. Every `OSError`
-    answers "not first", so a failure costs a completion, never a second one. Entries older
-    than a week are pruned, at most once an hour (a `.pruned` stamp), so a completion's hook
-    does not scan the directory every time.
+    Named after the session and a digest of the id: the provider's id is kept only as that
+    digest, for a week. `first` creates that file exclusively: of several hooks taking the same
+    id, exactly one is first. Every `OSError` answers "not first", so a failure costs a record,
+    never a second one. Entries older than a week are pruned, at most once an hour (a `.pruned`
+    stamp), so a hook does not scan the directory every time.
     """
 
-    def __init__(self, activity_directory: Path) -> None:
-        self._directory = activity_directory / FINISHED_DIRECTORY
+    def __init__(self, directory: Path) -> None:
+        self._directory = directory
 
-    def first(self, session_id: str, turn_id: object) -> bool:
+    def first(self, session_id: str, claimed_id: object) -> bool:
         name = safe_session_id(session_id)
-        if name is None or not isinstance(turn_id, str) or not turn_id or len(turn_id) > 256:
+        if (
+            name is None
+            or not isinstance(claimed_id, str)
+            or not claimed_id
+            or len(claimed_id) > 256
+        ):
             return False
         directory = open_private_directory(self._directory)
         if directory is None:
             return False
-        digest = hashlib.sha256(turn_id.encode("utf-8", "replace")).hexdigest()[:32]
+        digest = hashlib.sha256(claimed_id.encode("utf-8", "replace")).hexdigest()[:32]
         try:
             descriptor = os.open(directory / f"{name}.{digest}", _CREATE | os.O_EXCL, 0o600)
         except OSError:
@@ -647,6 +654,24 @@ class FileFinishedTurns:
                     os.unlink(entry.path)
             except OSError:
                 continue
+
+
+class FileFinishedTurns(_FileClaims):
+    """Which turns have already ended, for Grok's `promptId`; under `finished/`."""
+
+    def __init__(self, activity_directory: Path) -> None:
+        super().__init__(activity_directory / FINISHED_DIRECTORY)
+
+
+class FileClaimedEvents(_FileClaims):
+    """Which events have already been counted, for OpenCode's event id; under `events/`.
+
+    One OpenCode server loads the plugin several times and every copy sees every event, so the
+    same event arrives in several hooks at once (measured 2026-12-17: three).
+    """
+
+    def __init__(self, activity_directory: Path) -> None:
+        super().__init__(activity_directory / EVENTS_DIRECTORY)
 
 
 class FileStartedMarks:

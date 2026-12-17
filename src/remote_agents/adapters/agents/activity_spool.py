@@ -43,6 +43,7 @@ from typing import IO, TYPE_CHECKING
 
 from remote_agents.adapters.agents.hook_identity import read_roster, resolve, roster_path
 from remote_agents.adapters.agents.turn_markers import (
+    FileClaimedEvents,
     FileConversationMarks,
     FileConversationOwners,
     FileFinishedTurns,
@@ -270,6 +271,18 @@ def spool_agent_event(
         if found is not None and found.foreign is not None and found.foreign(fields):
             # Another agent's event in this provider's format, whatever pane it ran in: it is
             # nobody's turn here, so it neither moves the marker nor writes a record.
+            return 0
+        if (
+            found is not None
+            and found.once_per_event_field is not None
+            and event in found.identity_events
+            and owner is not None
+            and not FileClaimedEvents(activity_directory).first(
+                session_id, fields.get(found.once_per_event_field)
+            )
+        ):
+            # Another copy of the plugin delivered this event, or nothing names it. Taken before
+            # any marker moves, so a late copy of a start cannot reopen a finished turn.
             return 0
         # Past the session gate, where the licence lookup has loaded the descriptor port anyway.
         from remote_agents.ports.provider_descriptor import TurnEdge

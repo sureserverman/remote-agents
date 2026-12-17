@@ -120,6 +120,18 @@ def test_activity_contract(descriptor) -> None:
     )
 
 
+def test_only_a_provider_that_names_its_events_is_counted_by_them(descriptor) -> None:
+    """The spool refuses an event without the id its licence names, so a licence may name one
+    only where the provider's payload says whose event it is."""
+    licence = drive_or_skip(descriptor, "activity")
+    from remote_agents.ports.provider_descriptor import HookIdentity
+
+    if licence.once_per_event_field is None:
+        return
+    assert licence.identity is HookIdentity.PAYLOAD_CONVERSATION
+    assert licence.identity_events, "no event would ever be counted"
+
+
 def test_every_installed_event_declares_what_it_means(descriptor) -> None:
     """Each event a licence admits says what it means, so shared code never has to (BL-131).
 
