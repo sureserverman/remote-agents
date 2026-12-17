@@ -95,6 +95,7 @@ def _reader(
         home=tmp_path,
         transport=transport,
         now=now if now is not None else (lambda: NOW),
+        listens=lambda pid, host, port: True,
     )
 
 

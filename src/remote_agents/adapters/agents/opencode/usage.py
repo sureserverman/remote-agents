@@ -14,6 +14,7 @@ from typing import Protocol
 from urllib.parse import urlparse
 
 from remote_agents.adapters.agents.opencode.api import request_json_sync
+from remote_agents.adapters.agents.opencode.server import holds_listener
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import opencode_session_id
 from remote_agents.ports.agent_server import AgentServerAddress
@@ -359,9 +360,11 @@ class OpenCodeAccountLimitsReader:
         state_path: Path | None = None,
         transport: Transport | None = None,
         now: object = None,
+        listens: Callable[[int, str, int], bool] = holds_listener,
     ) -> None:
         self._home = home if home is not None else Path.home()
         self._state_path = state_path
+        self._listens = listens
         self._transport: Transport = transport if transport is not None else self._fetch
         self._now = now
         self._remembered: tuple[datetime, bool, AgentLimits] | None = None
@@ -424,6 +427,9 @@ class OpenCodeAccountLimitsReader:
         self, record: Mapping[str, object], asked_at: datetime, *, qualified: bool
     ) -> AgentLimits:
         address = AgentServerAddress(str(record["url"]).rstrip("/"), str(record["password"]))
+        parsed = urlparse(address.base_url)
+        if not self._listens(int(record["pid"]), parsed.hostname or "", parsed.port or 0):
+            raise _LimitsFault("OpenCode API: the recorded service is not running", asked=False)
         info_status, info = self._transport(address, _INFO_PATH, _REQUEST_TIMEOUT_SECONDS)
         if info_status != 200 or not isinstance(info, Mapping):
             raise _LimitsFault(f"OpenCode API: info HTTP {info_status}")

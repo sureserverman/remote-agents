@@ -31,6 +31,12 @@ class AgentServerAddress:
 
     base_url: str
     password: str = field(repr=False)
+    instance: str = ""
+    """Which run of the server this is, as an opaque value; empty when the owner cannot say.
+
+    A server that restarts can keep its address and its password while every pending request
+    in it is replaced. Two addresses with different instances are two different engines.
+    """
 
     def __str__(self) -> str:
         """The base URL alone: a str() of this must never leak the credential."""

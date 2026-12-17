@@ -44,6 +44,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
+from remote_agents.adapters.agents.opencode.server import holds_listener, process_identity
 from remote_agents.ports.host_pairing import (
     REMOTE_EXPOSURE_QUALIFIED,
     HostPairingCleanupError,
@@ -115,6 +116,20 @@ class _ProbeOutcome(Enum):
     VERIFIED = "verified"
     REJECTED = "rejected"
     UNREACHABLE = "unreachable"
+    NOT_ASKED = "not asked"
+    """The recorded process does not hold the port. Says nothing about the credential."""
+
+
+@dataclass(frozen=True, slots=True)
+class ServingService:
+    """The verified running service, with the credential that reaches it."""
+
+    url: str
+    password: str = field(repr=False)
+    service_id: str
+    pid: int
+    started: float
+    """When its process was created, which tells two runs apart if the pid is reused."""
 
 
 #: Whether a TCP listener answers on (host, port); used to spot a foreign listener.
@@ -411,12 +426,32 @@ class OpenCodePairing:
             return ServiceAvailability.FOREIGN_LISTENER, identity
         return ServiceAvailability.STOPPED, identity
 
+    async def serving(self) -> ServingService | None:
+        """The recorded service, once its process and its answer both prove it is that one.
+
+        Reads the record afresh and runs no provider command, so a control can ask before every
+        action.
+        """
+        record, _unreadable = self._state_record()
+        if record is None:
+            return None
+        pid = int(record["pid"])
+        before = process_identity(pid)
+        if before is None or before.created is None:
+            return None
+        url = str(record["url"]).rstrip("/")
+        password = str(record["password"])
+        outcome = await self._verify_identity(url, password, pid, str(record["version"]))
+        if outcome is not _ProbeOutcome.VERIFIED or process_identity(pid) != before:
+            return None
+        return ServingService(url, password, str(record["id"]), pid, before.created)
+
     # -- mutations -------------------------------------------------------
 
     @contextlib.asynccontextmanager
     async def _mutation_slot(self) -> AsyncIterator[None]:
         async with self._lock:
-            handle = await asyncio.to_thread(_acquire_lock, self._lock_file(), self.lock_timeout)
+            handle = await _acquire_lock(self._lock_file(), self.lock_timeout)
             if handle is None:
                 raise HostPairingLockError("the host pairing mutation lock is unavailable")
             try:
@@ -729,9 +764,12 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 def _probe_identity_sync(
     url: str, password: str, expected_pid: int, expected_version: str, timeout: float
 ) -> _ProbeOutcome:
-    if _host_port(url) is None:
+    address = _host_port(url)
+    if address is None:
         # Never put the service password on the wire to a non-loopback address.
         return _ProbeOutcome.REJECTED
+    if not holds_listener(expected_pid, *address):
+        return _ProbeOutcome.NOT_ASKED
     credential = base64.b64encode(f"opencode:{password}".encode()).decode()
     request = urllib.request.Request(
         url.rstrip("/") + "/api/info",
@@ -822,7 +860,8 @@ def _run_sync(
     return (124 if timed_out else int(process.returncode or 0), _decode_output(chunks))
 
 
-def _acquire_lock(path: Path, timeout: float) -> int | None:
+async def _acquire_lock(path: Path, timeout: float) -> int | None:
+    """Poll from the task itself: a thread would go on to take the lock after a cancellation."""
     parent = path.parent
     descriptor: int | None = None
     try:
@@ -847,7 +886,11 @@ def _acquire_lock(path: Path, timeout: float) -> int | None:
                 if time.monotonic() >= deadline:
                     os.close(descriptor)
                     return None
-                time.sleep(0.01)
+                await asyncio.sleep(0.01)
+    except asyncio.CancelledError:
+        if descriptor is not None:
+            os.close(descriptor)
+        raise
     except OSError:
         if descriptor is not None:
             with contextlib.suppress(OSError):

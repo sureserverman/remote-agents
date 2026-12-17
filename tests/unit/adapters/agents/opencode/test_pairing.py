@@ -925,6 +925,27 @@ async def test_a_busy_lock_reports_unavailable_instead_of_blocking_forever(
         await running
 
 
+async def test_a_cancelled_wait_for_the_lock_never_takes_it(layout: tuple[Path, Path]) -> None:
+    """A wait left running in a thread would take the lock later and hold it for good."""
+    settings, state = layout
+    _write(settings, {"disabled": False})
+    _write(state, _state_document())
+    holder, waiter, later = (
+        _pairing(settings, state, Runner(handler=lambda argv, env: (0, f"{_URL}\n")))
+        for _ in range(3)
+    )
+    later.lock_timeout = 0.5
+    async with holder._mutation_slot():
+        waiting = asyncio.create_task(waiter.enable())
+        await asyncio.sleep(0.1)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+    await asyncio.sleep(0.1)
+
+    assert await later.enable() is True
+
+
 def _revoke_handler(
     argv: tuple[str, ...], _env: Any, settings: Path, state: Path
 ) -> tuple[int, str]:

@@ -17,10 +17,10 @@ from opencode_shared import LabFailure, SharedServiceLab, run_isolated, unavaila
 
 from remote_agents.adapters.agents.opencode.control import OpenCodeControl
 from remote_agents.adapters.agents.opencode.pairing import OpenCodePairing
+from remote_agents.adapters.agents.opencode.shared import SharedOpenCodeServers
 from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import opencode_session_id
 from remote_agents.ports.agent_control import PermissionAnswer
-from remote_agents.ports.agent_server import AgentServerAddress
 
 pytestmark = pytest.mark.live_acceptance
 
@@ -72,38 +72,21 @@ def _pairing(lab: SharedServiceLab) -> OpenCodePairing:
     )
 
 
-class _OnTheService:
-    """Both sessions' engine: the shared service, as its own record describes it."""
-
-    def __init__(self, lab: SharedServiceLab, conversations: dict[SessionId, str]) -> None:
-        self._lab = lab
-        self._conversations = conversations
-
-    async def address(self, session_id: SessionId) -> AgentServerAddress | None:
-        record = self._lab.service()
-        if record is None or session_id not in self._conversations:
-            return None
-        return AgentServerAddress(record["url"].rstrip("/"), record["password"])
-
-    async def conversation(self, session_id: SessionId) -> str | None:
-        return self._conversations.get(session_id)
-
-
 async def _control(lab: SharedServiceLab) -> dict[str, Any]:
-    if not await _pairing(lab).enable():
-        raise LabFailure("the shared service did not start")
+    activity = lab.root / "activity"
+    activity.mkdir(mode=0o700)
+    servers = SharedOpenCodeServers(_pairing(lab), lab.root / "state", activity)
+    sessions = {key: SessionId.new() for key in ("a", "b")}
+    roots = {key: opencode_session_id(str(session)) for key, session in sessions.items()}
+    for key in roots:
+        launch = {"REMOTE_AGENTS_OPENCODE_SESSION": roots[key]}
+        if await servers.ensure(sessions[key], lab.project, launch) is None:
+            raise LabFailure(f"session {key} was not bound to the shared service")
     service = lab.service()
     if service is None:
         raise LabFailure("the started service left no live record")
     lab.pair()
-
-    sessions = {key: SessionId.new() for key in ("a", "b")}
-    roots = {key: opencode_session_id(str(session)) for key, session in sessions.items()}
-    activity = lab.root / "activity"
-    activity.mkdir(mode=0o700)
-    control = OpenCodeControl(
-        _OnTheService(lab, {sessions[key]: roots[key] for key in roots}), activity
-    )
+    control = OpenCodeControl(servers, activity)
     for key in roots:
         lab.open_pane(key, (str(lab.executable), "--session", roots[key]), lab.environment)
     for key in roots:

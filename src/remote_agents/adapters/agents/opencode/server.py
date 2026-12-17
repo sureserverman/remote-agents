@@ -196,6 +196,26 @@ def process_identity(pid: int) -> ProcessIdentity | None:
         return None
 
 
+def holds_listener(pid: int, host: str, port: int) -> bool:
+    """Whether this very process, run by this user, is what listens on the address.
+
+    Asked before a recorded credential is sent: a record outlives its process, and by then the
+    pid, the port or both can belong to somebody else.
+    """
+    try:
+        import psutil
+
+        process = psutil.Process(pid)
+        return process.username() == psutil.Process().username() and any(
+            connection.status == psutil.CONN_LISTEN
+            and connection.laddr.port == port
+            and (host == "localhost" or connection.laddr.ip in (host, "0.0.0.0", "::"))  # noqa: S104
+            for connection in process.net_connections(kind="tcp")
+        )
+    except Exception:
+        return False
+
+
 def _alive(pid: int) -> bool:
     """Whether something holds this pid. Liveness only; identity is `process_identity`."""
     try:
@@ -527,6 +547,25 @@ class OpenCodeServer:
         if not await self._answers(record) or not record.matches_folder(folder):
             return "hold", None, None
         return "adopt", record, predecessor
+
+    def records(self, session_id: SessionId) -> bool:
+        """Whether this session has a server record, readable or not."""
+        return os.path.lexists(self._path(session_id))
+
+    async def serves(self, conversation: str) -> bool | None:
+        """Whether a live server of this service holds the conversation, or None if unknown.
+
+        Unknown is an unreadable record, which may name this conversation, or a recorded
+        process that is neither provably gone nor provably the one started here.
+        """
+        recorded = await self._siblings()
+        if recorded is None:
+            return None
+        holders = [record for _path, record in recorded if record.conversation == conversation]
+        live = [record for record in holders if not self._gone(record.pid)]
+        if not all(self._still_ours(record) for record in live):
+            return None
+        return bool(live)
 
     async def conversation(self, session_id: SessionId) -> str | None:
         """The conversation this session's server record was launched for, or None."""
