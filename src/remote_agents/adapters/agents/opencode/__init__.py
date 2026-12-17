@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from remote_agents.adapters.agents.opencode.hooks import HOOK_LICENCE
@@ -10,12 +10,20 @@ from remote_agents.adapters.agents.opencode.sessions import (
     OpenCodeCliRunner,
     OpenCodeSessionCatalogue,
 )
-from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
+from remote_agents.adapters.agents.opencode.usage import (
+    OpenCodeAccountLimitsReader,
+    OpenCodeLimitsSource,
+    OpenCodeUsageReader,
+)
 from remote_agents.domain.models import ProfileId, ProjectId
+from remote_agents.ports.agent_control import AgentControl
+from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.provider_descriptor import (
     HORIZONTAL_RULE,
     ComposerScreen,
     ProviderDescriptor,
+    ProviderRuntime,
+    RuntimeContext,
 )
 from remote_agents.ports.screen_check import ScreenCheck
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
@@ -24,13 +32,83 @@ from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 def _sessions(
     project_paths: Mapping[ProjectId, Path],
     worktree_folders: ProjectWorktreeFolders | None = None,
+    *,
+    version: str | None = None,
 ) -> OpenCodeSessionCatalogue:
     return OpenCodeSessionCatalogue(
-        project_paths, OpenCodeCliRunner(), worktree_folders=worktree_folders
+        project_paths,
+        OpenCodeCliRunner(version),
+        worktree_folders=worktree_folders,
     )
 
 
-def descriptor() -> ProviderDescriptor:
+#: Where this provider's shared service records its own settings, relative to the home.
+#: Stated here beside the hook path because it is the same directory: `hooks.py` owns the
+#: `opencode.json` entry, and the service's `service.json` sits in it.
+_SERVICE_RELATIVE_PATH = Path(".config/opencode/service.json")
+
+
+def _runtime() -> ProviderRuntime:
+    """What OpenCode needs outside its pane, for the generation in hand.
+
+    Both factories ask the version first: generation 2 runs its sessions on a server and can
+    pair this host, generation 1 has neither, and a version nobody has probed answers like v1
+    rather than starting a server that generation does not have.
+    """
+    from remote_agents.adapters.agents.opencode.control import OpenCodeControl
+    from remote_agents.adapters.agents.opencode.engines import OpenCodeEngines
+    from remote_agents.adapters.agents.opencode.pairing import OpenCodePairing
+    from remote_agents.adapters.agents.opencode.server import (
+        OpenCodeServer,
+        servable_version,
+    )
+    from remote_agents.adapters.agents.opencode.shared import SharedOpenCodeServers
+
+    def servers(context: RuntimeContext):
+        pairing = host_pairing(context)
+        if pairing is None:
+            return None
+        private = OpenCodeServer(
+            executable=context.executable,
+            state_directory=context.state_directory,
+            environment=context.environment,
+            activity_directory=context.activity_directory,
+        )
+        shared = SharedOpenCodeServers(pairing, context.state_directory, context.activity_directory)
+        return OpenCodeEngines(private, shared, pairing)
+
+    def control(server_owner: AgentServers, context: RuntimeContext) -> AgentControl:
+        return OpenCodeControl(server_owner, context.activity_directory)
+
+    def host_pairing(context: RuntimeContext):
+        if not servable_version(context.version):
+            return None
+        return OpenCodePairing(
+            executable=context.executable,
+            settings_path=context.home / _SERVICE_RELATIVE_PATH,
+            environment=context.environment,
+        )
+
+    return ProviderRuntime(servers=servers, control=control, host_pairing=host_pairing)
+
+
+def _usage(
+    limits_switch: Callable[[], str] | None, home: Path | None
+) -> OpenCodeUsageReader | OpenCodeLimitsSource:
+    """The local reader alone, or the owner's opt-in account reader in front of it."""
+    constant = OpenCodeUsageReader()
+    if limits_switch is None:
+        return constant
+    return OpenCodeLimitsSource(
+        limits_switch,
+        OpenCodeAccountLimitsReader(home=home),
+        constant,
+    )
+
+
+def descriptor(
+    *, limits_switch: Callable[[], str] | None = None, home: Path | None = None
+) -> ProviderDescriptor:
     """This provider's declared capability set (ARCH-04).
 
     `hooks` names the plugin install this provider accepts, added 2026-09-06. OpenCode publishes
@@ -41,6 +119,11 @@ def descriptor() -> ProviderDescriptor:
 
     `remote_control` stays a declared `None`: OpenCode has no host-level toggle (DEC-061 --
     absence is declared, never invented).
+
+    `limit_screen` stays a declared `None`: no terminal-failure or quota-stop screen was
+    measured for OpenCode, so no inferred stop is admitted from its pane. The account route's
+    documented meter has a `limited` flag, but the reader maps only measured fields and no
+    terminal-failure claim replaces captured evidence.
 
     `trust_dialog` stays a declared `None` too, and it is the one absence with a keypress behind
     it: OpenCode raises no folder-trust question on any host measured (fourteen seconds, twice,
@@ -72,8 +155,9 @@ def descriptor() -> ProviderDescriptor:
         glyph="🔺",
         name="OpenCode",
         sessions=_sessions,
-        usage=OpenCodeUsageReader(),
+        usage=_usage(limits_switch, home),
         hooks="opencode",
+        runtime=_runtime(),
         activity=HOOK_LICENCE,
         # tmux's spelling, not Textual's: this set is handed to `tmux bind-key`/`send-keys`,
         # which knows `F2` and not `f2`.

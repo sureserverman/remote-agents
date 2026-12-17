@@ -244,6 +244,12 @@ The three modules the refactor created or consolidated under this shape:
 - `application/session_actions.py` — the single authority over which lifecycle actions a
   session offers. Availability is a narrowing of the domain's legal transitions, never a
   widening, and `tests/architecture/test_policy_matches_domain.py` enforces that direction.
+- `application/session_form.py` — what an answer to a provider's form is an answer to
+  (`form_exact`), which fields a surface may offer at all (`answerable`, `answerable_form`) and
+  which one press can settle (`settles_inline`). Both frontends answer a form through the same
+  use case, so the boundary is asked once here and each surface keeps its own sentence and its
+  own rendering (DEC-043). A field that takes several values is refused to the pane: the
+  measured shape lets the owner choose several, and no single keyed value is an answer to it.
 - `application/resume_flow.py` — the page size and the capability filter, each of which
   existed three times. The flow itself deliberately stays per-surface: the bot composes its
   own unavailability wording and mints its own tokens (DEC-011), and the local surface keeps

@@ -504,12 +504,12 @@ def _surfaces() -> list[type[RemoteAgentsTui]]:
     return [RemoteAgentsTui, ProjectsPane, SessionsPane, LimitsPane, FeedPane]
 
 
-async def test_f2_opens_the_ten_row_settings_screen_from_every_surface() -> None:
-    """One key, five processes, the same ten settings plus Back (BL-057).
+async def test_f2_opens_the_settings_screen_from_every_surface() -> None:
+    """One key, five processes, the same Settings rows plus Back (BL-057).
 
-    Six since limit-lifecycle sub-plan 2 added the resume switch, seven since sub-plan 3 added
-    Cursor's limits switch, eight since workflow-rollover sub-plan 2 added auto-rollover, nine
-    since restart-resume added its switch, and ten with Codex launch permissions."""
+    Started with ten rows for the then-current settings; OpenCode's remote control, limits
+    source, early reset and restart rows brought the shared list to thirteen, and this test
+    asserts the rendered list equals `SETTINGS_ROWS` rather than restating each addition."""
     from textual.widgets import OptionList
 
     from remote_agents.adapters.tui.screens.settings import SETTINGS_ROWS, SettingsScreen
@@ -527,7 +527,7 @@ async def test_f2_opens_the_ten_row_settings_screen_from_every_surface() -> None
             choices = app.screen.query_one("#choices", OptionList)
             drawn = [choices.get_option_at_index(index).id for index in range(choices.option_count)]
             assert drawn == list(SETTINGS_ROWS), f"{surface.__name__} drew {drawn}"
-            assert len(drawn) == 11
+            assert len(drawn) == 13
 
             await pilot.press("escape")
             await pilot.pause()
@@ -1064,6 +1064,11 @@ async def test_settings_from_a_right_hand_console_pane_opens_in_the_projects_pan
 )
 async def test_fresh_verifies_both_sessions_before_ending_the_named_source(failure, monkeypatch):
     source, successor = _record(), _record(ordinal=2)
+    # As the lifecycle hands it over: under the project's opaque id, not its name.
+    successor = replace(
+        successor,
+        display=SessionDisplayIdentity(str(successor.project_id), "claude", "regular", 2),
+    )
     from remote_agents.ports.session_store import FreshOrigin
 
     folder = Path("/fixture/planning")
@@ -1119,7 +1124,8 @@ async def test_fresh_verifies_both_sessions_before_ending_the_named_source(failu
             message = flash.await_args.args[0]
             assert source.display.rendered in message
             if failure != "source-busy":
-                assert successor.display.rendered in message
+                assert _record(ordinal=2).display.rendered in message
+                assert str(successor.project_id) not in message
 
 
 @pytest.mark.parametrize("surface", [ProjectsPane, SessionsPane, FeedPane])

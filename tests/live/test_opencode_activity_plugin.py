@@ -46,6 +46,7 @@ from pathlib import Path
 
 import pytest
 from native_isolation import opencode_command, owner_opencode_login
+from opencode_roster import put_on_roster
 
 from remote_agents.adapters.agents.registry import install_agent_hooks, remove_agent_hooks
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks
@@ -219,6 +220,8 @@ def _run_opencode(
         if managed := environment.get(SESSION_ID_VARIABLE):
             root = opencode_session_id(managed)
             environment = environment | {"REMOTE_AGENTS_OPENCODE_SESSION": root}
+            spool = workspace.parent / "activity"
+            put_on_roster(spool, workspace, {SessionId.parse(managed): root})
             options.extend(("--session", root))
     try:
         completed = subprocess.run(
@@ -278,11 +281,10 @@ def test_a_managed_opencode_turn_spools_its_own_completion(tmp_path: Path) -> No
     assert completions, f"no completion among {[one.kind for one in activities]}"
     for activity in activities:
         assert activity.session_id == str(session_id)
-    # `detail is None` is the assertion, not an omission. `session.idle` carries one field and
-    # that field is OpenCode's own session id, so a completion from this source can never carry
-    # the agent's words -- a property of the event, not a parser waiting to be widened. A detail
-    # arriving here would mean the spool had started reading something nobody licensed.
-    assert all(one.detail is None for one in activities)
+    # v1 `session.idle` carries no words; v2 `session.execution.succeeded` carries the turn's
+    # bounded final text (Task 3.1). No non-completion activity carries a detail in either.
+    assert all(one.detail is None for one in activities if one.kind is not ActivityKind.COMPLETED)
+    assert all(one.detail is None or one.detail == "spooled" for one in completions), completions
 
 
 def _opencode_session_ids(data_home: Path) -> set[str]:

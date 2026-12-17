@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from html import escape
 from math import ceil
@@ -33,6 +34,15 @@ from remote_agents.adapters.telegram.presenters import (
 from remote_agents.adapters.telegram.screen import ScreenActions
 from remote_agents.adapters.telegram.screen import reply_arguments as _reply_arguments
 from remote_agents.adapters.telegram.stops import CONFIRMED_FORCE, StopController
+from remote_agents.application.ask_text import (
+    ASK_TEXT_LIMIT,
+    PERMISSION_CHANGED,
+    PERMISSION_GRANT_UNSHOWN,
+    PERMISSION_LABELS,
+    PERMISSION_TOO_LONG,
+    PERMISSION_UNCONFIRMED,
+    whole_request,
+)
 from remote_agents.application.commands import (
     AnswerHookReviewCommand,
     AnswerTrustCommand,
@@ -41,6 +51,13 @@ from remote_agents.application.commands import (
     RemoteControlCommand,
 )
 from remote_agents.application.errors import SessionNotFoundError, StopNotPermittedError
+from remote_agents.application.pane_reconnect import (
+    RECONNECT_WARNING,
+    STUCK_PANE,
+    ReconnectOutcome,
+    reconnect_offered,
+    reconnect_sentence,
+)
 from remote_agents.application.permission_apply import permission_state_line
 from remote_agents.application.permission_presets import (
     LIVE_CHOICES,
@@ -53,15 +70,20 @@ from remote_agents.application.session_actions import (
     ACTION_LABELS,
     CANCEL_ROLLOVER,
     FORCE,
+    INTERRUPT_LABEL,
     NOTE_ROLLOVER,
+    RECONNECT_LABEL,
     REMOTE_CONTROL_LABELS,
     ROLLOVER,
     ROLLOVER_ACTION_LABELS,
+    InterruptOutcome,
     RemoteControlDirection,
     StopFailure,
     available_actions,
     decline_trust_available,
     explain_state,
+    interrupt_offered,
+    interrupt_sentence,
     message_available,
     pane_is_attachable,
     remote_control_available,
@@ -71,6 +93,14 @@ from remote_agents.application.session_actions import (
     remote_control_target,
     trust_available,
 )
+from remote_agents.application.session_form import (
+    MAX_ANSWER_CHARS,
+    QUESTION_CHANGED,
+    answerable_form,
+    form_exact,
+    settles_inline,
+)
+from remote_agents.application.session_queue import QueueEntry, QueueMutation, queue_sentence
 from remote_agents.application.session_views import (
     LimitRow,
     RolloverMark,
@@ -84,6 +114,7 @@ from remote_agents.application.session_views import (
     limit_rows,
     owner_dialog,
     rollover_marks,
+    server_line,
     session_lines,
     session_row_parts,
     state_emoji,
@@ -102,6 +133,7 @@ from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.trust import TrustState
 from remote_agents.domain.trust import answerable as trust_answerable
+from remote_agents.ports.agent_control import PermissionAnswer
 from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, ContextWindow, LimitsAbsence
 from remote_agents.ports.hook_review import HookAnswer
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
@@ -116,6 +148,88 @@ from remote_agents.ports.session_store import FreshOrigin
 from remote_agents.ports.terminal import PromptReason, RemoteControlRefused
 
 _LOG = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class FormProgress:
+    """One form being answered, field by field, from a chat.
+
+    Held in memory beside the answer bindings and for the same reason: it describes what the
+    owner has seen and chosen, and a restart forgets it rather than replaying a half-finished
+    form into a session that has moved on.
+    """
+
+    owner_user_id: int
+    session_value: str
+    form_id: str
+    exact: tuple
+    answers: dict[str, str]
+    index: int
+    page: int = 0
+    revision: int = 0
+
+    def advanced(self, *, answers=None, index=None, page=None) -> FormProgress:
+        return replace(
+            self,
+            answers=self.answers if answers is None else answers,
+            index=self.index if index is None else index,
+            page=self.page if page is None else page,
+            revision=self.revision + 1,
+        )
+
+
+def _queue_preview(text: str) -> str:
+    """One short line of a queued message, for a button that cannot hold the whole of it.
+
+    The button carries an opaque handle and never the text; this is only what the owner reads
+    to tell two queued messages apart.
+    """
+    line = " ".join(str(text).split())
+    return line if len(line) <= 24 else line[:23] + "…"
+
+
+@dataclass(frozen=True)
+class AskBinding:
+    """What one press of an answer button is allowed to settle, fixed when it was drawn.
+
+    The button carries an opaque handle and nothing else, so a callback row in SQLite holds no
+    request data. This is the data: the owner it was drawn for, the session, the request's own
+    identity and the exact payload -- resources, save rules, field keys and option values, in
+    order -- that the owner was shown. A press that finds a different payload at the server is
+    refused, which is the difference between answering what was displayed and answering
+    whatever replaced it.
+    """
+
+    owner_user_id: int
+    session_value: str
+    kind: str
+    request_id: str
+    exact: tuple
+    chosen: tuple = ()
+
+
+#: How many drawn answers one process remembers. A handful per running session is the ordinary
+#: case; the bound is what keeps a long-lived bot from growing a map nothing prunes.
+_ASK_BINDINGS_MAX = 256
+
+#: How many options one page of a form field shows.
+_FORM_OPTIONS_PER_PAGE = 8
+
+#: What one approval view may carry. Beyond it the message cannot show the request faithfully,
+#: and an action nobody can read is not one this surface offers.
+_ASK_TEXT_LIMIT = ASK_TEXT_LIMIT
+
+
+#: What each answer is called on its button and in the sentence that replaces it -- one word for
+#: both, so a press and its outcome cannot disagree.
+ASK_LABELS = {answer.value: label for answer, label in PERMISSION_LABELS.items()}
+
+#: The callback actions that settle a pending permission request, and the answer each means.
+ASK_CALLBACKS = {
+    "session.ask.once": PermissionAnswer.ONCE,
+    "session.ask.always": PermissionAnswer.ALWAYS,
+    "session.ask.reject": PermissionAnswer.REJECT,
+}
 
 _GROUP_TITLES: dict[StateGroup, str] = {
     StateGroup.ACTIVE: "ACTIVE",
@@ -144,6 +258,10 @@ _RELAY_REASON_WORDS: dict[PromptReason, str] = {
     PromptReason.BUSY_ON_SCREEN: "the agent is working",
     PromptReason.COMPOSING: "the agent's input already holds text",
     PromptReason.DIALOG: "the agent is asking a question",
+    PromptReason.STUCK_PANE: (
+        "the pane is stuck on a question that is no longer waiting; open the session and choose "
+        "Reconnect"
+    ),
     PromptReason.UNRECOGNISED: "the agent's screen wasn't recognised",
     PromptReason.DRAFT_NOT_SEEN: "the text never showed in the input, so Enter wasn't pressed",
     PromptReason.MENU: "the agent's command menu couldn't confirm that / command",
@@ -256,6 +374,7 @@ class SessionScreens(ScreenActions):
     _inspection_result: Callable[[str], Awaitable[InspectionResult | None]]
     _listed_records: Callable[[], Awaitable[tuple[SessionRecord, ...]]]
     _record: Callable[[str], Awaitable[SessionRecord | None]]
+    _named: Callable[[tuple[SessionRecord, ...]], Awaitable[tuple[SessionRecord, ...]]]
     _session_name: Callable[[str], Awaitable[str]]
     glyphs: Mapping[str, str]
     profiles: tuple[ProfileAvailability, ...]
@@ -264,6 +383,8 @@ class SessionScreens(ScreenActions):
     relayable: frozenset[str]
     session_page_size: int
     stops: StopController
+    ask_bindings: dict[str, AskBinding]
+    form_progress: dict[str, FormProgress]
 
     async def _sessions_reply(
         self,
@@ -571,6 +692,151 @@ class SessionScreens(ScreenActions):
             )
         if relay_row:
             buttons.append(tuple(relay_row))
+        # The agent's own queue (measured inbox), listed separately from the local one and
+        # labelled with the provider's delivery word: these are items the agent holds, and
+        # cancelling one goes through its server rather than through this project's store.
+        queued = await self.backend.sessions.queued(record.session_id)
+        # A replacement removes before it enqueues, and a removal while a turn runs cannot be
+        # told from a delivery -- so the row is offered only when no turn is running, which is
+        # the one condition under which the removal can only have been our cancel.
+        turn_running, _started = await self._turn(record)
+        idle = not turn_running
+        queue_block = ""
+        if queued:
+            lines = ["", "", "<b>Waiting in the agent's queue</b>"]
+            queue_row: list[Button] = []
+            replace_row: list[Button] = []
+            for entry in queued:
+                preview = _queue_preview(entry.text)
+                lines.append(f"• {escape(preview)} <i>({escape(entry.delivery)})</i>")
+                binding = AskBinding(
+                    owner_user_id=self.owner_user_id,
+                    session_value=session_value,
+                    kind="queue",
+                    request_id=entry.item_id,
+                    exact=(entry.delivery, entry.text),
+                )
+                handle = self._bind(binding)
+                queue_row.append(
+                    Button(
+                        f"✕ {preview}",
+                        self._callback("session.queue.cancel", handle, mutation=True),
+                    )
+                )
+                if entry.replaceable and idle and not replace_row:
+                    replace_row.append(
+                        Button(
+                            "✎ Replace it",
+                            self._callback("session.queue.replace", handle),
+                        )
+                    )
+            if queue_row:
+                buttons.append(tuple(queue_row))
+            if replace_row:
+                buttons.append(tuple(replace_row))
+            queue_block = "\n".join(lines)
+        # **A permission request answered from the chat.** Only where the provider's server can
+        # be asked -- a pane-only agent has no route for an answer, and the row would refuse
+        # itself when pressed (DEC-047: the console answers those in the pane it shows). Read
+        # now rather than stored: the answer needs the request's own identifier, and the only
+        # honest source for it is the server at this moment. Mutation tokens, because a
+        # replayed answer would settle whatever ask is pending *next*.
+        pending_permission = None
+        pending_form = None
+        ask_block = ""
+        if record.state is SessionState.RUNNING:
+            pending_permission = await self.backend.sessions.pending_permission(record.session_id)
+            if pending_permission is None:
+                pending_form = await self.backend.sessions.pending_form(record.session_id)
+        if pending_permission is not None:
+            # The approval view: the request's own text, whole. A surface that shows a preview
+            # and then authorises the whole thing is asking for a decision nobody made.
+            shown = whole_request(pending_permission.resources, _ASK_TEXT_LIMIT)
+            if shown is None:
+                ask_block = f"\n\n<b>Permission request</b>\n{PERMISSION_TOO_LONG}"
+            else:
+                grants = whole_request(pending_permission.save, _ASK_TEXT_LIMIT)
+                lines = ["", "", "<b>Permission request</b>", f"<code>$ {escape(shown)}</code>"]
+                if grants is not None and pending_permission.save:
+                    lines.append(f"Always allow would permit: <code>{escape(grants)}</code>")
+                ask_block = "\n".join(lines)
+                binding = AskBinding(
+                    owner_user_id=self.owner_user_id,
+                    session_value=session_value,
+                    kind="permission",
+                    request_id=pending_permission.request_id,
+                    exact=(pending_permission,),
+                )
+                handle = self._bind(binding)
+                buttons[:0] = [
+                    tuple(
+                        Button(
+                            ASK_LABELS[choice],
+                            self._callback(f"session.ask.{choice}", handle, mutation=True),
+                        )
+                        for choice in ("once", "always", "reject")
+                        if choice != "always" or grants is not None
+                    )
+                ]
+        elif pending_form is not None:
+            # **A form is answered as a whole.** One field that a button can settle keeps its
+            # inline row; anything else opens the paged flow, because a field the owner never
+            # saw must not be settled by the first one.
+            if pending_form.question is not None:
+                ask_block = f"\n\n<b>Question</b>\n{escape(pending_form.question)}"
+            # Four is what fits the inline row legibly; a fifth option would be hidden there
+            # with no sign it exists, so a wider field opens the paged flow instead.
+            single = (
+                len(pending_form.fields) == 1
+                and settles_inline(pending_form.fields[0])
+                and len(pending_form.fields[0].options) <= 4
+            )
+            if single:
+                field = pending_form.fields[0]
+                exact = form_exact(pending_form)
+                buttons[:0] = [
+                    tuple(
+                        Button(
+                            option.label,
+                            self._bind_callback(
+                                "session.form",
+                                AskBinding(
+                                    owner_user_id=self.owner_user_id,
+                                    session_value=session_value,
+                                    kind="form",
+                                    request_id=pending_form.form_id,
+                                    exact=exact,
+                                    chosen=(index, option.value),
+                                ),
+                            ),
+                        )
+                        for index, option in enumerate(field.options[:4])
+                    )
+                ]
+            else:
+                buttons[:0] = [
+                    (
+                        Button(
+                            "Answer question",
+                            self._callback("session.form.open", session_value),
+                        ),
+                    )
+                ]
+            cancel = AskBinding(
+                owner_user_id=self.owner_user_id,
+                session_value=session_value,
+                kind="form-cancel",
+                request_id=pending_form.form_id,
+                exact=form_exact(pending_form),
+            )
+            buttons[:0] = [
+                (
+                    Button(
+                        "Dismiss question",
+                        self._callback("session.form.cancel", self._bind(cancel), mutation=True),
+                    ),
+                )
+            ]
         # Rollover now / Rollover with a note / Cancel rollover (DEC-046, DEC-115, BL-119):
         # exactly what the shared policy
         # offers over the switch and this session's open rollover, read through
@@ -668,6 +934,24 @@ class SessionScreens(ScreenActions):
         # pane's output. No state offers more than two stops, so the row stays legible; force
         # is last because `available_actions` puts it last.
         stops: list[Button] = []
+        # Interrupt first, and only while a turn is verified running *and its start time is
+        # known*: that time is what the press is bound to, so a stale control cannot stop a
+        # turn that began after the one it showed.
+        turn_running, turn_started = await self._turn(record)
+        if interrupt_offered(record.state, turn_running, turn_started):
+            binding = AskBinding(
+                owner_user_id=self.owner_user_id,
+                session_value=session_value,
+                kind="interrupt",
+                request_id="interrupt",
+                exact=(str(turn_started),),
+            )
+            stops.append(
+                Button(
+                    INTERRUPT_LABEL,
+                    self._callback("session.interrupt", self._bind(binding), mutation=True),
+                )
+            )
         for action in available_actions(record.state, record.orphan_provenance):
             token = self.stops.offer(
                 record.session_id,
@@ -693,6 +977,8 @@ class SessionScreens(ScreenActions):
         if attachable:
             origin = await self.backend.sessions.fresh_origin(record.session_id)
             source = await self.backend.sessions.fresh_source(origin.source) if origin else None
+            if source is not None:
+                (source,) = await self._named((source,))
             if source is not None and source.closed:
                 facts.append(("original", f"{source.display.rendered} already closed."))
             if source is not None and source.state in {
@@ -769,6 +1055,9 @@ class SessionScreens(ScreenActions):
         if marked is not None:
             facts.append(("context", marked))
         facts.extend(git_facts(await self._git_read(record)))
+        server = server_line(self._shared_server(record))
+        if server is not None:
+            facts.append(("server", server))
         if remote_control_available(record):
             facts.append(
                 (
@@ -789,15 +1078,50 @@ class SessionScreens(ScreenActions):
         # under their own label: a claim, not a fact (BL-122). Escaped like every line here.
         said = (await self._agent_said((record,))).get(str(record.session_id))
         said_line = "" if said is None else f"\n{escape(said)}"
-        return self._message(
+        detail = (
             f"<b>{escape(parts.identity)}</b> #{parts.sequence}\n"
             f"<code>{state_emoji(record.state)} {escape(parts.state)} · {parts.age}</code>\n"
             f"{_state_explanation(record.state, record.orphan_provenance)}"
-            f"{fact_lines}{said_line}",
+            f"{fact_lines}{said_line}{queue_block}"
+        )
+        if (
+            pending_permission is None
+            and pending_form is None
+            and await reconnect_offered(self.backend.pane_reconnect, record)
+        ):
+            ask_block = f"\n\n<b>Pane stuck</b>\n{escape(STUCK_PANE)}"
+            buttons.insert(
+                0, (Button(RECONNECT_LABEL, self._callback("session.reconnect", session_value)),)
+            )
+        if ask_block and bounded_text(detail + ask_block) != detail + ask_block:
+            return self._message(
+                "Open the pane to review the complete request.",
+                back=self._sessions_back(),
+                back_label=_BACK_TO_SESSIONS,
+            )
+        return self._message(
+            detail + ask_block,
             tuple(buttons),
             back=self._sessions_back(),
             back_label=_BACK_TO_SESSIONS,
         )
+
+    def _bind(self, binding: AskBinding) -> str:
+        """Remember one drawn answer under an opaque handle, and return the handle.
+
+        Bounded: the oldest handle is dropped when the map is full, so a long-lived process
+        does not grow one entry per ask it ever drew. A dropped handle is simply unknown when
+        pressed, which is the same honest answer as never having drawn it.
+        """
+        if len(self.ask_bindings) >= _ASK_BINDINGS_MAX:
+            self.ask_bindings.pop(next(iter(self.ask_bindings)), None)
+        handle = secrets.token_urlsafe(16)
+        self.ask_bindings[handle] = binding
+        return handle
+
+    def _bind_callback(self, action: str, binding: AskBinding) -> str:
+        """A callback token for an answer whose binding is the handle rather than a value."""
+        return self._callback(action, self._bind(binding), mutation=True)
 
     @staticmethod
     def _fresh_permissions(origin: FreshOrigin) -> str:
@@ -863,6 +1187,7 @@ class SessionScreens(ScreenActions):
                     if not source.closed or successor is None:
                         raise ValueError("The original is no longer available. Open Sessions.")
                     detail = await self._detail_reply(str(successor.session_id), message_id)
+                    source, successor = await self._named((source, successor))
                     await publish(
                         RenderedMessage(
                             f"Original {escape(source.display.rendered)} already closed. "
@@ -896,7 +1221,8 @@ class SessionScreens(ScreenActions):
             await sessions.close_fresh_predecessor(source, successor, origin.folder)
         except Exception as error:
             _LOG.info("Fresh could not finish", exc_info=True)
-            names = [r.display.rendered for r in (source, successor) if r is not None]
+            pair = await self._named(tuple(r for r in (source, successor) if r is not None))
+            names = [record.display.rendered for record in pair]
             details = " · ".join(escape(name) for name in names)
             await publish(
                 self._message(
@@ -908,6 +1234,7 @@ class SessionScreens(ScreenActions):
             )
             return
         detail = await self._detail_reply(str(successor.session_id), message_id)
+        (source,) = await self._named((source,))
         try:
             await publish(
                 RenderedMessage(
@@ -1166,6 +1493,598 @@ class SessionScreens(ScreenActions):
             self._message(escape(said), back=back, back_label="Back to session")
         )
 
+    # -- a form, field by field -----------------------------------------------------------
+
+    async def _form_open(self, session_value: str) -> RenderedMessage:
+        """Start answering this session's form, or say why this surface cannot."""
+        back = self._callback("session.detail", session_value)
+        try:
+            session_id = SessionId.parse(session_value)
+        except ValueError:
+            return self._message(
+                "That action is no longer available.", back=back, back_label="Back"
+            )
+        form = await self.backend.sessions.pending_form(session_id)
+        if form is None:
+            return self._message(
+                "Nothing is waiting for an answer on that session any more.",
+                back=back,
+                back_label="Back",
+            )
+        if not answerable_form(form):
+            # A multi-select field has no single keyed answer, and a field with neither
+            # options nor a typed route has nothing this surface knows how to fill. Both are
+            # answered in the pane rather than guessed at here.
+            return self._message(
+                "This question needs typing or several values, so answer it in the pane.",
+                back=back,
+                back_label="Back",
+            )
+        if len(self.form_progress) >= _ASK_BINDINGS_MAX:
+            self.form_progress.pop(next(iter(self.form_progress)), None)
+        handle = secrets.token_urlsafe(16)
+        self.form_progress[handle] = FormProgress(
+            owner_user_id=self.owner_user_id,
+            session_value=session_value,
+            form_id=form.form_id,
+            exact=form_exact(form),
+            answers={},
+            index=0,
+        )
+        return await self._form_render(handle)
+
+    async def _form_render(self, handle: str) -> RenderedMessage:
+        """Draw the field the owner is on, with its options and the way onward."""
+        progress = self.form_progress.get(handle)
+        if progress is None:
+            return self._message("That question is no longer open. Refresh the session.")
+        try:
+            session_id = SessionId.parse(progress.session_value)
+        except ValueError:
+            return self._message("That action is no longer available.")
+        form = await self.backend.sessions.pending_form(session_id)
+        if form is None or form_exact(form) != progress.exact:
+            self.form_progress.pop(handle, None)
+            return self._message(QUESTION_CHANGED)
+        index = max(0, min(progress.index, len(form.fields) - 1))
+        field = form.fields[index]
+        lines = [
+            f"<b>Question {index + 1} of {len(form.fields)}</b>",
+        ]
+        if field.title is not None:
+            lines.append(f"<b>{escape(field.title)}</b>")
+        if field.description is not None:
+            lines.append(escape(field.description))
+        chosen = progress.answers.get(field.key)
+        rows: list[tuple[Button, ...]] = []
+        # **Every option is reachable.** The first version drew only the first eight, which hid
+        # a ninth (or a fifth, on the inline path) with no sign that it existed. Options are
+        # paged instead, and the page is part of the progress so a press binds the option that
+        # page showed.
+        pages = max(1, (len(field.options) + _FORM_OPTIONS_PER_PAGE - 1) // _FORM_OPTIONS_PER_PAGE)
+        page = max(0, min(progress.page, pages - 1))
+        start = page * _FORM_OPTIONS_PER_PAGE
+        for position in range(start, min(start + _FORM_OPTIONS_PER_PAGE, len(field.options))):
+            option = field.options[position]
+            mark = "• " if chosen == option.value else ""
+            words = option.label
+            if option.description:
+                # Beside the press rather than elsewhere on the page: the explanation belongs
+                # to the choice the owner is about to make, and a line separated from its
+                # button is one the owner can pair with the wrong one.
+                words = f"{words} — {option.description}"
+            rows.append(
+                (
+                    Button(
+                        f"{mark}{words}",
+                        self._callback(f"session.form.pick.{position}", handle),
+                    ),
+                )
+            )
+        if pages > 1:
+            pager: list[Button] = []
+            if page > 0:
+                pager.append(
+                    Button("‹ Previous page", self._callback("session.form.page.back", handle))
+                )
+            if page + 1 < pages:
+                pager.append(
+                    Button("Next page ›", self._callback("session.form.page.next", handle))
+                )
+            if pager:
+                rows.append(tuple(pager))
+        if field.custom:
+            # The provider offered a typed answer for this field, so the surface offers the
+            # route to it. What is typed is bound to *this* field: the text step carries the
+            # handle and the field index, and the answer is re-checked against the form that
+            # is still pending when it arrives.
+            rows.append(
+                (
+                    Button(
+                        "Type your own answer",
+                        self._callback("session.form.type", f"{handle}:{index}"),
+                    ),
+                )
+            )
+        navigation: list[Button] = []
+        if index > 0:
+            navigation.append(Button("‹ Back", self._callback("session.form.back", handle)))
+        if index + 1 < len(form.fields):
+            navigation.append(Button("Next ›", self._callback("session.form.next", handle)))
+        else:
+            navigation.append(Button("Review", self._callback("session.form.review", handle)))
+        rows.append(tuple(navigation))
+        rows.append((Button("Dismiss question", self._callback("session.form.dismiss", handle)),))
+        return self._message(
+            "\n".join(lines),
+            tuple(rows),
+            back=self._callback("session.detail", progress.session_value),
+            back_label="‹ Back to session",
+        )
+
+    async def _form_pick(self, handle: str, position: int) -> RenderedMessage:
+        """Record one choice for the field on screen, after re-checking the whole form."""
+        progress = self.form_progress.get(handle)
+        if progress is None:
+            return self._message("That question is no longer open. Refresh the session.")
+        try:
+            session_id = SessionId.parse(progress.session_value)
+        except ValueError:
+            return self._message("That action is no longer available.")
+        form = await self.backend.sessions.pending_form(session_id)
+        if form is None or form_exact(form) != progress.exact:
+            self.form_progress.pop(handle, None)
+            return self._message(QUESTION_CHANGED)
+        field = form.fields[progress.index]
+        if position >= len(field.options):
+            return await self._form_render(handle)
+        answers = dict(progress.answers)
+        answers[field.key] = field.options[position].value
+        last = progress.index + 1 == len(form.fields)
+        self.form_progress[handle] = progress.advanced(
+            answers=answers, index=min(progress.index + 1, len(form.fields) - 1), page=0
+        )
+        return await self._form_review(handle) if last else await self._form_render(handle)
+
+    async def _form_typed(self, payload: str, value: str) -> RenderedMessage:
+        """Record a typed answer for the field the owner was on, if that is still the field.
+
+        The text step carries `handle:index`, and everything is re-checked here: the handle
+        must still be open, the form must still be the one that was shown, the owner must still
+        be on that field, and the field must still declare `custom`. Only then is the typed
+        sentence recorded -- as a value for that one field and nothing else. It is never read
+        as a command, a path, a key or input for the pane.
+        """
+        handle, _, position = payload.rpartition(":")
+        progress = self.form_progress.get(handle)
+        if progress is None:
+            return self._message("That question is no longer open. Refresh the session.")
+        try:
+            index = int(position)
+        except ValueError:
+            return self._message("That action is no longer available.")
+        try:
+            session_id = SessionId.parse(progress.session_value)
+        except ValueError:
+            return self._message("That action is no longer available.")
+        form = await self.backend.sessions.pending_form(session_id)
+        if form is None or form_exact(form) != progress.exact:
+            self.form_progress.pop(handle, None)
+            return self._message(QUESTION_CHANGED)
+        if index != progress.index or index >= len(form.fields):
+            return self._message("That field is no longer the one on screen. Nothing was sent.")
+        field = form.fields[index]
+        if not field.custom:
+            return self._message("That field does not take a typed answer. Nothing was sent.")
+        answer = value.strip()
+        if not answer:
+            return self._message("An empty answer was not sent.")
+        if len(answer) > MAX_ANSWER_CHARS:
+            return self._message(
+                f"Use an answer of up to {MAX_ANSWER_CHARS} characters. Nothing was sent."
+            )
+        answers = dict(progress.answers)
+        answers[field.key] = answer
+        last = index + 1 == len(form.fields)
+        self.form_progress[handle] = progress.advanced(
+            answers=answers, index=min(index + 1, len(form.fields) - 1)
+        )
+        return await self._form_review(handle) if last else await self._form_render(handle)
+
+    async def _form_landing(self, payload: str) -> RenderedMessage:
+        """Where abandoning a typed answer puts the owner: the field they were on."""
+        handle, _, _position = payload.rpartition(":")
+        return await self._form_render(handle)
+
+    async def _form_page(self, handle: str, delta: int) -> RenderedMessage:
+        """Turn one page of a field's options, without touching the field or an answer."""
+        progress = self.form_progress.get(handle)
+        if progress is None:
+            return self._message("That question is no longer open. Refresh the session.")
+        self.form_progress[handle] = progress.advanced(page=max(0, progress.page + delta))
+        return await self._form_render(handle)
+
+    async def _form_step(self, handle: str, delta: int) -> RenderedMessage:
+        progress = self.form_progress.get(handle)
+        if progress is None:
+            return self._message("That question is no longer open. Refresh the session.")
+        self.form_progress[handle] = progress.advanced(index=max(0, progress.index + delta), page=0)
+        return await self._form_render(handle)
+
+    async def _form_review(self, handle: str) -> RenderedMessage:
+        """Show every answer before anything is sent. A review, not a submission."""
+        progress = self.form_progress.get(handle)
+        if progress is None:
+            return self._message("That question is no longer open. Refresh the session.")
+        try:
+            session_id = SessionId.parse(progress.session_value)
+        except ValueError:
+            return self._message("That action is no longer available.")
+        form = await self.backend.sessions.pending_form(session_id)
+        if form is None or form_exact(form) != progress.exact:
+            self.form_progress.pop(handle, None)
+            return self._message(QUESTION_CHANGED)
+        missing = [field for field in form.fields if field.key not in progress.answers]
+        if missing:
+            self.form_progress[handle] = progress.advanced(index=form.fields.index(missing[0]))
+            return await self._form_render(handle)
+        lines = ["<b>Review your answers</b>"]
+        for field in form.fields:
+            value = progress.answers[field.key]
+            label = next((option.label for option in field.options if option.value == value), value)
+            lines.append(f"{escape(field.title or field.key)}: <b>{escape(label)}</b>")
+        return self._message(
+            "\n".join(lines),
+            (
+                (
+                    Button(
+                        "Submit answers",
+                        self._callback("session.form.submit", handle, mutation=True),
+                    ),
+                ),
+                # Back from the review returns to the last field, not one before it: the
+                # review is a step of its own, and stepping back from it must land where the
+                # owner can change what they just answered.
+                (Button("‹ Back", self._callback("session.form.reviewback", handle)),),
+                (Button("Dismiss question", self._callback("session.form.dismiss", handle)),),
+            ),
+            back=self._callback("session.detail", progress.session_value),
+            back_label="‹ Back to session",
+        )
+
+    async def _form_submit(self, handle: str) -> RenderedMessage:
+        """Send every answer at once, if the form is still the one that was reviewed."""
+        progress = self.form_progress.pop(handle, None)
+        if progress is None:
+            return self._message("That question is no longer open. Refresh the session.")
+        back = self._callback("session.detail", progress.session_value)
+        if progress.owner_user_id != self.owner_user_id:
+            return self._message("That answer is not yours.", back=back, back_label="Back")
+        try:
+            session_id = SessionId.parse(progress.session_value)
+        except ValueError:
+            return self._message(
+                "That action is no longer available.", back=back, back_label="Back"
+            )
+        form = await self.backend.sessions.pending_form(session_id)
+        if form is None or form_exact(form) != progress.exact:
+            return self._message(
+                QUESTION_CHANGED,
+                back=back,
+                back_label="Back",
+            )
+        if any(field.key not in progress.answers for field in form.fields):
+            return self._message(
+                "Some fields were left unanswered. Nothing was sent.", back=back, back_label="Back"
+            )
+        answered = await self.backend.sessions.answer_form(
+            session_id, form.form_id, dict(progress.answers), expected=form
+        )
+        said = (
+            "Answered."
+            if answered
+            else "The answer was not confirmed. Check the pane before acting again."
+        )
+        return self._message(escape(said), back=back, back_label="Back")
+
+    async def _form_dismiss(self, handle: str) -> RenderedMessage:
+        progress = self.form_progress.pop(handle, None)
+        if progress is None:
+            return self._message("That question is no longer open. Refresh the session.")
+        back = self._callback("session.detail", progress.session_value)
+        try:
+            session_id = SessionId.parse(progress.session_value)
+        except ValueError:
+            return self._message(
+                "That action is no longer available.", back=back, back_label="Back"
+            )
+        if progress.owner_user_id != self.owner_user_id:
+            return self._message("That answer is not yours.", back=back, back_label="Back")
+        form = await self.backend.sessions.pending_form(session_id)
+        if form is None or form_exact(form) != progress.exact:
+            return self._message(
+                "The question changed. Nothing was sent.", back=back, back_label="Back"
+            )
+        cancelled = await self.backend.sessions.cancel_form(
+            session_id, progress.form_id, expected=form
+        )
+        said = (
+            "Dismissed the question."
+            if cancelled
+            else "Dismissal was not confirmed. Check the pane."
+        )
+        return self._message(escape(said), back=back, back_label="Back")
+
+    async def _answer_form(self, handle: str, action: str) -> RenderedMessage:
+        """Settle the form bound to this handle, if it is still the one that was shown."""
+        if action == "session.form.open":
+            return await self._form_open(handle)
+        if action.startswith("session.form.pick."):
+            return await self._form_pick(handle, int(action.rsplit(".", 1)[-1]))
+        if action == "session.form.next":
+            return await self._form_step(handle, 1)
+        if action == "session.form.back":
+            return await self._form_step(handle, -1)
+        if action == "session.form.review":
+            return await self._form_review(handle)
+        if action == "session.form.reviewback":
+            return await self._form_render(handle)
+        if action == "session.form.page.next":
+            return await self._form_page(handle, 1)
+        if action == "session.form.page.back":
+            return await self._form_page(handle, -1)
+        if action == "session.form.submit":
+            return await self._form_submit(handle)
+        if action == "session.form.dismiss":
+            return await self._form_dismiss(handle)
+        # The single-field path, and its dismiss, still carry an answer binding.
+        return await self._answer_form_inline(handle)
+
+    async def _answer_form_inline(self, handle: str) -> RenderedMessage:
+        """The single-field path: one option, one answer, settled immediately."""
+        binding = self.ask_bindings.pop(handle, None)
+        if binding is None:
+            return self._message("That answer is no longer available. Refresh the session.")
+        back = self._callback("session.detail", binding.session_value)
+        if binding.owner_user_id != self.owner_user_id:
+            return self._message("That answer is not yours.", back=back, back_label="Back")
+        try:
+            session_id = SessionId.parse(binding.session_value)
+        except ValueError:
+            return self._message(
+                "That action is no longer available.", back=back, back_label="Back"
+            )
+        pending = await self.backend.sessions.pending_form(session_id)
+        if pending is None or form_exact(pending) != binding.exact:
+            return self._message(
+                QUESTION_CHANGED,
+                back=back,
+                back_label="Back",
+            )
+        if binding.kind == "form-cancel":
+            cancelled = await self.backend.sessions.cancel_form(
+                session_id, pending.form_id, expected=pending
+            )
+            said = (
+                "Dismissed the question."
+                if cancelled
+                else "Dismissal was not confirmed. Check the pane."
+            )
+            return self._message(escape(said), back=back, back_label="Back")
+        index, value = binding.chosen
+        if pending.field_key is None or index >= len(pending.options):
+            return self._message(
+                "That question can only be answered in its pane.", back=back, back_label="Back"
+            )
+        if pending.options[index][0] != value:
+            return self._message(
+                "The options changed since this was shown. Nothing was sent. Refresh the session.",
+                back=back,
+                back_label="Back",
+            )
+        answered = await self.backend.sessions.answer_form(
+            session_id, pending.form_id, {pending.field_key: value}, expected=pending
+        )
+        said = (
+            f"Answered: {escape(pending.options[index][1])}."
+            if answered
+            else "The answer was not confirmed. Check the pane before acting again."
+        )
+        return self._message(said, back=back, back_label="Back")
+
+    async def _answer_ask(self, handle: str, action: str) -> RenderedMessage:
+        """Answer the permission request bound to this handle, once, if it still holds."""
+        binding = self.ask_bindings.pop(handle, None)
+        if binding is None:
+            return self._message("That answer is no longer available. Refresh the session.")
+        back = self._callback("session.detail", binding.session_value)
+        if binding.owner_user_id != self.owner_user_id:
+            return self._message("That answer is not yours.", back=back, back_label="Back")
+        try:
+            session_id = SessionId.parse(binding.session_value)
+        except ValueError:
+            return self._message(
+                "That action is no longer available.", back=back, back_label="Back"
+            )
+        pending = await self.backend.sessions.pending_permission(session_id)
+        if (
+            pending is None
+            or pending.request_id != binding.request_id
+            or (pending,) != binding.exact
+        ):
+            # The request on the server is not the one whose text this handle showed. That is
+            # the whole failure this binding exists for: sending the decision anyway would
+            # approve the replacement, which nobody read.
+            return self._message(
+                PERMISSION_CHANGED,
+                back=back,
+                back_label="Back",
+            )
+        if action == "session.ask.always" and whole_request(pending.save, _ASK_TEXT_LIMIT) is None:
+            return self._message(PERMISSION_GRANT_UNSHOWN, back=back)
+        answer = ASK_CALLBACKS[action]
+        answered = await self.backend.sessions.answer_permission(
+            session_id, binding.request_id, answer, expected=pending
+        )
+        said = (
+            f"Answered: {ASK_LABELS[action.rsplit('.', 1)[-1]]}."
+            if answered
+            else PERMISSION_UNCONFIRMED
+        )
+        return self._message(escape(said), back=back, back_label="Back")
+
+    async def _turn(self, record: SessionRecord) -> tuple[bool, object | None]:
+        """Whether a turn is verified running, and when it started.
+
+        The start time is the turn's identity: the provider's API carries none, and a control
+        that showed turn A must not stop turn B. A pane-only agent, a failed read and an absent
+        marker all answer "nothing to aim", so no control is drawn.
+        """
+        if record.state is not SessionState.RUNNING:
+            return False, None
+        sessions = self.backend.sessions
+        try:
+            running = await sessions.working(record.session_id) is True
+        except Exception:
+            _LOG.debug("whether the session has a running turn could not be read", exc_info=True)
+            return False, None
+        if not running:
+            return False, None
+        try:
+            return True, await sessions.turn_started_at(record.session_id)
+        except Exception:
+            _LOG.debug("when the running turn started could not be read", exc_info=True)
+            return True, None
+
+    async def _interrupt_reply(self, handle: str) -> RenderedMessage:
+        """Interrupt the turn that is running now, and report the provider's own answer.
+
+        One call. The session is left as it is: nothing is stopped, no key is pressed into the
+        pane, and an unsent draft stays where the owner left it (DEC-155).
+        """
+        binding = self.ask_bindings.pop(handle, None)
+        if binding is None or binding.kind != "interrupt":
+            return self._message("That interrupt is no longer available.")
+        session_value = binding.session_value
+        back = self._callback("session.detail", session_value)
+        try:
+            session_id = SessionId.parse(session_value)
+        except ValueError:
+            return self._message(
+                "That action is no longer available.", back=back, back_label="Back"
+            )
+        try:
+            started = datetime.fromisoformat(binding.exact[0])
+        except (ValueError, TypeError):
+            return self._message(
+                "That interrupt is no longer available.", back=back, back_label="Back"
+            )
+        try:
+            outcome = await self.backend.sessions.interrupt(session_id, expected_started_at=started)
+        except Exception:
+            _LOG.exception("interrupting the turn on %s failed", session_id)
+            outcome = InterruptOutcome.UNKNOWN
+        return self._message(
+            escape(interrupt_sentence(outcome)),
+            back=back,
+            back_label="Back to session",
+        )
+
+    async def _reconnect_question(self, session_value: str) -> RenderedMessage:
+        record = await self._record(session_value)
+        if record is None:
+            return self._message("That session is no longer available.", back=self._sessions_back())
+        confirm = self._callback("session.reconnect.confirm", session_value, mutation=True)
+        return self._message(
+            f"<b>Reconnect {escape(record.display.rendered)}?</b>\n{escape(RECONNECT_WARNING)}",
+            (
+                (Button(RECONNECT_LABEL, confirm),),
+                (Button("Cancel", self._callback("session.detail", session_value)),),
+            ),
+        )
+
+    async def _reconnect_reply(self, session_value: str) -> RenderedMessage:
+        """Reopen the stuck pane. The use case checks again before it closes anything."""
+        try:
+            outcome = await self.backend.pane_reconnect.reconnect(SessionId.parse(session_value))
+        except Exception:
+            _LOG.exception("reconnecting the pane of %s failed", session_value)
+            outcome = ReconnectOutcome.UNKNOWN
+        return self._message(
+            escape(reconnect_sentence(outcome)),
+            back=self._callback("session.detail", session_value),
+            back_label="Back to session",
+        )
+
+    async def _queue_cancel_reply(self, handle: str) -> RenderedMessage:
+        """Cancel the provider item this button showed, if it is still that item.
+
+        The binding carries the item's id, delivery and whole text; the use case re-reads the
+        inbox and deletes only when all three still match, so a message the agent delivered at
+        the end of its turn is reported as gone rather than cancelled.
+        """
+        binding = self.ask_bindings.pop(handle, None)
+        if binding is None or binding.kind != "queue":
+            return self._message("That queued message is no longer available.")
+        back = self._callback("session.detail", binding.session_value)
+        if binding.owner_user_id != self.owner_user_id:
+            return self._message("That answer is not yours.", back=back, back_label="Back")
+        try:
+            session_id = SessionId.parse(binding.session_value)
+        except ValueError:
+            return self._message(
+                "That action is no longer available.", back=back, back_label="Back"
+            )
+        entry = QueueEntry(
+            item_id=binding.request_id,
+            delivery=binding.exact[0],
+            text=binding.exact[1],
+        )
+        receipt = await self.backend.sessions.cancel_queued(session_id, entry)
+        return self._message(
+            escape(queue_sentence(receipt)), back=back, back_label="Back to session"
+        )
+
+    async def _queue_replace_text(self, handle: str, text: str) -> RenderedMessage:
+        """Remove the shown item, then hold the typed replacement once.
+
+        A partial result is reported as both halves, and the owner's replacement text is put
+        back into the answer as a code line: the sentence says it was not sent, and the text
+        they wrote stays in the chat to be sent deliberately rather than retyped from memory.
+        """
+        binding = self.ask_bindings.pop(handle, None)
+        if binding is None or binding.kind != "queue":
+            return self._message("That queued message is no longer available.")
+        back = self._callback("session.detail", binding.session_value)
+        if binding.owner_user_id != self.owner_user_id:
+            return self._message("That answer is not yours.", back=back, back_label="Back")
+        try:
+            session_id = SessionId.parse(binding.session_value)
+        except ValueError:
+            return self._message(
+                "That action is no longer available.", back=back, back_label="Back"
+            )
+        entry = QueueEntry(
+            item_id=binding.request_id,
+            delivery=binding.exact[0],
+            text=binding.exact[1],
+        )
+        receipt = await self.backend.sessions.replace_queued(session_id, entry, text)
+        said = escape(queue_sentence(receipt))
+        if receipt.mutation in {
+            QueueMutation.UNCERTAIN,
+            QueueMutation.REMOVED_NOT_REPLACED,
+        }:
+            said += f"\n\nYour replacement:\n<code>{escape(text)}</code>"
+        return self._message(said, back=back, back_label="Back to session")
+
+    async def _queue_landing(self, handle: str) -> RenderedMessage:
+        """Where abandoning a typed replacement puts the owner: the session they were on."""
+        binding = self.ask_bindings.get(handle)
+        if binding is None or binding.kind != "queue":
+            return self._message("That queued message is no longer available.")
+        return await self._detail_reply(binding.session_value)
+
     def _unqueue_reply(self, session_value: str) -> RenderedMessage:
         session_id = SessionId.parse(session_value)
         # Read before cancelling: a claimed message is being typed right now, and removing its
@@ -1294,6 +2213,16 @@ class SessionScreens(ScreenActions):
             return await self.backend.git_summary(record.session_id)
         except Exception:
             logging.getLogger(__name__).debug("git summary read failed", exc_info=True)
+            return None
+
+    def _shared_server(self, record: SessionRecord) -> bool | None:
+        """Whether the session is on a shared agent server; a failed read costs only the fact."""
+        if self.backend.shared_server is None:
+            return None
+        try:
+            return self.backend.shared_server(record)
+        except Exception:
+            logging.getLogger(__name__).debug("the agent server read failed", exc_info=True)
             return None
 
     async def _git_reads(self, records: Sequence[SessionRecord]) -> dict[str, SessionGit]:
@@ -1967,6 +2896,29 @@ class SessionScreens(ScreenActions):
 
         if action == "session.unqueue":
             return _reply_arguments(self._unqueue_reply(entity_id))
+
+        if action in ASK_CALLBACKS:
+            return _reply_arguments(await self._answer_ask(entity_id, action))
+
+        if action == "session.form" or action.startswith("session.form."):
+            return _reply_arguments(await self._answer_form(entity_id, action))
+
+        if action == "session.interrupt":
+            return _reply_arguments(await self._interrupt_reply(entity_id))
+
+        if action == "session.reconnect":
+            return _reply_arguments(await self._reconnect_question(entity_id))
+
+        if action == "session.reconnect.confirm":
+            return _reply_arguments(await self._reconnect_reply(entity_id))
+
+        if action == "session.queue.cancel":
+            return _reply_arguments(await self._queue_cancel_reply(entity_id))
+
+        if action == "session.queue.replace":
+            # Never reached: the action is a guided text entry, opened before dispatch. Kept
+            # out of the chain deliberately so a replayed token cannot skip the typed step.
+            return _reply_arguments(self._message("Send a replacement for that message."))
 
         if action == "session.permissions":
             return _reply_arguments(await self._live_permissions_question(entity_id))

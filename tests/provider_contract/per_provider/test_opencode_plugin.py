@@ -19,16 +19,21 @@ developer-machine allowance and never a hole in the badge.
 
 from __future__ import annotations
 
+import hashlib
+import itertools
 import json
 import shutil
 import subprocess
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+from remote_agents.adapters.agents.hook_identity import RosterEntry, roster_path, write_roster
 from remote_agents.adapters.agents.opencode.plugin import PLUGIN_RELATIVE_PATH, plugin_source
+from remote_agents.production import ProductionPaths
 
 pytestmark = pytest.mark.requires_node
 
@@ -370,7 +375,53 @@ def test_the_handler_called_with_no_argument_does_not_throw(tmp_path: Path) -> N
     assert b"TypeError" not in finished.stderr
 
 
-def test_v2_subscription_routes_only_the_managed_root(tmp_path):
+_V2_HARNESS = """
+import { readFileSync, writeFileSync } from "node:fs";
+const events = JSON.parse(readFileSync("events.json", "utf8"));
+const ctx = { event: { async *subscribe() {
+  for (const event of events) {
+    if (event.roster !== undefined) writeFileSync(process.argv[2], event.roster);
+    else yield event;
+  }
+} } };
+const running = [];
+for (let copy = 0; copy < Number(process.argv[3]); copy += 1) {
+  // A query makes each import its own module, as each load in one service is.
+  const plugin = (await import(`./index.mjs?copy=${copy}`)).default;
+  running.push(plugin.setup(ctx));
+}
+for (const cleanup of running) await cleanup();
+"""
+
+
+def _v2(
+    tmp_path: Path,
+    events: list[dict],
+    managed: tuple[str, ...] = ("ses_root",),
+    *,
+    roster: str | None = None,
+    default_directory: bool = False,
+    copies: int = 1,
+) -> list[dict]:
+    """What the v2 half hands its spool command for `events`, with nothing in its environment."""
+    home = tmp_path / "home"
+    activity = (
+        ProductionPaths.for_home(home).activity_directory
+        if default_directory
+        else tmp_path / "spool"
+    )
+    path = roster_path(activity, "opencode")
+    path.parent.mkdir(parents=True, mode=0o700)
+    if roster is None:
+        write_roster(
+            path,
+            [
+                RosterEntry(f"managed-{n}", "/work", datetime.now(UTC), None, conversation)
+                for n, conversation in enumerate(managed)
+            ],
+        )
+    elif roster:
+        path.write_text(roster, encoding="utf-8")
     records = tmp_path / "records"
     command = [
         sys.executable,
@@ -378,33 +429,172 @@ def test_v2_subscription_routes_only_the_managed_root(tmp_path):
         "import sys; open(sys.argv[1], 'ab').write(sys.stdin.buffer.read() + b'\\n')",
         str(records),
     ]
-    module = tmp_path / "index.mjs"
-    module.write_text(plugin_source(command))
-    harness = tmp_path / "probe.mjs"
-    harness.write_text("""
-import plugin from "./index.mjs";
-const events = [
-  ["permission.asked", "ses_unrelated"], ["session.execution.succeeded", "ses_child"],
-  ["session.execution.failed", "ses_root"], ["session.execution.succeeded", "ses_root"],
-  ["permission.asked", "ses_root"]
-];
-const ctx = { event: { async *subscribe() {
-  for (const [type, sessionID] of events)
-    yield {type, data: {sessionID, action: "shell", resources: ["private fixture"]}};
-}}};
-const cleanup = plugin.setup(ctx);
-if (cleanup) await cleanup();
-""")
-    env = {"HOME": str(tmp_path), "PATH": "/bin:/usr/bin", "REMOTE_AGENTS_SESSION_ID": "managed"}
-    subprocess.run([_node(), harness], env=env, check=True, timeout=10)
-    assert not records.exists()
+    if not default_directory:
+        command += ["--activity-dir", str(activity)]
+    (tmp_path / "index.mjs").write_text(plugin_source(command), encoding="utf-8")
+    (tmp_path / "probe.mjs").write_text(_V2_HARNESS, encoding="utf-8")
+    (tmp_path / "events.json").write_text(json.dumps(events), encoding="utf-8")
     subprocess.run(
-        [_node(), harness],
-        env=env | {"REMOTE_AGENTS_OPENCODE_SESSION": "ses_root"},
+        [_node(), "probe.mjs", str(path), str(copies)],
+        cwd=tmp_path,
+        env={"HOME": str(home), "PATH": "/bin:/usr/bin"},
         check=True,
-        timeout=10,
+        timeout=60,
     )
-    assert [json.loads(row) for row in records.read_text().splitlines()] == [
-        {"hook_event_name": "session.idle", "session_id": "ses_root"},
-        {"hook_event_name": "permission.asked", "permission": "shell"},
+    if not records.exists():
+        return []
+    return [json.loads(row) for row in records.read_text(encoding="utf-8").splitlines()]
+
+
+_numbers = itertools.count(1)
+
+
+def _wire(kind: str, session: str = "ses_root", **data: object) -> dict:
+    """One v2 event in its measured shape: an `evt_` id on top, the session inside `data`."""
+    inside = (
+        {"form": {"sessionID": session} | data}
+        if kind == "form.created"
+        else {"sessionID": session} | data
+    )
+    return {"id": f"evt_{next(_numbers):026d}", "type": kind, "data": inside}
+
+
+def _turn(session: str, words: str) -> list[dict]:
+    return [
+        _wire("session.execution.started", session),
+        _wire("session.text.ended", session, text=words),
+        _wire("session.execution.succeeded", session),
     ]
+
+
+def test_v2_delivers_each_licensed_event_with_its_id_and_its_conversation(tmp_path: Path) -> None:
+    ask = _wire("permission.asked", action="shell", resources=["private fixture"])
+    form = _wire("form.created", fields=[{"description": "Which target?", "title": "Target"}])
+    turn = _turn("ses_root", "the final words")
+    interrupted = [
+        _wire("session.execution.started"),
+        _wire("session.execution.interrupted"),
+        _wire("session.execution.succeeded"),
+    ]
+    failed = [_wire("session.execution.started"), _wire("session.execution.failed")]
+
+    delivered = _v2(
+        tmp_path, [*interrupted, *failed, *turn, _wire("session.execution.succeeded"), ask, form]
+    )
+
+    def record(event: dict, **extra: object) -> dict:
+        named = {"hook_event_name": event["type"], "session_id": "ses_root"}
+        return named | {"event_id": event["id"]} | extra
+
+    assert delivered == [
+        record(interrupted[0]),
+        record(interrupted[1]),
+        record(failed[0]),
+        record(failed[1]),
+        record(turn[0]),
+        record(turn[2], detail="the final words"),
+        record(ask, permission="shell", detail="private fixture"),
+        record(form, detail="Which target?"),
+    ]
+
+
+def test_v2_one_copy_sends_each_event_when_a_service_loads_several(tmp_path: Path) -> None:
+    """A send blocks the whole service, so the other copies' sends would stall every session."""
+    turns = [*_turn("ses_root", "first"), *_turn("ses_root", "second")]
+
+    delivered = _v2(tmp_path, turns, copies=3)
+
+    assert [(row["event_id"], row.get("detail")) for row in delivered] == [
+        (turns[0]["id"], None),
+        (turns[2]["id"], "first"),
+        (turns[3]["id"], None),
+        (turns[5]["id"], "second"),
+    ]
+
+
+def test_v2_interleaved_conversations_keep_their_own_words(tmp_path: Path) -> None:
+    """One service runs both, so one turn's text or ending must not reach the other's."""
+    one, two = _turn("ses_one", "words of one"), _turn("ses_two", "words of two")
+    mixed = [one[0], two[0], one[1], two[1], one[2], two[2]]
+
+    delivered = _v2(tmp_path, mixed, ("ses_one", "ses_two"))
+
+    finished = [r for r in delivered if r["hook_event_name"] == "session.execution.succeeded"]
+    assert [(r["session_id"], r["detail"]) for r in finished] == [
+        ("ses_one", "words of one"),
+        ("ses_two", "words of two"),
+    ]
+
+
+def test_v2_a_turn_without_words_does_not_repeat_the_last_ones(tmp_path: Path) -> None:
+    silent = [_wire("session.execution.started"), _wire("session.execution.succeeded")]
+
+    delivered = _v2(tmp_path, [*_turn("ses_root", "old words"), *silent])
+
+    assert [r.get("detail") for r in delivered] == [None, "old words", None, None]
+
+
+def test_v2_spawns_nothing_for_a_conversation_that_is_not_managed(tmp_path: Path) -> None:
+    asks = [_wire("permission.asked", "ses_owner", action="shell", resources=["private"])]
+
+    assert _v2(tmp_path, [*_turn("ses_owner", "private"), *asks]) == []
+
+
+#: Names the conversation, and would be believed at any smaller size.
+_OVERSIZED = '{"sessions": [{"conversation_id": "ses_root"}]}' + " " * 300_000
+
+
+@pytest.mark.parametrize(
+    "roster", ["", "{", "[]", '{"sessions": 1}', '{"sessions": [null]}', _OVERSIZED]
+)
+def test_v2_sends_nothing_beside_a_roster_it_cannot_read(tmp_path: Path, roster: str) -> None:
+    """The empty case is no roster at all: the service has not said whose events these are."""
+    assert _v2(tmp_path, _turn("ses_root", "words"), roster=roster) == []
+
+
+def test_v2_reads_the_roster_again_for_every_event(tmp_path: Path) -> None:
+    """The service is long-lived, and sessions join and leave the roster while it runs."""
+    joined = json.dumps({"sessions": [{"conversation_id": "ses_late"}]})
+    events = [*_turn("ses_late", "before"), {"roster": joined}, *_turn("ses_late", "after")]
+
+    delivered = _v2(tmp_path, events)
+
+    assert [r.get("detail") for r in delivered] == [None, "after"]
+
+
+def test_v2_finds_the_roster_beside_the_spool_its_command_writes_to(tmp_path: Path) -> None:
+    """Without `--activity-dir` both use the service's own directory under the home."""
+    assert len(_v2(tmp_path, _turn("ses_root", "words"), default_directory=True)) == 2
+
+
+def test_v2_forgets_the_oldest_conversation_past_its_bound(tmp_path: Path) -> None:
+    """A service runs for weeks. What it holds per conversation is bounded, not kept for good."""
+    names = tuple(f"ses_{n}" for n in range(257))
+    held = [_wire("session.text.ended", name, text=f"words {name}") for name in names]
+    ends = [_wire("session.execution.succeeded", name) for name in (names[0], names[-1])]
+
+    delivered = _v2(tmp_path, [*held, *ends], names)
+
+    assert [r.get("detail") for r in delivered] == [None, "words ses_256"]
+
+
+def test_v2_a_conversation_in_use_outlasts_the_idle_ones(tmp_path: Path) -> None:
+    names = tuple(f"ses_{n}" for n in range(257))
+    held = [_wire("session.text.ended", name, text=f"words {name}") for name in names]
+    held.insert(256, _wire("session.text.ended", names[0], text="still here"))
+    ends = [_wire("session.execution.succeeded", name) for name in names[:2]]
+
+    delivered = _v2(tmp_path, [*held, *ends], names)
+
+    assert [r.get("detail") for r in delivered] == ["still here", None]
+
+
+def test_the_v1_handler_is_the_one_that_was_measured() -> None:
+    """OpenCode 1 keeps its pane rule, so an edit meant for v2 must not reach this half."""
+    source = plugin_source(["/bin/true"])
+    start = source.index("// Sub-agent sessions, by id.")
+    legacy = source[start : source.index("// The roster beside the spool", start)]
+
+    assert hashlib.sha256(legacy.rstrip().encode()).hexdigest() == (
+        "851ff6737a1075658273b6dfa67ec69aa951a666a0f1a015513ccb3c853b61d2"
+    )

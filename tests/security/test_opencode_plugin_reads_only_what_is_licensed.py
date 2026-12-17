@@ -91,16 +91,23 @@ def _session_idle_branch(code: str) -> str:
     return code[start:] if following == -1 else code[start:following]
 
 
-def test_the_one_licensed_session_id_is_read_only_at_session_idle() -> None:
-    """The amended licence admits `properties.sessionID` on `session.idle` alone. Named once,
-    inside that branch: a read anywhere else (a `permission.asked` payload, say) is the widening
-    the licence still refuses."""
+def test_the_one_licensed_session_id_is_read_only_at_its_two_admitted_places() -> None:
+    """`sessionID` is licensed twice: on v1's `session.idle` branch, and once in the v2 guard
+    that drops every event whose conversation is not a managed session's. Named anywhere else --
+    reading a `permission.asked` payload's session, say -- is the widening the licence still
+    refuses."""
     code = _code(plugin_source(_COMMAND))
 
     legacy, current = code.split("export default {")
     assert legacy.count("sessionID") == 1
-    assert current.count("sessionID") == 1
-    assert "!types.includes(event.type) || event.data?.sessionID !== root" in current
+    # Two reads, both in `sessionOf`: the top-level id every admitted event carries, and the
+    # one a form carries inside `form`. The guard calls `sessionOf` rather than reading either.
+    assert current.count("sessionID") == 2
+    assert "return data.form && data.form.sessionID;" in current
+    assert "return data.sessionID;" in current
+    assert current.count("sessionOf(event)") == 1
+    assert "const root = sessionOf(event);" in current
+    assert "!managed(root)) continue;" in current
     assert "properties.sessionID" in _session_idle_branch(code)
 
 
@@ -131,6 +138,14 @@ def test_the_session_identity_is_read_from_the_environment_and_never_embedded() 
 
     assert "process.env[SESSION_VARIABLE]" in code
     assert 'SESSION_VARIABLE = "REMOTE_AGENTS_SESSION_ID"' in code
+
+
+def test_the_v2_half_reads_no_identity_from_its_environment() -> None:
+    """A shared server carries the environment of whichever pane started it."""
+    current = _code(plugin_source(_COMMAND)).split("export default {")[1]
+
+    assert "process.env" not in current
+    assert "SESSION_VARIABLE" not in current
 
 
 def test_the_generated_file_announces_itself_and_lands_where_it_is_named() -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -43,6 +44,11 @@ async def test_other_profile_live_lifecycle(
         pytest.skip(RUNS_GROK)
     session_id = SessionId.new()
     project_id = ProjectId("qualification")
+    version = None
+    if profile_id == "opencode":
+        version = subprocess.run(
+            [executable, "--version"], capture_output=True, text=True, timeout=30, check=True
+        ).stdout.strip()
     profile = build_launch_profile(
         definition,
         Path(executable),
@@ -52,7 +58,11 @@ async def test_other_profile_live_lifecycle(
             for key in ("HOME", "LANG", "LC_ALL", "PATH", "TERM")
             if key in os.environ
         },
+        version=version,
     )
+    if version is not None and version.startswith("opencode v2."):
+        # Without it OpenCode 2 joins, or starts, the owner's own shared service.
+        assert "--standalone" in profile.argv
     socket = f"remote-agents-test-{session_id.value.hex}"
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "intents")
     terminal = TmuxTerminal(

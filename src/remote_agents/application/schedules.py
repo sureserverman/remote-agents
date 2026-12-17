@@ -338,7 +338,11 @@ class SchedulePass:
                 schedule,
                 now,
                 FireReport(
-                    schedule, FireOutcome.LAUNCH_FAILED, due_at, session_id, reason="not_ready"
+                    schedule,
+                    FireOutcome.LAUNCH_FAILED,
+                    due_at,
+                    session_id,
+                    reason=_failed_because(outcome),
                 ),
             )
         if record.state is SessionState.UNTRUSTED:
@@ -362,6 +366,14 @@ class SchedulePass:
             following = next_fire(schedule.when, max(now, report.fired_at), self._zone())
         await self._store.record_fire(schedule.id, now, report.session_id, following)
         return report
+
+
+def _failed_because(outcome: object) -> str:
+    """Why a launch was recorded FAILED: refused before any pane, or a pane never ready."""
+    hold = getattr(outcome, "server_hold", None)
+    if hold is not None:
+        return f"server_{hold.name.lower()}"
+    return "folder_unavailable" if getattr(outcome, "folder_unavailable", False) else "not_ready"
 
 
 def limit_stopped_in(sessions: object, stops: object) -> Callable[[ProfileId], Awaitable[bool]]:

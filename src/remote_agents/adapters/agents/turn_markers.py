@@ -28,6 +28,8 @@ submit from a nested agent's, which must never win.
 
 `FileFinishedTurns`, under `<activity directory>/finished/`, records which turns of a provider
 that names them (Grok's `promptId`) have already ended, so each completes once.
+`FileClaimedEvents`, under `<activity directory>/events/`, records which events of a provider
+that names those (OpenCode's `evt_` id) have already been taken, so each counts once.
 """
 
 from __future__ import annotations
@@ -45,6 +47,8 @@ TURNS_DIRECTORY = "turns"
 CONVERSATIONS_DIRECTORY = "conversations"
 STARTED_DIRECTORY = "started"
 FINISHED_DIRECTORY = "finished"
+EVENTS_DIRECTORY = "events"
+CONVERSATION_OWNERS_DIRECTORY = "owners"
 
 #: Non-blocking, both: a read-only open of a FIFO planted at a marker's name waits for a writer,
 #: and a hook waiting there hangs the owner's live session. On a regular file it changes nothing.
@@ -155,6 +159,113 @@ class FileTurnMarkers:
             if safe_session_id(entry.name) is not None and _is_regular(entry)
         )
 
+    def adopt(self, source: str, target: str, *, forget_source: bool = True) -> bool:
+        """Copy a live turn marker to its verified successor, preserving mtime and owner.
+
+        The source is kept until the copy is written, durable and verified; a failed write,
+        rename or verification returns False with the source untouched. With `forget_source`
+        false the caller may finish other adoption steps first and then forget the source.
+        """
+        old = safe_session_id(source)
+        new = safe_session_id(target)
+        if old is None or new is None:
+            return False
+        if old == new:
+            return True
+        try:
+            status = os.lstat(self._directory / old)
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+        if not self._is_real_directory():
+            return False
+        if not stat.S_ISREG(status.st_mode) or not self._is_private_owner(status):
+            return False
+        try:
+            descriptor = os.open(self._directory / old, _READ)
+        except OSError:
+            return False
+        try:
+            owner = _owner_of(descriptor)
+            if owner is None and status.st_size:
+                return False
+            raw = os.pread(descriptor, _OWNER_BYTES, 0)
+        except OSError:
+            return False
+        finally:
+            os.close(descriptor)
+        if len(raw) > _OWNER_BYTES:
+            return False
+        temporary = self._directory / f".pending-{os.urandom(6).hex()}"
+        try:
+            created = os.open(temporary, _CREATE | os.O_EXCL, 0o600)
+        except OSError:
+            return False
+        try:
+            try:
+                os.write(created, raw)
+                os.fsync(created)
+                os.utime(
+                    temporary,
+                    ns=(status.st_atime_ns, status.st_mtime_ns),
+                )
+            finally:
+                os.close(created)
+            os.replace(temporary, self._directory / new)
+        except OSError:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            return False
+        try:
+            copied = os.lstat(self._directory / new)
+            target_descriptor = os.open(self._directory / new, _READ)
+            try:
+                copied_owner = _owner_of(target_descriptor)
+                copied_raw = os.pread(target_descriptor, _OWNER_BYTES, 0)
+            finally:
+                os.close(target_descriptor)
+        except OSError:
+            self._discard_copy(new, old)
+            return False
+        if (
+            not stat.S_ISREG(copied.st_mode)
+            or copied.st_mtime_ns != status.st_mtime_ns
+            or copied_raw != raw
+            or copied_owner != owner
+        ):
+            self._discard_copy(new, old)
+            return False
+        if not forget_source:
+            return True
+        return self.forget(old)
+
+    def _is_private_owner(self, status: os.stat_result) -> bool:
+        return status.st_uid == os.geteuid() and stat.S_IMODE(status.st_mode) == 0o600
+
+    def _discard_copy(self, target: str, source: str) -> None:
+        try:
+            os.unlink(self._directory / target)
+        except OSError:
+            pass
+
+    def forget(self, session_id: str) -> bool:
+        """Remove one marker; True when it is already gone or removed, False on failure."""
+        name = safe_session_id(session_id)
+        if name is None:
+            return False
+        if not self._is_real_directory():
+            return True
+        try:
+            os.unlink(self._directory / name)
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+        return True
+
     def listable(self) -> bool:
         return _listable(self._directory)
 
@@ -187,23 +298,23 @@ class FileConversationMarks:
     def __init__(self, activity_directory: Path) -> None:
         self._directory = activity_directory / CONVERSATIONS_DIRECTORY
 
-    def record(self, session_id: str, conversation_id: str) -> None:
+    def record(self, session_id: str, conversation_id: str) -> bool:
         name = safe_session_id(session_id)
         conversation = safe_session_id(conversation_id)
         if name is None or conversation is None:
-            return
+            return False
         directory = open_private_directory(self._directory)
         if directory is None:
-            return
+            return False
         # Every turn's start records its conversation, and it is usually the one already
         # marked: no temporary, no fsync, no rename then (BL-138).
         if _holds(directory / name, conversation):
-            return
+            return True
         temporary = directory / f".pending-{os.urandom(6).hex()}"
         try:
             descriptor = os.open(temporary, _CREATE | os.O_EXCL, 0o600)
         except OSError:
-            return
+            return False
         try:
             try:
                 os.write(descriptor, conversation.encode("ascii"))
@@ -219,6 +330,8 @@ class FileConversationMarks:
                 os.unlink(temporary)
             except OSError:
                 pass
+            return False
+        return self.latest(session_id) == conversation
 
     def latest(self, session_id: str) -> str | None:
         name = safe_session_id(session_id)
@@ -270,6 +383,21 @@ class FileConversationMarks:
             raise UntrustedMark("mark holds no id")
         return owner
 
+    def adopt(self, source: str, target: str, *, forget_source: bool = True) -> bool:
+        """Give the successor the conversation mark, keeping the source until verified."""
+        if source == target:
+            return True
+        conversation = self.latest(source)
+        if conversation is None:
+            return True
+        if not self.record(target, conversation):
+            return False
+        if self.latest(target) != conversation:
+            return False
+        if not forget_source:
+            return True
+        return self.forget(source)
+
     def sessions(self) -> tuple[str, ...]:
         if not _is_real_directory(self._directory):
             return ()
@@ -287,8 +415,84 @@ class FileConversationMarks:
     def listable(self) -> bool:
         return _listable(self._directory)
 
-    def forget(self, session_id: str) -> None:
+    def forget(self, session_id: str) -> bool:
         name = safe_session_id(session_id)
+        if name is None:
+            return False
+        if not _is_real_directory(self._directory):
+            return True
+        try:
+            os.unlink(self._directory / name)
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+        return True
+
+
+class FileConversationOwners:
+    """Which managed session currently owns a conversation's live engine, as one identifier.
+
+    Under `<activity directory>/owners/`, keyed by the provider conversation id. Written by the
+    server adapter that starts or adopts an engine, so a hook in a shared process can still
+    name the newest verified owner when a resume takes over an engine the predecessor started.
+    It holds one managed session id and nothing else; every read uses the marker rules
+    (`O_NOFOLLOW`, non-blocking, regular private file, id shape).
+    """
+
+    def __init__(self, activity_directory: Path) -> None:
+        self._directory = activity_directory / CONVERSATION_OWNERS_DIRECTORY
+
+    def record(self, conversation_id: str, session_id: str) -> bool:
+        name = safe_session_id(conversation_id)
+        owner = safe_session_id(session_id)
+        if name is None or owner is None:
+            return False
+        directory = open_private_directory(self._directory)
+        if directory is None:
+            return False
+        if _holds(directory / name, owner):
+            return True
+        temporary = directory / f".pending-{os.urandom(6).hex()}"
+        try:
+            descriptor = os.open(temporary, _CREATE | os.O_EXCL, 0o600)
+        except OSError:
+            return False
+        try:
+            try:
+                os.write(descriptor, owner.encode("ascii"))
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+            os.replace(temporary, directory / name)
+            return True
+        except OSError:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            return False
+
+    def owner(self, conversation_id: str) -> str | None:
+        name = safe_session_id(conversation_id)
+        if name is None or not _is_real_directory(self._directory):
+            return None
+        try:
+            descriptor = os.open(self._directory / name, _READ)
+        except OSError:
+            return None
+        try:
+            status = os.fstat(descriptor)
+            if status.st_uid != os.geteuid() or stat.S_IMODE(status.st_mode) != 0o600:
+                return None
+            return _owner_of(descriptor)
+        except OSError:
+            return None
+        finally:
+            os.close(descriptor)
+
+    def forget(self, conversation_id: str) -> None:
+        name = safe_session_id(conversation_id)
         if name is None or not _is_real_directory(self._directory):
             return
         try:
@@ -387,28 +591,32 @@ _FINISHED_KEPT_SECONDS = 7 * 24 * 3600
 _PRUNE_EVERY_SECONDS = 3600
 
 
-class FileFinishedTurns:
-    """Which turns have already ended, one empty 0600 file per turn, for Grok's `promptId`.
+class _FileClaims:
+    """Which of a provider's ids have been taken, one empty 0600 file per id.
 
-    Under `<activity directory>/finished/`, named after the session and a digest of the turn
-    id: the provider's id is kept only as that digest, for a week. `first` creates that file
-    exclusively: of two hooks ending the same turn, exactly one is first. Every `OSError`
-    answers "not first", so a failure costs a completion, never a second one. Entries older
-    than a week are pruned, at most once an hour (a `.pruned` stamp), so a completion's hook
-    does not scan the directory every time.
+    Named after the session and a digest of the id: the provider's id is kept only as that
+    digest, for a week. `first` creates that file exclusively: of several hooks taking the same
+    id, exactly one is first. Every `OSError` answers "not first", so a failure costs a record,
+    never a second one. Entries older than a week are pruned, at most once an hour (a `.pruned`
+    stamp), so a hook does not scan the directory every time.
     """
 
-    def __init__(self, activity_directory: Path) -> None:
-        self._directory = activity_directory / FINISHED_DIRECTORY
+    def __init__(self, directory: Path) -> None:
+        self._directory = directory
 
-    def first(self, session_id: str, turn_id: object) -> bool:
+    def first(self, session_id: str, claimed_id: object) -> bool:
         name = safe_session_id(session_id)
-        if name is None or not isinstance(turn_id, str) or not turn_id or len(turn_id) > 256:
+        if (
+            name is None
+            or not isinstance(claimed_id, str)
+            or not claimed_id
+            or len(claimed_id) > 256
+        ):
             return False
         directory = open_private_directory(self._directory)
         if directory is None:
             return False
-        digest = hashlib.sha256(turn_id.encode("utf-8", "replace")).hexdigest()[:32]
+        digest = hashlib.sha256(claimed_id.encode("utf-8", "replace")).hexdigest()[:32]
         try:
             descriptor = os.open(directory / f"{name}.{digest}", _CREATE | os.O_EXCL, 0o600)
         except OSError:
@@ -446,6 +654,24 @@ class FileFinishedTurns:
                     os.unlink(entry.path)
             except OSError:
                 continue
+
+
+class FileFinishedTurns(_FileClaims):
+    """Which turns have already ended, for Grok's `promptId`; under `finished/`."""
+
+    def __init__(self, activity_directory: Path) -> None:
+        super().__init__(activity_directory / FINISHED_DIRECTORY)
+
+
+class FileClaimedEvents(_FileClaims):
+    """Which events have already been counted, for OpenCode's event id; under `events/`.
+
+    One OpenCode server loads the plugin several times and every copy sees every event, so the
+    same event arrives in several hooks at once (measured 2026-12-17: three).
+    """
+
+    def __init__(self, activity_directory: Path) -> None:
+        super().__init__(activity_directory / EVENTS_DIRECTORY)
 
 
 class FileStartedMarks:

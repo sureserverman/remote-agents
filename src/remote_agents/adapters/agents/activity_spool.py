@@ -43,7 +43,9 @@ from typing import IO, TYPE_CHECKING
 
 from remote_agents.adapters.agents.hook_identity import read_roster, resolve, roster_path
 from remote_agents.adapters.agents.turn_markers import (
+    FileClaimedEvents,
     FileConversationMarks,
+    FileConversationOwners,
     FileFinishedTurns,
     FileStartedMarks,
     FileTurnMarkers,
@@ -161,18 +163,16 @@ def spool_agent_event(
     names the session and the environment is not read at all (DEC-126): a provider that runs its
     hooks in a shared daemon hands every hook the environment of whichever pane started that
     daemon, so the variable names the wrong session -- or an ended one, or none. With no roster
-    the variable decides, as it always has. Reading the roster is one `open` that fails on the
+    the variable decides, except for an event that names another conversation than the one the
+    variables do. Reading the roster is one `open` that fails on the
     "not mine" path of every provider the service writes none for.
     """
     try:
         roster = (
             None if hook_name is None else read_roster(roster_path(activity_directory, hook_name))
         )
-        session_id = None
-        if roster is None:
-            session_id = safe_session_id(environment.get(SESSION_ID_VARIABLE))
-            if session_id is None:
-                return 0
+        if roster is None and safe_session_id(environment.get(SESSION_ID_VARIABLE)) is None:
+            return 0
         raw = payload.read(MAXIMUM_PAYLOAD_BYTES + 1)
         document = _document(raw)
         if document is not None:
@@ -184,11 +184,6 @@ def spool_agent_event(
             fields = _fields_in_prefix(raw, _MARKER_FIELDS)
         else:
             return 0
-        if roster is not None:
-            # The folder is compared inside `resolve` and goes no further (DEC-013 clause 2).
-            session_id = resolve(fields.get("session_id"), fields.get("cwd"), roster)
-            if session_id is None:
-                return 0
         # The licence says which event starts a turn and which ends one (BL-131), so it is
         # looked up before either. Accepted cost: a vertical that fails to load no longer ends
         # the marker its turn started; the screen read ends it, as DEC-104 allows.
@@ -203,6 +198,85 @@ def spool_agent_event(
             if recovered is not None:
                 document = fields = recovered
         event = fields.get("hook_event_name")
+        from remote_agents.ports.provider_descriptor import HookIdentity
+
+        session_id = None
+        if roster is None:
+            session_id = safe_session_id(environment.get(SESSION_ID_VARIABLE))
+            if session_id is None:
+                return 0
+            if (
+                found is not None
+                and found.identity is HookIdentity.PAYLOAD_CONVERSATION
+                and isinstance(event, str)
+                and (not found.identity_events or event in found.identity_events)
+                and fields.get("session_id") is not None
+            ):
+                # No service roster on this host's spool: a v2 event names its conversation
+                # root, and the server adapter records which live managed session adopted it.
+                # Without that record the inherited id stands only for the conversation it was
+                # launched with: a shared server runs others, the owner's own included.
+                conversation = safe_session_id(fields.get("session_id"))
+                launched = found.conversation_variable
+                adopted = (
+                    None
+                    if conversation is None
+                    else FileConversationOwners(activity_directory).owner(conversation)
+                )
+                if adopted is not None:
+                    session_id = adopted
+                elif (
+                    conversation is None
+                    or launched is None
+                    or environment.get(launched) != conversation
+                ):
+                    return 0
+        else:
+            candidate = safe_session_id(environment.get(SESSION_ID_VARIABLE))
+            live_pane = (
+                candidate
+                if candidate is not None and any(entry.session_id == candidate for entry in roster)
+                else None
+            )
+            if found is None:
+                session_id = None
+            elif found.identity is HookIdentity.PAYLOAD_CONVERSATION:
+                if (
+                    isinstance(event, str)
+                    and event in found.identity_events
+                    and fields.get("session_id") is not None
+                ):
+                    # v2 payload: exact current conversation owner, never the inherited pane id.
+                    session_id = resolve(
+                        fields.get("session_id"),
+                        fields.get("cwd"),
+                        roster,
+                        conversation_only=True,
+                        activity_directory=activity_directory,
+                    )
+                elif isinstance(event, str) and event in found.pane_events:
+                    # v1 legacy event: the payload carries no managed identity, so the live
+                    # pane's environment decided, verified against the live roster.
+                    session_id = live_pane
+                else:
+                    session_id = None
+            elif found.identity is HookIdentity.PAYLOAD_THREAD:
+                if (
+                    not found.identity_events
+                    or (isinstance(event, str) and event in found.identity_events)
+                ) and fields.get("session_id") is not None:
+                    # Codex-style payload thread: keep the existing folder/time bootstrap. The
+                    # folder is compared inside `resolve` and goes no further (DEC-013 clause 2).
+                    session_id = resolve(fields.get("session_id"), fields.get("cwd"), roster)
+                elif isinstance(event, str) and event in found.pane_events:
+                    session_id = live_pane
+                else:
+                    session_id = None
+            else:
+                # An environment-identified provider keeps its live pane id, verified live.
+                session_id = live_pane
+            if session_id is None:
+                return 0
         # The agent's own id for its session, not the pane's: an agent started inside a managed
         # pane inherits the pane's id, and only this tells its hooks from its parent's.
         owner = fields.get("session_id")
@@ -210,6 +284,24 @@ def spool_agent_event(
         if found is not None and found.foreign is not None and found.foreign(fields):
             # Another agent's event in this provider's format, whatever pane it ran in: it is
             # nobody's turn here, so it neither moves the marker nor writes a record.
+            return 0
+        if (
+            found is not None
+            and found.once_per_event_field is not None
+            and event in found.identity_events
+            and owner is not None
+            and not (
+                fields.get(found.once_per_event_field) is None
+                and found.on_shared_server is not None
+                and not found.on_shared_server(activity_directory, session_id)
+            )
+            and not FileClaimedEvents(activity_directory).first(
+                session_id, fields.get(found.once_per_event_field)
+            )
+        ):
+            # Another copy of the plugin delivered this event, or nothing names it. Taken before
+            # any marker moves, so a late copy of a start cannot reopen a finished turn. A plugin
+            # from before ids is still heard on a private server, which loads a single copy.
             return 0
         # Past the session gate, where the licence lookup has loaded the descriptor port anyway.
         from remote_agents.ports.provider_descriptor import TurnEdge
@@ -227,18 +319,33 @@ def spool_agent_event(
             # costs the marker.
             try:
                 agent = safe_session_id(owner)
-                if (
-                    agent is not None
-                    and found.conversation_event is None
-                    and turns.owner(session_id) == agent
-                ):
-                    conversations = FileConversationMarks(activity_directory)
-                    conversations.record(session_id, agent)
+                if agent is not None and turns.owner(session_id) == agent:
+                    # A licence with no conversation event takes the conversation from the
+                    # start itself (Claude's, Codex's). One that names events takes it from
+                    # the event the licence lists -- so a provider whose turn can be lost
+                    # *before* it finishes still leaves a recovery handle, which is what the
+                    # first-turn loss was missing (repair 2.3).
+                    if not found.conversation_events or event in found.conversation_events:
+                        conversations = FileConversationMarks(activity_directory)
+                        conversations.record(session_id, agent)
             except Exception:
                 pass
             return 0
         # Ending a marker that was never started is a no-op. Guarded on its own, so a marker
         # that cannot be removed never costs the "finished" record.
+        #
+        # An ending that may also name the conversation is read BEFORE the edge moves the
+        # marker: OpenCode's own completion removes its marker, and a nested run that landed in
+        # somebody else's turn must still be told apart afterwards (DEC-127). Two reads, once
+        # per turn ending, and none on any other event.
+        marker_held: bool | None = None
+        marker_owner: str | None = None
+        if edge is TurnEdge.ENDS and found is not None and event in found.conversation_events:
+            try:
+                marker_held = turns.started_at(session_id) is not None
+                marker_owner = turns.owner(session_id)
+            except Exception:
+                marker_held, marker_owner = True, None
         if edge is TurnEdge.ENDS:
             try:
                 turns.end_if_owned_by(session_id, owner)
@@ -259,21 +366,26 @@ def spool_agent_event(
         if found is not None and found.started_event is not None and event == found.started_event:
             FileStartedMarks(activity_directory).mark(session_id)
             return 0
-        if (
-            found is not None
-            and found.conversation_event is not None
-            and event == found.conversation_event
-        ):
+        if found is not None and found.conversation_events and event in found.conversation_events:
             # The agent's own conversation id, for the resume after a restart; it goes into the
             # mark and no record (`_observed` reads only the licence's fields). The owner rule
             # (DEC-127): an agent that keeps no turn marker marks the session only while no
             # other agent's turn holds it -- a nested agent started by a tool inside a parent's
             # turn inherits the pane's session and must not replace the parent's conversation.
+            # Since OpenCode 2 ends its own marker, a session with no marker counts as free, and
+            # a marker still held must name this very conversation; an ownerless one does not,
+            # so a nested run cannot adopt a marker it did not own.
             # Guarded on its own: it never costs the record.
             try:
                 conversation = safe_session_id(fields.get("session_id"))
-                if conversation is not None and turns.started_at(session_id) is None:
-                    FileConversationMarks(activity_directory).record(session_id, conversation)
+                if conversation is not None:
+                    held = marker_held
+                    holder = marker_owner
+                    if held is None:
+                        held = turns.started_at(session_id) is not None
+                        holder = turns.owner(session_id)
+                    if not held or holder == conversation:
+                        FileConversationMarks(activity_directory).record(session_id, conversation)
             except Exception:
                 pass
         observed = _observed(document, session_id, now(), found)

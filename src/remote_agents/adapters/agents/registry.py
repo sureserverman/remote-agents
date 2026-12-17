@@ -121,29 +121,39 @@ from remote_agents.adapters.agents.hook_settings import (
     _write_plugin,
     read_settings_document,
 )
+from remote_agents.adapters.agents.opencode.downgrade import (
+    prepare_opencode_downgrade,
+)
 from remote_agents.adapters.agents.opencode.hooks import PROVIDER as _OPENCODE
 from remote_agents.adapters.agents.opencode.plugin import (
     LEGACY_PLUGIN_PATH,
     PLUGIN_MARKER,
     rendered_by_this_build,
 )
+from remote_agents.adapters.agents.opencode.usage import (
+    USAGE_API_DESCRIPTION as _OPENCODE_USAGE_API_DESCRIPTION,
+)
 from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
 from remote_agents.domain.cli_generation import GENERATIONAL_PROFILES, CliGeneration, controls_key
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.domain.profiles import closed_profiles
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
+from remote_agents.ports.agent_control import AgentControl
+from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.agent_usage import (
     AgentLimits,
     AgentUsage,
     LimitsAbsence,
     UsageQuery,
 )
+from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.provider_descriptor import (
     AgentDaemon,
     HookIdentity,
     HookLicence,
     ProviderDescriptor,
+    RuntimeContext,
     TrustDialog,
 )
 from remote_agents.ports.provider_errors import ProviderUnavailable
@@ -346,16 +356,18 @@ def provider_descriptors(
     claude_home: Path | None = None,
     cursor_limits_switch: Callable[[], str] | None = None,
     cursor_home: Path | None = None,
+    opencode_limits_switch: Callable[[], str] | None = None,
+    opencode_home: Path | None = None,
 ) -> tuple[ProviderDescriptor, ...]:
     """One descriptor per provider, in stable UI order, each built by its own vertical.
 
-    The keyword arguments thread the host's facts through to claude's builder: the one
+    The keyword arguments thread the host's facts through to each builder: the one
     owner-configurable capability (DEC-061 — the ceiling reaches the reader only when the
     owner stated it), where the status-line hop records the plan's windows and each managed
     session's own context figure, the switch that
     names Claude's limits source and the home its credential file lives under -- all of which
-    only the composition root knows (DEC-046). Cursor's two are the same pair for its own
-    opt-in account read.
+    only the composition root knows (DEC-046). Cursor's and OpenCode's pairs are the same
+    shape for their own opt-in account reads.
     """
     return (
         claude.descriptor(
@@ -367,7 +379,10 @@ def provider_descriptors(
             home=claude_home,
         ),
         codex.descriptor(),
-        opencode.descriptor(),
+        opencode.descriptor(
+            limits_switch=opencode_limits_switch,
+            home=opencode_home,
+        ),
         cursor.descriptor(limits_switch=cursor_limits_switch, home=cursor_home),
     )
 
@@ -429,6 +444,137 @@ def trust_dialog_of(profile_id: ProfileId) -> TrustDialog | None:
         return by_provider[name]
     executables = {str(profile.profile_id): profile.executable for profile in closed_profiles()}
     return by_provider.get(executables.get(name, ""))
+
+
+def _runtime_context(
+    descriptor: ProviderDescriptor,
+    executables: Mapping[ProfileId, Path],
+    versions: Mapping[ProfileId, str | None],
+    state_directory: Path,
+    environment: Mapping[str, str],
+    home: Path,
+) -> RuntimeContext | None:
+    """What this descriptor's factory is told, or None when it has nothing to build with."""
+    executable = executables.get(descriptor.profile_id)
+    if executable is None:
+        return None
+    return RuntimeContext(
+        executable=executable,
+        state_directory=state_directory,
+        home=home,
+        environment=environment,
+        version=versions.get(descriptor.profile_id),
+    )
+
+
+def profile_servers(
+    executables: Mapping[ProfileId, Path],
+    versions: Mapping[ProfileId, str | None],
+    state_directory: Path,
+    environment: Mapping[str, str],
+    home: Path,
+    activity_directory: Path | None = None,
+    *,
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[str, AgentServers]:
+    """Every provider that declares a server outside its pane, keyed by profile.
+
+    Folded from the declarations rather than named: a provider is present exactly when its
+    vertical says it has one *and* its factory answers for the generation installed. A
+    generation that cannot serve returns None, which is how v1 and an unprobed version stay
+    absent instead of gaining a capability they never had.
+    """
+    servers: dict[str, AgentServers] = {}
+    built_descriptors = provider_descriptors() if descriptors is None else descriptors
+    for descriptor in built_descriptors:
+        runtime = descriptor.runtime
+        if runtime is None or runtime.servers is None:
+            continue
+        context = _runtime_context(
+            descriptor, executables, versions, state_directory, environment, home
+        )
+        if context is None:
+            continue
+        context = replace(context, activity_directory=activity_directory)
+        built = runtime.servers(context)
+        if built is not None:
+            servers[str(descriptor.profile_id)] = built
+    return servers
+
+
+def profile_controls(
+    servers: Mapping[str, AgentServers],
+    executables: Mapping[ProfileId, Path],
+    versions: Mapping[ProfileId, str | None],
+    state_directory: Path,
+    environment: Mapping[str, str],
+    home: Path,
+    activity_directory: Path | None = None,
+    *,
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[ProfileId, AgentControl]:
+    """Every profile whose asks can be read and answered over a server it owns."""
+    controls: dict[ProfileId, AgentControl] = {}
+    built_descriptors = provider_descriptors() if descriptors is None else descriptors
+    for descriptor in built_descriptors:
+        runtime = descriptor.runtime
+        if runtime is None or runtime.control is None:
+            continue
+        owner = servers.get(str(descriptor.profile_id))
+        if owner is None:
+            continue
+        context = _runtime_context(
+            descriptor, executables, versions, state_directory, environment, home
+        )
+        if context is None:
+            continue
+        controls[descriptor.profile_id] = runtime.control(
+            owner, replace(context, activity_directory=activity_directory)
+        )
+    return controls
+
+
+def profile_pairing(
+    executables: Mapping[ProfileId, Path],
+    versions: Mapping[ProfileId, str | None],
+    home: Path,
+    state_directory: Path | None = None,
+    environment: Mapping[str, str] | None = None,
+    *,
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> HostPairing | None:
+    """The host pairing a provider declares, when its generation has one.
+
+    At most one provider may declare it -- the subject is the machine -- and a second is a
+    wiring bug rather than something to merge.
+    """
+    state = state_directory or home / ".local" / "state" / "remote-agents"
+    built_descriptors = provider_descriptors() if descriptors is None else descriptors
+    found: HostPairing | None = None
+    for descriptor in built_descriptors:
+        runtime = descriptor.runtime
+        if runtime is None or runtime.host_pairing is None:
+            continue
+        context = _runtime_context(
+            descriptor, executables, versions, state, environment or {}, home
+        )
+        if context is None:
+            continue
+        built = runtime.host_pairing(context)
+        if built is None:
+            continue
+        if found is not None:
+            owners = sorted(
+                str(other.profile_id)
+                for other in built_descriptors
+                if other.runtime is not None and other.runtime.host_pairing is not None
+            )
+            raise ValueError(
+                f"more than one provider declares host pairing ({owners}); the subject is the "
+                "machine, so exactly one may own it"
+            )
+        found = built
+    return found
 
 
 def profile_trust_dialogs(
@@ -651,10 +797,28 @@ def profiles_named_by_payload(
             descriptor is not None
             and descriptor.hooks is not None
             and descriptor.activity is not None
-            and descriptor.activity.identity is HookIdentity.PAYLOAD_THREAD
+            and descriptor.activity.identity
+            in {HookIdentity.PAYLOAD_THREAD, HookIdentity.PAYLOAD_CONVERSATION}
         ):
             named[name] = descriptor.hooks
     return named
+
+
+def profiles_conversation_roots(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[str, Callable[[str], str]]:
+    """Each payload-named profile whose fresh conversation root is derived from its managed id."""
+    built = provider_descriptors() if descriptors is None else descriptors
+    roots: dict[str, Callable[[str], str]] = {}
+    for descriptor in built:
+        if (
+            descriptor.activity is not None
+            and descriptor.activity.identity
+            in {HookIdentity.PAYLOAD_THREAD, HookIdentity.PAYLOAD_CONVERSATION}
+            and descriptor.activity.conversation_root is not None
+        ):
+            roots[str(descriptor.profile_id)] = descriptor.activity.conversation_root
+    return roots
 
 
 def profiles_bound_by_thread(
@@ -950,6 +1114,7 @@ def claude_remote_control_default(home: Path) -> ClaudeRemoteControlDefault:
 #: because only the registry may import a provider's package (ARCH-04); the root reads it
 #: off this module as it reads everything else provider-shaped.
 CLAUDE_USAGE_API_DESCRIPTION = USAGE_API_DESCRIPTION
+OPENCODE_USAGE_API_DESCRIPTION = _OPENCODE_USAGE_API_DESCRIPTION
 
 #: The same for Cursor's opt-in source, in its own API module's words.
 CURSOR_USAGE_API_DESCRIPTION = _CURSOR_USAGE_API_DESCRIPTION
@@ -972,6 +1137,14 @@ def claude_status_line_hop_installed(settings_path: Path) -> bool:
 
 #: The generated plugin is a few KB; a file past this is not one this project rendered.
 _PLUGIN_READ_LIMIT = 65_536
+
+
+def prepare_hook_downgrade(provider: str, spool: Path) -> None:
+    """Only the OpenCode adapter owns a pre-0.84 roster migration."""
+    prepare = {_OPENCODE.name: prepare_opencode_downgrade}.get(provider)
+    if prepare is None:
+        raise HookInstallError("Only --provider opencode supports --prepare-downgrade.")
+    prepare(spool)
 
 
 def opencode_plugin_state(settings_path: Path) -> str | None:
@@ -1105,6 +1278,20 @@ def _draws_a_status_line(provider: _HookProvider) -> bool:
     return provider.name == _CLAUDE.name
 
 
+def _foreign_plugin_files(directory: Path, target: Path) -> list[Path]:
+    """Files beside our plugin that this build did not write, and that matter.
+
+    A dotfile or a `.tmp` is not: an editor's, or an atomic write's own leftover from a kill
+    between the two, which used to block every later install until the operator deleted it by
+    hand (BL-158). Anything else is somebody's, and the refusal names it.
+    """
+    return [
+        item
+        for item in sorted(directory.iterdir())
+        if item != target and not item.name.startswith(".") and not item.name.endswith(".tmp")
+    ]
+
+
 def _plugin_path(settings_path: Path, provider: _HookProvider) -> Path:
     """Where this provider's generated file lands, derived from the settings file's own home.
 
@@ -1185,14 +1372,13 @@ def install_agent_hooks(
         # link rather than about their JSON.
         target = _plugin_path(settings_path, selected)
         _refuse_a_planted_plugin_path(target)
-        if (
-            target.parent.is_dir()
-            and not target.parent.is_symlink()
-            and any(item != target for item in target.parent.iterdir())
-        ):
-            raise HookInstallError(
-                f"foreign files in {target.parent}; refusing to register it as a plugin package"
-            )
+        if target.parent.is_dir() and not target.parent.is_symlink():
+            foreign = _foreign_plugin_files(target.parent, target)
+            if foreign:
+                raise HookInstallError(
+                    f"{foreign[0].name} is not ours in {target.parent}; refusing to register it "
+                    "as a plugin package"
+                )
     settings = _read_settings(settings_path, selected)
     interpreter = Path(sys.executable) if executable is None else executable
     argv = _agent_event_argv(interpreter, activity_directory, selected)

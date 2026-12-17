@@ -40,26 +40,56 @@ from remote_agents.adapters.tui.screens.base import (
 from remote_agents.adapters.tui.screens.confirm import (
     ForceConfirmModal,
     FreshSessionConfirmModal,
+    ReconnectConfirmModal,
     RemoteControlConfirmModal,
 )
 from remote_agents.adapters.tui.screens.validation import LabelWithinBound
+from remote_agents.application.ask_text import (
+    ASK_TEXT_LIMIT,
+    PERMISSION_CHANGED,
+    PERMISSION_GRANT_UNSHOWN,
+    PERMISSION_LABELS,
+    PERMISSION_TOO_LONG,
+    PERMISSION_UNCONFIRMED,
+    whole_request,
+)
 from remote_agents.application.captures import render_capture
+from remote_agents.application.pane_reconnect import (
+    STUCK_PANE,
+    ReconnectOutcome,
+    reconnect_offered,
+    reconnect_sentence,
+)
 from remote_agents.application.session_actions import (
     ACTION_LABELS,
     CLEANUP,
     FORCE,
     GRACEFUL,
+    INTERRUPT,
+    INTERRUPT_LABEL,
+    RECONNECT,
+    RECONNECT_LABEL,
     REMOTE_CONTROL_LABELS,
     ROLLOVER,
     ROLLOVER_ACTION_LABELS,
+    InterruptOutcome,
     RemoteControlDirection,
     available_actions,
     explain_state,
+    interrupt_offered,
+    interrupt_sentence,
     remote_control_available,
     remote_control_directions,
     remote_control_reading,
     remote_control_target,
     rollover_outcome,
+)
+from remote_agents.application.session_form import answerable_form
+from remote_agents.application.session_queue import (
+    QueueEntry,
+    QueueMutation,
+    QueueReceipt,
+    queue_sentence,
 )
 from remote_agents.application.session_views import (
     SessionGit,
@@ -67,9 +97,11 @@ from remote_agents.application.session_views import (
     context_mark,
     git_line,
     owner_dialog,
+    server_line,
 )
 from remote_agents.domain.models import SessionId, SessionRecord, SessionState
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
 from remote_agents.ports.session_store import FreshOrigin
 from remote_agents.ports.state_events import StoreChanged, Unsubscribe
 
@@ -1900,6 +1932,17 @@ class SessionDetailScreen(ChoiceScreen):
         # every breadcrumb build because the breadcrumb is drawn from a synchronous property
         # and reading the store is not — `render_detail` refreshes it and says so.
         self._display = ""
+        #: The agent-queue rows this detail drew, by row key, so a press acts on the item that
+        #: was shown rather than on whatever occupies that position now. Empty until a render
+        #: fills it, which is what a press on a detail that never drew a queue row sees.
+        self._queued_rows: dict[str, QueueEntry] = {}
+        #: The one item a Replace row was drawn for, if any.
+        self._queue_replace: QueueEntry | None = None
+        #: The permission request this detail drew, so a press answers only that request.
+        self._permission_shown: PendingPermission | None = None
+        #: The turn start time the Interrupt row was drawn for, so a press can refuse a turn
+        #: that has since been replaced. None when no row was drawn.
+        self._interrupt_started: object | None = None
 
     position = "SESSION_DETAIL"
 
@@ -2019,6 +2062,17 @@ class SessionDetailScreen(ChoiceScreen):
         said = await self._agent_said(record)
         marked = await self._context_mark(record)
         waits = await owner_dialog(self.services.backend.sessions, record)
+        permission = await self._pending_permission(record)
+        # One ask at a time, as the bot reads them: a pending permission is the question.
+        form = None if permission is not None else await self._pending_form(record)
+        self._permission_shown = permission
+        queued = await self._queued(record)
+        turn_running, turn_started = await self._turn(record)
+        stuck = (
+            form is None
+            and permission is None
+            and await reconnect_offered(self.services.backend.pane_reconnect, record)
+        )
         if not self.showing:
             return
         # The name goes to the header and the state's meaning to the status line. They were
@@ -2051,9 +2105,23 @@ class SessionDetailScreen(ChoiceScreen):
             )
         self.set_status(
             f"State: {record.state.value}. {explain_state(record.state, record.orphan_provenance)}"
+            + (f" {STUCK_PANE}" if stuck else "")
             + permission_fact
         )
-        entries = self.detail_entries(record, rollover, git, said, marked, waits)
+        entries = self.detail_entries(
+            record,
+            rollover,
+            git,
+            said,
+            marked,
+            waits,
+            form,
+            turn_running,
+            queued,
+            turn_started,
+            stuck,
+            permission,
+        )
         # The git and agent-said rows are facts: the cursor rests on the first row that does
         # something, so enter on a fresh detail copies the attach command as it always did.
         facts = sum(1 for key, _ in entries if key in FACT_ENTRIES)
@@ -2101,6 +2169,17 @@ class SessionDetailScreen(ChoiceScreen):
             _LOG.debug("the session git summary could not be read", exc_info=True)
             return None
 
+    def _shared_server(self, record: SessionRecord) -> bool | None:
+        """Whether the session is on a shared agent server; a failed read costs only the row."""
+        reader = self.services.backend.shared_server
+        if reader is None:
+            return None
+        try:
+            return reader(record)
+        except Exception:
+            _LOG.debug("the agent server could not be read", exc_info=True)
+            return None
+
     async def _rollover_offer(self, record: SessionRecord) -> tuple[str, ...]:
         """The rollover actions this session offers, through `Backend.rollovers` (DEC-046).
 
@@ -2123,7 +2202,13 @@ class SessionDetailScreen(ChoiceScreen):
         said: str | None = None,
         marked: str | None = None,
         waits: str | None = None,
-    ) -> tuple[tuple[str, str], ...]:
+        form=None,
+        turn_running: bool = False,
+        queued: tuple[QueueEntry, ...] = (),
+        turn_started: object | None = None,
+        stuck: bool = False,
+        permission: PendingPermission | None = None,
+    ) -> tuple[tuple[str, str | Content], ...]:
         """The actions this session offers, taken from the policy and not decided here.
 
         The stop entries are exactly `available_actions(record.state, record.orphan_provenance)`
@@ -2142,12 +2227,36 @@ class SessionDetailScreen(ChoiceScreen):
         # policy, so this is the only part of the screen a merge would have to touch.
         # The git line first: a fact, not an action -- choosing it does nothing -- and the
         # bot's `git` fact in the same words (`session_views.git_line`, DEC-091).
-        entries: list[tuple[str, str]] = []
+        entries: list[tuple[str, str | Content]] = []
         # First, a dialog only the owner may answer (BL-146): the owner answers it in the pane
         # this console shows, and nothing here presses on it. A fact row, the bot's `dialog`.
         if waits is not None:
             entries.append((OWNER_DIALOG_ENTRY, waits))
+        # A permission request, whole, in the bot's words (WF-OC-001). Plain content, not
+        # markup: the command is the agent's text, and what is approved must be what is read.
+        shown = grants = None
+        if permission is not None:
+            shown = whole_request(permission.resources, ASK_TEXT_LIMIT)
+            if shown is None:
+                entries.append(
+                    (PERMISSION_ENTRY, Content(f"Permission request: {PERMISSION_TOO_LONG}"))
+                )
+            else:
+                entries.append((PERMISSION_ENTRY, Content(f"Permission request: $ {shown}")))
+                grants = whole_request(permission.save, ASK_TEXT_LIMIT)
+                if grants is not None:
+                    entries.append(
+                        (PERMISSION_GRANT_ENTRY, Content(f"Always allow would permit: {grants}"))
+                    )
+        # A question that only a pane can answer is a fact too, in the bot's words: the form is
+        # pending but this project has no measured way to fill it (several values, or nothing
+        # to fill), so the row says so rather than offering a press that would refuse itself.
+        if form is not None and not answerable_form(form):
+            entries.append((FORM_PANE_ENTRY, "waits on a question - answer it in its pane"))
         entries.extend(git_entries(git))
+        server = server_line(self._shared_server(record))
+        if server is not None:
+            entries.append((SERVER_ENTRY, f"server   {server}"))
         # Then the agent's own words, under their label (BL-122): the bot draws the same line
         # after its facts. A fact row too; choosing it does nothing.
         if said is not None:
@@ -2155,6 +2264,39 @@ class SessionDetailScreen(ChoiceScreen):
         # The owner's threshold mark, a fact like the git row (BL-119).
         if marked is not None:
             entries.append((CONTEXT_MARK_ENTRY, marked))
+        # An answerable question, through the shared use case: the bot opens the same form as a
+        # paged flow, and its rows and this one are the same decision (DEC-043). Placed after
+        # the facts so the resting cursor still lands on a row that does something.
+        if form is not None and answerable_form(form):
+            entries.append(("form", "Answer question"))
+        # The answers to a request shown whole; "always" only when its grant was shown too.
+        if shown is not None:
+            entries.extend(
+                (key, PERMISSION_LABELS[answer])
+                for key, answer in PERMISSION_KEYS.items()
+                if answer is not PermissionAnswer.ALWAYS or grants is not None
+            )
+        # The agent's own queue, one row per held item: the local deferred message is not here
+        # because it is not this queue. The row binds the item that was shown, and the use case
+        # re-reads it before deleting anything.
+        self._queued_rows = {}
+        for index, entry in enumerate(queued):
+            key = f"queue-cancel.{index}"
+            self._queued_rows[key] = entry
+            entries.append((key, f"Cancel queued message: {_queue_preview(entry.text)}"))
+        # Replacement removes the old item before it enqueues the new one, so it is offered
+        # only when no turn is running: while one runs, a removal cannot be told apart from a
+        # delivery, and the use case refuses it. The Cancel rows stay.
+        self._queue_replace = (
+            None if turn_running else next((entry for entry in queued if entry.replaceable), None)
+        )
+        if self._queue_replace is not None:
+            entries.append(
+                (
+                    "queue-replace",
+                    f"Replace queued message: {_queue_preview(self._queue_replace.text)}",
+                )
+            )
         entries.append(("attach", "Copy attach"))
         if self.services.backend.capture is not None:
             entries.append(("inspect", "Inspect output"))
@@ -2184,6 +2326,13 @@ class SessionDetailScreen(ChoiceScreen):
         # `render_detail` because it needs the switch and the open rollover, which this
         # synchronous builder cannot read. Above the stops, which stay last.
         entries.extend((action, ROLLOVER_ACTION_LABELS[action]) for action in rollover)
+        if stuck:
+            entries.append((RECONNECT, RECONNECT_LABEL))
+        # Interrupt before Stop, and only while a turn is verified running: it keeps the pane,
+        # the session and an unsent draft, so it is the narrower act and is offered first.
+        self._interrupt_started = turn_started
+        if interrupt_offered(record.state, turn_running, turn_started):
+            entries.append((INTERRUPT, INTERRUPT_LABEL))
         entries.extend(
             (action, ACTION_LABELS[action])
             for action in available_actions(record.state, record.orphan_provenance)
@@ -2194,6 +2343,18 @@ class SessionDetailScreen(ChoiceScreen):
     async def choose(self, key: str) -> None:
         if key == _BACK:
             await self.tui.go_back()
+        elif key == "form":
+            await self.show_form()
+        elif key in PERMISSION_KEYS:
+            await self.answer_permission(PERMISSION_KEYS[key])
+        elif key == INTERRUPT:
+            await self.show_interrupt()
+        elif key == RECONNECT:
+            await self.confirm_reconnect()
+        elif key in self._queued_rows:
+            await self.cancel_queued(self._queued_rows[key])
+        elif key == "queue-replace":
+            await self.show_queue_replace()
         elif key == "attach":
             await self.show_attach()
         elif key == "inspect":
@@ -2225,7 +2386,7 @@ class SessionDetailScreen(ChoiceScreen):
                 confirmed = await self.tui.ask_to_confirm(
                     FreshSessionConfirmModal(
                         f"Open a fresh {record.profile_id} session in {folder} for project "
-                        f"{record.project_id} with "
+                        f"{record.display.project_slug} with "
                         f"{preset.value if preset else 'provider default'} permissions, "
                         f"then close {record.display.rendered}?"
                     )
@@ -2491,6 +2652,241 @@ class SessionDetailScreen(ChoiceScreen):
                 return
             text = capture_for_pane(captured, self.services.capture_redactions)
             await self.advance_to(InspectScreen(text or "This session has produced no output yet."))
+
+    async def _queued(self, record: SessionRecord) -> tuple[QueueEntry, ...]:
+        """The agent's own queue, or nothing when there is none to show.
+
+        `None` from the use case means it could not be read, and this surface draws nothing
+        rather than claiming an empty queue. Total: a queue read never costs the detail.
+        """
+        if record.state is not SessionState.RUNNING:
+            return ()
+        try:
+            return await self.services.backend.sessions.queued(record.session_id) or ()
+        except Exception:
+            _LOG.debug("the agent queue could not be read", exc_info=True)
+            return ()
+
+    async def _turn(self, record: SessionRecord) -> tuple[bool, object | None]:
+        """Whether a turn is verified running, and when it started.
+
+        `True` only when the provider answered that one is, and the start time is what binds a
+        control to *that* turn: the provider's API has no turn identifier. A session that is
+        not running, a pane-only agent (whose turn ends with its pane), an unanswered read and
+        an absent marker all give the surface nothing to aim, so nothing is offered.
+        """
+        if record.state is not SessionState.RUNNING:
+            return False, None
+        sessions = self.services.backend.sessions
+        try:
+            running = await sessions.working(record.session_id) is True
+        except Exception:
+            _LOG.debug("whether the session has a running turn could not be read", exc_info=True)
+            return False, None
+        if not running:
+            return False, None
+        try:
+            return True, await sessions.turn_started_at(record.session_id)
+        except Exception:
+            _LOG.debug("when the running turn started could not be read", exc_info=True)
+            return True, None
+
+    async def show_interrupt(self) -> None:
+        """Interrupt the running turn, keeping the session, its pane and its draft.
+
+        The turn is re-checked inside the use case at press time (DEC-155), and the outcome is
+        the provider's own acknowledgement rather than an inference. Nothing here stops the
+        session, presses Escape or touches the composer.
+        """
+        async with self.holding_the_guard():
+            try:
+                record = await self.tui.current_record(self.session_value)
+            except Exception as error:
+                self.tui.report_store_failure(error, self)
+                return
+            if record is None:
+                await self.refuse()
+                return
+            try:
+                outcome = await self.services.backend.sessions.interrupt(
+                    record.session_id, expected_started_at=self._interrupt_started
+                )
+            except Exception:
+                _LOG.exception("interrupting the turn on %s failed", record.session_id)
+                outcome = InterruptOutcome.UNKNOWN
+        if not self.showing:
+            return
+        self.announce(
+            interrupt_sentence(outcome),
+            severity="information" if outcome is InterruptOutcome.INTERRUPTED else "warning",
+        )
+        await self.render_detail()
+
+    async def confirm_reconnect(self) -> None:
+        """Ask, then reopen the stuck pane. The use case checks again before it closes anything."""
+        async with self.holding_the_guard():
+            try:
+                record = await self.tui.current_record(self.session_value)
+            except Exception as error:
+                self.tui.report_store_failure(error, self)
+                return
+            if record is None:
+                await self.refuse()
+                return
+            if not self.showing:
+                return
+            try:
+                confirmed = await self.tui.ask_to_confirm(ReconnectConfirmModal.for_record(record))
+            except Exception as error:
+                _LOG.exception("the reconnect confirmation could not be shown")
+                self.announce(f"The confirmation could not be shown: {error} Nothing was closed.")
+                return
+            if confirmed:
+                try:
+                    outcome = await self.services.backend.pane_reconnect.reconnect(
+                        record.session_id
+                    )
+                except Exception:
+                    _LOG.exception("reconnecting the pane of %s failed", record.session_id)
+                    outcome = ReconnectOutcome.UNKNOWN
+                self.announce(
+                    reconnect_sentence(outcome),
+                    severity="information"
+                    if outcome is ReconnectOutcome.RECONNECTED
+                    else "warning",
+                )
+        if self.showing:
+            await self.render_detail()
+
+    async def cancel_queued(self, entry: QueueEntry) -> None:
+        """Cancel one queued item this detail showed, through the use case.
+
+        The item is passed back exactly as it was drawn; the use case re-reads the provider's
+        queue and deletes only if the id, the delivery and the text all still match.
+        """
+        async with self.holding_the_guard():
+            try:
+                session_id = SessionId.parse(self.session_value)
+            except ValueError:
+                await self.refuse()
+                return
+            try:
+                receipt = await self.services.backend.sessions.cancel_queued(session_id, entry)
+            except Exception:
+                _LOG.exception("cancelling a queued message failed")
+                receipt = QueueReceipt(QueueMutation.UNKNOWN)
+        if not self.showing:
+            return
+        self.announce(
+            queue_sentence(receipt),
+            severity="information" if receipt.mutation is QueueMutation.CANCELLED else "warning",
+        )
+        await self.render_detail()
+
+    async def show_queue_replace(self) -> None:
+        """Open the typed step for the item a Replace row was drawn for."""
+        entry = self._queue_replace
+        if entry is None:
+            await self.refuse("There is no queued message to replace.")
+            return
+        await self.advance_to(QueueReplaceScreen(self.session_value, entry))
+
+    async def _pending_permission(self, record: SessionRecord) -> PendingPermission | None:
+        """The permission request this session is blocked on, or None; read as the form is."""
+        if record.state is not SessionState.RUNNING:
+            return None
+        try:
+            return await self.services.backend.sessions.pending_permission(record.session_id)
+        except Exception:
+            _LOG.debug("the pending permission request could not be read", exc_info=True)
+            return None
+
+    async def answer_permission(self, answer: PermissionAnswer) -> None:
+        """Answer the request this detail drew, only if it is still the one pending.
+
+        Re-read under the guard, as the bot's handle is: a request that changed in between is
+        one nobody read, so it is refused and the detail redrawn. The use case checks the
+        drawn request against the server once more before it sends.
+        """
+        drawn = self._permission_shown
+        async with self.holding_the_guard():
+            try:
+                record = await self.tui.current_record(self.session_value)
+            except Exception as error:
+                self.tui.report_store_failure(error, self)
+                return
+            if record is None:
+                await self.refuse()
+                return
+            pending = await self._pending_permission(record)
+            if drawn is None or pending is None or pending != drawn:
+                await self.refuse(PERMISSION_CHANGED)
+                return
+            if answer is PermissionAnswer.ALWAYS and (
+                whole_request(pending.save, ASK_TEXT_LIMIT) is None
+            ):
+                await self.refuse(PERMISSION_GRANT_UNSHOWN)
+                return
+            if whole_request(pending.resources, ASK_TEXT_LIMIT) is None:
+                await self.refuse(PERMISSION_TOO_LONG)
+                return
+            try:
+                answered = await self.services.backend.sessions.answer_permission(
+                    record.session_id, pending.request_id, answer, expected=pending
+                )
+            except Exception:
+                _LOG.exception("answering a permission request failed")
+                answered = False
+        if not self.showing:
+            return
+        if answered:
+            self.announce(f"Answered: {PERMISSION_LABELS[answer]}.", severity="information")
+        else:
+            self.announce(PERMISSION_UNCONFIRMED, severity="warning")
+        await self.render_detail()
+
+    async def _pending_form(self, record: SessionRecord):
+        """The form this session is blocked on, or None.
+
+        Read only for a running session, as the bot reads it: a session that is not running has
+        no provider conversation for the form to belong to. Total, like the other reads on this
+        detail: a provider that cannot answer costs the row, never the screen.
+        """
+        sessions = self.services.backend.sessions
+        if record.state is not SessionState.RUNNING:
+            return None
+        try:
+            return await sessions.pending_form(record.session_id)
+        except Exception:
+            _LOG.debug("the pending form could not be read", exc_info=True)
+            return None
+
+    async def show_form(self) -> None:
+        """Re-read the session and its form, then open the field-by-field answer screen.
+
+        The read happens before the push, for `show_inspect`'s reason: a session or a form that
+        has gone must be reported onto this detail, not onto a screen the owner would have to
+        leave in order to read why nothing happened.
+        """
+        from remote_agents.adapters.tui.screens.form import SessionFormScreen
+
+        async with self.holding_the_guard():
+            try:
+                record = await self.tui.current_record(self.session_value)
+            except Exception as error:
+                self.tui.report_store_failure(error, self)
+                return
+            if record is None:
+                await self.refuse()
+                return
+            form = await self._pending_form(record)
+            if form is None:
+                await self.refuse("Nothing is waiting for an answer on that session any more.")
+                return
+            if not answerable_form(form):
+                await self.refuse("That question can only be answered in its pane.")
+                return
+            await self.advance_to(SessionFormScreen(self.session_value, form))
 
     def _live_permissions_offered(self, record: SessionRecord) -> bool:
         settings = self.services.backend.permission_presets
@@ -2920,6 +3316,12 @@ def capture_for_pane(captured: str, redactions: tuple[str, ...]) -> str:
     return rendered.text
 
 
+def _queue_preview(text: str) -> str:
+    """One short line of a queued message, for a row that cannot hold the whole of it."""
+    line = " ".join(str(text).split())
+    return line if len(line) <= 40 else line[:39] + "…"
+
+
 GIT_ENTRY = "\x00git"
 """The detail's git row: a fact, not an action, so a sentinel id the row keys refuse."""
 
@@ -2932,7 +3334,37 @@ CONTEXT_MARK_ENTRY = "\x00mark"
 OWNER_DIALOG_ENTRY = "\x00dialog"
 """The detail's `waits on <dialog> - answer it in its pane` row: a fact row (BL-146)."""
 
-FACT_ENTRIES = frozenset({GIT_ENTRY, AGENT_SAID_ENTRY, CONTEXT_MARK_ENTRY, OWNER_DIALOG_ENTRY})
+FORM_PANE_ENTRY = "\x00form-pane"
+"""A pending form this project has no measured way to fill: a fact row in the bot's words."""
+
+SERVER_ENTRY = "\x00server"
+"""Where the session's agent server runs: a fact row in the bot's words."""
+
+PERMISSION_ENTRY = "\x00permission"
+"""A pending permission request's whole command, or why it is answered in the pane: a fact row."""
+
+PERMISSION_GRANT_ENTRY = "\x00permission-grant"
+"""What "Always allow" would permit, shown whole: a fact row."""
+
+PERMISSION_KEYS = {
+    "ask.once": PermissionAnswer.ONCE,
+    "ask.always": PermissionAnswer.ALWAYS,
+    "ask.reject": PermissionAnswer.REJECT,
+}
+"""The rows that answer a drawn permission request, and the answer each sends."""
+
+FACT_ENTRIES = frozenset(
+    {
+        GIT_ENTRY,
+        AGENT_SAID_ENTRY,
+        CONTEXT_MARK_ENTRY,
+        OWNER_DIALOG_ENTRY,
+        FORM_PANE_ENTRY,
+        SERVER_ENTRY,
+        PERMISSION_ENTRY,
+        PERMISSION_GRANT_ENTRY,
+    }
+)
 """The detail's rows that state something and do nothing; they lead, and the cursor skips them."""
 
 
@@ -2942,3 +3374,85 @@ def git_entries(read: SessionGit | None) -> tuple[tuple[str, str], ...]:
     if read is None:
         return ()
     return ((GIT_ENTRY, f"git      {git_line(read.summary, shared=read.shared)}"),)
+
+
+class QueueReplaceScreen(ChoiceScreen):
+    """One typed message to stand in for a queued one the owner just chose to replace.
+
+    A screen rather than an entry on the detail, for the reason Rename has one: what is typed
+    is a commitment the owner can lose, and a position of its own is what protects it from a
+    global key and gives it a Back that does not send.
+
+    **A partial result keeps the text.** If the old item was removed and the new one was
+    refused, the sentence says so and the entry keeps what the owner wrote, so the message can
+    be sent deliberately instead of retyped from memory.
+    """
+
+    empty_state = NEVER_EMPTY
+    position = "QUEUE_REPLACE"
+    filter_placeholder = "Replacement message"
+    entry_is_a_commitment = True
+    crumb = "Replace queued message"
+
+    def __init__(self, session_value: str, entry: QueueEntry) -> None:
+        super().__init__()
+        self.session_value = session_value
+        self.entry = entry
+
+    about_one_session = True
+
+    def subject_session(self) -> str | None:
+        return self.session_value
+
+    async def populate(self) -> None:
+        self.set_status(
+            "Type the message that should replace the queued one, then press enter. "
+            "Escape leaves it queued."
+        )
+        self.text_entry("Replacement message")
+
+    async def on_input_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        await self.submit(event.value)
+
+    async def submit(self, value: str) -> None:
+        """Ask the use case to remove and re-hold, then say exactly what happened."""
+        if self.tui.busy:
+            return
+        try:
+            session_id = SessionId.parse(self.session_value)
+        except ValueError:
+            self.announce("That session is no longer available.")
+            return
+        async with self.holding_the_guard():
+            try:
+                receipt = await self.services.backend.sessions.replace_queued(
+                    session_id, self.entry, value
+                )
+            except Exception:
+                _LOG.exception("replacing a queued message failed")
+                receipt = QueueReceipt(QueueMutation.UNKNOWN)
+        if not self.showing:
+            return
+        self.announce(
+            queue_sentence(receipt),
+            severity="information" if receipt.mutation is QueueMutation.REPLACED else "warning",
+        )
+        if receipt.mutation is QueueMutation.REPLACED:
+            await self.tui.go_back()
+            return
+        # Nothing was sent, or the old item went and the new one did not. Either way this text
+        # is the owner's and stays in front of them.
+        if receipt.mutation is QueueMutation.REMOVED_NOT_REPLACED:
+            self.set_status(
+                "The old message was removed and the replacement was not sent. "
+                "Your text is still above; press enter to try again or escape to leave."
+            )
+        elif receipt.mutation is QueueMutation.UNCERTAIN:
+            self.set_status(
+                "The replacement was withheld: the queued message's fate could not be "
+                "confirmed. Your text is still above; escape leaves it there for manual send."
+            )
+        entry = self.query_one("#filter", Input)
+        entry.value = value
+        entry.focus()

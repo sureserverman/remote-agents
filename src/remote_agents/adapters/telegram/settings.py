@@ -19,11 +19,25 @@ from remote_agents.application.early_reset_setting import (
     EARLY_RESET_TITLE,
     next_early_reset_notice,
 )
+from remote_agents.application.errors import DuplicateCommandError
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_LABELS,
     HOST_REMOTE_CONTROL_TITLE,
+    OPENCODE_PAIRING_GRANT_NOTE,
+    OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
+    OPENCODE_PAIRING_SCOPE,
+    OPENCODE_PAIRING_STATE_NOTES,
+    OPENCODE_PAIRING_TITLE,
     HostRemoteControlCommand,
+    PairingAction,
     host_remote_control_directions,
+    opencode_pairing_actions,
+    opencode_pairing_confirm_label,
+    opencode_pairing_confirm_text,
+    opencode_pairing_line,
+    opencode_pairing_refusal_text,
+    opencode_pairing_result_text,
+    opencode_pairing_state_key,
     pair_available,
 )
 from remote_agents.application.limits_source import (
@@ -34,8 +48,14 @@ from remote_agents.application.limits_source import (
     CURSOR_LIMITS_SOURCE_TITLE,
     LIMITS_SOURCE_LABELS,
     LIMITS_SOURCE_TITLE,
+    OPENCODE_LIMITS_CONFIRM_LABEL,
+    OPENCODE_LIMITS_CONFIRM_QUESTION,
+    OPENCODE_LIMITS_ON,
+    OPENCODE_LIMITS_SOURCE_LABELS,
+    OPENCODE_LIMITS_SOURCE_TITLE,
     next_cursor_limits_source,
     next_limits_source,
+    next_opencode_limits_source,
 )
 from remote_agents.application.permission_presets import (
     PERMISSION_CHOICES,
@@ -62,7 +82,45 @@ from remote_agents.domain.remote_control import (
     RemoteControlDefault,
     RemoteControlState,
 )
+from remote_agents.ports.host_pairing import PairingFailure
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
+
+PAIRING_TITLE = OPENCODE_PAIRING_TITLE
+
+#: The Telegram button words for each shared action. The action set and order come from
+#: `opencode_pairing_actions`; only the surface's wording lives here (DEC-043).
+_PAIRING_ACTION_LABELS: dict[PairingAction, str] = {
+    action: opencode_pairing_confirm_label(action) for action in PairingAction
+}
+
+_PAIRING_ASK_ACTIONS: dict[str, PairingAction] = {
+    "pair.start.ask": PairingAction.START_SERVICE,
+    "pair.stop.ask": PairingAction.STOP_SERVICE,
+    "pair.local.ask": PairingAction.PAIR_LOCAL,
+    "pair.remote.ask": PairingAction.PAIR_REMOTE,
+    "pair.route.ask": PairingAction.DISABLE_ROUTE,
+    "pair.revoke.ask": PairingAction.REVOKE_CLIENTS,
+}
+
+_PAIRING_ACTION_CALLBACKS: dict[PairingAction, str] = {
+    action: callback for callback, action in _PAIRING_ASK_ACTIONS.items()
+}
+
+_PAIRING_CONFIRM_ACTIONS: dict[str, PairingAction] = {
+    "pair.start.confirm": PairingAction.START_SERVICE,
+    "pair.stop.confirm": PairingAction.STOP_SERVICE,
+    "pair.route.confirm": PairingAction.DISABLE_ROUTE,
+    "pair.revoke.confirm": PairingAction.REVOKE_CLIENTS,
+}
+
+_PAIRING_CONFIRM_CALLBACKS: dict[PairingAction, str] = {
+    PairingAction.START_SERVICE: "pair.start.confirm",
+    PairingAction.STOP_SERVICE: "pair.stop.confirm",
+    PairingAction.PAIR_LOCAL: "pair.link",
+    PairingAction.PAIR_REMOTE: "pair.remote.yes",
+    PairingAction.DISABLE_ROUTE: "pair.route.confirm",
+    PairingAction.REVOKE_CLIENTS: "pair.revoke.confirm",
+}
 
 _HOST_CONNECTION_WORDS: dict[HostConnection, str] = {
     HostConnection.CONNECTED: "on",
@@ -171,7 +229,11 @@ def available_sections(backend: Backend) -> tuple[tuple[str, str, bool], ...]:
             "Remote Control",
             any(
                 port is not None
-                for port in (backend.claude_remote_control_default, backend.host_remote_control)
+                for port in (
+                    backend.claude_remote_control_default,
+                    backend.host_remote_control,
+                    backend.host_pairing,
+                )
             ),
         ),
         (
@@ -182,6 +244,7 @@ def available_sections(backend: Backend) -> tuple[tuple[str, str, bool], ...]:
                 for port in (
                     backend.claude_limits_source,
                     backend.cursor_limits_source,
+                    backend.opencode_limits_source,
                     backend.early_reset_notice,
                 )
             ),
@@ -238,6 +301,120 @@ class SettingsScreens(ScreenActions):
         if status.server_name:
             reading = f"{reading} ({status.server_name})"
         return escape(reading)
+
+    async def pairing_reply(self, reading=None, notice: str = "") -> RenderedMessage:
+        """OpenCode's verified host pairing: status, reachability, scope and actions."""
+        pairing = self.backend.host_pairing
+        if pairing is None:
+            return self._message("OpenCode pairing is unavailable on this host.")
+        if reading is None:
+            reading = await pairing.reading()
+        lines = [
+            f"<b>{escape(OPENCODE_PAIRING_TITLE)}</b>",
+            f"<code>{escape(opencode_pairing_line(reading))}</code>",
+        ]
+        if notice:
+            lines.append(escape(notice))
+        lines.extend(
+            (
+                escape(OPENCODE_PAIRING_STATE_NOTES[reading.state]),
+                "",
+                escape(OPENCODE_PAIRING_SCOPE),
+                escape(OPENCODE_PAIRING_LOCAL_ONLY_NOTE),
+                escape(OPENCODE_PAIRING_GRANT_NOTE),
+            )
+        )
+        rows: list[tuple[Button, ...]] = []
+        for action in opencode_pairing_actions(reading):
+            rows.append(
+                (
+                    Button(
+                        _PAIRING_ACTION_LABELS[action],
+                        self._callback(_PAIRING_ACTION_CALLBACKS[action], "pair"),
+                    ),
+                )
+            )
+        return self._message(
+            "\n".join(lines),
+            tuple(rows),
+            back=self._callback("settings.section", "remote"),
+            back_label="‹ Back to Remote Control",
+        )
+
+    async def pairing_confirm_reply(self, action: str) -> RenderedMessage:
+        """Ask a separate non-default confirmation for one guarded transition."""
+        pairing = self.backend.host_pairing
+        chosen = _PAIRING_ASK_ACTIONS.get(action)
+        if pairing is None or chosen is None:
+            return await self.pairing_reply()
+        proposal = await pairing.propose(chosen)
+        if not proposal.allowed:
+            return await self.pairing_reply(
+                reading=proposal.reading,
+                notice=opencode_pairing_result_text(proposal),
+            )
+        question = opencode_pairing_confirm_text(chosen, proposal.impact)
+        confirm_label = opencode_pairing_confirm_label(chosen)
+        confirm_action = _PAIRING_CONFIRM_CALLBACKS[chosen]
+        return self._message(
+            f"<b>{escape(OPENCODE_PAIRING_TITLE)}</b>\n{escape(question)}",
+            (
+                (Button("Cancel", self._callback("pair.open", "pair")),),
+                (
+                    Button(
+                        confirm_label,
+                        self._callback(
+                            confirm_action,
+                            opencode_pairing_state_key(proposal),
+                            mutation=True,
+                        ),
+                    ),
+                ),
+            ),
+            back=self._callback("pair.open", "pair"),
+            back_label="‹ Back to pairing",
+        )
+
+    async def pairing_action_reply(
+        self, action: str, token: str = "", message_id: int = 0, snapshot: str = ""
+    ) -> RenderedMessage:
+        """Confirm one guarded transition once and redraw the fresh reading."""
+        pairing = self.backend.host_pairing
+        chosen = _PAIRING_CONFIRM_ACTIONS.get(action)
+        if pairing is None:
+            return self._message("OpenCode pairing is unavailable on this host.")
+        if chosen is None:
+            return await self.pairing_reply()
+        if not self.callbacks.claim_mutation(
+            token,
+            owner_id=self.owner_user_id,
+            chat_id=self.owner_chat_id,
+            message_id=message_id,
+        ):
+            return self._message("That action has already run.")
+        proposal = await pairing.propose(chosen)
+        if not snapshot or snapshot != opencode_pairing_state_key(proposal):
+            return await self.pairing_reply(
+                reading=proposal.reading,
+                notice=opencode_pairing_refusal_text(PairingFailure.STALE_STATE),
+            )
+        if not proposal.allowed:
+            return await self.pairing_reply(
+                reading=proposal.reading,
+                notice=opencode_pairing_result_text(proposal),
+            )
+        try:
+            outcome = await pairing.confirm(proposal, idempotency_key=token, confirmed=True)
+        except DuplicateCommandError:
+            return self._message("That action has already run.")
+        except Exception:
+            return await self.pairing_reply(
+                reading=await pairing.reading(),
+                notice="The shared service did not confirm the change.",
+            )
+        return await self.pairing_reply(
+            reading=outcome.reading, notice=opencode_pairing_result_text(outcome)
+        )
 
     def _host_unavailable(self) -> RenderedMessage:
         """What a composition that declared no host capability answers, at every door."""
@@ -419,12 +596,25 @@ class SettingsScreens(ScreenActions):
                     ),
                 )
             )
+        pairing = self.backend.host_pairing
+        if pairing is not None:
+            reading = await _read_value(OPENCODE_PAIRING_TITLE, pairing.reading, lines)
+            if reading is not None:
+                rows.append(
+                    (
+                        Button(
+                            f"{_REMOTE_EMOJI} {opencode_pairing_line(reading)}",
+                            self._callback("pair.open", "pair"),
+                        ),
+                    )
+                )
         return self._group(lines, rows)
 
     async def limits(
         self,
         limits_source: str | None = None,
         cursor_limits: str | None = None,
+        opencode_limits: str | None = None,
         early_reset: str | None = None,
     ) -> RenderedMessage:
         lines = ["<b>Usage limits</b>"]
@@ -460,6 +650,28 @@ class SettingsScreens(ScreenActions):
                         self._callback("settings.cursor_limits.ask", "cursor")
                         if intended == CURSOR_LIMITS_ON
                         else self._callback("settings.cursor_limits.set", intended, mutation=True),
+                    ),
+                )
+            )
+        opencode = self.backend.opencode_limits_source
+        chosen_opencode = await _read_value(
+            OPENCODE_LIMITS_SOURCE_TITLE,
+            opencode.read if opencode is not None else None,
+            lines,
+            opencode_limits,
+        )
+        if chosen_opencode is not None:
+            intended = next_opencode_limits_source(chosen_opencode)
+            rows.append(
+                (
+                    Button(
+                        f"{_LIMITS_EMOJI} {OPENCODE_LIMITS_SOURCE_TITLE}: "
+                        f"{OPENCODE_LIMITS_SOURCE_LABELS.get(chosen_opencode, chosen_opencode)}",
+                        self._callback("settings.opencode_limits.ask", "opencode")
+                        if intended == OPENCODE_LIMITS_ON
+                        else self._callback(
+                            "settings.opencode_limits.set", intended, mutation=True
+                        ),
                     ),
                 )
             )
@@ -716,9 +928,77 @@ class SettingsScreens(ScreenActions):
             )
         )
 
+    def _settings_opencode_limits_confirm(self) -> RenderedMessage:
+        """Ask before OpenCode limits are turned on, with the shared question and label."""
+        if self.backend.opencode_limits_source is None:
+            return self._message(f"{escape(OPENCODE_LIMITS_SOURCE_TITLE)} is unavailable.")
+        title, _, body = OPENCODE_LIMITS_CONFIRM_QUESTION.partition("\n")
+        return self._message(
+            f"<b>{escape(title)}</b>\n{escape(body)}",
+            (
+                (
+                    Button(
+                        OPENCODE_LIMITS_CONFIRM_LABEL,
+                        self._callback(
+                            "settings.opencode_limits.set", OPENCODE_LIMITS_ON, mutation=True
+                        ),
+                    ),
+                ),
+                (Button("Cancel", self._callback("settings.section", "limits")),),
+            ),
+        )
+
+    async def _settings_opencode_limits_reply(
+        self, entity_id: str, token: str, message_id: int
+    ) -> dict[str, object]:
+        """Write the direction this press carries, then draw what the file says."""
+        source = self.backend.opencode_limits_source
+        if source is None:
+            return _reply_arguments(
+                self._message(f"{escape(OPENCODE_LIMITS_SOURCE_TITLE)} is unavailable.")
+            )
+        if entity_id not in OPENCODE_LIMITS_SOURCE_LABELS:
+            return _reply_arguments(self._message("That OpenCode limits request is incomplete."))
+        if not self.callbacks.claim_mutation(
+            token,
+            owner_id=self.owner_user_id,
+            chat_id=self.owner_chat_id,
+            message_id=message_id,
+        ):
+            return _reply_arguments(self._message("That action has already run."))
+        await source.write(entity_id)
+        landed = await source.read()
+        screen = await self.limits(opencode_limits=landed)
+        if landed == entity_id:
+            return _reply_arguments(screen)
+        return _reply_arguments(
+            replace(
+                screen,
+                text=f"{escape(OPENCODE_LIMITS_SOURCE_TITLE)} could not be changed; it is still "
+                f"<code>{escape(OPENCODE_LIMITS_SOURCE_LABELS.get(landed, landed))}</code>.",
+            )
+        )
+
+    async def _pairing_reply_for(
+        self, action: str, entity_id: str, token: str, message_id: int
+    ) -> RenderedMessage:
+        if action == "pair.open":
+            return await self.pairing_reply()
+        if action == "pair.remote":
+            return await self.pairing_confirm_reply("pair.remote.ask")
+        if action in _PAIRING_ASK_ACTIONS:
+            return await self.pairing_confirm_reply(action)
+        if action in _PAIRING_CONFIRM_ACTIONS:
+            return await self.pairing_action_reply(action, token, message_id, snapshot=entity_id)
+        return self._message("That pairing request is no longer available.")
+
     async def reply_for(
         self, action: str, entity_id: str, token: str, message_id: int
     ) -> dict[str, object]:
+        if action.startswith("pair."):
+            return _reply_arguments(
+                await self._pairing_reply_for(action, entity_id, token, message_id)
+            )
         if action == "settings.section":
             groups = {"remote": self.remote, "limits": self.limits, "recovery": self.recovery}
             group = groups.get(entity_id)
@@ -795,6 +1075,10 @@ class SettingsScreens(ScreenActions):
             return _reply_arguments(self._settings_cursor_limits_confirm())
         if action == "settings.cursor_limits.set":
             return await self._settings_cursor_limits_reply(entity_id, token, message_id)
+        if action == "settings.opencode_limits.ask":
+            return _reply_arguments(self._settings_opencode_limits_confirm())
+        if action == "settings.opencode_limits.set":
+            return await self._settings_opencode_limits_reply(entity_id, token, message_id)
         if action == "settings.open":
             return _reply_arguments(self.root())
         if action == "settings.permissions.open":

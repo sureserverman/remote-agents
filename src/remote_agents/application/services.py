@@ -6,12 +6,14 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import Enum
+from hashlib import sha256
 from pathlib import Path
-from uuid import uuid5
+from uuid import uuid4, uuid5
 
+from remote_agents.application.ask_text import whole_request
 from remote_agents.application.commands import (
     LAUNCH_WAIT_SECONDS,
     AnswerHookReviewCommand,
@@ -37,10 +39,18 @@ from remote_agents.application.session_actions import (
     FORCE,
     GRACEFUL_TIMEOUT,
     UNKNOWN_SESSION,
+    InterruptOutcome,
     available_actions,
     pane_is_attachable,
 )
 from remote_agents.application.session_folders import SessionFolders, live_folder
+from remote_agents.application.session_form import MAX_ANSWER_CHARS, answerable_form
+from remote_agents.application.session_queue import (
+    QueueEntry,
+    QueueMutation,
+    QueueReceipt,
+    replacement_refusal,
+)
 from remote_agents.application.worktrees import WorktreeCreateFailed, WorktreeService
 from remote_agents.domain.models import (
     ProfileId,
@@ -54,6 +64,13 @@ from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlDefault, RemoteControlState
 from remote_agents.domain.state_machine import LifecycleEvent, transition
 from remote_agents.domain.trust import TrustState
+from remote_agents.ports.agent_control import (
+    AgentControl,
+    PendingForm,
+    PendingPermission,
+    PermissionAnswer,
+)
+from remote_agents.ports.agent_server import ServerHold
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.hook_review import HookAnswer, HookReview
 from remote_agents.ports.host_remote_control import DaemonGuard
@@ -74,6 +91,7 @@ from remote_agents.ports.terminal import (
     KEYS_BUSY,
     NOT_AWAITING_TRUST,
     NOT_IDLE,
+    SERVER_UNAVAILABLE,
     TERMINAL_NOT_LIVE,
     TURN_RUNNING,
     WORKTREE_REMOVED,
@@ -124,7 +142,9 @@ _STOP_EVENTS: dict[str, LifecycleEvent] = {
 
 #: The terminal's answers that mean it started nothing: no pane exists (adapters/tmux/runtime.py
 #: returns these only before `gateway.launch`).
-_BEFORE_ANY_PANE = frozenset({INVALID_INTENT, WORKTREE_REMOVED, FOLDER_UNAVAILABLE})
+_BEFORE_ANY_PANE = frozenset(
+    {INVALID_INTENT, WORKTREE_REMOVED, FOLDER_UNAVAILABLE, SERVER_UNAVAILABLE}
+)
 
 
 class _Bound(Enum):
@@ -161,6 +181,8 @@ class ResumeOutcome:
     folder_unavailable: bool = False
     pane_unavailable: bool = False
     """An existing resume binding has no verified reachable pane; preserved without replacement."""
+    server_hold: ServerHold | None = None
+    """Why no agent server was given, so no pane was started; None when that is not the reason."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,6 +210,8 @@ class LaunchOutcome:
     is FAILED and no pane was started (BL-116)."""
     folder_unavailable: bool = False
     """The selected folder was refused before any pane was started."""
+    server_hold: ServerHold | None = None
+    """As `ResumeOutcome.server_hold`."""
 
 
 #: The states a fresh capture of the pane can still change the answer for, and **only** those.
@@ -281,8 +305,13 @@ class SessionService:
         permissions: SessionPermissions | None = None,
         project_paths: Mapping[ProjectId, Path] | None = None,
         after_launch: Callable[[SessionId, ProfileId], Awaitable[object]] | None = None,
+        control: Mapping[ProfileId, AgentControl] | None = None,
     ) -> None:
         self._store = store
+        # Which profiles' asks can be read and answered over their own server. Absent for every
+        # agent that only draws a question in its pane, which is why a surface offers an answer
+        # only where this mapping has an entry.
+        self._control = dict(control or {})
         # Asked once a launch reports its pane up, before the launch's own event is recorded,
         # so the record a launch answers with already names what the pane runs (the CLI
         # generation binder). A failure costs that answer, never the launch.
@@ -626,7 +655,7 @@ class SessionService:
                 # changed after its replacement ended could never be given another.
                 if saved is not None and saved != origin:
                     raise ValueError(
-                        f"Replacement {existing.display.rendered} has a different confirmed "
+                        f"Replacement #{existing.display.sequence} has a different confirmed "
                         "source, folder or permissions."
                     )
                 return existing
@@ -774,6 +803,7 @@ class SessionService:
                     remote_control,
                     worktree_removed=observation.detail == WORKTREE_REMOVED,
                     folder_unavailable=observation.detail == FOLDER_UNAVAILABLE,
+                    server_hold=observation.server_hold,
                 )
 
     async def announce_sessions(self) -> None:
@@ -942,6 +972,7 @@ class SessionService:
                 created=True,
                 worktree_removed=observation.detail == WORKTREE_REMOVED,
                 folder_unavailable=observation.detail == FOLDER_UNAVAILABLE,
+                server_hold=observation.server_hold,
             )
 
     async def _resolve_permissions(
@@ -1348,11 +1379,11 @@ class SessionService:
             return observation
         await self._store.record_event(command.session_id, LifecycleEvent.PANE_EXITED)
         await self._leave_the_console(command.session_id)
-        await self._terminal.cleanup(command.session_id)
+        left = await self._terminal.cleanup(command.session_id)
         await self._store.record_event(command.session_id, LifecycleEvent.CLEANUP_CONFIRMED)
-        return observation
+        return replace(observation, detail=left) if left else observation
 
-    async def cleanup(self, command: CleanupCommand) -> None:
+    async def cleanup(self, command: CleanupCommand) -> str:
         """Discard a preserved pane, refusing any state the policy does not offer it from.
 
         The policy check is not redundant with the `transition` below, and the gap it covers
@@ -1380,8 +1411,9 @@ class SessionService:
             # Sub-plan 3 will let the owner display. "Every stop path" has to include the one
             # that only discards.
             await self._leave_the_console(command.session_id)
-            await self._terminal.cleanup(command.session_id)
+            left = await self._terminal.cleanup(command.session_id)
             await self._store.record_event(command.session_id, LifecycleEvent.CLEANUP_CONFIRMED)
+            return left
 
     async def force_stop(self, command: ForceStopCommand) -> TerminalObservation:
         """End the session, and hand back what the terminal actually observed.
@@ -1469,6 +1501,366 @@ class SessionService:
             )
         except Exception:
             _LOG.exception("the console could not be rearranged before the stop; stopping anyway")
+
+    async def working(self, session_id: SessionId) -> bool | None:
+        """Whether this session's work is still running, when its provider can be asked."""
+        record = await self._store.get(session_id)
+        if record is None:
+            return None
+        control = self._control.get(record.profile_id)
+        if control is None:
+            # A pane-only agent's turn ends with its pane: there is no work outside it, and
+            # `False` is knowledge rather than uncertainty. `None` is reserved for a provider
+            # that has such a server and could not answer.
+            return False
+        try:
+            return await control.working(session_id)
+        except Exception:
+            _LOG.exception("reading whether %s has work running failed", session_id)
+            return None
+
+    async def turn_started_at(self, session_id: SessionId) -> datetime | None:
+        """When the session's running turn started, when the provider records it."""
+        record = await self._store.get(session_id)
+        if record is None:
+            return None
+        control = self._control.get(record.profile_id)
+        if control is None:
+            return None
+        try:
+            return await control.turn_started_at(session_id)
+        except Exception:
+            _LOG.exception("reading when the turn on %s started failed", session_id)
+            return None
+
+    async def interrupt(
+        self, session_id: SessionId, *, expected_started_at: datetime | None = None
+    ) -> InterruptOutcome:
+        """Stop the turn that is running now, under this session's lock.
+
+        The turn is **re-checked at press time**: the row was drawn from an earlier read, and
+        the question this asks is whether a turn is running *now*. `working` is `True` only
+        when the provider answered that it is; `False` is the turn having ended already, and
+        `None` is no answer at all, which offers nothing to interrupt.
+
+        One call follows the check and nothing is retried. **The turn is bound by its start
+        time**, read from the marker its own hooks write: the provider's API carries no turn
+        identifier, so a start time is the identity available, and a press that finds a
+        different one (or none) is refused as stale rather than interrupting whatever started
+        next. The row itself is only drawn when that identity exists.
+        """
+        async with self._locks.for_session(session_id):
+            record = await self._store.get(session_id)
+            if record is None or record.state is not SessionState.RUNNING:
+                return InterruptOutcome.NOT_RUNNING
+            control = self._control.get(record.profile_id)
+            if control is None:
+                return InterruptOutcome.UNAVAILABLE
+            try:
+                working = await control.working(session_id)
+            except Exception:
+                _LOG.exception("reading whether %s has a running turn failed", session_id)
+                return InterruptOutcome.UNKNOWN
+            if working is False:
+                return InterruptOutcome.ALREADY_DONE
+            if working is not True:
+                return InterruptOutcome.UNKNOWN
+            try:
+                started = await control.turn_started_at(session_id)
+            except Exception:
+                _LOG.exception("reading when the turn on %s started failed", session_id)
+                return InterruptOutcome.UNKNOWN
+            if expected_started_at is None or started is None or started != expected_started_at:
+                return InterruptOutcome.STALE
+            try:
+                confirmed = await control.interrupt(session_id)
+            except Exception:
+                _LOG.exception("interrupting the turn on %s failed", session_id)
+                return InterruptOutcome.UNKNOWN
+            return InterruptOutcome.INTERRUPTED if confirmed else InterruptOutcome.UNAVAILABLE
+
+    async def queued(self, session_id: SessionId) -> tuple[QueueEntry, ...] | None:
+        """The provider's inbox for this session, or None when there is none to read.
+
+        `()` and `None` are different answers and both surfaces draw them differently: the
+        first says nothing is waiting, the second says the queue could not be read.
+        """
+        record = await self._store.get(session_id)
+        if record is None or record.state is not SessionState.RUNNING:
+            return ()
+        control = self._control.get(record.profile_id)
+        if control is None:
+            return None
+        try:
+            items = await control.queued(session_id)
+        except Exception:
+            _LOG.exception("reading the provider queue for %s failed", session_id)
+            return None
+        if items is None:
+            return None
+        return tuple(
+            QueueEntry(item_id=item.item_id, delivery=item.delivery, text=item.text)
+            for item in items
+        )
+
+    async def cancel_queued(self, session_id: SessionId, entry: QueueEntry) -> QueueReceipt:
+        """Cancel one provider item this surface showed, under the session lock.
+
+        The item is re-read first: a queued prompt can be *delivered* at the end of a turn
+        between the render and the press, and the honest outcome there is that it had already
+        gone. The identity, the delivery and the text must all still match what was shown, and
+        only then is the delete issued.
+        """
+        async with self._locks.for_session(session_id):
+            current, receipt = await self._match_queued(session_id, entry)
+            if current is None:
+                return receipt
+            control = await self._running_control(session_id)
+            if control is None:
+                return QueueReceipt(QueueMutation.UNAVAILABLE)
+            try:
+                removed = await control.cancel_queued(session_id, entry.item_id)
+            except Exception:
+                _LOG.exception("cancelling a queued prompt on %s failed", session_id)
+                removed = None
+            if not removed or not getattr(control, "affirmative_cancellation", True):
+                return await self._uncertain_cancel(session_id, entry, removed)
+            return QueueReceipt(QueueMutation.CANCELLED)
+
+    async def _uncertain_cancel(
+        self, session_id: SessionId, entry: QueueEntry, removed: bool | None
+    ) -> QueueReceipt:
+        """Check presence once, without retrying or assigning a cause to an absence."""
+        if removed is None:
+            reason = "The cancellation received no reliable reply."
+        elif not removed:
+            reason = "The provider refused cancellation."
+        else:
+            reason = "The provider cannot distinguish cancellation from delivery."
+        try:
+            current = (
+                await self.queued(session_id) if await self._running_control(session_id) else None
+            )
+        except Exception:
+            current = None
+        if current is None:
+            presence = "The queue could not be checked."
+        elif any(item.item_id == entry.item_id for item in current):
+            presence = "The item was still listed at the last check."
+        else:
+            presence = "The item was no longer listed at the last check."
+        return QueueReceipt(QueueMutation.UNCERTAIN, f"{reason} {presence}")
+
+    async def replace_queued(
+        self, session_id: SessionId, entry: QueueEntry, text: str
+    ) -> QueueReceipt:
+        """Remove one observed item, then hold its replacement — exactly once.
+
+        The provider has no atomic replace, so this is two steps and both are reported. The
+        removal is confirmed by a second read before anything is enqueued; if that read still
+        shows the item, nothing is sent and the caller keeps its text. A refusal from the
+        provider's own send rules is answered before anything is removed, so a bad replacement
+        cannot cost the owner the message that was already waiting.
+        """
+        refusal = replacement_refusal(text)
+        if refusal is not None:
+            return QueueReceipt(QueueMutation.REFUSED, refusal)
+        if not entry.replaceable:
+            # Steer delivers into the running turn; this project has not qualified that act.
+            return QueueReceipt(
+                QueueMutation.NOT_ATTEMPTED,
+                "That message is delivered mid-turn and cannot be replaced here.",
+            )
+        async with self._locks.for_session(session_id):
+            current, receipt = await self._match_queued(session_id, entry)
+            if current is None:
+                return receipt
+            control = await self._running_control(session_id)
+            if control is None:
+                return QueueReceipt(QueueMutation.UNAVAILABLE)
+            if not getattr(control, "affirmative_cancellation", True):
+                return QueueReceipt(
+                    QueueMutation.UNCERTAIN,
+                    "the replacement was withheld because OpenCode cannot confirm a "
+                    "cancellation rather than a delivery. Your text is kept; send it to the "
+                    "session manually if you still want it.",
+                )
+            # **Nothing is removed while a turn is running.** The provider has no atomic
+            # replace: delivery only happens at a turn boundary, so "no turn is running" is
+            # the one condition under which a removal cannot be a delivery in progress.
+            try:
+                working = await control.working(session_id)
+            except Exception:
+                _LOG.exception("reading whether %s has a turn running failed", session_id)
+                return QueueReceipt(QueueMutation.UNKNOWN)
+            if working is not False:
+                return QueueReceipt(
+                    QueueMutation.NOT_ATTEMPTED,
+                    "the agent is working, so a delivered message could not be told from a "
+                    "cancelled one. Nothing was changed.",
+                )
+            try:
+                removed = await control.cancel_queued(session_id, entry.item_id)
+            except Exception:
+                _LOG.exception("removing the queued prompt on %s failed", session_id)
+                removed = None
+            if not removed:
+                return await self._uncertain_cancel(session_id, entry, removed)
+            if not await self._removal_confirmed(session_id, entry.item_id):
+                return QueueReceipt(QueueMutation.NOT_ATTEMPTED)
+            try:
+                held = await control.enqueue(
+                    session_id,
+                    text,
+                    token=uuid4().hex,
+                    delivery=entry.delivery,
+                )
+            except Exception:
+                _LOG.exception("holding the replacement prompt on %s failed", session_id)
+                return QueueReceipt(QueueMutation.REMOVED_NOT_REPLACED)
+            if not held:
+                return QueueReceipt(QueueMutation.REMOVED_NOT_REPLACED)
+            return QueueReceipt(QueueMutation.REPLACED)
+
+    async def _match_queued(
+        self, session_id: SessionId, entry: QueueEntry
+    ) -> tuple[QueueEntry | None, QueueReceipt]:
+        """The item as it is now, or the receipt saying why it is not the one that was shown."""
+        if await self._running_control(session_id) is None:
+            return None, QueueReceipt(QueueMutation.UNAVAILABLE)
+        current = await self.queued(session_id)
+        if current is None:
+            return None, QueueReceipt(QueueMutation.UNKNOWN)
+        for item in current:
+            if item.item_id == entry.item_id:
+                if item.delivery == entry.delivery and item.text == entry.text:
+                    return item, QueueReceipt(QueueMutation.CANCELLED)
+                return None, QueueReceipt(QueueMutation.CHANGED)
+        return None, QueueReceipt(QueueMutation.GONE)
+
+    async def _removal_confirmed(self, session_id: SessionId, item_id: str) -> bool:
+        """Whether a fresh read no longer shows the item. An unreadable queue is not a yes."""
+        current = await self.queued(session_id)
+        if current is None:
+            return False
+        return all(item.item_id != item_id for item in current)
+
+    async def _running_control(self, session_id: SessionId):
+        record = await self._store.get(session_id)
+        if record is None or record.state is not SessionState.RUNNING:
+            return None
+        return self._control.get(record.profile_id)
+
+    async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
+        """The permission request this session is blocked on, when its provider can be asked.
+
+        Read at call time, never cached: the ask exists while the agent waits, and a surface
+        that asked a moment ago may be showing a request that has since been answered.
+        """
+        control = await self._running_control(session_id)
+        if control is None:
+            return None
+        try:
+            return await control.pending_permission(session_id)
+        except Exception:
+            _LOG.exception("reading the pending permission for %s failed", session_id)
+            return None
+
+    async def answer_permission(
+        self,
+        session_id: SessionId,
+        request_id: str,
+        answer: PermissionAnswer,
+        *,
+        expected: PendingPermission | None = None,
+    ) -> bool:
+        if (
+            expected is None
+            or request_id != expected.request_id
+            or whole_request(expected.resources, 1500) is None
+            or (answer is PermissionAnswer.ALWAYS and whole_request(expected.save, 1500) is None)
+        ):
+            return False
+        return await self._settle_ask(session_id, expected, answer)
+
+    async def pending_form(self, session_id: SessionId) -> PendingForm | None:
+        """The form this session is blocked on, when its provider can be asked."""
+        control = await self._running_control(session_id)
+        if control is None:
+            return None
+        try:
+            return await control.pending_form(session_id)
+        except Exception:
+            _LOG.exception("reading the pending form for %s failed", session_id)
+            return None
+
+    async def answer_form(
+        self,
+        session_id: SessionId,
+        form_id: str,
+        answer: dict[str, str],
+        *,
+        expected: PendingForm | None = None,
+    ) -> bool:
+        if (
+            expected is None
+            or expected.form_id != form_id
+            or not answerable_form(expected)
+            or set(answer) != {field.key for field in expected.fields}
+        ):
+            return False
+        for field in expected.fields:
+            value = answer[field.key]
+            if not isinstance(value, str) or (
+                value not in {option.value for option in field.options}
+                and not (field.custom and value.strip() and len(value) <= MAX_ANSWER_CHARS)
+            ):
+                return False
+        return await self._settle_ask(session_id, expected, dict(answer))
+
+    async def cancel_form(
+        self, session_id: SessionId, form_id: str, *, expected: PendingForm | None = None
+    ) -> bool:
+        if expected is None or expected.form_id != form_id:
+            return False
+        return await self._settle_ask(session_id, expected, None)
+
+    async def _settle_ask(
+        self,
+        session_id: SessionId,
+        expected: PendingPermission | PendingForm,
+        answer: PermissionAnswer | dict[str, str] | None,
+    ) -> bool:
+        """Serialize decisions, claim sibling choices together and never retry a lost reply."""
+        async with self._locks.for_session(session_id):
+            control = await self._running_control(session_id)
+            if control is None:
+                return False
+            try:
+                permission = isinstance(expected, PendingPermission)
+                pending = (
+                    await control.pending_permission(session_id)
+                    if permission
+                    else await control.pending_form(session_id)
+                )
+                if pending != expected or not expected.generation:
+                    return False
+                identity = expected.request_id if permission else expected.form_id
+                # Store an opaque claim only. Both frontends and every sibling decision
+                # share it, even if the provider times out after accepting a reply.
+                key = sha256(repr((permission, expected.generation, identity)).encode()).hexdigest()
+                if not await self._store.claim_idempotency_key("ask:" + key):
+                    return False
+                if permission:
+                    return await control.answer_permission(
+                        session_id, identity, answer, expected=expected
+                    )
+                if answer is None:
+                    return await control.cancel_form(session_id, identity, expected=expected)
+                return await control.answer_form(session_id, identity, answer, expected=expected)
+            except Exception:
+                _LOG.warning("Could not confirm the decision for %s", session_id)
+                return False
 
     async def _require_session(self, session_id: SessionId) -> SessionRecord:
         record = await self._store.get(session_id)

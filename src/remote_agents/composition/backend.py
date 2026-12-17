@@ -20,7 +20,9 @@ from remote_agents.adapters.agents.registry import (
     claude_remote_control_default,
     codex_daemon_guard,
     profile_composers,
+    profile_controls,
     profiles_bound_by_thread,
+    profiles_conversation_roots,
     profiles_named_by_payload,
     profiles_that_roll_over,
     profiles_that_roll_over_with_a_note,
@@ -47,7 +49,12 @@ from remote_agents.application.backend import Backend
 from remote_agents.application.cli_generations import GenerationBinder
 from remote_agents.application.conversations import ConversationService
 from remote_agents.application.hook_roster import HookRosterPublisher
-from remote_agents.application.host_remote_control import HostRemoteControlService
+from remote_agents.application.host_remote_control import (
+    HostPairingService,
+    HostRemoteControlService,
+    SharedServiceUse,
+)
+from remote_agents.application.pane_reconnect import PaneReconnect
 from remote_agents.application.permission_apply import PermissionFailureWatch, preset_owed
 from remote_agents.application.permission_presets import PermissionSettings, SessionPermissions
 from remote_agents.application.profiles import ProfileAvailability
@@ -67,15 +74,27 @@ from remote_agents.composition.limits_source import (
     ConfigCursorLimitsSource,
     ConfigEarlyResetSetting,
     ConfigLimitsSource,
+    ConfigOpenCodeLimitsSource,
     ConfigPermissionSetting,
     ConfigRestartResumeSetting,
     ConfigResumeSetting,
     ConfigRolloverSetting,
 )
-from remote_agents.config import read_claude_limits_source, read_cursor_limits_source
-from remote_agents.domain.models import ProfileId, ProjectId, SessionId, SessionState
+from remote_agents.config import (
+    read_claude_limits_source,
+    read_cursor_limits_source,
+    read_opencode_limits_source,
+)
+from remote_agents.domain.models import (
+    ProfileId,
+    ProjectId,
+    SessionId,
+    SessionRecord,
+    SessionState,
+)
 from remote_agents.domain.profiles import ProfileCompatibility, closed_profiles
 from remote_agents.ports.agent_activity import AgentActivity
+from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, UsageQuery
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout, GitError, GitSummary
@@ -333,6 +352,12 @@ _GIT_MEASUREMENTS_AT_ONCE = 4
 processes, and one that outlived its reader's budget still holds its slot until git ends."""
 
 
+def _shares_server(servers: Mapping[str, AgentServers], record: SessionRecord) -> bool | None:
+    """Whether this session runs on its provider's shared server; None without any server."""
+    owner = servers.get(str(record.profile_id))
+    return None if owner is None else owner.shares(record.session_id)
+
+
 def _git_summary_reader(
     store: SQLiteSessionStore,
     folders: SessionFolders,
@@ -522,6 +547,10 @@ def compose_backend(
         # Off unless the owner switched it on: the read uses the Cursor CLI's own login.
         cursor_limits_switch=partial(read_cursor_limits_source, config.path or paths.config_path),
         cursor_home=paths.home,
+        opencode_limits_switch=partial(
+            read_opencode_limits_source, config.path or paths.config_path
+        ),
+        opencode_home=paths.home,
     )
     # Which folder each session works in (BL-116), asked by the pane, the usage reader and the
     # resume lists alike, over the one set of worktree rows this process was handed.
@@ -563,6 +592,7 @@ def compose_backend(
         folders.folder_for,
         profiles_named_by_payload(descriptors),
         FileHookRoster(paths.activity_directory),
+        roots=profiles_conversation_roots(descriptors),
     )
     # One watcher per process, beside the one store and the one lock set and for the same
     # reason (DEC-046): every list in this process wants the same "the store moved" signal,
@@ -596,6 +626,39 @@ def compose_backend(
         hook = thread_hooks.get(str(record.profile_id))
         return thread_bindings.names(str(record.session_id), hook) if hook is not None else None
 
+    controls = profile_controls(
+        runtime.servers,
+        runtime.executables,
+        runtime.versions,
+        paths.state_directory,
+        runtime.environment,
+        paths.home,
+        paths.activity_directory,
+        descriptors=descriptors,
+    )
+    for profile_id, control in controls.items():
+        owner = runtime.servers.get(str(profile_id))
+        if owner is not None:
+            owner.set_work_probe(control.at_work)
+    # The application boundary around the provider's host pairing: proposals, fresh
+    # confirmation, claims and a lock shared with the process's drain. Wrapping once here is
+    # what lets both surfaces drive one policy rather than reaching for the adapter directly.
+    host_pairing = (
+        None
+        if runtime.pairing is None
+        else HostPairingService(
+            runtime.pairing,
+            backend_store,
+            backend_locks,
+            use=SharedServiceUse(
+                backend_store,
+                runtime.servers,
+                controls,
+                catalogue=lambda: projects.snapshot.catalogue,
+            ),
+        )
+    )
+
     return Backend(
         permission_presets=permission_settings,
         state_events=StoreWatch(watched_paths(paths.database_path)),
@@ -618,6 +681,9 @@ def compose_backend(
             daemon_guards=dict.fromkeys(daemon_profiles, daemon_guard),
             before_pane=hook_roster.publish,
             after_launch=generation_binder(connection, runtime.terminal).bind_launched,
+            # The same servers the launch used, so an answer reaches the session's own server
+            # and a second owner never trusts a second record.
+            control=controls,
             binding_verified=binding_verified,
             request_binding=_binding_requester(descriptors, paths.activity_directory),
             worktrees=worktrees.store if worktrees is not None else None,
@@ -635,6 +701,8 @@ def compose_backend(
                 )
             ),
         ),
+        pane_reconnect=PaneReconnect(backend_store, runtime.terminal, backend_locks, controls),
+        host_pairing=host_pairing,
         host_remote_control=_host_remote_control(
             descriptors, store=backend_store, locks=backend_locks, guard=daemon_guard
         ),
@@ -653,13 +721,17 @@ def compose_backend(
         # path would flip a switch the running process never consults.
         claude_limits_source=ConfigLimitsSource(config.path or paths.config_path),
         cursor_limits_source=ConfigCursorLimitsSource(config.path or paths.config_path),
+        opencode_limits_source=ConfigOpenCodeLimitsSource(config.path or paths.config_path),
         resume_after_limit=ConfigResumeSetting(config.path or paths.config_path),
         early_reset_notice=ConfigEarlyResetSetting(config.path or paths.config_path),
         auto_rollover=ConfigRolloverSetting(config.path or paths.config_path),
         resume_interrupted=ConfigRestartResumeSetting(config.path or paths.config_path),
         projects=_project_creator(config),
         conversations=_conversation_service(
-            projects.paths, descriptors, worktree_folders=folders.worktree_folders
+            projects.paths,
+            descriptors,
+            worktree_folders=folders.worktree_folders,
+            versions={result.profile_id: result.version for result in runtime.compatibility},
         ),
         catalogue=catalogue,
         refresh_catalogue=lambda: projects.refresh().catalogue,
@@ -676,6 +748,7 @@ def compose_backend(
             if worktrees is None
             else _git_summary_reader(backend_store, folders, worktrees.store, worktrees.git)
         ),
+        shared_server=partial(_shares_server, runtime.servers),
         limits=_limits_reader(provider_usage),
         close_usage_readers=provider_usage.aclose,
         forget_usage_records=_usage_record_sweep(backend_store, provider_usage),
@@ -755,7 +828,9 @@ def _host_remote_control(descriptors, *, store, locks, guard=None):
     return HostRemoteControlService(owners[0].remote_control, store, locks, guard=guard)
 
 
-def _conversation_service(project_paths, descriptors, *, worktree_folders) -> ConversationService:
+def _conversation_service(
+    project_paths, descriptors, *, worktree_folders, versions=None
+) -> ConversationService:
     """The one conversation composition both surfaces use.
 
     Kept in a single function so the terminal cannot drift onto a different catalogue set
@@ -766,7 +841,11 @@ def _conversation_service(project_paths, descriptors, *, worktree_folders) -> Co
     return ConversationService(
         ProfileConversationCatalogue(
             {
-                descriptor.profile_id: descriptor.sessions(project_paths, worktree_folders)
+                descriptor.profile_id: descriptor.sessions(
+                    project_paths,
+                    worktree_folders,
+                    version=(versions or {}).get(descriptor.profile_id),
+                )
                 for descriptor in descriptors
                 if descriptor.sessions is not None
             }

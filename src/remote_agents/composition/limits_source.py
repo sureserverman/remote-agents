@@ -40,6 +40,7 @@ from remote_agents.config import (
     read_codex_permissions,
     read_cursor_limits_source,
     read_early_reset_notice,
+    read_opencode_limits_source,
     read_resume_after_limit,
     read_resume_interrupted,
     write_config_key,
@@ -132,6 +133,35 @@ class ConfigCursorLimitsSource:
             )
         except Exception:
             _LOG.debug("the Cursor limits source could not be written", exc_info=True)
+
+
+class ConfigOpenCodeLimitsSource:
+    """`ports.limits_source.LimitsSourcePort` over `limits.opencode_limits_source`.
+
+    `ConfigCursorLimitsSource`'s twin for OpenCode's switch, read afresh on every call and
+    total on both verbs the same way.
+    """
+
+    _KEY = "opencode_limits_source"
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    async def read(self) -> str:
+        return await asyncio.to_thread(read_opencode_limits_source, self._path)
+
+    async def write(self, value: str) -> None:
+        """Record the choice, or log why it could not be recorded. Never raises."""
+        try:
+            await asyncio.to_thread(write_limits_key, self._path, self._KEY, value)
+        except ConfigError as error:
+            _LOG.warning(
+                "the OpenCode limits source could not be written to %s: %s",
+                self._path,
+                error,
+            )
+        except Exception:
+            _LOG.debug("the OpenCode limits switch could not be recorded", exc_info=True)
 
 
 class ConfigResumeSetting:

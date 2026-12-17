@@ -116,6 +116,10 @@ def resolve_session_id(
     the thread, is nobody's -- where the hook, with no roster, keeps the variable: a handoff
     stamped with a session the variable merely inherited is worse than none.
 
+    A provider that names its sessions by conversation sets its own variable in each shell, and
+    that one decides where it is set. The conversation variable this project launched a pane with
+    is only inherited, so it names no session on a server that session shares.
+
     Any other shell is named by its pane's variable, as its hooks are -- unless such a
     provider's roster names that variable's session, or exists and cannot be trusted. A daemon
     shell whose thread variable is missing carries the starter's variable; a trusted roster that
@@ -139,16 +143,70 @@ def resolve_session_id(
     inherited = safe_session_id(environment.get(SESSION_ID_VARIABLE))
     for hook_name in HOOK_PROVIDERS:
         found = licence(hook_name)
-        if found is None or found.identity is not HookIdentity.PAYLOAD_THREAD:
+        if found is None or found.identity not in {
+            HookIdentity.PAYLOAD_THREAD,
+            HookIdentity.PAYLOAD_CONVERSATION,
+        }:
             continue
         roster = (
             None
             if activity_directory is None
             else inspect_roster(roster_path(activity_directory, hook_name))
         )
-        thread = None if found.thread_variable is None else environment.get(found.thread_variable)
         if roster is UNTRUSTED:
             return None
+        if found.identity is HookIdentity.PAYLOAD_CONVERSATION:
+            from remote_agents.adapters.agents.turn_markers import FileConversationOwners
+
+            def place(conversation: str | None, roster=roster) -> str | None:
+                """The live session that owns this conversation, by the roster or its owner mark."""
+                if conversation is None or activity_directory is None:
+                    return None
+                if roster is None:
+                    return FileConversationOwners(activity_directory).owner(conversation)
+                return resolve(
+                    conversation,
+                    cwd,
+                    roster,
+                    conversation_only=True,
+                    activity_directory=activity_directory,
+                )
+
+            def shared(session_id: str | None, found=found) -> bool:
+                """Whether the session runs where an inherited variable may be another pane's."""
+                return (
+                    session_id is not None
+                    and activity_directory is not None
+                    and found.on_shared_server is not None
+                    and found.on_shared_server(activity_directory, session_id)
+                )
+
+            variable, shell_variable = found.conversation_variable, found.shell_variable
+            passed_on = None if variable is None else safe_session_id(environment.get(variable))
+            if shell_variable is not None and environment.get(shell_variable) is not None:
+                # The provider's own word for this one shell, so it decides alone. A shell it
+                # places nowhere is nobody's: the server it runs in may have been started from
+                # any agent's pane, whose id is then all that the shell inherited.
+                stated = safe_session_id(environment.get(shell_variable))
+                session_id = place(stated)
+                if session_id is not None:
+                    return session_id
+                if passed_on is not None:
+                    return inherited if roster is None and stated == passed_on else None
+                return None
+            elif passed_on is not None:
+                session_id = place(passed_on)
+                if session_id is None and roster is None:
+                    session_id = inherited
+                return None if shared(session_id) else session_id
+            # No conversation variable: a legacy v1 shell on this provider can still be named
+            # by a live pane on the roster only if that id is actually on it. Beside a roster
+            # that does not name it, another provider's shell still falls through to its own
+            # environment rule below.
+            if roster and any(entry.session_id == inherited for entry in roster):
+                return None if shared(inherited) else inherited
+            continue
+        thread = None if found.thread_variable is None else environment.get(found.thread_variable)
         if thread:
             return (
                 resolve(

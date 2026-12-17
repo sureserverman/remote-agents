@@ -117,14 +117,31 @@ from remote_agents.adapters.tui.model import _CANCEL
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_LABELS,
     HOST_REMOTE_CONTROL_TITLE,
+    OPENCODE_PAIRING_GRANT_NOTE,
+    OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
+    OPENCODE_PAIRING_SCOPE,
+    OPENCODE_PAIRING_STATE_NOTES,
+    OPENCODE_PAIRING_TITLE,
+    PairingAction,
+    opencode_pairing_confirm_label,
+    opencode_pairing_line,
+    pairing_link_is_local,
 )
 from remote_agents.application.limits_source import (
     CURSOR_LIMITS_CONFIRM_LABEL,
     CURSOR_LIMITS_CONFIRM_QUESTION,
+    OPENCODE_LIMITS_CONFIRM_LABEL,
+    OPENCODE_LIMITS_CONFIRM_QUESTION,
 )
-from remote_agents.application.session_actions import explain_state, remote_control_target
+from remote_agents.application.pane_reconnect import RECONNECT_WARNING
+from remote_agents.application.session_actions import (
+    RECONNECT_LABEL,
+    explain_state,
+    remote_control_target,
+)
 from remote_agents.domain.models import SessionRecord
 from remote_agents.domain.remote_control import PairingCode, RemoteControlState
+from remote_agents.ports.host_pairing import PairingLink, PairingReading
 
 
 class ConfirmScreen(ModalScreen[bool]):
@@ -476,6 +493,19 @@ class CursorLimitsConfirmModal(ConfirmScreen):
     confirm_label = CURSOR_LIMITS_CONFIRM_LABEL
 
 
+class OpenCodeLimitsConfirmModal(ConfirmScreen):
+    """Ask before this service reads OpenCode's account-wide limits through its local service.
+
+    `CursorLimitsConfirmModal`'s sibling: the question and label are shared with the bot, and
+    the abort rests under the cursor. Not in `ALL_CONFIRMS` for the same no-session reason.
+    """
+
+    position = "OPENCODE_LIMITS_MODAL"
+    question = OPENCODE_LIMITS_CONFIRM_QUESTION
+    confirm_key = "opencode-limits-confirm"
+    confirm_label = OPENCODE_LIMITS_CONFIRM_LABEL
+
+
 class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):
     """Ask *which* direction, where the policy declines to say which way the host is set.
 
@@ -545,6 +575,141 @@ class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):
 
     def action_dismiss_direction(self) -> None:
         self.dismiss(None)
+
+
+class ReconnectConfirmModal(ConfirmScreen):
+    """Ask before a stuck pane is closed, because an unsent draft in it is lost.
+
+    **Not in `ALL_CONFIRMS`**: that registry's arrangements ask a policy over the record whether
+    the row may be offered, and this row depends on what the pane and its server say now.
+    """
+
+    position = ""
+    question = f"Reconnect this session?\n{RECONNECT_WARNING}"
+    confirm_key = "reconnect-confirm"
+    confirm_label = RECONNECT_LABEL
+
+    @classmethod
+    def for_record(cls, record: SessionRecord) -> ReconnectConfirmModal:
+        return cls(f"Reconnect {record.display.rendered}?\n{RECONNECT_WARNING}")
+
+
+class OpenCodePairingConfirmModal(ConfirmScreen):
+    """One guarded OpenCode pairing transition, with Cancel resting under the cursor.
+
+    Deliberately separate from `ALL_CONFIRMS`: every entry there is arranged by a session
+    detail row and a record policy, and this subject is the machine. It inherits the modal
+    and abort-first guarantees from `ConfirmScreen`, and is not baselined because its
+    question comes from the shared application text for each transition.
+    """
+
+    position = ""
+    confirm_key = "opencode-pairing-confirm"
+
+    def __init__(self, question: str, confirm_label: str) -> None:
+        super().__init__(question, confirm_label)
+
+
+class OpenCodePairingActionModal(ModalScreen[PairingAction | None]):
+    """Choose one OpenCode host-pairing action; the guarded ones confirm separately after."""
+
+    position = ""
+    abort_label = "Cancel"
+
+    BINDINGS = [Binding("escape", "dismiss_action", "Cancel", show=False)]
+
+    def __init__(self, reading: PairingReading, actions: tuple[PairingAction, ...]) -> None:
+        super().__init__()
+        self._reading = reading
+        self._actions = actions
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="dialog"):
+            yield Static(
+                f"{opencode_pairing_line(self._reading)}\n"
+                f"{OPENCODE_PAIRING_STATE_NOTES[self._reading.state]}\n"
+                f"{OPENCODE_PAIRING_SCOPE}\n"
+                f"{OPENCODE_PAIRING_LOCAL_ONLY_NOTE}\n"
+                f"{OPENCODE_PAIRING_GRANT_NOTE}\nChoose an action.",
+                id="status",
+                markup=False,
+            )
+            options = [Option(self.abort_label, id=_CANCEL)] + [
+                Option(opencode_pairing_confirm_label(action), id=action.value)
+                for action in self._actions
+            ]
+            yield OptionList(*options, id="choices", markup=False)
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        chosen = event.option.id
+        if chosen is None or chosen == _CANCEL:
+            self.dismiss(None)
+            return
+        self.dismiss(PairingAction(chosen))
+
+    def action_dismiss_action(self) -> None:
+        self.dismiss(None)
+
+
+class OpenCodePairingLinkModal(ModalScreen[None]):
+    """Show an OpenCode pairing link once, then forget it.
+
+    Like `HostPairingCodeModal`, this declares no `position` so no snapshot baseline can hold
+    a credential, is not in `ALL_CONFIRMS`, blocks the command palette so its Save Screenshot
+    cannot capture the link, and clears the reference on dismissal. The loopback link is
+    labelled local-only rather than offered as a working phone connection.
+    """
+
+    position = ""
+
+    BINDINGS = [
+        Binding("escape", "dismiss_link", "Dismiss", show=False),
+        Binding("ctrl+p", "dismiss_link", "Dismiss", show=False, priority=True),
+    ]
+
+    def __init__(self, link: PairingLink, *, remote: bool) -> None:
+        super().__init__()
+        self._link: PairingLink | None = link
+        self._remote = remote
+
+    def compose(self) -> ComposeResult:
+        yield Static(self.rendered_link(), id="opencode-pairing-link", markup=False)
+
+    def rendered_link(self) -> str:
+        if self._link is None:
+            return "This pairing link has been dismissed."
+        url = self._link.url
+        local = pairing_link_is_local(url)
+        if local:
+            title = f"{OPENCODE_PAIRING_TITLE} local-only link"
+            reach = OPENCODE_PAIRING_LOCAL_ONLY_NOTE
+        else:
+            title = f"{OPENCODE_PAIRING_TITLE} phone pairing link"
+            reach = (
+                "This exposes this host to the internet: anyone who opens it can drive every "
+                "session the shared OpenCode service owns."
+            )
+        return (
+            f"{title}\n\n"
+            f"    {url}\n\n"
+            f"{reach}\n"
+            f"{OPENCODE_PAIRING_GRANT_NOTE}\n"
+            f"{OPENCODE_PAIRING_SCOPE}\n"
+            "Do not forward it. Press any key to dismiss."
+        )
+
+    def action_dismiss_link(self) -> None:
+        self._forget()
+        self.dismiss(None)
+
+    def on_key(self, event: events.Key) -> None:
+        event.stop()
+        self._forget()
+        self.dismiss(None)
+
+    def _forget(self) -> None:
+        self._link = None
 
 
 class HostPairingCodeModal(ModalScreen[None]):

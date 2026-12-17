@@ -6,6 +6,7 @@ import io
 import json
 import os
 import stat
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,9 @@ from remote_agents.adapters.agents.activity_spool import (
 from remote_agents.adapters.agents.codex import hooks as codex_hooks
 from remote_agents.adapters.agents.hook_identity import RosterEntry, roster_path, write_roster
 from remote_agents.adapters.agents.hook_licences import hook_licence
+from remote_agents.adapters.agents.opencode.shared import binding_path
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileTurnMarkers
+from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_activity import MAXIMUM_DETAIL_CHARACTERS
 
 _STOP_PAYLOAD: dict[str, Any] = {
@@ -1708,3 +1711,393 @@ def test_a_grok_stop_through_the_codex_hook_without_a_roster_records_nothing(tmp
     directory = _spool(tmp_path)
     _run(_stream(_grok("Stop", reason="shutdown")), directory, provider="codex")
     assert _records(directory) == []
+
+
+def test_a_first_turn_start_leaves_the_conversation_a_restart_resumes(tmp_path) -> None:
+    """Repair 2.3: the start names the conversation, so a turn lost before its end is resumable."""
+    directory = _spool(tmp_path)
+    _opencode_roster(directory, RosterEntry("s-42", "/work", datetime.now(UTC), None, "ses_first"))
+
+    assert (
+        _run(
+            _stream(
+                {
+                    "hook_event_name": "session.execution.started",
+                    "session_id": "ses_first",
+                    "event_id": "evt_first",
+                }
+            ),
+            directory,
+            provider="opencode",
+        )
+        == 0
+    )
+
+    assert FileConversationMarks(directory).latest("s-42") == "ses_first"
+    assert _records(directory) == [], "a start announces nothing"
+
+
+def test_a_start_inside_another_agents_running_turn_marks_no_conversation(tmp_path) -> None:
+    """The owner guard is unchanged: a nested run cannot adopt the parent's conversation."""
+    directory = _spool(tmp_path)
+    _opencode_roster(directory, RosterEntry("s-42", "/work", datetime.now(UTC), None, "ses_nested"))
+    FileConversationMarks(directory).record("s-42", "claude-conversation")
+    FileTurnMarkers(directory).start("s-42", owner="claude-owner")
+
+    assert (
+        _run(
+            _stream(
+                {
+                    "hook_event_name": "session.execution.started",
+                    "session_id": "ses_nested",
+                    "event_id": "evt_nested",
+                }
+            ),
+            directory,
+            provider="opencode",
+        )
+        == 0
+    )
+
+    assert FileConversationMarks(directory).latest("s-42") == "claude-conversation"
+
+
+# -- OpenCode's roster split: legacy v1 pane events vs v2 exact conversation owner --
+
+
+def _opencode_roster(directory: Path, *entries: RosterEntry) -> None:
+    write_roster(roster_path(directory, "opencode"), entries)
+
+
+_OC_SESSION = "ra-opencode_1"
+_OC_ROOT = "ses_root-fixture"
+_OC_OTHER = "ra-opencode_2"
+
+
+def test_opencode_v1_events_are_not_silenced_by_the_roster(tmp_path: Path) -> None:
+    directory = _spool(tmp_path)
+    _opencode_roster(
+        directory,
+        RosterEntry(
+            _OC_SESSION,
+            str(tmp_path.resolve()),
+            datetime(2026, 12, 16, tzinfo=UTC),
+            None,
+            _OC_ROOT,
+        ),
+    )
+    assert (
+        _run(
+            _stream({"hook_event_name": "permission.asked", "permission": "bash"}),
+            directory,
+            _OC_SESSION,
+            provider="opencode",
+        )
+        == 0
+    )
+    assert (
+        _run(
+            _stream({"hook_event_name": "session.idle", "session_id": "ses_v1"}),
+            directory,
+            _OC_SESSION,
+            provider="opencode",
+        )
+        == 0
+    )
+    records = [_read(path) for path in _records(directory)]
+    assert sorted((r["session_id"], r["kind"]) for r in records) == [
+        (_OC_SESSION, "completed"),
+        (_OC_SESSION, "needs_answer"),
+    ]
+    assert FileConversationMarks(directory).latest(_OC_SESSION) == "ses_v1"
+
+
+def test_opencode_v1_event_from_an_unrostered_pane_is_dropped(tmp_path: Path) -> None:
+    directory = _spool(tmp_path)
+    _opencode_roster(
+        directory,
+        RosterEntry(
+            _OC_SESSION,
+            str(tmp_path.resolve()),
+            datetime(2026, 12, 16, tzinfo=UTC),
+            None,
+            _OC_ROOT,
+        ),
+    )
+    stale = "ra-predecessor"
+    assert (
+        _run(
+            _stream({"hook_event_name": "permission.asked", "permission": "bash"}),
+            directory,
+            stale,
+            provider="opencode",
+        )
+        == 0
+    )
+    assert (
+        _run(
+            _stream({"hook_event_name": "session.idle", "session_id": "ses_v1"}),
+            directory,
+            stale,
+            provider="opencode",
+        )
+        == 0
+    )
+    assert _records(directory) == []
+    assert FileConversationMarks(directory).latest(stale) is None
+
+
+def test_opencode_v2_event_uses_the_exact_current_conversation_owner(tmp_path: Path) -> None:
+    from remote_agents.adapters.agents.turn_markers import FileConversationOwners
+
+    directory = _spool(tmp_path)
+    _opencode_roster(
+        directory,
+        RosterEntry(
+            _OC_SESSION,
+            str(tmp_path.resolve()),
+            datetime(2026, 12, 16, tzinfo=UTC),
+            _OC_ROOT,
+            _OC_ROOT,
+        ),
+        RosterEntry(
+            _OC_OTHER,
+            str(tmp_path.resolve()),
+            datetime(2026, 12, 16, 1, tzinfo=UTC),
+            _OC_ROOT,
+            _OC_ROOT,
+        ),
+    )
+    assert FileConversationOwners(directory).record(_OC_ROOT, _OC_OTHER)
+    assert (
+        _run(
+            _stream(
+                {
+                    "hook_event_name": "session.execution.succeeded",
+                    "session_id": _OC_ROOT,
+                    "event_id": "evt_words",
+                    "detail": "words",
+                }
+            ),
+            directory,
+            _OC_SESSION,
+            provider="opencode",
+        )
+        == 0
+    )
+    (record_path,) = _records(directory)
+    record = _read(record_path)
+    assert record["session_id"] == _OC_OTHER
+    assert FileConversationMarks(directory).latest(_OC_OTHER) == _OC_ROOT
+    assert FileConversationMarks(directory).latest(_OC_SESSION) is None
+
+
+# -- one provider event, delivered by every copy of the plugin a shared server loaded --
+
+
+def _opencode_spool(tmp_path: Path) -> Path:
+    directory = _spool(tmp_path)
+    write_roster(
+        roster_path(directory, "opencode"),
+        [RosterEntry("managed", "/work", datetime.now(UTC), None, "ses_root")],
+    )
+    return directory
+
+
+def _v2(event: str, event_id: object = None, **fields: object) -> dict[str, object]:
+    named = {"hook_event_name": event, "session_id": "ses_root"} | fields
+    return named if event_id is None else named | {"event_id": event_id}
+
+
+def _written(directory: Path) -> list[dict[str, Any]]:
+    return [_read(path) for path in _records(directory)]
+
+
+def _deliver(directory: Path, payload: dict[str, object], **overrides: object) -> None:
+    assert _run(_stream(payload), directory, None, "opencode", **overrides) == 0
+
+
+class _CountedMarkers(FileTurnMarkers):
+    """The real markers, counting the changes asked of them."""
+
+    def __init__(self, directory: Path) -> None:
+        super().__init__(directory)
+        self.changes: list[str] = []
+
+    def start(self, session_id: str, owner: str | None = None) -> None:
+        self.changes.append("start")
+        super().start(session_id, owner=owner)
+
+    def end_if_owned_by(self, session_id: str, owner: object) -> None:
+        self.changes.append("end")
+        super().end_if_owned_by(session_id, owner)
+
+
+def _three_at_once(directory: Path, payload: dict[str, object], markers: FileTurnMarkers) -> None:
+    together = threading.Barrier(3)
+
+    def deliver() -> None:
+        together.wait(timeout=10)
+        _deliver(directory, payload, markers=markers)
+
+    workers = [threading.Thread(target=deliver) for _ in range(3)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=10)
+        assert not worker.is_alive()
+
+
+def test_three_copies_of_one_event_make_one_record_and_one_marker_change(tmp_path: Path) -> None:
+    directory = _opencode_spool(tmp_path)
+    markers = _CountedMarkers(directory)
+
+    _three_at_once(directory, _v2("session.execution.started", "evt_1"), markers)
+    _three_at_once(directory, _v2("session.execution.succeeded", "evt_2", detail="done"), markers)
+
+    assert markers.changes == ["start", "end"]
+    assert [record["detail"] for record in _written(directory)] == ["done"]
+
+
+def test_a_late_copy_of_a_start_does_not_reopen_the_finished_turn(tmp_path: Path) -> None:
+    directory = _opencode_spool(tmp_path)
+
+    _deliver(directory, _v2("session.execution.started", "evt_1"))
+    assert FileTurnMarkers(directory).started_at("managed") is not None
+    _deliver(directory, _v2("session.execution.succeeded", "evt_2"))
+    _deliver(directory, _v2("session.execution.started", "evt_1"))
+
+    assert FileTurnMarkers(directory).started_at("managed") is None
+
+
+def test_two_events_with_the_same_words_make_two_written(tmp_path: Path) -> None:
+    directory = _opencode_spool(tmp_path)
+
+    for event_id, second in (("evt_1", 1), ("evt_2", 2)):
+        _deliver(
+            directory,
+            _v2("permission.asked", event_id, permission="shell", detail="echo same"),
+            now=_clock(datetime(2026, 12, 17, 10, 0, second, tzinfo=UTC)),
+        )
+
+    assert [record["detail"] for record in _written(directory)] == ["echo same"] * 2
+
+
+@pytest.mark.parametrize("event_id", ["", 7, ["evt_1"], "x" * 300])
+def test_a_v2_event_without_a_usable_id_moves_nothing_and_records_nothing(
+    tmp_path: Path, event_id: object
+) -> None:
+    """Counting it would mean counting it once per copy."""
+    directory = _opencode_spool(tmp_path)
+
+    _deliver(directory, _v2("session.execution.started", event_id))
+    _deliver(directory, _v2("permission.asked", event_id, permission="shell"))
+
+    assert FileTurnMarkers(directory).started_at("managed") is None
+    assert _written(directory) == []
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_an_older_plugins_event_counts_only_on_a_private_server(
+    tmp_path: Path, shared: bool
+) -> None:
+    """It sends no id. A private server loads one copy, so there is nothing to count twice."""
+    directory = _spool(tmp_path)
+    session = SessionId.new()
+    write_roster(
+        roster_path(directory, "opencode"),
+        [RosterEntry(str(session), "/work", datetime.now(UTC), None, "ses_root")],
+    )
+    if shared:
+        binding = binding_path(directory.parent, session)
+        binding.parent.mkdir(mode=0o700)
+        binding.write_text("{}", encoding="utf-8")
+
+    _deliver(directory, _v2("session.execution.started"))
+    assert (FileTurnMarkers(directory).started_at(str(session)) is None) is shared
+    _deliver(directory, _v2("session.execution.succeeded", detail="done"))
+
+    assert [record["detail"] for record in _written(directory)] == ([] if shared else ["done"])
+
+
+def test_an_event_that_cannot_be_claimed_is_lost_and_never_doubled(tmp_path: Path) -> None:
+    directory = _opencode_spool(tmp_path)
+    (directory / "events").write_text("not a directory", encoding="utf-8")
+
+    for _ in range(3):
+        _deliver(directory, _v2("permission.asked", "evt_1", permission="shell"))
+
+    assert _written(directory) == []
+
+
+def test_an_event_of_no_managed_conversation_claims_nothing(tmp_path: Path) -> None:
+    directory = _opencode_spool(tmp_path)
+
+    _deliver(directory, _v2("permission.asked", "evt_1") | {"session_id": "ses_owner"})
+
+    assert not (directory / "events").exists()
+
+
+def test_a_claim_keeps_no_trace_of_the_providers_id(tmp_path: Path) -> None:
+    directory = _opencode_spool(tmp_path)
+
+    _deliver(directory, _v2("permission.asked", "evt_private", permission="shell"))
+
+    claims = [path for path in (directory / "events").iterdir() if path.name != ".pruned"]
+    assert len(claims) == 1
+    assert "evt_private" not in claims[0].name
+    assert claims[0].read_bytes() == b""
+    assert stat.S_IMODE(claims[0].stat().st_mode) == 0o600
+    assert all("evt_private" not in json.dumps(record) for record in _written(directory))
+
+
+def test_a_v1_event_needs_no_id(tmp_path: Path) -> None:
+    """OpenCode 1 runs one copy of the plugin in its own pane, and sends none."""
+    directory = _opencode_spool(tmp_path)
+
+    _run(
+        _stream({"hook_event_name": "permission.asked", "permission": "bash"}),
+        directory,
+        "managed",
+        "opencode",
+    )
+
+    assert len(_written(directory)) == 1
+
+
+def test_another_providers_repeated_event_is_still_two_written(tmp_path: Path) -> None:
+    directory = _spool(tmp_path)
+
+    for second in (1, 2):
+        _run(
+            _stream(_STOP_PAYLOAD | {"event_id": "evt_1"}),
+            directory,
+            now=_clock(datetime(2026, 12, 17, 10, 0, second, tzinfo=UTC)),
+        )
+
+    assert len(_written(directory)) == 2
+    assert not (directory / "events").exists()
+
+
+def test_before_any_roster_a_leaked_identity_claims_no_other_conversations_event(
+    tmp_path: Path,
+) -> None:
+    """A shared server may carry the pane that started it; its event still names its own."""
+    directory = _spool(tmp_path)
+    leaked = {SESSION_ID_VARIABLE: "s-42", "REMOTE_AGENTS_OPENCODE_SESSION": "ses_a"}
+
+    def deliver(conversation: str, event_id: str) -> None:
+        payload = _v2("permission.asked", event_id, permission="shell")
+        spool_agent_event(
+            _stream(payload | {"session_id": conversation}),
+            activity_directory=directory,
+            environment=leaked,
+            now=_clock(),
+            licence=lambda: hook_licence("opencode"),
+            hook_name="opencode",
+        )
+
+    deliver("ses_owners", "evt_1")
+    assert _written(directory) == []
+    deliver("ses_a", "evt_2")
+    assert [record["session_id"] for record in _written(directory)] == ["s-42"]

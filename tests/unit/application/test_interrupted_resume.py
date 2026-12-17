@@ -592,7 +592,12 @@ async def test_a_resume_another_live_session_holds_is_still_already_open() -> No
 
 
 def _nudging_pass(
-    outcomes: _Outcomes, resumed: SessionRecord, deliveries: list[PromptDelivery]
+    outcomes: _Outcomes,
+    resumed: SessionRecord,
+    deliveries: list[PromptDelivery],
+    *,
+    working=None,
+    owned_profiles=frozenset(),
 ) -> tuple[InterruptedResumePass, list[tuple[SessionId, str]], list[float]]:
     """A pass whose resume starts `resumed` and whose send answers `deliveries` in turn, then
     SENT; every send and every wait is recorded."""
@@ -621,6 +626,8 @@ def _nudging_pass(
         folder_of=no_folder,
         key_claimed=unclaimed,
         send=send,
+        working=working,
+        owned_profiles=owned_profiles,
         sleep=sleep,
         now=lambda: REBOOTED,
     )
@@ -870,3 +877,75 @@ def test_a_restart_resume_needs_reopening_and_not_a_catalogue() -> None:
     assert restart_resumable(grok) and not resume_capable(grok)
     assert not restart_resumable(legacy)
     assert restart_resumable(claude) and resume_capable(claude)
+
+
+async def test_a_turn_that_survived_in_the_agents_server_is_not_nudged() -> None:
+    """The measured defect: the pane was gone, the turn was not, and the nudge started a second."""
+    record, resumed, snapshot = _cut_off()
+
+    async def still_working(_session):  # noqa: ANN001 - test double
+        return True
+
+    outcomes = _Outcomes()
+    resume_pass, sends, _sleeps = _nudging_pass(outcomes, resumed, [], working=still_working)
+
+    (report,) = await resume_pass.run(snapshot)
+
+    expected = f"resumed:{resumed.session_id}; not nudged:work survived"
+    assert report.outcome == expected
+    assert sends == [], "nothing is typed into a turn that never stopped"
+
+
+async def test_an_unknown_work_answer_holds_instead_of_nudging() -> None:
+    """A timeout or a malformed map is not "idle": the safe reading types nothing."""
+    _record_, resumed, snapshot = _cut_off()
+
+    async def unknown(_session):  # noqa: ANN001 - test double
+        return None
+
+    resume_pass, sends, _sleeps = _nudging_pass(_Outcomes(), resumed, [], working=unknown)
+
+    (report,) = await resume_pass.run(snapshot)
+
+    assert report.outcome.endswith("not nudged:work survived")
+    assert sends == []
+
+
+async def test_a_provably_idle_session_is_still_nudged_once() -> None:
+    _record_, resumed, snapshot = _cut_off()
+
+    async def idle(_session):  # noqa: ANN001 - test double
+        return False
+
+    resume_pass, sends, _sleeps = _nudging_pass(_Outcomes(), resumed, [], working=idle)
+
+    (report,) = await resume_pass.run(snapshot)
+
+    assert report.outcome == f"resumed:{resumed.session_id}"
+    assert len(sends) == 1
+
+
+@pytest.mark.parametrize("owned", [True, False])
+@pytest.mark.parametrize("running", [True, False, None])
+async def test_restart_asks_the_session_that_still_controls_the_work(owned, running):
+    profile = ProfileId("opencode") if owned else CODEX
+    original = _record(profile=profile)
+    successor = _record(profile=profile, created=REBOOTED, resume_source_id="conv-a")
+    snapshot = _snapshot(
+        _lost(original),
+        markers=(original,),
+        marks={original: "conv-a"},
+        resumable=frozenset({profile}),
+    )
+    asked = []
+
+    async def probe(sid):
+        asked.append(sid)
+        return running
+
+    recovery, sends, _ = _nudging_pass(
+        _Outcomes(), successor, [], working=probe, owned_profiles=frozenset({"opencode"})
+    )
+    await recovery.run(snapshot)
+    assert asked == [successor.session_id if owned else original.session_id]
+    assert [session for session, _ in sends] == ([successor.session_id] if running is False else [])

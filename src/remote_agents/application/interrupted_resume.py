@@ -58,6 +58,14 @@ RESUMED_LABEL = "resumed after restart"
 """The name a resumed session carries, so the owner can tell it from one they started."""
 
 NOT_NUDGED = "not nudged"
+
+WORK_SURVIVED = "work survived"
+"""Why a mid-turn session was not nudged: its agent's own server says the turn is still running.
+
+Measured 2026-12-15: after tmux loss OpenCode still reports the root as running, and the turn
+finishes once the pane comes back. Typing the nudge there would start a second turn on top of
+work that never stopped.
+"""
 """Appended to `resumed:<id>` as `; not nudged:<reason>` when the nudge was not typed."""
 
 #: What a booting agent shows on its way to an idle composer, so the nudge waits it out, as a
@@ -358,6 +366,8 @@ class InterruptedResumePass:
         | None = None,
         send: Callable[[SessionId, str], Awaitable[PromptDelivery]],
         ready: Callable[[SessionId], Awaitable[Readiness]] | None = None,
+        working: Callable[[SessionId], Awaitable[bool | None]] | None = None,
+        owned_profiles: frozenset[str] = frozenset(),
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         stopping: Callable[[], bool] = lambda: False,
         now: Callable[[], datetime],
@@ -373,6 +383,8 @@ class InterruptedResumePass:
         self._key_claimed = key_claimed
         self._send = send
         self._ready = ready
+        self._working = working
+        self._owned_profiles = owned_profiles
         self._sleep = sleep
         self._stopping = stopping
         self._now = now
@@ -452,6 +464,15 @@ class InterruptedResumePass:
             reason = "stopping"
         elif await self._permissions_held(report.new_session_id):
             reason = PERMISSIONS_HELD
+        elif await self._work_survived(
+            report.new_session_id
+            if str(report.record.profile_id) in self._owned_profiles
+            else report.record.session_id
+        ):
+            # The agent's own server is still running this turn: it finished nothing, and it
+            # needs no nudge. Checked before typing and after permissions, because a turn that
+            # survived is the one case where the screen will read idle while work continues.
+            reason = WORK_SURVIVED
         else:
             reason = await self._nudge(report.new_session_id)
         resumed = f"{RESUMED}:{report.new_session_id}"
@@ -466,6 +487,27 @@ class InterruptedResumePass:
             # unconfirmed -- the safe reading, never a second send.
             _LOG.exception("the nudge outcome for %s could not be written", report.new_session_id)
         return ResumeReport(report.record, final, report.new_session_id, report.nudge)
+
+    async def _work_survived(self, session_id: SessionId) -> bool:
+        """Whether the work this interrupted session started is still running.
+
+        A per-session server transfers its authenticated conversation binding to the
+        successor during resume. Its retired predecessor can only answer unknown. Other
+        providers still track the original work under the predecessor until a new turn.
+
+        A provider that keeps no such record (every pane-only agent) answers False through the
+        absent callable. A read that fails or answers nothing usable is `None`, and the safe
+        reading there is to type nothing: a missed nudge costs another start, a duplicate one
+        costs a turn.
+        """
+        if self._working is None:
+            return False
+        try:
+            working = await self._working(session_id)
+        except Exception:
+            _LOG.exception("asking whether %s still has work running failed", session_id)
+            return True
+        return working is not False
 
     async def _permissions_held(self, session_id: SessionId) -> bool:
         """Whether the resumed session's permissions are not applied, so nothing is typed into

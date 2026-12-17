@@ -752,3 +752,98 @@ async def test_rollover_with_a_note_writes_one_requested_note_row_and_stops_noth
         assert rollover_outcome(NOTE_ROLLOVER, done=False) in said, (surface_name, said)
     finally:
         connection.close()
+
+
+# --- A fourth contract: Interrupt, and only while a turn is verified running --------------
+#
+# Not part of the stop sets above, and deliberately not: an interrupt performs no state
+# transition, so it is asked about beside the lifecycle table rather than inside it. What both
+# surfaces must agree on is the *condition* -- `interrupt_offered`, fed from the provider's own
+# answer to "is a turn running now" -- and the words. The label is its own constant rather than
+# an `ACTION_LABELS` entry, so these two renderers read it directly instead of decoding it.
+
+from remote_agents.application.session_actions import (  # noqa: E402
+    INTERRUPT_LABEL,
+    interrupt_offered,
+)
+
+
+class _WorkingLauncher(SessionUseCaseDouble):
+    """The detail's reads, with a provider that answers the turn question."""
+
+    def __init__(self, record: SessionRecord, working: bool | None) -> None:
+        self.record = record
+        self.working_value = working
+
+    async def list_sessions(self):
+        return (self.record,)
+
+    async def refresh_readiness(self):
+        return (self.record,)
+
+    async def copy_attach(self, _session_id):
+        return None
+
+    async def working(self, _session_id):
+        return self.working_value
+
+    async def turn_started_at(self, _session_id):
+        return datetime(2026, 12, 16, 12, 0, tzinfo=UTC) if self.working_value is True else None
+
+
+async def _telegram_offers_interrupt(record: SessionRecord, working: bool | None) -> bool:
+    boundary = build_private_bot(
+        7,
+        11,
+        backend=backend_for(sessions=_WorkingLauncher(record, working)),  # type: ignore[arg-type]
+    )
+    detail = await boundary.sessions._detail_reply(str(record.session_id))
+    return any(
+        unmarked(button.text) == INTERRUPT_LABEL for row in detail.keyboard for button in row
+    )
+
+
+async def _tui_offers_interrupt(record: SessionRecord, working: bool | None) -> bool:
+    from remote_agents.adapters.tui.app import RemoteAgentsTui
+    from remote_agents.adapters.tui.context import TuiContext
+    from remote_agents.application.profiles import ProfileAvailability
+
+    app = RemoteAgentsTui(
+        TuiContext(
+            backend=backend_for(
+                sessions=_WorkingLauncher(record, working),  # type: ignore[arg-type]
+                projects=object(),  # type: ignore[arg-type]
+                refresh_catalogue=tuple,
+            ),
+            profiles=(ProfileAvailability("claude", True),),
+            attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
+        )
+    )
+    async with app.run_test() as pilot:
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        rows = [
+            str(option.prompt) for option in app.screen.query_one("#choices", OptionList).options
+        ]
+    return INTERRUPT_LABEL in rows
+
+
+INTERRUPT_SURFACES = surface_pairs(telegram=_telegram_offers_interrupt, tui=_tui_offers_interrupt)
+
+
+@pytest.mark.parametrize("surface_name,offers", INTERRUPT_SURFACES)
+@pytest.mark.parametrize("working", [True, False, None])
+@pytest.mark.parametrize("state", [SessionState.RUNNING, SessionState.PRESERVED])
+async def test_both_surfaces_offer_interrupt_only_for_a_verified_running_turn(
+    surface_name: str, offers, state: SessionState, working: bool | None
+) -> None:
+    record = _record(state)
+    expected = interrupt_offered(
+        state,
+        working is True,
+        None if working is not True else datetime(2026, 12, 16, 12, 0, tzinfo=UTC),
+    )
+    assert await offers(record, working) is expected, (
+        f"{surface_name} offered Interrupt={not expected} at {state.value} "
+        f"with a provider answering {working!r}"
+    )

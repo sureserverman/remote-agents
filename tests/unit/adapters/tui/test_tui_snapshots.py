@@ -84,7 +84,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from backends import SessionUseCaseDouble, backend_for
+from backends import FakeHostPairingService, SessionUseCaseDouble, backend_for
 from textual.widgets import Input
 from tui_positions import position
 
@@ -93,6 +93,7 @@ from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens import ALL_SCREENS
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
+from remote_agents.application.session_queue import QueueEntry
 from remote_agents.domain.conversations import (
     ConversationCataloguePage,
     ConversationReference,
@@ -122,6 +123,7 @@ from remote_agents.ports.agent_activity import (
     ActivityKind,
     AgentActivity,
 )
+from remote_agents.ports.agent_control import FormField, FormOption, PendingForm
 from remote_agents.ports.agent_usage import (
     AgentLimits,
     AgentUsage,
@@ -211,6 +213,10 @@ _POSITIONS = (
     "PROJECT_REVIEW",
     "SESSIONS",
     "SESSION_DETAIL",
+    # The console's answer to a pending form: one field per screen, then a review.
+    "SESSION_FORM",
+    # The typed step that stands in for one queued message.
+    "QUEUE_REPLACE",
     "RENAME",
     "FORCE_MODAL",
     "FRESH_SESSION_CONFIRM",
@@ -342,6 +348,50 @@ class _Launcher(SessionUseCaseDouble):
 
 
 @dataclass(slots=True)
+class _QueueLauncher(_Launcher):
+    """`_Launcher` with one prompt in the agent's own queue, so QUEUE_REPLACE has a row."""
+
+    async def queued(self, _session_id):
+        return (QueueEntry(item_id="in_snapshot", delivery="queue", text="a message to replace"),)
+
+
+@dataclass(slots=True)
+class _FormLauncher(_Launcher):
+    """`_Launcher` with one form pending, so SESSION_FORM has a question to draw.
+
+    Only the SESSION_FORM position uses this, through `_POSITION_CONTEXTS`: a form left pending
+    on the shared launcher would put an Answer question row on the SESSION_DETAIL baseline and
+    on every modal captured over it, which would be a picture of the fixture rather than of the
+    renderer each of those baselines exists to pin.
+    """
+
+    async def pending_form(self, _session_id):
+        return PendingForm(
+            form_id="frm_snapshot",
+            title="Questions",
+            fields=(
+                FormField(
+                    key="q0",
+                    type="string",
+                    title="Target",
+                    description="Which target should the drill use?",
+                    options=(
+                        FormOption("local", "Local machine", "this host only"),
+                        FormOption("remote", "Remote host"),
+                    ),
+                    custom=True,
+                ),
+                FormField(
+                    key="q1",
+                    type="string",
+                    title="Mode",
+                    options=(FormOption("fast", "Fast"), FormOption("safe", "Safe")),
+                ),
+            ),
+        )
+
+
+@dataclass(slots=True)
 class _Creator:
     #: Raised out of `available_areas` for the AREAS_UNREADABLE state. The screen reads the
     #: development root on a worker thread, so this is what an unreadable root looks like
@@ -461,6 +511,11 @@ class _ClaudeLimitsSource:
 
 
 class _CursorLimitsSource:
+    async def read(self) -> str:
+        return "off"
+
+
+class _OpenCodeLimitsSource:
     async def read(self) -> str:
         return "off"
 
@@ -634,10 +689,12 @@ def _settings_context() -> TuiContext:
         backend=replace(
             context.backend,
             claude_remote_control_default=_ClaudeRemoteControlDefault(),
+            host_pairing=FakeHostPairingService(),
             claude_limits_source=_ClaudeLimitsSource(),
-            # Wired for the rule above: unwired, the baseline would photograph a Cursor row
-            # reading `unavailable` on a host where production always wires it.
+            # Wired for the rule above: unwired, the baseline would photograph a Cursor or
+            # OpenCode row reading `unavailable` on a host where production always wires it.
             cursor_limits_source=_CursorLimitsSource(),
+            opencode_limits_source=_OpenCodeLimitsSource(),
             # The three stored switches, for the same rule: production wires each one
             # unconditionally (`composition/backend.py`), so `unavailable` is never its row.
             resume_after_limit=_Switch(True),
@@ -667,13 +724,30 @@ def _sessions_pane_context() -> TuiContext:
     )
 
 
-#: The positions whose capture needs a host `_context` does not build, by name. One today, and
-#: a mapping rather than a branch in the test so that the exception is declared beside the
+def _queue_context() -> TuiContext:
+    """The QUEUE_REPLACE position's host: the shared context with one prompt queued."""
+    return _context(launcher=_QueueLauncher())
+
+
+def _form_context() -> TuiContext:
+    """The SESSION_FORM position's host: the shared context with a form pending.
+
+    Nothing else in that context changes, so the capture is the form screen drawn by the same
+    launcher the detail positions use.
+    """
+    return _context(launcher=_FormLauncher())
+
+
+#: The positions whose capture needs a host `_context` does not build, by name.
+#:
+#: A mapping rather than a branch in the test so that the exception is declared beside the
 #: reason for it instead of hidden in the driver.
 _POSITION_CONTEXTS: dict[str, Callable[[], TuiContext]] = {
     "SESSIONS_PANE": _sessions_pane_context,
     "SETTINGS": _settings_context,
     "PERMISSIONS": _settings_context,
+    "SESSION_FORM": _form_context,
+    "QUEUE_REPLACE": _queue_context,
 }
 
 
@@ -693,10 +767,16 @@ def _assert_snapshot(app: RemoteAgentsTui, name: str) -> None:
     # whether the capture lands 10ms or 10s after focus.
     for entry in app.screen.query(Input):
         entry.cursor_blink = False
+
     # A fixed title rather than the app's own: the title is hashed into the SVG's element
     # ids and rendered into its header, so deriving it from app state would couple every
     # baseline to the header's contents.
-    svg = app.export_screenshot(title=name)
+    # Rich emits an indentation-only line between these two SVG groups.
+    # Ignore that separator on capture and on older baselines, never inside text.
+    def normalize(svg: str) -> str:
+        return svg.replace("</g>\n        \n    <g transform=", "</g>\n\n    <g transform=")
+
+    svg = normalize(app.export_screenshot(title=name))
     path = _SNAPSHOTS / f"{name}.svg"
     if _UPDATE:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -707,7 +787,7 @@ def _assert_snapshot(app: RemoteAgentsTui, name: str) -> None:
             f"no baseline for {name!r}. Generate it with "
             f"REMOTE_AGENTS_SNAPSHOT_UPDATE=1 and review the SVG before committing."
         )
-    if path.read_text(encoding="utf-8") != svg:
+    if normalize(path.read_text(encoding="utf-8")) != svg:
         raise AssertionError(
             f"{name} no longer renders as its baseline. If the change is intended, "
             f"regenerate with REMOTE_AGENTS_SNAPSHOT_UPDATE=1 and review the diff."
@@ -799,9 +879,26 @@ async def _drive(app: RemoteAgentsTui, pilot, step: str) -> asyncio.Task[None] |
     if step == "SESSIONS":
         await app.show_sessions()
         return None
-    if step in {"SESSION_DETAIL", "FORCE_MODAL", "REMOTE_CONTROL_MODAL", "INSPECT", "RENAME"}:
+    if step in {
+        "SESSION_DETAIL",
+        "SESSION_FORM",
+        "QUEUE_REPLACE",
+        "FORCE_MODAL",
+        "REMOTE_CONTROL_MODAL",
+        "INSPECT",
+        "RENAME",
+    }:
         await app.show_sessions()
         await app.show_detail(str(_SESSION_ID))
+        if step == "SESSION_FORM":
+            # Through the detail's own row, so the baseline captures the screen the surface
+            # actually builds from the pending form rather than one assembled by the test.
+            await app.screen.choose("form")
+            return None
+        if step == "QUEUE_REPLACE":
+            # Through the detail's own Replace row, for the same reason.
+            await app.screen.choose("queue-replace")
+            return None
         if step == "RENAME":
             # Through the detail's own handler, so the baseline captures the entry the Rename
             # row actually opens rather than a screen the test pushed itself.

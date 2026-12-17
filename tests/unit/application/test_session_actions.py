@@ -16,6 +16,7 @@ from remote_agents.application.session_actions import (
     GRACEFUL_TIMEOUT,
     NOTE_ROLLOVER,
     OWNERSHIP_LOST,
+    OWNERSHIP_LOST_TURN_MAY_CONTINUE,
     ROLLOVER,
     ROLLOVER_ACTION_LABELS,
     StopFailure,
@@ -213,9 +214,11 @@ def test_no_two_known_causes_share_wording() -> None:
     graceful = [
         stop_failure(_Observation(preserved=False, detail=cause)) for cause in _GRACEFUL_FAILURES
     ]
-    forced = [force_stop_failure(_Observation(preserved=False, detail=OWNERSHIP_LOST))]
+    forced = [
+        force_stop_failure(_Observation(preserved=False, detail=cause)) for cause in _FORCE_FAILURES
+    ]
     failures = [failure for failure in graceful + forced if failure is not None]
-    assert len(failures) == len(_GRACEFUL_FAILURES) + 1, (
+    assert len(failures) == len(_GRACEFUL_FAILURES) + len(_FORCE_FAILURES), (
         "a cause stopped being recognised by its own reader"
     )
 
@@ -646,3 +649,17 @@ def test_the_note_outcomes_are_their_own_sentences() -> None:
     }
     assert len(words) == 5, "the two 'already open' sentences may coincide; nothing else may"
     assert "note" in rollover_outcome(NOTE_ROLLOVER, done=True)
+
+
+def test_a_lost_pane_whose_turn_may_continue_says_both_and_claims_no_closed_pane() -> None:
+    """Nothing was killed, so "the pane is closed" would be false, and the way to look for a
+    drifted pane is needed more when its agent may still be at work."""
+    failure = force_stop_failure(
+        _Observation(preserved=False, detail=OWNERSHIP_LOST_TURN_MAY_CONTINUE)
+    )
+
+    assert failure is not None
+    said = f"{failure.summary} {failure.remedy}"
+    assert "no pane" in said and "list-panes -a" in said
+    assert "may still be working" in said and "Check the project" in said
+    assert "closed" not in said

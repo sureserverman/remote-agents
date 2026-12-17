@@ -117,6 +117,31 @@ def test_session_id_command_has_a_thread_variable_for_every_payload_thread_licen
     assert not missing, missing
 
 
+def test_session_id_command_spells_no_provider_conversation_variable() -> None:
+    variables = {
+        licence.conversation_variable
+        for licence in _licences().values()
+        if licence.conversation_variable is not None
+    }
+    assert variables, "no licence declares a conversation variable"
+    found = sorted(
+        f"{_MODULE.name}:{node.lineno}: {node.value!r}"
+        for node in ast.walk(_tree())
+        if isinstance(node, ast.Constant) and node.value in variables
+    )
+    assert not found, found
+
+
+def test_session_id_command_has_a_conversation_variable_for_every_payload_conversation_licence():
+    missing = sorted(
+        name
+        for name, licence in _licences().items()
+        if licence.identity is HookIdentity.PAYLOAD_CONVERSATION
+        and not licence.conversation_variable
+    )
+    assert not missing, missing
+
+
 # --- Task 2.2: the verb's one write is the reported root, and it never reaches the database ---
 
 #: Calls that write, create, move or remove a file, by the name they are called through.

@@ -46,7 +46,7 @@ from remote_agents.application.permission_presets import PermissionChange, Permi
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.session_views import SessionGit
-from remote_agents.domain.models import MAX_LABEL_LENGTH, SessionId
+from remote_agents.domain.models import MAX_LABEL_LENGTH, SessionId, SessionRecord
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.agent_activity import AgentActivity
 from remote_agents.ports.agent_usage import AgentLimits, AgentUsage
@@ -173,6 +173,10 @@ class Backend:
     composition-time knowledge. Bounded at two seconds, and `None` on any failure, a folder
     outside git included: the surfaces then render no line. Never stored (DEC-090)."""
 
+    shared_server: Callable[[SessionRecord], bool | None] | None = None
+    """Whether one session's agent server is the provider's shared one, which a paired phone can
+    reach: False for a private one, None for a session that has no server."""
+
     limits: Callable[[], Awaitable[tuple[AgentLimits, ...]]] | None = None
     """Read every installed agent's account-wide rate-limit windows. Takes no session.
 
@@ -221,6 +225,20 @@ class Backend:
     a surface that runs no reconciliation never calls it. `None` keeps nothing to drop.
     """
 
+    pane_reconnect: object | None = None
+    """Reopening a stuck pane (`application.pane_reconnect.PaneReconnect`), or `None`.
+
+    Its own field rather than a `sessions` method: it needs the provider's own answer about a
+    waiting request, which only an agent with a server can give.
+    """
+
+    host_pairing: object | None = None
+    """A provider's host-level pairing (`ports.host_pairing.HostPairing`), or `None`.
+
+    OpenCode's Remote Control is a machine-wide service whose one-time link reaches every
+    session it serves; it is a second subject of the same kind as the host toggle above and is
+    deliberately a field of its own rather than a second owner of that one, which refuses two.
+    """
     host_remote_control: object | None = None
     """The one host-level action (`application.host_remote_control.HostRemoteControlService`).
 
@@ -275,6 +293,15 @@ class Backend:
     makes this service read the Cursor CLI's login and call Cursor's server, so both surfaces
     ask before turning it on. Optional for the same reason, and its absence renders
     unavailable from `is None` (DEC-061/067). Typed `object` for the reason `sessions` is.
+    """
+
+    opencode_limits_source: object | None = None
+    """Whether OpenCode's account-wide limits are read at all, a `ports.limits_source` port.
+
+    `cursor_limits_source`'s sibling for OpenCode's switch (`limits.opencode_limits_source`):
+    on asks the running local OpenCode service for its documented read-only limits route, so
+    both surfaces ask before turning it on. Optional for the same reason, and its absence
+    renders unavailable from `is None` (DEC-061/067).
     """
 
     resume_after_limit: object | None = None

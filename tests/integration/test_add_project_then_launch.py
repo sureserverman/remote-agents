@@ -158,6 +158,7 @@ async def test_a_project_created_in_the_wizard_launches_through_the_ordinary_pat
         )
 
         assert "Session created" in str(launched["text"])
+        assert "brand-new" in str(launched["text"]) and opaque not in str(launched["text"])
         records = await boundary.backend.sessions.list_sessions()
         assert [record.state for record in records] == [SessionState.RUNNING]
         assert str(records[0].project_id) == opaque

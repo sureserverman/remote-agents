@@ -3591,8 +3591,10 @@ async def test_fresh_reopens_the_confirmed_pair_after_interruption(tmp_path, int
         await bot.callback(chat.press(_button(chat.messages[anchor], "Fresh session…")), None)
         confirm = _button(chat.messages[anchor], "Replace session")
         real_edit = chat.bot.edit_message_text
+        drawn = []
 
         async def edit(**kwargs):
+            drawn.append(kwargs["text"])
             if (
                 interruption == "delivery"
                 and kwargs["text"].startswith("<b>")
@@ -3644,13 +3646,13 @@ async def test_fresh_reopens_the_confirmed_pair_after_interruption(tmp_path, int
         db = open_database(path)
         service, bot = compose()
         terminal.pane_idle = AsyncMock(return_value=True)
-        chat.bot.edit_message_text = real_edit
+        interruption_over, interruption = interruption, None
         await bot.sessions_command(chat.message_update("/sessions"), None)
         anchor = bot.view.anchor()
         await bot.callback(
             chat.press(_button(chat.messages[anchor], "Demo · Claude · regular · #3")), None
         )
-        if interruption in {"final-delivery", "console-finished"}:
+        if interruption_over in {"final-delivery", "console-finished"}:
             assert "already closed" in chat.messages[anchor].text
             assert "#1" in chat.messages[anchor].text and "#3" in chat.messages[anchor].text
         else:
@@ -3663,5 +3665,7 @@ async def test_fresh_reopens_the_confirmed_pair_after_interruption(tmp_path, int
             neighbor.session_id: SessionState.RUNNING,
             successor.session_id: SessionState.RUNNING,
         }
+        # Every sentence names the pair as the list does, never by the project's opaque id.
+        assert drawn and not [text for text in drawn if str(project) in text]
     finally:
         db.close()

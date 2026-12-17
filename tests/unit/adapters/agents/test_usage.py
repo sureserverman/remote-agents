@@ -1881,3 +1881,38 @@ def test_claude_limits_source_is_filed_under_claude_like_the_readers_it_fronts()
 
     assert source.profiles == frozenset({ProfileId("claude")})
     assert source.limits_profile == ProfileId("claude")
+
+
+def test_opencode_v2_one_malformed_row_does_not_lose_the_reading(tmp_path, workspace):
+    """BL-159: the newest row is a placeholder often enough; a broken one must cost one row."""
+    database = tmp_path / "opencode.db"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        "CREATE TABLE session_v2 (id TEXT, directory TEXT, parent_id TEXT);"
+        "CREATE TABLE session_message (session_id TEXT, type TEXT, time_created INTEGER,"
+        " seq INTEGER, data TEXT);"
+    )
+    root = "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    connection.execute("INSERT INTO session_v2 VALUES (?, ?, NULL)", (root, str(workspace)))
+    counts = {"input": 7, "output": 3, "reasoning": 0, "cache": {"read": 0, "write": 0}}
+    connection.execute(
+        "INSERT INTO session_message VALUES (?, 'assistant', 2, 1, ?)",
+        (root, json.dumps({"tokens": counts})),
+    )
+    connection.execute(
+        "INSERT INTO session_message VALUES (?, 'assistant', 3, 0, ?)",
+        (root, "{not json"),
+    )
+    connection.commit()
+    connection.close()
+
+    usage = OpenCodeUsageReader(database=database).read(
+        UsageQuery(
+            ProfileId("opencode"),
+            workspace,
+            LAUNCHED_AT,
+            session_id="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        )
+    )
+
+    assert usage.context.used_tokens == 10

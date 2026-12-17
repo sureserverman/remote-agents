@@ -89,6 +89,7 @@ from remote_agents.config import (
     TelegramSecrets,
     read_claude_limits_source,
     read_cursor_limits_source,
+    read_opencode_limits_source,
     read_resume_after_limit,
     read_resume_interrupted,
 )
@@ -146,6 +147,10 @@ def _private_boundary(
         # Off unless the owner switched it on: the read uses the Cursor CLI's own login.
         cursor_limits_switch=partial(read_cursor_limits_source, config.path or paths.config_path),
         cursor_home=paths.home,
+        opencode_limits_switch=partial(
+            read_opencode_limits_source, config.path or paths.config_path
+        ),
+        opencode_home=paths.home,
     )
     # One git boundary and one set of worktree rows for this process (DEC-046), handed to
     # `compose_backend` so every later reader in this process gets this pair, not its own.
@@ -215,6 +220,7 @@ def _private_boundary(
         store,
         queues_for=lambda profile: str(profile) in finishing,
         turn_markers=turn_markers,
+        stuck=backend.pane_reconnect.stale,
     )
     boundary = build_private_bot(
         secrets.owner_user_id,
@@ -489,6 +495,10 @@ def _private_boundary(
                 bound_folder_of=(
                     None if worktrees.folders is None else worktrees.folders.folder_for
                 ),
+                # A turn that survived the pane is not nudged: the provider's own server says
+                # it is still running, and only the provider can say (repair 2.3).
+                working=backend.sessions.working,
+                owned_profiles=frozenset(runtime.servers),
                 # Grok reopens only an id its own record holds for that folder (Task 4.2).
                 confirm=resume_checks(
                     profile_resume_checks(descriptors),

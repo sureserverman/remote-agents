@@ -465,3 +465,34 @@ async def test_the_two_causes_do_not_read_alike_on_either_surface(surface_name: 
     assert rendered["unknown_session"] != rendered["graceful_timeout"], (
         f"{surface_name} says the same thing for both causes: {rendered['unknown_session']!r}"
     )
+
+
+class _EndedWithWorkLauncher(_Launcher):
+    """A graceful stop that ended the session and could not confirm that its turn stopped."""
+
+    stopped = False
+
+    async def refresh_readiness(self):
+        return () if self.stopped else (self.record,)
+
+    async def list_sessions(self):
+        return () if self.stopped else (self.record,)
+
+    async def graceful_stop(self, command):
+        self.issued.append(command)
+        self.stopped = True
+        return TerminalObservation(
+            self.record.session_id, live=False, preserved=True, detail=self.detail
+        )
+
+
+@pytest.mark.parametrize("action", ("graceful", "force"))
+async def test_both_surfaces_say_a_stopped_session_may_have_left_work_running(
+    action: str, monkeypatch
+) -> None:
+    monkeypatch.setitem(globals(), "_Launcher", _EndedWithWorkLauncher)
+    for name, render in SURFACES if action == "graceful" else FORCE_SURFACES:
+        rendered = await render(_record(), "turn_may_continue")
+        assert "Its agent may still be working in the shared service." in rendered, name
+        assert "has ended" in rendered or "no longer listed" in rendered, (name, rendered)
+        assert "did not take effect" not in rendered, (name, rendered)

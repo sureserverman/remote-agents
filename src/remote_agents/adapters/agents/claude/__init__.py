@@ -26,6 +26,8 @@ _TOP_RULE = r"─{10,}(?: \S[^\n]* ─+)?"
 def _sessions(
     project_paths: Mapping[ProjectId, Path],
     worktree_folders: ProjectWorktreeFolders | None = None,
+    *,
+    version: str | None = None,
 ) -> ClaudeSessionCatalogue:
     return ClaudeSessionCatalogue(project_paths, worktree_folders=worktree_folders)
 

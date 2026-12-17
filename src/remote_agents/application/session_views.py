@@ -1271,10 +1271,14 @@ NO_READING = "no reading yet"
 UNREADABLE = "unreadable"
 """What `LimitsAbsence.UNREADABLE` reads as: the read failed. A fault, not a state."""
 
+UNQUALIFIED = "unqualified"
+"""What `LimitsAbsence.UNQUALIFIED` reads as: matched a shape with no measured sample yet."""
+
 _ABSENCE_WORDS: dict[LimitsAbsence, str] = {
     LimitsAbsence.NOT_REPORTED: NOT_REPORTED,
     LimitsAbsence.NO_READING: NO_READING,
     LimitsAbsence.UNREADABLE: UNREADABLE,
+    LimitsAbsence.UNQUALIFIED: UNQUALIFIED,
 }
 """The word for each silence, chosen here once and rendered verbatim by both surfaces.
 
@@ -1687,6 +1691,14 @@ class SessionGit:
 
     summary: GitSummary
     shared: bool
+
+
+def server_line(shared: bool | None) -> str | None:
+    """Where the session's agent server runs, the same words on both surfaces; None when the
+    session has no server to speak of."""
+    if shared is None:
+        return None
+    return "shared service" if shared else "private server, not reachable from a paired phone"
 
 
 def git_line(summary: GitSummary, shared: bool) -> str:

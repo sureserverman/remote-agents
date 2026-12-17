@@ -38,6 +38,9 @@ from types import MappingProxyType
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
+from remote_agents.ports.agent_control import AgentControl
+from remote_agents.ports.agent_server import AgentServers
+from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.screen_check import ScreenCheck
 from remote_agents.ports.thread_permissions import ThreadPermissions
@@ -322,10 +325,15 @@ class HookIdentity(Enum):
     `PAYLOAD_THREAD`: the payload's own thread id and folder, resolved against the roster the
     service writes (`adapters/agents/hook_identity`). Right for a hook spawned by a daemon the
     pane is only a client of, which carries the environment of whichever pane started it.
+
+    `PAYLOAD_CONVERSATION`: the payload's own conversation root, resolved against the roster;
+    for a provider whose shared server owns the conversation and whose tool shells expose no
+    measured per-thread variable, so the roster's conversation id is the exact handle.
     """
 
     ENVIRONMENT = "environment"
     PAYLOAD_THREAD = "payload-thread"
+    PAYLOAD_CONVERSATION = "payload-conversation"
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -358,12 +366,15 @@ class HookLicence:
     and a limit stop is read off its pane instead (`application.limit_stops`).
     """
 
-    conversation_event: str | None = None
-    """The admitted event whose payload `session_id` is the agent's own conversation id, or None.
+    conversation_events: tuple[str, ...] = ()
+    """The admitted events whose payload `session_id` is the agent's own conversation id.
 
-    OpenCode's alone: its plugin sends no turn start, so a turn-start mark is never written for
-    it, and its `session.idle` carries OpenCode's session id instead (BL-134). The spool writes
-    the conversation mark from it, under `safe_session_id`, and keeps it out of the record.
+    Empty for every provider but OpenCode (BL-134) and Grok (`SessionStart`). The spool writes
+    the conversation mark from one, under `safe_session_id`, and keeps it out of the record.
+
+    **A tuple since 2026-12-14**, because OpenCode names the same fact on two events: v1's
+    `session.idle` and v2's `session.execution.succeeded`. One field could only have admitted
+    one of them, and the other generation would have lost its restart handle silently.
     """
 
     started_event: str | None = None
@@ -396,8 +407,16 @@ class HookLicence:
     nested `grok` a tool started in the same pane, which inherits the pane's variable. So an
     end records only when its `session_id` is the session's conversation, and the first time
     this field's value ends a turn (remembered for a week). A child's end and a duplicate
-    record nothing. The conversation comes from `conversation_event`, recorded while no turn
+    record nothing. The conversation comes from `conversation_events`, recorded while no turn
     holds the session, so a turn marker the screen read ended early costs no completion.
+    """
+
+    once_per_event_field: str | None = None
+    """The payload field naming an event, when the provider may deliver one event several times.
+
+    OpenCode 2's alone (`event_id`). It applies to an event of `identity_events` whose payload
+    names its conversation. The first delivery takes the id, before any marker moves; the others
+    do nothing, and so does an event without a usable id, which could not be counted once.
     """
 
     oversized: Callable[[Mapping[str, object]], Mapping[str, object] | None] | None = None
@@ -415,7 +434,7 @@ class HookLicence:
     identity: HookIdentity = HookIdentity.ENVIRONMENT
     """Where the hook learns its session: the pane's environment, or its payload (DEC-126).
 
-    Read by the service, which writes a roster only for `PAYLOAD_THREAD` providers. The hook
+    Read by the service, which writes a roster only for payload-named providers. The hook
     never reads this field -- the licence loads only past its gate -- and asks instead whether a
     roster for its own hook name exists.
     """
@@ -427,6 +446,51 @@ class HookLicence:
     spawned by the same daemon as its hooks and inherit the same wrong environment (DEC-128), so
     the shell names its session by this thread id and the roster, as a hook names it by its
     payload's.
+    """
+
+    conversation_variable: str | None = None
+    """The variable this provider sets, per conversation, in its tool shells; None for none.
+
+    Read by `remote-agents session-id` for a `PAYLOAD_CONVERSATION` provider: its tool shells
+    inherit the server's environment across adoption, so the shell names its session by this
+    exact conversation id against the roster/current owner rather than the inherited pane id.
+    This project sets it at launch, so it is still inherited: `shell_variable` outranks it.
+    """
+
+    shell_variable: str | None = None
+    """The variable the provider itself sets in each tool shell, naming that shell's conversation.
+
+    Where it is set it is the only evidence: a shell whose conversation is no managed session's
+    belongs to nobody, whatever it inherited. OpenCode 2's alone (measured 2026-12-17).
+    """
+
+    on_shared_server: Callable[[Path, str], bool] | None = None
+    """Whether this session, under this activity directory, runs on a server it shares.
+
+    Such a server may carry the identity of whichever pane started it, so an inherited variable
+    names none of its sessions (DEC-128). None for a provider that has no shared server.
+    """
+
+    conversation_root: Callable[[str], str] | None = None
+    """The conversation a fresh session launches with, derived from its managed id, or None.
+
+    Read by the roster publisher: a provider whose fresh conversation id is deterministic can
+    put it on the roster so its hook names the newest live owner of that engine across adoption.
+    """
+
+    identity_events: tuple[str, ...] = ()
+    """Events whose payload names the session through the roster; empty means every event.
+
+    OpenCode keeps v1's `session.idle` on its inherited environment while v2 turn events name
+    the conversation root; a named tuple keeps that split explicit rather than widening v1.
+    """
+
+    pane_events: tuple[str, ...] = ()
+    """Legacy events identified by the live pane's environment even when a roster exists.
+
+    Used by a payload-conversation provider for its v1 events: the event has no conversation
+    root of its own, so it is admitted only when the environment's managed session is on the
+    live roster. An empty tuple means the provider has no legacy pane events.
     """
 
     @property
@@ -449,6 +513,51 @@ class AgentDaemon:
 
     stop_hint: str
     """What the owner does to replace a confined daemon, worded as an instruction."""
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeContext:
+    """What a provider's runtime factory is told, once, when composition resolves it."""
+
+    executable: Path
+    state_directory: Path
+    home: Path
+    environment: Mapping[str, str]
+    version: str | None
+    activity_directory: Path | None = None
+    """Where the provider's conversation marks are written, when the host keeps them.
+
+    A control that addresses a conversation reads the mark the agent's own plugin left, so it
+    asks the same question of the same record the launch did.
+    """
+    """The probed CLI version, or None when nothing could be probed.
+
+    A generation decides what it has: OpenCode 2 owns a server, answers asks through it and
+    pairs this host; OpenCode 1 does none of the three, and a version nobody has measured
+    answers the same way rather than guessing at the newer behaviour.
+    """
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderRuntime:
+    """The parts of a provider that live outside its pane, declared by its own vertical.
+
+    This is one capability rather than three because the trio is one shape: a server, the asks
+    answered over it, and the machine-wide pairing that reaches every session it serves. A
+    provider that offers none of them says so with `runtime=None`; one that offers some returns
+    None from the factory it does not have, for the generation in hand.
+    """
+
+    servers: Callable[[RuntimeContext], AgentServers | None] | None = None
+    """Gives each session the server its turns run on, or None when it needs none."""
+    control: Callable[[AgentServers, RuntimeContext], AgentControl] | None = None
+    """Reads and answers this provider's asks over that server, or None.
+
+    It takes the context as well as the server because a resumed session's conversation is not
+    derived from its managed id: the context says where the launch's own record lives.
+    """
+    host_pairing: Callable[[RuntimeContext], HostPairing | None] | None = None
+    """This host's pairing for the provider, or None when it has none."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -552,6 +661,8 @@ class ProviderDescriptor:
     `composer`, because it carries strings and one pure function of a string.
     """
 
+    runtime: ProviderRuntime | None = None
+    """The server, ask control and host pairing this provider declares, or None for none."""
     adopt_template: str | None = None
     """What a rollover types into this provider's successor, with `{handoff_id}` its only
     field, or None when its sessions do not roll over (DEC-115, DEC-122).

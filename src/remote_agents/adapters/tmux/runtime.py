@@ -10,7 +10,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -61,9 +61,14 @@ from remote_agents.domain.cli_generation import (
 )
 from remote_agents.domain.conversations import ProviderConversationId
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
-from remote_agents.domain.profiles import GENERATION_GRACEFUL_KEYS, PermissionPreset
+from remote_agents.domain.profiles import (
+    GENERATION_GRACEFUL_KEYS,
+    PermissionPreset,
+    ProfileError,
+)
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.trust import TrustState
+from remote_agents.ports.agent_server import AgentServerAddress, AgentServers, ServerHold
 from remote_agents.ports.hook_review import HookAnswer, HookReview
 from remote_agents.ports.private_directory import open_private_directory
 from remote_agents.ports.prompt_rules import pre_paste_refusal, prompt_text, text_refusal
@@ -78,7 +83,10 @@ from remote_agents.ports.terminal import (
     NOT_AWAITING_TRUST,
     NOT_IDLE,
     OWNERSHIP_LOST,
+    OWNERSHIP_LOST_TURN_MAY_CONTINUE,
+    SERVER_UNAVAILABLE,
     TERMINAL_NOT_LIVE,
+    TURN_MAY_CONTINUE,
     TURN_RUNNING,
     UNKNOWN_SESSION,
     WORKTREE_REMOVED,
@@ -357,11 +365,23 @@ class TmuxTerminal:
         profiles: dict[ProfileId, LaunchProfile],
         *,
         startup_timeout: float,
-        profile_factories: dict[ProfileId, Callable[[SessionId, bool], LaunchProfile]]
-        | None = None,
-        resume_profile_factories: (
-            dict[ProfileId, Callable[[SessionId, ProviderConversationId], LaunchProfile]] | None
+        profile_factories: (
+            dict[
+                ProfileId,
+                Callable[[SessionId, bool, AgentServerAddress | None], LaunchProfile],
+            ]
+            | None
         ) = None,
+        resume_profile_factories: (
+            dict[
+                ProfileId,
+                Callable[
+                    [SessionId, ProviderConversationId, AgentServerAddress | None], LaunchProfile
+                ],
+            ]
+            | None
+        ) = None,
+        servers: Mapping[str, AgentServers] | None = None,
         trust_dialogs: Mapping[str, TrustDialog] | None = None,
         composers: Mapping[str, ProviderDescriptor] | None = None,
         waits: TerminalWaits | None = None,
@@ -420,6 +440,14 @@ class TmuxTerminal:
         self._startup_timeout = startup_timeout
         self.invalidate_next_intent = False
         self._session_profiles: dict[SessionId, LaunchProfile] = {}
+        # Where each profile's sessions get a server, owned or shared. Injected like
+        # `trust_dialogs` and for the same reason: which provider needs one, how it is started
+        # and how it is spoken to are provider facts, and this adapter must not import them. An
+        # empty mapping launches every profile the way it did before this existed.
+        self._servers = dict(servers or {})
+        #: Which sessions were launched onto an owned server, so teardown knows to stop one
+        #: without being told the profile again -- a cleanup names only the session.
+        self._server_sessions: dict[SessionId, ProfileId] = {}
 
     async def launch(
         self,
@@ -435,23 +463,27 @@ class TmuxTerminal:
         `permissions` never changes the argv: no preset is a launch argument
         (`domain.profiles.PermissionPreset`).
         """
-        try:
-            # A prebuilt profile holds one argv and so cannot answer a request for the
-            # other one, for remote control. Skipped rather than used, because launching
-            # the plain argv here would report a live session the owner believes is
-            # connected: the pane comes up, nothing looks wrong, and the flag it was asked
-            # for is simply gone. With
-            # no factory to fall back to, the `KeyError` below refuses the launch -- the
-            # same answer this adapter already gives a profile it cannot resolve at all.
-            # Production wires `profiles={}` and resolves every launch through a factory.
-            profile = None if remote_control else self._profiles.get(profile_id)
-            if profile is None:
-                profile = self._profile_factories[profile_id](session_id, remote_control)
-        except KeyError:
+        # A prebuilt profile holds one argv and so cannot answer a request for the
+        # other one, for remote control, nor the one that names an owned server. Skipped
+        # rather than used, because launching the plain argv here would report a live session
+        # the owner believes is connected: the pane comes up, nothing looks wrong, and the flag
+        # it was asked for is simply gone. Production wires `profiles={}` and resolves every
+        # launch through a factory.
+        factory = self._profile_factories.get(profile_id)
+        prebuilt = None if remote_control else self._profiles.get(profile_id)
+        if prebuilt is not None and (factory is None or str(profile_id) not in self._servers):
+            return await self._launch_profile(session_id, project_id, profile_id, prebuilt)
+        if factory is None:
             return TerminalObservation(
                 session_id, live=False, preserved=False, detail="invalid_intent"
             )
-        return await self._launch_profile(session_id, project_id, profile_id, profile)
+        return await self._launch_profile(
+            session_id,
+            project_id,
+            profile_id,
+            None,
+            resolve=lambda server: factory(session_id, remote_control, server),
+        )
 
     async def resume(
         self,
@@ -466,20 +498,141 @@ class TmuxTerminal:
 
         `permissions` never changes the argv, as in `launch`.
         """
-        try:
-            profile = self._resume_profile_factories[profile_id](session_id, source_id)
-        except KeyError:
+        factory = self._resume_profile_factories.get(profile_id)
+        if factory is None:
             return TerminalObservation(
                 session_id, live=False, preserved=False, detail="invalid_intent"
             )
-        return await self._launch_profile(session_id, project_id, profile_id, profile)
+        return await self._launch_profile(
+            session_id,
+            project_id,
+            profile_id,
+            None,
+            resolve=lambda server: factory(session_id, source_id, server),
+        )
+
+    async def reopen(
+        self, session_id: SessionId, project_id: ProjectId, profile_id: ProfileId
+    ) -> TerminalObservation:
+        """Start this session's agent again, in its own pane and its own conversation.
+
+        The pane is touched only once the session's server has answered, so a refusal before
+        that leaves it as it was. A pane that does not come up keeps the session's server and
+        its place there, unlike a failed launch: the conversation is still the session's.
+        """
+        factory = self._resume_profile_factories.get(profile_id)
+        servers = self._servers.get(str(profile_id))
+        conversation = None if servers is None else await servers.conversation(session_id)
+        if factory is None or conversation is None:
+            return TerminalObservation(
+                session_id, live=False, preserved=False, detail="invalid_intent"
+            )
+        source = ProviderConversationId(conversation)
+        started = await self._start_profile(
+            session_id,
+            project_id,
+            profile_id,
+            None,
+            resolve=lambda server: factory(session_id, source, server),
+            start=self._gateway.respawn,
+        )
+        if not started.live:
+            return started
+        return await self._await_screen(session_id, profile_id, started)
+
+    async def _await_screen(
+        self, session_id: SessionId, profile_id: ProfileId, started: TerminalObservation
+    ) -> TerminalObservation:
+        """Wait until a reopened agent draws a screen it declares, dies, or runs out of time.
+
+        A resume has no readiness marker and the session's old marks are still there, so the
+        launch calls the pane ready the moment it is live.
+        """
+        deadline = asyncio.get_running_loop().time() + self._startup_timeout
+        while asyncio.get_running_loop().time() < deadline:
+            observation = await self.inspect(session_id)
+            if observation is None or not observation.live:
+                return observation or replace(started, live=False, detail="startup_timeout")
+            if await self._draws_a_known_screen(session_id, profile_id):
+                return observation
+            await asyncio.sleep(0.01)
+        return replace(started, live=False, detail="startup_timeout")
+
+    async def _draws_a_known_screen(self, session_id: SessionId, profile_id: ProfileId) -> bool:
+        descriptor = await self._screens(session_id, profile_id)
+        if descriptor is None or descriptor.composer is None:
+            return False
+        try:
+            title = (await self._gateway.pane_title(session_id)).rstrip("\n")
+            capture = await self._gateway.capture(session_id, styled=True)
+        except RuntimeError:
+            return False
+        return classify(capture, descriptor, title) is not PaneState.UNKNOWN
 
     async def _launch_profile(
         self,
         session_id: SessionId,
         project_id: ProjectId,
         profile_id: ProfileId,
-        profile: LaunchProfile,
+        profile: LaunchProfile | None,
+        *,
+        resolve: Callable[[AgentServerAddress | None], LaunchProfile] | None = None,
+    ) -> TerminalObservation:
+        """Dispose of a failed server launch only when its pane is known to be absent."""
+        previously_bound = session_id in self._server_sessions
+        outcome = None
+        try:
+            outcome = await self._start_profile(
+                session_id, project_id, profile_id, profile, resolve=resolve
+            )
+            return outcome
+        finally:
+            if (
+                not previously_bound
+                and session_id in self._server_sessions
+                and (outcome is None or not outcome.live)
+            ):
+                await self._release_failed_launch(session_id)
+
+    async def _running_sessions(self) -> frozenset[SessionId] | None:
+        """The sessions whose agents are running, or None when the inventory cannot be read."""
+        try:
+            inventory = await self._gateway.inventory()
+        except Exception:
+            _LOG.warning("could not read which sessions are running before a launch")
+            return None
+        if getattr(inventory, "orphans", ()) and not getattr(inventory, "complete", False):
+            _LOG.warning("an unidentified pane may hold a running session; none is named")
+            return None
+        return frozenset(pane.session_id for pane in inventory.managed if pane.live)
+
+    async def _release_failed_launch(self, session_id: SessionId) -> None:
+        try:
+            inventory = await self._gateway.inventory()
+        except Exception:
+            _LOG.warning("Unknown inventory after failed launch of %s", session_id)
+            return
+        if getattr(inventory, "orphans", ()) or any(
+            pane.session_id == session_id and pane.live for pane in inventory.managed
+        ):
+            return
+        await self._stop_server(session_id, failed_launch=True)
+        directory = self._gateway.intent_directory
+        try:
+            if directory.resolve(strict=True) == directory.absolute():
+                (directory / f"{session_id}.json").unlink(missing_ok=True)
+        except OSError:
+            _LOG.warning("Could not safely retire the launch intent for %s", session_id)
+
+    async def _start_profile(
+        self,
+        session_id: SessionId,
+        project_id: ProjectId,
+        profile_id: ProfileId,
+        profile: LaunchProfile | None,
+        *,
+        resolve: Callable[[AgentServerAddress | None], LaunchProfile] | None = None,
+        start: Callable[[SessionId, ProjectId, ProfileId, Path], Awaitable[None]] | None = None,
     ) -> TerminalObservation:
         """Persist and execute one already-curated profile through the fixed tmux runner."""
         try:
@@ -510,6 +663,52 @@ class TmuxTerminal:
             return TerminalObservation(
                 session_id, live=False, preserved=False, detail=FOLDER_UNAVAILABLE
             )
+        if profile is None:
+            # The folder is resolved first because a private server starts in it, and the argv
+            # cannot be built until that server has an address. `ensure` answers None when no
+            # server could be verified or held; the launch then holds too, never
+            # falling through to an unmanaged private engine.
+            address = None
+            servers = self._servers.get(str(profile_id))
+            if resolve is None:
+                return TerminalObservation(
+                    session_id, live=False, preserved=False, detail="invalid_intent"
+                )
+            # Built once without a server and thrown away, because that build is what carries
+            # the launch's environment -- and the server needs it: an agent's hooks run in the
+            # server, so the identity naming this session has to be there, not only in the
+            # pane. The factory is pure, so the second build costs an argv substitution.
+            if servers is not None:
+                try:
+                    preview = resolve(None)
+                except (KeyError, ProfileError):
+                    return TerminalObservation(
+                        session_id, live=False, preserved=False, detail="invalid_intent"
+                    )
+                try:
+                    address = await servers.ensure(
+                        session_id, cwd, preview.environment, live=await self._running_sessions()
+                    )
+                except Exception:
+                    _LOG.exception("could not start the agent server for %s", session_id)
+                if address is None:
+                    # An owned-server profile holds rather than falling back to an unmanaged
+                    # private engine: a failed probe or ambiguous adoption must not become a
+                    # second engine the owner cannot see.
+                    return TerminalObservation(
+                        session_id,
+                        live=False,
+                        preserved=False,
+                        detail=SERVER_UNAVAILABLE,
+                        server_hold=servers.held(session_id) or ServerHold.UNREADABLE,
+                    )
+                self._server_sessions[session_id] = profile_id
+            try:
+                profile = resolve(address)
+            except (KeyError, ProfileError):
+                return TerminalObservation(
+                    session_id, live=False, preserved=False, detail="invalid_intent"
+                )
         intent_directory = self._gateway.intent_directory
         if open_private_directory(intent_directory) is None:
             return TerminalObservation(
@@ -567,7 +766,7 @@ class TmuxTerminal:
         except OSError:
             return refused
         try:
-            await self._gateway.launch(session_id, project_id, profile_id, cwd)
+            await (start or self._gateway.launch)(session_id, project_id, profile_id, cwd)
         except RuntimeError:
             return TerminalObservation(
                 session_id, live=False, preserved=False, detail="launch_failed"
@@ -846,7 +1045,7 @@ class TmuxTerminal:
             # of its curated argvs. Nothing here launches -- it is resolving how to *type an
             # exit* into a pane some other process started, and which argv that pane came up
             # on is not knowable from here anyway.
-            return self._profile_factories[profile_id](session_id, False)
+            return self._profile_factories[profile_id](session_id, False, None)
         except KeyError:
             return None
 
@@ -1147,32 +1346,91 @@ class TmuxTerminal:
             return TerminalObservation(session_id, live=False, preserved=False, detail="not_ready")
         return observation
 
-    async def cleanup(self, session_id: SessionId) -> None:
+    async def cleanup(self, session_id: SessionId) -> str:
         """Remove only the exact managed session after preserved-output inspection.
+
+        Answers `TURN_MAY_CONTINUE` when a server that outlives the session did not confirm
+        that its turn stopped, and nothing otherwise.
 
         A pane that is already gone leaves nothing to kill but still leaves this process
         holding its profile and its intent file, so the removal is treated as done rather
         than raised. Cleaning up after a session the terminal destroyed on its own is the
         case that most needs to succeed.
         """
+        ended = await self._end_turn(session_id)
         try:
             await self._gateway.destroy(session_id)
         except TerminalTargetMissing:
             pass
         self._session_profiles.pop(session_id, None)
+        await self._stop_server(session_id)
         (self._gateway.intent_directory / f"{session_id}.json").unlink(missing_ok=True)
+        return "" if ended else TURN_MAY_CONTINUE
+
+    async def sweep_servers(self, live: Collection[SessionId] | None) -> None:
+        """Stop the owned servers no live session answers for, once per reconcile pass.
+
+        `None` is a pass whose inventory failed: destructive work is skipped entirely, because
+        "no sessions" and "could not read the sessions" must never look alike here.
+
+        Every provider's owner is asked: one that keeps nothing by that name is a no-op, and a
+        failure costs the pass a sentence rather than the reconciliation it follows.
+        """
+        for servers in self._servers.values():
+            try:
+                await servers.sweep(live)
+            except Exception:
+                _LOG.exception("sweeping the agent servers failed")
+
+    async def _end_turn(self, session_id: SessionId) -> bool:
+        """End the turn a server would keep running without this session. False: not confirmed.
+
+        Only a stop the owner asked for comes here. A sweep or a failed launch ends nothing.
+        """
+        ended = True
+        for servers in self._servers.values():
+            try:
+                ended = await servers.end_turn(session_id) and ended
+            except Exception:
+                _LOG.exception("could not end the turn of %s", session_id)
+                ended = False
+        return ended
+
+    async def _stop_server(self, session_id: SessionId, *, failed_launch: bool = False) -> None:
+        """Stop the server this session runs on, whoever launched it.
+
+        **Every owner is asked, not just the profile this process launched.** The bot's service
+        and the console are separate processes with separate launch maps, and the console may be
+        the one stopping a session the service started. Each owner reads its own record for this
+        session, so an owner that kept nothing is a no-op, and one that kept a server stops it.
+        Guarded: a server that will not stop costs this teardown a sentence, never the pane
+        removal it just completed.
+        """
+        self._server_sessions.pop(session_id, None)
+        for servers in self._servers.values():
+            try:
+                await servers.stop(session_id, failed_launch=failed_launch)
+            except Exception:
+                _LOG.exception("could not stop the agent server for %s", session_id)
 
     async def force_stop(self, session_id: SessionId) -> TerminalObservation:
         """Recheck present trusted ownership immediately before exact target removal."""
         inventory = await self._gateway.inventory()
+        ended = await self._end_turn(session_id)
         if not any(pane.session_id == session_id for pane in inventory.managed):
             return TerminalObservation(
-                session_id, live=False, preserved=False, detail="ownership_lost"
+                session_id,
+                live=False,
+                preserved=False,
+                detail=OWNERSHIP_LOST if ended else OWNERSHIP_LOST_TURN_MAY_CONTINUE,
             )
         await self._gateway.destroy(session_id)
         self._session_profiles.pop(session_id, None)
+        await self._stop_server(session_id)
         (self._gateway.intent_directory / f"{session_id}.json").unlink(missing_ok=True)
-        return TerminalObservation(session_id, live=False, preserved=False)
+        return TerminalObservation(
+            session_id, live=False, preserved=False, detail="" if ended else TURN_MAY_CONTINUE
+        )
 
     async def inspect(self, session_id: SessionId) -> TerminalObservation | None:
         """Convert trusted dedicated-server pane evidence into terminal liveness."""
@@ -1196,6 +1454,21 @@ class TmuxTerminal:
                     host_session=pane.session_name,
                 )
         return None
+
+    async def shows_dialog(self, session_id: SessionId) -> bool | None:
+        """Whether one managed pane shows a question its agent declares, or None if unreadable."""
+        observation = await self.inspect(session_id)
+        if observation is None or not observation.live:
+            return None
+        descriptor = await self._screens(session_id, observation.profile_id)
+        if descriptor is None or descriptor.composer is None:
+            return None
+        try:
+            title = (await self._gateway.pane_title(session_id)).rstrip("\n")
+            capture = await self._gateway.capture(session_id, styled=True)
+        except RuntimeError:
+            return None
+        return classify(capture, descriptor, title) is PaneState.DIALOG
 
     async def pane_idle(self, session_id: SessionId) -> bool:
         """Whether one managed pane shows its agent's empty composer, with no turn running and
@@ -2153,6 +2426,8 @@ class TmuxTerminal:
         absent server is not a failure: it is the one way to observe zero managed panes.
         """
         inventory = await self._gateway.inventory()
+        if getattr(inventory, "orphans", ()) and not getattr(inventory, "complete", False):
+            raise RuntimeError("incomplete terminal inventory, holding reconciliation")
         return tuple(
             TerminalObservation(
                 pane.session_id,

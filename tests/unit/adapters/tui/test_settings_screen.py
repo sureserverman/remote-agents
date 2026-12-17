@@ -624,6 +624,7 @@ class RaisingRemoteControlDefault:
         ("permission_presets", "read", PermissionPreset.ASK, PermissionPreset.FULL_ACCESS),
         ("claude_limits_source", "read", "status-line", "usage-api"),
         ("cursor_limits_source", "read", "off", "usage-api"),
+        ("opencode_limits_source", "read", "off", "usage-api"),
         ("resume_after_limit", "read", False, True),
         ("early_reset_notice", "read", "off", "1h"),
         ("auto_rollover", "read", False, True),
@@ -691,6 +692,7 @@ async def test_failed_reads_around_a_change_keep_the_last_verified_value():
     [
         ("claude_limits_source", "Claude limits source", "status-line"),
         ("cursor_limits_source", "Cursor limits", "usage-api"),
+        ("opencode_limits_source", "OpenCode limits", "usage-api"),
         ("resume_after_limit", "Resume after a limit lifts", True),
         ("early_reset_notice", "Early limits reset notice", "1h"),
         ("auto_rollover", "Roll over to a fresh session on handoff", True),
@@ -1132,9 +1134,9 @@ async def test_the_screen_draws_nine_rows_in_the_declared_order(tmp_path: Path) 
         choices = app.screen.query_one("#choices", OptionList)
         drawn = [choices.get_option_at_index(i).id for i in range(choices.option_count)]
 
-        assert len(module.SETTINGS_ROWS) == 11
+        assert len(module.SETTINGS_ROWS) == 13
         assert drawn == list(module.SETTINGS_ROWS)
-        assert len(set(drawn)) == 11, "every row needs a stable id of its own"
+        assert len(set(drawn)) == 13, "every row needs a stable id of its own"
 
 
 async def test_the_limits_source_row_reads_the_hop_on_a_default_config(tmp_path: Path) -> None:
@@ -1555,6 +1557,96 @@ def test_the_cursor_limits_words_cover_exactly_the_config_s_closed_set() -> None
     assert next_cursor_limits_source("carrier-pigeon") == DEFAULT_CURSOR_LIMITS_SOURCE
     on = CURSOR_LIMITS_SOURCE_LABELS["usage-api"]
     assert "login" in on and "calls Cursor" in on, "the on label says what on costs"
+
+
+# --- The OpenCode limits row ------------------------------------------------------------------
+
+
+def _with_opencode_limits(context: TuiContext, port: object | None) -> TuiContext:
+    return replace(context, backend=replace(context.backend, opencode_limits_source=port))
+
+
+def _opencode_app(tmp_path: Path, port: object | None) -> RemoteAgentsTui:
+    context = _context(preferences_path=tmp_path / "preferences.json")
+    return RemoteAgentsTui(_with_opencode_limits(context, port))
+
+
+async def _ask_opencode_limits(app: RemoteAgentsTui, pilot) -> asyncio.Task[None]:
+    from remote_agents.adapters.tui.screens.confirm import OpenCodeLimitsConfirmModal
+
+    screen = app.screen
+    assert isinstance(screen, SettingsScreen)
+    asking = asyncio.create_task(screen.advance_opencode_limits_source())
+    await _until(
+        lambda: isinstance(app.screen, OpenCodeLimitsConfirmModal),
+        why="the OpenCode limits row to raise its confirmation",
+    )
+    return asking
+
+
+async def test_turning_opencode_limits_on_asks_first_and_writes_usage_api_once(
+    tmp_path: Path,
+) -> None:
+    from remote_agents.adapters.tui.screens.confirm import OpenCodeLimitsConfirmModal
+    from remote_agents.application.limits_source import (
+        OPENCODE_LIMITS_SOURCE_LABELS,
+        OPENCODE_LIMITS_SOURCE_TITLE,
+    )
+
+    port = FakeCursorLimitsSource()
+    app = _opencode_app(tmp_path, port)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_settings(app, pilot)
+        assert _row(app, OPENCODE_LIMITS_SOURCE_TITLE).endswith(
+            OPENCODE_LIMITS_SOURCE_LABELS["off"]
+        )
+        asking = await _ask_opencode_limits(app, pilot)
+        question = str(app.screen.query_one("#status").render())
+        assert "running OpenCode shared service" in question, question
+        assert "Console workspace login" in question, question
+        assert port.writes == []
+        await pilot.press("down")
+        await pilot.press("enter")
+        await asyncio.wait_for(asking, timeout=5)
+        await pilot.pause()
+        assert port.writes == ["usage-api"]
+        assert _row(app, OPENCODE_LIMITS_SOURCE_TITLE).endswith(
+            OPENCODE_LIMITS_SOURCE_LABELS["usage-api"]
+        )
+        assert OpenCodeLimitsConfirmModal().initial_focus_is_mutating is False
+
+
+async def test_turning_opencode_limits_off_asks_nothing(tmp_path: Path) -> None:
+    from remote_agents.application.limits_source import (
+        OPENCODE_LIMITS_SOURCE_LABELS,
+        OPENCODE_LIMITS_SOURCE_TITLE,
+    )
+
+    port = FakeCursorLimitsSource("usage-api")
+    app = _opencode_app(tmp_path, port)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_settings(app, pilot)
+        await _press_row(app, pilot, OPENCODE_LIMITS_SOURCE_TITLE)
+        assert isinstance(app.screen, SettingsScreen)
+        assert port.writes == ["off"]
+        assert _row(app, OPENCODE_LIMITS_SOURCE_TITLE).endswith(
+            OPENCODE_LIMITS_SOURCE_LABELS["off"]
+        )
+
+
+def test_the_opencode_limits_words_cover_the_closed_set() -> None:
+    from remote_agents.application.limits_source import (
+        OPENCODE_LIMITS_SOURCE_LABELS,
+        next_opencode_limits_source,
+    )
+    from remote_agents.config import DEFAULT_OPENCODE_LIMITS_SOURCE, OPENCODE_LIMITS_SOURCES
+
+    assert set(OPENCODE_LIMITS_SOURCE_LABELS) == set(OPENCODE_LIMITS_SOURCES)
+    assert next_opencode_limits_source("off") == "usage-api"
+    assert next_opencode_limits_source("usage-api") == "off"
+    assert next_opencode_limits_source("carrier-pigeon") == DEFAULT_OPENCODE_LIMITS_SOURCE
 
 
 # --- The auto-rollover row --------------------------------------------------------------------

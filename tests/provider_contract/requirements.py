@@ -45,6 +45,7 @@ CONDITIONAL_CAPABILITIES: frozenset[str] = frozenset()
 #: profile id -> capability -> declared state, with the reason a skip will carry.
 DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
     "claude": {
+        "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),
         "permission_presets": (UNSUPPORTED, "no curated permission preset mapping"),
         "sessions": (SUPPORTED, "transcript catalogue over the workspace mapping"),
         "usage": (SUPPORTED, "transcript accounting plus the status-line hop's recording"),
@@ -68,6 +69,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "screen_check": (SUPPORTED, "dummy key approved, project trusted; 2.1.337, 2026-12-06"),
     },
     "codex": {
+        "runtime": (UNSUPPORTED, "the daemon predates this declaration; its toggle stays its own"),
         "permission_presets": (SUPPORTED, "four closed permission presets, applied after launch"),
         "sessions": (SUPPORTED, "rollout catalogue via the app-server client"),
         "usage": (
@@ -91,6 +93,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "screen_check": (SUPPORTED, "dummy auth.json, project trusted; 0.174.0, 2026-12-06"),
     },
     "opencode": {
+        "runtime": (SUPPORTED, "a per-session server, its asks, and host pairing on v2"),
         "permission_presets": (UNSUPPORTED, "no curated permission preset mapping"),
         "sessions": (SUPPORTED, "opencode.db catalogue via the CLI runner"),
         "usage": (SUPPORTED, "opencode.db message-token accounting"),
@@ -99,7 +102,10 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             UNSUPPORTED,
             "opencode has no remote control; the registry declares None",
         ),
-        "activity": (SUPPORTED, "hook licence: the plugin's two dotted events"),
+        "activity": (
+            SUPPORTED,
+            "hook licence: v1's two dotted events, v2's turn edges and form ask",
+        ),
         "trust_dialog": (
             UNSUPPORTED,
             "opencode raises no folder-trust dialog at all; the registry declares None",
@@ -120,6 +126,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "screen_check": (SUPPORTED, "reaches its composer with no login; 1.19.3, 2026-12-06"),
     },
     "cursor-agent": {
+        "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),
         "permission_presets": (UNSUPPORTED, "no curated permission preset mapping"),
         "sessions": (SUPPORTED, "constant catalogue; workspace-blind by design"),
         "usage": (SUPPORTED, "constant-empty answer: publishes nothing, honestly (DEC-061)"),

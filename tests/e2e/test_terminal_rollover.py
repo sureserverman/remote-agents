@@ -187,7 +187,7 @@ async def test_a_ready_rolls_over_to_one_successor_and_stops_only_on_accept(
         # Per session, as production builds every profile: the session is named in its own
         # environment, which is how the agent knows whom its envelopes speak for.
         profile_factories={
-            PROFILE: lambda session_id, _remote_control: LaunchProfile(
+            PROFILE: lambda session_id, _remote_control, _server: LaunchProfile(
                 sys.executable,
                 (sys.executable, str(agent), HANDOFF, str(mode_file), PROTOCOL),
                 {"PATH": os.environ["PATH"], SESSION_ID_VARIABLE: str(session_id)},
@@ -301,7 +301,7 @@ async def test_a_worktree_sessions_successor_starts_in_the_same_worktree(tmp_pat
         {},
         startup_timeout=10.0,
         profile_factories={
-            PROFILE: lambda session_id, _remote_control: LaunchProfile(
+            PROFILE: lambda session_id, _remote_control, _server: LaunchProfile(
                 sys.executable,
                 (sys.executable, str(agent), HANDOFF, str(mode_file), PROTOCOL),
                 {"PATH": os.environ["PATH"], SESSION_ID_VARIABLE: str(session_id)},
@@ -422,7 +422,7 @@ async def test_a_trust_held_successor_is_typed_once_after_the_owner_trusts_it(
         {},
         startup_timeout=10.0,
         profile_factories={
-            PROFILE: lambda session_id, _remote_control: LaunchProfile(
+            PROFILE: lambda session_id, _remote_control, _server: LaunchProfile(
                 sys.executable,
                 (sys.executable, str(agent), HANDOFF, str(mode_file), PROTOCOL, str(ask)),
                 {"PATH": os.environ["PATH"], SESSION_ID_VARIABLE: str(session_id)},
@@ -635,7 +635,7 @@ async def test_a_codex_ready_rolls_over_to_a_codex_successor_typed_the_dollar_te
         {},
         startup_timeout=10.0,
         profile_factories={
-            CODEX: lambda session_id, _remote_control: LaunchProfile(
+            CODEX: lambda session_id, _remote_control, _server: LaunchProfile(
                 sys.executable,
                 (sys.executable, str(agent), HANDOFF, str(mode_file), mode, str(exits)),
                 {"PATH": os.environ["PATH"], SESSION_ID_VARIABLE: str(session_id)},
@@ -772,7 +772,7 @@ async def _reported_root_run(tmp_path: Path, cue: str, passes: int):
         {},
         startup_timeout=10.0,
         profile_factories={
-            PROFILE: lambda session_id, _remote_control: LaunchProfile(
+            PROFILE: lambda session_id, _remote_control, _server: LaunchProfile(
                 sys.executable,
                 (sys.executable, str(agent), HANDOFF, str(mode_file), PROTOCOL),
                 {
@@ -914,7 +914,7 @@ async def test_a_codex_successor_on_a_hook_review_is_held_and_typed_once_after_i
         {},
         startup_timeout=10.0,
         profile_factories={
-            CODEX: lambda session_id, _remote_control: LaunchProfile(
+            CODEX: lambda session_id, _remote_control, _server: LaunchProfile(
                 sys.executable,
                 (
                     sys.executable,

@@ -14,6 +14,7 @@ from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.trust import TrustState
+from remote_agents.ports.agent_server import ServerHold
 from remote_agents.ports.hook_review import HookAnswer, HookReview
 
 
@@ -112,6 +113,10 @@ TURN_RUNNING = "turn_running"
 agent that may only be stopped from an idle composer (Grok Build's double `Ctrl+D`, which is not
 measured mid-turn)."""
 OWNERSHIP_LOST = "ownership_lost"
+TURN_MAY_CONTINUE = "turn_may_continue"
+"""The session ended, and the server that outlives it did not confirm that its turn stopped."""
+OWNERSHIP_LOST_TURN_MAY_CONTINUE = "ownership_lost_turn_may_continue"
+"""Both at once: no pane was found to end, and its turn may still run on the server."""
 NOT_AWAITING_TRUST = "not_awaiting_trust"
 """A live pane that is no longer sitting on its folder-trust question.
 
@@ -138,6 +143,10 @@ nothing: no intent was written for a pane and no pane exists."""
 
 FOLDER_UNAVAILABLE = "folder_unavailable"
 """The selected folder could not be resolved to a usable directory; no pane was started."""
+
+SERVER_UNAVAILABLE = "server_unavailable"
+"""No agent server could be verified for the session; no pane was started. The observation's
+`server_hold` says why."""
 
 WORKTREE_REMOVED = "worktree_removed"
 """A launch or resume was refused because the session is bound to a worktree that is gone.
@@ -191,6 +200,9 @@ class TerminalObservation:
     that cannot tell says nothing rather than guessing.
     """
 
+    server_hold: ServerHold | None = None
+    """Why no agent server was given; set exactly when `detail` is `SERVER_UNAVAILABLE`."""
+
 
 class PromptOutcome(StrEnum):
     """What `send_prompt` did with an owner's message (DEC-099)."""
@@ -227,6 +239,9 @@ class PromptReason(StrEnum):
     COMPOSING = "composing"
     """The composer already holds text; a paste would be joined to it."""
     DIALOG = "dialog"
+    STUCK_PANE = "stuck_pane"
+    """The pane shows a dialog whose request is gone and no turn runs, so nothing would ever
+    free it for a waiting message (`application.pane_reconnect`)."""
     UNRECOGNISED = "unrecognised"
     DRAFT_NOT_SEEN = "draft_not_seen"
     """After pasting, the composer did not show the text, so `Enter` was not pressed."""
@@ -311,6 +326,12 @@ class TerminalPort(Protocol):
     async def decline_trust(self, session_id: SessionId) -> TerminalObservation: ...
     async def pane_idle(self, session_id: SessionId) -> bool: ...
 
+    async def shows_dialog(self, session_id: SessionId) -> bool | None: ...
+
+    async def reopen(
+        self, session_id: SessionId, project_id: ProjectId, profile_id: ProfileId
+    ) -> TerminalObservation: ...
+
     async def inspect(self, session_id: SessionId) -> TerminalObservation | None: ...
     async def confirm_ready(
         self, session_id: SessionId, profile_id: ProfileId
@@ -318,7 +339,7 @@ class TerminalPort(Protocol):
     async def graceful_stop(
         self, session_id: SessionId, profile_id: ProfileId, *, only_if_idle: bool = False
     ) -> TerminalObservation: ...
-    async def cleanup(self, session_id: SessionId) -> None: ...
+    async def cleanup(self, session_id: SessionId) -> str: ...
     async def force_stop(self, session_id: SessionId) -> TerminalObservation: ...
     async def send_prompt(self, session_id: SessionId, text: str) -> PromptDelivery: ...
     async def send_binding_line(self, session_id: SessionId, line: str) -> PromptDelivery: ...

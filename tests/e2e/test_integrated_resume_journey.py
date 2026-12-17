@@ -75,7 +75,9 @@ async def test_integrated_resume_journey_uses_real_sqlite_and_an_isolated_tmux_s
     )
 
     def resume_profile(
-        _session_id: SessionId, received_source: ProviderConversationId
+        _session_id: SessionId,
+        received_source: ProviderConversationId,
+        _server=None,
     ) -> LaunchProfile:
         return LaunchProfile(
             sys.executable,

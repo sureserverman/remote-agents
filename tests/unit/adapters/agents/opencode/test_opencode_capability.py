@@ -35,9 +35,18 @@ def test_the_profiles_that_report_alone_are_these_three() -> None:
 
 
 #: Which activity kind each measured event becomes. The plugin's whole vocabulary.
+#:
+#: Since 2026-12-14 the plugin also forwards the turn's edges and two ways a turn ends without
+#: finishing (`session.execution.started|interrupted|failed`). They carry no kind by design: a
+#: started turn is not an observation and an interrupted one is not a completion, so they move
+#: the marker and write no record. This table is the kind-bearing events only, and the test
+#: below derives the set from the licence rather than restating it.
 _KIND_BY_EVENT = {
     "session.idle": ActivityKind.COMPLETED,
+    "session.execution.succeeded": ActivityKind.COMPLETED,
+    "session.execution.interrupted": ActivityKind.INTERRUPTED,
     "permission.asked": ActivityKind.NEEDS_ANSWER,
+    "form.created": ActivityKind.NEEDS_ANSWER,
 }
 
 
@@ -48,8 +57,35 @@ def test_opencode_is_watched_through_its_own_plugin_and_nothing_else() -> None:
 
 
 def test_the_reported_kinds_are_exactly_what_the_declared_events_can_carry() -> None:
-    """Derived from `INSTALLED_EVENTS`, so the two lists cannot drift apart silently."""
-    assert reported_kinds_of("opencode") == {_KIND_BY_EVENT[event] for event in INSTALLED_EVENTS}
+    """Derived from the licence, so the two lists cannot drift apart silently."""
+    from remote_agents.adapters.agents.opencode.hooks import HOOK_LICENCE
+
+    kind_events = {name for name, entry in HOOK_LICENCE.events.items() if entry.kind is not None}
+    assert kind_events == set(_KIND_BY_EVENT), "a kind-bearing event was added or removed"
+    assert reported_kinds_of("opencode") == {_KIND_BY_EVENT[event] for event in kind_events}
+
+
+def test_the_turn_events_move_the_marker_and_record_nothing() -> None:
+    """The four edges are declared as edges, with no kind to announce them as observations."""
+    from remote_agents.adapters.agents.opencode.hooks import HOOK_LICENCE
+    from remote_agents.ports.provider_descriptor import TurnEdge
+
+    events = HOOK_LICENCE.events
+    assert {name for name, entry in events.items() if entry.turn is TurnEdge.STARTS} == {
+        "session.execution.started"
+    }
+    assert {name for name, entry in events.items() if entry.turn is TurnEdge.ENDS} == {
+        "session.idle",
+        "session.execution.succeeded",
+        "session.execution.interrupted",
+        "session.execution.failed",
+    }
+    # A start and a failure move the marker and announce nothing. An interrupt is an
+    # observation the owner is owed -- the turn stopped -- so it has a kind of its own, and it
+    # is not a completion: only `succeeded` is.
+    for name in ("session.execution.started", "session.execution.failed"):
+        assert events[name].kind is None, f"{name} would announce a turn edge as an observation"
+    assert events["session.execution.interrupted"].kind is ActivityKind.INTERRUPTED
 
 
 def test_opencode_claims_neither_limit_kind() -> None:

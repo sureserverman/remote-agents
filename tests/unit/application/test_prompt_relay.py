@@ -48,7 +48,15 @@ class World:
             self.queue,
             self.sessions,
             queues_for=lambda profile: str(profile) in _QUEUES,
+            stuck=self._stuck,
         )
+        self.stuck: set[SessionId] = set()
+        self.unreadable = False
+
+    async def _stuck(self, session_id: SessionId) -> bool:
+        if self.unreadable:
+            raise RuntimeError("the session could not be read")
+        return session_id in self.stuck
 
     def session(self, profile: str = "claude", state: SessionState = SessionState.RUNNING):
         session_id = SessionId.new()
@@ -378,4 +386,55 @@ def test_a_busy_cursor_session_queues_the_message(world) -> None:
     result = asyncio.run(world.relay.submit(session, "hello"))
 
     assert result.outcome is RelayOutcome.QUEUED
+    assert world.relay.pending(session) is not None
+
+
+_DIALOG = PromptDelivery(PromptOutcome.REFUSED, PromptReason.DIALOG)
+
+
+def test_a_stuck_pane_refuses_the_message_instead_of_queueing_it(world) -> None:
+    """No turn runs behind its dialog, so no "finished" event would ever deliver it."""
+    session = world.session()
+    world.stuck.add(session)
+    world.arm(_DIALOG)
+
+    result = asyncio.run(world.relay.submit(session, "hello"))
+
+    assert (result.outcome, result.reason) == (RelayOutcome.REFUSED, PromptReason.STUCK_PANE)
+    assert world.relay.pending(session) is None
+
+
+def test_a_waiting_message_that_meets_a_stuck_pane_is_given_back_with_the_reason(world) -> None:
+    session = world.session()
+    world.arm(_DIALOG)
+    assert asyncio.run(world.relay.submit(session, "hello")).outcome is RelayOutcome.QUEUED
+    world.stuck.add(session)
+    world.arm(_DIALOG)
+
+    result = asyncio.run(world.relay.retry(session))
+
+    assert (result.outcome, result.reason) == (RelayOutcome.REFUSED, PromptReason.STUCK_PANE)
+    assert world.relay.pending(session) is None
+
+
+def test_only_a_dialog_is_checked_for_a_stuck_pane(world) -> None:
+    session = world.session()
+    world.stuck.add(session)
+    world.arm(_BUSY)
+
+    assert asyncio.run(world.relay.submit(session, "hello")).outcome is RelayOutcome.QUEUED
+
+
+@pytest.mark.parametrize("waiting", (False, True))
+def test_a_pane_that_cannot_be_checked_keeps_the_message_waiting(world, waiting) -> None:
+    """A failed read is not "stuck". The message waits as it does for any other dialog."""
+    session = world.session()
+    world.unreadable = True
+    world.arm(_DIALOG)
+    result = asyncio.run(world.relay.submit(session, "hello"))
+    if waiting:
+        world.arm(_DIALOG)
+        result = asyncio.run(world.relay.retry(session))
+
+    assert (result.outcome, result.reason) == (RelayOutcome.QUEUED, PromptReason.DIALOG)
     assert world.relay.pending(session) is not None

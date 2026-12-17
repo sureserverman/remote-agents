@@ -93,7 +93,9 @@ class Rig:
         gateway = TmuxGateway(self.socket, AsyncTmuxRunner(), intent_directory=self.intents)
         environment = {"PATH": os.environ["PATH"]}
 
-        def resume_profile(_session: SessionId, source: ProviderConversationId) -> LaunchProfile:
+        def resume_profile(
+            _session: SessionId, source: ProviderConversationId, _server=None
+        ) -> LaunchProfile:
             return LaunchProfile(
                 sys.executable,
                 (sys.executable, str(agent), "--resume", source.value),

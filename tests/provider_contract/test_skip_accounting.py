@@ -70,7 +70,10 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # of the grok-build-migration plan). No kit test drives it -- Grok's check is covered by
     # `tests/unit/adapters/agents/cursor/test_grok_resume.py` -- so these three add no
     # SKIPPED test: the kit's run reports 12 SKIPPED that day.
-    assert expected_skips() == 23, (
+    # 23 -> 26 on 2026-12-15: `runtime` joined the capability set and is declared unsupported
+    # for claude, codex and cursor-agent -- none of them runs a server outside its pane. No kit
+    # test drives the field, so the three add no SKIPPED test; the kit's run is unchanged.
+    assert expected_skips() == 26, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

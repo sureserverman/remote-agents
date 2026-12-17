@@ -1,0 +1,381 @@
+"""The console's form answer: every field, a review, and one submission.
+
+The bot answers the same form as a paged flow (DEC-043), and the console's rows are the same
+decision through the same use case: one field per screen with its options and their
+descriptions, a typed route where the provider offers one, a review of every answer, and one
+`answer_form` call whose keys are the provider's field keys. Nothing is sent before Submit, and
+a form that changed under the screen settles nothing.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+
+from backends import SessionUseCaseDouble, backend_for
+from textual.widgets import Input, OptionList
+from tui_feedback import announcements
+from tui_positions import position
+
+from remote_agents.adapters.tui.app import RemoteAgentsTui
+from remote_agents.adapters.tui.context import TuiContext
+from remote_agents.application.profiles import ProfileAvailability
+from remote_agents.application.project_catalog import CatalogProject
+from remote_agents.domain.models import (
+    ProfileId,
+    ProjectId,
+    SessionDisplayIdentity,
+    SessionId,
+    SessionRecord,
+    SessionState,
+)
+from remote_agents.ports.agent_control import FormField, FormOption, PendingForm
+
+_EXISTING = CatalogProject("opaque-existing", "existing", "infra", "Registered")
+
+
+def _record() -> SessionRecord:
+    return SessionRecord(
+        SessionId.new(),
+        ProjectId("opaque-existing"),
+        ProfileId("opencode"),
+        SessionDisplayIdentity("existing", "opencode", "regular", 1),
+        SessionState.RUNNING,
+        datetime.now(UTC),
+    )
+
+
+@dataclass(slots=True)
+class _Sessions(SessionUseCaseDouble):
+    record: SessionRecord = field(default_factory=_record)
+    form: PendingForm | None = None
+    answers: list[tuple[str, dict[str, str]]] = field(default_factory=list)
+    cancelled: list[str] = field(default_factory=list)
+
+    async def refresh_readiness(self) -> tuple[SessionRecord, ...]:
+        return (self.record,)
+
+    async def list_sessions(self) -> tuple[SessionRecord, ...]:
+        return (self.record,)
+
+    async def copy_attach(self, _session_id) -> str | None:
+        return None
+
+    async def pending_form(self, _session_id):
+        return self.form
+
+    async def answer_form(self, _session_id, form_id, answer, *, expected):
+        self.answers.append((form_id, dict(answer)))
+        if self.form is None:
+            return False
+        self.form = None
+        return True
+
+    async def cancel_form(self, _session_id, form_id, *, expected):
+        self.cancelled.append(form_id)
+        if self.form is None:
+            return False
+        self.form = None
+        return True
+
+
+def _app(sessions: _Sessions) -> RemoteAgentsTui:
+    backend = backend_for(
+        sessions=sessions,  # type: ignore[arg-type]
+        projects=object(),  # type: ignore[arg-type]
+        refresh_catalogue=lambda: (_EXISTING,),
+        catalogue=(_EXISTING,),
+    )
+    return RemoteAgentsTui(
+        TuiContext(
+            backend=backend,
+            profiles=(ProfileAvailability("opencode", True),),
+            attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
+        )
+    )
+
+
+def _rows(app: RemoteAgentsTui) -> list[str]:
+    return [str(option.prompt) for option in app.screen.query_one("#choices", OptionList).options]
+
+
+def _keys(app: RemoteAgentsTui) -> list[str]:
+    return [option.id for option in app.screen.query_one("#choices", OptionList).options]
+
+
+def _two_fields() -> PendingForm:
+    """Two fields, a fifth option, descriptions, different labels and wire values."""
+    return PendingForm(
+        form_id="frm_tui",
+        title="Questions",
+        fields=(
+            FormField(
+                key="q0",
+                type="string",
+                title="Target",
+                description="Which target should the drill use?",
+                options=(
+                    FormOption("local", "Local machine", "this host only"),
+                    FormOption("remote", "Remote host"),
+                ),
+            ),
+            FormField(
+                key="q1",
+                type="string",
+                title="Mode",
+                description="How carefully should it run?",
+                options=(
+                    FormOption("a", "One"),
+                    FormOption("b", "Two"),
+                    FormOption("c", "Three"),
+                    FormOption("d", "Four"),
+                    FormOption("e", "Five"),
+                ),
+            ),
+        ),
+    )
+
+
+async def _open(app: RemoteAgentsTui, pilot) -> None:
+    await app.show_detail(str(app.services.backend.sessions.record.session_id))
+    await pilot.pause()
+    await app.screen.choose("form")
+    await pilot.pause()
+
+
+async def test_a_pending_form_lists_one_answer_row_and_nothing_is_sent() -> None:
+    sessions = _Sessions(form=_two_fields())
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await app.show_detail(str(sessions.record.session_id))
+        await pilot.pause()
+        rows = _rows(app)
+    assert "Answer question" in rows
+    assert sessions.answers == []
+
+
+async def test_a_form_this_project_cannot_fill_is_a_pane_fact_not_a_button() -> None:
+    """A multi-select field has no single keyed answer, so the row says where to answer it."""
+    form = PendingForm(
+        form_id="frm_multi",
+        title="Questions",
+        fields=(
+            FormField(
+                key="q0",
+                type="string",
+                options=(FormOption("a", "One"),),
+                multiple=True,
+            ),
+        ),
+    )
+    sessions = _Sessions(form=form)
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await app.show_detail(str(sessions.record.session_id))
+        await pilot.pause()
+        rows = _rows(app)
+        keys = _keys(app)
+    assert "Answer question" not in rows
+    assert any("answer it in its pane" in row for row in rows)
+    assert "form" not in keys, "a fact row, not something to press"
+
+
+async def test_the_first_field_shows_its_options_and_the_typed_route() -> None:
+    sessions = _Sessions(
+        form=replace(
+            _two_fields(),
+            fields=(
+                FormField(
+                    key="q0",
+                    type="string",
+                    title="Target",
+                    description="Which target should the drill use?",
+                    options=(FormOption("local", "Local machine", "this host only"),),
+                    custom=True,
+                ),
+            ),
+        )
+    )
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _open(app, pilot)
+        rows = _rows(app)
+        step = position(app)
+    assert "Local machine · this host only" in rows, rows
+    assert "Type your own answer" in rows
+    assert step == "SESSION_FORM"
+
+
+async def test_each_field_is_answered_then_reviewed_then_submitted_together() -> None:
+    sessions = _Sessions(form=_two_fields())
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _open(app, pilot)
+        await app.screen.choose("pick.0")
+        await pilot.pause()
+        assert "Question 2 of 2" in str(app.screen.query_one("#status").content)
+        assert sessions.answers == [], "nothing is sent before the review"
+
+        await app.screen.choose("pick.4")
+        await pilot.pause()
+        rows = _rows(app)
+        assert any("Target: Local machine" in row for row in rows), rows
+        assert any("Mode: Five" in row for row in rows), rows
+
+        await app.screen.choose("submit")
+        await pilot.pause()
+        step = position(app)
+
+    assert sessions.answers == [("frm_tui", {"q0": "local", "q1": "e"})], (
+        "the wire values are sent, not the labels the owner read"
+    )
+    assert step == "SESSION_DETAIL", "a submitted form returns to the detail"
+
+
+async def test_back_from_the_review_returns_to_the_last_field_and_sends_nothing() -> None:
+    sessions = _Sessions(form=_two_fields())
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _open(app, pilot)
+        await app.screen.choose("pick.0")
+        await pilot.pause()
+        await app.screen.choose("pick.1")
+        await pilot.pause()
+        await app.screen.choose("reviewback")
+        await pilot.pause()
+        status = str(app.screen.query_one("#status").content)
+
+    assert "Question 2 of 2" in status
+    assert sessions.answers == []
+
+
+async def test_a_typed_answer_is_bound_to_the_field_that_asked_for_it() -> None:
+    form = replace(
+        _two_fields(),
+        fields=(
+            FormField(
+                key="q0",
+                type="string",
+                title="Target",
+                options=(FormOption("local", "Local machine"),),
+                custom=True,
+            ),
+            FormField(key="q1", type="string", title="Mode", custom=True),
+        ),
+    )
+    sessions = _Sessions(form=form)
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _open(app, pilot)
+        await app.screen.choose("type")
+        await pilot.pause()
+        entry = app.screen.query_one("#filter", Input)
+        assert entry.display and entry.has_focus
+        entry.value = "both hosts"
+        await pilot.press("enter")
+        await pilot.pause()
+        assert sessions.answers == [], "typing is not submitting"
+
+        await app.screen.choose("type")
+        await pilot.pause()
+        entry = app.screen.query_one("#filter", Input)
+        entry.value = "careful"
+        await pilot.press("enter")
+        await pilot.pause()
+        await app.screen.choose("submit")
+        await pilot.pause()
+
+    assert sessions.answers == [("frm_tui", {"q0": "both hosts", "q1": "careful"})]
+
+
+async def test_an_oversized_typed_answer_is_refused_and_nothing_is_sent() -> None:
+    form = PendingForm(
+        form_id="frm_big",
+        title="Questions",
+        fields=(FormField(key="q0", type="string", title="Name", custom=True),),
+    )
+    sessions = _Sessions(form=form)
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _open(app, pilot)
+        await app.screen.choose("type")
+        await pilot.pause()
+        app.screen.query_one("#filter", Input).value = "x" * 1001
+        await pilot.press("enter")
+        await pilot.pause()
+        warned = announcements(app, severity="warning")
+
+    assert any("up to 1000 characters" in said for said in warned), warned
+    assert sessions.answers == []
+
+
+async def test_dismissing_settles_the_form_once_without_an_answer() -> None:
+    sessions = _Sessions(form=_two_fields())
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _open(app, pilot)
+        await app.screen.choose("dismiss")
+        await pilot.pause()
+        step = position(app)
+
+    assert sessions.cancelled == ["frm_tui"]
+    assert sessions.answers == []
+    assert step == "SESSION_DETAIL"
+
+
+async def test_a_form_that_changed_under_the_screen_settles_nothing() -> None:
+    sessions = _Sessions(form=_two_fields())
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _open(app, pilot)
+        await app.screen.choose("pick.0")
+        await pilot.pause()
+        sessions.form = replace(_two_fields(), form_id="frm_other")
+        await app.screen.choose("pick.1")
+        await pilot.pause()
+        status = str(app.screen.query_one("#status").content)
+        rows = _rows(app)
+
+    assert "The question changed" in status
+    assert rows == ["Back"]
+    assert sessions.answers == []
+
+
+async def test_the_review_lists_every_answer_and_one_submit_row() -> None:
+    sessions = _Sessions(form=_two_fields())
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _open(app, pilot)
+        await app.screen.choose("pick.0")
+        await pilot.pause()
+        await app.screen.choose("pick.1")
+        await pilot.pause()
+        rows = _rows(app)
+        keys = _keys(app)
+
+    assert "Submit answers" in rows
+    assert keys.count("submit") == 1
+    assert sessions.answers == []
+
+
+async def test_a_review_row_returns_to_the_field_it_names_without_sending() -> None:
+    sessions = _Sessions(form=_two_fields())
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _open(app, pilot)
+        await app.screen.choose("pick.0")
+        await pilot.pause()
+        await app.screen.choose("pick.1")
+        await pilot.pause()
+        await app.screen.choose("answer.0")
+        await pilot.pause()
+        status = str(app.screen.query_one("#status").content)
+        chosen = [
+            str(option.prompt)
+            for option in app.screen.query_one("#choices", OptionList).options
+            if str(option.prompt).startswith("✓")
+        ]
+
+    assert "Question 1 of 2" in status
+    assert chosen == ["✓ Local machine · this host only"], "the answer gathered is still shown"
+    assert sessions.answers == []

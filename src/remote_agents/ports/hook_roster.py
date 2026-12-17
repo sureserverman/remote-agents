@@ -21,6 +21,13 @@ class RosterSession:
     workspace: Path
     created_at: datetime
     resume_source_id: str | None = None
+    conversation_id: str | None = None
+    """The provider conversation a fresh session names, or the resumed source when it has one.
+
+    Optional so providers whose hooks identify by workspace and thread time need not set it.
+    OpenCode names every v2 event with its conversation root, so this binds the active engine
+    to the newest verified owner even when a resumed pane adopted an older process.
+    """
 
 
 class HookRosterWriter(Protocol):

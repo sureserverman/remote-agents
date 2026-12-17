@@ -659,7 +659,7 @@ async def test_waiting_to_fresh_with_live_panes_and_no_conversation_handoff(cons
         {},
         startup_timeout=5.0,
         profile_factories={
-            profile: lambda identity, remote: LaunchProfile(
+            profile: lambda identity, remote, _server: LaunchProfile(
                 sys.executable,
                 (sys.executable, str(agent), str(tmp_path / str(identity))),
                 {"PATH": os.environ["PATH"]},

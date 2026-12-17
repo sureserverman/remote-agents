@@ -108,3 +108,41 @@ def next_cursor_limits_source(current: str) -> str:
     """
     index = _CURSOR_CYCLE.index(current) if current in _CURSOR_CYCLE else -1
     return _CURSOR_CYCLE[(index + 1) % len(_CURSOR_CYCLE)]
+
+
+#: What OpenCode's switch is called. Named for the provider like the siblings.
+OPENCODE_LIMITS_SOURCE_TITLE = "OpenCode limits"
+
+#: What each state is called. Off is the default; the on label names both consequences.
+OPENCODE_LIMITS_SOURCE_LABELS: dict[str, str] = {
+    "off": "off",
+    "usage-api": "on (unqualified: no measured sample; limits stay withheld)",
+}
+
+#: What turning it on asks with, on both surfaces. It names the unqualified state first, then
+#: the local service read and the provider call that service would make, because neither is
+#: visible after the press.
+OPENCODE_LIMITS_CONFIRM_QUESTION = (
+    "Turn on OpenCode limits?\n"
+    "The OpenCode metered shape has no authorized measured sample yet, so readings remain "
+    "unqualified and are withheld from normal decisions. Once qualified, this service would ask "
+    "the running OpenCode shared service for your OpenCode Go allowance and Console budgets, at "
+    "most once a minute from each surface. That OpenCode service uses the Console workspace "
+    "login it already holds and contacts opencode.ai. This service never reads or copies that "
+    "login, never starts the shared service, and changes no OpenCode setting. Nothing is read "
+    "or sent while this is off."
+)
+
+#: The confirm row's label.
+OPENCODE_LIMITS_CONFIRM_LABEL = "Yes, turn on OpenCode limits"
+
+#: The value that needs the question above before it is written.
+OPENCODE_LIMITS_ON = "usage-api"
+
+_OPENCODE_CYCLE: tuple[str, ...] = ("off", "usage-api")
+
+
+def next_opencode_limits_source(current: str) -> str:
+    """What one press advances to from `current`: `next_limits_source`'s rule for this switch."""
+    index = _OPENCODE_CYCLE.index(current) if current in _OPENCODE_CYCLE else -1
+    return _OPENCODE_CYCLE[(index + 1) % len(_OPENCODE_CYCLE)]

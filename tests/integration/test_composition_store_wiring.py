@@ -473,3 +473,16 @@ def test_the_bot_manages_the_production_server_whatever_tmux_it_inherited(
     finally:
         connection.close()
         ui.close()
+
+
+def test_the_relay_asks_whether_a_pane_is_stuck(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unwired, a message to a stuck pane would wait for a turn that never ends."""
+    composition, _paths, connection, ui = _composition(tmp_path, monkeypatch)
+    try:
+        relay = composition.prompt_relay
+        assert relay._stuck == composition.boundary.backend.pane_reconnect.stale
+    finally:
+        connection.close()
+        ui.close()

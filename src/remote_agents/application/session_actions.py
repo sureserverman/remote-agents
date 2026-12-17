@@ -68,6 +68,8 @@ from remote_agents.ports.terminal import (
     KEYS_BUSY,
     NOT_IDLE,
     OWNERSHIP_LOST,
+    OWNERSHIP_LOST_TURN_MAY_CONTINUE,
+    TURN_MAY_CONTINUE,
     TURN_RUNNING,
     UNKNOWN_SESSION,
     RemoteControlRefusal,
@@ -102,6 +104,81 @@ confirmation for it on both surfaces, because graceful stop is the ordinary way 
 and a confirmation on the common path teaches the owner to dismiss the one guarding force
 stop. The lifecycle keeps calling the action `graceful`; only its name on screen changed.
 """
+
+INTERRUPT = "interrupt"
+"""Interrupting the turn that is running now, without ending the session.
+
+**Deliberately not a member of the lifecycle table.** `available_actions` promises that every
+action it offers is one `domain.state_machine` will perform, and an interrupt performs no
+transition: it stops the current turn and leaves the pane, the draft and the session usable.
+Its availability is a second fact -- whether a turn is *verified* running -- so it is asked
+beside that table rather than inside it, and `tests/architecture/test_policy_matches_domain.py`
+keeps its event map honest without an entry it cannot name.
+
+The label is shared for the reason `ACTION_LABELS` gives: an action's name is part of the
+vocabulary the owner learns once and meets on every surface.
+"""
+
+INTERRUPT_LABEL = "Interrupt"
+
+RECONNECT = "reconnect"
+"""Reopening a stuck pane in its own conversation (`application.pane_reconnect`).
+
+Outside the lifecycle table for `INTERRUPT`'s reason: the session's state does not change.
+"""
+
+RECONNECT_LABEL = "Reconnect"
+
+
+class InterruptOutcome(StrEnum):
+    """What came of asking the provider to interrupt the running turn."""
+
+    INTERRUPTED = "interrupted"
+    NOT_RUNNING = "not-running"
+    ALREADY_DONE = "already-done"
+    STALE = "stale"
+    UNKNOWN = "unknown"
+    UNAVAILABLE = "unavailable"
+
+
+_INTERRUPT_SENTENCES = {
+    InterruptOutcome.INTERRUPTED: "Interrupted. The turn stopped; the session is still open.",
+    InterruptOutcome.NOT_RUNNING: "The session is not running; nothing was interrupted.",
+    InterruptOutcome.ALREADY_DONE: "The turn had already finished; nothing was interrupted.",
+    InterruptOutcome.STALE: (
+        "That turn had ended and another had started, so nothing was interrupted. "
+        "Refresh the session to act on the turn that is running now."
+    ),
+    InterruptOutcome.UNKNOWN: "The turn's state could not be read; nothing was interrupted.",
+    InterruptOutcome.UNAVAILABLE: "The provider did not confirm the interrupt.",
+}
+
+
+def interrupt_offered(state: SessionState, turn_running: bool, started_at: object | None) -> bool:
+    """Whether a surface may offer Interrupt right now.
+
+    Both facts are required. The session has to be RUNNING -- a stopped or preserved record has
+    no turn a provider could stop -- and the turn has to have been *verified* running, which is
+    `SessionService.working` answering `True` rather than `None`. An unknown answer offers
+    nothing: a surface that guessed would be inviting the owner to interrupt whatever the
+    provider happened to be doing next.
+
+    **The turn's identity is required too**, and it is why this takes a start time rather than
+    a bare flag. A control drawn for turn A must not stop turn B that began after A finished;
+    with no identity to bind, the surface offers nothing (DEC-155).
+    """
+    return state is SessionState.RUNNING and turn_running and started_at is not None
+
+
+def interrupt_sentence(outcome: InterruptOutcome) -> str:
+    """The shared outcome sentence, so a press and its result cannot disagree.
+
+    Every outcome names what happened *and* what it cost: an unconfirmed interrupt leaves the
+    turn running, and saying only "Interrupted" on a refusal would be the one report the owner
+    could not trust.
+    """
+    return _INTERRUPT_SENTENCES[outcome]
+
 
 _FORCEABLE = frozenset(
     {
@@ -594,6 +671,8 @@ class StopFailure:
     detail: str
     summary: str
     remedy: str
+    ended: bool = False
+    """The session ended all the same; what failed is something the stop was also to do."""
 
 
 class _StopObservation(Protocol):
@@ -703,17 +782,23 @@ telling the owner to force stop a session that was already gone. Two tables make
 unreachable rather than merely unlikely.
 """
 
-#: The cause *force* stop can report, kept apart from the graceful table above so neither
-#: reader can reach the other's wording. One entry today; the separation is structural, not a
-#: reflection of how many there are.
+_PANE_NOT_FOUND = (
+    "The session is no longer in this host's managed inventory, so nothing was killed: it "
+    "was destroyed outside this app, or its ownership metadata drifted. The record has "
+    "been cleared either way, so the session will not come back to the list. If an agent "
+    "may still be running behind it, look for it with "
+    "`tmux -L remote-agents list-panes -a` and end it there."
+)
+
+#: The causes *force* stop can report, kept apart from the graceful table above so neither
+#: reader can reach the other's wording.
 _FORCE_FAILURES: dict[str, tuple[str, str]] = {
-    OWNERSHIP_LOST: (
-        "This host had no pane left to stop.",
-        "The session is no longer in this host's managed inventory, so nothing was killed: it "
-        "was destroyed outside this app, or its ownership metadata drifted. The record has "
-        "been cleared either way, so the session will not come back to the list. If an agent "
-        "may still be running behind it, look for it with "
-        "`tmux -L remote-agents list-panes -a` and end it there.",
+    OWNERSHIP_LOST: ("This host had no pane left to stop.", _PANE_NOT_FOUND),
+    OWNERSHIP_LOST_TURN_MAY_CONTINUE: (
+        "This host had no pane left to stop, and its agent may still be working.",
+        f"{_PANE_NOT_FOUND} The shared service did not confirm that the running turn stopped "
+        "either, so it may go on changing files. Check the project before you start new work "
+        "in it.",
     ),
 }
 """The odd one out among the stop causes, because it does not describe a stop that left the
@@ -735,6 +820,24 @@ an oversight to be "restored".
 """
 
 
+def work_left(detail: str | None) -> StopFailure | None:
+    """What an ended session may have left running on a server it shares, for every stop.
+
+    Outside both tables above on purpose: it is the one cause all three stops can report, and
+    none of them failed.
+    """
+    if detail != TURN_MAY_CONTINUE:
+        return None
+    return StopFailure(
+        detail,
+        "Its agent may still be working in the shared service.",
+        "The pane is closed, but the service did not confirm that the running turn stopped, so "
+        "it may go on changing files there until it finishes. Check the project before you "
+        "start new work in it.",
+        ended=True,
+    )
+
+
 def stop_failure(observation: _StopObservation) -> StopFailure | None:
     """Why the stop did not take effect, or `None` when it did.
 
@@ -745,7 +848,7 @@ def stop_failure(observation: _StopObservation) -> StopFailure | None:
     wording names the raw detail so a cause nobody has a sentence for is still traceable.
     """
     if observation.preserved:
-        return None
+        return work_left(observation.detail)
     known = _GRACEFUL_FAILURES.get(observation.detail)
     if known is None:
         return StopFailure(
@@ -769,9 +872,10 @@ def force_stop_failure(observation: _StopObservation) -> StopFailure | None:
 
     So this is deliberately the mirror image of its sibling's fail-closed default: an
     unrecognised detail answers `None`, meaning "nothing to report". `TmuxRuntime.force_stop`
-    sets a detail only for `ownership_lost`; the ordinary kill carries none. Defaulting the
-    unknown to a failure here would announce one on every successful force the moment a future
-    detail is added for some unrelated reason, which is the louder wrong answer.
+    sets a detail only for a pane it did not find or a turn it could not confirm ended; the
+    ordinary kill carries none. Defaulting the unknown to a failure here would announce one on
+    every successful force the moment a future detail is added for some unrelated reason, which
+    is the louder wrong answer.
 
     **Failing open quietly is not the same as failing open**, which is the correction the Stage
     3 gate evaluator made to the paragraph above. An *empty* detail is the ordinary kill and
@@ -787,6 +891,8 @@ def force_stop_failure(observation: _StopObservation) -> StopFailure | None:
     owner cannot clear is a worse failure than an over-confident message. This is the message.
     """
     known = _FORCE_FAILURES.get(observation.detail)
+    if known is None and (left := work_left(observation.detail)) is not None:
+        return left
     if known is None:
         if observation.detail:
             _LOG.warning(

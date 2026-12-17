@@ -178,3 +178,13 @@ async def test_distinct_sessions_are_untouched_by_any_of_this() -> None:
     result = await inventory_of(line(_SESSION), line(_OTHER, host="ra-console"))
     assert {pane.session_id for pane in result.managed} == {_SESSION, _OTHER}
     assert result.orphans == ()
+
+
+async def test_reconciliation_only_accepts_the_matching_unmarked_console_slot():
+    agent = line(_SESSION, host="ra-console")
+    slot = console_line(pane="%9").replace("ra-console", f"ra-{_SESSION}")
+    assert (await inventory_of(agent, slot)).complete
+    assert not (await inventory_of(slot)).complete
+    assert not (await inventory_of(agent, slot + "tag")).complete
+    assert not (await inventory_of(agent, slot.replace(str(_SESSION), str(_OTHER)))).complete
+    assert not (await inventory_of(agent, line(_SESSION, pane="%9"))).complete

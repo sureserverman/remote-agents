@@ -438,3 +438,46 @@ def test_the_exact_path_reads_the_conversations_directory_strictly(
     answer = resolve(_DRILL_THREAD, None, roster, require_exact=True, activity_directory=tmp_path)
 
     assert answer == ("managed" if kind == "absent" else None)
+
+
+def test_conversation_only_resolution_requires_an_exact_current_owner(tmp_path: Path) -> None:
+    from remote_agents.adapters.agents.turn_markers import FileConversationOwners
+
+    started = datetime(2026, 1, 1, tzinfo=UTC)
+    first = RosterEntry("first", str(tmp_path), started, None, "ses_root")
+    second = RosterEntry("second", str(tmp_path), started, "ses_root", "ses_root")
+    assert resolve("ses_root", None, (first,), conversation_only=True) == "first"
+    assert resolve("ses_unknown", None, (first,), conversation_only=True) is None
+    # Two live aliases for one conversation are ambiguous without the owner binding.
+    assert resolve("ses_root", None, (first, second), conversation_only=True) is None
+    assert (
+        resolve(
+            "ses_root",
+            None,
+            (first, second),
+            conversation_only=True,
+            activity_directory=tmp_path,
+        )
+        is None
+    )
+    assert FileConversationOwners(tmp_path).record("ses_root", "second")
+    assert (
+        resolve(
+            "ses_root",
+            None,
+            (first, second),
+            conversation_only=True,
+            activity_directory=tmp_path,
+        )
+        == "second"
+    )
+    assert (
+        resolve(
+            "ses_root",
+            None,
+            (first,),
+            conversation_only=True,
+            activity_directory=tmp_path,
+        )
+        is None
+    )

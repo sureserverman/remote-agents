@@ -30,9 +30,10 @@ from remote_agents.application.resume_flow import (
 from remote_agents.application.session_actions import state_word
 from remote_agents.application.session_folders import (
     FOLDER_UNAVAILABLE_SENTENCE,
+    SERVER_HOLD_SENTENCES,
     WORKTREE_REMOVED_SENTENCE,
 )
-from remote_agents.application.session_views import selectable_area
+from remote_agents.application.session_views import selectable_area, with_project_names
 from remote_agents.domain.conversations import ConversationReference
 from remote_agents.domain.models import ProfileId, ProjectId, SessionRecord, SessionState
 from remote_agents.domain.projects import ProjectIdentity
@@ -230,7 +231,7 @@ class LaunchResumeScreens(ScreenActions):
             )
         if outcome is None:
             return _reply_arguments(self._message("Session launch requested."))
-        record = outcome.record
+        (record,) = with_project_names((outcome.record,), self.get_catalogue())
         if record.state is SessionState.FAILED and outcome.worktree_failed is not None:
             # Refused before any pane existed, as below; git's own reason says why.
             return _reply_arguments(
@@ -252,6 +253,20 @@ class LaunchResumeScreens(ScreenActions):
                 self._message(
                     f"<b>Session did not start</b>\n{escape(record.display.rendered)}\n"
                     f"{FOLDER_UNAVAILABLE_SENTENCE}",
+                    (
+                        (
+                            Button(
+                                "Details", self._callback("session.detail", str(record.session_id))
+                            ),
+                        ),
+                    ),
+                )
+            )
+        if record.state is SessionState.FAILED and outcome.server_hold is not None:
+            return _reply_arguments(
+                self._message(
+                    f"<b>Session did not start</b>\n{escape(record.display.rendered)}\n"
+                    f"{escape(SERVER_HOLD_SENTENCES[outcome.server_hold])}",
                     (
                         (
                             Button(
@@ -442,7 +457,7 @@ class LaunchResumeScreens(ScreenActions):
                     "moment. Nothing was started."
                 )
             )
-        record = outcome.record
+        (record,) = with_project_names((outcome.record,), self.get_catalogue())
         if outcome.pane_unavailable:
             return _reply_arguments(self._message(escape(RESUME_PANE_UNAVAILABLE_MESSAGE)))
         if outcome.created and record.state is SessionState.FAILED and outcome.folder_unavailable:
@@ -453,6 +468,17 @@ class LaunchResumeScreens(ScreenActions):
             # Refused before any pane existed: there is nothing to attend to locally (BL-116).
             return _reply_arguments(
                 self._message(f"<b>Resume did not start</b>\n{WORKTREE_REMOVED_SENTENCE}")
+            )
+        if (
+            outcome.created
+            and record.state is SessionState.FAILED
+            and outcome.server_hold is not None
+        ):
+            return _reply_arguments(
+                self._message(
+                    "<b>Resume did not start</b>\n"
+                    f"{escape(SERVER_HOLD_SENTENCES[outcome.server_hold])}"
+                )
             )
         if outcome.created and record.state is SessionState.FAILED:
             # A resume this press really did create, whose pane did not come up. Stage 3's

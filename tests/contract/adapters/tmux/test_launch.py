@@ -41,3 +41,26 @@ async def test_launch_uses_only_fixed_runner_and_opaque_session_identifier(tmp_p
     )
     assert any("remain-on-exit" in call for call in runner.calls)
     assert any("@remote_agents_schema" in call for call in runner.calls)
+
+
+async def test_a_reopened_pane_keeps_its_place_and_runs_only_the_fixed_runner(
+    tmp_path: Path,
+) -> None:
+    """`respawn-pane` ends the old agent and starts the new one in the same pane."""
+    runner = RecordingRunner()
+    gateway = TmuxGateway("remote-agents", runner)
+    session_id = SessionId.new()
+
+    async def target(_session_id):
+        return "%7"
+
+    gateway._following_target = target  # type: ignore[method-assign]
+    await gateway.respawn(session_id, ProjectId("opaque-editor"), ProfileId("claude"), tmp_path)
+
+    (respawned,) = [call for call in runner.calls if "respawn-pane" in call]
+    assert respawned[:8] == (
+        *("tmux", "-L", "remote-agents", "respawn-pane", "-k", "-t", "%7", "-c"),
+    )
+    assert respawned[-5:-1] == (
+        *("-m", "remote_agents.adapters.tmux.session_runner", str(session_id), "--intent-dir"),
+    )

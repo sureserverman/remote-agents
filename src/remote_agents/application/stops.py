@@ -52,6 +52,7 @@ from remote_agents.application.session_actions import (
     available_actions,
     force_stop_failure,
     stop_failure,
+    work_left,
 )
 from remote_agents.domain.models import ProfileId, SessionId, SessionRecord
 
@@ -78,7 +79,7 @@ class _StopUseCase(Protocol):
 
     async def graceful_stop(self, command: GracefulStopCommand): ...
 
-    async def cleanup(self, command: CleanupCommand) -> None: ...
+    async def cleanup(self, command: CleanupCommand) -> str: ...
 
     async def force_stop(self, command: ForceStopCommand): ...
 
@@ -219,8 +220,8 @@ async def dispatch_stop(resolution: StopResolution, *, sessions: _StopUseCase) -
         )
         return StopOutcome(True, record, failure=stop_failure(observation))
     if resolution.action == CLEANUP:
-        await sessions.cleanup(CleanupCommand(record.session_id))
-        return StopOutcome(True, record)
+        left = await sessions.cleanup(CleanupCommand(record.session_id))
+        return StopOutcome(True, record, failure=work_left(left))
     if resolution.action == FORCE:
         observation = await sessions.force_stop(ForceStopCommand(record.session_id))
         return StopOutcome(True, record, failure=force_stop_failure(observation))

@@ -34,6 +34,8 @@ from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 def _sessions(
     project_paths: Mapping[ProjectId, Path],
     worktree_folders: ProjectWorktreeFolders | None = None,
+    *,
+    version: str | None = None,
 ) -> CodexSessionCatalogue:
     return CodexSessionCatalogue(
         project_paths, CodexAppServerClient(), worktree_folders=worktree_folders

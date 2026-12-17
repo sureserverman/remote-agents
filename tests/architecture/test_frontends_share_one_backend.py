@@ -564,8 +564,16 @@ def test_the_backend_capability_set_is_read_from_the_dataclass() -> None:
     # Twenty-nine since `last_words` joined them (the same plan, Task 1.3): both surfaces draw
     # the agent's last finished-turn words, read once per listing.
     # Thirty since `mark_at` joined them (Task 1.5): both surfaces mark the same rows.
-    assert len(fields) == 30, (
-        f"`Backend` now declares {len(fields)} fields, not 30. That is fine — but it widens "
+    # Thirty-one since `host_pairing` joined them (2026-12-13-opencode-parity...): OpenCode's
+    # machine-wide pairing is a second host subject, beside the toggle that refuses two owners.
+    # Thirty-two since `opencode_limits_source` joined them: both Settings screens draw the
+    # provider's default-off account-reading switch.
+    # Thirty-three since `shared_server` joined them (2026-12-17-opencode-shared-service...): both
+    # details say whether a paired phone can reach the session.
+    # Thirty-four since `pane_reconnect` joined them (the same plan, Task 3.5): both details
+    # offer to reopen a stuck pane.
+    assert len(fields) == 34, (
+        f"`Backend` now declares {len(fields)} fields, not 34. That is fine — but it widens "
         "what Rule 2 forbids probing for, so confirm the new field is a capability an adapter "
         "should read as a declared field rather than discover."
     )
@@ -636,8 +644,14 @@ def test_the_shared_use_case_set_is_read_from_its_modules() -> None:
     # show for a refused Remote Control press (BL-109, DEC-091).
     # 26 -> 27 on 2026-12-08: `resume_flow.restart_resumable`, which profiles the restart
     # resume may reopen: Grok reopens an exact id but lists nothing (grok-build-migration 4.2).
-    assert len(names) == 27, (
-        f"the shared use-case modules now define {len(names)} public names, not 27. Adding one "
+    # 27 -> 30 on 2026-12-16: `session_actions.interrupt_offered`, `interrupt_sentence` and
+    # `InterruptOutcome`, the Interrupt row's availability and its outcome words. An interrupt
+    # performs no state transition, so it is asked beside the lifecycle table rather than
+    # inside it -- and both surfaces must still ask the same question and say the same thing.
+    # 30 -> 31 on 2026-12-17: `session_actions.work_left`, what a stop says when a server that
+    # outlives the session did not confirm that its turn stopped.
+    assert len(names) == 31, (
+        f"the shared use-case modules now define {len(names)} public names, not 31. Adding one "
         "is ordinary; this assertion exists so that adding one is *noticed*, because every "
         "name here is a name no adapter may define."
     )

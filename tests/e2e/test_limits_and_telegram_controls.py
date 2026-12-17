@@ -6,7 +6,7 @@ import json
 import os
 import sys
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -26,11 +26,18 @@ from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.panes import LimitsPane
 from remote_agents.application.commands import LaunchCommand
 from remote_agents.application.conversations import ConversationService
+from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.services import SessionService
 from remote_agents.domain.models import ProfileId, ProjectId, SessionState
 from remote_agents.domain.profiles import closed_profiles
-from remote_agents.ports.agent_usage import AgentLimits, ResetGrant, ResetInventory
+from remote_agents.ports.agent_usage import (
+    AgentLimits,
+    LimitsAbsence,
+    ResetGrant,
+    ResetInventory,
+    UsageWindow,
+)
 
 
 async def test_controls_keep_the_neighbor_alive_through_a_guarded_replacement(tmp_path):
@@ -61,7 +68,7 @@ async def test_controls_keep_the_neighbor_alive_through_a_guarded_replacement(tm
         startup_timeout=5.0,
         composers={"codex": replace(codex, composer=replace(codex.composer, hook_review=hook))},
         profile_factories={
-            profile: lambda sid, remote: LaunchProfile(
+            profile: lambda sid, remote, _server: LaunchProfile(
                 sys.executable,
                 (sys.executable, str(agent), str(flag), str(menu)),
                 {"PATH": os.environ["PATH"]},
@@ -211,3 +218,90 @@ def test_operator_guidance_exposes_the_current_hook_and_fresh_routes():
     assert "Telegram cannot approve, deny, or otherwise answer it" not in guide
     for label in ("Continue without trusting", "Finish replacement", "Fresh session…"):
         assert label in guide
+
+
+async def test_opencode_account_limits_render_on_phone_and_console_without_hiding_neighbors():
+    import re
+    from html import unescape
+
+    now = datetime.now(UTC)
+    resets = now + timedelta(hours=1)
+    weekly_reset = now + timedelta(days=2)
+    budget_reset = now + timedelta(days=5)
+
+    async def limits():
+        return (
+            AgentLimits(ProfileId("codex"), absence=LimitsAbsence.UNREADABLE),
+            AgentLimits(
+                ProfileId("opencode"),
+                (
+                    UsageWindow("rolling", 12.0, resets),
+                    UsageWindow("weekly", 61.0, weekly_reset),
+                    UsageWindow("Console budget", 25.0, budget_reset),
+                ),
+                observed_at=now,
+                stale_source="OpenCode API",
+                live=True,
+            ),
+        )
+
+    backend = backend_for(
+        sessions=object(),
+        projects=object(),
+        catalogue=(),
+        refresh_catalogue=lambda: (),
+        limits=limits,
+    )
+    bot = build_private_bot(
+        7,
+        11,
+        backend=backend,
+        profiles=(
+            ProfileAvailability("codex", True),
+            ProfileAvailability("opencode", True),
+        ),
+    )
+    chat = FakeChat()
+    await bot.limits_command(chat.message_update("/limits"), None)
+    phone = unescape(re.sub(r"<[^>]+>", "", chat.messages[bot.view.anchor()].text))
+    assert "opencode" in phone and "via OpenCode API" in phone
+    assert "rolling" in phone and "12%" in phone and "weekly" in phone and "61%" in phone
+    assert "Console budget" in phone and "25%" in phone and "↻" in phone
+    assert "codex" in phone and "unreadable" in phone
+
+    app = LimitsPane(
+        TuiContext(
+            backend=backend,
+            profiles=(
+                ProfileAvailability("codex", True),
+                ProfileAvailability("opencode", True),
+            ),
+            attach_argv=lambda _: (),
+        )
+    )
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        pane = app.screen.query_one("#limits-pane", OptionList)
+
+        def paint() -> str:
+            return "\n".join(pane.render_line(i).text.rstrip() for i in range(pane.size.height))
+
+        pane.focus()
+        pane.highlighted = pane.get_option_index("limits:row:opencode")
+        await pilot.press("enter")
+        await pilot.pause()
+        console = paint()
+    for fact in (
+        "opencode",
+        "via OpenCode API",
+        "rolling",
+        "12%",
+        "weekly",
+        "61%",
+        "Console budget",
+        "25%",
+        "↻",
+        "codex",
+        "unreadable",
+    ):
+        assert fact in console, (fact, console)

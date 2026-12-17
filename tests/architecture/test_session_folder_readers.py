@@ -137,6 +137,11 @@ _TABLE: dict[Site, tuple[Kind, str]] = {
     # fails by name rather than as an anonymous new site.
     Site(
         "adapters/tmux/runtime.py",
+        "TmuxTerminal._start_profile",
+        "self._project_paths[project_id]",
+    ): (Kind.SESSION_FOLDER_VIA_LOOKUP, "the pane cwd (Task 2.1)"),
+    Site(
+        "adapters/tmux/runtime.py",
         "TmuxTerminal._launch_profile",
         "self._project_paths[project_id]",
     ): (Kind.SESSION_FOLDER_VIA_LOOKUP, "the pane cwd (Task 2.1)"),

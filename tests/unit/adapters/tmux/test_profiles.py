@@ -13,7 +13,13 @@ from remote_agents.adapters.tmux.profiles import (
 )
 from remote_agents.domain.conversations import ProviderConversationId
 from remote_agents.domain.models import ProfileId, SessionId
-from remote_agents.domain.profiles import ProfileDefinition, ProfileError, closed_profiles
+from remote_agents.domain.profiles import (
+    ProfileDefinition,
+    ProfileError,
+    closed_profiles,
+    opencode_session_id,
+)
+from remote_agents.ports.agent_server import AgentServerAddress
 from remote_agents.ports.session_identity import (
     HANDOFF_VERSIONS_VARIABLE,
     SESSION_ID_VARIABLE,
@@ -350,3 +356,170 @@ def test_the_identity_command_refuses_a_relative_interpreter(monkeypatch) -> Non
     except ValueError:
         return
     raise AssertionError("a relative interpreter was accepted")
+
+
+def test_an_owned_server_replaces_the_private_one() -> None:
+    """With an address this service chose, the pane is only a client of that server."""
+    from remote_agents.ports.agent_server import AgentServerAddress
+
+    definition = next(p for p in closed_profiles() if str(p.profile_id) == "opencode")
+    address = AgentServerAddress("http://127.0.0.1:41000", "minted-password")
+
+    profile = build_launch_profile(
+        definition,
+        Path("/tools/opencode"),
+        SessionId.new(),
+        {"PATH": "/tools"},
+        version="opencode v2.5.1",
+        server=address,
+    )
+
+    assert profile.argv[1:3] == ("--server", "http://127.0.0.1:41000")
+    assert profile.argv[3] == "--session"
+    assert profile.environment["OPENCODE_PASSWORD"] == "minted-password"
+
+    private = build_launch_profile(
+        definition,
+        Path("/tools/opencode"),
+        SessionId.new(),
+        {"PATH": "/tools"},
+        version="opencode v2.5.1",
+    )
+    assert private.argv[1] == "--standalone"
+    assert "OPENCODE_PASSWORD" not in private.environment
+
+
+def test_a_served_resume_names_its_conversation_and_the_server() -> None:
+    from remote_agents.domain.conversations import ProviderConversationId
+    from remote_agents.ports.agent_server import AgentServerAddress
+
+    definition = next(p for p in closed_profiles() if str(p.profile_id) == "opencode")
+
+    profile = build_resume_profile(
+        definition,
+        Path("/tools/opencode"),
+        SessionId.new(),
+        ProviderConversationId("ses_conversation"),
+        {"PATH": "/tools"},
+        version="opencode v2.5.1",
+        server=AgentServerAddress("http://127.0.0.1:41001", "pw"),
+    )
+
+    assert profile.argv[1:] == (
+        "--server",
+        "http://127.0.0.1:41001",
+        "--session",
+        "ses_conversation",
+    )
+
+
+def test_an_opencode_resume_names_the_conversation_it_reopens() -> None:
+    """The variable `OpenCodeServer.ensure` reads to adopt the engine already serving it.
+
+    Measured 2026-12-16: the successor must launch against the conversation the predecessor
+    ran, because that is what its server record is matched on and what the control addresses
+    before the first mark exists. A fresh launch names its own root instead.
+    """
+    definition = next(p for p in closed_profiles() if p.profile_id == ProfileId("opencode"))
+    fresh, resumed = SessionId.new(), SessionId.new()
+
+    launch = build_launch_profile(
+        definition, Path("/usr/bin/opencode"), fresh, dict(_CURATED), version="opencode v2.5.1"
+    )
+    profile = build_resume_profile(
+        definition,
+        Path("/usr/bin/opencode"),
+        resumed,
+        ProviderConversationId("ses_source-conversation"),
+        dict(_CURATED),
+        version="opencode v2.5.1",
+    )
+
+    assert launch.environment["REMOTE_AGENTS_OPENCODE_SESSION"] == opencode_session_id(str(fresh))
+    assert profile.environment["REMOTE_AGENTS_OPENCODE_SESSION"] == "ses_source-conversation", (
+        "a resume names the conversation it reopens, which is what the engine is matched on"
+    )
+    assert profile.environment[SESSION_ID_VARIABLE] == str(resumed)
+
+
+def _opencode_profiles(server: AgentServerAddress | None, environment: dict[str, str]):
+    """A launch and a resume of OpenCode 2 under one address, with the ids they name."""
+    definition = next(p for p in closed_profiles() if p.profile_id == ProfileId("opencode"))
+    session = SessionId.new()
+    launch = build_launch_profile(
+        definition,
+        Path("/usr/bin/opencode"),
+        session,
+        environment,
+        version="opencode v2.5.1",
+        server=server,
+    )
+    resume = build_resume_profile(
+        definition,
+        Path("/usr/bin/opencode"),
+        session,
+        ProviderConversationId("ses_source-conversation"),
+        environment,
+        version="opencode v2.5.1",
+        server=server,
+    )
+    return (launch, opencode_session_id(str(session))), (resume, "ses_source-conversation")
+
+
+def test_a_shared_pane_names_its_conversation_and_carries_no_identity() -> None:
+    """The pane restarts a stopped service with its own environment, so every session on the
+    host would then inherit whatever this one carries. Measured on 2.5.1 in
+    `tests/live/test_opencode_shared_service.py`.
+
+    The curated environment holds all four here, as it would if the service itself had been
+    started from a managed pane.
+    """
+    identity = {
+        "OPENCODE_PASSWORD": "leaked",
+        SESSION_ID_VARIABLE: "leaked",
+        "REMOTE_AGENTS_OPENCODE_SESSION": "leaked",
+        HANDOFF_VERSIONS_VARIABLE: "leaked",
+    }
+    address = AgentServerAddress("http://127.0.0.1:49374", "service-password", shared=True)
+
+    for profile, conversation in _opencode_profiles(address, _CURATED | identity):
+        assert profile.argv == ("/usr/bin/opencode", "--session", conversation)
+        assert not identity.keys() & profile.environment.keys()
+        assert "service-password" not in repr((profile.argv, profile.environment))
+        assert profile.environment[SUPERVISOR_ID_COMMAND_VARIABLE] == supervisor_id_command()
+        assert _CURATED.items() <= profile.environment.items()
+
+
+def test_an_owned_or_absent_server_keeps_the_pane_it_had() -> None:
+    owned = AgentServerAddress("http://127.0.0.1:41000", "minted")
+
+    for server, arguments, password in (
+        (None, ("--standalone", "--session"), {}),
+        (
+            owned,
+            ("--server", "http://127.0.0.1:41000", "--session"),
+            {"OPENCODE_PASSWORD": "minted"},
+        ),
+    ):
+        for profile, conversation in _opencode_profiles(server, dict(_CURATED)):
+            session = profile.environment[SESSION_ID_VARIABLE]
+            assert SessionId.parse(session)
+            assert profile.argv == ("/usr/bin/opencode", *arguments, conversation)
+            assert profile.environment == _CURATED | password | {
+                "REMOTE_AGENTS_OPENCODE_SESSION": conversation,
+                SESSION_ID_VARIABLE: session,
+                HANDOFF_VERSIONS_VARIABLE: "1,2",
+                SUPERVISOR_ID_COMMAND_VARIABLE: supervisor_id_command(),
+            }
+
+
+def test_a_shared_address_changes_no_other_agent() -> None:
+    address = AgentServerAddress("http://127.0.0.1:49374", "pw", shared=True)
+    session = SessionId.new()
+    for definition in closed_profiles():
+        if definition.profile_id == ProfileId("opencode"):
+            continue
+        executable = Path(f"/usr/bin/{definition.executable}")
+        assert build_launch_profile(
+            definition, executable, session, dict(_CURATED), server=address
+        ) == build_launch_profile(definition, executable, session, dict(_CURATED))

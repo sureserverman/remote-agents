@@ -13,11 +13,12 @@ evaluator caught it. The decision this file's existence rests on is DEC-076.
 
 `INSTALLED_EVENTS` is therefore documentation of what the generated plugin subscribes to rather
 than a set of keys anything writes. It is still the honest place for the list, and the
-licence's `reports` claims only what those two events can carry.
+licence's `reports` claims only the two kinds those events can carry: a completion and an ask.
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from types import MappingProxyType
 
@@ -28,15 +29,34 @@ from remote_agents.adapters.agents.opencode.plugin import (
     PLUGIN_RELATIVE_PATH,
     plugin_source,
 )
+from remote_agents.domain.models import SessionId
+from remote_agents.domain.profiles import opencode_session_id
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
-from remote_agents.ports.provider_descriptor import EventLicence, HookLicence
+from remote_agents.ports.provider_descriptor import (
+    EventLicence,
+    HookIdentity,
+    HookLicence,
+    TurnEdge,
+)
 
-INSTALLED_EVENTS = ("session.idle", "permission.asked")
-"""The two `event` types the generated plugin acts on, measured 2026-09-06.
+INSTALLED_EVENTS = (
+    "session.idle",
+    "session.execution.started",
+    "session.execution.succeeded",
+    "session.execution.interrupted",
+    "session.execution.failed",
+    "permission.asked",
+    "form.created",
+)
+"""The event types the generated plugin acts on.
 
-`permission.replied` fired too and is deliberately absent: nothing in this project needs to know
-how the owner answered. Every other type the stream carries -- 14 were observed across two short
-runs -- is dropped by name inside the plugin.
+These are the wire names either handler acts on. v1 delivers two of them (`session.idle`,
+`permission.asked`); v2 adds the turn edges, the two ways a turn ends without finishing, and the
+form ask, all measured on 2.5.1 (`docs/acceptance-2026-12-14-opencode-events.md`). The licence
+below keys on normalized names, and the provider-contract test pins the mapping between the two
+vocabularies, so a subscription that stops delivering fails there rather than going quiet.
+`permission.replied` fired too and is deliberately absent: nothing here needs to know how the
+owner answered, and the answer travels back through OpenCode's own surface rather than this pipe.
 """
 
 RETIRED_EVENTS: tuple[str, ...] = ()
@@ -68,49 +88,115 @@ PROVIDER = _HookProvider(
     ),
 )
 
-#: What an OpenCode payload may contribute as DETAIL: **nothing, permanently**.
+#: What an OpenCode payload may contribute as DETAIL, and since when.
 #:
-#: An empty `EventLicence` rather than an absent one, and empty for a reason that will not change
-#: with a wider parser. `session.idle` -- the only event that could carry a finished agent's words
-#: -- has a payload of exactly one field, and that field is OpenCode's own session id
-#: (`docs/acceptance-2026-09-06-opencode-activity.md`, 2 of 2 samples). There is no
-#: `last_assistant_message` waiting to be admitted the way Codex's `Stop` had one; getting the
-#: agent's last words would mean asking the SDK for the session's messages, which is a different
-#: mechanism reading conversation content and therefore a DEC-013 retention decision rather than a
-#: parser widening. Not proposed, and this licence is where a future reader is told so.
+#: The legacy idle event carries no final text. In v2 the plugin bounds the last text
+#: event of the current root and passes it only with successful completion.
+#: **An ask now carries the command, by the owner's decision of 2026-12-13.** DEC-076 refused
+#: `patterns` and `metadata.command` -- the literal command -- for an OpenCode permission ask,
+#: and the owner has since ruled that an OpenCode ask shows what is being approved, as Claude's
+#: and Codex's do (OD-3 in the 2026-12-13 parity plan). The field is `resources[0]`, which the
+#: measurement found on every v2 ask (`docs/acceptance-2026-12-14-opencode-events.md`), and it
+#: is delivered as `detail`, the same bounded line the other two providers put a command in.
+#: `save`, `source` and the request id stay out: the first is a glob over commands, the second
+#: is internal addressing, and nothing here answers an ask.
+#:
+#: **A form ask carries its question**, from the first field's description and otherwise its
+#: title. Its options are a menu and stay out, exactly as an `AskUserQuestion`'s options do for
+#: Claude.
 #:
 #: What an OpenCode payload may contribute as an ASK CLASS. `permission.asked` only, and
-#: `properties.permission` only -- the one field the measurement licenses, whose licensing
-#: section reads "`permission.asked` -> `properties.permission` at most, as an ask class". Never
-#: `patterns` or `metadata.command`, which are the literal command, nor `always`, which is a glob
-#: over commands. `session.idle` admits none: an agent that has finished is not waiting.
+#: `permission` only -- the one field the 2026-09-06 measurement licensed. `form.created` carries
+#: no class: the table's classes are tools, and a form is not one.
 #:
 #: Read through `_plain_token` exactly as Codex's `tool_name` is, and for the same measured
-#: reason: one sample, one value (`bash`), so the value space is unverified and a token carrying
-#: a space, a slash or a quote is not a tool class this project recognises.
+#: reason: one sample, one value (`bash`, `shell`), so the value space is unverified and a token
+#: carrying a space, a slash or a quote is not a tool class this project recognises.
 #:
 #: The narrowing here duplicates the plugin's own, deliberately. That code lives in the operator's
 #: configuration directory where a hand-edit is possible, and the spool reads a file a different
 #: process wrote; a boundary that trusts what it is handed because something upstream was careful
 #: is not a boundary.
+
+
+def _on_shared_server(activity_directory: Path, session_id: str) -> bool:
+    """Whether the session has a place on the shared service, readable or not."""
+    # Imported here: every OpenCode hook loads this module, and only `session-id` asks this.
+    from remote_agents.adapters.agents.opencode.shared import binding_path
+
+    try:
+        session = SessionId.parse(session_id)
+    except ValueError:
+        return False
+    return os.path.lexists(binding_path(activity_directory.parent, session))
+
+
 HOOK_LICENCE = HookLicence(
     events=MappingProxyType(
         {
-            "session.idle": EventLicence(kind=ActivityKind.COMPLETED),
+            # The turn's two edges. `started` begins the marker and writes no record; the three
+            # endings end it, and only a completion is announced. An interrupted or failed turn
+            # is not "finished": nothing is queued into it and nothing is announced yet. v1's
+            # `session.idle` is the same ending on the older generation's name for it, and both
+            # completions name the conversation a restart resumes.
+            "session.execution.started": EventLicence(turn=TurnEdge.STARTS),
+            "session.execution.succeeded": EventLicence(
+                kind=ActivityKind.COMPLETED,
+                turn=TurnEdge.ENDS,
+                # The plugin supplies only the successful turn's bounded final text.
+                detail_fields=("detail",),
+            ),
+            "session.execution.interrupted": EventLicence(
+                kind=ActivityKind.INTERRUPTED, turn=TurnEdge.ENDS
+            ),
+            "session.execution.failed": EventLicence(turn=TurnEdge.ENDS),
+            "session.idle": EventLicence(kind=ActivityKind.COMPLETED, turn=TurnEdge.ENDS),
             "permission.asked": EventLicence(
-                kind=ActivityKind.NEEDS_ANSWER, ask_fields=("permission",)
+                kind=ActivityKind.NEEDS_ANSWER,
+                ask_fields=("permission",),
+                detail_fields=("detail",),
+            ),
+            "form.created": EventLicence(
+                kind=ActivityKind.NEEDS_ANSWER,
+                detail_fields=("detail",),
             ),
         }
     ),
-    # No event carries a `turn`: its plugin forwards only these two, and "finished" is
-    # `session.idle`, which ends no marker, so a marker started here would never end (DEC-104).
-    # Its `session.idle` names OpenCode's own session, the conversation a restart resumes; the
-    # plugin sends nothing for a sub-agent's session (`plugin.py`).
-    conversation_event="session.idle",
+    # Both completions name OpenCode's own session, the conversation a restart resumes; the
+    # plugin sends nothing for a sub-agent's session (`plugin.py`). The marker has already been
+    # ended by the time this records, so a finishing turn leaves its own conversation behind
+    # for the restart pass.
+    # The start is here as well as both completions: a turn lost before it finishes still has
+    # to leave the conversation a restart resumes, and OpenCode marks its first turn's start.
+    conversation_events=(
+        "session.execution.started",
+        "session.idle",
+        "session.execution.succeeded",
+    ),
     source=ActivitySource.HOOK_EXCLUSIVE,
     # The same limit reasoning as Codex's, for the same reason: nothing in this stream tells a
     # rate limit from an ordinary finish, so neither limit kind is claimed.
-    reports=frozenset({ActivityKind.COMPLETED, ActivityKind.NEEDS_ANSWER}),
+    reports=frozenset(
+        {ActivityKind.COMPLETED, ActivityKind.INTERRUPTED, ActivityKind.NEEDS_ANSWER}
+    ),
+    identity=HookIdentity.PAYLOAD_CONVERSATION,
+    conversation_root=opencode_session_id,
+    conversation_variable="REMOTE_AGENTS_OPENCODE_SESSION",
+    shell_variable="OPENCODE_SESSION_ID",
+    on_shared_server=_on_shared_server,
+    # v1's `session.idle` keeps its pane environment; v2 turn events name the root conversation.
+    identity_events=(
+        "session.execution.started",
+        "session.execution.succeeded",
+        "session.execution.interrupted",
+        "session.execution.failed",
+        "permission.asked",
+        "form.created",
+    ),
+    # One server loads the plugin several times, and every copy delivers every v2 event.
+    once_per_event_field="event_id",
+    # v1 `session.idle` and v1 `permission.asked` (no payload session_id) are legacy pane events.
+    pane_events=("session.idle", "permission.asked"),
 )
 """What OpenCode's activity plugin may record (BL-050); the descriptor's `activity` is this
 value. The event names are dotted, which is why a licence lists events as exact names rather

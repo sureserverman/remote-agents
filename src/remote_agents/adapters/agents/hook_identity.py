@@ -47,11 +47,13 @@ The payload's folder is compared here and never written anywhere (DEC-013 clause
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import stat
 import tempfile
 from collections.abc import Iterable, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -85,6 +87,24 @@ class RosterEntry:
     created_at: datetime
     resume_source_id: str | None = None
     """The provider conversation this session resumed, when it resumed one."""
+    conversation_id: str | None = None
+    """The provider conversation this session owns, including a fresh derived root."""
+
+
+@contextmanager
+def publishing_rosters(activity_directory: Path, *, retiring: bool = False):
+    """The installed publisher holds a shared lease for its entire lifetime.
+
+    A downgrade needs exclusive access even between two writes of the empty roster.
+    Lock the spool, since each published file is replaced atomically.
+    """
+    fd = os.open(activity_directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        mode = fcntl.LOCK_EX if retiring else fcntl.LOCK_SH
+        fcntl.flock(fd, mode | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
 
 
 def roster_path(activity_directory: Path, hook_name: str) -> Path:
@@ -104,12 +124,38 @@ def thread_created_at(thread_id: object) -> datetime | None:
     return datetime.fromtimestamp(int(digits[:12], 16) / 1000, UTC)
 
 
+def _resolve_conversation(
+    conversation: object, entries: tuple[RosterEntry, ...], activity_directory: Path | None
+) -> str | None:
+    """Resolve an exact payload conversation to its verified current live owner.
+
+    The roster may list more than one live alias after adoption; the private conversation-owner
+    binding is authoritative then. Without a binding, one exact roster entry is enough; two or
+    more exact entries are ambiguous and refuse rather than guessing by age.
+    """
+    conversation_id = safe_session_id(conversation)
+    if conversation_id is None:
+        return None
+    exact = [entry for entry in entries if entry.conversation_id == conversation_id]
+    if not exact:
+        return None
+    owner = None
+    if activity_directory is not None:
+        from remote_agents.adapters.agents.turn_markers import FileConversationOwners
+
+        owner = FileConversationOwners(activity_directory).owner(conversation_id)
+    if owner is not None:
+        return owner if any(entry.session_id == owner for entry in exact) else None
+    return exact[0].session_id if len(exact) == 1 else None
+
+
 def resolve(
     thread_id: object,
     cwd: object,
     roster: Iterable[RosterEntry],
     *,
     require_exact: bool = False,
+    conversation_only: bool = False,
     activity_directory: Path | None = None,
 ) -> str | None:
     """Resolve hook evidence, or an exact binding when a tool shell can change folders.
@@ -122,10 +168,15 @@ def resolve(
     invalidate a binding, but cannot establish one: their own hook attribution uses the same
     folder/time heuristic. Fresh conversations without a binding refuse, including their first
     cross-repo call. A report of the destination is never identity evidence.
+
+    `conversation_only` refuses every fallback and requires an exact current conversation
+    owner, for v2 payload events and their tool shells across adoption.
     """
     if safe_session_id(thread_id) is None:
         return None
     entries = tuple(roster)
+    if conversation_only:
+        return _resolve_conversation(thread_id, entries, activity_directory)
     if require_exact:
         from remote_agents.adapters.agents.thread_binding import UntrustedBinding, bound_session
         from remote_agents.adapters.agents.turn_markers import (
@@ -159,6 +210,9 @@ def resolve(
         if current not in (None, thread_id) or owner not in (None, thread_id):
             return None
         return session_id
+    conversations = [entry for entry in entries if entry.conversation_id == thread_id]
+    if conversations:
+        return _resolve_conversation(thread_id, entries, activity_directory)
     resumed = [entry.session_id for entry in entries if entry.resume_source_id == thread_id]
     if resumed:
         return resumed[0] if len(resumed) == 1 else None
@@ -262,10 +316,13 @@ def _entry(item: object) -> RosterEntry | None:
     session_id = safe_session_id(item.get("session_id"))
     workspace = item.get("workspace")
     resumed = item.get("resume_source_id")
+    conversation = item.get("conversation_id")
     created = item.get("created_at")
     if session_id is None or not isinstance(workspace, str) or not workspace:
         return None
     if resumed is not None and not isinstance(resumed, str):
+        return None
+    if conversation is not None and not isinstance(conversation, str):
         return None
     try:
         created_at = datetime.fromisoformat(created) if isinstance(created, str) else None
@@ -273,7 +330,7 @@ def _entry(item: object) -> RosterEntry | None:
         return None
     if created_at is None or created_at.tzinfo is None:
         return None
-    return RosterEntry(session_id, workspace, created_at, resumed)
+    return RosterEntry(session_id, workspace, created_at, resumed, conversation)
 
 
 def write_roster(path: Path, entries: Iterable[RosterEntry]) -> None:
@@ -292,6 +349,7 @@ def write_roster(path: Path, entries: Iterable[RosterEntry]) -> None:
                 "workspace": entry.workspace,
                 "created_at": entry.created_at.isoformat(),
                 "resume_source_id": entry.resume_source_id,
+                "conversation_id": entry.conversation_id,
             }
             for entry in entries
         ]
@@ -332,6 +390,7 @@ class FileHookRoster:
                     os.path.realpath(session.workspace),
                     session.created_at,
                     session.resume_source_id,
+                    session.conversation_id,
                 )
                 for session in sessions
             ),

@@ -279,6 +279,9 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         # surfaces for `claude_limits_source`'s reason -- it decides whether this service reads
         # a credential and calls out.
         "cursor_limits_source",
+        # Task 5.1: OpenCode's limits switch, a Settings row on both surfaces for the same
+        # reason -- it decides whether this service asks the local OpenCode service for limits.
+        "opencode_limits_source",
         # 2026-10-18: whether an early limits reset is told and for how long, a Settings row on
         # both surfaces for `resume_after_limit`'s reason -- it decides what this service does.
         "early_reset_notice",
@@ -317,6 +320,12 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         # session, the same whichever surface asks, and both render it -- the bot as a detail
         # fact and a row mark, the terminal as a detail row and a row mark.
         "git_summary",
+        # Whether one session's agent server is the shared service a paired phone reaches: a
+        # fact about a session, drawn as a detail row on both surfaces.
+        "shared_server",
+        # Closes and reopens one session's stuck pane: an act on a session, offered as a row on
+        # both surfaces, and never by a host whose agents keep no server.
+        "pane_reconnect",
         # The account-wide sibling of `usage`, and shared for the same reason with one
         # difference that is the whole point of it existing: it names no session. Both
         # providers that publish a rate-limit window publish it for the *plan*, so the fact is
@@ -378,6 +387,9 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         # `[rollover] mark_at`, as configured: both surfaces mark the same rows (BL-119).
         "mark_at",
         "max_label_length",
+        # OpenCode's machine-wide pairing: a second host subject beside the toggle that refuses
+        # two owners, and a declared field for the same reason (2026-12-13 parity plan).
+        "host_pairing",
     }
 
     assert set(TuiContext.__dataclass_fields__) == surface

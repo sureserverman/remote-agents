@@ -229,6 +229,57 @@ async def test_the_claude_and_cursor_switches_flip_without_disturbing_each_other
     assert written.count("cursor_limits_source =") == 1
 
 
+async def test_the_opencode_switch_defaults_off_and_round_trips_through_the_config(
+    tmp_path: Path,
+) -> None:
+    from remote_agents.composition.limits_source import ConfigOpenCodeLimitsSource
+    from remote_agents.config import read_opencode_limits_source
+
+    path = _config(tmp_path)
+    setting = ConfigOpenCodeLimitsSource(path)
+
+    assert await setting.read() == "off"
+    await setting.write("usage-api")
+    assert await setting.read() == "usage-api"
+    assert read_opencode_limits_source(path) == "usage-api"
+    await setting.write("off")
+    assert await setting.read() == "off"
+
+
+async def test_opencode_and_cursor_switches_do_not_disturb_each_other(tmp_path: Path) -> None:
+    from remote_agents.composition.limits_source import (
+        ConfigCursorLimitsSource,
+        ConfigOpenCodeLimitsSource,
+    )
+
+    path = _config(tmp_path, _CONFIG)
+    cursor = ConfigCursorLimitsSource(path)
+    opencode = ConfigOpenCodeLimitsSource(path)
+
+    await opencode.write("usage-api")
+    assert (await cursor.read(), await opencode.read()) == ("off", "usage-api")
+    await cursor.write("usage-api")
+    assert (await cursor.read(), await opencode.read()) == ("usage-api", "usage-api")
+    await opencode.write("off")
+    assert (await cursor.read(), await opencode.read()) == ("usage-api", "off")
+
+
+async def test_a_refused_opencode_write_is_not_an_exception_and_reads_back_off(
+    tmp_path: Path,
+) -> None:
+    from remote_agents.composition.limits_source import ConfigOpenCodeLimitsSource
+
+    for body in ("this is not toml at all [[[", '[paths]\ndev_root = "/tmp/dev"\n'):
+        path = _config(tmp_path, body)
+        setting = ConfigOpenCodeLimitsSource(path)
+
+        await setting.write("usage-api")
+        await setting.write("carrier-pigeon")
+
+        assert await setting.read() == "off"
+        assert path.read_text(encoding="utf-8") == body
+
+
 @pytest.mark.parametrize(
     ("body", "why"),
     [

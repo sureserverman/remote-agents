@@ -131,11 +131,13 @@ def test_no_dialog_wording_is_a_readiness_blocker(
     )
     executable = Path(f"/tools/{profile_id}")
 
-    launched = _profile_factory(definition, executable, {"PATH": "/tools"})(SessionId.new(), False)
+    launched = _profile_factory(definition, executable, {"PATH": "/tools"})(
+        SessionId.new(), False, None
+    )
     assert launched.readiness_blockers == expected_blockers
     if profile_id != "cursor-agent":  # cursor-agent has no curated resume
         resumed = _resume_profile_factory(definition, executable, {"PATH": "/tools"})(
-            SessionId.new(), ProviderConversationId("conversation-1")
+            SessionId.new(), ProviderConversationId("conversation-1"), None
         )
         assert resumed.readiness_blockers == expected_blockers
 
@@ -389,7 +391,7 @@ def _profile_of(key: str) -> str:
 
 def _awaiting(terminal, profile_id: str, capture: str) -> bool:
     profile_id = _profile_of(profile_id)
-    profile = terminal._profile_factories[ProfileId(profile_id)](SessionId.new(), False)
+    profile = terminal._profile_factories[ProfileId(profile_id)](SessionId.new(), False, None)
     return terminal._is_awaiting_trust(profile, ProfileId(profile_id), capture)
 
 

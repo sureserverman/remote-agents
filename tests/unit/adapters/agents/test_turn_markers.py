@@ -244,3 +244,29 @@ def test_a_hook_end_that_names_no_usable_owner_never_ends_an_owned_marker(
 
     assert markers.started_at("s-42") is not None
     assert markers.started_at("s-43") is None
+
+
+def test_failed_turn_marker_adoption_keeps_the_source_marker(tmp_path: Path, monkeypatch) -> None:
+    from remote_agents.adapters.agents import turn_markers
+
+    markers = _markers(tmp_path)
+    markers.start("s-42", owner="agent-a")
+    path = tmp_path / "activity" / "turns" / "s-42"
+    old = time.time() - 60
+    os.utime(path, (old, old))
+    started = markers.started_at("s-42")
+
+    def fail(_source, _target):
+        raise OSError("controlled rename failure")
+
+    monkeypatch.setattr(turn_markers.os, "replace", fail)
+    assert markers.adopt("s-42", "s-43") is False
+    assert markers.owner("s-42") == "agent-a"
+    assert markers.started_at("s-42") == started
+    assert markers.started_at("s-43") is None
+
+    monkeypatch.undo()
+    assert markers.adopt("s-42", "s-43") is True
+    assert markers.owner("s-43") == "agent-a"
+    assert markers.started_at("s-43") == started
+    assert markers.started_at("s-42") is None

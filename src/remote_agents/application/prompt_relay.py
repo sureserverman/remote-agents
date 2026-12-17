@@ -17,11 +17,14 @@ The owner's rulings, in order:
   the message rather than leaving its claim to be taken again after a restart.
 - A cancel or a newer message cannot stop a delivery already typing. The result says so
   (`overtaken`), so a surface never reports a cancelled message as simply sent.
+- A question nothing is behind (`application.pane_reconnect`) is refused, not waited out: no
+  turn runs there, so no "finished" event would deliver the message.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
 from remote_agents.domain.models import ProfileId, SessionId, SessionState
@@ -30,6 +33,8 @@ from remote_agents.ports.queued_prompts import QueuedPrompt, QueuedPromptStore
 from remote_agents.ports.session_store import SessionStore
 from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptReason, TerminalPort
 from remote_agents.ports.turn_markers import TurnMarkers
+
+_LOG = logging.getLogger(__name__)
 
 WAITABLE: frozenset[PromptReason] = frozenset(
     {
@@ -52,19 +57,21 @@ class PromptRelay:
         *,
         queues_for: Callable[[ProfileId], bool],
         turn_markers: TurnMarkers | None = None,
+        stuck: Callable[[SessionId], Awaitable[bool]] | None = None,
     ) -> None:
         self._terminal = terminal
         self._queue = queue
         self._sessions = sessions
         self._queues_for = queues_for
         self._turn_markers = turn_markers
+        self._stuck = stuck
 
     async def submit(self, session_id: SessionId, text: str) -> RelayResult:
         record = await self._sessions.get(session_id)
         if record is None or record.state is not SessionState.RUNNING:
             self._queue.clear(str(session_id))
             return RelayResult(RelayOutcome.REFUSED, PromptReason.NOT_RUNNING)
-        delivery = await self._terminal.send_prompt(session_id, text)
+        delivery = await self._send(session_id, text)
         if delivery.outcome is PromptOutcome.REFUSED:
             if delivery.reason in WAITABLE and self._queues_for(record.profile_id):
                 replaced = self._queue.queue(str(session_id), text)
@@ -84,7 +91,7 @@ class PromptRelay:
             self._queue.settle(prompt)
             return RelayResult(RelayOutcome.REFUSED, PromptReason.NOT_RUNNING)
         try:
-            delivery = await self._terminal.send_prompt(session_id, prompt.text)
+            delivery = await self._send(session_id, prompt.text)
         except BaseException:
             # Cancelled mid-delivery (the service stopping on a deploy) or failed: it may have
             # been typed. Left claimed, it would be claimed again after `CLAIM_ABANDONED_AFTER`
@@ -103,6 +110,25 @@ class PromptRelay:
         # Typed, and the row was no longer this claim's: the owner cancelled or replaced it
         # while it was being typed, too late to stop it.
         return replace(result, overtaken=not settled)
+
+    async def _send(self, session_id: SessionId, text: str) -> PromptDelivery:
+        delivery = await self._terminal.send_prompt(session_id, text)
+        if (
+            delivery.outcome is PromptOutcome.REFUSED
+            and delivery.reason is PromptReason.DIALOG
+            and await self._is_stuck(session_id)
+        ):
+            return PromptDelivery(PromptOutcome.REFUSED, PromptReason.STUCK_PANE)
+        return delivery
+
+    async def _is_stuck(self, session_id: SessionId) -> bool:
+        if self._stuck is None:
+            return False
+        try:
+            return await self._stuck(session_id)
+        except Exception:
+            _LOG.exception("could not read whether the pane of %s is stuck", session_id)
+            return False
 
     def cancel(self, session_id: SessionId) -> bool:
         return self._queue.cancel(str(session_id))

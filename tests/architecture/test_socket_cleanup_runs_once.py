@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import socket as unix_socket
 import subprocess
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -89,3 +91,27 @@ def test_a_session_that_inherits_the_claim_neither_reaps_nor_records(monkeypatch
     _module, config = _start(monkeypatch, inherited="4242")
     assert not hasattr(config, "_remote_agents_owns_sockets")
     assert not hasattr(config, "_remote_agents_sockets_before")
+
+
+def test_start_spares_a_server_between_bind_and_listen(monkeypatch, tmp_path) -> None:
+    """A concurrent tmux startup can have a socket before it accepts any queries."""
+    module = _conftest()
+    monkeypatch.delenv(module._SOCKET_OWNER_VARIABLE, raising=False)
+    monkeypatch.setattr(module, "_socket_directory", lambda: Path("."))
+    monkeypatch.setattr(module, "reap_abandoned_homes", lambda: None)
+    # Keep the Unix pathname short even when pytest has a long base directory.
+    monkeypatch.chdir(tmp_path)
+    path = Path("remote-agents-test-starting")
+    with unix_socket.socket(unix_socket.AF_UNIX) as server:
+        server.bind(str(path))
+        module.pytest_sessionstart(SimpleNamespace(config=SimpleNamespace()))
+        assert path.is_socket()
+        server.listen()
+        old = time.time() - 3600
+        os.utime(path, (old, old))
+        monkeypatch.delenv(module._SOCKET_OWNER_VARIABLE)
+        module.pytest_sessionstart(SimpleNamespace(config=SimpleNamespace()))
+        assert path.is_socket()
+    monkeypatch.delenv(module._SOCKET_OWNER_VARIABLE)
+    module.pytest_sessionstart(SimpleNamespace(config=SimpleNamespace()))
+    assert not path.exists()

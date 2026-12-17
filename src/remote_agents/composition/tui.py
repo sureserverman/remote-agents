@@ -7,13 +7,15 @@ import logging
 import os
 import sys
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
 from remote_agents.adapters.agents.executables import resolve_profile_executable
 from remote_agents.adapters.agents.registry import (
     profile_composers,
+    profile_pairing,
+    profile_servers,
     profile_trust_dialogs,
     provider_descriptors,
 )
@@ -42,9 +44,14 @@ from remote_agents.composition.backend import (
     require_frontend_capabilities,
     worktree_parts,
 )
-from remote_agents.config import read_claude_limits_source, read_cursor_limits_source
-from remote_agents.domain.models import SessionId
+from remote_agents.config import (
+    read_claude_limits_source,
+    read_cursor_limits_source,
+    read_opencode_limits_source,
+)
+from remote_agents.domain.models import ProfileId, SessionId
 from remote_agents.domain.profiles import ProfileCompatibility, closed_profiles
+from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.tmux_server import SOCKET_NAME, hosting_socket
 from remote_agents.production import ProductionPaths
 
@@ -65,6 +72,17 @@ class LocalRuntime:
     # console capabilities (client switching) without widening the terminal port for a
     # concern that is presentation, not lifecycle.
     gateway: TmuxGateway
+    # The servers this process owns, by profile. Carried for the same reason as the gateway:
+    # answering an ask reads the same server the launch started, and a second owner would
+    # trust a second set of records.
+    servers: dict[str, AgentServers] = field(default_factory=dict)
+    #: The host pairing a provider declares, when its installed generation has one.
+    pairing: object | None = None
+    #: What the probe resolved, kept so the backend can fold the same runtime declarations
+    #: against the same executables, versions and environment the terminal was built with.
+    executables: dict[ProfileId, Path] = field(default_factory=dict)
+    versions: dict[ProfileId, str | None] = field(default_factory=dict)
+    environment: dict[str, str] = field(default_factory=dict)
 
 
 #: The variables a managed pane inherits from whatever composed the runtime.
@@ -189,6 +207,17 @@ def _local_runtime(
             resume_profile_factories[result.profile_id] = _resume_profile_factory(
                 definition, executable, allowed_environment, version=result.version
             )
+    # The servers managed sessions run on, by profile: built by the registry from each vertical's
+    # own declaration, so this root names no provider (see `profile_servers`).
+    servers = profile_servers(
+        executables,
+        {result.profile_id: result.version for result in compatibility},
+        paths.state_directory,
+        allowed_environment,
+        paths.home,
+        paths.activity_directory,
+        descriptors=descriptors,
+    )
     gateway = TmuxGateway(
         socket_name or _surface_socket(),
         AsyncTmuxRunner(),
@@ -222,6 +251,7 @@ def _local_runtime(
         # does not, and both of them were still building a second set while it said so; the gate
         # evaluator found the gap by reading the call sites rather than the claim. What covers
         # them now is `test_every_production_composition_builds_one_descriptor_set`.
+        servers=servers,
         trust_dialogs=profile_trust_dialogs(descriptors),
         # The agents a relayed message may be typed into, and how each draws its composer
         # (DEC-099) -- from the same descriptor set, for the same reason.
@@ -236,7 +266,24 @@ def _local_runtime(
         folder_for=folder_for,
         generation_of=generation_of,
     )
-    return LocalRuntime(terminal, compatibility, gateway)
+    pairing = profile_pairing(
+        executables,
+        {result.profile_id: result.version for result in compatibility},
+        paths.home,
+        paths.state_directory,
+        allowed_environment,
+        descriptors=descriptors,
+    )
+    return LocalRuntime(
+        terminal,
+        compatibility,
+        gateway,
+        servers,
+        pairing,
+        dict(executables),
+        {result.profile_id: result.version for result in compatibility},
+        dict(allowed_environment),
+    )
 
 
 #: What the console's projects key runs — this program, asking for the surface back.
@@ -439,6 +486,10 @@ def local_context(config, connection, paths: ProductionPaths):
         # Off unless the owner switched it on: the read uses the Cursor CLI's own login.
         cursor_limits_switch=partial(read_cursor_limits_source, config.path or paths.config_path),
         cursor_home=paths.home,
+        opencode_limits_switch=partial(
+            read_opencode_limits_source, config.path or paths.config_path
+        ),
+        opencode_home=paths.home,
     )
     # One git boundary and one set of worktree rows for this process (DEC-046). Built before
     # the runtime because the terminal asks it where each pane starts.
@@ -634,26 +685,28 @@ def local_context(config, connection, paths: ProductionPaths):
 def _profile_factory(
     definition, executable: Path, environment: dict[str, str], *, version: str | None = None
 ):
-    return lambda session_id, remote_control: build_launch_profile(
+    return lambda session_id, remote_control, server: build_launch_profile(
         definition,
         executable,
         session_id,
         environment,
         remote_control=remote_control,
         version=version,
+        server=server,
     )
 
 
 def _resume_profile_factory(
     definition, executable: Path, environment: dict[str, str], *, version: str | None = None
 ):
-    return lambda session_id, source_id: build_resume_profile(
+    return lambda session_id, source_id, server: build_resume_profile(
         definition,
         executable,
         session_id,
         source_id,
         environment,
         version=version,
+        server=server,
     )
 
 

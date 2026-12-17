@@ -21,6 +21,7 @@ import pytest
 
 from remote_agents.__main__ import main
 from remote_agents.adapters.agents.hook_identity import RosterEntry, roster_path, write_roster
+from remote_agents.adapters.agents.opencode.shared import BINDINGS_DIRECTORY
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileTurnMarkers
 from remote_agents.domain.models import SessionId
 
@@ -35,6 +36,8 @@ def shell(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """A tool shell with neither variable set, working in its own folder; returns the spool."""
     monkeypatch.delenv("REMOTE_AGENTS_SESSION_ID", raising=False)
     monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
+    monkeypatch.delenv("OPENCODE_SESSION_ID", raising=False)
+    monkeypatch.delenv("REMOTE_AGENTS_OPENCODE_SESSION", raising=False)
     monkeypatch.delenv("PLANNING_HANDOFF_ROOT", raising=False)
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -643,3 +646,160 @@ def test_session_id_command_exits_3_when_the_sessions_own_mark_is_untrusted(
         mark.write_text("not an id\n")
         mark.chmod(0o600)
     assert _run(shell, capsys) == (3, "")
+
+
+# -- OpenCode v2 conversation-owner shell identity across adoption --
+
+
+def _opencode_roster(shell: Path, *entries: RosterEntry) -> None:
+    write_roster(roster_path(shell, "opencode"), entries)
+
+
+def test_session_id_command_resolves_opencode_v2_current_and_adopted_owner(
+    shell: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    predecessor, successor = str(SessionId.new()), str(SessionId.new())
+    root = "ses_root-fixture"
+    monkeypatch.setenv("REMOTE_AGENTS_SESSION_ID", predecessor)
+    monkeypatch.setenv("REMOTE_AGENTS_OPENCODE_SESSION", root)
+    _opencode_roster(
+        shell,
+        RosterEntry(predecessor, str(Path.cwd().resolve()), _MINTED, root, root),
+    )
+    assert _run(shell, capsys) == (0, f"{predecessor}\n")
+    _opencode_roster(
+        shell,
+        RosterEntry(predecessor, str(Path.cwd().resolve()), _MINTED, root, root),
+        RosterEntry(
+            successor,
+            str(Path.cwd().resolve()),
+            _MINTED + timedelta(minutes=1),
+            root,
+            root,
+        ),
+    )
+    from remote_agents.adapters.agents.turn_markers import FileConversationOwners
+
+    assert FileConversationOwners(shell).record(root, successor)
+    assert _run(shell, capsys) == (0, f"{successor}\n")
+
+
+def test_session_id_command_refuses_opencode_v2_unknown_or_ambiguous_identity(
+    shell: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first, second = str(SessionId.new()), str(SessionId.new())
+    root = "ses_root-fixture"
+    monkeypatch.setenv("REMOTE_AGENTS_SESSION_ID", first)
+    monkeypatch.setenv("REMOTE_AGENTS_OPENCODE_SESSION", "ses_not_rostered")
+    _opencode_roster(shell, RosterEntry(first, str(Path.cwd().resolve()), _MINTED, root, root))
+    assert _run(shell, capsys) == (3, "")
+    monkeypatch.setenv("REMOTE_AGENTS_OPENCODE_SESSION", root)
+    _opencode_roster(
+        shell,
+        RosterEntry(first, str(Path.cwd().resolve()), _MINTED, root, root),
+        RosterEntry(second, str(Path.cwd().resolve()), _MINTED, root, root),
+    )
+    assert _run(shell, capsys) == (3, "")
+
+
+# -- OpenCode's shared server: what a shell inherits is whatever pane last started that server --
+
+
+def _opencode_shell(
+    monkeypatch: pytest.MonkeyPatch, session: str, conversation: str, own: str | None = None
+) -> None:
+    """A tool shell inheriting one session's identity, with OpenCode's own variable beside it."""
+    monkeypatch.setenv("REMOTE_AGENTS_SESSION_ID", session)
+    monkeypatch.setenv("REMOTE_AGENTS_OPENCODE_SESSION", conversation)
+    if own is not None:
+        monkeypatch.setenv("OPENCODE_SESSION_ID", own)
+
+
+def _entry(session: str, conversation: str) -> RosterEntry:
+    return RosterEntry(session, str(Path.cwd().resolve()), _MINTED, None, conversation)
+
+
+def _share(spool: Path, session: str) -> None:
+    """Put a session on the shared server, as its launch does."""
+    directory = spool.parent / BINDINGS_DIRECTORY
+    directory.mkdir(mode=0o700, exist_ok=True)
+    (directory / f"{SessionId.parse(session).value.hex}.json").write_text("{}", encoding="utf-8")
+
+
+def test_session_id_command_never_names_a_shared_session_from_its_inherited_variables(
+    shell: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session = str(SessionId.new())
+    _opencode_roster(shell, _entry(session, "ses_a"))
+    _share(shell, session)
+    _opencode_shell(monkeypatch, session, "ses_a")
+    assert _run(shell, capsys) == (3, "")
+
+    monkeypatch.delenv("REMOTE_AGENTS_OPENCODE_SESSION")
+    assert _run(shell, capsys) == (3, "")
+
+
+def test_session_id_command_names_a_private_opencode_session_from_its_own_variables(
+    shell: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session, other = str(SessionId.new()), str(SessionId.new())
+    _opencode_roster(shell, _entry(session, "ses_a"), _entry(other, "ses_b"))
+    _share(shell, other)
+    _opencode_shell(monkeypatch, session, "ses_a")
+    assert _run(shell, capsys) == (0, f"{session}\n")
+
+    monkeypatch.setenv("OPENCODE_SESSION_ID", "ses_a")
+    assert _run(shell, capsys) == (0, f"{session}\n")
+
+
+def test_session_id_command_names_the_conversation_its_shell_runs_in(
+    shell: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """OpenCode sets this one itself, in every shell, for the conversation that asked for it."""
+    leaked, mine = str(SessionId.new()), str(SessionId.new())
+    _opencode_roster(shell, _entry(leaked, "ses_a"), _entry(mine, "ses_b"))
+    _share(shell, leaked)
+    _share(shell, mine)
+    _opencode_shell(monkeypatch, leaked, "ses_a", own="ses_b")
+    assert _run(shell, capsys) == (0, f"{mine}\n")
+
+    for name in ("REMOTE_AGENTS_SESSION_ID", "REMOTE_AGENTS_OPENCODE_SESSION"):
+        monkeypatch.delenv(name)
+    assert _run(shell, capsys) == (0, f"{mine}\n")
+
+
+@pytest.mark.parametrize("own", ["ses_owners", "not a token", ""])
+@pytest.mark.parametrize("rostered", [True, False])
+def test_session_id_command_names_nobody_in_a_shell_of_an_unmanaged_conversation(
+    shell: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    own: str,
+    rostered: bool,
+) -> None:
+    """The owner's own conversation on a server that a managed pane once started."""
+    leaked = str(SessionId.new())
+    if rostered:
+        _opencode_roster(shell, _entry(leaked, "ses_a"))
+    _opencode_shell(monkeypatch, leaked, "ses_a", own=own)
+    assert _run(shell, capsys) == (3, "")
+
+
+@pytest.mark.parametrize("rostered", [True, False])
+def test_session_id_command_names_nobody_where_another_agents_pane_started_the_server(
+    shell: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], rostered: bool
+) -> None:
+    """A Claude pane's shell can start the service, which then carries that pane's id alone."""
+    if rostered:
+        _opencode_roster(shell, _entry(str(SessionId.new()), "ses_a"))
+    monkeypatch.setenv("REMOTE_AGENTS_SESSION_ID", str(SessionId.new()))
+    monkeypatch.setenv("OPENCODE_SESSION_ID", "ses_owners")
+    assert _run(shell, capsys) == (3, "")
+
+
+def test_session_id_command_names_the_session_of_a_matching_shell_before_any_roster(
+    shell: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session = str(SessionId.new())
+    _opencode_shell(monkeypatch, session, "ses_a", own="ses_a")
+    assert _run(shell, capsys) == (0, f"{session}\n")

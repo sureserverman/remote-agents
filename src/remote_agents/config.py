@@ -89,6 +89,19 @@ module, `adapters.agents.cursor.usage_api`, and nowhere else in the code.
 DEFAULT_CURSOR_LIMITS_SOURCE = "off"
 """Opt-in means off until the owner says otherwise, and a file that says nothing said nothing."""
 
+OPENCODE_LIMITS_SOURCES = ("off", "usage-api")
+"""Whether OpenCode's account-wide plan limits are read at all; a closed set, never free text.
+
+`off` reads nothing. `usage-api` lets the service ask the running OpenCode shared service's
+read-only limits route for the OpenCode Go allowance and Console budgets. The route lives in
+`adapters.agents.opencode.usage` and `usage` never starts the service or reads its provider
+login; it uses the service's own existing login and local password. That is an outbound
+credential-mediated read and is opt-in (DEC-061/087/110).
+"""
+
+DEFAULT_OPENCODE_LIMITS_SOURCE = "off"
+"""Opt-in means off until the owner says otherwise, and a file that says nothing said nothing."""
+
 EARLY_RESET_NOTICES = ("off", "1h", "6h")
 """Whether an early limits reset is told, and how long its message stays; a closed set.
 
@@ -187,6 +200,15 @@ class AppConfig:
     lands without a restart.
     """
 
+    opencode_limits_source: str = DEFAULT_OPENCODE_LIMITS_SOURCE
+    """Which of `OPENCODE_LIMITS_SOURCES` the owner chose, or off when they chose nothing.
+
+    A permission, optional for `claude_limits_source`'s reason. Written by the Settings row on
+    either surface through `write_limits_key`. The OpenCode limits router reads it afresh
+    through `read_opencode_limits_source` on every account read rather than off this field,
+    so a flip lands without a restart.
+    """
+
     early_reset_notice: str = DEFAULT_EARLY_RESET_NOTICE
     """Which of `EARLY_RESET_NOTICES` the owner chose, or an hour when they chose nothing.
 
@@ -283,6 +305,7 @@ _LIMIT_KEYS = {
     "claude_context_window",
     "claude_limits_source",
     "cursor_limits_source",
+    "opencode_limits_source",
     "early_reset_notice",
     "resume_after_limit",
 }
@@ -315,6 +338,7 @@ _OPTIONAL_LIMIT_KEYS = frozenset(
         "claude_context_window",
         "claude_limits_source",
         "cursor_limits_source",
+        "opencode_limits_source",
         "early_reset_notice",
         "resume_after_limit",
     }
@@ -590,6 +614,9 @@ def load_config(path: Path) -> AppConfig:
     cursor_limits_source = _cursor_limits_source(
         limits.get("cursor_limits_source", DEFAULT_CURSOR_LIMITS_SOURCE)
     )
+    opencode_limits_source = _opencode_limits_source(
+        limits.get("opencode_limits_source", DEFAULT_OPENCODE_LIMITS_SOURCE)
+    )
     early_reset_notice = _early_reset_notice(
         limits.get("early_reset_notice", DEFAULT_EARLY_RESET_NOTICE)
     )
@@ -621,6 +648,7 @@ def load_config(path: Path) -> AppConfig:
         path=path,
         claude_limits_source=claude_limits_source,
         cursor_limits_source=cursor_limits_source,
+        opencode_limits_source=opencode_limits_source,
         early_reset_notice=early_reset_notice,
         resume_after_limit=resume_after_limit,
         auto_rollover=auto_rollover,
@@ -803,6 +831,14 @@ def _cursor_limits_source(value: object) -> str:
     return value
 
 
+def _opencode_limits_source(value: object) -> str:
+    """Admit one of `OPENCODE_LIMITS_SOURCES` and nothing else, naming both on refusal."""
+    if not isinstance(value, str) or value not in OPENCODE_LIMITS_SOURCES:
+        legal = " or ".join(f'"{source}"' for source in OPENCODE_LIMITS_SOURCES)
+        raise ConfigError(f"limits.opencode_limits_source must be {legal}")
+    return value
+
+
 #: What a freshly generated configuration starts at, and the values the shipped example has
 #: carried since it was written. They are here rather than in the generator's caller because
 #: the bounds that accept them are here: `_bounded_int` is what says 40 is a legal label length,
@@ -831,6 +867,13 @@ _LIMIT_COMMENTS: dict[str, str] = {
         '# nothing. "usage-api" lets the service read the login token out of the Cursor CLI\'s\n'
         "# own login file and call Cursor's server for the figures. That is a credential read\n"
         "# and an outbound call the service otherwise never makes, which is why it is opt-in."
+    ),
+    "opencode_limits_source": (
+        "# Whether the service reads OpenCode's account-wide plan limits at all. The default,\n"
+        '# "off", reads nothing. "usage-api" asks the already running OpenCode shared service\n'
+        "# for its documented read-only limits route; that service uses its own Console\n"
+        "# workspace login to contact opencode.ai. It never starts the service, reads or copies\n"
+        "# that login, or changes provider settings, which is why it is opt-in."
     ),
     "claude_context_window": (
         "# The size of Claude's context window, in tokens. **This is your statement, not a\n"
@@ -918,6 +961,8 @@ def render_config(
         _limits_source(values["claude_limits_source"])
     if "cursor_limits_source" in values:
         _cursor_limits_source(values["cursor_limits_source"])
+    if "opencode_limits_source" in values:
+        _opencode_limits_source(values["opencode_limits_source"])
     if "early_reset_notice" in values:
         _early_reset_notice(values["early_reset_notice"])
     # A bool is a legal value for the flag and nothing else: `_toml_value` spells one as
@@ -1015,6 +1060,17 @@ def read_cursor_limits_source(path: Path) -> str:
     limits = raw.get("limits") if isinstance(raw, dict) else None
     value = limits.get("cursor_limits_source") if isinstance(limits, dict) else None
     return value if value in CURSOR_LIMITS_SOURCES else DEFAULT_CURSOR_LIMITS_SOURCE
+
+
+def read_opencode_limits_source(path: Path) -> str:
+    """OpenCode's switch as the file states it right now, or off when it cannot be read."""
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return DEFAULT_OPENCODE_LIMITS_SOURCE
+    limits = raw.get("limits") if isinstance(raw, dict) else None
+    value = limits.get("opencode_limits_source") if isinstance(limits, dict) else None
+    return value if value in OPENCODE_LIMITS_SOURCES else DEFAULT_OPENCODE_LIMITS_SOURCE
 
 
 def read_early_reset_notice(path: Path) -> str:
@@ -1218,6 +1274,8 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
         rendered = _toml_value(_limits_source(value))
     elif key == "cursor_limits_source":
         rendered = _toml_value(_cursor_limits_source(value))
+    elif key == "opencode_limits_source":
+        rendered = _toml_value(_opencode_limits_source(value))
     elif key == "early_reset_notice":
         rendered = _toml_value(_early_reset_notice(value))
     elif key == "resume_after_limit":

@@ -89,8 +89,16 @@ from remote_agents.application.errors import (
 )
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_TITLE,
+    OPENCODE_PAIRING_GRANT_NOTE,
+    OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
+    OPENCODE_PAIRING_TITLE,
     PairCommand,
+    PairingAction,
+    opencode_pairing_refusal_text,
+    opencode_pairing_result_text,
+    opencode_pairing_state_key,
     pair_available,
+    pairing_link_is_local,
 )
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import (
@@ -132,6 +140,7 @@ from remote_agents.domain.projects import ProjectIdentity
 from remote_agents.ports.callback_state import CallbackStatePort
 from remote_agents.ports.chat_view import ChatViewPort
 from remote_agents.ports.chat_view import GuidedEntry as _TextEntry
+from remote_agents.ports.host_pairing import PairingFailure
 from remote_agents.ports.message_relay import (
     MessageRelay,
     RelayOutcome,
@@ -207,6 +216,15 @@ _GUIDED_TEXT_ENTRY = {
         "Reply with the message to type into this session. Send Cancel or Back to leave it.",
         "Message",
     ),
+    "session.form.type": (
+        "Reply with your answer for this question. Send Cancel or Back to leave it unanswered.",
+        "Your answer",
+    ),
+    "session.queue.replace": (
+        "Reply with the message that should replace the queued one. Send Cancel or Back to "
+        "leave it queued.",
+        "Replacement message",
+    ),
     "schedule.time": (
         "Reply with a time: HH:MM, or YYYY-MM-DD HH:MM. Send Cancel or Back to leave this step.",
         "HH:MM",
@@ -223,6 +241,8 @@ _ENTRY_INSTRUCTIONS = {
     "project.name": "Reply below with the new project name.",
     "session.rename": "Reply below with a name for this session.",
     "session.message": "Reply below with the message to type into this session.",
+    "session.form.type": "Reply below with your answer for this question.",
+    "session.queue.replace": "Reply below with the replacement message.",
     "schedule.time": "Reply below with a time.",
     "schedule.message": "Reply below with the message to type when the session starts.",
 }
@@ -234,6 +254,8 @@ _TEXT_ENTRY_ACTIONS = frozenset(
         "project.area",
         "session.rename",
         "session.message",
+        "session.form.type",
+        "session.queue.replace",
         "schedule.time",
         "schedule.message",
     }
@@ -332,6 +354,20 @@ class PrivateBotBoundary:
 
     owner_user_id: int
     owner_chat_id: int
+    form_progress: dict = field(default_factory=dict)
+    """Forms being answered field by field, by opaque handle (`sessions.FormProgress`).
+
+    In memory and bounded like the answer bindings: a half-finished form names what the owner
+    saw, and a restart forgets it rather than replaying it into a session that moved on.
+    """
+    ask_bindings: dict = field(default_factory=dict)
+    """The answers this process has drawn, by opaque handle (`sessions.AskBinding`).
+
+    In memory and bounded: a handle names a request that was shown at one moment, and the
+    database is the wrong place for it -- the review asked for request data to stay out of
+    callback rows, and a handle that survived a restart would name a request nobody can see
+    any more. Lost on restart, refused when unknown.
+    """
     backend: Backend = field(default_factory=Backend)
     """Every use case this bot may drive, as the composition root assembled them (ARCH-B1).
 
@@ -917,6 +953,27 @@ class PrivateBotBoundary:
                 _reply_arguments(await self.sessions._relay_reply(entry.entity_id, result)),
             )
             return
+        if entry.action == "session.queue.replace":
+            # The replacement text for a queued item this screen showed. The use case removes
+            # the old item only if it is still that item, confirms the removal, then enqueues
+            # the replacement once.
+            await self._finish_entry(
+                bot,
+                entry,
+                message,
+                _reply_arguments(await self.sessions._queue_replace_text(entry.entity_id, value)),
+            )
+            return
+        if entry.action == "session.form.type":
+            # The typed answer for one field of a pending form. `sessions` re-checks the
+            # handle, the form and the field, and refuses rather than settling anything else.
+            await self._finish_entry(
+                bot,
+                entry,
+                message,
+                _reply_arguments(await self.sessions._form_typed(entry.entity_id, value)),
+            )
+            return
         if entry.action in {"schedule.time", "schedule.message"}:
             await self._schedule_text(bot, entry, message, value)
             return
@@ -944,6 +1001,10 @@ class PrivateBotBoundary:
         """
         if entry.action in {"session.rename", "session.message"}:
             return _reply_arguments(await self.sessions._detail_reply(entry.entity_id))
+        if entry.action == "session.form.type":
+            return _reply_arguments(await self.sessions._form_landing(entry.entity_id))
+        if entry.action == "session.queue.replace":
+            return _reply_arguments(await self.sessions._queue_landing(entry.entity_id))
         if entry.action in {"schedule.time", "schedule.message"}:
             screen = self.scheduling.text_landing(entry.action, entry.entity_id)
             return _reply_arguments(
@@ -1050,6 +1111,16 @@ class PrivateBotBoundary:
     async def limits_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await self._destination_command(update, "Limits")
 
+    async def pair_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Open OpenCode's machine-wide pairing, a sibling of Remote Control."""
+        del context
+        if self.permits(update) and update.effective_message is not None:
+            await self._suspend_entry(update.effective_message.get_bot())
+            await self._answer_command(
+                update.effective_message,
+                _reply_arguments(await self.settings.pairing_reply()),
+            )
+
     async def remote_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Open machine-wide Remote Control, a child of Settings."""
         del context
@@ -1079,6 +1150,7 @@ class PrivateBotBoundary:
             _inspection_result=self._inspection_result,
             _listed_records=self._listed_records,
             _record=self._record,
+            _named=self._named,
             _session_name=self._session_name,
             glyphs=self.glyphs,
             profiles=self.profiles,
@@ -1087,6 +1159,8 @@ class PrivateBotBoundary:
             relayable=self.relayable,
             session_page_size=self.session_page_size,
             stops=self.stops,
+            ask_bindings=self.ask_bindings,
+            form_progress=self.form_progress,
         )
 
     @property
@@ -1304,6 +1378,18 @@ class PrivateBotBoundary:
             if state.action == "host.remote.pair":
                 await self._send_pairing_code(query, token=query.data or "", message_id=message_id)
                 return
+            # The same shape for OpenCode's link, for the same two reasons: `protect_content`
+            # is a `sendMessage` parameter, and a secret must not be edited into the message
+            # this bot keeps rewriting.
+            if state.action in {"pair.link", "pair.remote.yes"}:
+                await self._send_pairing_link(
+                    query,
+                    token=query.data or "",
+                    message_id=message_id,
+                    remote=state.action == "pair.remote.yes",
+                    snapshot=state.entity_id,
+                )
+                return
             if state.action in _TEXT_ENTRY_ACTIONS:
                 await self._begin_guided_text_entry(query, state.action, state.entity_id)
                 return
@@ -1387,6 +1473,8 @@ class PrivateBotBoundary:
     ) -> dict[str, object]:
         if action == "resume.open" and self.backend.conversations is None:
             return _reply_arguments(self._message("Resume is unavailable."))
+        if action.startswith("pair."):
+            return await self.settings.reply_for(action, entity_id, token, message_id)
         if action == "limits.page":
             return _reply_arguments(await self.sessions.limits_reply(int(entity_id)))
         if action in {"nav.home", "nav.refresh"}:
@@ -1882,6 +1970,122 @@ class PrivateBotBoundary:
         # screen -- the same mechanism, for a stronger reason.
         self._pairing_message = await self.view.send_apart(query.get_bot(), arguments)
 
+    async def _send_pairing_link(
+        self,
+        query,
+        *,
+        token: str,
+        message_id: int,
+        remote: bool,
+        snapshot: str,
+    ) -> None:
+        """Mint one OpenCode link and send it once, apart from every remembered screen.
+
+        The link is a credential for every session the shared service owns, so it follows the
+        Codex code's path exactly: a protected `sendMessage` with no keyboard under it, never
+        an edit of the live view, and no copy in this process after it is sent. A loopback
+        link is labelled local-only and is never offered as a working phone connection.
+        """
+        pairing = self.backend.host_pairing
+        if pairing is None:
+            await self._render(query, _reply_arguments(await self.settings.pairing_reply()))
+            return
+        if not self.callbacks.claim_mutation(
+            token,
+            owner_id=self.owner_user_id,
+            chat_id=self.owner_chat_id,
+            message_id=message_id,
+        ):
+            await self._render(
+                query, _reply_arguments(self._message("That action has already run."))
+            )
+            return
+        chosen = PairingAction.PAIR_REMOTE if remote else PairingAction.PAIR_LOCAL
+        proposal = await pairing.propose(chosen)
+        if snapshot != opencode_pairing_state_key(proposal):
+            await self._render(
+                query,
+                _reply_arguments(
+                    await self.settings.pairing_reply(
+                        reading=proposal.reading,
+                        notice=opencode_pairing_refusal_text(PairingFailure.STALE_STATE),
+                    )
+                ),
+            )
+            return
+        if not proposal.allowed:
+            await self._render(
+                query,
+                _reply_arguments(
+                    await self.settings.pairing_reply(
+                        reading=proposal.reading,
+                        notice=opencode_pairing_result_text(proposal),
+                    )
+                ),
+            )
+            return
+        try:
+            outcome = await pairing.confirm(proposal, idempotency_key=token, confirmed=True)
+        except Exception as error:  # noqa: BLE001 - never echo provider text or a link
+            _LOG.error("an OpenCode pairing link could not be minted: %s", type(error).__name__)
+            await self._render(
+                query,
+                _reply_arguments(
+                    await self.settings.pairing_reply(
+                        reading=await pairing.reading(),
+                        notice="The shared service did not confirm the link.",
+                    )
+                ),
+            )
+            return
+        notice = opencode_pairing_result_text(outcome)
+        # The safe screen acknowledges the press first, so the link is the last thing in the
+        # chat and no later redraw pushes it up.
+        await self._render(
+            query,
+            _reply_arguments(
+                await self.settings.pairing_reply(reading=outcome.reading, notice=notice)
+            ),
+        )
+        link = outcome.link
+        if not outcome.succeeded or link is None:
+            if outcome.refusal is PairingFailure.CLEANUP_FAILED:
+                text = (
+                    "No link was minted. Cleanup of this pairing attempt could not be verified: "
+                    "disable the remote route and revoke paired clients now."
+                )
+            else:
+                text = (
+                    "No link was minted. The shared service did not confirm a usable pairing; "
+                    "check the status above."
+                )
+            await self.view.send_apart(
+                query.get_bot(),
+                _reply_arguments(render_message(text)),
+            )
+            return
+        if pairing_link_is_local(link.url):
+            title = f"{OPENCODE_PAIRING_TITLE} local-only link"
+            notes = f"{OPENCODE_PAIRING_LOCAL_ONLY_NOTE}\n{OPENCODE_PAIRING_GRANT_NOTE}"
+        else:
+            title = f"{OPENCODE_PAIRING_TITLE} phone pairing link"
+            notes = (
+                "This exposes this host to the internet: anyone who opens it can drive every "
+                "session the shared OpenCode service owns.\n"
+                f"{OPENCODE_PAIRING_GRANT_NOTE}"
+            )
+        arguments = _reply_arguments(
+            render_message(
+                f"<b>{escape(title)}</b>\n"
+                f"<code>{escape(link.url)}</code>\n\n"
+                f"{escape(notes)}\n"
+                "Do not forward it.\n"
+                "<b>This message removes itself</b> the next time you use this bot.",
+            ),
+            protect_content=True,
+        )
+        self._pairing_message = await self.view.send_apart(query.get_bot(), arguments)
+
     async def _host_remote_block(self) -> str:
         """This machine's reading for the sessions list, or nothing at all.
 
@@ -2257,9 +2461,16 @@ class PrivateBotBoundary:
         instruction, placeholder = _GUIDED_TEXT_ENTRY.get(
             action, ("Reply with a label, or send Skip, Cancel, or Back.", "Optional session label")
         )
+        words = text or instruction
+        if action not in {"session.form.type", "session.queue.replace"}:
+            # The literal-prefix escape belongs to the steps that read a navigation label. An
+            # answer to a question is data, and telling the owner to prefix it with `=` would
+            # invite them to alter the very sentence the agent is waiting for.
+            words += (
+                " To enter a navigation label literally, prefix it with = (for example, =Limits)."
+            )
         return {
-            "text": (text or instruction)
-            + " To enter a navigation label literally, prefix it with = (for example, =Limits).",
+            "text": words,
             "reply_markup": ForceReply(input_field_placeholder=placeholder),
         }
 
@@ -2439,6 +2650,7 @@ async def run_private_bot(
     # is wired: a command a bot does not handle is answered by silence, and an owner who
     # typed it from a menu their other host published deserves the sentence instead.
     application.add_handler(CommandHandler("remote", boundary.remote_command))
+    application.add_handler(CommandHandler("pair", boundary.pair_command))
     application.add_handler(CommandHandler("settings", boundary.settings_command))
     application.add_handler(CallbackQueryHandler(boundary.callback))
     application.add_handler(

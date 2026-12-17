@@ -15,15 +15,18 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from remote_agents.adapters.agents.hook_identity import publishing_rosters
 from remote_agents.adapters.agents.registry import (
     CLAUDE_USAGE_API_DESCRIPTION,
     CURSOR_USAGE_API_DESCRIPTION,
+    OPENCODE_USAGE_API_DESCRIPTION,
     HookInstallError,
     claude_status_line_hop_installed,
     default_settings_path,
     grok_hook_state,
     install_agent_hooks,
     opencode_plugin_state,
+    prepare_hook_downgrade,
     profiles_bound_by_thread,
     remove_agent_hooks,
 )
@@ -231,6 +234,11 @@ def main(
     install_hooks_parser.add_argument("--settings", type=Path)
     install_hooks_parser.add_argument("--activity-dir", type=Path)
     install_hooks_parser.add_argument("--remove", action="store_true")
+    install_hooks_parser.add_argument(
+        "--prepare-downgrade",
+        action="store_true",
+        help="Retire the drained OpenCode hook roster before installing a pre-0.84 release",
+    )
     arguments = parser.parse_args(argv)
     if arguments.command == "agent-event":
         # Delegated rather than implemented here: `__main__` routes the installed hook command
@@ -259,6 +267,18 @@ def main(
             ):
                 if given is not None:
                     refuse_a_credential_shaped_value(option, str(given))
+            if arguments.prepare_downgrade:
+                if arguments.remove or arguments.settings:
+                    raise ValueError(
+                        "Do not combine --prepare-downgrade with --remove or --settings"
+                    )
+                spool = (
+                    arguments.activity_dir
+                    or ProductionPaths.for_home(Path.home()).activity_directory
+                )
+                prepare_hook_downgrade(arguments.provider, spool)
+                print("OpenCode roster retired. Keep the service stopped until rollback finishes.")
+                return 0
             settings_path = arguments.settings or default_settings_path(
                 Path.home(), provider=arguments.provider
             )
@@ -508,17 +528,18 @@ def _serve(arguments, serve_runner) -> int:
         # a credential file that fails its guard, and the database is already open by then.
         # Above the `try`, that exception skips `finally` and leaves the connection open.
         serve_secrets = _resolve_serve_secrets(paths)
-        asyncio.run(
-            _serve_with_reconciliation(
-                serve_secrets,
-                _private_boundary(
-                    config, connection, paths, serve_secrets, ui_connection=ui_connection
-                ),
-                serve_runner,
-                _RECONCILE_INTERVAL_SECONDS,
-                config.activity_poll_seconds,
+        with publishing_rosters(paths.activity_directory):
+            asyncio.run(
+                _serve_with_reconciliation(
+                    serve_secrets,
+                    _private_boundary(
+                        config, connection, paths, serve_secrets, ui_connection=ui_connection
+                    ),
+                    serve_runner,
+                    _RECONCILE_INTERVAL_SECONDS,
+                    config.activity_poll_seconds,
+                )
             )
-        )
     finally:
         connection.close()
         ui_connection.close()
@@ -1008,6 +1029,7 @@ def _doctor_report(paths: ProductionPaths, config, drift: dict[str, object]) -> 
         opencode_plugin=_opencode_plugin_state(paths),
         claude_limits_source=_claude_limits_source_line(config),
         cursor_limits_source=_cursor_limits_source_line(config),
+        opencode_limits_source=_opencode_limits_source_line(config),
         schedule_zone=schedule_zone_line(),
         screen_checks=_screen_check_lines(paths),
     )
@@ -1056,6 +1078,13 @@ def _cursor_limits_source_line(config) -> str:
     """
     if config.cursor_limits_source == "usage-api":
         return CURSOR_USAGE_API_DESCRIPTION
+    return "off"
+
+
+def _opencode_limits_source_line(config) -> str:
+    """Whether `limits.opencode_limits_source` is on, worded with its cost."""
+    if config.opencode_limits_source == "usage-api":
+        return OPENCODE_USAGE_API_DESCRIPTION
     return "off"
 
 

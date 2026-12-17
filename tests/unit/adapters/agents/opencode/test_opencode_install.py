@@ -943,3 +943,27 @@ def test_v2_native_config_preserves_unrelated_entries_in_both_arrays(tmp_path):
     }
     remove_agent_hooks(settings, provider="opencode")
     assert settings.read_text() == before
+
+
+def test_our_own_tmp_leftover_and_a_dotfile_do_not_block_the_install(tmp_path: Path) -> None:
+    """BL-158: a killed atomic write leaves `.tmp`, and an editor leaves a dotfile."""
+    settings = _config(tmp_path)
+    directory = _plugin_path(settings).parent
+    directory.mkdir(parents=True)
+    (directory / "index.mjs.tmp").write_text("half", encoding="utf-8")
+    (directory / ".index.mjs.swp").write_text("vim", encoding="utf-8")
+
+    outcome = install_agent_hooks(settings, executable=Path("/old/python"), provider="opencode")
+
+    assert outcome.changed
+    assert _plugin_path(settings).is_file()
+
+
+def test_a_foreign_file_still_refuses_and_the_message_names_it(tmp_path: Path) -> None:
+    settings = _config(tmp_path)
+    directory = _plugin_path(settings).parent
+    directory.mkdir(parents=True)
+    (directory / "someone-elses.js").write_text("", encoding="utf-8")
+
+    with pytest.raises(HookInstallError, match="someone-elses.js"):
+        install_agent_hooks(settings, executable=Path("/old/python"), provider="opencode")
