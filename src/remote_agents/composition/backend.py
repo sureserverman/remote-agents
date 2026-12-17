@@ -53,6 +53,7 @@ from remote_agents.application.host_remote_control import (
     HostPairingService,
     HostRemoteControlService,
 )
+from remote_agents.application.pane_reconnect import PaneReconnect
 from remote_agents.application.permission_apply import PermissionFailureWatch, preset_owed
 from remote_agents.application.permission_presets import PermissionSettings, SessionPermissions
 from remote_agents.application.profiles import ProfileAvailability
@@ -689,6 +690,7 @@ def compose_backend(
                 )
             ),
         ),
+        pane_reconnect=PaneReconnect(backend_store, runtime.terminal, backend_locks, controls),
         host_pairing=host_pairing,
         host_remote_control=_host_remote_control(
             descriptors, store=backend_store, locks=backend_locks, guard=daemon_guard

@@ -70,6 +70,7 @@ from remote_agents.adapters.tui.screens.confirm import (
     OpenCodePairingActionModal,
     OpenCodePairingConfirmModal,
     OpenCodePairingLinkModal,
+    ReconnectConfirmModal,
 )
 from remote_agents.adapters.tui.screens.launch import ProjectsScreen
 from remote_agents.adapters.tui.screens.palette import NavigationPalette
@@ -239,6 +240,7 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
         RemoteControlState.ACTIVE
     ),
     CursorLimitsConfirmModal: CursorLimitsConfirmModal,
+    ReconnectConfirmModal: ReconnectConfirmModal,
     OpenCodeLimitsConfirmModal: OpenCodeLimitsConfirmModal,
     HostRemoteControlDirectionModal: lambda: HostRemoteControlDirectionModal(
         (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE)

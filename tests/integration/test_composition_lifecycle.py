@@ -573,6 +573,9 @@ def test_both_surfaces_read_where_a_session_runs_from_the_servers_the_launch_use
         assert backend.shared_server(record) is True
         other = SimpleNamespace(session_id=session, profile_id=ProfileId("claude"))
         assert backend.shared_server(other) is None
+        # Reconnect closes a pane, so it has to hold the locks the stops hold.
+        assert backend.pane_reconnect._locks is backend.sessions._locks
+        assert set(backend.pane_reconnect._controls) == {ProfileId("opencode")}
     finally:
         connection.close()
 

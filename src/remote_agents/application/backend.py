@@ -225,6 +225,13 @@ class Backend:
     a surface that runs no reconciliation never calls it. `None` keeps nothing to drop.
     """
 
+    pane_reconnect: object | None = None
+    """Reopening a stuck pane (`application.pane_reconnect.PaneReconnect`), or `None`.
+
+    Its own field rather than a `sessions` method: it needs the provider's own answer about a
+    waiting request, which only an agent with a server can give.
+    """
+
     host_pairing: object | None = None
     """A provider's host-level pairing (`ports.host_pairing.HostPairing`), or `None`.
 

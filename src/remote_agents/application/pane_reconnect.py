@@ -96,6 +96,17 @@ def pane_is_stale(dialog: bool | None, asking: bool | None, working: bool | None
     return True
 
 
+async def reconnect_offered(reconnect: object | None, record: SessionRecord) -> bool:
+    """Whether a surface may offer Reconnect now. Total: a failed read never costs the detail."""
+    if reconnect is None or record.state is not SessionState.RUNNING:
+        return False
+    try:
+        return await reconnect.stale(record.session_id) is True
+    except Exception:
+        _LOG.debug("whether the pane is stuck could not be read", exc_info=True)
+        return False
+
+
 class PaneReconnect:
     """Tell a stuck pane from a waiting one, and reopen it when the owner asks."""
 

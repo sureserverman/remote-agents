@@ -570,8 +570,10 @@ def test_the_backend_capability_set_is_read_from_the_dataclass() -> None:
     # provider's default-off account-reading switch.
     # Thirty-three since `shared_server` joined them (2026-12-17-opencode-shared-service...): both
     # details say whether a paired phone can reach the session.
-    assert len(fields) == 33, (
-        f"`Backend` now declares {len(fields)} fields, not 33. That is fine — but it widens "
+    # Thirty-four since `pane_reconnect` joined them (the same plan, Task 3.5): both details
+    # offer to reopen a stuck pane.
+    assert len(fields) == 34, (
+        f"`Backend` now declares {len(fields)} fields, not 34. That is fine — but it widens "
         "what Rule 2 forbids probing for, so confirm the new field is a capability an adapter "
         "should read as a declared field rather than discover."
     )

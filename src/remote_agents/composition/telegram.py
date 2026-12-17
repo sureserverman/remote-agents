@@ -220,6 +220,7 @@ def _private_boundary(
         store,
         queues_for=lambda profile: str(profile) in finishing,
         turn_markers=turn_markers,
+        stuck=backend.pane_reconnect.stale,
     )
     boundary = build_private_bot(
         secrets.owner_user_id,

@@ -87,6 +87,7 @@ def backend_for(
     limits: Callable[[], Awaitable[tuple[AgentLimits, ...]]] | None = _UNSET,  # type: ignore[assignment]
     git_summary: Callable[[SessionId], Awaitable[object | None]] | None = _UNSET,  # type: ignore[assignment]
     shared_server: Callable[[object], bool | None] | None = _UNSET,  # type: ignore[assignment]
+    pane_reconnect: object | None = _UNSET,
     host_pairing: object | None = _UNSET,
     host_remote_control: object | None = _UNSET,
     claude_remote_control_default: object | None = _UNSET,
@@ -130,6 +131,7 @@ def backend_for(
         "capture": capture,
         "activity_feed": activity_feed,
         "usage": usage,
+        "pane_reconnect": pane_reconnect,
         "host_pairing": host_pairing,
         "host_remote_control": host_remote_control,
         "claude_remote_control_default": claude_remote_control_default,

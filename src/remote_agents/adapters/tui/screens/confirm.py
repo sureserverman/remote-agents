@@ -133,7 +133,12 @@ from remote_agents.application.limits_source import (
     OPENCODE_LIMITS_CONFIRM_LABEL,
     OPENCODE_LIMITS_CONFIRM_QUESTION,
 )
-from remote_agents.application.session_actions import explain_state, remote_control_target
+from remote_agents.application.pane_reconnect import RECONNECT_WARNING
+from remote_agents.application.session_actions import (
+    RECONNECT_LABEL,
+    explain_state,
+    remote_control_target,
+)
 from remote_agents.domain.models import SessionRecord
 from remote_agents.domain.remote_control import PairingCode, RemoteControlState
 from remote_agents.ports.host_pairing import PairingLink, PairingReading
@@ -570,6 +575,23 @@ class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):
 
     def action_dismiss_direction(self) -> None:
         self.dismiss(None)
+
+
+class ReconnectConfirmModal(ConfirmScreen):
+    """Ask before a stuck pane is closed, because an unsent draft in it is lost.
+
+    **Not in `ALL_CONFIRMS`**: that registry's arrangements ask a policy over the record whether
+    the row may be offered, and this row depends on what the pane and its server say now.
+    """
+
+    position = ""
+    question = f"Reconnect this session?\n{RECONNECT_WARNING}"
+    confirm_key = "reconnect-confirm"
+    confirm_label = RECONNECT_LABEL
+
+    @classmethod
+    def for_record(cls, record: SessionRecord) -> ReconnectConfirmModal:
+        return cls(f"Reconnect {record.display.rendered}?\n{RECONNECT_WARNING}")
 
 
 class OpenCodePairingConfirmModal(ConfirmScreen):

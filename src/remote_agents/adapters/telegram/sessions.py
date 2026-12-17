@@ -43,6 +43,13 @@ from remote_agents.application.commands import (
     RemoteControlCommand,
 )
 from remote_agents.application.errors import SessionNotFoundError, StopNotPermittedError
+from remote_agents.application.pane_reconnect import (
+    RECONNECT_WARNING,
+    STUCK_PANE,
+    ReconnectOutcome,
+    reconnect_offered,
+    reconnect_sentence,
+)
 from remote_agents.application.permission_apply import permission_state_line
 from remote_agents.application.permission_presets import (
     LIVE_CHOICES,
@@ -57,6 +64,7 @@ from remote_agents.application.session_actions import (
     FORCE,
     INTERRUPT_LABEL,
     NOTE_ROLLOVER,
+    RECONNECT_LABEL,
     REMOTE_CONTROL_LABELS,
     ROLLOVER,
     ROLLOVER_ACTION_LABELS,
@@ -1067,6 +1075,15 @@ class SessionScreens(ScreenActions):
             f"{_state_explanation(record.state, record.orphan_provenance)}"
             f"{fact_lines}{said_line}{queue_block}"
         )
+        if (
+            pending_permission is None
+            and pending_form is None
+            and await reconnect_offered(self.backend.pane_reconnect, record)
+        ):
+            ask_block = f"\n\n<b>Pane stuck</b>\n{escape(STUCK_PANE)}"
+            buttons.insert(
+                0, (Button(RECONNECT_LABEL, self._callback("session.reconnect", session_value)),)
+            )
         if ask_block and bounded_text(detail + ask_block) != detail + ask_block:
             return self._message(
                 "Open the pane to review the complete request.",
@@ -1961,6 +1978,32 @@ class SessionScreens(ScreenActions):
             back_label="Back to session",
         )
 
+    async def _reconnect_question(self, session_value: str) -> RenderedMessage:
+        record = await self._record(session_value)
+        if record is None:
+            return self._message("That session is no longer available.", back=self._sessions_back())
+        confirm = self._callback("session.reconnect.confirm", session_value, mutation=True)
+        return self._message(
+            f"<b>Reconnect {escape(record.display.rendered)}?</b>\n{escape(RECONNECT_WARNING)}",
+            (
+                (Button(RECONNECT_LABEL, confirm),),
+                (Button("Cancel", self._callback("session.detail", session_value)),),
+            ),
+        )
+
+    async def _reconnect_reply(self, session_value: str) -> RenderedMessage:
+        """Reopen the stuck pane. The use case checks again before it closes anything."""
+        try:
+            outcome = await self.backend.pane_reconnect.reconnect(SessionId.parse(session_value))
+        except Exception:
+            _LOG.exception("reconnecting the pane of %s failed", session_value)
+            outcome = ReconnectOutcome.UNKNOWN
+        return self._message(
+            escape(reconnect_sentence(outcome)),
+            back=self._callback("session.detail", session_value),
+            back_label="Back to session",
+        )
+
     async def _queue_cancel_reply(self, handle: str) -> RenderedMessage:
         """Cancel the provider item this button showed, if it is still that item.
 
@@ -2850,6 +2893,12 @@ class SessionScreens(ScreenActions):
 
         if action == "session.interrupt":
             return _reply_arguments(await self._interrupt_reply(entity_id))
+
+        if action == "session.reconnect":
+            return _reply_arguments(await self._reconnect_question(entity_id))
+
+        if action == "session.reconnect.confirm":
+            return _reply_arguments(await self._reconnect_reply(entity_id))
 
         if action == "session.queue.cancel":
             return _reply_arguments(await self._queue_cancel_reply(entity_id))

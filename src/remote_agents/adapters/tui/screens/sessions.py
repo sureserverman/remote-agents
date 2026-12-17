@@ -40,10 +40,17 @@ from remote_agents.adapters.tui.screens.base import (
 from remote_agents.adapters.tui.screens.confirm import (
     ForceConfirmModal,
     FreshSessionConfirmModal,
+    ReconnectConfirmModal,
     RemoteControlConfirmModal,
 )
 from remote_agents.adapters.tui.screens.validation import LabelWithinBound
 from remote_agents.application.captures import render_capture
+from remote_agents.application.pane_reconnect import (
+    STUCK_PANE,
+    ReconnectOutcome,
+    reconnect_offered,
+    reconnect_sentence,
+)
 from remote_agents.application.session_actions import (
     ACTION_LABELS,
     CLEANUP,
@@ -51,6 +58,8 @@ from remote_agents.application.session_actions import (
     GRACEFUL,
     INTERRUPT,
     INTERRUPT_LABEL,
+    RECONNECT,
+    RECONNECT_LABEL,
     REMOTE_CONTROL_LABELS,
     ROLLOVER,
     ROLLOVER_ACTION_LABELS,
@@ -2044,6 +2053,9 @@ class SessionDetailScreen(ChoiceScreen):
         form = await self._pending_form(record)
         queued = await self._queued(record)
         turn_running, turn_started = await self._turn(record)
+        stuck = form is None and await reconnect_offered(
+            self.services.backend.pane_reconnect, record
+        )
         if not self.showing:
             return
         # The name goes to the header and the state's meaning to the status line. They were
@@ -2076,6 +2088,7 @@ class SessionDetailScreen(ChoiceScreen):
             )
         self.set_status(
             f"State: {record.state.value}. {explain_state(record.state, record.orphan_provenance)}"
+            + (f" {STUCK_PANE}" if stuck else "")
             + permission_fact
         )
         entries = self.detail_entries(
@@ -2089,6 +2102,7 @@ class SessionDetailScreen(ChoiceScreen):
             turn_running,
             queued,
             turn_started,
+            stuck,
         )
         # The git and agent-said rows are facts: the cursor rests on the first row that does
         # something, so enter on a fresh detail copies the attach command as it always did.
@@ -2174,6 +2188,7 @@ class SessionDetailScreen(ChoiceScreen):
         turn_running: bool = False,
         queued: tuple[QueueEntry, ...] = (),
         turn_started: object | None = None,
+        stuck: bool = False,
     ) -> tuple[tuple[str, str], ...]:
         """The actions this session offers, taken from the policy and not decided here.
 
@@ -2269,6 +2284,8 @@ class SessionDetailScreen(ChoiceScreen):
         # `render_detail` because it needs the switch and the open rollover, which this
         # synchronous builder cannot read. Above the stops, which stay last.
         entries.extend((action, ROLLOVER_ACTION_LABELS[action]) for action in rollover)
+        if stuck:
+            entries.append((RECONNECT, RECONNECT_LABEL))
         # Interrupt before Stop, and only while a turn is verified running: it keeps the pane,
         # the session and an unsent draft, so it is the narrower act and is offered first.
         self._interrupt_started = turn_started
@@ -2288,6 +2305,8 @@ class SessionDetailScreen(ChoiceScreen):
             await self.show_form()
         elif key == INTERRUPT:
             await self.show_interrupt()
+        elif key == RECONNECT:
+            await self.confirm_reconnect()
         elif key in self._queued_rows:
             await self.cancel_queued(self._queued_rows[key])
         elif key == "queue-replace":
@@ -2658,6 +2677,42 @@ class SessionDetailScreen(ChoiceScreen):
             severity="information" if outcome is InterruptOutcome.INTERRUPTED else "warning",
         )
         await self.render_detail()
+
+    async def confirm_reconnect(self) -> None:
+        """Ask, then reopen the stuck pane. The use case checks again before it closes anything."""
+        async with self.holding_the_guard():
+            try:
+                record = await self.tui.current_record(self.session_value)
+            except Exception as error:
+                self.tui.report_store_failure(error, self)
+                return
+            if record is None:
+                await self.refuse()
+                return
+            if not self.showing:
+                return
+            try:
+                confirmed = await self.tui.ask_to_confirm(ReconnectConfirmModal.for_record(record))
+            except Exception as error:
+                _LOG.exception("the reconnect confirmation could not be shown")
+                self.announce(f"The confirmation could not be shown: {error} Nothing was closed.")
+                return
+            if confirmed:
+                try:
+                    outcome = await self.services.backend.pane_reconnect.reconnect(
+                        record.session_id
+                    )
+                except Exception:
+                    _LOG.exception("reconnecting the pane of %s failed", record.session_id)
+                    outcome = ReconnectOutcome.UNKNOWN
+                self.announce(
+                    reconnect_sentence(outcome),
+                    severity="information"
+                    if outcome is ReconnectOutcome.RECONNECTED
+                    else "warning",
+                )
+        if self.showing:
+            await self.render_detail()
 
     async def cancel_queued(self, entry: QueueEntry) -> None:
         """Cancel one queued item this detail showed, through the use case.
