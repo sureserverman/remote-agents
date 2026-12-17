@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT / "tests" / "support"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from check_opencode_parity import RELEASE_INVENTORY  # noqa: E402
-from opencode_parity import EvidenceWriter  # noqa: E402
+from opencode_parity import EvidenceWriter, current_revision, measured_controls  # noqa: E402
 
 PARITY_DRILL = (
     "tests/live/test_opencode_parity.py::"
@@ -64,24 +64,8 @@ RESUME_PASS = "tests/integration/test_interrupted_resume_pass.py"
 USAGE_LIMITS = "tests/unit/adapters/agents/opencode/test_usage_limits.py"
 LIMIT_PARITY = "tests/frontend_contract/test_limits_parity.py"
 
-#: Cases whose inventory floor can be genuinely met by a live local observation collected
-#: here. Local unit/contract tests are useful investigation evidence, but they are not promoted
-#: to `live_local` receipts: a non-Compatibility receipt must be backed by a real live test.
-RELEASE_QUALIFIED_CASES = frozenset(
-    {
-        "recovery.lost_server_restart_twice",
-        "queue.delivery_race",
-        "host.revoke_and_route_disable",
-        "host.managed_root_negative_scope",
-        "host.no_effects_unrelated_sessions",
-    }
-)
-
-#: case -> surface -> test node ids whose passing assertions observed every fact.
-#: All Compatibility cases qualify as `fixture` evidence after their checks pass. Other entries
-#: are local-contract investigation provenance only unless named in RELEASE_QUALIFIED_CASES;
-#: they are recorded as unqualified rather than mislabeled `live_local`. Missing external cases
-#: deliberately have no entry.
+# Named nodes are prerequisites only. A live case also needs the measurement emitted
+# by its own probe, and a fixture requires the explicit checks below.
 CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "lifecycle.orphan_sweep": {
         "host": (
@@ -546,9 +530,40 @@ def _receipt_path(directory: Path, case: str, surface: str) -> Path:
     return directory / f"{safe_case}.{safe_surface}.json"
 
 
-def _run_pytest(nodes: Sequence[str], *, env: Mapping[str, str], label: str) -> None:
+Observations = dict[str, dict[str, dict[str, object]]]
+
+
+def _observations(suite: ET.Element, nodes: Sequence[str]) -> Observations:
+    """Bind each result to the collected node, including parameterized test runs."""
+    observed: Observations = {}
+    for test in suite.iter("testcase"):
+        module = test.attrib["classname"].replace(".", "/")
+        name = test.attrib["name"].partition("[")[0]
+        node = f"{module}.py::{name}"
+        properties = observed.setdefault(node, {})
+        for item in test.findall("./properties/property"):
+            case = item.attrib["name"]
+            if case not in RELEASE_INVENTORY:
+                continue
+            if case in properties:
+                raise SystemExit(f"duplicate measurement: {node} {case}")
+            record = json.loads(item.attrib["value"])
+            if (
+                not isinstance(record, dict)
+                or record.get("facts") != RELEASE_INVENTORY[case].facts
+                or record.get("controls") != {"positive": "passed", "negative": "passed"}
+            ):
+                raise SystemExit(f"incomplete or failed measurement: {node} {case}")
+            properties[case] = record
+    for node in nodes:
+        if node not in observed:
+            raise SystemExit(f"missing test result: {node}")
+    return observed
+
+
+def _run_pytest(nodes: Sequence[str], *, env: Mapping[str, str], label: str) -> Observations:
     if not nodes:
-        return
+        return {}
     with tempfile.TemporaryDirectory() as scratch:
         report = Path(scratch) / "report.xml"
         command = [
@@ -593,6 +608,7 @@ def _run_pytest(nodes: Sequence[str], *, env: Mapping[str, str], label: str) -> 
                 f"errors={errors} skipped={skipped}"
             )
         print(f"{label}: {tests} passed, 0 skipped")
+        return _observations(suite, nodes)
 
 
 def _normal_environment() -> dict[str, str]:
@@ -624,6 +640,7 @@ def _build_checks(env: Mapping[str, str]) -> dict[str, object]:
         ("ruff_clean", ["uv", "run", "--locked", "ruff", "check", "."]),
         ("ruff_format", ["uv", "run", "--locked", "ruff", "format", "--check", "."]),
     )
+    results = {}
     for label, command in commands:
         completed = subprocess.run(
             command,
@@ -638,6 +655,7 @@ def _build_checks(env: Mapping[str, str]) -> dict[str, object]:
             raise SystemExit(
                 f"{label} failed:\n{completed.stdout[-4000:]}\n{completed.stderr[-4000:]}"
             )
+        results[label] = completed.returncode == 0
         print(f"{label}: passed")
     suite = subprocess.run(
         [
@@ -664,8 +682,90 @@ def _build_checks(env: Mapping[str, str]) -> dict[str, object]:
     combined = suite.stdout + suite.stderr
     if "skipped" not in combined or "passed" not in combined:
         raise SystemExit("full suite summary did not report both passed and skipped counts")
-    print("full_suite: passed, skips reported")
-    return {"full_output_tail": combined[-2000:]}
+    print("full_suite:", combined.strip().splitlines()[-1])
+    return {
+        "uv_lock_check": results["uv_lock_check"],
+        "uv_sync_locked": results["uv_sync_locked"],
+        "ruff_clean": results["ruff_clean"] and results["ruff_format"],
+        "full_suite_passed": suite.returncode == 0,
+        "skips_reported": "skipped" in combined,
+    }
+
+
+def _verified_revision(requested: str | None) -> str:
+    head = current_revision(ROOT)
+    if requested is not None and requested != head:
+        raise SystemExit("the requested revision is not the checked-out commit")
+    status = subprocess.check_output(
+        ["git", "status", "--porcelain", "--untracked-files=all"], cwd=ROOT, text=True
+    )
+    if status.strip():
+        raise SystemExit("collect release evidence from a clean checkout")
+    return head
+
+
+def _tags() -> bytes:
+    return subprocess.check_output(["git", "for-each-ref", "refs/tags"], cwd=ROOT)
+
+
+def _measurement(
+    case: str, nodes: Sequence[str], observed: Observations
+) -> dict[str, object] | None:
+    # No filename or inventory entry constitutes a measurement. Only accept the
+    # producing node in the presence of its independently selected surface checks.
+    if not nodes or any(node not in observed for node in nodes):
+        return None
+    producer = nodes[0]
+    if not _is_live_node(producer) and case != "compatibility.plugin_upgrade_and_rollback":
+        return None
+    if _is_live_node(producer) and not any(not _is_live_node(node) for node in nodes):
+        return None
+    return observed[producer].get(case)
+
+
+def _fixture_results(observed: Observations, tags: bytes) -> dict[str, dict[str, object]]:
+    """These fixture facts are the assertions of individual named checks."""
+
+    def passed(filename: str, function: str) -> bool:
+        return f"{filename}::{function}" in observed
+
+    catalogue = "tests/unit/adapters/agents/opencode/test_catalogue_runner.py"
+    install = "tests/unit/adapters/agents/opencode/test_opencode_install.py"
+    v1 = passed(
+        catalogue, "test_v1_keeps_its_argv_and_an_unknown_generation_does_not_gain_the_flag"
+    )
+    other = CASE_TESTS["compatibility.other_providers"]["host"]
+    return {
+        "compatibility.v1_and_v2_lifecycle": {
+            "v1_argv_preserved": v1
+            and passed(
+                "tests/unit/adapters/tmux/test_profiles.py",
+                "test_an_opencode_resume_names_the_conversation_it_reopens",
+            ),
+            "v1_catalogue_no_standalone": v1,
+            "v1_plugin_current": passed(
+                install, "test_a_plugin_this_build_installed_reads_current"
+            ),
+            "v1_teardown": passed(
+                TEARDOWN, "test_the_registry_offers_a_server_only_for_the_generation_it_serves"
+            )
+            and passed(TEARDOWN, "test_cleanup_stops_the_server_that_session_was_launched_onto"),
+            "v2_standalone_catalogue": passed(
+                "tests/contract/adapters/agents/test_opencode_sessions.py",
+                "test_v2_listing_queries_each_project_in_its_own_directory",
+            ),
+        },
+        "compatibility.other_providers": {
+            "other_providers_unchanged": bool(other) and all(node in observed for node in other)
+        },
+        "compatibility.version_mirrors": {
+            "five_mirrors_agree": passed(
+                "tests/contract/bootstrap/test_install_script.py",
+                "test_the_release_version_agrees_across_all_mirrors",
+            ),
+            "tag_not_moved": bool(tags) and tags == _tags(),
+        },
+    }
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -678,11 +778,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="development only: leave the Compatibility build receipt unwritten",
     )
     args = parser.parse_args(argv)
+    revision = _verified_revision(args.revision)
+    tags = _tags()
     evidence = args.evidence.resolve()
     if evidence.exists() and any(evidence.glob("*.json")):
         raise SystemExit("--evidence must name a fresh directory")
     evidence.mkdir(parents=True, exist_ok=True)
+    # A failed run never publishes the first drill's partial results.
+    with tempfile.TemporaryDirectory() as scratch:
+        staging = Path(scratch)
+        _collect(staging, revision, tags, args.skip_full_suite)
+        _verified_revision(revision)
+        for result in staging.iterdir():
+            with (evidence / result.name).open("xb") as destination:
+                destination.write(result.read_bytes())
+    return 0
 
+
+def _collect(evidence: Path, revision: str, tags: bytes, skip_full_suite: bool) -> None:
     # 1. The disposable live drill writes its own receipts after verified cleanup.
     _run_pytest(
         [PARITY_DRILL],
@@ -695,7 +808,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     # 2. Collect the remaining local observations, grouped by environment.
     live_nodes = tuple(dict.fromkeys(node for node in LIVE_TESTS))
-    _run_pytest(live_nodes, env=live_env, label="remaining live checks")
+    observed = _run_pytest(live_nodes, env=live_env, label="remaining live checks")
     normal_nodes = tuple(
         dict.fromkeys(
             node
@@ -705,72 +818,94 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not _is_live_node(node)
         )
     )
-    _run_pytest(normal_nodes, env=normal_env, label="local contract and integration observations")
+    negative_checks = {
+        "compatibility.v1_and_v2_lifecycle": (
+            "tests/unit/adapters/agents/opencode/test_opencode_install.py::"
+            "test_the_plugin_v0_70_installed_reads_out_of_date"
+        ),
+        "compatibility.other_providers": (
+            "tests/unit/adapters/agents/test_runtime_fold.py::"
+            "test_a_provider_with_no_runtime_contributes_nothing"
+        ),
+        "compatibility.version_mirrors": (
+            "tests/contract/bootstrap/test_install_script.py::"
+            "test_a_version_that_is_not_tag_shaped_is_refused_before_anything_is_installed"
+        ),
+        "compatibility.locked_ci_and_complete_suite": (
+            "tests/contract/test_opencode_parity_evidence.py::test_skipped_receipt_is_red"
+        ),
+    }
+    normal_nodes = tuple(dict.fromkeys((*normal_nodes, *negative_checks.values())))
+    observed.update(
+        _run_pytest(
+            normal_nodes, env=normal_env, label="local contract and integration observations"
+        )
+    )
 
     # 3. The locked build and full suite are the Compatibility observation.
     build_output: dict[str, object] | None = None
-    if not args.skip_full_suite:
+    if not skip_full_suite:
         build_output = _build_checks(normal_env)
 
-    # 4. Only now write receipts for cases genuinely qualified by live observations (or by the
-    #    allowed `fixture` class for Compatibility). Local contract-only cases stay unqualified.
-    writer = EvidenceWriter(evidence, revision=args.revision)
-    written = 0
-    unqualified: list[str] = []
+    writer = EvidenceWriter(evidence, revision=_verified_revision(revision))
+    fixtures = _fixture_results(observed, tags)
+    if build_output is not None:
+        fixtures["compatibility.locked_ci_and_complete_suite"] = build_output
     for case, surfaces in CASE_TESTS.items():
-        requirement = RELEASE_INVENTORY.get(case)
-        if requirement is None:
-            raise SystemExit(f"collector names a case the checker does not require: {case}")
-        compatibility = requirement.family == "Compatibility"
-        if not compatibility and case not in RELEASE_QUALIFIED_CASES:
-            unqualified.append(case)
-            continue
-        if case == "compatibility.locked_ci_and_complete_suite" and build_output is None:
-            continue
-        if not compatibility:
-            for surface, nodes in surfaces.items():
-                if not any(_is_live_node(node) for node in nodes):
-                    raise SystemExit(
-                        f"{case}/{surface} is marked release-qualified with no live observation"
-                    )
-        for surface in surfaces:
+        requirement = RELEASE_INVENTORY[case]
+        for surface, nodes in surfaces.items():
             if surface not in requirement.surfaces:
-                raise SystemExit(f"collector names an unexpected surface: {case}/{surface}")
-            path = _receipt_path(evidence, case, surface)
-            if path.exists():
+                raise SystemExit(f"unexpected surface: {case}/{surface}")
+            if _receipt_path(evidence, case, surface).exists():
                 continue
-            evidence_class = "fixture" if compatibility else "live_local"
+            if case in fixtures:
+                facts = fixtures[case]
+                controls = measured_controls(
+                    positive=nodes[0] in observed and all(facts.values()),
+                    negative=negative_checks[case] in observed,
+                )
+            else:
+                measurement = _measurement(case, nodes, observed)
+                if measurement is None:
+                    continue
+                facts = measurement["facts"]
+                controls = measurement["controls"]
+            if facts != requirement.facts or not all(node in observed for node in nodes):
+                raise SystemExit(f"incomplete facts or checks: {case}/{surface}")
             writer.write(
                 case,
                 surface,
-                requirement.facts,
-                controls={control: "passed" for control in requirement.controls},
-                evidence_class=evidence_class,
+                facts,
+                controls=controls,
+                evidence_class="fixture" if requirement.family == "Compatibility" else "live_local",
             )
-            written += 1
 
+    pairs = {
+        (case, surface)
+        for case, requirement in RELEASE_INVENTORY.items()
+        for surface in requirement.surfaces
+    }
+    qualified = {
+        (case, surface)
+        for case, surface in pairs
+        if _receipt_path(evidence, case, surface).exists()
+    }
     report = {
-        "evidence": str(evidence),
+        "evidence": "local",
         "revision": writer.revision,
-        "written": written,
-        "qualified_cases": sorted(
-            sorted(
-                {
-                    case
-                    for case in CASE_TESTS
-                    if case in RELEASE_QUALIFIED_CASES
-                    or RELEASE_INVENTORY[case].family == "Compatibility"
-                }
-            )
-        ),
-        "unqualified_local_cases": sorted(unqualified),
+        "written": len(qualified),
+        "qualified_pairs": sorted(qualified),
+        "unqualified_pairs": sorted(pairs - qualified),
         "full_suite_observed": build_output is not None,
     }
     (evidence / "collection-report.txt").write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
-    print(json.dumps({key: value for key, value in report.items() if key != "cases"}, indent=2))
-    return 0
+    print(
+        json.dumps(
+            {key: value for key, value in report.items() if not key.endswith("_pairs")}, indent=2
+        )
+    )
 
 
 if __name__ == "__main__":

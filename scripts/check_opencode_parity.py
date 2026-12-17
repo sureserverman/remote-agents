@@ -31,6 +31,22 @@ EXPECTED_CLI_VERSION = "opencode v2.5.1"
 #: Files whose bytes define whether an earlier external observation still applies. Version-only
 #: changes keep these equal; a behavioural change invalidates the earlier receipt.
 RELEVANT_IMPLEMENTATION_PATHS: tuple[str, ...] = (
+    "src/remote_agents/agent_event.py",
+    "src/remote_agents/bootstrap.py",
+    "src/remote_agents/adapters/agents/hook_identity.py",
+    "src/remote_agents/adapters/agents/opencode/downgrade.py",
+    "src/remote_agents/adapters/telegram/service.py",
+    "src/remote_agents/adapters/tui/screens/confirm.py",
+    "src/remote_agents/adapters/tui/screens/form.py",
+    "src/remote_agents/application/ask_text.py",
+    "src/remote_agents/composition/service.py",
+    "src/remote_agents/composition/telegram.py",
+    "src/remote_agents/composition/tui.py",
+    "src/remote_agents/ports/agent_control.py",
+    "src/remote_agents/adapters/tmux/gateway.py",
+    "src/remote_agents/application/limit_lifts.py",
+    "src/remote_agents/application/limit_stops.py",
+    "src/remote_agents/application/limit_resume.py",
     "src/remote_agents/adapters/agents/opencode/__init__.py",
     "src/remote_agents/adapters/agents/opencode/api.py",
     "src/remote_agents/adapters/agents/opencode/control.py",

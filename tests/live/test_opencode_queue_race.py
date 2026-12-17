@@ -22,6 +22,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from opencode_parity import report_measurement
 
 from remote_agents.adapters.agents.opencode.control import OpenCodeControl
 from remote_agents.adapters.agents.opencode.server import OpenCodeServer
@@ -110,6 +111,7 @@ class _RaceModel:
 
 async def test_a_delivery_racing_replacement_never_receives_the_synthetic_prompt(
     tmp_path: Path,
+    request,
 ) -> None:
     if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1" or not shutil.which("opencode"):
         pytest.skip("requires live acceptance and installed OpenCode 2.5.1")
@@ -238,6 +240,18 @@ async def test_a_delivery_racing_replacement_never_receives_the_synthetic_prompt
         assert "synthetic replacement" not in model.seen
         assert "synthetic replacement" not in json.dumps([await original_queued(session)])
         assert control.affirmative_cancellation is False
+        report_measurement(
+            request,
+            "queue.delivery_race",
+            {
+                "old_item_delivered_only": "demo queued" in model.seen
+                and "synthetic replacement" not in model.seen,
+                "synthetic_replacement_never_reached_model": "synthetic replacement"
+                not in model.seen,
+            },
+            positive="demo queued" in model.seen,
+            negative="synthetic replacement" not in model.seen,
+        )
     finally:
         model.release_first.set()
         with contextlib.suppress(Exception):

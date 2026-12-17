@@ -767,10 +767,16 @@ def _assert_snapshot(app: RemoteAgentsTui, name: str) -> None:
     # whether the capture lands 10ms or 10s after focus.
     for entry in app.screen.query(Input):
         entry.cursor_blink = False
+
     # A fixed title rather than the app's own: the title is hashed into the SVG's element
     # ids and rendered into its header, so deriving it from app state would couple every
     # baseline to the header's contents.
-    svg = app.export_screenshot(title=name)
+    # Rich emits an indentation-only line between these two SVG groups.
+    # Ignore that separator on capture and on older baselines, never inside text.
+    def normalize(svg: str) -> str:
+        return svg.replace("</g>\n        \n    <g transform=", "</g>\n\n    <g transform=")
+
+    svg = normalize(app.export_screenshot(title=name))
     path = _SNAPSHOTS / f"{name}.svg"
     if _UPDATE:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -781,7 +787,7 @@ def _assert_snapshot(app: RemoteAgentsTui, name: str) -> None:
             f"no baseline for {name!r}. Generate it with "
             f"REMOTE_AGENTS_SNAPSHOT_UPDATE=1 and review the SVG before committing."
         )
-    if path.read_text(encoding="utf-8") != svg:
+    if normalize(path.read_text(encoding="utf-8")) != svg:
         raise AssertionError(
             f"{name} no longer renders as its baseline. If the change is intended, "
             f"regenerate with REMOTE_AGENTS_SNAPSHOT_UPDATE=1 and review the diff."

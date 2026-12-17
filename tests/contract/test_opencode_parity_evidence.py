@@ -611,3 +611,68 @@ def test_the_script_runs_as_the_documented_plan_command(
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert json.loads(result.stdout)["verdict"] == "green"
+
+
+@pytest.fixture
+def collector():
+    spec = importlib.util.spec_from_file_location(
+        "collector", _SCRIPT.with_name("collect_opencode_parity_evidence.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_passing_live_filename_and_surface_checks_do_not_invent_a_measurement(collector):
+    case = "queue.delivery_race"
+    nodes = collector.CASE_TESTS[case]["telegram"]
+    observed = {node: {} for node in nodes}
+    assert collector._measurement(case, nodes, observed) is None
+    observed[nodes[0]][case] = {"facts": {"measured": True}}
+    assert collector._measurement(case, nodes, observed) == observed[nodes[0]][case]
+    assert collector._measurement(case, collector.CASE_TESTS[case]["console"], observed) is None
+    assert collector._measurement("recovery.lost_server_restart_twice", nodes, observed) is None
+
+
+def test_collector_demands_case_facts_controls_and_the_exact_producer(collector):
+    import xml.etree.ElementTree as ET
+
+    from opencode_parity import measured_controls
+
+    suite = ET.fromstring(
+        '<testsuite><testcase classname="tests.live.probe" name="test_x">'
+        "<properties/></testcase></testsuite>"
+    )
+    node = "tests/live/probe.py::test_x"
+    with pytest.raises(SystemExit, match="missing test result"):
+        collector._observations(suite, ["tests/live/probe.py::test_y"])
+    case = "queue.delivery_race"
+    prop = ET.SubElement(suite.find(".//properties"), "property", name=case)
+    facts = {"old_item_delivered_only": True, "synthetic_replacement_never_reached_model": True}
+    controls = measured_controls(positive=True, negative=True)
+    for record in (
+        {"facts": facts},
+        {"controls": controls, "facts": {}},
+        {"controls": {**controls, "negative": "failed"}, "facts": facts},
+    ):
+        prop.set("value", json.dumps(record))
+        with pytest.raises(SystemExit, match="incomplete or failed"):
+            collector._observations(suite, [node])
+    with pytest.raises(ValueError):
+        measured_controls(positive=True, negative=False)
+    prop.set("value", json.dumps({"facts": facts, "controls": controls}))
+    assert collector._observations(suite, [node])[node][case]["facts"] == facts
+
+
+def test_collection_rejects_dirty_checkout_and_false_revision(collector, tmp_path, monkeypatch):
+    _git(tmp_path, "init", "-q", "--template=")
+    path = tmp_path / "adapter.py"
+    path.write_text("1")
+    head = _commit(tmp_path, "initial")
+    monkeypatch.setattr(collector, "ROOT", tmp_path)
+    assert collector._verified_revision(None) == head
+    with pytest.raises(SystemExit, match="checked-out commit"):
+        collector._verified_revision("a" * 40)
+    path.write_text("2")
+    with pytest.raises(SystemExit, match="clean checkout"):
+        collector._verified_revision(head)

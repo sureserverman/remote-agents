@@ -1258,6 +1258,7 @@ def _fixture(name: str) -> dict[str, object]:
 
 def test_opencode_0_81_2_upgrade_verifies_notifications_idempotence_and_real_rollback(
     tmp_path: Path,
+    request,
 ) -> None:
     """Genuine local 0.81.2 -> 0.84.0 -> 0.81.2 drill for both OpenCode plugin generations.
 
@@ -1271,7 +1272,7 @@ def test_opencode_0_81_2_upgrade_verifies_notifications_idempotence_and_real_rol
     """
     import shutil
 
-    from opencode_parity import find_node
+    from opencode_parity import find_node, report_measurement
 
     node = find_node()
     if node is None:
@@ -1545,6 +1546,20 @@ def test_opencode_0_81_2_upgrade_verifies_notifications_idempotence_and_real_rol
         assert _delivered_kinds(spool) == [(session, "completed")]
         assert json.loads(settings.read_text(encoding="utf-8"))["plugin"][0] == foreign
         assert json.loads(settings.read_text(encoding="utf-8"))["theme"] == "dark"
+
+    report_measurement(
+        request,
+        "compatibility.plugin_upgrade_and_rollback",
+        {
+            "old_plugin_upgrades": upgraded.changed,
+            "current_plugin_installs": not repeated.changed,
+            "foreign_preserved": json.loads(settings.read_text())["plugin"][0] == foreign,
+            "rollback_plugin_reinstalled": rolled_back.returncode == 0
+            and opencode_plugin_state(settings) == "out_of_date",
+        },
+        positive=rolled_back.returncode == 0,
+        negative=not repeated.changed and not roster.exists(),
+    )
 
 
 def test_preparing_a_downgrade_refuses_invalid_state_and_other_providers(tmp_path):

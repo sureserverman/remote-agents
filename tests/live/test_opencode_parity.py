@@ -20,12 +20,16 @@ import sys
 import tempfile
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from html import unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from opencode_parity import EvidenceWriter, cli_version
+from backends import backend_for
+from fake_telegram import FakeChat
+from opencode_parity import EvidenceWriter, cli_version, measured_controls
 
 from remote_agents.adapters.agents.opencode import descriptor
 from remote_agents.adapters.agents.opencode.control import OpenCodeControl
@@ -38,6 +42,8 @@ from remote_agents.adapters.sqlite.limit_stop_store import SQLiteLimitStopStore
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.telegram.notifications import activity_text
+from remote_agents.adapters.telegram.presenters import unpadded
+from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.adapters.tmux.profiles import build_launch_profile, build_resume_profile
 from remote_agents.adapters.tui.screens.feed import feed_rows
@@ -46,6 +52,7 @@ from remote_agents.application.limit_lifts import LimitLiftWatcher
 from remote_agents.application.limit_resume import NUDGE, RESUMED, LimitResume
 from remote_agents.application.limit_stops import classify
 from remote_agents.application.notification_policy import SessionGroup
+from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.services import SessionService
 from remote_agents.application.session_actions import InterruptOutcome
 from remote_agents.application.session_queue import (
@@ -320,8 +327,44 @@ async def test_disposable_local_model_drill_records_observed_receipts(
     else:
         evidence_dir = Path(tempfile.mkdtemp(prefix="opencode-parity-evidence-"))
     writer = EvidenceWriter(evidence_dir, cli=version)
-    receipts: list[tuple[str, dict[str, object], tuple[str, ...], str]] = []
-    controls = {"positive": "passed", "negative": "passed"}
+    receipts: list[tuple[str, dict[str, object], tuple[str, ...], dict[str, str]]] = []
+    # Surface receipts only follow a render or a callback on that exact frontend.
+    # Other observations (including direct API use and replay) remain assertions only.
+
+    approval_db = open_database(root / "approval.sqlite3", migrations=MIGRATIONS)
+    decisions = []
+
+    async def telegram_review(request, label):
+        # Only Telegram transport is replaced. Render and dispatch through the real bot,
+        # session lock, durable claim and authenticated OpenCode control.
+        chat = FakeChat(chat_id=11, owner_id=7)
+        boundary = build_private_bot(
+            7,
+            11,
+            backend=replace(backend_for(sessions=approval_service), sessions=approval_service),
+            profiles=(ProfileAvailability("opencode", True, None),),
+        )
+        await boundary.sessions_command(chat.message_update("/sessions"), None)
+        anchor = chat.content_messages[0].message_id
+
+        def token(text):
+            for row in chat.messages[anchor].reply_markup.inline_keyboard:
+                for button in row:
+                    if text in unpadded(button.text):
+                        return button.callback_data
+            raise AssertionError("the requested action was not rendered")
+
+        await boundary.callback(chat.press(token("parity")), None)
+        shown = unescape(chat.messages[anchor].text)
+        assert request.resources and all(item in shown for item in request.resources)
+        assert request.save and all(item in shown for item in request.save)
+        callback = token(label)
+
+        async def press():
+            await boundary.callback(chat.press(callback), None)
+            return unescape(chat.messages[anchor].text)
+
+        return press
 
     def both_surfaces(event) -> tuple[str, str]:
         display = "project · opencode · regular"
@@ -331,15 +374,20 @@ async def test_disposable_local_model_drill_records_observed_receipts(
             {str(event.session_id): ("project", 1)},
             width=160,
         )
+        assert 0 < len(str(telegram)) <= 4096 and 0 < len(rows[0][1].plain) <= 160
         return str(telegram), rows[0][1].plain
 
     def remember(
         case: str,
         facts: dict[str, object],
         surfaces: tuple[str, ...] = ("host",),
-        evidence_class: str = "live_local",
+        *,
+        positive: bool,
+        negative: bool,
     ) -> None:
-        receipts.append((case, facts, surfaces, evidence_class))
+        receipts.append(
+            (case, facts, surfaces, measured_controls(positive=positive, negative=negative))
+        )
 
     def tmux(
         socket_file: Path, *args: str, env: dict[str, str] | None = None
@@ -378,7 +426,31 @@ async def test_disposable_local_model_drill_records_observed_receipts(
             )
             assert result.returncode == 0, result.stderr
         await asyncio.sleep(2.0)
-        control = OpenCodeControl(servers, spool)
+
+        class ObservedControl(OpenCodeControl):
+            async def answer_permission(self, session_id, request_id, answer, *, expected):
+                decisions.append((request_id, answer))
+                return await super().answer_permission(
+                    session_id, request_id, answer, expected=expected
+                )
+
+        control = ObservedControl(servers, spool)
+        approval_store = SQLiteSessionStore(approval_db)
+        await approval_store.save(
+            SessionRecord(
+                first,
+                ProjectId("p" * 24),
+                ProfileId("opencode"),
+                SessionDisplayIdentity("parity", "OpenCode", "regular", 1),
+                SessionState.RUNNING,
+                datetime.now(UTC),
+            )
+        )
+        approval_service = SessionService(
+            approval_store,
+            FakeTerminal(),
+            control={ProfileId("opencode"): control},
+        )
         markers = FileTurnMarkers(spool)
         marks = FileConversationMarks(spool)
         sources = {}
@@ -434,15 +506,10 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         )
         beta_tg, beta_feed = both_surfaces(beta_event)
         assert "beta done" in beta_tg and "beta done" in beta_feed
-        assert await control.answer_permission(
-            first, ask.request_id, PermissionAnswer.ONCE, expected=ask
-        )
-        assert (
-            await control.answer_permission(
-                first, ask.request_id, PermissionAnswer.ONCE, expected=ask
-            )
-            is False
-        )
+        stale = await telegram_review(ask, "Allow once")
+        allow = await telegram_review(ask, "Allow once")
+        assert "Answered: Allow once" in await allow()
+        assert decisions == [(ask.request_id, PermissionAnswer.ONCE)]
         alpha_events = await _events(
             spool,
             lambda events: any(
@@ -470,20 +537,13 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         assert markers.started_at(str(first)) is None
         assert marks.latest(str(first)) == sources[first]
         assert marks.latest(str(second)) == sources[second]
-        remember(
-            "events.completion_final_words",
-            {"final_words_exact": True, "bounded": True, "wire_fixture_pinned": True},
-            ("telegram", "console"),
-        )
+
         remember(
             "events.permission_ask",
             {"command_detail_present": True, "bounded": True},
             ("telegram", "console"),
-        )
-        remember(
-            "actions.permission_once",
-            {"decision_once": True, "stale_zero_write": True, "full_review": True},
-            ("telegram", "console"),
+            positive="echo proof" in ask_tg and "echo proof" in ask_feed,
+            negative="beta done" not in ask_tg and "beta done" not in ask_feed,
         )
 
         # Always allow persists the shown rule; reject runs nothing.
@@ -496,9 +556,20 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         assert always_ask is not None
         assert always_ask.resources and always_ask.resources[0] == "echo always"
         assert always_ask.save
-        assert await control.answer_permission(
-            first, always_ask.request_id, PermissionAnswer.ALWAYS, expected=always_ask
+        assert always_ask.request_id != ask.request_id
+        await stale()
+        assert decisions == [(ask.request_id, PermissionAnswer.ONCE)]
+        assert await control.pending_permission(first) == always_ask
+        remember(
+            "actions.permission_once",
+            {"decision_once": True, "stale_zero_write": True, "full_review": True},
+            ("telegram",),
+            positive=decisions[0] == (ask.request_id, PermissionAnswer.ONCE),
+            negative=len(decisions) == 1 and await control.pending_permission(first) == always_ask,
         )
+        press = await telegram_review(always_ask, "Always allow")
+        assert "Answered:" in await press()
+        assert decisions[-1] == (always_ask.request_id, PermissionAnswer.ALWAYS)
         always_events = await _events(
             spool,
             lambda events: any(
@@ -522,7 +593,9 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         remember(
             "actions.permission_always",
             {"decision_always": True, "save_pattern_shown": True},
-            ("telegram", "console"),
+            ("telegram",),
+            positive=decisions[-1] == (always_ask.request_id, PermissionAnswer.ALWAYS),
+            negative=len(decisions) == 2 and await control.pending_permission(first) is None,
         )
 
         tmux(sockets[0], "send-keys", "reject", "Enter")
@@ -533,9 +606,9 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         )
         assert reject_ask is not None
         assert reject_ask.resources and reject_ask.resources[0] == "touch rejected-sentinel"
-        assert await control.answer_permission(
-            first, reject_ask.request_id, PermissionAnswer.REJECT, expected=reject_ask
-        )
+        press = await telegram_review(reject_ask, "Reject")
+        assert "Answered:" in await press()
+        assert decisions[-1] == (reject_ask.request_id, PermissionAnswer.REJECT)
         reject_events = await _events(
             spool,
             lambda events: any(
@@ -564,7 +637,9 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         remember(
             "actions.permission_reject",
             {"decision_reject": True, "zero_side_effect": True},
-            ("telegram", "console"),
+            ("telegram",),
+            positive=decisions[-1] == (reject_ask.request_id, PermissionAnswer.REJECT),
+            negative=not (project / "rejected-sentinel").exists(),
         )
 
         # Typed two-question form through the real OpenCode question tool and answer route.
@@ -603,6 +678,8 @@ async def test_disposable_local_model_drill_records_observed_receipts(
             "events.form_ask",
             {"question_detail_present": True, "bounded": True},
             ("telegram", "console"),
+            positive=form_event.detail in form_tg and form_event.detail in form_feed,
+            negative="echo proof" not in form_tg and "echo proof" not in form_feed,
         )
 
         # Blank completion carries no quotation on either surface.
@@ -625,11 +702,6 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         blank_tg, blank_feed = both_surfaces(blank_event)
         assert "blockquote" not in str(blank_tg)
         assert "beta done" not in blank_feed
-        remember(
-            "events.completion_blank",
-            {"blank_no_quote": True, "wire_fixture_pinned": True},
-            ("telegram", "console"),
-        )
 
         # Quoted limit text and near-full readings never become a stop claim.
         tmux(sockets[1], "send-keys", "quote", "Enter")
@@ -677,6 +749,8 @@ async def test_disposable_local_model_drill_records_observed_receipts(
                 "near_full_no_stop": True,
             },
             ("telegram", "console"),
+            positive="You have reached your usage limit" in quoted_feed,
+            negative=not any(event.kind.name == "LIMIT_REACHED" for event in quoted_events),
         )
 
         # A new managed UUID resumes the same conversation root and adopts the same engine.
@@ -755,6 +829,8 @@ async def test_disposable_local_model_drill_records_observed_receipts(
                 "owned_server_ready": True,
                 "verified_cleanup": True,
             },
+            positive=marks.latest(str(first)) == sources[first],
+            negative=addresses[0].base_url != addresses[1].base_url,
         )
         remember(
             "lifecycle.resumed_origin",
@@ -763,6 +839,8 @@ async def test_disposable_local_model_drill_records_observed_receipts(
                 "conversation_root_preserved": True,
                 "plugin_installed": True,
             },
+            positive=marks.latest(str(successor)) == sources[first],
+            negative=successor != first and adopted.base_url == addresses[0].base_url,
         )
         remember(
             "lifecycle.two_concurrent_roots",
@@ -771,19 +849,18 @@ async def test_disposable_local_model_drill_records_observed_receipts(
                 "independent_tmux_sockets": True,
                 "cross_root_effect": False,
             },
+            positive=len(addresses) == 2 and sockets[0] != sockets[1],
+            negative=not any(
+                event.session_id == str(second) and event.detail == "ask final"
+                for event in alpha_events
+            ),
         )
-        remember(
-            "recovery.draft_loss_documented",
-            {
-                "draft_observed_before_loss": True,
-                "draft_preserved": False,
-                "prompt_text_stored": False,
-                "loss_documented": True,
-            },
-        )
+
         remember(
             "recovery.exact_response_after_resume",
             {"response_under_successor": True, "exact_root_preserved": True},
+            positive=after_event.detail == "successor exact",
+            negative=after_event.session_id != str(first),
         )
 
         # Running-turn provider queue and interrupt through the real service use cases.
@@ -860,33 +937,6 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         assert "Interrupted" in interrupt_tg or "interrupted" in interrupt_tg
         assert "interrupted" in interrupt_feed
         connection.close()
-        remember(
-            "events.interruption",
-            {
-                "interrupted_notice": True,
-                "not_completion": True,
-                "queued_not_released": True,
-            },
-            ("telegram", "console"),
-        )
-        remember(
-            "queue.provider_cancel_uncertain",
-            {
-                "uncertain_not_cancelled": True,
-                "matched_item_only": True,
-                "no_prompt_duplication": True,
-            },
-            ("telegram", "console"),
-        )
-        remember(
-            "queue.provider_replace_withheld",
-            {
-                "withheld_before_delete": True,
-                "text_kept_both_surfaces": True,
-                "steer_never_replaced": True,
-            },
-            ("telegram", "console"),
-        )
 
         # A slash replacement is refused before mutation and leaves the composer draft intact.
         tmux(tmp_path / "c.sock", "send-keys", "kept draft")
@@ -899,11 +949,6 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         assert refused_replacement.mutation is QueueMutation.REFUSED
         assert refused_replacement.reason
         assert "kept draft" in capture(tmp_path / "c.sock")
-        remember(
-            "queue.preserved_draft",
-            {"draft_preserved_on_refusal": True, "slash_refused_on_replacement": True},
-            ("telegram", "console"),
-        )
 
         # Time-controlled OpenCode lift replay across a reopened outcome store.
         from types import SimpleNamespace
@@ -1001,22 +1046,11 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         finally:
             with contextlib.suppress(Exception):
                 first_db.close()
-        remember(
-            "limits.early_lift_once",
-            {
-                "time_controlled_replay": True,
-                "one_nudge": True,
-                "restart_no_duplicate": True,
-                "draft_busy_untouched": True,
-                "simulated_qualifies_measured": False,
-            },
-            ("telegram", "console"),
-            "replay",
-        )
 
         cleanup_sessions = [first, second, successor]
         cleanup_ok = False
     finally:
+        approval_db.close()
         cleanup_sessions = [
             session for session in (first, second, successor) if session is not None
         ]
@@ -1044,11 +1078,11 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         shutil.rmtree(tmux_directory, ignore_errors=True)
         cleanup_ok = True
     assert cleanup_ok
-    for case, facts, surfaces, evidence_class in receipts:
+    for case, facts, surfaces, controls in receipts:
         writer.write_case(
             case,
             facts,
             controls=controls,
             surfaces=surfaces,
-            evidence_class=evidence_class,
+            evidence_class="live_local",
         )

@@ -65,7 +65,7 @@ INNER_ARGUMENT = "--pairing-scope-inner"
 REVOCATION_ARGUMENT = "--pairing-revocation-inner"
 
 
-def test_host_pairing_reaches_only_the_shared_service(tmp_path: Path) -> None:
+def test_host_pairing_reaches_only_the_shared_service(tmp_path: Path, request) -> None:
     """Qualify the boundary in a private network namespace; fail closed without one."""
     if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1" or not shutil.which("opencode"):
         pytest.skip("requires live acceptance and installed OpenCode 2")
@@ -124,10 +124,39 @@ def test_host_pairing_reaches_only_the_shared_service(tmp_path: Path) -> None:
             + completed.stderr[-4000:]
         )
     summary = json.loads(result_path.read_text(encoding="utf-8"))
+    from opencode_parity import report_measurement
+
     _assert_summary(summary)
+    host = summary["routes"]["host_pair_to_owned_roots"]
+    bridge = host["control_to_root"]
+    report_measurement(
+        request,
+        "host.managed_root_negative_scope",
+        {
+            "reconstructed_read_only": bridge[
+                "shared_reconstructed_answer_clears_reconstructed_ask"
+            ]
+            and (not bridge["shared_reconstructed_answer_settles_owned_root"]),
+            "owned_ask_not_settled_by_shared": bridge["answer_owned_ask_status"] == 404,
+            "shared_prompt_not_bridged": bridge["pending_input_starts_shared_turn"]
+            and (not bridge["pending_input_visible_in_original_pane"]),
+        },
+        positive=bridge["pending_input_starts_shared_turn"],
+        negative=not bridge["shared_reconstructed_answer_settles_owned_root"],
+    )
+    report_measurement(
+        request,
+        "host.no_effects_unrelated_sessions",
+        {
+            "unrelated_unaffected": bridge["owned_pane_keeps_own_turn"],
+            "per_session_isolation": host["roots_isolated"],
+        },
+        positive=host["owned_continuation_visible_in_original_pane"],
+        negative=not bridge["pending_input_marker_in_original_pane"],
+    )
 
 
-def test_revocation_procedure_works_in_isolation(tmp_path: Path) -> None:
+def test_revocation_procedure_works_in_isolation(tmp_path: Path, request) -> None:
     """Prove the provider-specific route disablement and client revocation in isolation."""
     if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1" or not shutil.which("opencode"):
         pytest.skip("requires live acceptance and installed OpenCode 2")
@@ -188,7 +217,24 @@ def test_revocation_procedure_works_in_isolation(tmp_path: Path) -> None:
     assert summary["new_password_differs"] is True
     assert summary["old_token_after_revocation"] == 401
     assert summary["old_password_after_revocation"] == 401
+    from opencode_parity import report_measurement
+
     assert summary["new_password_after_revocation"] == 200
+    report_measurement(
+        request,
+        "host.revoke_and_route_disable",
+        {
+            "route_disable_distinct": summary["route_absent_after_disablement"]
+            and summary["route_disablement_keeps_service_serving"],
+            "client_revoke_rotates": summary["revoke_clients_verified"]
+            and summary["new_password_differs"],
+            "old_credential_rejected": summary["old_token_after_revocation"] == 401
+            and summary["old_password_after_revocation"] == 401,
+            "stop_not_revoke": summary["stop_does_not_revoke"],
+        },
+        positive=summary["new_password_after_revocation"] == 200,
+        negative=summary["old_token_after_revocation"] == 401,
+    )
 
 
 def _assert_summary(summary: dict[str, Any]) -> None:

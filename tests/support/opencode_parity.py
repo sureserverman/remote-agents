@@ -111,6 +111,22 @@ def _redaction_issue(value: object, path: str = "") -> str | None:
     return None
 
 
+def measured_controls(*, positive: bool, negative: bool) -> dict[str, str]:
+    if positive is not True or negative is not True:
+        raise ValueError("both controls must have been observed")
+    return {"positive": "passed", "negative": "passed"}
+
+
+def report_measurement(
+    request, case: str, facts: Mapping[str, bool], *, positive: bool, negative: bool
+) -> None:
+    """Attach only checked booleans to the exact pytest node that observed them."""
+    if not facts or not all(type(v) is bool for v in facts.values()):
+        raise ValueError("expected boolean measurements")
+    record = {"facts": facts, "controls": measured_controls(positive=positive, negative=negative)}
+    request.node.user_properties.append((case, json.dumps(record)))
+
+
 class EvidenceWriter:
     """Write sanitized JSON receipts into one evidence directory."""
 
