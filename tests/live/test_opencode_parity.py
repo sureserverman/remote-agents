@@ -537,6 +537,17 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         assert markers.started_at(str(first)) is None
         assert marks.latest(str(first)) == sources[first]
         assert marks.latest(str(second)) == sources[second]
+        remember(
+            "lifecycle.fresh_origin",
+            {
+                "root_count": 1,
+                "plugin_installed": True,
+                "owned_server_ready": True,
+                "verified_cleanup": True,
+            },
+            positive=marks.latest(str(first)) == sources[first],
+            negative=addresses[0].base_url != addresses[1].base_url,
+        )
 
         remember(
             "events.permission_ask",
@@ -821,17 +832,6 @@ async def test_disposable_local_model_drill_records_observed_receipts(
         after_tg, after_feed = both_surfaces(after_event)
         assert "successor exact" in after_tg and "successor exact" in after_feed
         assert marks.latest(str(successor)) == sources[first]
-        remember(
-            "lifecycle.fresh_origin",
-            {
-                "root_count": 1,
-                "plugin_installed": True,
-                "owned_server_ready": True,
-                "verified_cleanup": True,
-            },
-            positive=marks.latest(str(first)) == sources[first],
-            negative=addresses[0].base_url != addresses[1].base_url,
-        )
         remember(
             "lifecycle.resumed_origin",
             {
