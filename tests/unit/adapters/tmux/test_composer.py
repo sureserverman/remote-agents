@@ -636,8 +636,6 @@ def test_opencode_rows_under_the_box_are_not_ignored_without_its_footer_row() ->
     """Only rows under OpenCode's own footer row are a plugin's: without that row, a box with
     many lines under it is not known to be the composer in use."""
     screen = (_PANES / "opencode" / "idle_plan_footer.txt").read_text(encoding="utf-8")
-    unanchored = "\n".join(
-        line.replace("ctrl+p commands", "") for line in screen.split("\n")
-    )
+    unanchored = "\n".join(line.replace("ctrl+p commands", "") for line in screen.split("\n"))
 
     assert classify(unanchored, _descriptor("opencode")) is not PaneState.IDLE
