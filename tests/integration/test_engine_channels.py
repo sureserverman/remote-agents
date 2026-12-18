@@ -207,3 +207,15 @@ async def test_the_lift_pass_retires_and_amends_a_line_in_every_channel(engine) 
     assert first.retired == expected
     assert second.retired == expected
     assert first.settled == second.settled == [("session-1", ActivityKind.LIMIT_REACHED, stopped)]
+
+
+async def test_serve_with_no_channel_refuses_at_once_and_says_why(engine) -> None:
+    """With no channel, `OwnerChannels.run` has nothing to wait on, so `serve` used to return
+    at once, run no pass, log nothing and exit 0 -- a service systemd would leave stopped with
+    no word in the journal. It refuses instead, before any pass starts. Red if it returns."""
+    from remote_agents.composition.service import _serve_with_reconciliation
+
+    composition = engine()
+
+    with pytest.raises(ValueError, match="no owner channel"):
+        await _serve_with_reconciliation(composition, 3600)

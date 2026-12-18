@@ -589,7 +589,16 @@ async def _serve_with_reconciliation(
     failure; a channel's `run` returns normally on SIGTERM (the bot's long-poll does), so
     adopting it would mean moving signal handling out of the channel. That is a larger change
     to the shutdown path than this repair warrants.
+
+    Refuses a composition with no owner channel, before any pass starts: `serve` ends when its
+    channels' `run` does, and with none it would end at once, run nothing and exit cleanly -- a
+    stop systemd leaves stopped, with nothing in the journal to say why.
     """
+    if not composition.channels.channels:
+        raise ValueError(
+            "serve has no owner channel wired, so nothing would keep it running; "
+            "wire one through compose_service(channels=...)"
+        )
     # Rank before the first screen can be drawn. The composition hands the catalogue over in
     # registry order and the ranking is applied on refresh, so without this every start and
     # restart served an unranked Launch, Resume and search until the owner happened to press

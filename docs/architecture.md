@@ -479,9 +479,10 @@ is the exception: one channel's `run` ending or raising stops the others, and a 
 propagates, so a crash ends `serve` with an error systemd restarts. `retire_line` and
 `line_settled` answer done only when every channel does, and a channel that raises counts as
 not done. With no channel wired, the passes still tick when driven
-(`tests/integration/test_engine_channels.py`), but `serve` itself returns at once:
-`OwnerChannels.run` has nothing to wait on, and `_serve_with_reconciliation` then stops every
-pass. A headless engine would need a channel whose `run` blocks.
+(`tests/integration/test_engine_channels.py`), but `serve` refuses to start:
+`_serve_with_reconciliation` raises `ValueError` before any pass runs, since `serve` ends when
+its channels' `run` does and with none it would end at once, silently. A headless engine would
+need a channel whose `run` blocks.
 
 **What stays the channel's.** Each Telegram notifier keeps its held list, its flood gate and
 its wording (DEC-044); `ActivityNotifier` is reached through `deliver` unchanged (DEC-049).
