@@ -868,14 +868,38 @@ async def test_fresh_falls_back_to_the_project_when_the_saved_folder_is_gone(rig
     assert len(rig.terminal.argv) == 2
 
 
-@pytest.mark.parametrize("change", ["symlink", "other-project", "moved-root", "removed-root"])
-async def test_fresh_still_refuses_a_folder_it_cannot_verify(rig, change):
+@pytest.mark.parametrize(
+    "change",
+    [
+        "symlink",
+        "worktree-symlink",
+        "unreadable",
+        "other-project",
+        "moved-root",
+        "removed-root",
+    ],
+)
+async def test_fresh_still_refuses_a_folder_it_cannot_verify(rig, change, monkeypatch):
     """The fallback is for a folder that is gone, nothing else: a saved folder swapped for a
-    link, one another project also uses, or a project root that changed still refuse."""
-    source, folder = await _fresh_source(rig, "outside")
-    if change == "symlink":
-        moved = folder.rename(folder.with_name("moved-outside"))
+    link, one that cannot be read, one another project also uses, or a project root that
+    changed still refuse."""
+    source, folder = await _fresh_source(
+        rig, "worktree" if change == "worktree-symlink" else "outside"
+    )
+    if change in ("symlink", "worktree-symlink"):
+        moved = folder.rename(folder.with_name("moved-saved"))
         folder.symlink_to(moved, target_is_directory=True)
+    elif change == "unreadable":
+        import os
+
+        real = os.lstat
+
+        def lstat(path, *args, **kwargs):
+            if Path(path) == folder:
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr("remote_agents.application.services.os.lstat", lstat)
     elif change == "other-project":
         other = replace(source, session_id=SessionId.new(), project_id=OTHER)
         await rig.store.save(other)
@@ -886,8 +910,8 @@ async def test_fresh_still_refuses_a_folder_it_cannot_verify(rig, change):
             rig.authority._project_paths[PROJECT] = checkout(rig.project.with_name("replacement"))
         else:
             del rig.authority._project_paths[PROJECT]
-    with pytest.raises((KeyError, ValueError)):
+    with pytest.raises((KeyError, ValueError, OSError)):
         await rig.service.fresh_folder(source)
-    with pytest.raises((KeyError, ValueError)):
+    with pytest.raises((KeyError, ValueError, OSError)):
         await rig.service.fresh_successor(source.session_id, rig.project)
     assert len(rig.terminal.argv) == 1

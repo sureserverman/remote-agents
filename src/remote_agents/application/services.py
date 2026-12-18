@@ -104,6 +104,18 @@ from remote_agents.ports.worktree_store import WorktreeStore, WorktreeUnavailabl
 
 _LOG = logging.getLogger(__name__)
 
+
+def _missing(path: Path) -> bool:
+    """Whether nothing is at `path`, not even a link. Only "not found" counts: a path that
+    cannot be read (permissions, a stale mount) raises `OSError`, which every Fresh surface
+    reports, rather than being taken for gone and replaced by the project folder."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    return False
+
+
 #: How long a stop will wait for the console to step out of the way before destroying anyway.
 #: Short on purpose, and for DEC-030's reason applied to a different caller: a console that has
 #: not answered in this long is wedged, and waiting on it is how a display takes a stop with it.
@@ -521,13 +533,13 @@ class SessionService:
         )
         if worktree is not None:
             path = worktree.path
-            return path if worktree.removed_at is not None or not os.path.lexists(path) else None
+            return path if worktree.removed_at is not None or _missing(path) else None
         folder = (
             None
             if self._folder_bindings is None
             else await self._folder_bindings.folder_for(source.session_id)
         )
-        return folder if folder is not None and not os.path.lexists(folder) else None
+        return folder if folder is not None and _missing(folder) else None
 
     async def fresh_folder(self, source: SessionRecord) -> Path:
         """Resolve the recorded launch folder and refuse a moved project root.
@@ -664,6 +676,7 @@ class SessionService:
                 # and a launch claim. Rebind only after validating the existing pair.
                 if (
                     not await self._store.idempotency_key_claimed(f"fresh-session:{replacement}")
+                    or await self.gone_folder(existing) is not None
                     or existing.project_id != source.project_id
                     or existing.profile_id != source.profile_id
                     or await self.fresh_folder(existing) != folder

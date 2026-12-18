@@ -1,9 +1,9 @@
 """The owner's live OpenCode pane reads IDLE once its turn is over, whatever plugins draw.
 
 Read only: it captures the pane, as `pane_idle` does (styled, with its title), and never types.
-The pane is found by its process on the service's `remote-agents` socket, never by a session
-name (a bare target can reach another pane). It waits up to 20 minutes for a running turn to
-end, and skips when no OpenCode pane runs.
+The panes are found by their process on the service's `remote-agents` socket, never by a session
+name (a bare target can reach another pane). It waits up to 20 minutes for one of them to
+end its turn, and skips when no OpenCode pane runs.
 """
 
 from __future__ import annotations
@@ -44,16 +44,18 @@ def test_the_live_opencode_pane_reads_idle_once_its_turn_is_over() -> None:
     if not panes:
         pytest.skip("BLOCKED: no OpenCode pane is running")
     descriptor = next(d for d in provider_descriptors() if str(d.profile_id) == "opencode")
-    pane = panes[0]
-    seen: list[PaneState] = []
+    # Every OpenCode pane, until one reads IDLE: the first may be legitimately mid-turn.
+    seen: dict[str, list[PaneState]] = {pane: [] for pane in panes}
     deadline = time.monotonic() + _WAIT
     while True:
-        capture = _tmux("capture-pane", "-p", "-e", "-t", pane)
-        title = _tmux("display", "-p", "-t", pane, "#{pane_title}").rstrip("\n")
-        state = classify(capture, descriptor, title)
-        seen.append(state)
-        if state is PaneState.IDLE or time.monotonic() >= deadline:
+        for pane in panes:
+            capture = _tmux("capture-pane", "-p", "-e", "-t", pane)
+            title = _tmux("display", "-p", "-t", pane, "#{pane_title}").rstrip("\n")
+            seen[pane].append(classify(capture, descriptor, title))
+        if any(states[-1] is PaneState.IDLE for states in seen.values()):
+            break
+        if time.monotonic() >= deadline:
             break
         time.sleep(5)
     # Before 0.85.1 an idle pane under a footer plugin read UNKNOWN, and this never ended IDLE.
-    assert seen[-1] is PaneState.IDLE, seen
+    assert any(states[-1] is PaneState.IDLE for states in seen.values()), seen

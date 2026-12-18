@@ -639,3 +639,18 @@ def test_opencode_rows_under_the_box_are_not_ignored_without_its_footer_row() ->
     unanchored = "\n".join(line.replace("ctrl+p commands", "") for line in screen.split("\n"))
 
     assert classify(unanchored, _descriptor("opencode")) is not PaneState.IDLE
+
+
+def test_opencode_box_quoted_in_the_transcript_is_not_the_composer_in_use() -> None:
+    """A box and footer row quoted above (an agent printing a capture) must not match in place
+    of the real box: that one holds a typed draft, so the screen is COMPOSING, never IDLE."""
+    screen = (_PANES / "opencode" / "idle_plan_footer.txt").read_text(encoding="utf-8")
+    lines = screen.split("\n")
+    box = next(i for i, line in enumerate(lines) if line.lstrip().startswith("┃"))
+    footer = next(i for i, line in enumerate(lines) if "ctrl+p commands" in line)
+    quoted = [f"     {line.strip()}" for line in lines[box : footer + 1]]
+    drafted = lines[box:]
+    drafted[0] = "  ┃  typed but not sent"
+    composed = "\n".join(lines[:4] + quoted + lines[4:box] + drafted)
+
+    assert classify(composed, _descriptor("opencode")) is PaneState.COMPOSING

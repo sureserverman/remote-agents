@@ -8,6 +8,9 @@ a regular session and silently answers it wrongly for a worktree one.
 **A gone worktree has no folder.** Marked removed, or deleted by hand, the answer is None and
 never the project folder: the session was given its own folder to keep its work out of the
 main checkout, and falling back would put the agent exactly there (`WORKTREE_REMOVED`).
+The one exception is a fresh conversation, which carries nothing of the old one:
+`SessionService.fresh_folder` offers the project folder when this answer's folder is gone
+(DEC-168).
 
 A session bound to a folder outside its project -- a rollover successor started where its
 predecessor's handoff writer reported working (DEC-131) -- works in that folder, and once it is

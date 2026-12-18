@@ -174,14 +174,17 @@ def descriptor(
         # on 2.6.4: `busy_plan_footer.txt`, `idle_plan_footer.txt`) draws its rows under the
         # footer row and squeezes `esc interrupt` out of it. So the box may have any rows under
         # it once OpenCode's own footer row (`ctrl+p commands`) comes first: rows below that
-        # are a plugin's. And busy is also the footer's left slot holding the spinner (`■`/`⬝`
-        # frames, or `[⋯]` with animations off): OpenCode draws it there only while a turn
-        # runs, and the working folder there otherwise (its `prompt.footer.status` slot).
+        # are a plugin's -- but never another box's bottom, so a box quoted in the transcript
+        # above cannot match in place of the one in use. And busy is also the footer's left
+        # slot holding the spinner (`■`/`⬝` frames, or `[⋯]` with animations off): OpenCode
+        # draws it there only while a turn runs, and the working folder there otherwise (its
+        # `prompt.footer.status` slot). Only those frames were measured: under a footer plugin,
+        # a busy state drawing other glyphs there would read IDLE.
         composer=ComposerScreen(
             composer=(
                 r"^(?P<draft>(?:[ \t]*┃[^\n]*\n)*?)[ \t]*┃[ \t]+\S+ · [^\n]*\n"
                 r"[ \t]*╹▀+[^\n]*"
-                r"(?:(?:\n[^\n]*){0,4}|\n[^\n]*ctrl\+p commands[^\n]*(?:\n[^\n]*)*)\Z"
+                r"(?:(?:\n[^\n]*){0,4}|\n[^\n]*ctrl\+p commands[^\n]*(?:\n(?![ \t]*╹▀)[^\n]*)*)\Z"
             ),
             placeholders=(r'Ask anything… ".*"',),
             busy=(
