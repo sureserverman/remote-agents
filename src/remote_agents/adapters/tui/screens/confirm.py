@@ -105,6 +105,8 @@ from, and it is the same place the bot gets it (`telegram/service.py`, `_detail_
 
 from __future__ import annotations
 
+import segno
+from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -119,6 +121,8 @@ from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_TITLE,
     OPENCODE_PAIRING_GRANT_NOTE,
     OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
+    OPENCODE_PAIRING_QR_TOO_SMALL,
+    OPENCODE_PAIRING_SCAN_NOTE,
     OPENCODE_PAIRING_SCOPE,
     OPENCODE_PAIRING_STATE_NOTES,
     OPENCODE_PAIRING_TITLE,
@@ -652,6 +656,32 @@ class OpenCodePairingActionModal(ModalScreen[PairingAction | None]):
         self.dismiss(None)
 
 
+#: Exact black and white, not ANSI names a terminal theme may remap: a camera needs contrast.
+_QR_DARK = "#000000"
+_QR_LIGHT = "#ffffff"
+#: The quiet zone the QR specification asks for, in modules, drawn light on every side.
+_QR_BORDER = 4
+
+
+def pairing_qr(url: str) -> Text:
+    """`url` as a QR code, two modules to a character cell with upper half blocks."""
+    matrix = segno.make(url, error="m", micro=False).matrix
+    size = len(matrix)
+
+    def dark(row: int, column: int) -> bool:
+        return 0 <= row < size and 0 <= column < size and bool(matrix[row][column])
+
+    drawn = Text(no_wrap=True, overflow="crop")
+    for row in range(-_QR_BORDER, size + _QR_BORDER, 2):
+        for column in range(-_QR_BORDER, size + _QR_BORDER):
+            top = _QR_DARK if dark(row, column) else _QR_LIGHT
+            bottom = _QR_DARK if dark(row + 1, column) else _QR_LIGHT
+            drawn.append("\u2580", style=f"{top} on {bottom}")
+        drawn.append("\n")
+    drawn.rstrip()
+    return drawn
+
+
 class OpenCodePairingLinkModal(ModalScreen[None]):
     """Show an OpenCode pairing link once, then forget it.
 
@@ -672,9 +702,59 @@ class OpenCodePairingLinkModal(ModalScreen[None]):
         super().__init__()
         self._link: PairingLink | None = link
         self._remote = remote
+        # An internet link exists to reach a phone, and a terminal under tmux cannot hand
+        # text to one: a QR code the phone's camera reads is the way across.
+        self._qr: Text | None = None if pairing_link_is_local(link.url) else pairing_qr(link.url)
 
     def compose(self) -> ComposeResult:
         yield Static(self.rendered_link(), id="opencode-pairing-link", markup=False)
+        if self._qr is not None:
+            yield Static("", id="opencode-pairing-qr-note", markup=False)
+            yield Static(self._qr, id="opencode-pairing-qr", markup=False)
+
+    def on_mount(self) -> None:
+        self._fit_qr()
+
+    def on_resize(self, _event: events.Resize) -> None:
+        self._fit_qr()
+
+    def _fit_qr(self) -> None:
+        """Show the QR only whole: a cropped code does not scan, and nothing here scrolls.
+
+        Any key dismisses this screen and tmux takes the mouse, so a code taller or wider than
+        the pane could never be brought into view. Too small, it says so instead, and zooming
+        the pane redraws it whole while the link is still valid.
+        """
+        if self._qr is None or not self.is_mounted:
+            return
+        # Before the first Resize the size can read 0x0; the too-small note shows for that
+        # instant and `on_resize` corrects it.
+        width, height = self.size
+        needed_width, needed_height = self._qr_needs(width)
+        fits = needed_width <= width and needed_height <= height
+        self.query_one("#opencode-pairing-qr", Static).display = fits
+        self.query_one("#opencode-pairing-qr-note", Static).update(
+            OPENCODE_PAIRING_SCAN_NOTE
+            if fits
+            else OPENCODE_PAIRING_QR_TOO_SMALL.format(columns=needed_width, rows=needed_height)
+        )
+
+    def _qr_needs(self, width: int) -> tuple[int, int]:
+        """Columns and rows the whole screen needs at `width` to show the QR uncropped.
+
+        The text above it is measured by wrapping it as it will be drawn, word by word, not
+        estimated by length: one row short is a cropped code. One row of margin on top.
+        """
+        if self._qr is None:
+            return 0, 0
+        lines = self._qr.plain.split("\n")
+        wrap_width = max(width, 1)
+
+        def rows(text: str) -> int:
+            return len(Text(text).wrap(self.app.console, wrap_width))
+
+        text_rows = rows(self.rendered_link()) + rows(OPENCODE_PAIRING_SCAN_NOTE)
+        return len(lines[0]), len(lines) + text_rows + 1
 
     def rendered_link(self) -> str:
         if self._link is None:
@@ -710,6 +790,7 @@ class OpenCodePairingLinkModal(ModalScreen[None]):
 
     def _forget(self) -> None:
         self._link = None
+        self._qr = None
 
 
 class HostPairingCodeModal(ModalScreen[None]):
