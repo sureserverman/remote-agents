@@ -606,3 +606,38 @@ def test_a_cursor_draft_that_ends_in_the_hints_words_keeps_them() -> None:
     typed = re.sub(r"^  → .*$", "  → press ctrl+c to stop", screen, count=1, flags=re.MULTILINE)
 
     assert composer_draft(typed, _descriptor("cursor")) == "press ctrl+c to stop"
+
+
+#: OpenCode 2.6.4 under a footer plugin (a plan-progress status line), captured 2026-12-18 from
+#: a live pane and given neutral text: the plugin draws its rows under OpenCode's own footer row
+#: (`ctrl+p commands`), and that row's left slot holds the spinner while a turn runs -- the
+#: `esc interrupt` hint beside it shrinks away -- and the working folder, truncated to `…`, once
+#: it is over.
+_PLAN_FOOTER = ("idle_plan_footer", "busy_plan_footer", "busy_plan_footer_dim")
+
+
+@pytest.mark.parametrize("name", _PLAN_FOOTER)
+def test_opencode_reads_its_screen_under_a_footer_plugin(name: str) -> None:
+    screen = (_PANES / "opencode" / f"{name}.txt").read_text(encoding="utf-8")
+
+    assert classify(screen, _descriptor("opencode")) is _expected("opencode", name)
+
+
+def test_opencode_reads_the_still_spinner_of_a_session_without_animations_as_busy() -> None:
+    """With animations off OpenCode draws `[⋯]` where the spinner would be (2.6.4's footer)."""
+    screen = (_PANES / "opencode" / "busy_plan_footer.txt").read_text(encoding="utf-8")
+    still = screen.replace("■■■■■⬝⬝", "[⋯]    ", 1)
+    assert still != screen
+
+    assert classify(still, _descriptor("opencode")) is PaneState.BUSY
+
+
+def test_opencode_rows_under_the_box_are_not_ignored_without_its_footer_row() -> None:
+    """Only rows under OpenCode's own footer row are a plugin's: without that row, a box with
+    many lines under it is not known to be the composer in use."""
+    screen = (_PANES / "opencode" / "idle_plan_footer.txt").read_text(encoding="utf-8")
+    unanchored = "\n".join(
+        line.replace("ctrl+p commands", "") for line in screen.split("\n")
+    )
+
+    assert classify(unanchored, _descriptor("opencode")) is not PaneState.IDLE

@@ -169,13 +169,25 @@ def descriptor(
         # `╹▀▀▀`, whose last inner line is the agent/model line (`Build · <model>`); its text lines
         # are the draft. The empty box stays drawn while a turn runs, so busy is the footer's
         # `esc interrupt`.
+        #
+        # Since 2.x a footer plugin (the owner's plan-progress status line, measured 2026-12-18
+        # on 2.6.4: `busy_plan_footer.txt`, `idle_plan_footer.txt`) draws its rows under the
+        # footer row and squeezes `esc interrupt` out of it. So the box may have any rows under
+        # it once OpenCode's own footer row (`ctrl+p commands`) comes first: rows below that
+        # are a plugin's. And busy is also the footer's left slot holding the spinner (`■`/`⬝`
+        # frames, or `[⋯]` with animations off): OpenCode draws it there only while a turn
+        # runs, and the working folder there otherwise (its `prompt.footer.status` slot).
         composer=ComposerScreen(
             composer=(
                 r"^(?P<draft>(?:[ \t]*┃[^\n]*\n)*?)[ \t]*┃[ \t]+\S+ · [^\n]*\n"
-                r"[ \t]*╹▀+[^\n]*(?:\n[^\n]*){0,4}\Z"
+                r"[ \t]*╹▀+[^\n]*"
+                r"(?:(?:\n[^\n]*){0,4}|\n[^\n]*ctrl\+p commands[^\n]*(?:\n[^\n]*)*)\Z"
             ),
             placeholders=(r'Ask anything… ".*"',),
-            busy=(r"^[ \t]*\S+[ \t]+esc interrupt",),
+            busy=(
+                r"^[ \t]*\S+[ \t]+esc interrupt",
+                r"^[ \t]*╹▀+[^\n]*\n[ \t]*(?:[■⬝]{2,}|\[⋯\])",
+            ),
             dialogs=(
                 r"△ Permission required",
                 r"Allow once +(?:Allow always|Always allow) +Reject",

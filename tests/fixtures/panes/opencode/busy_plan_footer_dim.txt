@@ -1,0 +1,44 @@
+   Example session one     Example session two     Example session three  +
+     Example reply line from the agent.
+
+     Build · DeepSeek V4.1 Flash 1214 · 10m 44s · 290.0 tok/s
+
+     ↳ General finished · Example review
+
+     + 16 commands, 13 thoughts, 1 tool
+
+     Example reply line from the agent.
+     Example reply line from the agent.
+
+     Build · DeepSeek V4.1 Flash 1214 · 1m 43s · 309.9 tok/s
+
+     ↳ General finished · Example review
+
+     Example reply line from the agent.
+
+     Example reply line from the agent.
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · DeepSeek V4.1 Flash 1214 Ollama Cloud · high
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ⬝⬝⬝⬝⬝⬝⬝⚙ 2026-01-03-ex-     ↓ 1 shell · 556.2K (53%) · $0.51 · 99.8% cache · $0.12 sub  ctrl+p commands
+          feature-plan-one
+          ▐███████████████░░░░
+          ░▌ 3/4 (75%)
+          ⚙ sub-02-release
+          ▐███████████████████
+          █▌ 10/10 (100%) ·
+          S2/2 ◆ S2 gate ↻1/2
+          ⚙ 2026-01-02-small-
+          fixes-one
+          ▐███████████████████
+          █▌ 6/6 (100%) ◌
+          close-out pending
+          ⚙ 2026-01-01-ex-
+          plan-name
+          ▐███████████████████
+          █▌ 25/25 (100%) ◌
+          close-out pending
+
