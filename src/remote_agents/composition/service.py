@@ -34,8 +34,6 @@ from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.sqlite.worktree_store import SQLiteWorktreeStore
 from remote_agents.adapters.telegram.limit_reset_notifications import LimitResetNotifier
-from remote_agents.adapters.telegram.rollover_notifications import RolloverNotifier
-from remote_agents.adapters.telegram.schedule_notifications import ScheduleNotifier
 from remote_agents.adapters.telegram.service import PrivateBotBoundary
 from remote_agents.adapters.telegram.trust_notifications import TrustNotifier
 from remote_agents.adapters.tmux.profiles import bind_thread_line
@@ -57,6 +55,10 @@ from remote_agents.application.interrupted_resume import (
 from remote_agents.application.limit_lifts import LimitLiftWatcher
 from remote_agents.application.limit_resume import prune_outcomes
 from remote_agents.application.limit_stops import LimitScreenWatcher, LimitStopClassifier
+from remote_agents.application.owner_channel import (
+    OwnerChannels,
+    RelayNotice,
+)
 from remote_agents.application.permission_apply import (
     RETRY_SECONDS,
     PermissionApplyPass,
@@ -259,9 +261,6 @@ class ServiceComposition:
     and sits at the end.
     """
 
-    relay_announcer: Callable[[str, RelayResult], Awaitable[None]] | None = None
-    """What tells the owner a waiting message was delivered (or not), or None to stay silent."""
-
     turn_markers: TurnMarkers | None = None
     """Which sessions' hooks said a turn started (DEC-104), for the fast check, or None where no
     relay is wired."""
@@ -311,9 +310,6 @@ class ServiceComposition:
     schedule can be fired by one process alone.
     """
 
-    schedule_notifier: ScheduleNotifier | None = None
-    """Where the pass's notices go, retried each tick while one is held, or None."""
-
     rollover_pass: RolloverPass | None = None
     """The pass that turns a workflow's handoff into a successor (DEC-115), or None.
 
@@ -326,17 +322,10 @@ class ServiceComposition:
     """The pass that binds a fresh session's thread, or None. The bot's composition only, as
     `rollover_pass` is: one process types into panes unattended, whichever process launched."""
 
-    binding_notifier: object | None = None
-    """Where the binding pass's and the permission pass's notices go, retried each tick while
-    one is held, or None."""
-
     permission_apply: PermissionApplyPass | None = None
     """The pass that sets a launched session's permission preset on its provider's shared
     server, or None. The bot's composition only, as `thread_binder` is: whichever process
     launched, `serve` applies."""
-
-    rollover_notifier: RolloverNotifier | None = None
-    """Where the pass's failure notices go, retried each tick while one is held, or None."""
 
     worktree_cleanup: WorktreeCleanupPass | None = None
     """The pass that removes a merged, ended, unreferenced session worktree (BL-116), or None.
@@ -351,14 +340,8 @@ class ServiceComposition:
     The bot's composition only: it tells the owner on Telegram, and one process per host is
     enough to start agents for it."""
 
-    screen_check_notifier: object | None = None
-    """Where that pass's alert goes, retried after each pass while one is held, or None."""
-
     limit_stop_outcomes: LimitStopOutcomes | None = None
     """What became of each limit stop, pruned once a day after `OUTCOME_RETENTION`, or None."""
-
-    relay_notice_flush: Callable[[], Awaitable[None]] | None = None
-    """Sends the queued-message notices a flood hold kept, on every activity pass (BL-107)."""
 
     drain: Callable[[], Awaitable[None]] | None = None
     """Closes the mutation gate and waits for operations in flight: the one `SessionLocks`
@@ -382,9 +365,12 @@ class ServiceComposition:
 
     The bot's composition only, as `rollover_pass` is: one process launches unattended."""
 
-    restart_notifier: object | None = None
-    """Where the restart notice is held until the bot is attached, flushed beside the periodic
-    tasks until it is sent; None where nothing tells the owner."""
+    channels: OwnerChannels = field(default_factory=OwnerChannels)
+    """Every owner channel wired into this `serve` (ARCH-08): each pass's news goes to its
+    `notice`, and each periodic loop calls its `flush` where it used to resend one notifier's
+    held notices. No channels is a composition that tells nobody, which today means tests.
+
+    Last, with a default, for the reason the fields above are ordered as they are."""
 
 
 @dataclass(frozen=True)
@@ -605,7 +591,7 @@ async def _serve_with_reconciliation(
     # bound to its worktree before anything may judge that folder unreferenced.
     resuming = asyncio.create_task(_resume_after_restart(composition, restart))
     periodic = [resuming, asyncio.create_task(_reconcile_periodically(composition, interval))]
-    if composition.restart_notifier is not None:
+    if composition.restart_resume is not None and composition.channels.channels:
         periodic.append(asyncio.create_task(_flush_restart_notice(composition, resuming)))
     if composition.approval_watcher is not None or composition.activity_directory is not None:
         # A separate task rather than another step inside the reconciliation pass: the two
@@ -846,6 +832,14 @@ async def _close_usage_readers(composition: ServiceComposition) -> None:
         _LOG.debug("usage readers did not close cleanly", exc_info=True)
 
 
+async def _flush_channels(composition: ServiceComposition) -> None:
+    """Have every channel resend what it holds -- never raising into the loop that asked."""
+    try:
+        await composition.channels.flush()
+    except Exception:
+        _LOG.exception("the owner channels could not be flushed")
+
+
 async def _watch_trust_periodically(composition: ServiceComposition, interval: float) -> None:
     """Ask, and amend, on a clock of its own — and never raise into the serving loop."""
     while True:
@@ -924,11 +918,7 @@ async def _fire_schedules_periodically(composition: ServiceComposition, interval
             # One pass, logged. A schedule a pass could not reach stays due and is fired, or
             # reported missed, on a later one.
             _LOG.exception("the schedule pass failed; it will be retried")
-        if composition.schedule_notifier is not None:
-            try:
-                await composition.schedule_notifier.pass_once()
-            except Exception:
-                _LOG.exception("a held schedule notice could not be resent")
+        await _flush_channels(composition)
 
 
 async def _apply_permissions_periodically(composition: ServiceComposition, interval: float) -> None:
@@ -959,11 +949,7 @@ async def _check_screens_periodically(
             raise
         except Exception:
             _LOG.exception("the screen-check pass failed; it will be retried")
-        if composition.screen_check_notifier is not None:
-            try:
-                await composition.screen_check_notifier.pass_once()
-            except Exception:
-                _LOG.exception("a held screen-check notice could not be resent")
+        await _flush_channels(composition)
         await asyncio.sleep(interval)
 
 
@@ -975,11 +961,7 @@ async def _bind_threads_periodically(composition: ServiceComposition, interval: 
             await composition.thread_binder.run_once()
         except Exception:
             _LOG.exception("the thread-binding pass failed; it will be retried")
-        if composition.binding_notifier is not None:
-            try:
-                await composition.binding_notifier.pass_once()
-            except Exception:
-                _LOG.exception("a held unbound notice could not be resent")
+        await _flush_channels(composition)
 
 
 async def _roll_over_periodically(composition: ServiceComposition, interval: float) -> None:
@@ -992,11 +974,7 @@ async def _roll_over_periodically(composition: ServiceComposition, interval: flo
             # One pass, logged. Each state was persisted before its action, so the next pass
             # takes up exactly where this one stopped.
             _LOG.exception("the rollover pass failed; it will be retried")
-        if composition.rollover_notifier is not None:
-            try:
-                await composition.rollover_notifier.pass_once()
-            except Exception:
-                _LOG.exception("a held rollover notice could not be resent")
+        await _flush_channels(composition)
 
 
 async def _watch_worktrees_periodically(
@@ -1639,11 +1617,7 @@ async def _retry_waiting_messages(
     relay = composition.prompt_relay
     if relay is None:
         return
-    if composition.relay_notice_flush is not None:
-        try:
-            await composition.relay_notice_flush()
-        except Exception:
-            _LOG.exception("sending held queued-message notices failed")
+    await _flush_channels(composition)
     finished = dict.fromkeys(
         activity.session_id for activity in activities if activity.kind is ActivityKind.COMPLETED
     )
@@ -1663,11 +1637,8 @@ async def _retry_waiting_messages(
             continue
         if result is not None and result.outcome is RelayOutcome.QUEUED:
             composition.relay_rechecks[session_id] = time.monotonic()
-        if result is not None and composition.relay_announcer is not None:
-            try:
-                await composition.relay_announcer(session_id, result)
-            except Exception:
-                _LOG.exception("announcing a waiting message's delivery failed")
+        if result is not None:
+            await _announce_relayed(composition, session_id, result)
     try:
         await relay.sweep()
     except Exception:
@@ -1683,15 +1654,27 @@ async def _announce_if_dropped(composition: ServiceComposition, session_id: str)
     that is not news. So the queue is asked, not the exception: only a message no longer
     pending is reported, as one that may have been typed.
     """
-    relay, announce = composition.prompt_relay, composition.relay_announcer
-    if relay is None or announce is None:
+    relay = composition.prompt_relay
+    if relay is None:
         return
     try:
         if relay.pending(SessionId.parse(session_id)) is not None:
             return
-        await announce(session_id, RelayResult(RelayOutcome.REFUSED))
+        await composition.channels.notice(
+            RelayNotice(session_id, RelayResult(RelayOutcome.REFUSED))
+        )
     except Exception:
         _LOG.exception("reporting a dropped waiting message for %s failed", session_id)
+
+
+async def _announce_relayed(
+    composition: ServiceComposition, session_id: str, result: RelayResult
+) -> None:
+    """Tell the owner's channels what became of a waiting message -- never raising."""
+    try:
+        await composition.channels.notice(RelayNotice(session_id, result))
+    except Exception:
+        _LOG.exception("announcing a waiting message's delivery failed")
 
 
 async def _check_waiting_turns_periodically(
@@ -1744,11 +1727,7 @@ async def _check_waiting_turns_once(
         if result is None or result.outcome is RelayOutcome.QUEUED:
             continue
         rechecks.pop(session_id, None)
-        if composition.relay_announcer is not None:
-            try:
-                await composition.relay_announcer(session_id, result)
-            except Exception:
-                _LOG.exception("announcing a waiting message's delivery failed")
+        await _announce_relayed(composition, session_id, result)
 
 
 async def _restart_snapshot(composition: ServiceComposition) -> RestartSnapshot | None:
@@ -1821,15 +1800,15 @@ async def _resume_held(restart: RestartResume, snapshot: RestartSnapshot) -> Non
 
 
 async def _flush_restart_notice(composition: ServiceComposition, pass_: asyncio.Task) -> None:
-    """Send the held restart notice once the bot is attached; done once the pass has returned
-    and nothing is held."""
-    notifier = composition.restart_notifier
-    while not pass_.done() or notifier.pending:  # type: ignore[union-attr]
+    """Flush the channels every second while the restart pass runs, and once after it returns.
+
+    The notice is handed over while a channel may not be attached yet (the bot attaches moments
+    after the pass starts), so the channels hold it. What this last flush still finds held is
+    resent by the other loops' flushes -- the binding pass's every three seconds."""
+    while not pass_.done():
         await asyncio.sleep(_RESTART_NOTICE_POLL_SECONDS)
-        try:
-            await notifier.pass_once()  # type: ignore[union-attr]
-        except Exception:
-            _LOG.exception("the held restart notice could not be resent")
+        await _flush_channels(composition)
+    await _flush_channels(composition)
 
 
 async def _reconcile_periodically(composition: ServiceComposition, interval: float) -> None:

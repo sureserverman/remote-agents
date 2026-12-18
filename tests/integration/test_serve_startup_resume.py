@@ -462,8 +462,16 @@ def test_the_bot_composition_wires_the_restart_pass_and_its_notice(tmp_path, mon
     composition, _paths, connection, ui = _composition(tmp_path, monkeypatch)
     try:
         assert composition.restart_resume is not None
-        assert composition.restart_notifier is composition.boundary.restart_notifier
         assert composition.restart_resume.notify is not None
+        # The notice reaches the bot's restart notifier through the channels, arguments intact.
+        told: list[tuple[object, int]] = []
+
+        async def notify(reports: object, unchecked: int) -> None:
+            told.append((reports, unchecked))
+
+        composition.boundary.restart_notifier.notify = notify
+        asyncio.run(composition.restart_resume.notify((), 2))
+        assert told == [((), 2)]
     finally:
         connection.close()
         ui.close()

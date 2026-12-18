@@ -66,9 +66,11 @@ def test_the_bot_composition_wires_the_pass_and_both_surfaces_get_the_book(
         assert composition.boundary.backend.rollovers.rollable == frozenset(
             composition.rollover_pass.adopt_templates
         )
-        # Failures are told through the bot, and a held notice is retried by the loop.
-        assert composition.rollover_notifier is not None
-        assert composition.rollover_notifier is composition.boundary.rollover_notifier
+        # Failures are told through the channels, where the bot's notifier holds a refused one
+        # for the loop's flush.
+        assert composition.rollover_pass._notify == composition.channels.notice
+        assert composition.channels.channels[0].boundary is composition.boundary
+        assert composition.boundary.rollover_notifier is not None
     finally:
         connection.close()
         ui.close()

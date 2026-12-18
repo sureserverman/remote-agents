@@ -34,20 +34,11 @@ _FIELD_PREFIXES = ("telegram", "tui")
 
 _STILL_TIED: tuple[str, ...] = (
     "import remote_agents.adapters.telegram.limit_reset_notifications",
-    "import remote_agents.adapters.telegram.rollover_notifications",
-    "import remote_agents.adapters.telegram.schedule_notifications",
     "import remote_agents.adapters.telegram.service",
     "import remote_agents.adapters.telegram.trust_notifications",
     "name TelegramSecrets",
     "field boundary",
-    "field binding_notifier",
     "field limit_reset_notifier",
-    "field relay_announcer",
-    "field relay_notice_flush",
-    "field restart_notifier",
-    "field rollover_notifier",
-    "field schedule_notifier",
-    "field screen_check_notifier",
     "field trust_notifier",
 )
 

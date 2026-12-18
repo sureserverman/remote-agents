@@ -48,6 +48,7 @@ from agent_panes import (
 from codex_home import retire_codex_home, short_codex_home
 from cursor_generation import RUNS_GROK, cursor_agent_runs_grok
 from native_isolation import codex_command, owner_codex_login
+from owner_channels import recording_channels
 
 from remote_agents.adapters.agents.registry import (
     install_agent_hooks,
@@ -483,9 +484,8 @@ def test_queue_behind_a_real_turn_and_deliver_after_its_stop(agent: str, tmp_pat
             _retry_waiting_messages(
                 SimpleNamespace(
                     prompt_relay=relay,
-                    relay_announcer=announce,
                     relay_rechecks={},
-                    relay_notice_flush=None,
+                    channels=recording_channels(announce=announce),
                 ),
                 activities,
             )
@@ -590,10 +590,9 @@ def test_a_streaming_answer_queues_the_message_until_its_stop(agent: str, tmp_pa
         relay = _relay(agent, session_id, terminal, connection)
         composition = SimpleNamespace(
             prompt_relay=relay,
-            relay_announcer=announce,
             turn_markers=markers,
             relay_rechecks={},
-            relay_notice_flush=None,
+            channels=recording_channels(announce=announce),
         )
         drain_activity(spool)
 
@@ -674,10 +673,9 @@ def test_an_interrupted_turn_releases_its_queued_message(agent: str, tmp_path: P
         relay = _relay(agent, session_id, terminal, connection)
         composition = SimpleNamespace(
             prompt_relay=relay,
-            relay_announcer=announce,
             turn_markers=markers,
             relay_rechecks={},
-            relay_notice_flush=None,
+            channels=recording_channels(announce=announce),
         )
 
         started = asyncio.run(terminal.send_prompt(session_id, _STREAMING_TURN))

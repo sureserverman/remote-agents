@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for
+from owner_channels import recording_channels
 from stop_results import a_clean_stop, a_stop_that_did_not_take, a_verified_force_stop
 from telegram.error import BadRequest, TelegramError
 
@@ -2517,7 +2518,7 @@ async def test_a_finished_activity_retries_that_sessions_waiting_message(tmp_pat
         _SilentReconciler(),
         activity_directory=spool,
         prompt_relay=relay,
-        relay_announcer=announce,
+        channels=recording_channels(announce=announce),
     )
 
     await _watch_activity_once(composition)
@@ -2595,7 +2596,7 @@ def _fast_composition(relay, markers=None, announced=None):
         _SilentTerminal(),
         _SilentReconciler(),
         prompt_relay=relay,
-        relay_announcer=announce,
+        channels=recording_channels(announce=announce),
         turn_markers=markers,
     )
 
@@ -2690,7 +2691,7 @@ async def test_fast_check_retries_a_finished_turn_whose_screen_still_read_busy(t
         _SilentReconciler(),
         activity_directory=spool,
         prompt_relay=relay,
-        relay_announcer=announce,
+        channels=recording_channels(announce=announce),
         turn_markers=_MarkedSessions(),
     )
 
@@ -2818,7 +2819,9 @@ async def test_every_activity_pass_flushes_held_relay_notices() -> None:
     async def flush() -> None:
         flushed.append(True)
 
-    composition = replace(_fast_composition(_WaitingRelay({}), None, []), relay_notice_flush=flush)
+    composition = replace(
+        _fast_composition(_WaitingRelay({}), None, []), channels=recording_channels(flush=flush)
+    )
 
     await _retry_waiting_messages(composition, [])
 

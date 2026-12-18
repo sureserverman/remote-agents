@@ -45,6 +45,7 @@ from remote_agents.adapters.sqlite.standing_notification_store import (
 )
 from remote_agents.adapters.sqlite.trust_notifications import SQLiteTrustNotificationStore
 from remote_agents.adapters.telegram import FRONTEND
+from remote_agents.adapters.telegram.channel import TelegramChannel
 from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.adapters.tmux.screen_check import (
     JsonScreenCheckLedger,
@@ -57,6 +58,13 @@ from remote_agents.application.interrupted_resume import resume_checks
 from remote_agents.application.limit_lifts import LimitLiftWatcher
 from remote_agents.application.limit_resume import LimitResume
 from remote_agents.application.limit_stops import LimitScreenWatcher, LimitStopClassifier
+from remote_agents.application.owner_channel import (
+    BindingNotice,
+    OwnerChannels,
+    PermissionNotice,
+    RestartNotice,
+    ScreenCheckResolved,
+)
 from remote_agents.application.prompt_relay import PromptRelay
 from remote_agents.application.reconcile import ReconciliationService, SessionLocks
 from remote_agents.application.rollover import rollover_notice_settled
@@ -276,6 +284,9 @@ def _private_boundary(
         message_relay=relay,
         relayable=frozenset(profile_composers(descriptors)),
     )
+    # The owner's channels (ARCH-08): every pass below tells them its news through `notice`,
+    # and the serve loop resends what they hold through `flush`.
+    channels = OwnerChannels((TelegramChannel(boundary, secrets),))
     limit_stops = SQLiteLimitStopStore(connection)
     # Beside the rollover pass that waits on it. Runs whether or not rollover is switched on: a
     # handoff the owner asks for by hand needs the binding as much.
@@ -285,7 +296,7 @@ def _private_boundary(
         terminal=terminal,
         descriptors=descriptors,
         activity_directory=paths.activity_directory,
-        notify=None if boundary.binding_notifier is None else boundary.binding_notifier.notify,
+        notify=lambda record: channels.notice(BindingNotice(record)),
     )
     # Beside the binder it follows: a preset is applied to a thread the binder has named, and
     # automatic work waits on both.
@@ -295,20 +306,14 @@ def _private_boundary(
         descriptors=descriptors,
         activity_directory=paths.activity_directory,
         binder=thread_binder,
-        notify=(
-            None
-            if boundary.binding_notifier is None
-            else boundary.binding_notifier.notify_permissions
-        ),
+        notify=lambda record, reason: channels.notice(PermissionNotice(record, reason)),
     )
     # The fire pass (DEC-114): launches through the one session use case, types through the
-    # terminal's guarded send, and tells the owner through the boundary's notifier. Wired only
-    # where the backend manages schedules, which `compose_backend` always does in production.
+    # terminal's guarded send, and tells the owner through the channels. Wired only where the
+    # backend manages schedules, which `compose_backend` always does in production.
     schedule_pass = (
         None
-        if backend.schedules is None
-        or backend.sessions is None
-        or boundary.schedule_notifier is None
+        if backend.schedules is None or backend.sessions is None
         else SchedulePass(
             SQLiteScheduleStore(connection),
             launch=backend.sessions.launch,
@@ -321,7 +326,7 @@ def _private_boundary(
             ),
             limit_stopped=limit_stopped_in(store, limit_stops),
             working=still_working_in(store, turn_markers),
-            notify=boundary.schedule_notifier.notify,
+            notify=channels.notice,
             zone=host_zone,
         )
     )
@@ -353,8 +358,6 @@ def _private_boundary(
         trust_notifier=boundary.trust_notifier,
         limit_reset_notifier=boundary.limit_reset_notifier,
         prompt_relay=relay,
-        relay_announcer=boundary.announce_relayed,
-        relay_notice_flush=boundary.flush_relay_notices,
         drain=locks.drain,
         turn_markers=turn_markers,
         hook_roster=backend.sessions.announce_sessions,
@@ -409,7 +412,6 @@ def _private_boundary(
             retire_only=profiles_keeping_a_draft(descriptors),
         ),
         schedule_pass=schedule_pass,
-        schedule_notifier=boundary.schedule_notifier,
         # The same outcome rows the lift watcher writes, pruned daily by the service (BL-111).
         limit_stop_outcomes=limit_stops,
         # The rollover pass (DEC-115), built beside the loop that runs it. Wired only where the
@@ -417,7 +419,6 @@ def _private_boundary(
         # the switch, read afresh each pass, keeps workflow rollovers idle until the owner turns
         # it on. A note rollover is walked whatever it says: the owner's press asked for it.
         thread_binder=thread_binder,
-        binding_notifier=boundary.binding_notifier,
         # The screen check (2026-12-06): each new agent version is started in a throwaway home
         # with no login and its screens read; the alert is the bot's own notice.
         screen_check_pass=ScreenCheckPass(
@@ -429,10 +430,9 @@ def _private_boundary(
             checker=TmuxScreenChecker(paths.state_directory / "screen-checks"),
             ledger=JsonScreenCheckLedger(paths.state_directory / "screen-checks.json"),
             own_version=__version__,
-            notify=boundary.screen_check_notifier.notify,
-            resolve=boundary.screen_check_notifier.resolve,
+            notify=channels.notice,
+            resolve=lambda profile: channels.notice(ScreenCheckResolved(profile)),
         ),
-        screen_check_notifier=boundary.screen_check_notifier,
         permission_apply=permission_apply,
         rollover_pass=(
             None
@@ -449,11 +449,7 @@ def _private_boundary(
                 project_paths=projects.paths,
                 adopt_templates=adopt_templates(descriptors),
                 note_rollable=profiles_that_roll_over_with_a_note(descriptors),
-                notify=(
-                    None
-                    if boundary.rollover_notifier is None
-                    else boundary.rollover_notifier.notify
-                ),
+                notify=channels.notice,
                 # The same gate `drain` shuts (DEC-046), held across each persist-and-act.
                 operation=locks.operation,
                 worktrees=worktrees.store,
@@ -463,7 +459,6 @@ def _private_boundary(
                 refresh_projects=projects.add_new_projects,
             )
         ),
-        rollover_notifier=boundary.rollover_notifier,
         # The worktree cleanup (BL-116), here and nowhere else: `serve` alone removes folders,
         # through the same git boundary and rows the launches use, inside the gate `drain`
         # shuts (DEC-046).
@@ -505,8 +500,8 @@ def _private_boundary(
                     SessionFolders(projects.paths, worktrees.store, worktrees.folders).folder_for,
                 ),
                 enabled=_restart_resume_switch(config.path or paths.config_path),
-                notify=(
-                    None if boundary.restart_notifier is None else boundary.restart_notifier.notify
+                notify=lambda reports, unchecked: channels.notice(
+                    RestartNotice(reports, unchecked)
                 ),
                 stopping=lambda: locks.draining,
                 # The nudge waits for the resumed session's permissions (OD-2).
@@ -515,7 +510,7 @@ def _private_boundary(
                 lock_path=config.database_path.with_name("restart-resume.lock"),
             )
         ),
-        restart_notifier=boundary.restart_notifier,
+        channels=channels,
     )
 
 

@@ -250,8 +250,17 @@ def test_the_service_composition_runs_the_binding_pass_and_tells_the_owner(
     binder = composition.thread_binder
     assert isinstance(binder, ThreadBinder)
     assert binder._hooks == {"codex": "codex"}
-    assert isinstance(composition.binding_notifier, BindingNotifier)
-    assert binder._notify == composition.binding_notifier.notify
+    # The binder tells the owner through the channels, and the bot's binding notifier takes it.
+    notifier = composition.boundary.binding_notifier
+    assert isinstance(notifier, BindingNotifier)
+    told: list[object] = []
+
+    async def notify(record: object) -> None:
+        told.append(record)
+
+    notifier.notify = notify
+    asyncio.run(binder._notify("record"))
+    assert told == ["record"]
     # Each automatic typer waits on the permission pass, which waits on the binder first.
     ready = composition.permission_apply.wait_ready
     assert composition.permission_apply._bound == binder.wait_bound
@@ -301,7 +310,14 @@ async def test_the_permission_pass_is_wired_beside_the_binder(tmp_path, monkeypa
     assert apply_pass._unbound is not None
     # The owner is told through the bot's own notifier, and a rollover's successor is left to
     # the rollover; the console learns from the store.
-    assert apply_pass._notify == composition.binding_notifier.notify_permissions
+    told: list[tuple[object, str]] = []
+
+    async def notify_permissions(record: object, reason: str) -> None:
+        told.append((record, reason))
+
+    composition.boundary.binding_notifier.notify_permissions = notify_permissions
+    await apply_pass._notify("record", "refused")
+    assert told == [("record", "refused")]
     assert apply_pass._told_elsewhere is not None
     from remote_agents.application.permission_apply import PermissionFailureWatch
 
@@ -1748,7 +1764,7 @@ def test_the_bot_composition_wires_the_screen_check_pass(tmp_path: Path, monkeyp
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.adapters.sqlite.migrations import MIGRATIONS
     from remote_agents.adapters.tmux.screen_check import JsonScreenCheckLedger, TmuxScreenChecker
-    from remote_agents.application.screen_checks import ScreenCheckPass
+    from remote_agents.application.screen_checks import ScreenCheckAlert, ScreenCheckPass
     from remote_agents.bootstrap import _private_boundary
     from remote_agents.config import AppConfig, load_secrets
     from remote_agents.production import ProductionPaths
@@ -1783,5 +1799,16 @@ def test_the_bot_composition_wires_the_screen_check_pass(tmp_path: Path, monkeyp
     assert checks._ledger._path == paths.state_directory / "screen-checks.json"
     assert checks._own_version == __version__
     notifier = composition.boundary.screen_check_notifier
-    assert composition.screen_check_notifier is notifier
-    assert checks._notify == notifier.notify and checks._resolve == notifier.resolve
+    told: list[tuple[str, object]] = []
+
+    async def notify(alert: object) -> None:
+        told.append(("notify", alert))
+
+    async def resolve(profile: str) -> None:
+        told.append(("resolve", profile))
+
+    notifier.notify, notifier.resolve = notify, resolve
+    alert = object.__new__(ScreenCheckAlert)
+    asyncio.run(checks._notify(alert))
+    asyncio.run(checks._resolve("codex"))
+    assert told == [("notify", alert), ("resolve", "codex")]

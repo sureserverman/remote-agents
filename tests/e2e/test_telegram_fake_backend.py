@@ -14,6 +14,7 @@ from uuid import UUID
 import pytest
 from backends import FakeHostRemoteControl, SessionUseCaseDouble, backend_for
 from fake_telegram import FakeChat
+from owner_channels import recording_channels
 from stop_results import (
     a_clean_stop,
     a_reader_for,
@@ -3240,9 +3241,8 @@ async def test_relay_queue_then_finished_sends(tmp_path) -> None:
         await _retry_waiting_messages(
             SimpleNamespace(
                 prompt_relay=relay,
-                relay_announcer=boundary.announce_relayed,
                 relay_rechecks={},
-                relay_notice_flush=None,
+                channels=recording_channels(announce=boundary.announce_relayed),
             ),
             [finished],
         )

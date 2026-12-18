@@ -48,6 +48,7 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
+from owner_channels import recording_channels
 
 from live.test_restart_resume_live import (
     _answer_trust,
@@ -241,9 +242,8 @@ class _Migration(_Process):
 
         self._relay_composition = SimpleNamespace(
             prompt_relay=self.relay,
-            relay_notice_flush=None,
             relay_rechecks={},
-            relay_announcer=announce,
+            channels=recording_channels(announce=announce),
         )
 
     async def drain(self) -> None:

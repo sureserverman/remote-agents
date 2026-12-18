@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from owner_channels import recording_channels
 
 from remote_agents.adapters.agents.registry import (
     activity_source_of,
@@ -1160,7 +1161,9 @@ async def test_the_screen_check_pass_waits_then_repeats_and_survives_a_failure()
             self.flushes += 1
 
     checks, notifier = _Pass(), _Notifier()
-    composition = SimpleNamespace(screen_check_pass=checks, screen_check_notifier=notifier)
+    composition = SimpleNamespace(
+        screen_check_pass=checks, channels=recording_channels(flush=notifier.pass_once)
+    )
     task = asyncio.create_task(_check_screens_periodically(composition, 0.2, 0.01))
     try:
         await asyncio.sleep(0.1)
@@ -1204,7 +1207,7 @@ async def test_a_stopping_service_cancels_the_running_screen_check() -> None:
             self.cancelled = True
 
     checks = _Pass()
-    composition = SimpleNamespace(screen_check_pass=checks, screen_check_notifier=None)
+    composition = SimpleNamespace(screen_check_pass=checks, channels=recording_channels())
     task = asyncio.create_task(_check_screens_periodically(composition, 0, 3600))
     async with asyncio.timeout(5):
         await checks.running.wait()
