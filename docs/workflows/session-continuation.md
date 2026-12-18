@@ -296,6 +296,12 @@ F6 operates on the agent displayed in the console. Telegram’s **Fresh session�
 project, profile and recorded working folder. A fresh conversation inherits that folder
 and the effective permissions shown in the confirmation. The operator supplies the first conversational command.
 
+When the recorded folder no longer exists — a removed worktree, or a deleted folder outside
+the project — the confirmation names it as gone and offers the verified project folder
+instead. The fresh conversation then starts there. A recorded folder that still exists but
+fails the folder check, for example one replaced by a link, is still refused. So is a project
+whose registered folder changed. Resuming the same conversation still refuses a missing folder.
+
 A stable replacement identity lets repeated confirmations recover a launch across console
 restarts. The console displays and focuses the replacement and checks for an empty ready
 prompt before requesting an idle-only graceful close of the named original. A changed
