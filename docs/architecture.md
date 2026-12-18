@@ -65,13 +65,18 @@ tests in `tests/architecture/`.
 
 ## ARCH-B1 — one `Backend`, and both frontends receive it
 
-`application/backend.py: Backend` is a frozen, slotted dataclass carrying twenty-one fields
-(DEC-046), in declaration order:
-`sessions`, `projects`, `conversations`, `catalogue`, `refresh_catalogue`, `profiles`,
-`capture`, `activity_feed`, `usage`, `limits`, `close_usage_readers`, `host_remote_control`,
-`claude_remote_control_default`, `claude_limits_source`, `cursor_limits_source`,
-`resume_after_limit`, `early_reset_notice`, `auto_rollover`, `state_events`, `schedules`, `rollovers`,
-`max_label_length`.
+`application/backend.py: Backend` is a frozen, slotted dataclass carrying these fields
+(DEC-046), in declaration order, as derived from the type on 2026-12-18:
+`sessions`, `permission_presets`, `projects`, `conversations`, `catalogue`,
+`refresh_catalogue`, `profiles`, `capture`, `activity_feed`, `usage`, `git_summary`,
+`shared_server`, `limits`, `close_usage_readers`, `last_words`, `mark_at`,
+`forget_usage_records`, `pane_reconnect`, `host_pairing`, `host_remote_control`,
+`limits_sources`, `remote_control_defaults`, `resume_after_limit`, `early_reset_notice`,
+`auto_rollover`, `resume_interrupted`, `state_events`, `schedules`, `rollovers`,
+`unbound_watch`, `permission_failures`, `max_label_length`.
+`tests/architecture/test_frontends_share_one_backend.py` pins the count; read it there, not
+here. *(This list gave a count of twenty-one, and still named four provider fields ARCH-10
+removed, until 2026-12-18: the third drift of the kind the next sentences describe.)*
 (It read "nine" and omitted
 `usage` before `limits` was added beside it; a count in prose next to the list it counts is a
 second copy to keep agreeing, and this one had already drifted. **It then drifted a second
@@ -99,20 +104,11 @@ ARCH-02 violation the checker fails on (DEC-015), and the mistake is not hypothe
 `bootstrap.LocalRuntime` used to be typed against a Telegram wizard type and hand it to the
 local surface, which converted it back.
 
-**Seven fields are typed `object | None` today, deliberately and temporarily** — `sessions`,
-`projects`, `conversations`, `host_remote_control`, `claude_remote_control_default`,
-`claude_limits_source` and `state_events`. They name their real types only in their docstrings
-(`application.services.SessionService`, `application.project_admin.ProjectCreationService`,
-the conversation service, and for the four later ones a port protocol each); naming them in the
-annotations would be correct and would pull the whole port graph into every module that reads a
-`Backend`, including both frontends' test doubles. The field docstrings say this is for one
-release. Read `Backend` as documented rather than as annotated on those seven.
-
-*This said "Three" and named the first three until 2026-09-17.* The four newer ones each carry
-a docstring reading *"Typed `object` for the reason `sessions` is"* — the same deliberate and
-temporary case, so the omission was drift rather than scoping, and it renewed the "for one
-release" promise silently every time a field was added. Derive the set instead of counting it:
-`ast.unparse` the annotation of each `Backend` field and take those containing `object`.
+**Every field names its type (ARCH-09).** Seven fields were typed `object | None` for a
+release that lasted from 2026-09 to 2026-12, their real types only in docstrings. They name
+their classes now, imported under `TYPE_CHECKING` so that reading a `Backend` loads no more of
+the port graph than before. The project runs no type checker; three tests stand in for one
+(see ARCH-09 below).
 
 **Optionality is a record of what a process wired, not a licence to skip wiring.** The bot's
 boundary has always answered "that is unavailable" rather than failing to start — at thirteen
@@ -136,17 +132,19 @@ a backend missing `sessions` or `projects`. Nothing anywhere probes for a capabi
 any more — absence is a declared field checked as `is None`, which is what
 `tests/architecture/test_frontends_share_one_backend.py` rule 2 exists to keep true.
 
-**One field's value lives in the operator's file rather than in the composition.**
-`claude_limits_source` (a `ports.limits_source` port) decides whether the service reads the
-owner's Claude credential and calls Anthropic on a timer, so its value is
+**One field's values live in the operator's file rather than in the composition.** Each
+entry of `limits_sources` (ARCH-10) holds a `ports.limits_source` port. Claude's decides
+whether the service reads the owner's Claude credential and calls Anthropic on a timer, so its
+value is
 `limits.claude_limits_source` in `config.toml` — `"status-line"` | `"usage-api"`, default
 `"status-line"`, optional in the schema the way `claude_context_window` is (DEC-087/DEC-088).
 `config.write_limits_key(path, "claude_limits_source", value)` is the **one** writer, called by
-the Settings row and by nothing else; `read_claude_limits_source` is the **total** reader, which
+the Settings row's port and by nothing else (Cursor's and OpenCode's switches write their own
+keys the same way); `read_claude_limits_source` is the **total** reader, which
 answers the default rather than raising on a file that never mentions the key. `AppConfig`
 records the path it was loaded from and the compositions read the switch back from that file on
-every account read, so a flip needs no restart and no recompose — the field on `Backend` is the
-port, not a value captured at composition time. That is the distinction to keep: every other
+every account read, so a flip needs no restart and no recompose — the entry on `Backend` holds
+the port, not a value captured at composition time. That is the distinction to keep: every other
 field here is what a process *wired*, and this one is where a process *looks*.
 
 ## ARCH-B2 — composed once per process, not once globally
@@ -490,6 +488,62 @@ The trust question (DEC-047) and the early-reset news (DEC-097) are watches the 
 channel owns, not notices. So are the three passes that delete messages that are over: their
 clocks are the old loops' (binding 3 s, rollover 30 s, screen check 3600 s), and `flush` runs
 a notifier's pass only when it holds something.
+
+## ARCH-09 — a typed `Backend`
+
+Every `Backend` field names its type. A field typed `object` told a frontend author nothing:
+they read the docstring, guessed, and nothing checked the guess. The classes a field names come
+from `application/`, `ports/` or `domain/`, never an adapter (ARCH-02), and are imported under
+`TYPE_CHECKING`. A fresh interpreter importing `application/backend.py` loads the same project
+modules it did before the annotations (pinned).
+
+The project runs no type checker (ruff only). Three tests stand in for one:
+
+1. `tests/architecture/test_backend_fields_name_their_types.py`: no field's annotation holds
+   the bare name `object`, and each names a class from an allowed package.
+2. `tests/integration/test_composition_lifecycle.py::test_what_composition_wires_into_each_backend_field_meets_its_annotation`:
+   what `serve` and the console wire into each field is what its annotation says.
+3. `tests/architecture/test_frontends_call_what_backend_declares.py`: every
+   `backend.<field>.<member>` a frontend writes, and every `<local>.<member>` on a local bound
+   from a field, names a member the field's class declares.
+
+**What the third cannot see**: a field passed as an argument and used under a parameter name,
+a field kept on an attribute, a member reached by `getattr`, and a field whose annotation is
+not one class. Those are the cost of standing in for a checker with three tests.
+
+## ARCH-10 — declared provider settings
+
+A provider's Settings rows are declared by its vertical and reach both surfaces through two
+`Backend` fields keyed by profile id. Adding a provider with a switch adds entries, never a
+field, and no frontend edit.
+
+- **Declared on the descriptor.** `ports/provider_descriptor.py: LimitsSourceSpec` holds a
+  limits switch's title, labels, cycle, config key, default, and the value that asks first,
+  with its question and confirm label. `RemoteControlDefaultSpec` holds a stored Remote
+  Control default's title and the port factory. Each vertical declares its own
+  (`adapters/agents/<provider>/limits_source.py: LIMITS_SOURCE`,
+  `adapters/agents/claude/remote_control_default.py: REMOTE_CONTROL_DEFAULT`). Claude, OpenCode
+  and Cursor declare a limits switch; Claude alone declares a Remote Control default.
+- **Carried on `Backend`.** `limits_sources: Mapping[ProfileId, LimitsSourceSetting]` and
+  `remote_control_defaults: Mapping[ProfileId, RemoteControlDefaultSetting]`
+  (`application/provider_settings.py`), in registry order. `compose_backend` builds one entry
+  per declaring descriptor. A limits port is `composition/limits_source.ConfigChoiceSetting`
+  over the spec's key in the file the config was loaded from. A Remote Control port is the
+  same object `SessionService` reads at launch. Empty is a host with no such switch, and
+  draws no row; there is no "unavailable" row for a switch nobody declared.
+- **Drawn by both surfaces.** The bot's Settings and the console's Settings each draw one row
+  per entry, with the spec's words, and one handler serves every limits row, told apart by
+  profile id. The bot keeps the callback action strings v0.84.2 minted for the three known
+  switches, so a Settings message sent before the upgrade still answers; a new switch mints
+  `settings.limits.<config key>.ask` / `.set`.
+- **Checked.** `tests/architecture/test_backend_names_no_provider.py`: no field name holds a
+  profile id or hook name the registry declares.
+  `tests/frontend_contract/test_provider_settings_surfaces.py`: a profile id no frontend
+  names, with its own words and question, gets its row on both surfaces.
+
+Config keys and the named config readers keep their provider names: they are the operator's
+file. **The cost**: the Remote Control default and the limits switch stay two capabilities,
+not one general "provider setting"; a third kind of setting would be a third mapping.
 
 ## The process model — one `serve`, three pane processes, two SQLite files
 

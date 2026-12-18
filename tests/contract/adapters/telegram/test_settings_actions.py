@@ -44,7 +44,7 @@ class FakeClaudeDefault:
     """A scripted `ports.remote_control_default.RemoteControlDefaultPort`.
 
     Shaped like the port rather than like the Claude adapter beneath it, because that is what
-    `Backend.claude_remote_control_default` carries and all a surface may assume. It keeps the
+    an entry of `Backend.remote_control_defaults` carries and all a surface may assume. It keeps the
     port's two observable contracts -- a read answers a state and never raises, a write lands
     where the next read will see it -- so a screen exercising this fake exercises the real
     shape, and it records its calls in order so a test can tell a read from a write.
@@ -87,11 +87,10 @@ class _NoSessions(SessionUseCaseDouble):
 def _bot(claude: object | None, codex: object | None) -> PrivateBotBoundary:
     """A boundary wired with exactly the two capabilities this screen renders.
 
-    `claude_remote_control_default` arrives through `replace` rather than through
-    `backend_for`. That was once because the helper had no parameter for it and editing shared
-    support belonged to another task; since 2026-09-15 it has one, and this call is simply not
-    worth rewriting -- a field set on the frozen dataclass afterwards is the same composition
-    either way. New call sites should prefer the parameter.
+    Claude's stored default arrives through `replace` rather than through `backend_for`, as
+    the one entry of `remote_control_defaults` (ARCH-10). A field set on the frozen dataclass
+    afterwards is the same composition either way; new call sites should prefer the
+    parameter.
     """
     bot = build_private_bot(
         OWNER, CHAT, backend=backend_for(sessions=_NoSessions(), host_remote_control=codex)
