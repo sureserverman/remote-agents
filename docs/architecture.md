@@ -429,6 +429,65 @@ session once, in its own conversation, and nudges the ones that were mid-turn.
 - `Backend.resume_interrupted` (`ports.restart_resume_setting`) is the Settings row's port on
   both surfaces. `serve` does not read it: it reads the file itself, toward off.
 
+## ARCH-08 — owner channels
+
+`serve` is an engine with owner channels wired into it. The engine is
+`composition/service.py`: `compose_service(config, connection, paths, *, ui_connection,
+channels)` builds every pass, and `_serve_with_reconciliation` runs them. A channel is a
+frontend that runs inside `serve`. Today there is one, the Telegram bot.
+
+**The engine names no frontend.** `composition/service.py` imports no
+`remote_agents.adapters.telegram` or `remote_agents.adapters.tui` module, no `telegram` or
+`textual` package, and no `TelegramSecrets`. Two tests check it.
+`tests/architecture/test_the_engine_names_no_frontend.py` reads the module's source for such
+imports and for notifier fields, and starts a fresh interpreter that imports the module and
+lists the frontend modules it loaded; the answer must be empty. The source read cannot see a
+transitive import, so the interpreter check is the one that would catch
+`composition/tui.py` loading `remote_agents.adapters.tui` at module scope. That is why
+`composition/tui.py` imports the TUI's `FRONTEND` inside `local_context`.
+
+**A channel is wired by a builder.** A builder is a `Callable[[EngineParts], OwnerChannel]`.
+`EngineParts` is what a builder may read: `config`, `paths`, `descriptors`, `backend`,
+`terminal`, `store`, `relay`, `connection` and `ui_connection`. The engine builds each of
+those once, then calls every builder with the same parts, so every channel gets the one
+`Backend` (DEC-046). `composition/telegram.py: telegram_channel(secrets, *, runner)` is the
+Telegram builder: it checks the bot's capability claim against `parts.backend` and builds the
+bot over the parts, composing nothing the engine has. `_private_boundary` is
+`compose_service` with that one builder, and `bootstrap._serve` calls it.
+
+**The contract.** `application/owner_channel.py: OwnerChannel` has eleven members:
+
+- `name`, and `run()`, which serves the owner until stopped; `serve` ends when a channel's
+  `run` returns.
+- `refresh_catalogue()`, before the first screen is drawn, and `store_changed()`, when the
+  watched store changes.
+- `deliver(activities)`, each activity pass's observations.
+- `notice(notice)`, one pass's news. `OwnerNotice` has eight kinds: `FireReport`,
+  `RolloverReport`, `ScreenCheckAlert`, `BindingNotice`, `PermissionNotice`, `RestartNotice`,
+  `ScreenCheckResolved` and `RelayNotice`. A notice carries the report; the channel words it
+  (DEC-043).
+- `flush()` resends what a refused send left held, and `holding()` says whether anything is
+  still held. The restart flush runs while the restart pass runs or any channel holds a
+  notice.
+- `retire_line(...)` and `line_settled(...)`, for the limit-lift pass: retire the line
+  `deliver` drew for one stop, and ask whether it has reached the owner.
+- `watches()`, the passes the channel owns, for the engine to put on their clocks.
+
+`OwnerChannels` is the fan-out the engine holds. It calls each channel in wiring order. A call
+that raises in one channel is logged, naming it, and the next channel is still called. `run`
+is the exception: one channel's `run` ending or raising stops the others, and a raise
+propagates, so a crash ends `serve` with an error systemd restarts. `retire_line` and
+`line_settled` answer done only when every channel does, and a channel that raises counts as
+not done. With no channel wired, every pass still runs
+(`tests/integration/test_engine_channels.py`).
+
+**What stays the channel's.** Each Telegram notifier keeps its held list, its flood gate and
+its wording (DEC-044); `ActivityNotifier` is reached through `deliver` unchanged (DEC-049).
+The trust question (DEC-047) and the early-reset news (DEC-097) are watches the Telegram
+channel owns, not notices. So are the three passes that delete messages that are over: their
+clocks are the old loops' (binding 3 s, rollover 30 s, screen check 3600 s), and `flush` runs
+a notifier's pass only when it holds something.
+
 ## The process model — one `serve`, three pane processes, two SQLite files
 
 The processes that *serve* the owner all open the same **domain** database file and refuse to
@@ -444,7 +503,8 @@ diagnostics rather than surfaces, which is the line — `doctor --history` reads
 content* and is confined for that reason, in a comment that says so at `bootstrap.py:1285`.
 
 - **`remote-agents serve`** — one process. It holds one long-lived connection and runs the
-  Telegram bot, the reconciler, the Codex approval watcher and the activity poller over it.
+  engine over it: the reconciler, the Codex approval watcher, the activity poller and every
+  other pass. The owner channels run inside it (ARCH-08); today that is the Telegram bot.
 - **`remote-agents pane <name>`** — one process per console pane. `PANE_NAMES` is
   `("projects", "sessions", "feed")` and the parser's `choices` is keyed off it, so the count
   is three and cannot drift from `PANE_SURFACES`. A Textual app owns a terminal, so the
