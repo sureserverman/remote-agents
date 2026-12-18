@@ -1983,6 +1983,12 @@ def test_what_composition_wires_into_each_backend_field_meets_its_annotation(
     from remote_agents.production import ProductionPaths
 
     monkeypatch.delenv("TMUX", raising=False)
+    # Host pairing is composed only where an agent that declares it is installed; this host
+    # may have none (CI has no OpenCode), and the exact count below would then miss it. A
+    # stand-in keeps the wiring under test on every host, as in the test above.
+    monkeypatch.setattr(
+        "remote_agents.composition.tui.profile_pairing", lambda *_args, **_kwargs: object()
+    )
     paths = ProductionPaths.for_home(composed_home)
     config = load_config(_config_file(composed_home, paths))
     connection = open_database(tmp_path / "sessions.sqlite3")
