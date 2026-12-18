@@ -61,7 +61,6 @@ from remote_agents.adapters.tui.screens.base import ChoiceScreen, GatheredSelect
 from remote_agents.adapters.tui.screens.confirm import (
     ConfirmScreen,
     HostPairingCodeModal,
-    HostRemoteControlConfirmModal,
     HostRemoteControlDirectionModal,
     OpenCodePairingActionModal,
     OpenCodePairingConfirmModal,
@@ -227,9 +226,6 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
     ResumeConversationsScreen: lambda: ResumeConversationsScreen(_PROJECT, "claude", _PAGE),
     ConfirmScreen: lambda: ConfirmScreen("Stop it?", "Stop"),
     ForceConfirmModal: lambda: ForceConfirmModal.for_record(_record()),
-    HostRemoteControlConfirmModal: lambda: HostRemoteControlConfirmModal.for_direction(
-        RemoteControlState.ACTIVE
-    ),
     HostRemoteControlDirectionModal: lambda: HostRemoteControlDirectionModal(
         (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE)
     ),

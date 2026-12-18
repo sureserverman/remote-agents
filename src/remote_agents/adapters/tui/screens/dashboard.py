@@ -56,7 +56,6 @@ from remote_agents.adapters.tui.screens.base import (
     row_width,
     status_classes,
 )
-from remote_agents.adapters.tui.screens.confirm import HostRemoteControlConfirmModal
 from remote_agents.adapters.tui.screens.feed import FeedRegion
 from remote_agents.adapters.tui.screens.launch import ProfilesScreen, ProjectsScreen
 from remote_agents.adapters.tui.screens.resume import advance_to_resume_profiles
@@ -1431,17 +1430,19 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         return pair_available(status)
 
     async def confirm_host_remote_control(self) -> None:
-        """Re-read the machine, offer the one open direction, and issue only on a `True`.
+        """Re-read the machine and act in the one open direction, on the press (DEC-169, OD-19).
 
         Shaped after `SessionDetailScreen.confirm_remote_control` and guarded for the same
-        reasons: the guard is held across the re-read *and* the whole modal, so an Escape
-        landing mid-read cannot pop this screen out from under a question already on its way,
-        and it is released before the call that takes it itself.
+        reasons: the guard is held across the re-read and any direction chooser, so an Escape
+        landing mid-read cannot pop this screen out from under it, and it is released before
+        the call that takes it itself. What each direction costs is drawn on the Settings row
+        that offers the same toggle and on the direction chooser (`HOST_DIRECTION_CAUTIONS`);
+        this key is that row's shortcut, so it asks nothing either.
 
         **DEC-052 is satisfied by construction rather than by a mitigation.** That decision is
         about a mutating key acting on whichever row the cursor happens to be on; this key
-        reads no row at all. Its subject is the machine, it is fixed before the question is
-        asked, and the modal names the direction it is asking about.
+        reads no row at all. Its subject is the machine, and the direction is fixed by a fresh
+        read before anything is issued.
 
         **The direction comes from a fresh read, not from the drawn line.** The line is up to
         one reload old, and a direction taken from it would be a decision made against a
@@ -1490,16 +1491,6 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
                 if picked is None:
                     return
                 chosen = picked
-            try:
-                confirmed = await self.tui.ask_to_confirm(
-                    HostRemoteControlConfirmModal.for_direction(chosen)
-                )
-            except Exception as error:
-                _LOG.exception("the host Remote Control confirmation could not be shown")
-                self.announce(f"The confirmation could not be shown: {error} Nothing was changed.")
-                return
-            if not confirmed:
-                return
         await self.tui.set_host_remote_control(chosen, self)
 
     async def populate(self) -> None:

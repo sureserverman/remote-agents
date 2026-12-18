@@ -75,6 +75,25 @@ HOST_REMOTE_CONTROL_LABELS: dict[RemoteControlState, str] = {
     RemoteControlState.INACTIVE: "Remote Control off",
 }
 
+#: What each direction costs, said on the screen that offers it, before the press: the toggle
+#: acts on one press (DEC-169, amending DEC-033), so this is the only warning there is. Both
+#: surfaces read this one table (DEC-091); it was two copies kept in step by hand, the bot's
+#: and the terminal's confirmation. The off wording was measured on 2026-09-03: the daemon is
+#: replaced, an attached pane is not killed, and what it loses is the conversation (DEC-071).
+#: The on wording follows codex-cli 0.162.1 restarting the daemon on every toggle (BL-037).
+HOST_DIRECTION_CAUTIONS: dict[RemoteControlState, str] = {
+    RemoteControlState.ACTIVE: (
+        "Turning it on enrols the whole machine with the relay. The Codex daemon restarts, so "
+        "Codex sessions already running reconnect but lose the conversation they are in. "
+        "Restart one your phone cannot reach afterwards."
+    ),
+    RemoteControlState.INACTIVE: (
+        "Turning it off unenrols the whole machine, so a paired phone stops reaching any Codex "
+        "session on it. The daemon restarts, so an attached Codex session loses the "
+        "conversation it is in; the pane itself survives."
+    ),
+}
+
 #: What the fact itself is called. Named for the provider because the subject is the host:
 #: an owner who already knows the Claude pane toggle would otherwise read a bare "Remote
 #: Control" as that one, and act on the wrong machine-versus-pane assumption.

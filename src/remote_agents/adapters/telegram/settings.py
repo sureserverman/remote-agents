@@ -21,6 +21,7 @@ from remote_agents.application.early_reset_setting import (
 )
 from remote_agents.application.errors import DuplicateCommandError
 from remote_agents.application.host_remote_control import (
+    HOST_DIRECTION_CAUTIONS,
     HOST_REMOTE_CONTROL_LABELS,
     HOST_REMOTE_CONTROL_TITLE,
     OPENCODE_PAIRING_GRANT_NOTE,
@@ -164,36 +165,6 @@ _HOST_CONNECTION_EXPLANATIONS: dict[HostConnection, str] = {
 `UNREACHABLE` names the missing program on purpose. Before this member existed the surface
 rendered "errored" for a host where `codex` was simply not installed, and an owner could
 press the toggle forever without ever being told that.
-"""
-
-_HOST_DIRECTION_CAUTIONS: dict[RemoteControlState, str] = {
-    RemoteControlState.ACTIVE: (
-        # What turning it on costs the sessions already running, stated where the owner is
-        # guaranteed to be looking. This was the launch-order rule (a pane started while the
-        # daemon was down stayed embedded and invisible), until codex-cli 0.162.1 was measured
-        # starting the daemon on every launch and restarting it on every toggle (BL-037,
-        # `docs/acceptance-2026-10-codex-enable-race.md`). Must say what the terminal's
-        # confirmation says (DEC-007); the two move together by hand.
-        "This enrols the whole machine with the relay. The codex daemon restarts, so codex "
-        "sessions already running reconnect but lose the conversation they are in. Restart "
-        "one your phone cannot reach afterwards."
-    ),
-    RemoteControlState.INACTIVE: (
-        # Measured on 2026-09-03 rather than reasoned about, after two earlier wordings got
-        # it wrong in opposite directions: the daemon is replaced, the attached pane is not
-        # killed, and what it loses is the conversation. Must say the same thing the
-        # terminal's confirmation says (DEC-007) -- and no test pins that, so the two move
-        # together by hand. See BL-040 for why the feature is not being built on further.
-        "This unenrols the whole machine, so a paired phone stops reaching any codex session "
-        "on it. The daemon restarts, so an attached codex session loses the conversation it "
-        "is in; the pane itself survives."
-    ),
-}
-"""What the confirmation warns about: the subject is the machine, not one pane.
-
-The pane toggle's confirmation says "this uses only the verified Claude interaction", which is
-a statement about a keystroke into one session. Nothing about that reassurance is true here,
-and reusing its shape would have been the whole mistake this screen exists to avoid.
 """
 
 
@@ -460,11 +431,18 @@ class SettingsScreens(ScreenActions):
         out whether it still will not take.
         """
         directions = host_remote_control_directions(status)
+        # One press acts (DEC-169, OD-19): each direction button is the change itself, a
+        # one-shot token, and what it costs is said here, above it, before the press.
         buttons = tuple(
             Button(
                 f"{_REMOTE_EMOJI} {HOST_REMOTE_CONTROL_LABELS[direction]}",
-                self._callback("host.remote", direction.value),
+                self._callback("host.remote.confirm", direction.value, mutation=True),
             )
+            for direction in directions
+        )
+        cautions = "".join(
+            f"\n\n<b>{escape(HOST_REMOTE_CONTROL_LABELS[direction])}</b>: "
+            f"{escape(HOST_DIRECTION_CAUTIONS[direction])}"
             for direction in directions
         )
         # Pairing sits behind its own predicate rather than beside the directions: a code
@@ -481,7 +459,7 @@ class SettingsScreens(ScreenActions):
         return self._message(
             f"<b>{escape(HOST_REMOTE_CONTROL_TITLE)}</b>\n"
             f"<code>{self._host_reading(status)}</code>\n"
-            f"{escape(_HOST_CONNECTION_EXPLANATIONS[status.connection])}",
+            f"{escape(_HOST_CONNECTION_EXPLANATIONS[status.connection])}{cautions}",
             (buttons,) if buttons else (),
             back=self._callback("settings.section", "remote"),
             back_label="‹ Back to Remote Control",
@@ -494,40 +472,13 @@ class SettingsScreens(ScreenActions):
             return self._host_unavailable()
         return self._host_remote_screen(await control.status())
 
-    async def _host_remote_control_confirm_reply(self, entity_id: str) -> RenderedMessage:
-        """Ask before the machine changes.
-
-        The entity is a direction and nothing else: this screen names no session, which is the
-        whole structural difference from the pane toggle (`_remote_control_press`) and the
-        reason the two are siblings rather than one function with an optional session in it.
-        """
-        control = self.backend.host_remote_control
-        if control is None:
-            return self._host_unavailable()
-        direction = _host_direction(entity_id)
-        if direction is None:
-            return self._message("That Remote Control request is incomplete.")
-        label = HOST_REMOTE_CONTROL_LABELS[direction]
-        return self._message(
-            f"<b>{escape(label)}?</b>\n{escape(_HOST_DIRECTION_CAUTIONS[direction])}",
-            (
-                (
-                    Button(
-                        label,
-                        self._callback("host.remote.confirm", entity_id, mutation=True),
-                    ),
-                ),
-                (Button("Cancel", self._callback("host.remote.open", "host")),),
-            ),
-        )
-
     async def _host_remote_control_act_reply(
         self, entity_id: str, token: str, message_id: int
     ) -> dict[str, object]:
         """Flip this machine once, for this exact press, and draw what it now reads.
 
-        **The token is the idempotency key.** It is minted fresh by the confirmation screen
-        that drew this button, so each press carries its own -- which matters more here than
+        **The token is the idempotency key.** It is minted fresh by the host screen that drew
+        this button, so each press carries its own -- which matters more here than
         for the pane: a toggle that ends in a broken reading has still burned its key, so a
         reused one would make the retry unavailable rather than merely redundant.
 
@@ -955,7 +906,9 @@ class SettingsScreens(ScreenActions):
         if action == "host.remote.open":
             return _reply_arguments(await self._host_remote_control_reply())
         if action == "host.remote":
-            return _reply_arguments(await self._host_remote_control_confirm_reply(entity_id))
+            # The question an older bot drew a button for. The direction buttons act now
+            # (DEC-169), so this one shows the screen that carries them, and changes nothing.
+            return _reply_arguments(await self._host_remote_control_reply())
         if action == "host.remote.confirm":
             return await self._host_remote_control_act_reply(entity_id, token, message_id)
         if action == "settings.resume_after_limit":

@@ -118,6 +118,7 @@ from textual.widgets.option_list import Option
 
 from remote_agents.adapters.tui.model import _CANCEL
 from remote_agents.application.host_remote_control import (
+    HOST_DIRECTION_CAUTIONS,
     HOST_REMOTE_CONTROL_LABELS,
     HOST_REMOTE_CONTROL_TITLE,
     OPENCODE_PAIRING_GRANT_NOTE,
@@ -333,74 +334,6 @@ class ForceConfirmModal(ConfirmScreen):
         )
 
 
-class HostRemoteControlConfirmModal(ConfirmScreen):
-    """Ask before changing **this machine's** host Remote Control, not a pane's.
-
-    The sibling above confirms a direction for one live Claude pane. This confirms a
-    direction for the host: there is no session in the question, because there is no session
-    in the subject. That is why it is a separate class rather than the same one with an
-    optional record — a record that is sometimes meaningful is a field every reader has to
-    ask about, which is the same argument `HostRemoteControlCommand` makes for itself.
-
-    **The title is the application's, and so is each direction's word.** `HOST_REMOTE_CONTROL_TITLE`
-    names the provider on purpose: an owner who already knows the Claude pane toggle would
-    otherwise read a bare title as that one and act on the wrong machine-versus-pane
-    assumption. `HOST_REMOTE_CONTROL_LABELS` **was** the pane toggle's table by identity until
-    2026-09-11 and is now its own; restating either here would still recreate the drift
-    DEC-007 ended, which is why this reads from the table rather than spelling a word.
-
-    **Deliberately not in `ALL_CONFIRMS`.** Every arrangement in
-    `tests/unit/adapters/tui/test_confirm_modals.py` is keyed by a session-detail row and a
-    policy read against a `SessionRecord`, and this modal has neither, so registering it
-    would mean inventing an arrangement that describes nothing. The one guarantee that sweep
-    exists to hold — the abort resting under the cursor — is inherited from `ConfirmScreen`
-    by construction and asserted directly in
-    `tests/unit/adapters/tui/test_tui_host_remote_control.py`.
-    """
-
-    position = "HOST_REMOTE_CONTROL_MODAL"
-    question = f"Change {HOST_REMOTE_CONTROL_TITLE} for this machine?"
-    confirm_key = "host-remote-control-confirm"
-    confirm_label = "Yes, change it"
-
-    @classmethod
-    def for_direction(cls, desired: RemoteControlState) -> HostRemoteControlConfirmModal:
-        """The question for one direction, named in both the prompt and the confirm row.
-
-        Naming it on the row as well as in the prompt is `for_change`'s reasoning applied to
-        a wider blast radius: the row is what the owner reads while the cursor is next to it,
-        and this one does not change what a single agent can be driven from — it changes
-        whether the phone can reach *every* Codex session on this host.
-        """
-        label = HOST_REMOTE_CONTROL_LABELS[desired]
-        effect = (
-            # What turning it on costs the sessions already running, in the one place an owner
-            # is guaranteed to read it. This was the launch-order rule, until codex-cli 0.162.1
-            # was measured starting the daemon on every launch and restarting it on every
-            # toggle (BL-037). Says what the bot's confirmation says (DEC-007).
-            "The Codex daemon restarts, so Codex sessions already running reconnect but "
-            "lose the conversation they are in. Restart one your phone cannot reach after."
-            if desired is RemoteControlState.ACTIVE
-            # Third wording, and the first one measured rather than reasoned. It said
-            # "sessions already running keep going" (false), then "may be disconnected when
-            # it restarts" (overstated). Running the drill on a standalone install settled
-            # it: the daemon IS replaced, the attached pane is NOT killed -- same pid, live
-            # prompt -- but it comes back reporting "This conversation is unavailable", and
-            # that is durable. The cost is the conversation, not the session. DEC-071.
-            else (
-                "This machine stops answering the phone. The daemon restarts, so an "
-                "attached codex session loses the conversation it is in; the pane itself "
-                "survives."
-            )
-        )
-        return cls(
-            f"{HOST_REMOTE_CONTROL_TITLE}: {label}?\n"
-            "This applies to the whole machine, not to one session.\n"
-            f"{effect}",
-            confirm_label=f"Yes, {label.casefold()}",
-        )
-
-
 class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):
     """Ask *which* direction, where the policy declines to say which way the host is set.
 
@@ -411,13 +344,12 @@ class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):
     (DEC-007), not because the terminal wanted another screen. The parity contract is what
     found the gap: the terminal used to decline here, and declining is a smaller set.
 
-    It chooses; it does not act. The direction it returns goes on to the ordinary
-    confirmation, which is what keeps "the toggle is confirmed" true on both surfaces
-    however many directions were open -- the same two steps the bot takes.
+    The chosen row acts, with no further question (DEC-169): each direction's row is
+    preceded by what it costs (`HOST_DIRECTION_CAUTIONS`), so the warning is read before the
+    press, as on the bot's host screen, whose direction buttons act the same way.
 
     **Not in `ALL_CONFIRMS`, and no `position`.** That registry is swept for a resting row
-    that mutates, and nothing here mutates: this screen returns a choice and the confirmation
-    after it is what stands in front of the change.
+    that mutates; this screen's resting row is Cancel, and its caller issues the change.
     """
 
     position = ""
@@ -444,8 +376,13 @@ class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):
         # matter most here. The note on `ConfirmScreen.compose` says so in those words.
         with Vertical(id="dialog"):
             explained = self._explanation or "This machine's setting could not be read."
+            cautions = "\n".join(
+                f"{HOST_REMOTE_CONTROL_LABELS[direction]}: {HOST_DIRECTION_CAUTIONS[direction]}"
+                for direction in self._directions
+            )
             yield Static(
-                f"{HOST_REMOTE_CONTROL_TITLE}\n{explained}\nChoose the direction to assert.",
+                f"{HOST_REMOTE_CONTROL_TITLE}\n{explained}\n{cautions}\n"
+                "Choose the direction to assert; it changes at once.",
                 id="status",
                 markup=False,
             )

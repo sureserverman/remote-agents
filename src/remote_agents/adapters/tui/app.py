@@ -2307,8 +2307,17 @@ class RemoteAgentsTui(App[AttachRequest | None]):
 
         Beside `ask_to_confirm` and awaited the same way, because it has the same hazard:
         the caller is a screen handler on its own pump (DEC-068), never a binding body.
+
+        **Through `_ask`, as its OpenCode sibling is.** A bare `push_screen_wait` here drew
+        the chooser and then raised `NoActiveWorker` (a handler is not a worker), so the row
+        the owner chose acted on nothing. A cancelled worker is no choice.
         """
-        return await self.push_screen_wait(HostRemoteControlDirectionModal(directions, explanation))
+        try:
+            return await self._ask(HostRemoteControlDirectionModal(directions, explanation)).wait()
+        except WorkerCancelled:
+            return None
+        except WorkerFailed as failure:
+            raise failure.error from None
 
     async def ask_for_opencode_pairing_action(
         self, reading: PairingReading, actions: tuple[PairingAction, ...]
@@ -2373,7 +2382,14 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             return
         finally:
             self.set_busy(False)
-        await self.push_screen_wait(HostPairingCodeModal(code))
+        # Through `_ask`, for the reason `ask_for_host_direction` gives: a bare
+        # `push_screen_wait` drew the code and then raised out of the handler.
+        try:
+            await self._ask(HostPairingCodeModal(code)).wait()
+        except WorkerCancelled:
+            return
+        except WorkerFailed as failure:
+            raise failure.error from None
 
     async def set_host_remote_control(
         self, desired: RemoteControlState, screen: DashboardScreen | SettingsScreen
@@ -2388,7 +2404,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
 
         The sibling above re-reads a record and re-checks a policy against it. There is no
         record here — the subject is the host — so what stands in for that mitigation is the
-        re-read `confirm_host_remote_control` makes immediately before asking, and the
+        re-read `confirm_host_remote_control` makes immediately before acting, and the
         service's own fail-closed contract underneath: a boundary that will not answer comes
         back as a *reading* rather than as a traceback, so a failed toggle still leaves the
         line saying something true.
@@ -2396,9 +2412,9 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         **A fresh idempotency key per press, minted here rather than carried in.** A press
         that ends in an UNREACHABLE reading has still burned its key — `set_state`'s docstring
         says so — and a key reused across two presses would have the second refused as
-        "already handled" for something that demonstrably did not happen. Reachable only
-        after the modal answered `True`, which is what makes "one command per deliberate
-        press" a property rather than a hope.
+        "already handled" for something that demonstrably did not happen. Reachable once per
+        press (DEC-169: no question stands before it), and the busy guard below is what makes
+        "one command per deliberate press" a property rather than a hope.
 
         The busy guard is taken here rather than at the caller, for the reason
         `set_remote_control`'s docstring records paying for twice: a rule every *entry* has to

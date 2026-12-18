@@ -88,7 +88,6 @@ from remote_agents.adapters.tui.preferences import (
 )
 from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
 from remote_agents.adapters.tui.screens.confirm import (
-    HostRemoteControlConfirmModal,
     OpenCodePairingConfirmModal,
 )
 
@@ -112,6 +111,8 @@ from remote_agents.application.early_reset_setting import (
     next_early_reset_notice,
 )
 from remote_agents.application.host_remote_control import (
+    HOST_DIRECTION_CAUTIONS,
+    HOST_REMOTE_CONTROL_LABELS,
     OPENCODE_PAIRING_SCOPE,
     OPENCODE_PAIRING_STATE_NOTES,
     OPENCODE_PAIRING_TITLE,
@@ -434,7 +435,7 @@ class SettingsScreen(ChoiceScreen):
                     for setting in backend.remote_control_defaults.values()
                     if setting.profile_id in self._remote_defaults
                 ),
-                (_CODEX_ROW, self._host_status.line()),
+                (_CODEX_ROW, self._codex_row_line()),
                 (_OPENCODE_ROW, self._opencode_pairing.line()),
                 (_PERMISSIONS_ROW, self._permissions.line()),
                 *(
@@ -826,18 +827,43 @@ class SettingsScreen(ChoiceScreen):
             else:
                 self.announce(f"{title} could not be changed; it is still {word}.")
 
-    async def confirm_codex_remote_control(self) -> None:
-        """Re-read the daemon, offer the direction its reading opens, and issue only on `True`.
+    def _codex_row_line(self) -> str:
+        """The Codex row: its reading, then what the press it offers costs (DEC-169).
 
-        Shaped after `DashboardScreen.confirm_host_remote_control` and reaching the same policy,
-        the same modal and the same one command issuer, so the two positions cannot disagree
-        about what a press does. What is not shared is the body: the dashboard's version belongs
+        The toggle acts on one press, so the warning a confirmation used to carry is drawn
+        here, under the row, before the press -- for the one direction the drawn reading
+        opens, or for both where it opens both. With no reading yet both are drawn: the press
+        re-reads before acting, and whichever way it then goes was warned of.
+        """
+        line = self._host_status.line()
+        reading = self._host_status.value
+        directions = (
+            host_remote_control_directions(reading)
+            if reading is not None
+            else tuple(HOST_DIRECTION_CAUTIONS)
+        )
+        return "\n".join(
+            [line]
+            + [
+                f"{HOST_REMOTE_CONTROL_LABELS[direction]}: {HOST_DIRECTION_CAUTIONS[direction]}"
+                for direction in directions
+            ]
+        )
+
+    async def confirm_codex_remote_control(self) -> None:
+        """Re-read the daemon and act in the direction its reading opens, on the press.
+
+        One press acts (DEC-169, OD-19): the row itself carries what each direction costs
+        (`HOST_DIRECTION_CAUTIONS`, drawn under it), so nothing is asked after the press.
+        Shaped after `DashboardScreen.confirm_host_remote_control` and reaching the same policy
+        and the same one command issuer, so the two positions cannot disagree about what a
+        press does. What is not shared is the body: the dashboard's version belongs
         to a key on a pane that draws the line, this one belongs to a row, and the plan's scope
         for this task is the new screen rather than a refactor of the one that shipped.
 
-        The guard is held across the re-read *and* the whole modal, so an escape landing
-        mid-read cannot pop this screen out from under a question already on its way, and it is
-        released before the call that takes the guard itself.
+        The guard is held across the re-read and any direction chooser, so an escape landing
+        mid-read cannot pop this screen out from under it, and it is released before the call
+        that takes the guard itself.
 
         **The direction comes from the fresh read, not from the drawn row**, which may be as
         old as the last time this screen was opened. Where the policy opens *two* directions --
@@ -876,16 +902,6 @@ class SettingsScreen(ChoiceScreen):
                 if picked is None:
                     return
                 chosen = picked
-            try:
-                confirmed = await self.tui.ask_to_confirm(
-                    HostRemoteControlConfirmModal.for_direction(chosen)
-                )
-            except Exception as error:
-                _LOG.exception("the host Remote Control confirmation could not be shown")
-                self.announce(f"The confirmation could not be shown: {error} Nothing was changed.")
-                return
-            if not confirmed:
-                return
         await self.tui.set_host_remote_control(chosen, self)
 
     async def confirm_opencode_pairing(self) -> None:

@@ -34,7 +34,6 @@ from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens.confirm import (
     HostPairingCodeModal,
-    HostRemoteControlConfirmModal,
 )
 from remote_agents.adapters.tui.screens.dashboard import HOST_REMOTE_CONTROL_KEY
 from remote_agents.application.commands import (
@@ -344,7 +343,7 @@ async def _probe_resume(app, launcher, pilot) -> None:
 
 
 async def _probe_host_remote_control(app, launcher, pilot) -> None:
-    """The host toggle: the reading is drawn, and the real key reaches a confirmation.
+    """The host toggle: the reading is drawn, and the real key acts once (DEC-169).
 
     Driven from the dashboard rather than a session detail, because its subject is the
     machine -- there is no row to open first, which is the structural difference from
@@ -354,7 +353,8 @@ async def _probe_host_remote_control(app, launcher, pilot) -> None:
     `host_directions_offered(a status it built itself)`, which is the "ask the surface what it
     would do" shape this file exists to avoid: deleting the binding, or stopping
     `action_host_remote_control` from posting, left it green. This one goes through the
-    binding to a real modal, which is what "losing one names itself in the failure" means.
+    binding to the daemon's own command, which is what "losing one names itself in the
+    failure" means.
     """
     del launcher
     await pilot.pause()
@@ -363,30 +363,23 @@ async def _probe_host_remote_control(app, launcher, pilot) -> None:
     header = status(app)
     assert re.search(r"codex \S", header), header
 
+    connection = _HOST_CONTROL.connection
+    before = [call for call in _HOST_CONTROL.calls if call.startswith("set_state")]
     pressing = asyncio.create_task(pilot.press(HOST_REMOTE_CONTROL_KEY))
-    dismissing = None
     try:
         for _ in range(200):
             await pilot.pause()
-            if isinstance(app.screen, HostRemoteControlConfirmModal):
+            if len([c for c in _HOST_CONTROL.calls if c.startswith("set_state")]) > len(before):
                 break
-        assert isinstance(app.screen, HostRemoteControlConfirmModal), (
-            "the host toggle key reached no confirmation"
-        )
-        dismissing = asyncio.create_task(pilot.press("escape"))
-        for _ in range(200):
-            await pilot.pause()
-            if not isinstance(app.screen, HostRemoteControlConfirmModal):
-                break
-        await asyncio.wait_for(asyncio.gather(pressing, dismissing), timeout=10)
+        await asyncio.wait_for(pressing, timeout=10)
+        acted = [c for c in _HOST_CONTROL.calls if c.startswith("set_state")][len(before) :]
+        assert len(acted) == 1, f"the host toggle key acted {len(acted)} times, not once"
     finally:
-        for task in (pressing, dismissing):
-            if task is not None:
-                task.cancel()
-        await asyncio.gather(
-            *(task for task in (pressing, dismissing) if task is not None),
-            return_exceptions=True,
-        )
+        if not pressing.done():
+            pressing.cancel()
+        await asyncio.gather(pressing, return_exceptions=True)
+        # The press changed the shared fake's machine; the probes after this one read it.
+        _HOST_CONTROL.connection = connection
 
 
 async def _probe_host_pairing(app, launcher, pilot) -> None:

@@ -323,9 +323,9 @@ async def _tui_host_offer(status) -> tuple[frozenset[str], bool]:
     surface what it would do, rather than watching what it does, cannot see the divergence it
     exists to catch.
 
-    So this drives `confirm_host_remote_control` and reads the modal that actually appears:
-    the confirmation names one direction, the chooser offers several, and neither appearing
-    means none were offered.
+    So this drives `confirm_host_remote_control` and reads what actually happens: one open
+    direction acts on the press (DEC-169), so the daemon is asked for it; several open the
+    chooser, whose rows are read; neither means none were offered.
     """
     import asyncio
 
@@ -334,12 +334,10 @@ async def _tui_host_offer(status) -> tuple[frozenset[str], bool]:
 
     from remote_agents.adapters.tui.app import RemoteAgentsTui
     from remote_agents.adapters.tui.context import TuiContext
-    from remote_agents.adapters.tui.screens.confirm import (
-        HostRemoteControlConfirmModal,
-        HostRemoteControlDirectionModal,
-    )
+    from remote_agents.adapters.tui.screens.confirm import HostRemoteControlDirectionModal
     from remote_agents.application.host_remote_control import HOST_REMOTE_CONTROL_LABELS
     from remote_agents.application.profiles import ProfileAvailability
+    from remote_agents.domain.remote_control import RemoteControlState
 
     words = frozenset(HOST_REMOTE_CONTROL_LABELS.values())
     control = FakeHostRemoteControl(status.connection)
@@ -375,21 +373,24 @@ async def _tui_host_offer(status) -> tuple[frozenset[str], bool]:
                         & words
                     )
                     break
-                if isinstance(screen, HostRemoteControlConfirmModal):
-                    # The direction is in the confirm row ("Yes, remote control off"): the
-                    # question above names the fact, the row names the act.
-                    options = screen.query_one("#choices", _OptionList)
-                    rendered = " ".join(
-                        str(options.get_option_at_index(index).prompt)
-                        for index in range(options.option_count)
-                    ).casefold()
-                    offered = frozenset(word for word in words if word.casefold() in rendered)
+                acted = [
+                    RemoteControlState(call.removeprefix("set_state:"))
+                    for call in control.calls
+                    if call.startswith("set_state:")
+                ]
+                if acted:
+                    offered = frozenset(HOST_REMOTE_CONTROL_LABELS[d] for d in acted)
                     break
-            await pilot.press("escape")
-            await pilot.pause()
+                if asking.done():
+                    break
+            if isinstance(app.screen, HostRemoteControlDirectionModal):
+                await pilot.press("escape")
+                await pilot.pause()
         finally:
             asking.cancel()
             await asyncio.gather(asking, return_exceptions=True)
+        # The press may have changed the machine; pairing is asked of the reading under test.
+        control.connection = status.connection
 
         pairing = asyncio.create_task(dashboard.confirm_host_pair())
         try:

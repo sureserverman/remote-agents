@@ -1,4 +1,4 @@
-"""The bot's half of the host-level Remote Control: what it lists, reads, and asks first.
+"""The bot's half of the host-level Remote Control: what it lists, reads, and warns of.
 
 Sibling of `test_remote_control_actions.py`, which covers the *pane* toggle, and deliberately
 not an extension of it: the two share a vocabulary and nothing else. A pane toggle names a
@@ -12,9 +12,9 @@ What is pinned:
 * the reading is rendered before any direction is offered, and each of the six connections the
   daemon can report renders as a different sentence -- `UNREACHABLE` most of all, because
   reading it as `ERRORED` told an owner the daemon had spoken when nothing had;
-* the direction is confirmed before it acts, the confirmation's token is the idempotency key,
-  a fresh one is minted per press, and a replay of one is refused before it reaches the host
-  (DEC-011).
+* the direction acts on one press (DEC-169, OD-19), what it costs is on the screen above the
+  button before the press, the button's token is the idempotency key, a fresh one is minted
+  per press, and a replay of one is refused before it reaches the host (DEC-011).
 """
 
 import re
@@ -34,6 +34,7 @@ from remote_agents.adapters.telegram.service import (
     unmarked,
 )
 from remote_agents.application.host_remote_control import (
+    HOST_DIRECTION_CAUTIONS,
     HOST_REMOTE_CONTROL_LABELS,
     HOST_REMOTE_CONTROL_TITLE,
 )
@@ -74,27 +75,22 @@ def _token(screen, label: str) -> str:
     raise AssertionError(f"no {label!r} button on {_labels(screen)}")
 
 
-async def _act(bot: PrivateBotBoundary, direction: RemoteControlState) -> dict[str, object]:
-    """One whole owner press: read the screen, choose the direction, confirm it.
-
-    Written out rather than inlined because the *pair* is the behaviour under test -- a
-    confirmation that acted on its own would still pass a test that only called the second
-    half.
-    """
+async def _press(
+    bot: PrivateBotBoundary, direction: RemoteControlState
+) -> tuple[dict[str, object], str]:
+    """One whole owner press: read the screen and press the direction. Returns the reply and
+    the token pressed. One press acts (DEC-169), so there is no second half to drive."""
     screen = await bot.settings._host_remote_control_reply()
+    token = _token(screen, HOST_REMOTE_CONTROL_LABELS[direction])
     bot.callbacks.bind_pending(CHAT, 1)
-    state = bot.callbacks.resolve(
-        _token(screen, HOST_REMOTE_CONTROL_LABELS[direction]),
-        owner_id=OWNER,
-        chat_id=CHAT,
-        message_id=1,
-    )
-    assert state is not None and state.action == "host.remote"
-    confirmation = await bot.settings._host_remote_control_confirm_reply(state.entity_id)
-    bot.callbacks.bind_pending(CHAT, 1)
-    return await bot.settings._host_remote_control_act_reply(
-        state.entity_id, _token(confirmation, HOST_REMOTE_CONTROL_LABELS[direction]), 1
-    )
+    state = bot.callbacks.resolve(token, owner_id=OWNER, chat_id=CHAT, message_id=1)
+    assert state is not None and state.action == "host.remote.confirm"
+    reply = await bot.settings._host_remote_control_act_reply(state.entity_id, token, 1)
+    return reply, token
+
+
+async def _act(bot: PrivateBotBoundary, direction: RemoteControlState) -> dict[str, object]:
+    return (await _press(bot, direction))[0]
 
 
 async def test_the_menu_lists_the_host_toggle_only_where_it_is_wired() -> None:
@@ -142,22 +138,33 @@ async def test_the_daemons_name_for_this_machine_passes_the_boundary_encoder() -
     assert "<b>Paisley</b>" not in screen.text
 
 
-async def test_the_direction_is_confirmed_before_anything_reaches_the_host() -> None:
-    control = FakeHostRemoteControl(HostConnection.DISABLED)
-    bot = _bot(control)
+@pytest.mark.parametrize(
+    ("connection", "offered"),
+    [
+        (HostConnection.DISABLED, (RemoteControlState.ACTIVE,)),
+        (HostConnection.CONNECTED, (RemoteControlState.INACTIVE,)),
+        (HostConnection.ERRORED, (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE)),
+    ],
+    ids=lambda value: getattr(value, "value", None),
+)
+async def test_the_screen_says_what_each_offered_direction_costs_before_the_press(
+    connection, offered
+) -> None:
+    """No question follows the press (DEC-169), so the warning is on the screen that offers
+    it: the daemon restarts and running Codex sessions lose their conversation."""
+    control = FakeHostRemoteControl(connection)
 
-    screen = await bot.settings._host_remote_control_reply()
-    bot.callbacks.bind_pending(CHAT, 1)
-    state = bot.callbacks.resolve(_token(screen, ON), owner_id=OWNER, chat_id=CHAT, message_id=1)
-    assert state is not None
-    confirmation = await bot.settings._host_remote_control_confirm_reply(state.entity_id)
+    screen = await _bot(control).settings._host_remote_control_reply()
 
-    assert control.calls == ["status"], "the first press asks, it does not act"
-    assert ON in _labels(confirmation), _labels(confirmation)
-    assert "Cancel" in _labels(confirmation)
+    for direction in offered:
+        assert unmarked(HOST_DIRECTION_CAUTIONS[direction]) in unmarked(
+            screen.text.replace("&#x27;", "'")
+        ), screen.text
+    assert "daemon restarts" in screen.text
+    assert control.calls == ["status"], "drawing the screen is a read"
 
 
-async def test_confirming_enrols_the_machine_and_redraws_the_new_reading() -> None:
+async def test_one_press_enrols_the_machine_and_redraws_the_new_reading() -> None:
     control = FakeHostRemoteControl(HostConnection.DISABLED)
 
     result = await _act(_bot(control), RemoteControlState.ACTIVE)
@@ -197,41 +204,44 @@ async def test_every_press_mints_its_own_idempotency_key() -> None:
     assert control.connection is HostConnection.DISABLED
 
 
-async def test_the_key_is_the_confirmation_token_the_owner_actually_pressed() -> None:
+async def test_the_key_is_the_token_the_owner_actually_pressed() -> None:
     """Where the key comes from, stated once: the mutation token of that exact press."""
     control = FakeHostRemoteControl(HostConnection.DISABLED)
-    bot = _bot(control)
-    screen = await bot.settings._host_remote_control_reply()
-    bot.callbacks.bind_pending(CHAT, 1)
-    state = bot.callbacks.resolve(_token(screen, ON), owner_id=OWNER, chat_id=CHAT, message_id=1)
-    assert state is not None
-    confirmation = await bot.settings._host_remote_control_confirm_reply(state.entity_id)
-    bot.callbacks.bind_pending(CHAT, 1)
-    token = _token(confirmation, ON)
 
-    await bot.settings._host_remote_control_act_reply(state.entity_id, token, 1)
+    _, token = await _press(_bot(control), RemoteControlState.ACTIVE)
 
     assert control.claimed == {token}
 
 
-async def test_a_replayed_confirmation_never_reaches_the_host() -> None:
+async def test_a_replayed_press_never_reaches_the_host() -> None:
     """DEC-011: the token is claimed once, and the second delivery says so instead of acting."""
     control = FakeHostRemoteControl(HostConnection.DISABLED)
     bot = _bot(control)
-    screen = await bot.settings._host_remote_control_reply()
-    bot.callbacks.bind_pending(CHAT, 1)
-    state = bot.callbacks.resolve(_token(screen, ON), owner_id=OWNER, chat_id=CHAT, message_id=1)
-    assert state is not None
-    confirmation = await bot.settings._host_remote_control_confirm_reply(state.entity_id)
-    bot.callbacks.bind_pending(CHAT, 1)
-    token = _token(confirmation, ON)
-    await bot.settings._host_remote_control_act_reply(state.entity_id, token, 1)
+    _, token = await _press(bot, RemoteControlState.ACTIVE)
     acted = list(control.calls)
 
-    replay = await bot.settings._host_remote_control_act_reply(state.entity_id, token, 1)
+    replay = await bot.settings._host_remote_control_act_reply("active", token, 1)
 
     assert "already run" in replay["text"]
     assert control.calls == acted, "the redelivery stopped at the token, not at the daemon"
+
+
+async def test_an_older_direction_button_shows_the_screen_and_changes_nothing() -> None:
+    """A `/remote` message an older bot sent carries `host.remote`, which opened a question.
+    No question exists now, so that button redraws the host screen, whose buttons act."""
+    control = FakeHostRemoteControl(HostConnection.DISABLED)
+    bot = _bot(control)
+    token = bot.settings._callback("host.remote", "active")
+    bot.callbacks.bind_pending(CHAT, 1)
+
+    reply = await bot._reply_for("host.remote", "active", token=token, message_id=1)
+
+    assert control.calls == ["status"], control.calls
+    assert ON in [
+        unmarked(unpadded(button.text))
+        for row in reply["reply_markup"].inline_keyboard
+        for button in row
+    ]
 
 
 async def test_a_machine_that_never_answered_does_not_read_as_a_daemon_that_did() -> None:
@@ -287,10 +297,9 @@ async def test_a_host_that_wired_no_toggle_says_so_at_every_door() -> None:
     bot = _bot(None)
 
     screen = await bot.settings._host_remote_control_reply()
-    confirmation = await bot.settings._host_remote_control_confirm_reply("active")
     acted = await bot.settings._host_remote_control_act_reply("active", "token", 1)
 
-    for text in (screen.text, confirmation.text, acted["text"]):
+    for text in (screen.text, acted["text"]):
         assert "unavailable" in text, text
         assert HOST_REMOTE_CONTROL_TITLE in text
     assert ON not in _labels(screen), "nothing to press on a host that cannot do it"

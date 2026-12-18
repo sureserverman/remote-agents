@@ -66,7 +66,6 @@ from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens.confirm import (
     ConfirmScreen,
-    HostRemoteControlConfirmModal,
 )
 from remote_agents.adapters.tui.screens.dashboard import (
     SETTINGS_KEY,
@@ -214,7 +213,9 @@ def _row(app: RemoteAgentsTui, title: str) -> str:
     drawn = _rows(app)
     matching = [row for row in drawn if title in row]
     assert len(matching) == 1, f"expected exactly one {title} row, drew {drawn}"
-    return matching[0]
+    # The row's own line. The Codex row draws what its press costs on the lines under it
+    # (DEC-169); `test_tui_host_remote_control.py` pins those.
+    return matching[0].splitlines()[0]
 
 
 async def _until(condition, *, timeout: float = 5.0, why: str = "") -> None:
@@ -377,15 +378,14 @@ async def test_no_claude_row_is_drawn_where_no_stored_default_is_declared() -> N
 # --- The Codex row --------------------------------------------------------------------
 
 
-async def test_enter_on_the_codex_row_asks_from_the_screen_handler_and_leaves_us_answering() -> (
+async def test_enter_on_the_codex_row_acts_from_the_screen_handler_and_leaves_us_answering() -> (
     None
 ):
     """DEC-025/DEC-068's property, proven by the app answering the *next* key.
 
-    A confirmation awaited from a binding body runs on the App's message-pump task, so the
-    modal draws correctly and then nothing is delivered ever again -- quit included. Pressing
-    Enter on the row reaches `choose` on this screen's own pump instead, which is where every
-    confirmation in this tree is raised from, and the proof is that escape still lands.
+    Enter on the row reaches `choose` on this screen's own pump, never a binding body that
+    would suspend the App's. The row acts on that one press (DEC-169, OD-19), and the proof
+    the surface is still alive is that escape still lands afterwards.
     """
     control = FakeHostRemoteControl(HostConnection.DISABLED)
     app = RemoteAgentsTui(
@@ -396,30 +396,28 @@ async def test_enter_on_the_codex_row_asks_from_the_screen_handler_and_leaves_us
         await _open_settings(app, pilot)
         await pilot.press("down")
         pressing = asyncio.create_task(pilot.press("enter"))
-        dismissing: asyncio.Task[None] | None = None
+        answering: asyncio.Task[None] | None = None
         try:
             await _until(
-                lambda: isinstance(app.screen, HostRemoteControlConfirmModal),
-                why="the row to raise the confirmation",
+                lambda: any(call.startswith("set_state") for call in control.calls),
+                why="the row to act",
             )
-            dismissing = asyncio.create_task(pilot.press("escape"))
+            answering = asyncio.create_task(pilot.press("escape"))
             await _until(
-                lambda: isinstance(app.screen, SettingsScreen),
-                why="the app to answer a key while the confirmation was open",
+                lambda: not isinstance(app.screen, SettingsScreen),
+                why="the app to answer a key after the press",
             )
-            await asyncio.wait_for(asyncio.gather(pressing, dismissing), timeout=10)
-            assert not [call for call in control.calls if call.startswith("set_state")], (
-                "a dismissed question must not have changed the machine"
-            )
+            await asyncio.wait_for(asyncio.gather(pressing, answering), timeout=10)
+            assert [c for c in control.calls if c.startswith("set_state")] == ["set_state:active"]
         finally:
-            for task in (pressing, dismissing):
+            for task in (pressing, answering):
                 if task is not None and not task.done():
                     task.cancel()
             await _release_any_question(app)
 
 
-async def test_confirming_the_codex_row_issues_one_command_and_redraws_it() -> None:
-    """The round trip, driven as a task because the handler suspends its own pump."""
+async def test_one_press_on_the_codex_row_issues_one_command_and_redraws_it() -> None:
+    """The round trip: one press, one command, no question in front of it (DEC-169)."""
     control = FakeHostRemoteControl(HostConnection.DISABLED)
     app = RemoteAgentsTui(_context(host_remote_control=control))
     async with app.run_test() as pilot:
@@ -427,35 +425,14 @@ async def test_confirming_the_codex_row_issues_one_command_and_redraws_it() -> N
         await _open_settings(app, pilot)
         screen = app.screen
         assert isinstance(screen, SettingsScreen)
-        asking = asyncio.create_task(screen.confirm_codex_remote_control())
+        await asyncio.wait_for(screen.confirm_codex_remote_control(), timeout=5)
         await pilot.pause()
-        # Down onto the confirm row, deliberately: the abort is the resting one (DEC-007).
-        await pilot.press("down")
-        await pilot.press("enter")
-        await asyncio.wait_for(asking, timeout=5)
-        await pilot.pause()
-        assert "set_state:active" in control.calls
+        assert [c for c in control.calls if c.startswith("set_state")] == ["set_state:active"]
+        assert isinstance(app.screen, SettingsScreen), "nothing was asked"
         assert _row(app, HOST_REMOTE_CONTROL_TITLE) == f"{HOST_REMOTE_CONTROL_TITLE} · on"
         assert HOST_REMOTE_CONTROL_TITLE in status(app), (
             "the outcome is named in words here too (DEC-062)"
         )
-
-
-async def test_declining_the_codex_row_issues_nothing_and_leaves_the_row_alone() -> None:
-    control = FakeHostRemoteControl(HostConnection.DISABLED)
-    app = RemoteAgentsTui(_context(host_remote_control=control))
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        await _open_settings(app, pilot)
-        screen = app.screen
-        assert isinstance(screen, SettingsScreen)
-        asking = asyncio.create_task(screen.confirm_codex_remote_control())
-        await pilot.pause()
-        await pilot.press("enter")  # the resting row is Cancel
-        await asyncio.wait_for(asking, timeout=5)
-        await pilot.pause()
-        assert not [call for call in control.calls if call.startswith("set_state")]
-        assert _row(app, HOST_REMOTE_CONTROL_TITLE) == f"{HOST_REMOTE_CONTROL_TITLE} · off"
 
 
 async def test_the_codex_row_is_inert_where_no_host_control_is_wired() -> None:

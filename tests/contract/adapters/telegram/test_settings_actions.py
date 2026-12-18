@@ -263,11 +263,11 @@ async def test_every_claude_press_mints_its_own_idempotency_key() -> None:
 async def test_the_codex_row_reaches_the_daemon_and_leaves_claude_alone() -> None:
     """The Codex row delegates to the screen that already owns this subject.
 
-    Its press opens `_host_remote_screen`, whose directions and confirmation are the shipped
-    ones -- minting a second set here is exactly what DEC-071 forbids, because the two
-    subjects are siblings and a shared vocabulary would let one screen's word mean the
-    other's fact. So the journey under test is the whole one: the row, the direction, the
-    confirmation, and what the daemon was finally asked.
+    Its press opens `_host_remote_screen`, whose direction buttons are the shipped ones --
+    minting a second set here is exactly what DEC-071 forbids, because the two subjects are
+    siblings and a shared vocabulary would let one screen's word mean the other's fact. So the
+    journey under test is the whole one: the row, the direction (which acts on its press,
+    DEC-169), and what the daemon was finally asked.
     """
     claude = FakeClaudeDefault(RemoteControlDefault.ON)
     codex = FakeHostRemoteControl(HostConnection.DISABLED)
@@ -293,10 +293,8 @@ async def test_the_codex_row_reaches_the_daemon_and_leaves_claude_alone() -> Non
     direction_token = next(data for label, data in directions if label == on)
     bot.callbacks.bind_pending(CHAT, 1)
     state = bot.callbacks.resolve(direction_token, owner_id=OWNER, chat_id=CHAT, message_id=1)
-    assert state is not None and state.action == "host.remote"
-    confirmation = await bot.settings._host_remote_control_confirm_reply(state.entity_id)
-    bot.callbacks.bind_pending(CHAT, 1)
-    await bot.settings._host_remote_control_act_reply(state.entity_id, _token(confirmation, on), 1)
+    assert state is not None and state.action == "host.remote.confirm"
+    await bot.settings._host_remote_control_act_reply(state.entity_id, direction_token, 1)
 
     assert HOST_REMOTE_CONTROL_TITLE in host["text"], "the row led to the host's own screen"
     assert codex.calls == ["status", "status", "set_state:active", "status"], codex.calls
