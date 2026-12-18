@@ -1,0 +1,158 @@
+"""The Telegram bot as an owner channel of `serve` (ARCH-08).
+
+A wrapper, and only a wrapper. Each notice goes to the notifier that took the same call before
+channels existed, with the same arguments; each notifier keeps its held list, its flood gate
+and its wording (DEC-044), and `ActivityNotifier` is reached through `deliver` unchanged
+(DEC-049). The trust question (DEC-047) and the early-reset news (DEC-097) are passes this
+channel owns, so they are handed to the engine as watches to be clocked, not as notices.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable, Sequence
+
+from remote_agents.adapters.telegram.service import PrivateBotBoundary, run_private_bot
+from remote_agents.application.owner_channel import (
+    BindingNotice,
+    ChannelWatch,
+    OwnerNotice,
+    PermissionNotice,
+    RelayNotice,
+    RestartNotice,
+    ScreenCheckResolved,
+)
+from remote_agents.application.rollover import RolloverReport
+from remote_agents.application.schedules import FireReport
+from remote_agents.application.screen_checks import ScreenCheckAlert
+from remote_agents.config import TelegramSecrets
+from remote_agents.ports.agent_activity import AgentActivity
+
+_LOG = logging.getLogger(__name__)
+
+#: The defaults `serve` has always used: five seconds for a trust question, which is a session
+#: standing still until the owner answers; five minutes for the limits figures.
+TRUST_POLL_SECONDS = 5.0
+LIMITS_POLL_SECONDS = 300.0
+
+#: The notifiers that hold a notice a send refused, in the order `flush` resends them.
+_HOLDING = (
+    "schedule_notifier",
+    "rollover_notifier",
+    "binding_notifier",
+    "screen_check_notifier",
+    "restart_notifier",
+)
+
+
+class TelegramChannel:
+    """The owner's Telegram chat, as `serve` speaks to it."""
+
+    name = "telegram"
+
+    def __init__(
+        self,
+        boundary: PrivateBotBoundary,
+        secrets: TelegramSecrets,
+        *,
+        runner: Callable[[TelegramSecrets, PrivateBotBoundary], Awaitable[None]] = run_private_bot,
+        trust_interval: float = TRUST_POLL_SECONDS,
+        limits_interval: float = LIMITS_POLL_SECONDS,
+    ) -> None:
+        self.boundary = boundary
+        self._secrets = secrets
+        self._runner = runner
+        self._trust_interval = trust_interval
+        self._limits_interval = limits_interval
+
+    async def run(self) -> None:
+        await self._runner(self._secrets, self.boundary)
+
+    async def refresh_catalogue(self) -> None:
+        await self.boundary.refresh_catalogue()
+
+    async def store_changed(self) -> None:
+        """Redraw the open sessions page, settling an owed redraw, then the schedules list.
+
+        Nobody asked for these edits, so each half's failure is logged and costs the other half
+        nothing -- as it did when the engine drew them itself.
+        """
+        try:
+            if not await self.boundary.redraw_sessions_if_open():
+                # A change the edit floor suppressed is owed rather than dropped, and paid here.
+                await self.boundary.settle_owed_redraw()
+        except Exception:
+            _LOG.warning(
+                "the sessions page could not be redrawn after a store change", exc_info=True
+            )
+        try:
+            await self.boundary.redraw_schedules_if_open()
+        except Exception:
+            _LOG.warning(
+                "the schedules list could not be redrawn after a store change", exc_info=True
+            )
+
+    async def deliver(self, activities: Sequence[AgentActivity]) -> None:
+        await self.boundary.notifier.deliver(activities)
+
+    async def notice(self, notice: OwnerNotice) -> None:
+        boundary = self.boundary
+        match notice:
+            case FireReport():
+                if boundary.schedule_notifier is not None:
+                    await boundary.schedule_notifier.notify(notice)
+            case RolloverReport():
+                if boundary.rollover_notifier is not None:
+                    await boundary.rollover_notifier.notify(notice)
+            case ScreenCheckAlert():
+                if boundary.screen_check_notifier is not None:
+                    await boundary.screen_check_notifier.notify(notice)
+            case ScreenCheckResolved(profile=profile):
+                if boundary.screen_check_notifier is not None:
+                    await boundary.screen_check_notifier.resolve(profile)
+            case BindingNotice(record=record):
+                if boundary.binding_notifier is not None:
+                    await boundary.binding_notifier.notify(record)
+            case PermissionNotice(record=record, reason=reason):
+                if boundary.binding_notifier is not None:
+                    await boundary.binding_notifier.notify_permissions(record, reason)
+            case RestartNotice(reports=reports, unchecked=unchecked):
+                if boundary.restart_notifier is not None:
+                    await boundary.restart_notifier.notify(reports, unchecked)
+            case RelayNotice(session_id=session_id, result=result):
+                await boundary.announce_relayed(session_id, result)
+            case _:
+                _LOG.debug("the telegram channel takes no %s notice", type(notice).__name__)
+
+    async def flush(self) -> None:
+        """Resend what each notifier holds, and the queued-message notices a flood hold kept."""
+        for name in _HOLDING:
+            notifier = getattr(self.boundary, name)
+            if notifier is None:
+                continue
+            try:
+                await notifier.pass_once()
+            except Exception:
+                _LOG.exception(
+                    "a held %s notice could not be resent", name.removesuffix("_notifier")
+                )
+        try:
+            await self.boundary.flush_relay_notices()
+        except Exception:
+            _LOG.exception("sending held queued-message notices failed")
+
+    def watches(self) -> Sequence[ChannelWatch]:
+        watches: list[ChannelWatch] = []
+        if self.boundary.trust_notifier is not None:
+            watches.append(
+                ChannelWatch("trust", self._trust_interval, self.boundary.trust_notifier.pass_once)
+            )
+        if self.boundary.limit_reset_notifier is not None:
+            watches.append(
+                ChannelWatch(
+                    "early reset",
+                    self._limits_interval,
+                    self.boundary.limit_reset_notifier.pass_once,
+                )
+            )
+        return tuple(watches)
