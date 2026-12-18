@@ -13,7 +13,7 @@ modal is answered, so the choice runs as a task, the answer is real keys, and th
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
 import pytest
@@ -161,14 +161,37 @@ async def test_the_toggle_acts_on_one_press() -> None:
 
 
 @pytest.mark.parametrize(
-    "reading,desired",
+    "reading,stored,desired,said",
     [
-        (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE),
-        (RemoteControlState.INACTIVE, RemoteControlState.ACTIVE),
-        (RemoteControlState.UNKNOWN, RemoteControlState.ACTIVE),
+        # The live reading wins whenever the pane says anything, whatever was saved.
+        (RemoteControlState.ACTIVE, None, RemoteControlState.INACTIVE, "was on, so"),
+        (RemoteControlState.INACTIVE, None, RemoteControlState.ACTIVE, "was off, so"),
+        (
+            RemoteControlState.ACTIVE,
+            RemoteControlState.INACTIVE,
+            RemoteControlState.INACTIVE,
+            "was on, so",
+        ),
+        # A pane that prints nothing falls back to the saved state, and says so.
+        (
+            RemoteControlState.UNKNOWN,
+            RemoteControlState.ACTIVE,
+            RemoteControlState.INACTIVE,
+            "could not be read and was last saved as on",
+        ),
+        (
+            RemoteControlState.UNKNOWN,
+            RemoteControlState.INACTIVE,
+            RemoteControlState.ACTIVE,
+            "could not be read and was last saved as off",
+        ),
+        # Neither: only *on* is ever tried (DEC-003).
+        (RemoteControlState.UNKNOWN, None, RemoteControlState.ACTIVE, "only turned on"),
     ],
 )
-async def test_the_direction_is_the_one_the_pane_read_implies(reading, desired) -> None:
+async def test_the_direction_is_the_one_the_pane_read_implies(
+    reading, stored, desired, said
+) -> None:
     """One row, and the reading taken at the press decides which way it goes.
 
     The direction used to be chosen on the detail from the *stored* observation, which is as
@@ -176,11 +199,12 @@ async def test_the_direction_is_the_one_the_pane_read_implies(reading, desired) 
     be flipped the wrong way. The reading is taken at the press, and the result says which
     way it found and which way it went.
 
-    UNKNOWN only ever turns *on*: enabling is one curated sequence, while disabling opens
-    Claude's status menu and arrows through it, so a disable aimed at a pane that was not
-    where we thought it was leaves a menu open in somebody's session (DEC-003).
+    A pane that prints nothing (a connected idle Claude pane does) falls back to the state
+    saved at the last toggle, and the result says it went on the saved state, not a reading.
+    With neither, only *on* is ever tried: enabling is one curated sequence, while disabling
+    opens Claude's status menu and arrows through it (DEC-003).
     """
-    record = _record()
+    record = replace(_record(), remote_control_state=stored)
     launcher = _RecordingLauncher((record,), reading=reading, result=desired)
     app = RemoteAgentsTui(_context(launcher))
 
@@ -194,7 +218,8 @@ async def test_the_direction_is_the_one_the_pane_read_implies(reading, desired) 
     assert read_before == 0, "the pane is read at the press, not when the detail draws"
     assert launcher.reads == 1, "the press reads the pane, once"
     assert [command.desired_state for command in launcher.issued] == [desired]
-    assert remote_control_result(reading, desired) in status, status
+    assert remote_control_result(reading, stored, desired) in status, status
+    assert said in status, status
 
 
 async def test_confirming_issues_the_command_with_a_tui_idempotency_key() -> None:

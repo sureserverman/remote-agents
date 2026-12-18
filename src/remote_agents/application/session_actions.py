@@ -442,21 +442,40 @@ def remote_control_target(observed: RemoteControlState) -> RemoteControlState:
     return RemoteControlState.ACTIVE
 
 
-_REMOTE_CONTROL_FOUND: dict[RemoteControlState, str] = {
+_REMOTE_CONTROL_READ: dict[RemoteControlState, str] = {
     RemoteControlState.ACTIVE: "Remote Control was on, so it was turned off.",
     RemoteControlState.INACTIVE: "Remote Control was off, so it was turned on.",
-    RemoteControlState.UNKNOWN: "Remote Control could not be read, so it was only turned on.",
+}
+
+_REMOTE_CONTROL_SAVED: dict[RemoteControlState, str] = {
+    RemoteControlState.ACTIVE: (
+        "Remote Control could not be read and was last saved as on, so it was turned off."
+    ),
+    RemoteControlState.INACTIVE: (
+        "Remote Control could not be read and was last saved as off, so it was turned on."
+    ),
 }
 
 
-def remote_control_result(observed: RemoteControlState, result: RemoteControlState) -> str:
+def remote_control_result(
+    live: RemoteControlState, stored: RemoteControlState | None, result: RemoteControlState
+) -> str:
     """What one press on the pane toggle did, on both surfaces (DEC-084 as amended by DEC-169).
 
-    The press acts with no question, so the result carries what the question used to: the
-    reading taken at the press, the direction that reading implied, and -- for a pane that
-    could not be read -- that only *on* was tried. Then the state the pane reports now.
+    The press acts with no question, so the result carries what the question used to: what
+    the press went on and the direction that implied, then the state the pane reports now.
+    "What it went on" is said as it was: the live reading, or -- when the pane printed
+    nothing -- the state saved at the last toggle (`remote_control_reading` says why that
+    fallback exists), or neither, when only *on* is ever tried. A saved state that was wrong
+    shows here as a final state that disagrees with the direction, which is the truth.
     """
-    return f"{_REMOTE_CONTROL_FOUND[observed]} Remote Control: {result.value}."
+    if live in _REMOTE_CONTROL_READ:
+        found = _REMOTE_CONTROL_READ[live]
+    elif stored in _REMOTE_CONTROL_SAVED:
+        found = _REMOTE_CONTROL_SAVED[stored]
+    else:
+        found = "Remote Control could not be read, so it was only turned on."
+    return f"{found} Remote Control: {result.value}."
 
 
 REMOTE_CONTROL_LABELS: dict[RemoteControlDirection, str] = {

@@ -1,5 +1,8 @@
 """The destructive confirmations, as modals that must be answered before anything else.
 
+Since 2026-12-18 (DEC-169) only a force stop asks before it acts on a session; the others
+below ask about the host or a schedule until later stages of that change remove them.
+
 Stage 2 gave these two positions a `Screen` each so `Step` could be deleted. That was the
 mechanical half. This is the half DEC-007 actually asks for: a `ModalScreen[bool]`, awaited
 through `push_screen_wait`, which is what makes an unanswered confirmation impossible to walk
@@ -91,10 +94,10 @@ was one. Which pump a call arrives on is a property of its dynamic context, not 
 site, so no static check of call sites can decide it. The sweep still earns its place for
 workers, timers and app-level bindings; DEC-068 records the gap it leaves.
 
-**Both confirmations are modals now, and the Remote Control one changed shape twice to get
-here.** It used to be a three-row screen — Cancel, Enable, Disable — which is a *chooser*, not
-a confirmation: the direction was still undecided when the question was asked. Moving the
-choice to the session detail is what made it answerable with a `bool`.
+**The pane's Remote Control confirmation was a modal too, until DEC-169 removed it, after
+it changed shape twice.** It used to be a three-row screen — Cancel, Enable, Disable — which
+is a *chooser*, not a confirmation: the direction was still undecided when the question was
+asked. Moving the choice to the session detail is what made it answerable with a `bool`.
 
 The detail no longer chooses either, as of 2026-09-11. It offers one direction-free row. Since
 2026-12-18 (DEC-169) that row acts on its press: the direction is resolved from a fresh read of
@@ -784,8 +787,8 @@ class HostPairingCodeModal(ModalScreen[None]):
 
 #: Every confirm the surface can put in front of a destructive action. The stage gate sweeps
 #: it for a resting row that mutates, and `tests/unit/adapters/tui/test_confirm_modals.py`
-#: parametrizes over it — so a third destructive confirm added later without these
-#: guarantees fails here rather than shipping.
+#: parametrizes over it — so a second destructive confirm added later without these
+#: guarantees fails here rather than shipping. Since DEC-169 only a force stop belongs here.
 #:
 #: **Not every confirmation in the surface, and the name invites that reading.** What belongs
 #: here is a confirmation standing in front of something *destructive*. The resume flow used to

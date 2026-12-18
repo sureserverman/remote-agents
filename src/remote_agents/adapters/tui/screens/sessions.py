@@ -5,13 +5,12 @@ the seven navigation fields the app used to carry; it is `SessionDetailScreen.se
 here, so the detail cannot be rendered for a session the screen was not opened with, and no
 other flow can leave a stale id behind for it to read.
 
-Both destructive confirmations live in `screens/confirm.py` as `ModalScreen[bool]`s awaited
-through `ask_to_confirm`, so the answer comes back to the method that asked and no app-level
-binding can walk away from the question. What that changes here is where the decision lives:
-`confirm_force` and `confirm_remote_control` read the answer and issue the command themselves,
-rather than handing the session id to a screen that issued it on its own. It is also why the
-detail offers Enable and Disable as separate rows — a confirmation answered with a bool has to
-be asked about one direction.
+The one confirmation left on the detail, the force stop's, lives in `screens/confirm.py` as a
+`ModalScreen[bool]` awaited through `ask_to_confirm`, so the answer comes back to the method
+that asked and no app-level binding can walk away from the question; `confirm_force` reads the
+answer and issues the command itself. Every other action here acts on its press (DEC-169):
+`confirm_remote_control` reads the pane and flips it, Reconnect reopens a stuck pane, and
+Fresh opens the successor, each saying in its result what the question used to.
 """
 
 from __future__ import annotations
@@ -2523,10 +2522,10 @@ class SessionDetailScreen(ChoiceScreen):
         (DEC-007). The result names the reading and the direction (`remote_control_result`).
 
         **The read is inside the guard, before `showing` is re-checked**, so a pane capture
-        cannot start after the owner has navigated away. A failed read is not special-cased:
-        the terminal answers UNKNOWN for a pane it could not capture, and UNKNOWN only ever
-        turns the pane *on* -- the direction that was always safe from an unreadable pane
-        (DEC-003).
+        cannot start after the owner has navigated away. A pane that prints nothing reads
+        UNKNOWN and falls back to the state saved at the last toggle (`remote_control_reading`
+        says why); with neither, the pane is only ever turned *on*, the direction that was
+        always safe from an unreadable pane (DEC-003). The result says which it went on.
 
         The policy is checked here *and* again inside `set_remote_control`, which takes the
         guard itself, so it is called after this block releases it.
@@ -2542,14 +2541,12 @@ class SessionDetailScreen(ChoiceScreen):
                     f"{explain_state(record.state, record.orphan_provenance)}"
                 )
                 return
-            observed = remote_control_reading(
-                await self.tui.remote_control_state(record.session_id),
-                record.remote_control_state,
-            )
-            desired = remote_control_target(observed)
+            live = await self.tui.remote_control_state(record.session_id)
+            stored = record.remote_control_state
+            desired = remote_control_target(remote_control_reading(live, stored))
             if not self.showing:
                 return
-        await self.tui.set_remote_control(self.session_value, desired, self, observed)
+        await self.tui.set_remote_control(self.session_value, desired, self, (live, stored))
 
     async def show_attach(self) -> None:
         """Render the command that reaches this pane, or say why there is none.

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -106,32 +107,58 @@ async def test_a_non_claude_session_carries_no_remote_control_button() -> None:
 
 
 @pytest.mark.parametrize(
-    ("reading", "desired"),
+    ("reading", "stored", "desired", "said"),
     [
-        (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE),
-        (RemoteControlState.INACTIVE, RemoteControlState.ACTIVE),
-        (RemoteControlState.UNKNOWN, RemoteControlState.ACTIVE),
+        # The live reading wins whenever the pane says anything, whatever was saved.
+        (RemoteControlState.ACTIVE, None, RemoteControlState.INACTIVE, "was on, so"),
+        (RemoteControlState.INACTIVE, None, RemoteControlState.ACTIVE, "was off, so"),
+        (
+            RemoteControlState.ACTIVE,
+            RemoteControlState.INACTIVE,
+            RemoteControlState.INACTIVE,
+            "was on, so",
+        ),
+        # A pane that prints nothing falls back to the saved state, and says so.
+        (
+            RemoteControlState.UNKNOWN,
+            RemoteControlState.ACTIVE,
+            RemoteControlState.INACTIVE,
+            "could not be read and was last saved as on",
+        ),
+        (
+            RemoteControlState.UNKNOWN,
+            RemoteControlState.INACTIVE,
+            RemoteControlState.ACTIVE,
+            "could not be read and was last saved as off",
+        ),
+        # Neither: only *on* is ever tried (DEC-003).
+        (RemoteControlState.UNKNOWN, None, RemoteControlState.ACTIVE, "only turned on"),
     ],
 )
 async def test_one_press_flips_the_direction_the_pane_read_implies_and_says_so(
-    reading: RemoteControlState, desired: RemoteControlState
+    reading: RemoteControlState,
+    stored: RemoteControlState | None,
+    desired: RemoteControlState,
+    said: str,
 ) -> None:
     """One button, and the reading taken at the press decides which way it goes.
 
-    UNKNOWN only ever turns *on*, the direction that was always safe from an unreadable pane
-    (DEC-003): enabling sends one curated sequence, while disabling has to open Claude's
-    status menu and arrow through it, and a menu opened against a pane that was not where we
-    thought it was stays open. The mutation carries an explicit ACTIVE or INACTIVE, so
-    `set_remote_control` never re-reads a pane to find out what it was asked to do.
+    A pane that prints nothing (a connected idle Claude pane does) falls back to the state
+    saved at the last toggle, and the result says it went on the saved state, not a reading.
+    With neither, only *on* is ever tried: enabling is one curated sequence, while disabling
+    opens Claude's status menu and arrows through it (DEC-003). The mutation carries an
+    explicit ACTIVE or INACTIVE, so `set_remote_control` never re-reads a pane to find out
+    what it was asked to do.
     """
-    launcher = Launcher(_record(), reading)
+    launcher = Launcher(replace(_record(), remote_control_state=stored), reading)
     boundary = build_private_bot(7, 11, backend=backend_for(sessions=launcher))
 
     reply, _ = await _press(boundary, launcher)
 
     assert launcher.reads == 1, "the press reads the pane, once"
     assert [command.desired_state for command in launcher.commands] == [desired]
-    assert remote_control_result(reading, desired) in reply["text"]
+    assert remote_control_result(reading, stored, desired) in reply["text"]
+    assert said in reply["text"]
 
 
 async def test_a_second_tap_on_the_same_button_flips_nothing_more() -> None:

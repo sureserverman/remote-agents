@@ -2298,8 +2298,9 @@ class SessionScreens(ScreenActions):
         One press acts (DEC-169, amending DEC-084). The button carries no direction -- it
         cannot, because the state it would have to name is only knowable by looking -- so the
         reading is taken here, once, at the press, and `remote_control_target` turns it into
-        the explicit ACTIVE or INACTIVE that `RemoteControlCommand` wants. An unreadable pane
-        is only ever turned on. The result names the reading and the direction.
+        the explicit ACTIVE or INACTIVE that `RemoteControlCommand` wants. A pane that prints
+        nothing falls back to the state saved at the last toggle; with neither, it is only
+        ever turned on. The result says which of those the press went on, and the direction.
 
         Availability is re-asked through `remote_control_available` rather than by re-testing
         the profile alone, so a session that left RUNNING since the card was drawn is refused
@@ -2323,10 +2324,8 @@ class SessionScreens(ScreenActions):
             message_id=message_id,
         ):
             return _reply_arguments(self._message("That action has already run."))
-        reading = remote_control_reading(
-            await self.backend.sessions.remote_control_state(record.session_id),
-            record.remote_control_state,
-        )
+        live = await self.backend.sessions.remote_control_state(record.session_id)
+        reading = remote_control_reading(live, record.remote_control_state)
         try:
             result = await self.backend.sessions.set_remote_control(
                 RemoteControlCommand(record.session_id, remote_control_target(reading), token)
@@ -2335,7 +2334,7 @@ class SessionScreens(ScreenActions):
             return _reply_arguments(self._message(remote_control_refusal(refused)))
         return _reply_arguments(
             self._message(
-                escape(remote_control_result(reading, result)),
+                escape(remote_control_result(live, record.remote_control_state, result)),
                 back=self._callback("session.detail", session_value),
                 back_label="Back to session",
             )

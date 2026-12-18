@@ -2217,9 +2217,12 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         session_value: str,
         desired: RemoteControlState,
         screen: ChoiceScreen,
-        observed: RemoteControlState | None = None,
+        found: tuple[RemoteControlState, RemoteControlState | None] | None = None,
     ) -> None:
         """Change one session's control mode, after re-reading and re-checking the policy.
+
+        `found` is what the press went on -- the live reading and the saved state -- so the
+        result can say it (`remote_control_result`); the press asks nothing first (DEC-169).
 
         This *used* to open without `if self.busy: return`, and the docstring here explained
         why: what refused a
@@ -2291,8 +2294,8 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             # this a two-line message in a one-line region.
             screen.set_status(
                 f"Remote Control: {state.value}"
-                if observed is None
-                else remote_control_result(observed, state)
+                if found is None
+                else remote_control_result(*found, state)
             )
         finally:
             self._busy = False

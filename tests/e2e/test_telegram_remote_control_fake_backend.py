@@ -118,4 +118,4 @@ async def test_one_press_carries_the_direction_the_real_pane_read_implies(
 
     assert terminal.remote_control_states == [], "the reading was consumed by the press"
     assert asked == [carried]
-    assert remote_control_result(reading, carried) in reply["text"]
+    assert remote_control_result(reading, None, carried) in reply["text"]
