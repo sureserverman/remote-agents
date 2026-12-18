@@ -86,6 +86,12 @@ def test_every_opencode_workflow_states_its_failure_retention_and_ownership_boun
     for workflow_id, block in blocks.items():
         for heading in required:
             assert heading in block, f"{workflow_id} is missing {heading!r}"
+    # The two flows DEC-169 took the question out of say so in that field, rather than
+    # describing a confirmation the product no longer asks: pairing (WF-OC-004) and the
+    # limits switch (WF-OC-005).
+    for workflow_id in ("WF-OC-004", "WF-OC-005"):
+        field = blocks[workflow_id].split("- **Confirmation", 1)[1].split("\n- **", 1)[0]
+        assert "DEC-169" in field, f"{workflow_id}'s Confirmation field predates DEC-169"
 
 
 def test_documented_doctor_install_and_limit_commands_match_the_real_sources() -> None:

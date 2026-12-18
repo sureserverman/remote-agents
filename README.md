@@ -5,7 +5,7 @@ sessions running in isolated tmux servers on this host.
 
 Its approved scope is limited to project browsing, project creation, managed session
 lifecycle actions (launch, selected resume, list, inspect, Copy Attach, graceful stop,
-cleanup, confirmed force stop, and confirmed Claude Remote Control state changes), and one
+cleanup, confirmed force stop, and Claude Remote Control state changes), and one
 guarded message into a managed session's agent, typed only when the agent is idle (DEC-099).
 It does not provide remote shell access, raw agent arguments, arbitrary keystrokes, or
 arbitrary paths. Its only approved registry mutation is the append-only add-project entry
@@ -256,6 +256,8 @@ The owner’s Telegram menu includes `/sessions`, `/launch`, `/resume`, `/settin
 screen ends with **Sessions · Launch · Resume · Settings** and marks its current destination.
 Hosts without conversation support omit Resume from the row and explain its absence on `/resume`.
 Settings groups machine-wide controls under **Remote Control**, **Usage limits** and **Recovery**.
+Each acts on one press and says first what the press does (DEC-169): a limits row says what a
+press sets, so turning one on names the login it reads and where it calls.
 **Codex launch permissions** opens the default picker directly. Launch and Resume also offer
 one-session overrides. Where supported, `/remote` opens Codex host controls directly.
 `/help` describes the controls this deployment offers. Search, renaming, and
@@ -411,8 +413,8 @@ holds it. Pressing it before then reports what it is attached to and what became
 than claiming a resume, and closing that session releases the conversation. The ended record keeps the
 conversation it was resumed from, so the history still answers what was resumed.
 Copy Attach is offered only for a currently trusted live managed pane. Claude Remote Control is
-available only on a live managed Claude pane as one `📡 Remote Control` button. Its confirmation
-reads the pane first and names the direction that reading implies, and the press uses the single
+available only on a live managed Claude pane as one `📡 Remote Control` button. It acts on one press: it reads the pane first, turns it the direction that reading implies, and
+the result names that direction; the press uses the single
 qualified enable/disable interaction; it never carries a prompt, transcript, or session URL. A
 press the pane refuses — a turn running, a question open, text in the composer, another key
 being sent, or a screen that is not the agent's prompt — answers `Remote Control: not changed`
@@ -487,13 +489,14 @@ decision rechecks the running session, engine and exact pending request. Telegra
 when a request changes. Console permissions use the native pane. `/pair` is OpenCode's Remote Control:
 it reads whether the host's shared service is configured, serving and verified, offers the
 actions that reading allows, and mints one local-only link that works once and expires in five
-minutes. It first asks, because a paired client can see every OpenCode session on this host and
-control each one on the shared service; managed sessions it cannot control are
-named. Internet exposure (Expose and pair) is a separate operation with its own confirmation each
-time. The bot sends that link as a tappable message with a Copy link button, and the console
+minutes. Each action runs on one press (DEC-169), and each action's consequence is on the list
+before the press: a paired client can see every OpenCode session on this host and control each
+one on the shared service, managed sessions it cannot control are named, and so are the sessions
+and working turns a restart interrupts. Internet exposure (Expose and pair) is a separate action
+with its own consequence on the list. The bot sends that link as a tappable message with a Copy link button, and the console
 shows it with a QR code for the phone to scan. It is on
 since 0.84.1 by the owner's decision (DEC-164), before its disposable-host check ran. Stopping the shared service does not revoke a paired
-client: route disablement and client revocation are separate confirmed actions. Re-run
+client: route disablement and client revocation are separate actions, each on its own press. Re-run
 `remote-agents install-agent-hooks --provider opencode` after upgrading and check the
 `opencode_plugin` line from `remote-agents doctor --json`.
 Cursor Agent installs a `stop` entry into its user-level `~/.cursor/hooks.json` with
@@ -635,7 +638,7 @@ which both begin by choosing a project. The sessions and feed panes offer neithe
 | F3 | Hide or show the three right panes. |
 | F4 | Show sessions waiting for your answer. Each row gives a current reason. Enter opens that session. |
 | F5 | Refresh the current screen. From an agent, refresh the console session list and keep typing in the agent. Use it to check an external change before the next automatic update. |
-| F6 | Open a fresh session in the displayed agent’s exact working folder, with the same project, profile and effective permissions. Confirm the named source and folder. The original closes gracefully once the replacement has a verified empty prompt. Enter your execution command yourself. |
+| F6 | Open a fresh session in the displayed agent’s exact working folder, with the same project, profile and effective permissions. It acts on one press; the result names the source and folder. The original closes gracefully once the replacement has a verified empty prompt. Enter your execution command yourself. |
 | F7 | Open Add Project. |
 | F8 | Gracefully stop the displayed session. With Projects displayed, select a visible Sessions row first. |
 | F9 | Force stop the same target after confirmation. |
@@ -803,8 +806,7 @@ to launch again in a moment. Every Codex session now lives in the daemon. If one
 before turning it on is not visible to your phone, restart it.
 
 In Telegram the same fact appears under `Limits` in `/sessions`, and `/remote` opens the
-toggle and the `Pair a phone` button. Both surfaces confirm the toggle and neither confirms the
-reading.
+toggle and the `Pair a phone` button. Both surfaces act on one press, and each says what each direction costs before it.
 
 The two keys are deliberately hidden from the footer, like `d`: the bar is shared with every
 inherited binding, and these act on the host rather than on whatever row the cursor is on.
@@ -834,8 +836,8 @@ mistaken for a surface that forgot to draw the entry. Inspect output renders the
 through the same sanitizer the bot uses, in a scrollable pane rather than under Telegram's message
 bound, and refuses output containing a NUL byte for the reason the bot refuses it: a pane emitting
 NUL is not rendering text, and printing it can corrupt the terminal. Claude Remote Control appears
-only on a running Claude pane as one row whose confirmation names the direction the pane read
-implies, exactly as Telegram does; the observation is stored with the session, so it holds across
+only on a running Claude pane as one row that acts on one press, and whose result names the
+direction the pane read implied, exactly as Telegram does; the observation is stored with the session, so it holds across
 a restart and across the other surface. A refused press says why on the status line and leaves
 that stored observation alone. It and Force stop each move to a step of their own before anything
 is issued, with Cancel first and resting under the cursor, so going through with either means
@@ -891,7 +893,8 @@ A repeating schedule then waits for its next time; a missed run is never made up
 schedule never starts twice for one time, even across a restart.
 
 **Schedules** on the bot's sessions page, and **All schedules** on any project's chooser in the
-terminal, list every schedule with its next start, and pause, resume or delete it. Resuming
+terminal, list every schedule with its next start, and pause, resume or delete it. Delete acts on
+one press, and the list it is pressed from names the schedule it deletes. Resuming
 starts from the next time after now. To change a schedule, delete it and make it again.
 Nothing fires while the bot's service is stopped; the local terminal manages schedules but never
 starts one.

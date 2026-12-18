@@ -562,9 +562,9 @@ lands where `/sessions` lands.
 10. Use `tmux -L remote-agents list-panes -a` only for local read-only confirmation. Never use
    the default tmux server for this service.
 11. For a live managed Claude session only, open Details. It offers one `📡 Remote Control`
-    button. Its confirmation reads the pane first and names the direction that reading implies
-    — "Remote Control is on. Turn it off?" — and an unreadable pane offers only *on* (DEC-084).
-    Confirm the change on the step that follows. The observed result is stored with the session,
+    button, which acts on one press: it reads the pane first and turns it the direction that reading
+    implies, and an unreadable pane is only ever turned on (DEC-084, DEC-169). The result names the
+    direction. The observed result is stored with the session,
     on this surface and in the terminal, and still is after a service restart. A press the pane
     refuses — the agent is working, asking something, holding text in its composer, another key
     is being sent, or the screen is not its prompt — answers `Remote Control: not changed — <why>.`
@@ -747,25 +747,23 @@ section is the operator summary.
   a shortcut. The reading reports configured, serving and route facts separately; disabled,
   foreign-listener, broken-route and unreadable states are not shown as off. Pairing is
   host-wide: a paired client can see every OpenCode session on this host and can answer and
-  prompt each one on the shared service, where new managed sessions run. Minting a link says so
-  first, and names the managed sessions on a private server, which it cannot control. **Stop
+  prompt each one on the shared service, where new managed sessions run. The action list says so before a link is minted, and names the managed sessions on a private
+  server, which it cannot control. **Stop
   shared service** is refused, with their number, while managed sessions use it. Revoking clients
-  and disabling the route restart the service: the confirmation gives the number of sessions
-  interrupted, their panes stay open, and OpenCode continues their turns. A local link is labelled local-only, shown once in a protected message or ephemeral console modal, and
+  and disabling the route restart the service: the action list gives the number of sessions interrupted before the press, their panes stay open, and OpenCode continues their turns. A local link is labelled local-only, shown once in a protected message or ephemeral console modal, and
   expires in five minutes. An internet link (Expose and pair) is sent as a copyable, tappable
   message with a Copy link button and no preview, and the console shows it with a QR code to
   scan with the phone; a granted client's access lasts about 400 days and survives stopping
   or restarting the service. Start/stop, local link, route disablement and client revocation are
-  separate confirmed actions with their consequences; a stale confirmation is refused without
-  mutation. Internet exposure (Expose and pair) is offered since 0.84.1,
-  with its own fresh confirmation each time; the owner turned it on before the disposable-host
+  separate actions, each on one press with its consequence on the list; a press drawn against an
+  older state is refused without mutation. Internet exposure (Expose and pair) is offered since
+  0.84.1, on its own press with its own consequence; the owner turned it on before the disposable-host
   check ran (DEC-164), so revocation over the internet route is unproven. Stopping is **not** revocation; disable the
   route with `opencode service set remote false` (and restart a serving service), and revoke
   clients by rotating the service password (`opencode service unset password` then restart),
   verifying the old credential fails. The product never runs `opencode service set password
   <value>`, never starts a disabled service, never overrides a foreign listener or unreadable
-  state, and never runs `opencode pair --remote --yes` without a fresh confirmation for that
-  call.
+  state, and never runs `opencode pair --remote --yes` without an owner press for that call.
 - **Opt-in account limits.** Settings **OpenCode limits** toggles
   `limits.opencode_limits_source` (`off` default, `usage-api` opt-in) on both surfaces. Off
   reads no service state and makes zero account requests; the row reads `off in Settings`.
@@ -1550,10 +1548,10 @@ form field with paging, option descriptions, custom entry, Review, Submit and Di
 field types and multi-select stay pane-only. Every press or typed answer re-reads the exact
 request and full displayed payload, so a stale or changed request refuses by name and never
 settles a newer one. `/pair` reads the host's shared service and offers the actions that
-verified reading allows; a local link is confirmed first, is local-only, is shown once in a protected
+verified reading allows; a local link is minted on its press, is local-only, is shown once in a protected
 message or ephemeral console modal, and expires in five minutes. A paired client can control
-every session on the shared service and none on a private server, and internet exposure is
-offered with its own confirmation each time (DEC-164). The spool keeps the provider conversation ID in the
+every session on the shared service and none on a private server, and internet exposure is offered on its own press, with its consequence on the list (DEC-164,
+DEC-169). The spool keeps the provider conversation ID in the
 resume mark. A plain OpenCode 2 launch has no managed root and creates no subscription.
 OpenCode 1 uses the same package's v1 handler for `session.idle` and `permission.asked`.
 
@@ -2754,7 +2752,7 @@ uv run --locked remote-agents tui
    Claude stop still waits for its reset or a new period. Cursor's usage API lifts early by the
    same 95% rule.
    Cursor's usage is opt-in the same way and off by default: `cursor_limits_source` under
-   `[limits]` is `"off"`; set it to `"usage-api"` (Settings on either surface asks first) and
+   `[limits]` is `"off"`; set it to `"usage-api"` (one press in Settings on either surface; the row says first what that press sets) and
    the service reads the login token out of `~/.config/cursor/auth.json` and calls
    `https://api2.cursor.sh` for the month's figures, stamping them `Cursor API`. It never
    changes or refreshes that token, and it sends at most one request a minute from each
@@ -2800,7 +2798,7 @@ uv run --locked remote-agents tui
    same action and the session reaches ENDED, so its output is not left to read. Clean up is
    therefore the answer to a pane that died on its own, which reconciliation preserves for
    inspection until the owner closes it. Claude Remote Control is offered only for a RUNNING
-   Claude session, as one row whose confirmation names the direction the pane read implies. That
+   Claude session, as one row that acts on one press and whose result names the direction the pane read implied. That
    answer comes from the same shared policy Telegram reads, so the two surfaces cannot disagree
    about which direction a session is offered, and a refused press shows the same
    `Remote Control: not changed — <why>.` line on both. The record is read again and the policy re-checked at the
