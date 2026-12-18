@@ -3,7 +3,6 @@ and listed there with pause, resume and delete -- the same facts the bot shows (
 
 from __future__ import annotations
 
-import asyncio
 from datetime import UTC, datetime, time
 from zoneinfo import ZoneInfo
 
@@ -122,13 +121,8 @@ async def test_create_list_pause_and_delete_a_daily_three_am_schedule() -> None:
 
         await app.screen.choose(saved.id)
         await pilot.pause()
-        asking = asyncio.create_task(app.screen.choose("delete"))
-        await pilot.pause()
-        assert position(app) == "SCHEDULE_DELETE_MODAL"
-        assert await book.list() != (), "nothing is deleted before the confirmation"
-        await pilot.press("down")
-        await pilot.press("enter")
-        await asyncio.wait_for(asking, timeout=5)
+        assert any(row == "Delete" for row in _rows(app)), _rows(app)
+        await app.screen.choose("delete")  # one press deletes (DEC-169)
         await pilot.pause()
 
         assert await book.list() == ()

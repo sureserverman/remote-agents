@@ -270,19 +270,61 @@ async def test_manage_pause_shows_paused_and_drops_it_from_due() -> None:
 
 
 @pytest.mark.asyncio
-async def test_manage_delete_asks_first_and_removes_the_row_after_confirm() -> None:
+async def test_manage_delete_removes_the_row_on_one_press() -> None:
+    """DEC-169: the 🗑 button deletes; the row above it names the schedule it removes."""
     store = MemoryScheduleStore(_saved("s1"))
     boundary, book = _bot(store)
     chat = FakeChat()
     anchor = await _open_schedules(chat, boundary)
 
     await _press(chat, boundary, anchor, "🗑 1")
-    assert "Delete this schedule?" in chat.messages[anchor].text
-    assert len(await book.list()) == 1, "nothing is deleted before the confirmation"
-    await _press(chat, boundary, anchor, "🗑 Delete")
 
     assert await book.list() == ()
     assert "No schedules" in chat.messages[anchor].text
+
+
+@pytest.mark.asyncio
+async def test_a_second_tap_on_the_same_delete_button_deletes_nothing_more() -> None:
+    store = MemoryScheduleStore(_saved("s1"), _saved("s2"))
+    boundary, book = _bot(store)
+    chat = FakeChat()
+    anchor = await _open_schedules(chat, boundary)
+    token = next(
+        button.callback_data
+        for row in chat.messages[anchor].reply_markup.inline_keyboard
+        for button in row
+        if "🗑 1" in button.text
+    )
+    deleted: list[str] = []
+    original = book.delete
+
+    async def counted(schedule_id: str) -> bool:
+        deleted.append(schedule_id)
+        return await original(schedule_id)
+
+    book.delete = counted  # type: ignore[method-assign]
+    await boundary.callback(chat.press(token), None)
+    await boundary.callback(chat.press(token, on=anchor), None)
+
+    assert len(deleted) == 1, deleted
+    assert len(await book.list()) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_old_delete_question_button_redraws_the_list_and_deletes_nothing() -> None:
+    store = MemoryScheduleStore(_saved("s1"))
+    boundary, book = _bot(store)
+    chat = FakeChat()
+    anchor = await _open_schedules(chat, boundary)
+    old = boundary.scheduling._callback("schedules.delete", "s1")
+    boundary.callbacks.bind_pending(chat.chat_id, anchor)
+
+    await boundary.callback(chat.press(old, on=anchor), None)
+
+    assert len(await book.list()) == 1
+    assert "🗑 1" in " ".join(
+        b.text for row in chat.messages[anchor].reply_markup.inline_keyboard for b in row
+    )
 
 
 @pytest.mark.asyncio

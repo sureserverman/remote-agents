@@ -69,7 +69,6 @@ from remote_agents.adapters.tui.screens.launch import ProjectsScreen
 from remote_agents.adapters.tui.screens.palette import NavigationPalette
 from remote_agents.adapters.tui.screens.permissions import PermissionsScreen
 from remote_agents.adapters.tui.screens.schedule import (
-    ScheduleDeleteConfirmModal,
     ScheduleScreen,
     SchedulesScreen,
 )
@@ -207,7 +206,6 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
     ProjectChooserScreen: lambda: ProjectChooserScreen(_PROJECT),
     ScheduleScreen: lambda: ScheduleScreen(_PROJECT, "claude"),
     SchedulesScreen: lambda: SchedulesScreen(_PROJECT),
-    ScheduleDeleteConfirmModal: ScheduleDeleteConfirmModal,
     AreasScreen: AreasScreen,
     NameScreen: lambda: NameScreen("infra"),
     ProjectReviewScreen: lambda: ProjectReviewScreen("infra", "new-project"),

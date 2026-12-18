@@ -21,11 +21,7 @@ TUI = Path(__file__).resolve().parents[2] / "src" / "remote_agents" / "adapters"
 ALWAYS_ASKED = "ForceConfirmModal"
 
 #: Questions this plan has not removed yet. Emptied task by task.
-_STILL_ASKED = frozenset(
-    {
-        "ScheduleDeleteConfirmModal",
-    }
-)
+_STILL_ASKED = frozenset({})
 
 
 def _trees() -> list[tuple[Path, ast.Module]]:

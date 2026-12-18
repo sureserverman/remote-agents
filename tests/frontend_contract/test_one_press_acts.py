@@ -89,11 +89,7 @@ from remote_agents.ports.terminal import TerminalObservation
 OWNER, CHAT = 7, 11
 
 #: The same list as the architecture pin's. Emptied task by task.
-_STILL_ASKED = frozenset(
-    {
-        "ScheduleDeleteConfirmModal",
-    }
-)
+_STILL_ASKED = frozenset({})
 
 #: Session actions that never asked: a graceful stop (DEC-018), its cleanup, an interrupt and
 #: the rollover rows.

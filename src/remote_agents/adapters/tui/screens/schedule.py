@@ -20,7 +20,6 @@ from textual.widgets import Input
 
 from remote_agents.adapters.tui.model import _BACK
 from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
-from remote_agents.adapters.tui.screens.confirm import ConfirmScreen
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.schedule_book import ScheduleRefusal, ScheduleRefused
 from remote_agents.application.schedule_times import (
@@ -307,15 +306,6 @@ class ScheduleScreen(ChoiceScreen):
         await self.tui.go_back()
 
 
-class ScheduleDeleteConfirmModal(ConfirmScreen):
-    """Delete a schedule: the question, with Cancel under the cursor."""
-
-    position = "SCHEDULE_DELETE_MODAL"
-    question = "Delete this schedule? It will not start again."
-    confirm_key = "delete"
-    confirm_label = "Delete the schedule"
-
-
 class SchedulesScreen(ChoiceScreen):
     """Every schedule on this host, as the bot lists them, each with pause or resume and
     delete -- reached from a project's chooser, and listing them all, so one whose project
@@ -371,7 +361,7 @@ class SchedulesScreen(ChoiceScreen):
         self.set_status(f"{line.facts}  —  {line.preview}")
         toggle = ("resume", "Resume") if line.paused else ("pause", "Pause")
         self.show_choices(
-            (toggle, ("delete", "Delete…")),
+            (toggle, ("delete", "Delete")),
             highlight=2,
             trailing=((_BACK, "Back"),),
         )
@@ -404,10 +394,6 @@ class SchedulesScreen(ChoiceScreen):
                 notice = None
             await self._render_list(notice)
         elif key == "delete":
-            async with self.holding_the_guard():
-                confirmed = await self.tui.ask_to_confirm(ScheduleDeleteConfirmModal())
-            if confirmed:
-                deleted = await book.delete(schedule_id)
-                await self._render_list("Deleted." if deleted else gone)
-            else:
-                await self._render_actions(schedule_id)
+            # One press deletes (DEC-169); the status line above the row names the schedule.
+            deleted = await book.delete(schedule_id)
+            await self._render_list("Deleted." if deleted else gone)
