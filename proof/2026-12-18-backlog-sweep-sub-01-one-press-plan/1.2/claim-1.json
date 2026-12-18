@@ -1,0 +1,36 @@
+{
+ "baseline": {
+  "elapsed_s": 5.7,
+  "exit": 0,
+  "tail": ".....................                                                    [100%]\n21 passed in 4.74s"
+ },
+ "break_patch": "diff --git a/src/remote_agents/adapters/tui/screens/confirm.py b/src/remote_agents/adapters/tui/screens/confirm.py\nindex 669470e8..64f58bcd 100644\n--- a/src/remote_agents/adapters/tui/screens/confirm.py\n+++ b/src/remote_agents/adapters/tui/screens/confirm.py\n@@ -887,3 +887,7 @@ class HostPairingCodeModal(ModalScreen[None]):\n #: Stage 3 handoff: neither surface confirms them, and confirming on one side only would break\n #: the parity DEC-007's first mitigation exists to hold.\n ALL_CONFIRMS = (ForceConfirmModal, FreshSessionConfirmModal, RemoteControlConfirmModal)\n+\n+\n+class ExtraConfirmModal(ConfirmScreen):\n+    position = \"EXTRA\"\n",
+ "build": null,
+ "created": "2026-12-18T20:42:03+00:00",
+ "fingerprint": "95fcbc279d80806f9e0d87735a991a891faa27c1cd66e4db47988d25de383864",
+ "index": 1,
+ "kind": "claim",
+ "named_break": "a class is added, and red if one is removed without leaving the list",
+ "no_build_reason": "python: no build",
+ "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-18-backlog-sweep-sub-01-one-press-plan.md",
+ "red": {
+  "elapsed_s": 5.9,
+  "exit": 1,
+  "tail": "F....................                                                    [100%]\n=================================== FAILURES ===================================\n_____ test_the_console_s_questions_are_exactly_the_force_stop_and_the_list _____\n\n    def test_the_console_s_questions_are_exactly_the_force_stop_and_the_list() -> None:\n>       assert _confirm_subclasses() == {ALWAYS_ASKED} | _STILL_ASKED\nE       AssertionError: assert {'ExtraConfir...rmModal', ...} == {'ForceConfir...rmModal', ...}\nE         \nE         Extra items in the left set:\nE         'ExtraConfirmModal'\nE         Use -v to get more diff\n\ntests/architecture/test_only_a_stop_is_confirmed.py:104: AssertionError\n=========================== short test summary info ============================\nFAILED tests/architecture/test_only_a_stop_is_confirmed.py::test_the_console_s_questions_are_exactly_the_force_stop_and_the_list\n1 failed, 20 passed in 5.03s"
+ },
+ "schema": 2,
+ "shell": "bash",
+ "task": "1.2",
+ "test": "uv run --locked pytest -q tests/architecture/test_only_a_stop_is_confirmed.py tests/frontend_contract/test_one_press_acts.py",
+ "text": "the console's `ConfirmScreen` subclasses are exactly `ForceConfirmModal` plus the seven names in `_STILL_ASKED` (red if a class is added, and red if one is removed without leaving the list)",
+ "touched": [
+  "src/remote_agents/adapters/tui/screens/confirm.py"
+ ],
+ "touched_blobs": {
+  "src/remote_agents/adapters/tui/screens/confirm.py": "669470e8c361d7672150612e29fedec411ca5c23"
+ },
+ "witness_blobs": {
+  "tests/architecture/test_only_a_stop_is_confirmed.py": "eba317bb0b76b3098df807a56e8970a995aebd5e",
+  "tests/frontend_contract/test_one_press_acts.py": "e83bc428d1d02bbe7118d8fa6b103a5d5e84330b"
+ }
+}

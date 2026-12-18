@@ -1,0 +1,36 @@
+{
+ "baseline": {
+  "elapsed_s": 5.9,
+  "exit": 0,
+  "tail": ".....................                                                    [100%]\n21 passed in 5.02s"
+ },
+ "break_patch": "diff --git a/src/remote_agents/adapters/tui/screens/schedule.py b/src/remote_agents/adapters/tui/screens/schedule.py\nindex 07185eb0..e97cd6c2 100644\n--- a/src/remote_agents/adapters/tui/screens/schedule.py\n+++ b/src/remote_agents/adapters/tui/screens/schedule.py\n@@ -404,8 +404,7 @@ class SchedulesScreen(ChoiceScreen):\n                 notice = None\n             await self._render_list(notice)\n         elif key == \"delete\":\n-            async with self.holding_the_guard():\n-                confirmed = await self.tui.ask_to_confirm(ScheduleDeleteConfirmModal())\n+            confirmed = True\n             if confirmed:\n                 deleted = await book.delete(schedule_id)\n                 await self._render_list(\"Deleted.\" if deleted else gone)\n",
+ "build": null,
+ "created": "2026-12-18T20:42:15+00:00",
+ "fingerprint": "95fcbc279d80806f9e0d87735a991a891faa27c1cd66e4db47988d25de383864",
+ "index": 3,
+ "kind": "claim",
+ "named_break": "the list is only an upper bound",
+ "no_build_reason": "python: no build",
+ "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-18-backlog-sweep-sub-01-one-press-plan.md",
+ "red": {
+  "elapsed_s": 5.7,
+  "exit": 1,
+  "tail": ".F................F..                                                    [100%]\n=================================== FAILURES ===================================\n__________ test_every_question_asked_is_the_force_stop_or_on_the_list __________\n\n    def test_every_question_asked_is_the_force_stop_or_on_the_list() -> None:\n>       assert _asked_names() == {ALWAYS_ASKED} | _STILL_ASKED\nE       AssertionError: assert {'ForceConfir...rmModal', ...} == {'ForceConfir...rmModal', ...}\nE         \nE         Extra items in the right set:\nE         'ScheduleDeleteConfirmModal'\nE         Use -v to get more diff\n\ntests/architecture/test_only_a_stop_is_confirmed.py:108: AssertionError\n__ test_each_action_acts_on_one_press_or_is_still_asked[schedule delete-tui] ___\n\nname = 'schedule delete', surface = 'tui'\ndrive = <function _schedule_tui at 0x79865c4d2a30>\n\n    @pytest.mark.parametrize((\"name\", \"surface\", \"drive\"), _CASES)\n    async def test_each_action_acts_on_one_press_or_is_still_asked(name, surface, drive) -> None:\n        row = BY_NAME[name]\n        asks, modal = _expected(row)\n    \n        seen = await drive(row)\n    \n        if asks:\n>           assert (seen.first, seen.second) == (0, 1), f\"{name} on {surface}: {seen}\"\nE           AssertionError: schedule delete on tui: Pressed(first=1, second=None, asked=None)\nE           assert (1, None) == (0, 1)\nE             \nE             At index 0 diff: 1 != 0\nE             Use -v to get more diff\n\ntests/frontend_contract/test_one_press_acts.py:723: AssertionError\n=========================== short test summary info ============================\nFAILED tests/architecture/test_only_a_stop_is_confirmed.py::test_every_question_asked_is_the_force_stop_or_on_the_list\nFAILED tests/frontend_contract/test_one_press_acts.py::test_each_action_acts_on_one_press_or_is_still_asked[schedule delete-tui]\n2 failed, 19 passed in 4.79s"
+ },
+ "schema": 2,
+ "shell": "bash",
+ "task": "1.2",
+ "test": "uv run --locked pytest -q tests/architecture/test_only_a_stop_is_confirmed.py tests/frontend_contract/test_one_press_acts.py",
+ "text": "on a fake backend, each action in the test's table reaches its backend call after one press on each surface, or is listed in `_STILL_ASKED` with a second press (red if the list is only an upper bound)",
+ "touched": [
+  "src/remote_agents/adapters/tui/screens/schedule.py"
+ ],
+ "touched_blobs": {
+  "src/remote_agents/adapters/tui/screens/schedule.py": "07185eb02e482ce56c88e37e572a0a95e800a889"
+ },
+ "witness_blobs": {
+  "tests/architecture/test_only_a_stop_is_confirmed.py": "eba317bb0b76b3098df807a56e8970a995aebd5e",
+  "tests/frontend_contract/test_one_press_acts.py": "e83bc428d1d02bbe7118d8fa6b103a5d5e84330b"
+ }
+}
