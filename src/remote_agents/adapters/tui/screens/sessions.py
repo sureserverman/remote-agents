@@ -39,7 +39,6 @@ from remote_agents.adapters.tui.screens.base import (
 )
 from remote_agents.adapters.tui.screens.confirm import (
     ForceConfirmModal,
-    ReconnectConfirmModal,
     RemoteControlConfirmModal,
 )
 from remote_agents.adapters.tui.screens.validation import LabelWithinBound
@@ -54,6 +53,7 @@ from remote_agents.application.ask_text import (
 )
 from remote_agents.application.captures import render_capture
 from remote_agents.application.pane_reconnect import (
+    RECONNECT_WARNING,
     STUCK_PANE,
     ReconnectOutcome,
     reconnect_offered,
@@ -2105,7 +2105,7 @@ class SessionDetailScreen(ChoiceScreen):
             )
         self.set_status(
             f"State: {record.state.value}. {explain_state(record.state, record.orphan_provenance)}"
-            + (f" {STUCK_PANE}" if stuck else "")
+            + (f" {STUCK_PANE} {RECONNECT_WARNING}" if stuck else "")
             + permission_fact
         )
         entries = self.detail_entries(
@@ -2721,7 +2721,8 @@ class SessionDetailScreen(ChoiceScreen):
         await self.render_detail()
 
     async def confirm_reconnect(self) -> None:
-        """Ask, then reopen the stuck pane. The use case checks again before it closes anything."""
+        """Reopen the stuck pane on the press (DEC-169). The stuck notice already said that
+        unsent typing is lost; the use case checks again before it closes anything."""
         async with self.holding_the_guard():
             try:
                 record = await self.tui.current_record(self.session_value)
@@ -2734,25 +2735,14 @@ class SessionDetailScreen(ChoiceScreen):
             if not self.showing:
                 return
             try:
-                confirmed = await self.tui.ask_to_confirm(ReconnectConfirmModal.for_record(record))
-            except Exception as error:
-                _LOG.exception("the reconnect confirmation could not be shown")
-                self.announce(f"The confirmation could not be shown: {error} Nothing was closed.")
-                return
-            if confirmed:
-                try:
-                    outcome = await self.services.backend.pane_reconnect.reconnect(
-                        record.session_id
-                    )
-                except Exception:
-                    _LOG.exception("reconnecting the pane of %s failed", record.session_id)
-                    outcome = ReconnectOutcome.UNKNOWN
-                self.announce(
-                    reconnect_sentence(outcome),
-                    severity="information"
-                    if outcome is ReconnectOutcome.RECONNECTED
-                    else "warning",
-                )
+                outcome = await self.services.backend.pane_reconnect.reconnect(record.session_id)
+            except Exception:
+                _LOG.exception("reconnecting the pane of %s failed", record.session_id)
+                outcome = ReconnectOutcome.UNKNOWN
+            self.announce(
+                reconnect_sentence(outcome),
+                severity="information" if outcome is ReconnectOutcome.RECONNECTED else "warning",
+            )
         if self.showing:
             await self.render_detail()
 

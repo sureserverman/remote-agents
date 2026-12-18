@@ -91,7 +91,6 @@ OWNER, CHAT = 7, 11
 #: The same list as the architecture pin's. Emptied task by task.
 _STILL_ASKED = frozenset(
     {
-        "ReconnectConfirmModal",
         "RemoteControlConfirmModal",
         "LimitsConfirmModal",
         "HostRemoteControlConfirmModal",

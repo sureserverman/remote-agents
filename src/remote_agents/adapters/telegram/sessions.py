@@ -1095,9 +1095,16 @@ class SessionScreens(ScreenActions):
             and pending_form is None
             and await reconnect_offered(self.backend.pane_reconnect, record)
         ):
-            ask_block = f"\n\n<b>Pane stuck</b>\n{escape(STUCK_PANE)}"
+            ask_block = f"\n\n<b>Pane stuck</b>\n{escape(STUCK_PANE)}\n{escape(RECONNECT_WARNING)}"
+            # One press acts (DEC-169): the button is the reconnect, claimed once.
             buttons.insert(
-                0, (Button(RECONNECT_LABEL, self._callback("session.reconnect", session_value)),)
+                0,
+                (
+                    Button(
+                        RECONNECT_LABEL,
+                        self._callback("session.reconnect", session_value, mutation=True),
+                    ),
+                ),
             )
         if ask_block and bounded_text(detail + ask_block) != detail + ask_block:
             return self._message(
@@ -1993,19 +2000,6 @@ class SessionScreens(ScreenActions):
             escape(interrupt_sentence(outcome)),
             back=back,
             back_label="Back to session",
-        )
-
-    async def _reconnect_question(self, session_value: str) -> RenderedMessage:
-        record = await self._record(session_value)
-        if record is None:
-            return self._message("That session is no longer available.", back=self._sessions_back())
-        confirm = self._callback("session.reconnect.confirm", session_value, mutation=True)
-        return self._message(
-            f"<b>Reconnect {escape(record.display.rendered)}?</b>\n{escape(RECONNECT_WARNING)}",
-            (
-                (Button(RECONNECT_LABEL, confirm),),
-                (Button("Cancel", self._callback("session.detail", session_value)),),
-            ),
         )
 
     async def _reconnect_reply(self, session_value: str) -> RenderedMessage:
@@ -2908,10 +2902,15 @@ class SessionScreens(ScreenActions):
         if action == "session.interrupt":
             return _reply_arguments(await self._interrupt_reply(entity_id))
 
-        if action == "session.reconnect":
-            return _reply_arguments(await self._reconnect_question(entity_id))
-
-        if action == "session.reconnect.confirm":
+        if action in {"session.reconnect", "session.reconnect.confirm"}:
+            # "session.reconnect.confirm" is the button an older bot drew under its question.
+            if not self.callbacks.claim_mutation(
+                token,
+                owner_id=self.owner_user_id,
+                chat_id=self.owner_chat_id,
+                message_id=message_id,
+            ):
+                return _reply_arguments(self._message("That action has already run."))
             return _reply_arguments(await self._reconnect_reply(entity_id))
 
         if action == "session.queue.cancel":

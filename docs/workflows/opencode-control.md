@@ -464,10 +464,11 @@ failure alert remains unclaimed.
   1. Read the pane, then the pending requests, then the running turn. Wait two seconds and read
      them again. Both looks must agree, because a pane draws an answered question a moment
      longer. Any doubt offers nothing.
-  2. The detail says that the pane is stuck and offers **Reconnect**. **Send message** is
-     refused with the same explanation. A failed read makes a message wait instead.
-  3. Reconnect asks first, and warns that text typed in the pane but not sent is lost. Cancel
-     changes nothing.
+  2. The detail says that the pane is stuck, warns that text typed in the pane but not sent is
+     lost, and offers **Reconnect**. **Send message** is refused with the same explanation. A
+     failed read makes a message wait instead.
+  3. Reconnect acts on one press (DEC-169). The warning was shown with the stuck notice, before
+     the press. A second press on the same bot button does nothing more.
   4. On the press, read everything again under the session's lock. Then close this one pane and
      open the same conversation again on the same server.
 - **Postconditions:** The session keeps its record, name, server and conversation, and its pane
@@ -479,8 +480,8 @@ failure alert remains unclaimed.
   agent that was started again but did not become ready is reported, with the conversation kept
   for the resume list.
 - **Retention:** Nothing is stored. An unsent draft is lost (OD-13).
-- **Confirmation and invariants:** One confirmation that names the loss. No key is ever typed into
-  a stuck pane: it might answer something the owner cannot see.
+- **Confirmation and invariants:** No confirmation; the stuck notice names the loss before the
+  press. No key is ever typed into a stuck pane: it might answer something the owner cannot see.
 - **State ownership:** OpenCode owns the conversation and its requests. This service owns the pane.
 - **Last verified:** 2026-12-17 against branch `opencode-parity-2026-12-14` using the `stuck pane`
   scenario of `tests/live/test_opencode_shared_service.py` on OpenCode 2.5.1.
