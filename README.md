@@ -839,9 +839,9 @@ NUL is not rendering text, and printing it can corrupt the terminal. Claude Remo
 only on a running Claude pane as one row that acts on one press, and whose result names the
 direction the pane read implied, exactly as Telegram does; the observation is stored with the session, so it holds across
 a restart and across the other surface. A refused press says why on the status line and leaves
-that stored observation alone. It and Force stop each move to a step of their own before anything
-is issued, with Cancel first and resting under the cursor, so going through with either means
-choosing a different row on purpose rather than repeating the keystroke that raised it.
+that stored observation alone. Force stop alone moves to a step of its own before anything
+is issued, with Cancel first and resting under the cursor, so going through with it means
+choosing a different row on purpose rather than repeating the keystroke that raised it (DEC-169).
 
 Resume, from the command palette, continues a saved conversation. It asks for the project, then the agent, offering only those
 whose provider reports itself resume-capable on this host; capability comes from the probe that

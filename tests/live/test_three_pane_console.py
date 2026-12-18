@@ -1638,7 +1638,8 @@ async def _until_drawn(ui: _RealConsole, text: str, *, seconds: float) -> str | 
             await _run("tmux", "-L", ui.host_socket, "capture-pane", "-p", "-t", "host")
         )
         for capture in captures:
-            if text in capture:
+            # A long status line wraps at the pane's edge; read it as one run of words too.
+            if text in capture or text in " ".join(capture.split()):
                 return capture
         await asyncio.sleep(0.2)
     return None
@@ -2031,7 +2032,9 @@ async def test_console_shortcuts_reach_a_visible_destination(tmp_path, slot, age
             # The displayed pane runs `cat`, which never reads as an idle prompt, so the act
             # refuses by name before it launches anything -- the proof that it ran, with no
             # agent started.
-            seen = await _until_drawn(ui, "Fresh session:", seconds=15.0)
+            # The act's own idle check is what refuses -- not the opener's "Could not open
+            # Fresh session", which would mean the press never reached the act.
+            seen = await _until_drawn(ui, "Display the original session", seconds=15.0)
             assert seen is not None, {s: await ui.capture(s) for s in ui.panes}
             assert "Open fresh session" not in seen, seen
             assert await view.displayed_session() == identity

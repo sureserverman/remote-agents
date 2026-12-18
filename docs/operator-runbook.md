@@ -509,8 +509,8 @@ exceed the number with reported expiry details. While entering text, tap Limits 
 inspect the account, then **Return to input** to resume the same bot-side entry. Prefix
 a reserved label with `=` to send it literally, for example `=Limits`.
 
-Choose **Fresh session…** on the running session you intend to replace. Check its name,
-folder, provider and permissions. Telegram opens the replacement card before closing the
+Choose **Fresh session…** on the running session you intend to replace. It acts on that
+press (DEC-169); its result names the folder, provider and permissions it started with. Telegram opens the replacement card before closing the
 original. If a dialog or draft blocks the close, inspect both sessions. Once the new
 composer is ready, choose **Finish replacement** on its card. After a delivery error
 or restart, reopen the replacement in Sessions. Its card identifies the original and

@@ -22,50 +22,76 @@ from pathlib import Path
 import pytest
 
 _ROOT = Path(__file__).resolve().parents[2]
+#: Every document that describes the product as it is now. The dated acceptance records and
+#: evidence under docs/ describe what was true on their date and are left as written.
 DOCS = (
     "README.md",
+    "docs/architecture.md",
+    "docs/database-recovery.md",
+    "docs/drill-service-restart-session-survival.md",
     "docs/operator-runbook.md",
+    "docs/profile-compatibility.md",
+    "docs/workflows/README.md",
     "docs/workflows/session-continuation.md",
     "docs/workflows/opencode-control.md",
 )
 
-#: The product asking: a confirmation, a confirmed action, or asking first.
+#: The product asking: a confirmation, a confirmed action, asking first, or a step of its own
+#: before anything is issued.
 _ASKS = re.compile(
-    r"\b(confirm(s|ed|ation|ations)?|asks? (first|before)|first asks|says so first)\b",
+    r"\b(confirm(s|ed|ation|ations)?|asks? (first|before)|first asks|says so first|"
+    r"steps? of (its|their) own)\b",
     re.IGNORECASE,
 )
 
 #: The flows DEC-169 took the question out of, as the documents name them.
 _CHANGED = re.compile(
-    r"\bFresh\b|\bReconnect\b|Remote Control|\blimits (switch|source)|OpenCode limits|"
-    r"Cursor limits|usage-api|\bpair(ing|ed)?\b|/pair|Expose and pair|\bexposure\b|"
-    r"\bschedule\b|\bDelete\b|\btoggle\b|\blink\b|\broute\b|\brevok\w*",
+    r"\bfresh\b|\breconnect|remote control|\blimits (switch|source|row)|opencode limits|"
+    r"cursor limits|usage-api|\bpair(ing|ed|s)?\b|/pair|expose and pair|\bexposure\b|"
+    r"\bschedules?\b|\bdelete\b|\btoggle\b|\blink\b|\broute\b|\brevok\w*|\bF6\b",
+    re.IGNORECASE,
 )
 
-#: A sentence stating the rule, or about something else that happens to share a word.
-_NOT_ASKING = re.compile(
+#: Phrases that state the rule, or use "confirm" in another sense. Each is struck out of the
+#: sentence on its own, never the sentence with it: what is left is still read.
+_STRUCK = re.compile(
+    r"`[^`]*`|"
     r"no confirmation|without (a |any )?(confirmation|question)|asks nothing|"
-    r"(never|not|n't) asks?\b|no question|one press|on (its|the) press|"
-    r"older bot|confirmed (mode|typed|by)|cannot be confirmed|claims a confirmation|"
-    r"confirmed force stop|force stop[^.]*after confirmation|"
-    r"(^|\band |\bthen |\bto )confirm (that |it |the |a |one |`)|^confirm\b",
+    r"(never|not|n't) asks?\b|no question|"
+    r"confirmed force stop|(a |the )?force stop[^.;]*?(after confirmation|asks( first)?|"
+    r"confirms|step of its own)|F9 still (asks|confirms)|"
+    r"confirmed (mode|typed|by|reading)|cannot be confirmed|claims a confirmation|"
+    r"provider's own confirmation|asks before it (writes|pastes)|"
+    r"Confirmation and invariants:|"
+    r"\b(and|then|to) confirm\b|"
+    r"\bconfirm (?=(that|the|a|it|one|its)\b[^.;]*\b(opens|comes up|is|are|fell|slides?|"
+    r"vanish\w*|draws|holds|appears)\b)",
     re.IGNORECASE,
 )
 
 
-def _sentences(text: str) -> list[str]:
-    flat = re.sub(r"\s+", " ", text)
-    return re.split(r"(?<=[.!?])\s+(?=[A-Z`*(\[|-])|\s\|\s|\s-\s\*\*|\s\d+\.\s", flat)
+def _blocks(text: str) -> list[list[str]]:
+    """Paragraphs and table cells, each as its sentences."""
+    blocks = []
+    for paragraph in re.split(r"\n\s*\n", text):
+        for cell in re.split(r"\s\|\s|^\||\|$", " ".join(paragraph.split())):
+            sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z`*(\[])|\s-\s\*\*|\s\d+\.\s", cell)
+            blocks.append([sentence.strip() for sentence in sentences if sentence.strip()])
+    return blocks
 
 
 def _asking_on_a_changed_flow(text: str) -> list[str]:
-    return [
-        sentence.strip()
-        for sentence in _sentences(text)
-        if _ASKS.search(sentence)
-        and _CHANGED.search(sentence)
-        and not _NOT_ASKING.search(sentence.strip())
-    ]
+    """Each sentence that, with its rule-stating phrases struck, still says something asks,
+    about a changed flow named in it or in the sentence before it."""
+    found = []
+    for sentences in _blocks(text):
+        for index, sentence in enumerate(sentences):
+            if not _ASKS.search(_STRUCK.sub(" ", sentence)):
+                continue
+            window = " ".join(sentences[max(0, index - 1) : index + 1])
+            if _CHANGED.search(_STRUCK.sub(" ", window)):
+                found.append(sentence)
+    return found
 
 
 @pytest.mark.parametrize("name", DOCS)
@@ -87,10 +113,26 @@ def test_the_scan_catches_the_sentences_the_change_made_false() -> None:
         "the toggle. It first asks, because a paired client can see every OpenCode session."
     )
     assert len(_asking_on_a_changed_flow(old)) == 6, _asking_on_a_changed_flow(old)
+    # Sentences a reviewer showed the first version of this scan passed: a second claim
+    # beside an allowed one, a "Confirm" opening a table cell, "a step of their own", and a
+    # stale clause in a sentence that also states the rule.
+    passed_before = (
+        "| F6 | Open a fresh session in the displayed agent's folder. Confirm the named source "
+        "and folder. |\n\n"
+        "Claude Remote Control appears only on a running Claude pane as one row. It and Force "
+        "stop each move to a step of their own before anything is issued.\n\n"
+        "Lifecycle actions include a confirmed force stop and confirmed Remote Control "
+        "changes.\n\n"
+        "Fresh asks first, then acts on one press."
+    )
+    assert len(_asking_on_a_changed_flow(passed_before)) == 4, _asking_on_a_changed_flow(
+        passed_before
+    )
     allowed = (
         "Force stop the same target after confirmation. Press `d` on its row and confirm the "
         "detail opens; every Remote Control affordance is here. Both act on one press, with "
-        "no confirmation (DEC-169)."
+        "no confirmation (DEC-169). A paired client's `pair.stop.confirm` button acts. "
+        "Only Force stop moves to a step of its own, with Cancel first."
     )
     assert _asking_on_a_changed_flow(allowed) == []
 

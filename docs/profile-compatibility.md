@@ -88,8 +88,8 @@ automatic draft resubmission stays on hold. Production supervisor binding, resta
 of the real service and queue delivery are qualified by later tasks.
 
 **Claude's** Remote Control — the *pane* action — is available only for a live managed
-`claude` pane. Enable and Disable each require confirmation and use the qualified in-pane
-interaction; a stale or unclassifiable capture fails closed. No other profile has a Remote
+`claude` pane. A press acts at once (DEC-169): it reads the pane, turns it the
+direction that reading implies, and uses the qualified in-pane interaction; a stale or unclassifiable capture fails closed. No other profile has a Remote
 Control of that kind.
 
 The second curated spelling, `claude-remote`, is **retired as of 0.41.0**. It was
@@ -427,22 +427,23 @@ pairing. The acceptance records are `docs/acceptance-2026-12-14-opencode-events.
   unreadable are never shown as off. Pairing is host-wide: a paired
   client can answer and prompt every session on the shared service, managed or not, and the
   original pane follows. It may list a session on a private server, but an answer there settles
-  nothing. Minting a link asks first and says both. Stop is refused while managed sessions use
+  nothing. The action list says both before a link is minted (DEC-169). Stop is refused while managed sessions use
   the service; revocation and route disablement say how many they interrupt. Forwarding a private
   server's password or exposing a public listener is rejected. A local link is labelled local-only, delivered once through the protected path or ephemeral
   console modal, and expires in five minutes; granted client access lasts about 400 days and
   survives stopping/restarting the service. Start/stop, local link, route disablement and client
-  revocation are separate confirmed actions with stale-reading rejection and no-op Cancel.
+  revocation are separate actions, each on one press, with stale-reading rejection.
   Stopping is not revocation: route disablement uses `opencode service set remote false`
   (restarting a serving service), and revocation uses `opencode service unset password` then a
   restart, verifying old credentials fail. The product never runs `opencode service set
   password <value>`, never starts a disabled service, never overrides a foreign listener or
-  unreadable state, and never runs `opencode pair --remote --yes` without a fresh confirmation for that call.
+  unreadable state, and never runs `opencode pair --remote --yes` without an owner press for that call.
   Internet exposure is on (`REMOTE_EXPOSURE_QUALIFIED = True`, DEC-164) before the disposable-
   host check and revocation receipt; the physical phone demo remains separate
   (OD-3).
 - **Opt-in account limits.** `limits.opencode_limits_source` is `off` by default and closed to
-  `off|usage-api`, with a shared Settings row and confirmation. Off reads no service state and
+  `off|usage-api`, with a shared Settings row that acts on one press and says
+  first what the press sets (DEC-169). Off reads no service state and
   makes no request; on currently reports `unqualified` and still makes no account request
   because `METERED_SHAPE_QUALIFIED = False` — the OD-10 metered sample is blocked/unqualified.
   The local session context reader stays read-only on `opencode.db`; a qualified account reader

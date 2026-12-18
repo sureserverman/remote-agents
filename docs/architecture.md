@@ -520,8 +520,8 @@ A provider's Settings rows are declared by its vertical and reach both surfaces 
 field, and no frontend edit.
 
 - **Declared on the descriptor.** `ports/provider_descriptor.py: LimitsSourceSpec` holds a
-  limits switch's title, labels, cycle, config key, default, and the value that asks first,
-  with its question and confirm label. `RemoteControlDefaultSpec` holds a stored Remote
+  limits switch's title, labels, cycle, config key, default; each label says what
+  that value reads and where it calls, since the press asks nothing (DEC-169). `RemoteControlDefaultSpec` holds a stored Remote
   Control default's title and the port factory. Each vertical declares its own
   (`adapters/agents/<provider>/limits_source.py: LIMITS_SOURCE`,
   `adapters/agents/claude/remote_control_default.py: REMOTE_CONTROL_DEFAULT`). Claude, OpenCode

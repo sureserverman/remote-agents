@@ -315,6 +315,7 @@ STORED: tuple[Stored, ...] = (
     Stored("pair.link", "an-older-state", True, "stale", "pair"),
     Stored("pair.remote.yes", "an-older-state", True, "stale", "pair"),
     # The limits questions redraw the group, whose row press is the write.
+    Stored("settings.limits.claude_limits_source.ask", "claude", False, "redraw", "limits"),
     Stored("settings.cursor_limits.ask", "cursor", False, "redraw", "limits"),
     Stored("settings.opencode_limits.ask", "opencode", False, "redraw", "limits"),
     Stored(
