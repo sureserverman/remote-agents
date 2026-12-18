@@ -1963,7 +1963,8 @@ def test_what_composition_wires_into_each_backend_field_meets_its_annotation(
     the wiring. For the `Backend` `serve` composes and the one the console composes, each
     field that names one class and is not `None` holds an instance of it, or, for a protocol,
     something with every member it declares. Red if a field is annotated with a type its
-    wiring does not meet."""
+    wiring does not meet. Presence of members only: neither a signature nor sync against
+    async is compared."""
     from backend_types import backend_hints, meets, named_class
 
     from remote_agents.adapters.sqlite.database import open_database
@@ -2002,8 +2003,9 @@ def test_what_composition_wires_into_each_backend_field_meets_its_annotation(
         connection.close()
 
     assert wrong == []
-    # Every field that names one class is wired on this home, in both processes; one left
-    # `None` would go unchecked, so the count is exact rather than a floor.
+    # Every field that names one of this project's classes is wired on this home, in both
+    # processes; one left `None` would go unchecked, so the count is exact rather than a floor.
+    # Sixteen: the fifteen ARCH-09 typed and `permission_presets`, typed before it.
     named = sum(1 for hint in hints.values() if named_class(hint) is not None)
-    assert named >= 15
+    assert named == 16
     assert checked == {"serve": named, "console": named}

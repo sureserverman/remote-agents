@@ -15,7 +15,7 @@ either. This test is the first of three that stand in for one:
 without taking its name out of `_STILL_UNTYPED` fails here, and so does a new field typed
 `object`. The list only ever shrinks, to empty.
 
-It parses `application/backend.py` rather than importing it: with
+The list check parses `application/backend.py` rather than importing it: with
 `from __future__ import annotations` an imported annotation is a string, and the shape that
 matters, a bare `object` anywhere in it (`object | None` included), is plainest in the tree.
 """

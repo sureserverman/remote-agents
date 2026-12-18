@@ -49,17 +49,28 @@ def backend_hints() -> dict[str, Any]:
 
 
 def named_class(hint: Any) -> type | None:
-    """The one class a hint names once `None` is set aside, or None for anything else
-    (a `Callable`, a `tuple[...]`, a `Mapping[...]`, a union of two classes, a builtin)."""
+    """The one class of this project a hint names once `None` is set aside, or None for
+    anything else: a `Callable`, a `tuple[...]`, a `Mapping[...]`, a union of two classes,
+    `object`, or a builtin such as `int`, none of which says what a frontend may call."""
     args = typing.get_args(hint) if isinstance(hint, types.UnionType) else (hint,)
     rest = [arg for arg in args if arg is not type(None)]
     if len(rest) != 1 or not isinstance(rest[0], type):
         return None
+    if not rest[0].__module__.startswith("remote_agents."):
+        return None
     return rest[0]
 
 
+def protocol_members(cls: type) -> frozenset[str]:
+    """A protocol's members. `typing.get_protocol_members` is 3.13+; the project supports
+    3.12, where the same set is the class's `__protocol_attrs__`."""
+    getter = getattr(typing, "get_protocol_members", None)
+    return frozenset(getter(cls) if getter else cls.__protocol_attrs__)
+
+
 def meets(value: object, cls: type) -> bool:
-    """Whether `value` is a `cls`, or, for a protocol, has every member it declares."""
+    """Whether `value` is a `cls`, or, for a protocol, has every member it declares. Presence
+    only: neither a signature nor sync against async is compared."""
     if getattr(cls, "_is_protocol", False):
-        return all(hasattr(value, member) for member in typing.get_protocol_members(cls))
+        return all(hasattr(value, member) for member in protocol_members(cls))
     return isinstance(value, cls)
