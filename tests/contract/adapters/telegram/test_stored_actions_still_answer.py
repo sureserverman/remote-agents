@@ -33,6 +33,9 @@ from backends import (
 from fake_telegram import FakeChat
 from schedule_fakes import MemoryScheduleStore
 
+from remote_agents.adapters.agents.claude.limits_source import (
+    LIMITS_SOURCE as CLAUDE_LIMITS_SOURCE,
+)
 from remote_agents.adapters.agents.cursor.limits_source import (
     LIMITS_SOURCE as CURSOR_LIMITS_SOURCE,
 )
@@ -236,6 +239,7 @@ def _world():
         control=FakeHostRemoteControl(HostConnection.DISABLED),
         pairing=FakeHostPairingService(fake_pairing_reading(route=RemoteRouteState.CONFIGURED)),
         switches={
+            ProfileId("claude"): _Switch(),
             ProfileId("cursor"): _Switch(),
             ProfileId("opencode"): _Switch(),
             _EXAMPLE: _Switch(),
@@ -243,6 +247,7 @@ def _world():
         book=_book(),
     )
     specs = {
+        ProfileId("claude"): CLAUDE_LIMITS_SOURCE,
         ProfileId("cursor"): CURSOR_LIMITS_SOURCE,
         ProfileId("opencode"): OPENCODE_LIMITS_SOURCE,
         _EXAMPLE: _EXAMPLE_SPEC,
