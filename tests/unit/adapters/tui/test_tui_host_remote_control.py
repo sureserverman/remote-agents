@@ -1230,7 +1230,7 @@ async def test_cancelling_the_opencode_action_chooser_mutates_nothing() -> None:
         ]
         assert options[0][1] == "Cancel"
         shared_actions = opencode_pairing_actions(pairing.current)
-        assert PairingAction.PAIR_REMOTE not in shared_actions
+        assert PairingAction.PAIR_REMOTE in shared_actions
         assert [option[0] for option in options[1:]] == [a.value for a in shared_actions]
         assert [option[1] for option in options[1:]] == [
             opencode_pairing_confirm_label(a) for a in shared_actions

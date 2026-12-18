@@ -80,9 +80,9 @@ class RemoteRouteState(Enum):
     """The settings file could not be read or parsed."""
 
 
-#: Internet exposure is held until the separately authorized OD-11 disposable-host check qualifies
-#: it and the security review signs it off. Local pairing and revocation stay available.
-REMOTE_EXPOSURE_QUALIFIED = False
+#: Internet exposure is offered: the owner turned it on before the OD-11 disposable-host check ran
+#: (DEC-164). Each exposure still asks its own fresh confirmation.
+REMOTE_EXPOSURE_QUALIFIED = True
 
 
 class PairingFailure(Enum):

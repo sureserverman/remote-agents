@@ -202,7 +202,7 @@ def test_documented_safe_refusal_paths_and_never_run_commands_are_pinned() -> No
         "never runs `opencode service set password",
         "never starts a disabled service",
         "never overrides a foreign listener",
-        "never runs `opencode pair --remote --yes`",
+        "never runs `opencode pair --remote --yes` without a fresh confirmation",
         "never starts the shared service",
         "never reads or copies the console",
     ):
@@ -213,9 +213,9 @@ def test_documented_safe_refusal_paths_and_never_run_commands_are_pinned() -> No
     assert "`/` line is refused" in workflow
     assert "positive command case is" in workflow and "not covered" in workflow
 
-    assert REMOTE_EXPOSURE_QUALIFIED is False
+    assert REMOTE_EXPOSURE_QUALIFIED is True
     for text in (workflow, runbook, readme):
-        assert "withheld" in text and "exposure" in text
+        assert "dec-164" in text and "exposure" in text and "withheld until" not in text
     # Both halves of what a link grants, and no document that still has the older scope.
     for text in (workflow, runbook, _flat(_COMPATIBILITY.read_text(encoding="utf-8")).lower()):
         assert "pairing is host-wide" in text

@@ -613,8 +613,9 @@ async def test_pair_local_requires_a_verified_serving_reread(
 
 
 async def test_remote_pair_is_held_until_od_11_qualifies_exposure(
-    layout: tuple[Path, Path],
+    layout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(pairing_module, "REMOTE_EXPOSURE_QUALIFIED", False)
     settings, state = layout
     _write(settings, {"disabled": False})
     _write(state, _state_document())
@@ -980,9 +981,10 @@ def _revoke_handler(
 
 
 async def test_qualification_subclass_is_the_only_path_that_issues_a_remote_link(
-    layout: tuple[Path, Path],
+    layout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Doubles first: production refuses, the OD-11 test-only subclass exercises the route."""
+    """Doubles first: production with the switch off refuses; the OD-11 subclass still pairs."""
+    monkeypatch.setattr(pairing_module, "REMOTE_EXPOSURE_QUALIFIED", False)
     from opencode_pairing_qualification import QualificationOpenCodePairing
 
     settings, state = layout

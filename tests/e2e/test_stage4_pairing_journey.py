@@ -309,13 +309,13 @@ async def test_one_status_confirm_redeem_and_revoke_journey_through_both_surface
         await pilot.pause()
         assert opencode_pairing_line(adapter.current) in await _settings_row(app, pilot)
 
-        # Held: internet exposure is not offered on either surface while OD-11 is open.
+        # DEC-164: internet exposure is offered on both surfaces, beside the local link.
         await bot.pair_command(chat.message_update("/pair"), None)
         anchor = chat.content_messages[0].message_id
         labels = _labels(chat.messages[anchor])
-        assert not any("Expose and pair" in label for label in labels)
+        assert any("Expose and pair" in label for label in labels)
         assert any("Mint local-only link" in label for label in labels)
-        assert PairingAction.PAIR_REMOTE.value not in await _action_ids(app, pilot)
+        assert PairingAction.PAIR_REMOTE.value in await _action_ids(app, pilot)
 
         # Confirm: TUI mints and shows a local-only link once; Telegram redeems its own.
         opening = await _open_action(app, pilot, PairingAction.PAIR_LOCAL)
