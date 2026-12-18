@@ -1189,7 +1189,7 @@ async def test_the_screen_draws_its_rows_in_the_declared_order(tmp_path: Path) -
 
 
 async def test_the_limits_source_row_reads_the_hop_on_a_default_config(tmp_path: Path) -> None:
-    from remote_agents.application.limits_source import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
 
     context = _with_limits_source(
         _context(preferences_path=tmp_path / "preferences.json"), FakeLimitsSource()
@@ -1207,7 +1207,7 @@ async def test_the_limits_source_row_reads_the_hop_on_a_default_config(tmp_path:
 async def test_one_press_on_the_limits_source_row_writes_the_api_and_a_second_returns(
     tmp_path: Path,
 ) -> None:
-    from remote_agents.application.limits_source import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
 
     port = FakeLimitsSource()
     context = _with_limits_source(_context(preferences_path=tmp_path / "preferences.json"), port)
@@ -1228,7 +1228,7 @@ async def test_one_press_on_the_limits_source_row_writes_the_api_and_a_second_re
 async def test_a_refused_limits_source_write_reads_as_a_refusal(tmp_path: Path) -> None:
     """The port cannot raise to say it declined, so the row compares the read-back against
     what the press intended -- the same detection the Claude row makes, for the same reason."""
-    from remote_agents.application.limits_source import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
 
     port = FakeLimitsSource(refuse=True)
     context = _with_limits_source(_context(preferences_path=tmp_path / "preferences.json"), port)
@@ -1281,7 +1281,7 @@ async def test_a_host_with_no_claude_switch_draws_no_row_for_it(tmp_path: Path) 
     """ARCH-10: the rows are the declared switches composition wired, and it wires every
     declaration -- so an empty mapping is a host with no such switch, which gets no row rather
     than a dead-end one (as Codex has never had a limits row)."""
-    from remote_agents.application.limits_source import LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_TITLE
 
     context = _with_limits_source(_context(preferences_path=tmp_path / "preferences.json"), None)
     app = RemoteAgentsTui(context)
@@ -1292,17 +1292,18 @@ async def test_a_host_with_no_claude_switch_draws_no_row_for_it(tmp_path: Path) 
         assert not any(line.startswith(LIMITS_SOURCE_TITLE) for line in _rows(app))
 
 
-def test_the_limits_source_is_read_as_a_declared_backend_field_not_probed() -> None:
-    """Rule 2, asserted on the field rather than left to the architecture sweep: absence is a
-    field that is `None`, and a host that wired nothing must be distinguishable from an object
-    that never had a `write`."""
+def test_the_limits_switches_are_read_as_a_declared_backend_field_not_probed() -> None:
+    """Rule 2, asserted on the field rather than left to the architecture sweep: the switches
+    are one declared mapping (ARCH-10), and a host that wired none holds an empty one rather
+    than an object that never had a `write`."""
     from dataclasses import fields
 
     from remote_agents.application.backend import Backend
 
     declared = {field.name for field in fields(Backend)}
-    assert "claude_limits_source" in declared
-    assert Backend(sessions=object(), projects=object()).claude_limits_source is None
+    assert "limits_sources" in declared
+    assert not ({"claude_limits_source", "cursor_limits_source"} & declared)
+    assert Backend(sessions=object(), projects=object()).limits_sources == {}
 
 
 # --- The resume-after-limit row ---------------------------------------------------------------
@@ -1439,7 +1440,7 @@ async def _ask_cursor_limits(app: RemoteAgentsTui, pilot) -> asyncio.Task[None]:
 
 
 async def test_the_cursor_limits_row_reads_off_on_a_default_config(tmp_path: Path) -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -1459,8 +1460,9 @@ async def test_turning_cursor_limits_on_asks_first_naming_the_call_and_the_token
 ) -> None:
     """Enter on the row, as the owner presses it: the question is raised from the screen's own
     handler (DEC-025/068), so the app still answers the next key, and nothing is written yet."""
+    from limits_words import CURSOR_LIMITS_SOURCE_TITLE
+
     from remote_agents.adapters.tui.screens.confirm import LimitsConfirmModal
-    from remote_agents.application.limits_source import CURSOR_LIMITS_SOURCE_TITLE
 
     port = FakeCursorLimitsSource()
     app = _cursor_app(tmp_path, port)
@@ -1503,7 +1505,7 @@ async def test_turning_cursor_limits_on_asks_first_naming_the_call_and_the_token
 async def test_confirming_cursor_limits_writes_usage_api_once_and_redraws(
     tmp_path: Path,
 ) -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -1530,7 +1532,7 @@ async def test_confirming_cursor_limits_writes_usage_api_once_and_redraws(
 async def test_declining_cursor_limits_writes_nothing_and_leaves_the_row_off(
     tmp_path: Path,
 ) -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -1550,7 +1552,7 @@ async def test_declining_cursor_limits_writes_nothing_and_leaves_the_row_off(
 
 
 async def test_turning_cursor_limits_off_asks_nothing(tmp_path: Path) -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -1569,7 +1571,7 @@ async def test_turning_cursor_limits_off_asks_nothing(tmp_path: Path) -> None:
 
 
 async def test_a_refused_cursor_limits_write_reads_as_a_refusal(tmp_path: Path) -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -1589,7 +1591,7 @@ async def test_a_refused_cursor_limits_write_reads_as_a_refusal(tmp_path: Path) 
 
 
 async def test_a_host_with_no_cursor_switch_draws_no_row_for_it(tmp_path: Path) -> None:
-    from remote_agents.application.limits_source import CURSOR_LIMITS_SOURCE_TITLE
+    from limits_words import CURSOR_LIMITS_SOURCE_TITLE
 
     app = _cursor_app(tmp_path, None)
     async with app.run_test() as pilot:
@@ -1605,20 +1607,12 @@ def test_the_cursor_limits_confirmation_rests_on_cancel() -> None:
     assert LimitsConfirmModal.for_spec(_spec("cursor-agent")).initial_focus_is_mutating is False
 
 
-def test_the_cursor_limits_source_is_a_declared_backend_field() -> None:
-    from dataclasses import fields
-
-    from remote_agents.application.backend import Backend
-
-    assert "cursor_limits_source" in {field.name for field in fields(Backend)}
-    assert Backend(sessions=object(), projects=object()).cursor_limits_source is None
-
-
 def test_the_cursor_limits_words_cover_exactly_the_config_s_closed_set() -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         next_cursor_limits_source,
     )
+
     from remote_agents.config import CURSOR_LIMITS_SOURCES, DEFAULT_CURSOR_LIMITS_SOURCE
 
     assert set(CURSOR_LIMITS_SOURCE_LABELS) == set(CURSOR_LIMITS_SOURCES)
@@ -1657,11 +1651,12 @@ async def _ask_opencode_limits(app: RemoteAgentsTui, pilot) -> asyncio.Task[None
 async def test_turning_opencode_limits_on_asks_first_and_writes_usage_api_once(
     tmp_path: Path,
 ) -> None:
-    from remote_agents.adapters.tui.screens.confirm import LimitsConfirmModal
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         OPENCODE_LIMITS_SOURCE_LABELS,
         OPENCODE_LIMITS_SOURCE_TITLE,
     )
+
+    from remote_agents.adapters.tui.screens.confirm import LimitsConfirmModal
 
     port = FakeCursorLimitsSource()
     app = _opencode_app(tmp_path, port)
@@ -1688,7 +1683,7 @@ async def test_turning_opencode_limits_on_asks_first_and_writes_usage_api_once(
 
 
 async def test_turning_opencode_limits_off_asks_nothing(tmp_path: Path) -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         OPENCODE_LIMITS_SOURCE_LABELS,
         OPENCODE_LIMITS_SOURCE_TITLE,
     )
@@ -1707,10 +1702,11 @@ async def test_turning_opencode_limits_off_asks_nothing(tmp_path: Path) -> None:
 
 
 def test_the_opencode_limits_words_cover_the_closed_set() -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         OPENCODE_LIMITS_SOURCE_LABELS,
         next_opencode_limits_source,
     )
+
     from remote_agents.config import DEFAULT_OPENCODE_LIMITS_SOURCE, OPENCODE_LIMITS_SOURCES
 
     assert set(OPENCODE_LIMITS_SOURCE_LABELS) == set(OPENCODE_LIMITS_SOURCES)

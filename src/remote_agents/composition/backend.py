@@ -83,12 +83,6 @@ from remote_agents.composition.limits_source import (
     ConfigRolloverSetting,
 )
 from remote_agents.config import (
-    CLAUDE_LIMITS_SOURCES,
-    CURSOR_LIMITS_SOURCES,
-    DEFAULT_CLAUDE_LIMITS_SOURCE,
-    DEFAULT_CURSOR_LIMITS_SOURCE,
-    DEFAULT_OPENCODE_LIMITS_SOURCE,
-    OPENCODE_LIMITS_SOURCES,
     read_claude_limits_source,
     read_cursor_limits_source,
     read_opencode_limits_source,
@@ -714,14 +708,12 @@ def compose_backend(
         host_remote_control=_host_remote_control(
             descriptors, store=backend_store, locks=backend_locks, guard=daemon_guard
         ),
-        # The one declaring provider's port, until Task 3.4 replaces this field with the
-        # `remote_control_defaults` mapping (ARCH-10). Only Claude declares one today
-        # (`test_only_claude_declares_a_remote_control_default`), so the first is it.
-        claude_remote_control_default=next(iter(stored_defaults.values()), None),
         # Each provider's declared settings, with their live ports, in registry order
-        # (ARCH-10). The limits ports are built over the same file and key as the named fields
-        # below, which they replace at Task 3.4; the Remote Control ports are the very objects
-        # `SessionService` reads at launch.
+        # (ARCH-10). Each limits port writes the same file its switch is read from:
+        # `config.path` rather than `paths.config_path`, because `--config` can name another
+        # file, and a row that wrote the default path would flip a switch the running process
+        # never consults. The Remote Control ports are the very objects `SessionService` reads
+        # at launch.
         limits_sources={
             descriptor.profile_id: LimitsSourceSetting(
                 descriptor.profile_id,
@@ -745,28 +737,6 @@ def compose_backend(
             for descriptor in descriptors
             if descriptor.remote_control_default is not None
         },
-        # The same file the switch above is read from, so the Settings row writes where the
-        # selector looks. `config.path` rather than `paths.config_path` for the reason the
-        # read side gives: `--config` can name another file, and a row that wrote the default
-        # path would flip a switch the running process never consults.
-        claude_limits_source=ConfigChoiceSetting(
-            config.path or paths.config_path,
-            "claude_limits_source",
-            CLAUDE_LIMITS_SOURCES,
-            DEFAULT_CLAUDE_LIMITS_SOURCE,
-        ),
-        cursor_limits_source=ConfigChoiceSetting(
-            config.path or paths.config_path,
-            "cursor_limits_source",
-            CURSOR_LIMITS_SOURCES,
-            DEFAULT_CURSOR_LIMITS_SOURCE,
-        ),
-        opencode_limits_source=ConfigChoiceSetting(
-            config.path or paths.config_path,
-            "opencode_limits_source",
-            OPENCODE_LIMITS_SOURCES,
-            DEFAULT_OPENCODE_LIMITS_SOURCE,
-        ),
         resume_after_limit=ConfigResumeSetting(config.path or paths.config_path),
         early_reset_notice=ConfigEarlyResetSetting(config.path or paths.config_path),
         auto_rollover=ConfigRolloverSetting(config.path or paths.config_path),

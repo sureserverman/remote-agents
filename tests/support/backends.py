@@ -145,10 +145,6 @@ def backend_for(
     pane_reconnect: object | None = _UNSET,
     host_pairing: object | None = _UNSET,
     host_remote_control: object | None = _UNSET,
-    claude_remote_control_default: object | None = _UNSET,
-    claude_limits_source: object | None = _UNSET,
-    cursor_limits_source: object | None = _UNSET,
-    opencode_limits_source: object | None = _UNSET,
     limits_sources: object = _UNSET,
     remote_control_defaults: object = _UNSET,
     auto_rollover: object | None = _UNSET,
@@ -169,7 +165,8 @@ def backend_for(
     drifting the first time one of those defaults changes.
 
     **The two Settings capabilities were missing until 2026-09-15, and the cost is the
-    argument for keeping that first sentence true.** `claude_remote_control_default` shipped
+    argument for keeping that first sentence true.** Claude's stored default (a named
+    field then, `remote_control_defaults` since ARCH-10) shipped
     with no parameter here, so every test needing it reached past this helper with
     `dataclasses.replace` on the frozen result -- and each such site grew a comment explaining
     that editing shared support belonged to some other task. Three files carried that
@@ -191,10 +188,6 @@ def backend_for(
         "pane_reconnect": pane_reconnect,
         "host_pairing": host_pairing,
         "host_remote_control": host_remote_control,
-        "claude_remote_control_default": claude_remote_control_default,
-        "claude_limits_source": claude_limits_source,
-        "cursor_limits_source": cursor_limits_source,
-        "opencode_limits_source": opencode_limits_source,
         "limits_sources": limits_sources,
         "remote_control_defaults": remote_control_defaults,
         "auto_rollover": auto_rollover,

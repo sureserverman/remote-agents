@@ -11,13 +11,14 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from remote_agents.adapters.agents.opencode.server import servable_version
-from remote_agents.application.limits_source import (
+from limits_words import (
     OPENCODE_LIMITS_CONFIRM_LABEL,
     OPENCODE_LIMITS_CONFIRM_QUESTION,
     OPENCODE_LIMITS_SOURCE_LABELS,
     OPENCODE_LIMITS_SOURCE_TITLE,
 )
+
+from remote_agents.adapters.agents.opencode.server import servable_version
 from remote_agents.bootstrap import _OPENCODE_PLUGIN_LINES
 from remote_agents.config import (
     DEFAULT_OPENCODE_LIMITS_SOURCE,

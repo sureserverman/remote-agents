@@ -281,56 +281,6 @@ class Backend:
 
     """
 
-    claude_remote_control_default: object | None = None
-    """Claude's stored Remote Control default, a `ports.remote_control_default` port.
-
-    The second capability whose subject is neither a session nor a project, and it is worth
-    saying how it differs from `host_remote_control` rather than reading as more of the same.
-    That one asks a live daemon what is true now; this one reads an intention out of a file that
-    decides what happens *next* time. So the two sit on one Settings screen as two rows, and
-    neither can answer for the other: turning Codex's daemon off says nothing about whether the
-    next `claude` pane comes up connected.
-
-    Optional for the reason the rest are, and this one's absence is ordinary rather than
-    exceptional: a composition with no Claude provider wired has no such default to offer, and
-    the row renders unavailable from `is None` (DEC-061/067). Typed `object` until
-    `remote_control_defaults` replaces it (ARCH-10).
-    """
-
-    claude_limits_source: object | None = None
-    """Where Claude's account-wide limits are read from, a `ports.limits_source` port.
-
-    The third capability whose subject is the machine rather than a session, and the first
-    whose subject is *this project's own behaviour*: the two above it report and change what a
-    provider does, while this one decides whether the service reads the owner's Claude
-    credential and calls Anthropic on a timer (DEC-087/DEC-088). That is why its value lives in
-    the operator's `config.toml` rather than beside the theme in the preference file, and why
-    the row that renders it says what the second option costs.
-
-    Optional for the reason the rest are, and its absence is ordinary: a composition that wired
-    no Claude provider has no such choice to offer, and the row renders unavailable from `is
-    None` (DEC-061/067). Typed `object` until `limits_sources` replaces it (ARCH-10).
-    """
-
-    cursor_limits_source: object | None = None
-    """Whether Cursor's monthly usage is read at all, a `ports.limits_source` port.
-
-    `claude_limits_source`'s sibling for Cursor's switch (`limits.cursor_limits_source`): on
-    makes this service read the Cursor CLI's login and call Cursor's server, so both surfaces
-    ask before turning it on. Optional for the same reason, and its absence renders
-    unavailable from `is None` (DEC-061/067). Typed `object` until `limits_sources` replaces
-    it (ARCH-10).
-    """
-
-    opencode_limits_source: object | None = None
-    """Whether OpenCode's account-wide limits are read at all, a `ports.limits_source` port.
-
-    `cursor_limits_source`'s sibling for OpenCode's switch (`limits.opencode_limits_source`):
-    on asks the running local OpenCode service for its documented read-only limits route, so
-    both surfaces ask before turning it on. Optional for the same reason, and its absence
-    renders unavailable from `is None` (DEC-061/067).
-    """
-
     limits_sources: Mapping[ProfileId, LimitsSourceSetting] = field(default_factory=dict)
     """Each provider's limits switch as its vertical declares it, with the port over its
     value, keyed by profile id in registry order (ARCH-10).
@@ -350,8 +300,8 @@ class Backend:
     resume_after_limit: ResumeSettingPort | None = None
     """Whether a limit-stopped session is sent one nudge after its lift, a `ports.resume_setting`.
 
-    `claude_limits_source`'s sibling: a switch in the operator's `config.toml` that decides what
-    this service does, on by default. Optional for the same reason, and its absence renders
+    A switch in the operator's `config.toml`, like the declared limits switches, that decides
+    what this service does, on by default. Optional for the same reason, and its absence renders
     unavailable from `is None` (DEC-061/067).
     """
 

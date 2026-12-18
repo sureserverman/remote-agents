@@ -728,7 +728,10 @@ def test_compose_backend_wires_the_stored_default_to_the_launches_it_governs(
             "the root must take the governed set from the descriptors rather than naming a profile"
         )
         assert {str(profile) for profile in governed} == {"claude"}
-        assert governed[ProfileId("claude")] is backend.claude_remote_control_default, (
+        assert (
+            governed[ProfileId("claude")]
+            is backend.remote_control_defaults[ProfileId("claude")].port
+        ), (
             "the Settings row and the launch must read one instance, or a cached read can "
             "drift from a written one"
         )
@@ -2017,14 +2020,15 @@ def test_what_composition_wires_into_each_backend_field_meets_its_annotation(
     assert checked == {"serve": named, "console": named}
 
 
-async def test_the_backend_carries_each_declared_setting_over_the_named_fields_files(
+async def test_the_backend_carries_each_declared_setting_over_the_file_its_reader_reads(
     composed_home, tmp_path, monkeypatch
 ) -> None:
     """ARCH-10: `Backend.limits_sources` holds one setting per descriptor that declares a
     limits switch, keyed by profile id in registry order, and `remote_control_defaults` holds
-    Claude's. Until Task 3.4 removes the named fields, each new port reads what its named
-    field reads: a value written through one is read back through the other. Red if the two
-    ports read different files or keys."""
+    Claude's. Each limits port writes the key the selectors read on every pass: a value written
+    through the row is what `config.read_*_limits_source` reads back. Red if the port writes
+    another file or key."""
+    from remote_agents import config as config_module
     from remote_agents.adapters.agents.registry import provider_descriptors
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.bootstrap import local_context
@@ -2048,24 +2052,21 @@ async def test_the_backend_carries_each_declared_setting_over_the_named_fields_f
     for profile_id, setting in backend.limits_sources.items():
         assert setting.profile_id == profile_id
         assert setting.spec == specs[profile_id]
-    named = {
-        ProfileId("claude"): backend.claude_limits_source,
-        ProfileId("opencode"): backend.opencode_limits_source,
-        ProfileId("cursor-agent"): backend.cursor_limits_source,
-    }
     for profile_id, setting in backend.limits_sources.items():
         spec = setting.spec
         other = next(value for value in spec.cycle if value != spec.default)
-        assert await setting.port.read() == await named[profile_id].read() == spec.default
+        assert await setting.port.read() == spec.default
         await setting.port.write(other)
-        assert await named[profile_id].read() == other, f"{profile_id}: the ports disagree"
-        await named[profile_id].write(spec.default)
+        reader = getattr(config_module, f"read_{spec.config_key}")
+        assert reader(config.path) == other, (
+            f"{profile_id}: the port wrote somewhere the config reader does not look"
+        )
+        await setting.port.write(spec.default)
         assert await setting.port.read() == spec.default
 
     assert list(backend.remote_control_defaults) == [ProfileId("claude")]
     claude_default = backend.remote_control_defaults[ProfileId("claude")]
     assert claude_default.title == "Claude Remote Control"
-    assert claude_default.port is backend.claude_remote_control_default
     assert backend.sessions._remote_control_defaults[ProfileId("claude")] is claude_default.port, (
         "the Settings row and the launch must read one instance"
     )

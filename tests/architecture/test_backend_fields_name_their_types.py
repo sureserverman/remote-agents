@@ -35,14 +35,7 @@ _BACKEND = (
 )
 
 #: The fields still typed `object`, exactly. Each name leaves when its field is typed.
-_STILL_UNTYPED = frozenset(
-    {
-        "claude_remote_control_default",
-        "claude_limits_source",
-        "cursor_limits_source",
-        "opencode_limits_source",
-    }
-)
+_STILL_UNTYPED: frozenset[str] = frozenset()
 
 #: Fewer fields than this means the parse found the wrong class, or none.
 _AT_LEAST = 30

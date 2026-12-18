@@ -267,24 +267,16 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         "permission_failures",
         # Sub-plan1 adds the shared launch permission Settings capability.
         "permission_presets",
-        # Added by sub-plan 02's Task 1.3, and listed here because this is where growing the
-        # set is supposed to become a decision. It is on the **backend** rather than on the
-        # surface -- unlike `preferences_path` two paragraphs up -- because both surfaces
-        # render a row for it: the terminal as `settings:claude-limits-source`, the bot as the
-        # `settings.limits_source` button. Putting it on the context would have made the
-        # phone unable to reach the one setting on that screen it has most reason to want,
-        # since it decides whether this service reads a credential and calls out.
-        "claude_limits_source",
+        # Each provider's declared limits switch with its port (pluggable-frontends Sub-plan 2,
+        # ARCH-10), replacing the three named switches. It is on the **backend** rather than
+        # on the surface -- unlike `preferences_path` two paragraphs up -- because both
+        # surfaces render a row per entry. Putting it on the context would have made the phone
+        # unable to reach the settings it has most reason to want, since each decides whether
+        # this service reads a credential and calls out.
+        "limits_sources",
         # Limit-lifecycle sub-plan 2 Task 3.2: the resume switch, drawn as a Settings row on
-        # both surfaces for `claude_limits_source`'s reason.
+        # both surfaces for `limits_sources`' reason.
         "resume_after_limit",
-        # Limit-lifecycle sub-plan 3 Task 1.3: Cursor's limits switch, a Settings row on both
-        # surfaces for `claude_limits_source`'s reason -- it decides whether this service reads
-        # a credential and calls out.
-        "cursor_limits_source",
-        # Task 5.1: OpenCode's limits switch, a Settings row on both surfaces for the same
-        # reason -- it decides whether this service asks the local OpenCode service for limits.
-        "opencode_limits_source",
         # 2026-10-18: whether an early limits reset is told and for how long, a Settings row on
         # both surfaces for `resume_after_limit`'s reason -- it decides what this service does.
         "early_reset_notice",
@@ -360,8 +352,9 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         # Shared rather than the local surface's own because both surfaces render it and both
         # write it -- the Settings screen exists on the phone and in the terminal, and the value
         # they write is a key in `claude`'s own settings file, which is a host fact and not a UI
-        # preference (so not `adapters/tui/preferences.py`'s, which DEC-053 governs).
-        "claude_remote_control_default",
+        # preference (so not `adapters/tui/preferences.py`'s, which DEC-053 governs). Keyed by
+        # the declaring provider since ARCH-10, which replaced Claude's named field.
+        "remote_control_defaults",
         # The first capability that is a *source* rather than a use case: it answers no
         # question and carries no subject, it only says the session store moved. Shared for
         # the reason the ones above are — the fact is the same fact on whichever surface is

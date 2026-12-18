@@ -443,7 +443,7 @@ def _bot_with_limits_source(
 async def _press_limits_source(bot: PrivateBotBoundary, screen) -> dict[str, object]:
     """One whole owner press of the limits-source row, token and all -- driven through the
     registry, because the token *is* the idempotency key."""
-    from remote_agents.application.limits_source import LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_TITLE
 
     token = _token(screen, _row_label(screen, LIMITS_SOURCE_TITLE))
     bot.callbacks.bind_pending(CHAT, 1)
@@ -467,7 +467,7 @@ async def test_the_root_lists_only_available_groups_without_reading_their_ports(
 
 
 async def test_the_limits_source_row_reads_the_value_it_currently_has() -> None:
-    from remote_agents.application.limits_source import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
 
     source = FakeLimitsSource("usage-api")
 
@@ -480,7 +480,7 @@ async def test_the_limits_source_row_reads_the_value_it_currently_has() -> None:
 
 
 async def test_pressing_the_limits_source_row_advances_by_one_and_reads_it_back() -> None:
-    from remote_agents.application.limits_source import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
 
     source = FakeLimitsSource("status-line")
     bot = _bot_with_limits_source(None, None, source)
@@ -512,7 +512,7 @@ async def test_two_presses_return_the_limits_source_to_where_it_started() -> Non
 async def test_a_redelivered_limits_source_callback_does_not_advance_twice() -> None:
     """`mutation=True`: the press writes, so a Telegram retry of the same callback must be
     answered with "already run" rather than with a second step round the cycle."""
-    from remote_agents.application.limits_source import LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_TITLE
 
     source = FakeLimitsSource("status-line")
     bot = _bot_with_limits_source(None, None, source)
@@ -532,7 +532,7 @@ async def test_a_redelivered_limits_source_callback_does_not_advance_twice() -> 
 async def test_a_refused_limits_source_write_says_so_rather_than_redrawing_an_unchanged_row() -> (
     None
 ):
-    from remote_agents.application.limits_source import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
 
     source = FakeLimitsSource("status-line", refuse=True)
     bot = _bot_with_limits_source(None, None, source)
@@ -550,7 +550,7 @@ async def test_a_refused_limits_source_write_says_so_rather_than_redrawing_an_un
 async def test_a_host_that_declared_no_limits_switch_draws_no_row_for_one() -> None:
     """ARCH-10: an empty `limits_sources` is a host where no provider declares a switch, as
     Codex never has; the group draws no row and no "unavailable" line for it."""
-    from remote_agents.application.limits_source import LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_TITLE
 
     screen = await _bot_with_limits_source(FakeClaudeDefault(), None, None).settings.limits()
 
@@ -773,7 +773,7 @@ async def _press(bot: PrivateBotBoundary, screen, label: str, action: str) -> di
 
 
 async def test_the_cursor_limits_row_reads_off_by_default() -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -790,7 +790,7 @@ async def test_the_cursor_limits_row_reads_off_by_default() -> None:
 
 async def test_pressing_the_cursor_limits_row_while_off_asks_and_writes_nothing() -> None:
     """The question names the outbound call and the local login token, before anything lands."""
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_CONFIRM_LABEL,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -813,7 +813,7 @@ async def test_pressing_the_cursor_limits_row_while_off_asks_and_writes_nothing(
 
 
 async def test_confirming_cursor_limits_writes_usage_api_and_reads_it_back() -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_CONFIRM_LABEL,
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
@@ -839,7 +839,7 @@ async def test_confirming_cursor_limits_writes_usage_api_and_reads_it_back() -> 
 
 
 async def test_a_redelivered_cursor_limits_confirmation_does_not_run_twice() -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_CONFIRM_LABEL,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -868,7 +868,7 @@ async def test_a_redelivered_cursor_limits_confirmation_does_not_run_twice() -> 
 
 
 async def test_cancelling_the_cursor_limits_question_returns_to_usage_limits_unchanged() -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -890,7 +890,7 @@ async def test_cancelling_the_cursor_limits_question_returns_to_usage_limits_unc
 
 
 async def test_turning_cursor_limits_off_is_one_press_and_asks_nothing() -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -912,7 +912,7 @@ async def test_turning_cursor_limits_off_is_one_press_and_asks_nothing() -> None
 async def test_a_cursor_limits_press_carries_its_direction_and_never_toggles() -> None:
     """A token outlives its screen (DEC-011). A stale "turn off" pressed after the terminal
     already turned it off writes off again; it never turns the credential read on."""
-    from remote_agents.application.limits_source import CURSOR_LIMITS_SOURCE_TITLE
+    from limits_words import CURSOR_LIMITS_SOURCE_TITLE
 
     source = FakeLimitsSource("usage-api")
     bot = _bot_with_cursor_limits(source)
@@ -942,7 +942,7 @@ async def test_a_cursor_limits_direction_outside_the_set_writes_nothing() -> Non
 
 
 async def test_a_refused_cursor_limits_write_says_so() -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -961,7 +961,7 @@ async def test_a_refused_cursor_limits_write_says_so() -> None:
 
 
 async def test_a_host_with_no_cursor_switch_draws_no_row_for_it() -> None:
-    from remote_agents.application.limits_source import CURSOR_LIMITS_SOURCE_TITLE
+    from limits_words import CURSOR_LIMITS_SOURCE_TITLE
 
     screen = await _bot_with_cursor_limits(None).settings.limits()
 
@@ -988,7 +988,7 @@ def _bot_with_opencode_limits(source: object | None) -> PrivateBotBoundary:
 
 
 async def test_opencode_limits_asks_before_turning_on_and_reads_usage_api_back() -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         OPENCODE_LIMITS_CONFIRM_LABEL,
         OPENCODE_LIMITS_SOURCE_LABELS,
         OPENCODE_LIMITS_SOURCE_TITLE,
@@ -1024,7 +1024,7 @@ async def test_opencode_limits_asks_before_turning_on_and_reads_usage_api_back()
 
 
 async def test_a_host_with_no_opencode_switch_draws_no_row_for_it() -> None:
-    from remote_agents.application.limits_source import OPENCODE_LIMITS_SOURCE_TITLE
+    from limits_words import OPENCODE_LIMITS_SOURCE_TITLE
 
     screen = await _bot_with_opencode_limits(None).settings.limits()
 

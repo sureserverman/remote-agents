@@ -74,7 +74,6 @@ RELEVANT_IMPLEMENTATION_PATHS: tuple[str, ...] = (
     "src/remote_agents/adapters/tui/screens/settings.py",
     "src/remote_agents/application/host_remote_control.py",
     "src/remote_agents/application/interrupted_resume.py",
-    "src/remote_agents/application/limits_source.py",
     "src/remote_agents/application/provider_settings.py",
     "src/remote_agents/application/pane_reconnect.py",
     "src/remote_agents/application/prompt_relay.py",
