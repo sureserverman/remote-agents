@@ -140,7 +140,7 @@ value is
 `"status-line"`, optional in the schema the way `claude_context_window` is (DEC-087/DEC-088).
 `config.write_limits_key(path, "claude_limits_source", value)` is the **one** writer, called by
 the Settings row's port and by nothing else (Cursor's and OpenCode's switches write their own
-keys the same way); `read_claude_limits_source` is the **total** reader, which
+keys the same way); `config.read_limits_choice` is the **total** reader, which
 answers the default rather than raising on a file that never mentions the key. `AppConfig`
 records the path it was loaded from and the compositions read the switch back from that file on
 every account read, so a flip needs no restart and no recompose — the entry on `Backend` holds
@@ -539,13 +539,24 @@ field, and no frontend edit.
   its config key. The bot keeps the callback action strings v0.84.2 minted for the three known
   switches, so a Settings message sent before the upgrade still answers; a new switch mints
   `settings.limits.<config key>.ask` / `.set`.
+- **Read by the vertical's own reader through one factory.** `provider_descriptors` takes
+  `limits_switch_for`, and asks it for each spec a vertical declares; composition passes
+  `composition/limits_source.limits_switch_from_config(path)` once, which reads the spec's key
+  through `config.read_limits_choice` on every account read. No composition module names a
+  provider's switch (`tests/architecture/test_limits_switches_are_built_from_specs.py`).
+- **Reported by `doctor`.** `bootstrap` loops over the declared specs and reports each under
+  its config key, in the spec's `report` words for the value the loaded config states.
 - **Checked.** `tests/architecture/test_backend_names_no_provider.py`: no field name holds a
   profile id or hook name the registry declares.
   `tests/frontend_contract/test_provider_settings_surfaces.py`: a profile id no frontend
   names, with its own words and question, gets its row on both surfaces.
 
-Config keys and the named config readers keep their provider names: they are the operator's
-file. **The cost**: the Remote Control default and the limits switch stay two capabilities,
+**What a new provider's limits switch needs** (BL-164): its `LimitsSourceSpec` in its vertical,
+with a `report` sentence for each value, and its key in `config.py` (the closed set, the default,
+the `AppConfig` field, the schema's key lists and the loader's check of the value). Nothing else: no composition argument, no
+reader wrapper, no `doctor` line and no frontend edit.
+
+Config keys keep their provider names: they are the operator's file. **The cost**: the Remote Control default and the limits switch stay two capabilities,
 not one general "provider setting"; a third kind of setting would be a third mapping.
 
 ## The process model — one `serve`, three pane processes, two SQLite files
