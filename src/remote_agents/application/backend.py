@@ -47,7 +47,7 @@ from remote_agents.application.permission_presets import PermissionChange, Permi
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.session_views import SessionGit
-from remote_agents.domain.models import MAX_LABEL_LENGTH, SessionId, SessionRecord
+from remote_agents.domain.models import MAX_LABEL_LENGTH, ProfileId, SessionId, SessionRecord
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.agent_activity import AgentActivity
 from remote_agents.ports.agent_usage import AgentLimits, AgentUsage
@@ -66,6 +66,10 @@ if TYPE_CHECKING:
     from remote_agents.application.pane_reconnect import PaneReconnect
     from remote_agents.application.permission_apply import PermissionFailureWatch
     from remote_agents.application.project_admin import ProjectCreationService
+    from remote_agents.application.provider_settings import (
+        LimitsSourceSetting,
+        RemoteControlDefaultSetting,
+    )
     from remote_agents.application.rollover_book import RolloverBook
     from remote_agents.application.schedule_book import ScheduleBook
     from remote_agents.application.services import SessionService
@@ -326,6 +330,22 @@ class Backend:
     both surfaces ask before turning it on. Optional for the same reason, and its absence
     renders unavailable from `is None` (DEC-061/067).
     """
+
+    limits_sources: Mapping[ProfileId, LimitsSourceSetting] = field(default_factory=dict)
+    """Each provider's limits switch as its vertical declares it, with the port over its
+    value, keyed by profile id in registry order (ARCH-10).
+
+    Both Settings screens draw one row per entry, so a provider that declares a switch gets
+    its row on both surfaces with no frontend edit. Empty, not `None`, is a host that wired
+    none: a surface draws no rows rather than an unavailable one, because no provider has a
+    switch to be unavailable.
+    """
+
+    remote_control_defaults: Mapping[ProfileId, RemoteControlDefaultSetting] = field(
+        default_factory=dict
+    )
+    """Each provider's stored Remote Control default, with its row's title and the port over
+    it, keyed by profile id in registry order (ARCH-10). Claude's alone today."""
 
     resume_after_limit: ResumeSettingPort | None = None
     """Whether a limit-stopped session is sent one nudge after its lift, a `ports.resume_setting`.

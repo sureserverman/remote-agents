@@ -60,6 +60,10 @@ from remote_agents.application.permission_presets import PermissionSettings, Ses
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_admin import ProjectCreationService
 from remote_agents.application.project_catalog import CatalogProject, build_catalogue
+from remote_agents.application.provider_settings import (
+    LimitsSourceSetting,
+    RemoteControlDefaultSetting,
+)
 from remote_agents.application.reconcile import SessionLocks
 from remote_agents.application.rollover_book import RolloverBook
 from remote_agents.application.schedule_book import ScheduleBook
@@ -714,6 +718,33 @@ def compose_backend(
         # `remote_control_defaults` mapping (ARCH-10). Only Claude declares one today
         # (`test_only_claude_declares_a_remote_control_default`), so the first is it.
         claude_remote_control_default=next(iter(stored_defaults.values()), None),
+        # Each provider's declared settings, with their live ports, in registry order
+        # (ARCH-10). The limits ports are built over the same file and key as the named fields
+        # below, which they replace at Task 3.4; the Remote Control ports are the very objects
+        # `SessionService` reads at launch.
+        limits_sources={
+            descriptor.profile_id: LimitsSourceSetting(
+                descriptor.profile_id,
+                descriptor.limits_source,
+                ConfigChoiceSetting(
+                    config.path or paths.config_path,
+                    descriptor.limits_source.config_key,
+                    descriptor.limits_source.cycle,
+                    descriptor.limits_source.default,
+                ),
+            )
+            for descriptor in descriptors
+            if descriptor.limits_source is not None
+        },
+        remote_control_defaults={
+            descriptor.profile_id: RemoteControlDefaultSetting(
+                descriptor.profile_id,
+                descriptor.remote_control_default.title,
+                stored_defaults[descriptor.profile_id],
+            )
+            for descriptor in descriptors
+            if descriptor.remote_control_default is not None
+        },
         # The same file the switch above is read from, so the Settings row writes where the
         # selector looks. `config.path` rather than `paths.config_path` for the reason the
         # read side gives: `--config` can name another file, and a row that wrote the default

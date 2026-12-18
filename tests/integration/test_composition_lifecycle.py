@@ -2009,3 +2009,54 @@ def test_what_composition_wires_into_each_backend_field_meets_its_annotation(
     named = sum(1 for hint in hints.values() if named_class(hint) is not None)
     assert named == 16
     assert checked == {"serve": named, "console": named}
+
+
+async def test_the_backend_carries_each_declared_setting_over_the_named_fields_files(
+    composed_home, tmp_path, monkeypatch
+) -> None:
+    """ARCH-10: `Backend.limits_sources` holds one setting per descriptor that declares a
+    limits switch, keyed by profile id in registry order, and `remote_control_defaults` holds
+    Claude's. Until Task 3.4 removes the named fields, each new port reads what its named
+    field reads: a value written through one is read back through the other. Red if the two
+    ports read different files or keys."""
+    from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.bootstrap import local_context
+    from remote_agents.config import load_config
+    from remote_agents.domain.models import ProfileId
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.delenv("TMUX", raising=False)
+    paths = ProductionPaths.for_home(composed_home)
+    config = load_config(_config_file(composed_home, paths))
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        backend = local_context(config, connection, paths).backend
+    finally:
+        connection.close()
+
+    declaring = [d.profile_id for d in provider_descriptors() if d.limits_source is not None]
+    assert list(backend.limits_sources) == declaring
+    assert [str(p) for p in declaring] == ["claude", "opencode", "cursor-agent"]
+    specs = {d.profile_id: d.limits_source for d in provider_descriptors()}
+    for profile_id, setting in backend.limits_sources.items():
+        assert setting.profile_id == profile_id
+        assert setting.spec == specs[profile_id]
+    named = {
+        ProfileId("claude"): backend.claude_limits_source,
+        ProfileId("opencode"): backend.opencode_limits_source,
+        ProfileId("cursor-agent"): backend.cursor_limits_source,
+    }
+    for profile_id, setting in backend.limits_sources.items():
+        spec = setting.spec
+        other = next(value for value in spec.cycle if value != spec.default)
+        assert await setting.port.read() == await named[profile_id].read() == spec.default
+        await setting.port.write(other)
+        assert await named[profile_id].read() == other, f"{profile_id}: the ports disagree"
+        await named[profile_id].write(spec.default)
+        assert await setting.port.read() == spec.default
+
+    assert list(backend.remote_control_defaults) == [ProfileId("claude")]
+    claude_default = backend.remote_control_defaults[ProfileId("claude")]
+    assert claude_default.title == "Claude Remote Control"
+    assert claude_default.port is backend.claude_remote_control_default
