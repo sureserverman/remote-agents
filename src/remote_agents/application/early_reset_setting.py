@@ -1,12 +1,13 @@
 """The early-reset notice choice: what it is called, what each state is called, and how long
 each keeps its message.
 
-`limits_source.py`'s shape: both surfaces draw this row -- the terminal's Settings screen and
+The shape the limits switches had before each vertical declared its own (ARCH-10): both
+surfaces draw this row -- the terminal's Settings screen and
 the bot's `/settings` -- so the words live here once (DEC-007, DEC-091), and each surface
 assembles its own row around them (DEC-043).
 
-**The values are restated rather than imported**, for `limits_source.py`'s reason: `application/`
-may not import `remote_agents.config` (ARCH-02). `test_early_reset_choices_match_config`
+**The values are restated rather than imported**, because `application/` may not import
+`remote_agents.config` (ARCH-02). `test_early_reset_choices_match_config`
 pins this module's set to `config.EARLY_RESET_NOTICES`.
 """
 
@@ -36,7 +37,7 @@ _CYCLE: tuple[str, ...] = ("off", "1h", "6h")
 def next_early_reset_notice(current: str) -> str:
     """What one press advances to from `current`, walking off, 1 hour, 6 hours, off.
 
-    Total, as `next_limits_source` is: an unknown value advances from the default.
+    Total, as `provider_settings.next_choice` is: an unknown value advances from the default.
     """
     index = _CYCLE.index(current if current in _CYCLE else DEFAULT_EARLY_RESET_NOTICE)
     return _CYCLE[(index + 1) % len(_CYCLE)]

@@ -71,3 +71,16 @@ def test_the_settings_are_frozen_records_carrying_the_profile_and_the_port() -> 
     assert (default.profile_id, default.title, default.port) == (example, "Example RC", port)
     with pytest.raises(dataclasses.FrozenInstanceError):
         limits.port = None  # type: ignore[misc]
+
+
+@pytest.mark.parametrize("missing", ["confirm_question", "confirm_label", "confirm_value"])
+def test_a_half_declared_confirmation_is_refused(missing: str) -> None:
+    """The two surfaces fall back differently for a missing question or label, so a spec
+    declares the three together or not at all."""
+    with pytest.raises(ValueError, match="together"):
+        dataclasses.replace(_ASKS, **{missing: None})
+
+
+def test_a_confirmation_for_a_value_outside_the_cycle_is_refused() -> None:
+    with pytest.raises(ValueError, match="not in cycle"):
+        dataclasses.replace(_ASKS, confirm_value="maybe")

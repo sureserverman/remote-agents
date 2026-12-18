@@ -2156,12 +2156,12 @@ class PrivateBotBoundary:
         second spelling of a string the terminal's Settings row and the limits pane both draw
         is precisely the drift DEC-007 exists to end. One definition, three renderers.
 
-        **An unwired port draws nothing, which is deliberately not what Settings does.** There
-        the same absence becomes *"Claude Remote Control is unavailable."*, because Settings is
-        opened to be told what this machine can do and a declared absence is the answer
-        (DEC-009/DEC-061). Nobody opens the sessions list to ask that. It is the only way to
-        reach a session at all, so a permanent line naming a provider this composition never
-        wired would be noise on the one screen that can least afford it -- and the Codex
+        **No declared default draws nothing, here as on both Settings screens.** A default is
+        declared by its provider's vertical and composition wires every declaration (ARCH-10),
+        so an empty `remote_control_defaults` is a host with no provider that keeps one, and
+        there is no absence to state. The sessions list is the only way to reach a session at
+        all, so a line naming a provider this composition never wired would be noise on the one
+        screen that can least afford it -- and the Codex
         reading directly above already disappears on exactly this condition, so a Claude line
         that announced itself instead would make one block answer two ways about two absences
         that mean the same thing.

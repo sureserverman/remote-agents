@@ -35,14 +35,16 @@ session on the host, including one started by hand at the keyboard, because the 
 the one Claude itself resolves at startup. The narrower claim was found by the Stage 3 gate's
 evaluator, which was right about the code as it stood then.
 
-**Every word on every row is the application's, and so is the Claude row's renderer.**
-`REMOTE_CONTROL_DEFAULT_TITLE` and `REMOTE_CONTROL_DEFAULT_LABELS` spell the Claude row and
-`remote_control_default_line` assembles it -- all three in
-`application/remote_control_default.py`, not here, because the bot's `/settings` screen renders
-that same row and `tests/architecture/check_imports.py` confines each driver adapter to its own
-subtree, so a line the bot must also draw cannot live in the terminal's. `HOST_REMOTE_CONTROL_TITLE`
-and `host_remote_control_line` spell the Codex one, and the bot's `/settings` screen renders the
-first three of these rows from the same tables -- the last two are this terminal's alone.
+**No word on any row is this screen's own.** A provider's declared rows take their words
+from its vertical's spec (ARCH-10): a limits switch's title and labels from its
+`LimitsSourceSpec`, a stored default's title from its `RemoteControlDefaultSpec`.
+`REMOTE_CONTROL_DEFAULT_LABELS` and `remote_control_default_line`, which assembles a stored
+default's row, live in `application/remote_control_default.py`, not here, because the bot's
+`/settings` screen renders that same row and `tests/architecture/check_imports.py` confines
+each driver adapter to its own subtree, so a line the bot must also draw cannot live in the
+terminal's. `HOST_REMOTE_CONTROL_TITLE` and `host_remote_control_line` spell the Codex
+one. The bot's `/settings` screen draws the shared settings from the same words; the two
+terminal rows are this terminal's alone.
 That is DEC-007's point rather than a tidiness preference:
 two surfaces that *agreed* about a wording would be free to stop agreeing, and this row's
 vocabulary is the one place in the project where a wrong word is acted on by not acting --
@@ -205,8 +207,10 @@ def _limits_line(setting: LimitsSourceSetting) -> Callable[[str | None], str]:
     Assembled here rather than in `application/`: the bot draws this choice as a *button*
     carrying its own label and emoji, never as a ` · ` row, so a shared renderer would have one
     caller. What the two surfaces share, and what DEC-007 asks for, is the words -- the spec's
-    title and labels. `None` is *unavailable* rather than the default's word: a row that could
-    not be read must not tell the owner their limits come from a source that is not running.
+    title and labels. `None`, a row whose first read failed and which has no reading to keep,
+    is *unavailable* rather than the default's word: a row that could not be read must not
+    tell the owner their limits come from a source that is not running. (A switch nobody
+    declared has no row at all.)
     """
     spec = setting.spec
 
@@ -314,8 +318,10 @@ class SettingsScreen(ChoiceScreen):
     a bigger thing to read than the rows it introduced.
     """
 
-    #: Fixed by construction -- every row is drawn whatever its capability answers -- so there
-    #: is no emptiness for an empty state to describe (DEC-009's `NEVER_EMPTY` case).
+    #: Never empty: the machine, recovery and terminal rows are drawn whatever their
+    #: capabilities answer; only a provider's declared rows come and go with its declaration
+    #: (ARCH-10). So there is no emptiness for an empty state to describe (DEC-009's
+    #: `NEVER_EMPTY` case).
     empty_state = NEVER_EMPTY
 
     position = "SETTINGS"

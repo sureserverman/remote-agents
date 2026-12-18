@@ -532,8 +532,9 @@ field, and no frontend edit.
   same object `SessionService` reads at launch. Empty is a host with no such switch, and
   draws no row; there is no "unavailable" row for a switch nobody declared.
 - **Drawn by both surfaces.** The bot's Settings and the console's Settings each draw one row
-  per entry, with the spec's words, and one handler serves every limits row, told apart by
-  profile id. The bot keeps the callback action strings v0.84.2 minted for the three known
+  per entry, with the spec's words, and one handler serves every limits row. The console
+  tells rows apart by profile id; the bot by the callback actions each row mints, named from
+  its config key. The bot keeps the callback action strings v0.84.2 minted for the three known
   switches, so a Settings message sent before the upgrade still answers; a new switch mints
   `settings.limits.<config key>.ask` / `.set`.
 - **Checked.** `tests/architecture/test_backend_names_no_provider.py`: no field name holds a

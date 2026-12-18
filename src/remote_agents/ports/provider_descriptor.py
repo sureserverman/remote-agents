@@ -586,6 +586,15 @@ class LimitsSourceSpec:
     confirm_question: str | None = None
     confirm_label: str | None = None
 
+    def __post_init__(self) -> None:
+        # All three or none: the surfaces fall back differently for a missing question or
+        # label, so a half-declared confirmation would ask two different things.
+        confirm = (self.confirm_value, self.confirm_question, self.confirm_label)
+        if any(part is None for part in confirm) and any(part is not None for part in confirm):
+            raise ValueError(f"{self.title}: declare confirm_value, question and label together")
+        if self.confirm_value is not None and self.confirm_value not in self.cycle:
+            raise ValueError(f"{self.title}: confirm_value {self.confirm_value!r} is not in cycle")
+
 
 @dataclass(frozen=True, slots=True)
 class RemoteControlDefaultSpec:
