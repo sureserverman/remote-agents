@@ -577,8 +577,11 @@ def test_the_backend_capability_set_is_read_from_the_dataclass() -> None:
     # keyed by profile id.
     # Thirty-two since the four provider-named fields they replace left (the same sub-plan,
     # Task 3.4): `claude_remote_control_default` and the three `*_limits_source` ports.
-    assert len(fields) == 32, (
-        f"`Backend` now declares {len(fields)} fields, not 32. That is fine — but it widens "
+    # Thirty-three since `registry_error` joined them (backlog-sweep Sub-plan 1, Stage 3 gate):
+    # both project lists say the registry could not be read rather than drawing an empty list,
+    # and a host that wires no catalogue provider leaves it `None`, read as a field, never probed.
+    assert len(fields) == 33, (
+        f"`Backend` now declares {len(fields)} fields, not 33. That is fine — but it widens "
         "what Rule 2 forbids probing for, so confirm the new field is a capability an adapter "
         "should read as a declared field rather than discover."
     )
