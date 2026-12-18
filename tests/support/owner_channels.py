@@ -38,7 +38,9 @@ class RecordingChannel:
         deliver: Callable[[Sequence[Any]], Awaitable[None]] | None = None,
         watches: Sequence[ChannelWatch] = (),
         holding: Callable[[], bool] | None = None,
+        name: str = "recording",
     ) -> None:
+        self.name = name
         self._announce = announce
         self._flush = flush
         self._notify = notify

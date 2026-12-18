@@ -21,6 +21,8 @@ catches whatever such a route loads.
 from __future__ import annotations
 
 import ast
+import subprocess
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -115,9 +117,16 @@ def engine_ties(source: str, package: str = _ENGINE_PACKAGE) -> Counter[str]:
 
 def _parsed() -> ast.Module:
     tree = ast.parse(_ENGINE.read_text(encoding="utf-8"))
-    classes = [node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)]
-    assert any(node.name == "ServiceComposition" for node in classes), (
-        f"{_ENGINE} parsed to no ServiceComposition; this test would pass vacuously"
+    # With `_STILL_TIED` empty, "no ties found" is the whole claim, so the parse must be the
+    # engine's: the composition, its parts and the function that builds every pass.
+    defined = {
+        node.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef)
+    }
+    missing = {"ServiceComposition", "EngineParts", "compose_service"} - defined
+    assert not missing, (
+        f"{_ENGINE} parsed without {sorted(missing)}; this test would pass vacuously"
     )
     return tree
 
@@ -179,3 +188,35 @@ def test_the_sweep_sees_each_kind_of_tie() -> None:
 
 def test_a_module_naming_no_frontend_has_no_ties() -> None:
     assert not engine_ties("from remote_agents.application.owner_channel import OwnerChannels\n")
+
+
+_FRONTEND_PROBE = (
+    "import importlib, sys; importlib.import_module(sys.argv[1]); "
+    "print('\\n'.join(sorted(m for m in sys.modules "
+    "if m.split('.')[0] in ('telegram', 'textual') "
+    "or m.startswith(('remote_agents.adapters.telegram', 'remote_agents.adapters.tui')))))"
+)
+
+
+def _frontends_loaded_by(module: str) -> list[str]:
+    """What a fresh interpreter has loaded after importing `module`, of the frontend packages."""
+    result = subprocess.run(
+        [sys.executable, "-c", _FRONTEND_PROBE, module],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
+    )
+    return result.stdout.split()
+
+
+def test_a_fresh_interpreter_importing_the_engine_loads_no_frontend() -> None:
+    """The source sweep above reads one module; this asks Python what importing it loads,
+    through every module it imports in turn. Red if any import of a frontend returns."""
+    assert _frontends_loaded_by("remote_agents.composition.service") == []
+
+
+def test_the_probe_sees_a_frontend_where_one_is_imported() -> None:
+    """The control that makes the empty answer above mean something."""
+    loaded = _frontends_loaded_by("remote_agents.composition.telegram")
+    assert "remote_agents.adapters.telegram" in loaded, loaded
