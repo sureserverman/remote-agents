@@ -49,6 +49,7 @@ from backends import (
 )
 from rich.style import Style
 from rich.text import Text
+from textual.app import App
 from textual.widgets import OptionList, Static
 from tui_feedback import announcements
 from tui_feedback import status as _status
@@ -79,6 +80,7 @@ from remote_agents.application.host_remote_control import (
     OPENCODE_PAIRING_EXPOSURE_CONFIRM,
     OPENCODE_PAIRING_GRANT_NOTE,
     OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
+    OPENCODE_PAIRING_SCAN_NOTE,
     OPENCODE_PAIRING_SCOPE,
     OPENCODE_PAIRING_STATE_NOTES,
     OPENCODE_PAIRING_TITLE,
@@ -103,6 +105,7 @@ from remote_agents.domain.remote_control import (
     RemoteControlState,
 )
 from remote_agents.ports.host_pairing import (
+    PairingLink,
     PairingState,
     RemoteRouteState,
     ServiceAvailability,
@@ -1218,7 +1221,11 @@ async def test_the_settings_row_shows_the_shared_status_and_reachability() -> No
 
 
 def _qr_modules(drawn: Text) -> list[list[bool]]:
-    """Read a drawn QR back into modules: each cell's foreground is the upper module."""
+    """Read a drawn QR back into modules: each cell's foreground is the upper module.
+
+    Relies on `pairing_qr` appending one span per cell; Rich does not merge them unless
+    `Text.simplify()` is called, which would make this read-back count cells by span length.
+    """
     rows: list[list[bool]] = []
     for line in drawn.split("\n"):
         top: list[bool] = []
@@ -1244,6 +1251,31 @@ def _expected_qr_modules(url: str) -> list[list[bool]]:
         for r in range(size + size % 2)
     ]
     return rows
+
+
+async def test_the_qr_is_shown_only_whole_and_says_how_to_make_room() -> None:
+    """A cropped code does not scan and nothing on this screen scrolls, so it is whole or absent."""
+    link = PairingLink("https://relay.invalid/auth/connect/" + "x" * 60)
+
+    class Host(App[None]):
+        def on_mount(self) -> None:
+            self.push_screen(OpenCodePairingLinkModal(link, remote=True))
+
+    async with Host().run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        modal = pilot.app.screen
+        assert isinstance(modal, OpenCodePairingLinkModal)
+        qr = modal.query_one("#opencode-pairing-qr", Static)
+        note = modal.query_one("#opencode-pairing-qr-note", Static)
+        assert qr.display is False
+        assert "too small for the QR code" in str(note.content)
+        assert "z" in str(note.content) and "Copy link" in str(note.content)
+
+        await pilot.resize_terminal(140, 70)
+        await pilot.pause()
+        assert qr.display is True
+        assert str(note.content) == OPENCODE_PAIRING_SCAN_NOTE
+        assert qr.region.bottom <= 70 and qr.region.right <= 140, "drawn whole, not cropped"
 
 
 async def test_cancelling_the_opencode_action_chooser_mutates_nothing() -> None:

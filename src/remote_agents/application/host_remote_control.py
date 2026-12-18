@@ -989,6 +989,10 @@ OPENCODE_PAIRING_SCOPE = (
 OPENCODE_PAIRING_OPEN_LINK = "Open this link on the phone you are pairing"
 OPENCODE_PAIRING_COPY_HINT = "Or press Copy link below and paste it on that phone."
 OPENCODE_PAIRING_SCAN_NOTE = "Scan the code below with the phone you are pairing."
+OPENCODE_PAIRING_QR_TOO_SMALL = (
+    "This pane is too small for the QR code ({columns} columns by {rows} rows). Zoom the pane "
+    "(tmux prefix, then z) to show it, or use Copy link in the bot."
+)
 
 OPENCODE_PAIRING_LOCAL_ONLY_NOTE = (
     "A link pointing at 127.0.0.1 is local to this host only and is not a working phone connection."

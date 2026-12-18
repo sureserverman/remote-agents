@@ -351,6 +351,10 @@ _HELD_RELAY_NOTICES = 20
 _UNREMEMBERED_ACTIONS = frozenset({"host.remote.pair"})
 
 
+#: Telegram's limit on a `CopyTextButton`'s text; a longer one makes the whole send fail.
+_COPY_TEXT_LIMIT = 256
+
+
 @dataclass(slots=True)
 class PrivateBotBoundary:
     """Authorize the one configured private chat before handling any supported action."""
@@ -2091,13 +2095,21 @@ class PrivateBotBoundary:
                 f"{reach}\n\n"
                 f"{escape(notes)}\n"
                 "Do not forward it.\n"
-                "<b>This message removes itself</b> the next time you use this bot.",
+                "<b>This message removes itself</b> the next time you use this bot."
+                + (
+                    ""
+                    if local
+                    else " Until then Telegram keeps it here and on every device signed into "
+                    "this account, so delete it yourself if you are stepping away."
+                ),
             ),
             protect_content=local,
         )
         arguments["link_preview_options"] = LinkPreviewOptions(is_disabled=True)
-        if not local:
+        if not local and len(link.url) <= _COPY_TEXT_LIMIT:
             # The same one-tap copy the Codex code has: a phone cannot select text reliably.
+            # Telegram refuses a longer `copy_text`, which would lose the minted link; the
+            # tap target and the address above still carry it.
             arguments["reply_markup"] = InlineKeyboardMarkup(
                 ((InlineKeyboardButton("Copy link", copy_text=CopyTextButton(link.url)),),)
             )

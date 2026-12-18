@@ -121,6 +121,7 @@ from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_TITLE,
     OPENCODE_PAIRING_GRANT_NOTE,
     OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
+    OPENCODE_PAIRING_QR_TOO_SMALL,
     OPENCODE_PAIRING_SCAN_NOTE,
     OPENCODE_PAIRING_SCOPE,
     OPENCODE_PAIRING_STATE_NOTES,
@@ -701,13 +702,46 @@ class OpenCodePairingLinkModal(ModalScreen[None]):
         super().__init__()
         self._link: PairingLink | None = link
         self._remote = remote
+        # An internet link exists to reach a phone, and a terminal under tmux cannot hand
+        # text to one: a QR code the phone's camera reads is the way across.
+        self._qr: Text | None = None if pairing_link_is_local(link.url) else pairing_qr(link.url)
 
     def compose(self) -> ComposeResult:
         yield Static(self.rendered_link(), id="opencode-pairing-link", markup=False)
-        if self._link is not None and not pairing_link_is_local(self._link.url):
-            # An internet link exists to reach a phone, and a terminal under tmux cannot hand
-            # text to one: a QR code the phone's camera reads is the way across.
-            yield Static(pairing_qr(self._link.url), id="opencode-pairing-qr")
+        if self._qr is not None:
+            yield Static("", id="opencode-pairing-qr-note", markup=False)
+            yield Static(self._qr, id="opencode-pairing-qr", markup=False)
+
+    def on_mount(self) -> None:
+        self._fit_qr()
+
+    def on_resize(self, _event: events.Resize) -> None:
+        self._fit_qr()
+
+    def _fit_qr(self) -> None:
+        """Show the QR only whole: a cropped code does not scan, and nothing here scrolls.
+
+        Any key dismisses this screen and tmux takes the mouse, so a code taller or wider than
+        the pane could never be brought into view. Too small, it says so instead, and zooming
+        the pane redraws it whole while the link is still valid.
+        """
+        if self._qr is None or not self.is_mounted:
+            return
+        width, height = self.size
+        lines = self._qr.plain.split("\n")
+        needed_width, needed_height = len(lines[0]), len(lines)
+        text_height = 1 + sum(
+            max(1, -(-len(line) // max(width, 1))) for line in self.rendered_link().split("\n")
+        )
+        fits = needed_width <= width and needed_height + text_height <= height
+        self.query_one("#opencode-pairing-qr", Static).display = fits
+        self.query_one("#opencode-pairing-qr-note", Static).update(
+            OPENCODE_PAIRING_SCAN_NOTE
+            if fits
+            else OPENCODE_PAIRING_QR_TOO_SMALL.format(
+                columns=needed_width, rows=needed_height + text_height
+            )
+        )
 
     def rendered_link(self) -> str:
         if self._link is None:
@@ -729,8 +763,7 @@ class OpenCodePairingLinkModal(ModalScreen[None]):
             f"{reach}\n"
             f"{OPENCODE_PAIRING_GRANT_NOTE}\n"
             f"{OPENCODE_PAIRING_SCOPE}\n"
-            + ("" if local else f"{OPENCODE_PAIRING_SCAN_NOTE}\n")
-            + "Do not forward it. Press any key to dismiss."
+            "Do not forward it. Press any key to dismiss."
         )
 
     def action_dismiss_link(self) -> None:
@@ -744,6 +777,7 @@ class OpenCodePairingLinkModal(ModalScreen[None]):
 
     def _forget(self) -> None:
         self._link = None
+        self._qr = None
 
 
 class HostPairingCodeModal(ModalScreen[None]):

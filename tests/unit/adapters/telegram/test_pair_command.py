@@ -228,6 +228,30 @@ async def test_a_local_link_is_sent_once_protected_and_labelled_local_only() -> 
     assert ("confirm", PairingAction.PAIR_LOCAL, True) in pairing.calls
 
 
+async def test_a_link_too_long_for_a_copy_button_still_arrives_tappable(
+    remote_qualified: None,
+) -> None:
+    """Telegram refuses `copy_text` over 256 characters, which would lose the minted link."""
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    pairing = FakeHostPairingService(fake_pairing_reading())
+    pairing.remote_link = "https://relay.invalid/auth/connect/" + "y" * 300
+    boundary = _boundary(pairing)
+    sent_messages = _record_apart(boundary)
+    anchor = await _pair_screen(chat, boundary)
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Expose and pair")), None)
+    await boundary.callback(
+        chat.press(
+            _token(chat.messages[anchor], opencode_pairing_confirm_label(PairingAction.PAIR_REMOTE))
+        ),
+        None,
+    )
+    links = [item for item in sent_messages if "auth/connect" in item["text"]]
+    assert len(links) == 1
+    assert f'<a href="{pairing.remote_link}">' in links[0]["text"]
+    assert not links[0]["reply_markup"].inline_keyboard
+
+
 async def test_every_remote_exposure_needs_a_fresh_confirmation_even_after_one_pairing(
     remote_qualified: None,
 ) -> None:
