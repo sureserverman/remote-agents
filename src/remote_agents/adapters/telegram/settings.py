@@ -99,9 +99,15 @@ _PAIRING_OLD_ASKS = frozenset(
 
 #: The press handled here. The two link actions are not: `PrivateBotBoundary.callback` sends a
 #: link apart from the live view (`_send_pairing_link`), so `pair.link` and `pair.remote.yes`
-#: never reach this table. The strings are the ones the confirmation buttons carried, so a
-#: confirmation an older bot already sent still acts as it said it would.
+#: never reach this table. Today's buttons carry `pair.<action>.run`; the `.confirm` strings
+#: are the ones an older bot's confirmation buttons carried, kept so such a button still acts
+#: as it said it would -- under the same state-key check, so one drawn against an older state
+#: is refused. A screen drawn now never mints a `.confirm` (DEC-169: there is no question).
 _PAIRING_PRESS_ACTIONS: dict[str, PairingAction] = {
+    "pair.start.run": PairingAction.START_SERVICE,
+    "pair.stop.run": PairingAction.STOP_SERVICE,
+    "pair.route.run": PairingAction.DISABLE_ROUTE,
+    "pair.revoke.run": PairingAction.REVOKE_CLIENTS,
     "pair.start.confirm": PairingAction.START_SERVICE,
     "pair.stop.confirm": PairingAction.STOP_SERVICE,
     "pair.route.confirm": PairingAction.DISABLE_ROUTE,
@@ -109,13 +115,18 @@ _PAIRING_PRESS_ACTIONS: dict[str, PairingAction] = {
 }
 
 _PAIRING_PRESS_CALLBACKS: dict[PairingAction, str] = {
-    PairingAction.START_SERVICE: "pair.start.confirm",
-    PairingAction.STOP_SERVICE: "pair.stop.confirm",
+    PairingAction.START_SERVICE: "pair.start.run",
+    PairingAction.STOP_SERVICE: "pair.stop.run",
     PairingAction.PAIR_LOCAL: "pair.link",
     PairingAction.PAIR_REMOTE: "pair.remote.yes",
-    PairingAction.DISABLE_ROUTE: "pair.route.confirm",
-    PairingAction.REVOKE_CLIENTS: "pair.revoke.confirm",
+    PairingAction.DISABLE_ROUTE: "pair.route.run",
+    PairingAction.REVOKE_CLIENTS: "pair.revoke.run",
 }
+
+#: The host direction a press sets. `host.remote.set` is today's button; `host.remote.confirm`
+#: is the one an older bot drew under its question, and it acts the same way, on the same
+#: fresh re-read. A screen drawn now never mints it.
+_HOST_DIRECTION_PRESSES = frozenset({"host.remote.set", "host.remote.confirm"})
 
 _HOST_CONNECTION_WORDS: dict[HostConnection, str] = {
     HostConnection.CONNECTED: "on",
@@ -419,7 +430,7 @@ class SettingsScreens(ScreenActions):
         buttons = tuple(
             Button(
                 f"{_REMOTE_EMOJI} {HOST_REMOTE_CONTROL_LABELS[direction]}",
-                self._callback("host.remote.confirm", direction.value, mutation=True),
+                self._callback("host.remote.set", direction.value, mutation=True),
             )
             for direction in directions
         )
@@ -895,7 +906,7 @@ class SettingsScreens(ScreenActions):
             # The question an older bot drew a button for. The direction buttons act now
             # (DEC-169), so this one shows the screen that carries them, and changes nothing.
             return _reply_arguments(await self._host_remote_control_reply())
-        if action == "host.remote.confirm":
+        if action in _HOST_DIRECTION_PRESSES:
             return await self._host_remote_control_act_reply(entity_id, token, message_id)
         if action == "settings.resume_after_limit":
             return await self._advance(

@@ -132,11 +132,11 @@ ROWS = (
         "LimitsConfirmModal",
         frozenset({"settings.limits.example_agent_limits_source.set"}),
     ),
-    Row("host remote control", "HostRemoteControlConfirmModal", frozenset({"host.remote.confirm"})),
+    Row("host remote control", "HostRemoteControlConfirmModal", frozenset({"host.remote.set"})),
     Row(
         "opencode pairing",
         "OpenCodePairingConfirmModal",
-        frozenset({"pair.stop.confirm"}),
+        frozenset({"pair.stop.run"}),
     ),
     Row("schedule delete", "ScheduleDeleteConfirmModal", frozenset({"schedules.deleted"})),
 )

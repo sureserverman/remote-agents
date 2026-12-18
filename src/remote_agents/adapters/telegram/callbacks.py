@@ -149,6 +149,19 @@ class CallbackStateStore:
         self._claimed.add(token)
         return True
 
+    def claim_opener(self, token: str, *, owner_id: int, chat_id: int) -> bool:
+        """The process-local twin of the SQLite `claim_opener`: once, whatever the flag."""
+        state = self._states.get(token)
+        if (
+            state is None
+            or state.owner_id != owner_id
+            or state.chat_id != chat_id
+            or token in self._claimed
+        ):
+            return False
+        self._claimed.add(token)
+        return True
+
     def actions_for_message(self, chat_id: int, message_id: int) -> set[tuple[str, str]]:
         return {
             (state.action, state.entity_id)

@@ -79,6 +79,14 @@ class CallbackStatePort(Protocol):
     def claim_mutation(
         self, token: str, *, owner_id: int, chat_id: int, message_id: int
     ) -> bool: ...
+
+    # `claim_opener` claims a token once **whatever its mutation flag**, and exists for one
+    # closed set: the openers an older bot drew as plain buttons -- `session.fresh`,
+    # `session.reconnect`, `remote.control` -- which act on their press since DEC-169. Such a
+    # token was stored with `mutation = 0`, so `claim_mutation` refuses it and the owner's
+    # button would do nothing; acting without a claim would let a redelivery act twice. The
+    # caller names the set; the store only claims once.
+    def claim_opener(self, token: str, *, owner_id: int, chat_id: int) -> bool: ...
     def actions_for_message(self, chat_id: int, message_id: int) -> set[tuple[str, str]]: ...
     def prune_for_message(self, chat_id: int, message_id: int) -> int: ...
 

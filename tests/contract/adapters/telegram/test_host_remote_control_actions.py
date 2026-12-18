@@ -84,7 +84,7 @@ async def _press(
     token = _token(screen, HOST_REMOTE_CONTROL_LABELS[direction])
     bot.callbacks.bind_pending(CHAT, 1)
     state = bot.callbacks.resolve(token, owner_id=OWNER, chat_id=CHAT, message_id=1)
-    assert state is not None and state.action == "host.remote.confirm"
+    assert state is not None and state.action == "host.remote.set"
     reply = await bot.settings._host_remote_control_act_reply(state.entity_id, token, 1)
     return reply, token
 

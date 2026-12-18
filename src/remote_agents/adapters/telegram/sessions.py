@@ -212,6 +212,11 @@ class AskBinding:
 
 #: How many drawn answers one process remembers. A handful per running session is the ordinary
 #: case; the bound is what keeps a long-lived bot from growing a map nothing prunes.
+#: The openers v0.85.1 drew as plain buttons (`mutation = 0`), each of which opened a question.
+#: Since DEC-169 they act on their press, so a button an owner still has from before the
+#: upgrade acts too -- once, through `claim_opener`. Closed: the set a v0.85.1 bot could send.
+_OLD_OPENERS = frozenset({"session.fresh", "session.reconnect", "remote.control"})
+
 _ASK_BINDINGS_MAX = 256
 
 #: How many options one page of a form field shows.
@@ -1142,9 +1147,7 @@ class SessionScreens(ScreenActions):
         *,
         pending_target: str | None,
     ) -> None:
-        if not self.callbacks.claim_mutation(
-            token, owner_id=self.owner_user_id, chat_id=self.owner_chat_id, message_id=message_id
-        ):
+        if not self._claim_press(action, token, message_id):
             return
         sessions = self.backend.sessions
         successor = None
@@ -2290,6 +2293,22 @@ class SessionScreens(ScreenActions):
         observation = await self.backend.sessions.inspect(InspectQuery(record.session_id))
         return pane_is_attachable(observation, record)
 
+    def _claim_press(self, action: str, token: str, message_id: int) -> bool:
+        """Claim one press of a session act, once.
+
+        An opener an older bot drew (`_OLD_OPENERS`) was stored as a plain button, so
+        `claim_mutation` refuses it and the owner's press would do nothing; it is claimed by
+        `claim_opener`, once, and acts like the card's one press (DEC-169). Every other
+        action still needs a token minted as one-shot.
+        """
+        if self.callbacks.claim_mutation(
+            token, owner_id=self.owner_user_id, chat_id=self.owner_chat_id, message_id=message_id
+        ):
+            return True
+        return action in _OLD_OPENERS and self.callbacks.claim_opener(
+            token, owner_id=self.owner_user_id, chat_id=self.owner_chat_id
+        )
+
     async def _remote_control_press(
         self, entity_id: str, token: str, message_id: int
     ) -> dict[str, object]:
@@ -2317,12 +2336,7 @@ class SessionScreens(ScreenActions):
             return _reply_arguments(
                 self._message("Remote Control is unavailable for this session.")
             )
-        if not self.callbacks.claim_mutation(
-            token,
-            owner_id=self.owner_user_id,
-            chat_id=self.owner_chat_id,
-            message_id=message_id,
-        ):
+        if not self._claim_press("remote.control", token, message_id):
             return _reply_arguments(self._message("That action has already run."))
         live = await self.backend.sessions.remote_control_state(record.session_id)
         reading = remote_control_reading(live, record.remote_control_state)
@@ -2899,12 +2913,7 @@ class SessionScreens(ScreenActions):
 
         if action in {"session.reconnect", "session.reconnect.confirm"}:
             # "session.reconnect.confirm" is the button an older bot drew under its question.
-            if not self.callbacks.claim_mutation(
-                token,
-                owner_id=self.owner_user_id,
-                chat_id=self.owner_chat_id,
-                message_id=message_id,
-            ):
+            if not self._claim_press(action, token, message_id):
                 return _reply_arguments(self._message("That action has already run."))
             return _reply_arguments(await self._reconnect_reply(entity_id))
 

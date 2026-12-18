@@ -301,6 +301,8 @@ _PENDING_NOTICES = {
     # flight. Also the difference between a failure the owner is told about and one that
     # leaves the screen silently unchanged: `callback`'s `if pending is None: raise` costs the
     # screen for actions absent from this table.
+    "host.remote.set": "Changing this machine's Remote Control — waiting for the daemon…",
+    # The same press from a button an older bot drew under its question (DEC-169).
     "host.remote.confirm": "Changing this machine's Remote Control — waiting for the daemon…",
 }
 """The actions that make the owner wait, and what to show them while they do.

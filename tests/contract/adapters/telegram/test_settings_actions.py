@@ -293,7 +293,7 @@ async def test_the_codex_row_reaches_the_daemon_and_leaves_claude_alone() -> Non
     direction_token = next(data for label, data in directions if label == on)
     bot.callbacks.bind_pending(CHAT, 1)
     state = bot.callbacks.resolve(direction_token, owner_id=OWNER, chat_id=CHAT, message_id=1)
-    assert state is not None and state.action == "host.remote.confirm"
+    assert state is not None and state.action == "host.remote.set"
     await bot.settings._host_remote_control_act_reply(state.entity_id, direction_token, 1)
 
     assert HOST_REMOTE_CONTROL_TITLE in host["text"], "the row led to the host's own screen"

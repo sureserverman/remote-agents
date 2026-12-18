@@ -321,7 +321,9 @@ failure alert remains unclaimed.
      and re-reads its postcondition. After a restart each managed session is asked again, for
      up to ten seconds, and one that does not answer is named. Telegram claims the press's
      token first, so a redelivered press acts on nothing; a question button an older bot sent
-     (`pair.<action>.ask`) redraws the list and changes nothing. Leaving the console chooser
+     (`pair.<action>.ask`) redraws the list and changes nothing, and its confirmation button
+     (`pair.<action>.confirm`) acts under the same key check, so one drawn against an older
+     state is refused. Today's buttons carry `pair.<action>.run`. Leaving the console chooser
      claims nothing and invokes nothing.
   5. A minted link is delivered once: one Telegram message apart from the live view with no
      edit/retry, or an ephemeral console modal with no snapshot, history, log or announcement.
