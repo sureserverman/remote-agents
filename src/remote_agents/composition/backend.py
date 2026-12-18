@@ -750,6 +750,7 @@ def compose_backend(
         ),
         catalogue=catalogue,
         refresh_catalogue=lambda: projects.refresh().catalogue,
+        registry_error=lambda: projects.snapshot.registry_error,
         # The one narrowing, for both surfaces. `ProfileCompatibility.reason` answers two
         # questions in one field -- why a profile is blocked, and why no version is shown --
         # so it is split here rather than at each surface, which is what let the two drift

@@ -156,6 +156,7 @@ def backend_for(
     mark_at: object | None = _UNSET,
     schedules: object | None = _UNSET,
     rollovers: object | None = _UNSET,
+    registry_error: Callable[[], str | None] | None = _UNSET,  # type: ignore[assignment]
     max_label_length: int = _UNSET,  # type: ignore[assignment]
 ) -> Backend:
     """A `Backend` carrying what the caller stated and `Backend`'s own defaults for the rest.
@@ -202,6 +203,7 @@ def backend_for(
         "mark_at": mark_at,
         "schedules": schedules,
         "rollovers": rollovers,
+        "registry_error": registry_error,
         "max_label_length": max_label_length,
     }
     return Backend(**{name: value for name, value in stated.items() if value is not _UNSET})

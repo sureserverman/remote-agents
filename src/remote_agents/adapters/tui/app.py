@@ -98,6 +98,7 @@ from remote_agents.application.project_catalog import (
     last_used_by_project,
     order_alphabetically,
     rank_by_recent_use,
+    registry_problem,
 )
 from remote_agents.application.resume_flow import RESUME_PANE_UNAVAILABLE_MESSAGE
 from remote_agents.application.services import FreshCleanupRequired
@@ -974,6 +975,12 @@ class RemoteAgentsTui(App[AttachRequest | None]):
     @property
     def catalogue(self) -> tuple[CatalogProject, ...]:
         return self._catalogue
+
+    @property
+    def registry_problem(self) -> str | None:
+        """Why the project registry could not be read at its last read, in words, or None."""
+        read = self._services.backend.registry_error
+        return registry_problem(read() if read is not None else None)
 
     @property
     def project_order(self) -> str:

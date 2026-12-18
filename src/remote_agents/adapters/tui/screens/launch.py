@@ -215,6 +215,10 @@ class ProjectsScreen(ChoiceScreen):
             return
         catalogue = self.tui.catalogue
         projects = search_catalogue(catalogue, query) if query else catalogue
+        # A registry that could not be read lists nothing, which must not read as a filter
+        # that matched nothing.
+        problem = None if query else self.tui.registry_problem
+        self.empty_state = problem or type(self).empty_state
         entry = self.query_one("#filter", Input)
         entry.display = True
         entry.placeholder = PROJECTS_PLACEHOLDER
