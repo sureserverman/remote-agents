@@ -71,6 +71,14 @@ class _Recorder:
     async def deliver(self, *args: object) -> None:
         self._note("deliver", *args)
 
+    async def retire_line(self, *args: object, **kwargs: object) -> bool:
+        self._note("retire_line", *args, *sorted(kwargs.items()))
+        return True
+
+    async def line_settled(self, *args: object, **kwargs: object) -> bool:
+        self._note("line_settled", *args, *sorted(kwargs.items()))
+        return False
+
 
 _NOTIFIERS = (
     "schedule_notifier",
@@ -350,3 +358,25 @@ def test_run_calls_the_runner_it_was_given_with_the_secrets_and_the_boundary() -
 
     asyncio.run(TelegramChannel(boundary, SECRETS, runner=runner).run())
     assert seen == [(SECRETS, boundary)]
+
+
+def test_a_line_retirement_and_its_question_reach_the_activity_notifier_unchanged() -> None:
+    from datetime import UTC, datetime
+
+    from remote_agents.ports.agent_activity import ActivityKind
+
+    log: list = []
+    channel = TelegramChannel(_boundary(log), SECRETS)
+    at = datetime(2026, 12, 18, tzinfo=UTC)
+    kind = ActivityKind.LIMIT_REACHED
+
+    async def both() -> tuple[bool, bool]:
+        retired = await channel.retire_line("s1", kind, observed_at=at, note="busy")
+        settled = await channel.line_settled("s1", kind, observed_at=at)
+        return retired, settled
+
+    assert asyncio.run(both()) == (True, False)
+    assert log == [
+        ("notifier.retire_line", ("s1", kind, ("note", "busy"), ("observed_at", at))),
+        ("notifier.line_settled", ("s1", kind, ("observed_at", at))),
+    ]

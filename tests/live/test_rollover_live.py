@@ -32,7 +32,7 @@ the successor verifies and writes `accepted`, and the pass stops the predecessor
 **What is real.** The `claude` binary and the owner's own login, model and permission mode. The
 planning plugin (staged-planning), loaded from its checkout (0.55.0 or later: `--adopt-handoff`
 and envelopes). tmux. git. The service's composition: `compose_backend`, the descriptors and
-`_local_runtime` built the way `composition/telegram.py: _private_boundary` builds them, the
+`_local_runtime` built the way `composition/service.py: compose_service` builds them, the
 rollover pass from `composition/service.py: build_rollover_pass`, and the reconciler. The pass
 and the reconciler run on `serve`'s own loop functions (`_roll_over_periodically`,
 `_reconcile_periodically`) at `serve`'s own intervals.

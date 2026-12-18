@@ -1827,3 +1827,130 @@ def test_the_bot_composition_wires_the_screen_check_pass(tmp_path: Path, monkeyp
     asyncio.run(checks._notify(alert))
     asyncio.run(checks._resolve("codex"))
     assert told == [("notify", alert), ("resolve", "codex")]
+
+
+def _compose_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """What `serve` composes over, on a temporary home: config, both stores, paths, secrets."""
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+    from remote_agents.config import AppConfig, load_secrets
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.setenv("REMOTE_AGENTS_TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_USER_ID", "7")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_CHAT_ID", "11")
+    home = tmp_path / "home"
+    paths = ProductionPaths.for_home(home)
+    paths.ensure_directories()
+    (home / "dev").mkdir()
+    config = AppConfig(home / "dev", home / "registry.yaml", paths.database_path, 40, 10, 30)
+    connection = open_database(paths.database_path, migrations=MIGRATIONS)
+    return config, connection, paths, _ui(paths), load_secrets()
+
+
+def _count_calls(monkeypatch: pytest.MonkeyPatch, module: object, name: str) -> list:
+    """Wrap `module.name` so each call's result is recorded; the wrapped thing still runs."""
+    made: list = []
+    real = getattr(module, name)
+
+    def counting(*args, **kwargs):
+        made.append(real(*args, **kwargs))
+        return made[-1]
+
+    monkeypatch.setattr(module, name, counting)
+    return made
+
+
+def test_compose_service_builds_one_backend_and_hands_it_to_every_channel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ARCH-08, DEC-046: the engine composes the one `Backend`, and every channel builder is
+    handed that object. Red if a builder, or the engine, composes a second one."""
+    from owner_channels import RecordingChannel
+
+    from remote_agents.composition import service, telegram
+
+    config, connection, paths, ui, secrets = _compose_inputs(tmp_path, monkeypatch)
+    built = _count_calls(monkeypatch, service, "compose_backend")
+    # A builder that composed its own would reach `compose_backend` through its module.
+    monkeypatch.setattr(
+        telegram,
+        "compose_backend",
+        lambda *a, **k: pytest.fail("a builder composed a backend"),
+        raising=False,
+    )
+    seen: list = []
+
+    def recording(parts):
+        seen.append(parts)
+        return RecordingChannel()
+
+    try:
+        composition = service.compose_service(
+            config,
+            connection,
+            paths,
+            ui_connection=ui,
+            channels=(recording, telegram.telegram_channel(secrets), recording),
+        )
+    finally:
+        connection.close()
+
+    assert len(built) == 1, f"compose_backend ran {len(built)} times"
+    assert [parts.backend for parts in seen] == [built[0], built[0]]
+    assert all(parts.backend is built[0] for parts in seen)
+    assert composition.backend is built[0]
+    assert composition.channels.channels[1].boundary.backend is built[0]
+    assert len(composition.channels.channels) == 3
+
+
+def test_the_bot_composition_is_compose_service_with_the_telegram_builder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_private_boundary` is a thin caller: what it returns is what `compose_service` returns
+    for the one Telegram builder, and nothing is composed beside it."""
+    from remote_agents.composition import telegram
+    from remote_agents.config import TelegramSecrets
+
+    calls: list = []
+    composed = object()
+
+    def spy(config, connection, paths, *, ui_connection, channels):
+        calls.append((config, connection, paths, ui_connection, tuple(channels)))
+        return composed
+
+    monkeypatch.setattr(telegram, "compose_service", spy)
+
+    result = telegram._private_boundary(  # noqa: SLF001
+        "config", "connection", "paths", TelegramSecrets("t", 7, 11), ui_connection="ui"
+    )
+
+    assert result is composed
+    assert len(calls) == 1
+    assert calls[0][:4] == ("config", "connection", "paths", "ui")
+    assert len(calls[0][4]) == 1, "the bot composition wires exactly one channel builder"
+
+
+@pytest.mark.parametrize("name", ["SQLiteSessionStore", "SessionLocks", "PromptRelay"])
+def test_the_engine_builds_the_store_the_locks_and_the_relay_once(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One session store, one lock map, one relay for the whole composition: two lock maps
+    would type-check and fix nothing (the reconciler and the service would not share a gate),
+    and a channel that built its own relay would queue into a queue nothing drains."""
+    from remote_agents.composition import service, telegram
+
+    config, connection, paths, ui, secrets = _compose_inputs(tmp_path, monkeypatch)
+    made = _count_calls(monkeypatch, service, name)
+    if hasattr(telegram, name):
+        monkeypatch.setattr(
+            telegram, name, lambda *a, **k: pytest.fail(f"the Telegram builder built a {name}")
+        )
+    try:
+        telegram._private_boundary(  # noqa: SLF001
+            config, connection, paths, secrets, ui_connection=ui
+        )
+    finally:
+        connection.close()
+
+    assert len(made) == 1, f"{name} was built {len(made)} times"

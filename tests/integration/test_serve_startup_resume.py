@@ -484,9 +484,10 @@ def test_only_the_bot_composition_builds_the_restart_pass() -> None:
     """One process resumes unattended (DEC-030): the local surface never builds or runs it."""
     src = Path(__file__).resolve().parents[2] / "src" / "remote_agents"
     allowed = {
-        "build_restart_resume": {"composition/service.py", "composition/telegram.py"},
+        "build_restart_resume": {"composition/service.py"},
         "InterruptedResumePass(": {"composition/service.py"},
-        "restart_resume=": {"composition/telegram.py"},
+        # `compose_service`, which only `serve` calls; the TUI composes `local_context`.
+        "restart_resume=": {"composition/service.py"},
     }
     for needle, files in allowed.items():
         found = {

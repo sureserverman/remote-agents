@@ -11,6 +11,7 @@ import asyncio
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 import pytest
 
@@ -25,6 +26,7 @@ from remote_agents.application.owner_channel import (
     RestartNotice,
     ScreenCheckResolved,
 )
+from remote_agents.ports.agent_activity import ActivityKind
 
 
 @dataclass
@@ -36,6 +38,7 @@ class _Recording:
     finished: asyncio.Event = field(default_factory=asyncio.Event)
     run_for: float | None = 0.0
     holds: bool = False
+    done: bool = True
 
     def _maybe_raise(self) -> None:
         if self.raises:
@@ -75,6 +78,16 @@ class _Recording:
         self._maybe_raise()
         return self.holds
 
+    async def retire_line(self, session_id, kind, *, observed_at, note=None) -> bool:
+        self.calls.append(("retire_line", (session_id, kind, observed_at, note)))
+        self._maybe_raise()
+        return self.done
+
+    async def line_settled(self, session_id, kind, *, observed_at) -> bool:
+        self.calls.append(("line_settled", (session_id, kind, observed_at)))
+        self._maybe_raise()
+        return self.done
+
 
 def _notice() -> OwnerNotice:
     return ScreenCheckResolved("codex")
@@ -105,6 +118,61 @@ def test_a_channel_that_raises_when_asked_what_it_holds_counts_as_holding_nothin
 
     lines = [record for record in caplog.records if record.levelno >= logging.ERROR]
     assert len(lines) == 1 and "first" in lines[0].getMessage()
+
+
+_AT = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("ask", ["retire_line", "line_settled"])
+@pytest.mark.parametrize(
+    ("done", "expected"), [((True, True), True), ((True, False), False), ((False, True), False)]
+)
+def test_a_line_is_done_only_when_every_channel_says_so(
+    ask: str, done: tuple[bool, bool], expected: bool
+) -> None:
+    channels = tuple(_Recording(str(i), done=d) for i, d in enumerate(done))
+    answer = asyncio.run(
+        getattr(OwnerChannels(channels), ask)("s1", ActivityKind.LIMIT_REACHED, observed_at=_AT)
+    )
+    assert answer is expected
+    assert all(channel.calls for channel in channels), "a channel was not asked"
+
+
+def test_a_line_retirement_reaches_every_channel_with_its_note() -> None:
+    first, second = _Recording("first"), _Recording("second")
+    asyncio.run(
+        OwnerChannels((first, second)).retire_line(
+            "s1", ActivityKind.LIMIT_REACHED, observed_at=_AT, note="busy"
+        )
+    )
+    expected = [("retire_line", ("s1", ActivityKind.LIMIT_REACHED, _AT, "busy"))]
+    assert first.calls == expected and second.calls == expected
+
+
+@pytest.mark.parametrize("ask", ["retire_line", "line_settled"])
+def test_a_channel_that_raises_on_a_line_is_not_done_and_the_next_is_still_asked(
+    ask: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    first, second = _Recording("first", raises=True), _Recording("second")
+    with caplog.at_level(logging.ERROR, logger="remote_agents.application.owner_channel"):
+        answer = asyncio.run(
+            getattr(OwnerChannels((first, second)), ask)(
+                "s1", ActivityKind.LIMIT_REACHED, observed_at=_AT
+            )
+        )
+    assert answer is False
+    assert second.calls, "the second channel was not asked"
+    lines = [record for record in caplog.records if record.levelno >= logging.ERROR]
+    assert len(lines) == 1 and "first" in lines[0].getMessage()
+
+
+@pytest.mark.parametrize("ask", ["retire_line", "line_settled"])
+def test_with_no_channel_a_line_is_done(ask: str) -> None:
+    """Nothing draws the line, so nothing keeps the stop from being recorded as lifted."""
+    answer = asyncio.run(
+        getattr(OwnerChannels(()), ask)("s1", ActivityKind.LIMIT_REACHED, observed_at=_AT)
+    )
+    assert answer is True
 
 
 def test_no_channels_hold_nothing() -> None:

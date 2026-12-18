@@ -100,15 +100,20 @@ def test_every_production_composition_builds_one_descriptor_set() -> None:
     would not be.
 
     Read off the source, because constructing either composition probes for agent binaries and
-    wants a Telegram token. What is asserted is the shape: each entry point builds the set once
-    and every fold in it takes that set.
+    wants a Telegram token. What is asserted is the shape: each entry point builds the set once,
+    the bot's channel builder builds none, and every fold takes a set it was handed.
     """
     import ast
     import pathlib
 
     root = pathlib.Path(__file__).resolve().parents[2] / "src" / "remote_agents" / "composition"
 
-    for module, entry in (("telegram", "_private_boundary"), ("tui", "local_context")):
+    for module, entry, expected in (
+        ("service", "compose_service", 1),
+        ("tui", "local_context", 1),
+        # The bot's builder folds the engine's set off `EngineParts` and builds none (ARCH-08).
+        ("telegram", "telegram_channel", 0),
+    ):
         tree = ast.parse((root / f"{module}.py").read_text(encoding="utf-8"))
         function = next(
             node
@@ -117,7 +122,7 @@ def test_every_production_composition_builds_one_descriptor_set() -> None:
         )
         source = ast.dump(function)
         builds = source.count("'provider_descriptors'")
-        assert builds == 1, (
+        assert builds == expected, (
             f"{module}.{entry} calls provider_descriptors {builds} times; one build is threaded "
             "through the composition so every fold sees the owner's stated ceiling"
         )
@@ -161,7 +166,7 @@ def test_the_production_terminal_reads_the_turn_markers_the_hook_writes() -> Non
     assert "activity_directory" in ast.dump(markers), ast.dump(markers)
 
 
-def test_the_bot_hands_the_turn_markers_to_its_relay_and_its_service() -> None:
+def test_the_engine_hands_the_turn_markers_to_its_relay_and_its_service() -> None:
     """The relay's sweep ends markers of gone sessions; the service's fast check reads them."""
     for callee in ("PromptRelay", "ServiceComposition"):
-        assert "turn_markers" in _keywords_of("telegram", callee), callee
+        assert "turn_markers" in _keywords_of("service", callee), callee

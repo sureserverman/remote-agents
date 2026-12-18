@@ -18,7 +18,7 @@ crash: the daemon and its turn survive, and nothing is typed.
 
 **What is real.** The `claude` and `codex` binaries and the owner's own logins. tmux. The
 service's composition: `_local_runtime` and `compose_backend`, built the way
-`composition/telegram.py: _private_boundary` builds them, the restart pass from
+`composition/service.py: compose_service` builds them, the restart pass from
 `composition/service.py: build_restart_resume`, and `_serve_with_reconciliation`, the loop
 `serve` runs.
 

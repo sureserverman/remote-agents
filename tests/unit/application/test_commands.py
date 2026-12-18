@@ -769,11 +769,12 @@ async def test_a_recheck_leaves_an_untrusted_record_alone_while_the_dialog_stand
 async def test_a_recheck_ends_an_untrusted_session_whose_pane_is_gone() -> None:
     """The local surface has no reconciler, so this path has to carry the repair too.
 
-    `composition/tui.py` builds no `ReconciliationService` — only `composition/telegram.py`
-    does. So with the daemon down, `refresh_readiness` is the *only* thing that ever re-reads
-    a record, and an agent that quit at its own trust dialog left a session nothing could
-    clear. Worse together with the console: UNTRUSTED is displayable, so the console kept
-    itself stepped aside for that dead session indefinitely rather than recovering its pane.
+    `composition/tui.py` builds no `ReconciliationService` — only `composition/service.py`
+    does, for `serve`. So with the daemon down, `refresh_readiness` is the *only* thing that
+    ever re-reads a record, and an agent that quit at its own trust dialog left a session
+    nothing could clear. Worse together with the console: UNTRUSTED is displayable, so the
+    console kept itself stepped aside for that dead session indefinitely rather than recovering
+    its pane.
     """
     store = FakeStore()
     terminal = _GonePaneTerminal(live=True, awaiting_trust=True)

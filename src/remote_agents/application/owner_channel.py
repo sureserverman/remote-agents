@@ -17,6 +17,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol, runtime_checkable
 
 from remote_agents.application.interrupted_resume import ResumeReport
@@ -24,7 +25,7 @@ from remote_agents.application.rollover import RolloverReport
 from remote_agents.application.schedules import FireReport
 from remote_agents.application.screen_checks import ScreenCheckAlert
 from remote_agents.domain.models import SessionRecord
-from remote_agents.ports.agent_activity import AgentActivity
+from remote_agents.ports.agent_activity import ActivityKind, AgentActivity
 from remote_agents.ports.message_relay import RelayResult
 
 _LOG = logging.getLogger(__name__)
@@ -120,6 +121,24 @@ class OwnerChannel(Protocol):
     def holding(self) -> bool:
         """Whether a notice is still held for a later flush."""
 
+    async def retire_line(
+        self,
+        session_id: str,
+        kind: ActivityKind,
+        *,
+        observed_at: datetime,
+        note: str | None = None,
+    ) -> bool:
+        """Take the line `deliver` drew for one observation out of what the owner sees, with
+        `note` in its place when one is given. Answers whether the line is done with: retired,
+        or carried by nothing. A channel that draws no such lines answers True."""
+
+    async def line_settled(
+        self, session_id: str, kind: ActivityKind, *, observed_at: datetime
+    ) -> bool:
+        """Whether that line has reached the owner and can still be changed. A channel that
+        draws no such lines answers True."""
+
 
 class OwnerChannels:
     """Every wired channel, called in order.
@@ -186,6 +205,43 @@ class OwnerChannels:
 
     def watches(self) -> tuple[ChannelWatch, ...]:
         return tuple(watch for channel in self._channels for watch in channel.watches())
+
+    async def retire_line(
+        self,
+        session_id: str,
+        kind: ActivityKind,
+        *,
+        observed_at: datetime,
+        note: str | None = None,
+    ) -> bool:
+        """Retire the line in every channel; done only when every channel answers done. A
+        channel that raises is logged and counts as not done, so the pass asks again."""
+        return await self._all(
+            "a line retirement",
+            lambda channel: channel.retire_line(
+                session_id, kind, observed_at=observed_at, note=note
+            ),
+        )
+
+    async def line_settled(
+        self, session_id: str, kind: ActivityKind, *, observed_at: datetime
+    ) -> bool:
+        """Settled only when every channel answers settled; a channel that raises is not."""
+        return await self._all(
+            "a settled-line question",
+            lambda channel: channel.line_settled(session_id, kind, observed_at=observed_at),
+        )
+
+    async def _all(self, what: str, ask: Callable[[OwnerChannel], Awaitable[bool]]) -> bool:
+        answer = True
+        for channel in self._channels:
+            try:
+                if not await ask(channel):
+                    answer = False
+            except Exception:
+                _LOG.exception("the %s channel failed to take %s", channel.name, what)
+                answer = False
+        return answer
 
     def holding(self) -> bool:
         """Whether any channel still holds a notice. A channel that raises is logged and counts

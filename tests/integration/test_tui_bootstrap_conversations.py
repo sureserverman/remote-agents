@@ -83,17 +83,20 @@ def test_local_context_composes_the_same_service_the_bot_composes() -> None:
     # spelling that broke when the boundary started taking the whole backend. Asserted here
     # as the fact rather than the spelling: each composition calls `compose_backend` once
     # and passes the result to its frontend.
-    for module, name, frontend in (
-        ("telegram", "_private_boundary", "build_private_bot"),
-        ("tui", "local_context", "TuiContext"),
+    # `serve` composes in the engine and hands the backend to every channel builder through
+    # `EngineParts`; the bot's builder composes none and hands what it was given to the bot.
+    for module, name, frontend, composes in (
+        ("service", "compose_service", "EngineParts", 1),
+        ("telegram", "telegram_channel", "build_private_bot", 0),
+        ("tui", "local_context", "TuiContext", 1),
     ):
         function = next(
             node
             for node in trees[module].body
             if isinstance(node, ast.FunctionDef) and node.name == name
         )
-        assert len(calls(function, "compose_backend")) == 1, (
-            f"{name} does not compose exactly one backend"
+        assert len(calls(function, "compose_backend")) == composes, (
+            f"{name} does not compose exactly {composes} backend(s)"
         )
         handed = [
             keyword

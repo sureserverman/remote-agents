@@ -49,6 +49,7 @@ class RecordingChannel:
         self.flushes = 0
         self.store_changes = 0
         self.catalogue_refreshes = 0
+        self.retired: list[tuple] = []
 
     async def run(self) -> None:
         return None
@@ -80,6 +81,13 @@ class RecordingChannel:
 
     def holding(self) -> bool:
         return self._holding() if self._holding is not None else False
+
+    async def retire_line(self, session_id, kind, *, observed_at, note=None) -> bool:
+        self.retired.append((session_id, kind, observed_at, note))
+        return True
+
+    async def line_settled(self, session_id, kind, *, observed_at) -> bool:
+        return True
 
 
 def recording_channels(**routes: Any) -> OwnerChannels:

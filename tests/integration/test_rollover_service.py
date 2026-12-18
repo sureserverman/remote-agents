@@ -83,8 +83,9 @@ def test_only_the_bot_composition_builds_or_runs_the_pass_anywhere_in_the_packag
     adapter or the TUI by any route -- the builder, the field, the loop -- would be a second
     process acting on panes the first one owns (DEC-030)."""
     allowed = {
-        "build_rollover_pass": {"composition/service.py", "composition/telegram.py"},
-        "rollover_pass=": {"composition/telegram.py"},
+        "build_rollover_pass": {"composition/service.py"},
+        # `compose_service`, which only `serve` calls; the TUI composes `local_context`.
+        "rollover_pass=": {"composition/service.py"},
         "_roll_over_periodically": {"composition/service.py"},
         "RolloverPass(": {"composition/service.py"},
     }

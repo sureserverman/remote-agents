@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from datetime import datetime
 
 from remote_agents.adapters.telegram.service import PrivateBotBoundary, run_private_bot
 from remote_agents.application.owner_channel import (
@@ -26,7 +27,7 @@ from remote_agents.application.rollover import RolloverReport
 from remote_agents.application.schedules import FireReport
 from remote_agents.application.screen_checks import ScreenCheckAlert
 from remote_agents.config import TelegramSecrets
-from remote_agents.ports.agent_activity import AgentActivity
+from remote_agents.ports.agent_activity import ActivityKind, AgentActivity
 
 _LOG = logging.getLogger(__name__)
 
@@ -181,6 +182,24 @@ class TelegramChannel:
             if (notifier := self._notifier(name)) is not None:
                 watches.append(ChannelWatch(watch_name, interval, notifier.pass_once))
         return tuple(watches)
+
+    async def retire_line(
+        self,
+        session_id: str,
+        kind: ActivityKind,
+        *,
+        observed_at: datetime,
+        note: str | None = None,
+    ) -> bool:
+        """The activity notifier's own retirement of a standing-message line, unchanged."""
+        return await self.boundary.notifier.retire_line(
+            session_id, kind, observed_at=observed_at, note=note
+        )
+
+    async def line_settled(
+        self, session_id: str, kind: ActivityKind, *, observed_at: datetime
+    ) -> bool:
+        return await self.boundary.notifier.line_settled(session_id, kind, observed_at=observed_at)
 
     def holding(self) -> bool:
         """Whether a notifier, or the queued-message notices, still hold something to send."""

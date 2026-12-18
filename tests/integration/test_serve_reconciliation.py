@@ -1169,8 +1169,9 @@ def test_only_the_bot_composition_builds_or_runs_the_worktree_pass() -> None:
     src = Path(__file__).resolve().parents[2] / "src" / "remote_agents"
     allowed = {
         "WorktreeCleanupPass(": {"composition/service.py"},
-        "build_worktree_cleanup": {"composition/service.py", "composition/telegram.py"},
-        "worktree_cleanup=": {"composition/telegram.py"},
+        "build_worktree_cleanup": {"composition/service.py"},
+        # `compose_service`, which only `serve` calls; the TUI composes `local_context`.
+        "worktree_cleanup=": {"composition/service.py"},
         "_watch_worktrees_periodically": {"composition/service.py"},
     }
     found: dict[str, set[str]] = {name: set() for name in allowed}

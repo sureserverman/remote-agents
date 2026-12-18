@@ -220,7 +220,7 @@ class _Captured(Exception):
 
 
 def _compose(root: str, config: object, paths: object) -> None:
-    from remote_agents.composition import backend, telegram, tui
+    from remote_agents.composition import backend, service, tui
 
     if root == "backend":
         projects = SimpleNamespace(refresh=lambda: SimpleNamespace(catalogue=()))
@@ -228,10 +228,11 @@ def _compose(root: str, config: object, paths: object) -> None:
     elif root == "tui":
         tui.local_context(config, None, paths)  # type: ignore[arg-type]
     else:
-        telegram._private_boundary(config, None, paths, None, ui_connection=None)  # type: ignore[arg-type]
+        # `serve`'s root: the engine builds the descriptors, and the bot's builder folds them.
+        service.compose_service(config, None, paths, ui_connection=None, channels=())  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("root", ["backend", "tui", "telegram"])
+@pytest.mark.parametrize("root", ["backend", "tui", "service"])
 @pytest.mark.parametrize("loaded_from_default_path", [False, True])
 def test_cursor_limits_source_each_composition_root_hands_cursor_its_own_switch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, root: str, loaded_from_default_path: bool

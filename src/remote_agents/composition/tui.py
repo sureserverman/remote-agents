@@ -34,7 +34,6 @@ from remote_agents.adapters.tmux.profiles import (
     probe_profiles,
 )
 from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner, TmuxTerminal
-from remote_agents.adapters.tui import FRONTEND
 from remote_agents.application.console import CONSOLE_BINDINGS, RecoveryReport
 from remote_agents.application.session_folders import SessionFolders
 from remote_agents.application.store_watch import StoreWatch
@@ -463,13 +462,16 @@ def local_context(config, connection, paths: ProductionPaths):
     """Compose the local terminal surface over the same store the service uses.
 
     The terminal's own modules are imported here rather than at module scope, so the
-    service never loads the terminal library and a failure in it cannot reach serve.
+    service never loads the terminal library and a failure in it cannot reach serve. The
+    descriptor too: `serve` imports this module for the runtime it shares, and the engine loads
+    no frontend package (ARCH-08).
     """
+    from remote_agents.adapters.tui import FRONTEND
     from remote_agents.adapters.tui.attach import HostingMode, hosting_mode
     from remote_agents.adapters.tui.context import FEED_LIMIT, TuiContext
 
     projects = ProjectCatalogueProvider(config.registry_path)
-    # One build, threaded — the same reason `_private_boundary` and `compose_backend` do it.
+    # One build, threaded — the same reason `compose_service` and `compose_backend` do it.
     # Fixing this inside `compose_backend` alone left both production paths building a second,
     # ceiling-less set, because each hands it a runtime it had already built.
     descriptors = provider_descriptors(
