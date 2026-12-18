@@ -6,6 +6,7 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from owner_channels import bot_boundary, channels_over, served
 
 from remote_agents.application.runtime import RuntimeCoordinator
 
@@ -169,17 +170,17 @@ def test_the_service_composition_gives_the_bot_a_durable_callback_store(
     finally:
         connection.close()
 
-    assert isinstance(composition.boundary.callbacks, SQLiteCallbackStateStore)
+    assert isinstance(bot_boundary(composition).callbacks, SQLiteCallbackStateStore)
     # Both halves of the durable pair, not just the one. `callbacks` and `anchors` are the
     # only two boundary fields that fall back to an in-memory store when the wiring is
     # dropped, and a fallback is silent — the suite stayed green with `anchors` deleted from
     # `bootstrap`, which is the restart defect back: a forgotten anchor sends a second live
     # view and leaves the first above it, still holding buttons that resolve.
-    assert isinstance(composition.boundary.anchors, SQLiteChatViewStore)
+    assert isinstance(bot_boundary(composition).anchors, SQLiteChatViewStore)
     # And the third silent fallback, added for the same reason the two above are pinned: the
     # standing notification each session owns is durable, so a restart amends the message
     # already in the chat instead of sending a second one beside it.
-    assert isinstance(composition.boundary.standing, SQLiteStandingNotificationStore)
+    assert isinstance(bot_boundary(composition).standing, SQLiteStandingNotificationStore)
 
 
 def test_the_service_composition_wires_the_limit_stop_watch(tmp_path, monkeypatch) -> None:
@@ -251,7 +252,7 @@ def test_the_service_composition_runs_the_binding_pass_and_tells_the_owner(
     assert isinstance(binder, ThreadBinder)
     assert binder._hooks == {"codex": "codex"}
     # The binder tells the owner through the channels, and the bot's binding notifier takes it.
-    notifier = composition.boundary.binding_notifier
+    notifier = bot_boundary(composition).binding_notifier
     assert isinstance(notifier, BindingNotifier)
     told: list[object] = []
 
@@ -268,7 +269,7 @@ def test_the_service_composition_runs_the_binding_pass_and_tells_the_owner(
     assert composition.schedule_pass._ready is not None
     assert composition.restart_resume.resume._ready == ready
     assert composition.limit_lift_watcher._resume._ready == ready
-    backend = composition.boundary.backend
+    backend = bot_boundary(composition).backend
     assert isinstance(backend.unbound_watch, UnboundWatch)
     assert backend.sessions._request_binding is not None
 
@@ -315,13 +316,13 @@ async def test_the_permission_pass_is_wired_beside_the_binder(tmp_path, monkeypa
     async def notify_permissions(record: object, reason: str) -> None:
         told.append((record, reason))
 
-    composition.boundary.binding_notifier.notify_permissions = notify_permissions
+    bot_boundary(composition).binding_notifier.notify_permissions = notify_permissions
     await apply_pass._notify("record", "refused")
     assert told == [("record", "refused")]
     assert apply_pass._told_elsewhere is not None
     from remote_agents.application.permission_apply import PermissionFailureWatch
 
-    assert isinstance(composition.boundary.backend.permission_failures, PermissionFailureWatch)
+    assert isinstance(bot_boundary(composition).backend.permission_failures, PermissionFailureWatch)
 
 
 async def test_the_serve_loop_starts_the_permission_pass() -> None:
@@ -432,7 +433,7 @@ def test_the_service_composition_lets_the_bot_step_the_console_aside(tmp_path, m
     finally:
         connection.close()
 
-    launcher = composition.boundary.backend.sessions
+    launcher = bot_boundary(composition).backend.sessions
     assert launcher._hide_in_console is not None, "a phone stop cannot move the console"
     # The same file the local surface's composer takes, or the lock excludes nothing.
     assert (
@@ -854,7 +855,7 @@ def test_both_compositions_wire_hide_in_console_from_their_own_composers(
         )
         context = local_context(config, connection, paths)
 
-        assert composition.boundary.backend.sessions._hide_in_console is not None, (  # noqa: SLF001
+        assert bot_boundary(composition).backend.sessions._hide_in_console is not None, (  # noqa: SLF001
             "the bot lost its hide-only composer; a phone stop would leave the console "
             "a pane short until the next sync"
         )
@@ -897,7 +898,7 @@ def test_the_reconciler_and_the_backend_share_one_lock_map(composed_home, tmp_pa
             config, connection, paths, load_secrets(), ui_connection=_ui(paths)
         )
 
-        assert composition.boundary.backend.sessions._locks is composition.reconciler._locks, (  # noqa: SLF001
+        assert bot_boundary(composition).backend.sessions._locks is composition.reconciler._locks, (  # noqa: SLF001
             "the service and the reconciler hold different lock maps (DEC-030)"
         )
     finally:
@@ -941,8 +942,8 @@ def test_the_bot_is_offered_the_narrowed_profiles_not_the_domain_ones(
             config, connection, paths, load_secrets(), ui_connection=_ui(paths)
         )
 
-        assert composition.boundary.profiles, "the wizard was offered no profiles at all"
-        for profile in composition.boundary.profiles:
+        assert bot_boundary(composition).profiles, "the wizard was offered no profiles at all"
+        for profile in bot_boundary(composition).profiles:
             assert isinstance(profile, ProfileAvailability), (
                 "the bot was handed the domain ProfileCompatibility rather than the one "
                 "narrowing both surfaces share -- see Backend.profiles"
@@ -1296,18 +1297,25 @@ async def test_service_shutdown_reports_usage_closed_within_the_bounded_timeout(
         boundary = build_private_bot(
             7, 11, backend=backend_for(close_usage_readers=close_usage_readers)
         )
-        return ServiceComposition(boundary, _Terminal(), ReconciliationService(store))
+        return ServiceComposition(
+            channels_over(boundary),
+            _Terminal(),
+            ReconciliationService(store),
+            backend=boundary.backend,
+        )
 
     connection = open_database(tmp_path / "sessions.sqlite3")
     try:
         store = SQLiteSessionStore(connection)
         secrets = TelegramSecrets("token", 7, 11)
-        await _serve_with_reconciliation(secrets, composition(close), poll, 3600)
+        await _serve_with_reconciliation(served(composition(close), poll, secrets=secrets), 3600)
         assert events == ["polling", "usage-closed"]
 
         monkeypatch.setattr(service_module, "CLOSE_TIMEOUT_SECONDS", 0.05)
         await asyncio.wait_for(
-            _serve_with_reconciliation(secrets, composition(hanging_close), poll, 3600),
+            _serve_with_reconciliation(
+                served(composition(hanging_close), poll, secrets=secrets), 3600
+            ),
             timeout=5,
         )
     finally:
@@ -1441,7 +1449,7 @@ async def test_a_composition_predating_the_limits_watch_still_constructs(tmp_pat
     the end with anything but a default would break callers that never mentioned it — which is
     the rule `trust_notifier`'s own note records, applied again. This asserts it on the shape
     rather than on the convention: the three positional arguments every composition has always
-    passed still build one, and the new field answers `None`.
+    passed still build one, and with no notifier there is no watch to clock.
 
     `None` is also the production answer on a host whose providers publish no limits, so this
     is not only a compatibility check — it is the no-watch path (DEC-097 is bot-only, and
@@ -1456,14 +1464,14 @@ async def test_a_composition_predating_the_limits_watch_still_constructs(tmp_pat
     connection = open_database(tmp_path / "sessions.sqlite3")
     try:
         composition = ServiceComposition(
-            build_private_bot(7, 11),
+            channels_over(build_private_bot(7, 11)),
             FakeTerminal(),  # type: ignore[arg-type]
             ReconciliationService(SQLiteSessionStore(connection)),
         )
-        assert composition.limit_reset_notifier is None
-        # The field it was placed after, still where it was: the ordering argument is only
-        # worth anything if nothing shifted underneath it.
-        assert composition.trust_notifier is None
+        # The watches moved into the channel (ARCH-08): a bot built with no limits read and no
+        # trust store offers neither, and a composition naming no backend has none.
+        assert composition.channels.watches() == ()
+        assert composition.backend is None
     finally:
         connection.close()
 
@@ -1514,11 +1522,12 @@ def _held_launch_composition(store, locks, held: asyncio.Event, started: asyncio
     schedule_pass = _SchedulePass()
     boundary = build_private_bot(7, 11, backend=backend_for())
     composition = ServiceComposition(
-        boundary,
+        channels_over(boundary),
         terminal,
         ReconciliationService(store),
         schedule_pass=schedule_pass,
         drain=locks.drain,
+        backend=boundary.backend,
     )
     return composition, schedule_pass
 
@@ -1550,7 +1559,7 @@ async def test_shutdown_finishes_an_operation_in_flight_before_cancelling_the_pa
         with caplog.at_level("DEBUG", logger=service_module.__name__):
             await asyncio.wait_for(
                 _serve_with_reconciliation(
-                    TelegramSecrets("token", 7, 11), composition, poll, 3600
+                    served(composition, poll, secrets=TelegramSecrets("token", 7, 11)), 3600
                 ),
                 timeout=5,
             )
@@ -1590,7 +1599,7 @@ async def test_shutdown_abandons_a_wedged_operation_after_the_drain_bound(
         with caplog.at_level("WARNING", logger=service_module.__name__):
             await asyncio.wait_for(
                 _serve_with_reconciliation(
-                    TelegramSecrets("token", 7, 11), composition, poll, 3600
+                    served(composition, poll, secrets=TelegramSecrets("token", 7, 11)), 3600
                 ),
                 timeout=5,
             )
@@ -1647,7 +1656,7 @@ async def test_shutdown_abandons_an_enable_holding_the_codex_lock_after_the_drai
         toggles = HostRemoteControlService(_WedgedControl(), store, locks, guard=lock)
         terminal = _Terminal()
         composition = ServiceComposition(
-            build_private_bot(7, 11, backend=backend_for()),
+            channels_over(build_private_bot(7, 11, backend=backend_for())),
             terminal,
             ReconciliationService(store),
             drain=locks.drain,
@@ -1667,7 +1676,7 @@ async def test_shutdown_abandons_an_enable_holding_the_codex_lock_after_the_drai
         with caplog.at_level("WARNING", logger=service_module.__name__):
             await asyncio.wait_for(
                 _serve_with_reconciliation(
-                    TelegramSecrets("token", 7, 11), composition, poll, 3600
+                    served(composition, poll, secrets=TelegramSecrets("token", 7, 11)), 3600
                 ),
                 timeout=5,
             )
@@ -1714,7 +1723,12 @@ async def test_a_reconciliation_pass_sweeps_the_ended_sessions_usage_records(
         for sweep in (forget, failing, None):
             boundary = build_private_bot(7, 11, backend=backend_for(forget_usage_records=sweep))
             await _reconcile_quietly(
-                ServiceComposition(boundary, _Terminal(), ReconciliationService(store))
+                ServiceComposition(
+                    channels_over(boundary),
+                    _Terminal(),
+                    ReconciliationService(store),
+                    backend=boundary.backend,
+                )
             )
         # Once for the sweep that works; the failing one is logged, never raised; `None` skips.
         assert swept == ["swept"]
@@ -1798,7 +1812,7 @@ def test_the_bot_composition_wires_the_screen_check_pass(tmp_path: Path, monkeyp
     assert isinstance(checks._ledger, JsonScreenCheckLedger)
     assert checks._ledger._path == paths.state_directory / "screen-checks.json"
     assert checks._own_version == __version__
-    notifier = composition.boundary.screen_check_notifier
+    notifier = bot_boundary(composition).screen_check_notifier
     told: list[tuple[str, object]] = []
 
     async def notify(alert: object) -> None:

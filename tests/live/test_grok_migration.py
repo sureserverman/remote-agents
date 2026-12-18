@@ -48,7 +48,7 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
-from owner_channels import recording_channels
+from owner_channels import channels_over, recording_channels, served
 
 from live.test_restart_resume_live import (
     _answer_trust,
@@ -294,7 +294,7 @@ class _Migration(_Process):
             lock_path=self.config.database_path.with_name("restart-resume.lock"),
         )
         return ServiceComposition(
-            build_private_bot(7, 11),
+            channels_over(build_private_bot(7, 11)),
             self.terminal,
             ReconciliationService(
                 self.store, confirm_ready=self.terminal.confirm_ready, locks=self.locks
@@ -592,7 +592,7 @@ async def test_the_switch_keeps_legacy_working_and_drives_grok_end_to_end(
                 await asyncio.sleep(1.0)
 
         await _serve_with_reconciliation(
-            TelegramSecrets("token", 7, 11), second.composition(), poll, 3600
+            served(second.composition(), poll, secrets=TelegramSecrets("token", 7, 11)), 3600
         )
         outcomes = {
             report.record.session_id: report.outcome

@@ -12,6 +12,8 @@ import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+from owner_channels import channels_over
+
 from remote_agents.adapters.agents.claude.limit_screen import LIMIT_SCREEN
 from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
 from remote_agents.adapters.sqlite.database import open_database
@@ -74,7 +76,7 @@ async def _pass(tmp_path, *, readings: tuple[AgentLimits, ...], detail: str):
         return readings
 
     composition = ServiceComposition(
-        SimpleNamespace(notifier=notifier),
+        channels_over(SimpleNamespace(notifier=notifier)),
         None,
         None,
         activity_directory=spool,
@@ -133,7 +135,7 @@ async def test_a_reader_that_raises_leaves_the_stop_unclassified_and_delivered(t
         raise OSError("the status-line recording is unreadable")
 
     composition = ServiceComposition(
-        SimpleNamespace(notifier=notifier),
+        channels_over(SimpleNamespace(notifier=notifier)),
         None,
         None,
         activity_directory=spool,

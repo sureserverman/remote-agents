@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 from backends import backend_for
 from fake_telegram import FakeChat
+from owner_channels import bot_boundary, channels_over
 from telegram.error import BadRequest
 
 from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
@@ -81,7 +82,7 @@ def _board(chat, ui, domain, terminal, spool):
     boundary.notifier.attach(chat.bot)
     boundary.attach_bot(chat.bot)
     return ServiceComposition(
-        boundary,
+        channels_over(boundary),
         terminal,
         None,
         activity_directory=spool,
@@ -141,7 +142,7 @@ async def test_only_the_stopped_sessions_alert_retires_across_restart(tmp_path, 
             closing(open_ui_database(ui_database)) as ui,
         ):
             service = _board(chat, ui, domain, terminal, spool)
-            bot = service.boundary
+            bot = bot_boundary(service)
             await bot.start(chat.message_update("/start"), None)
             _spool(spool, a, "Result from target A.")
             _spool(spool, b, "Result from survivor B.")
@@ -189,7 +190,7 @@ async def test_only_the_stopped_sessions_alert_retires_across_restart(tmp_path, 
             closing(open_ui_database(ui_database)) as ui,
         ):
             service = _board(chat, ui, domain, terminal, spool)
-            bot = service.boundary
+            bot = bot_boundary(service)
             await _watch_activity_once(service)
             assert (await console_sessions.get(a.session_id)).state is SessionState.ENDED
             assert (await console_sessions.get(b.session_id)).state is SessionState.RUNNING

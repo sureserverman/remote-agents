@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from owner_channels import recording_channels
+from owner_channels import bot_boundary, channels_over, recording_channels, served
 
 from remote_agents.adapters.agents.registry import (
     activity_source_of,
@@ -85,8 +85,18 @@ def _stuck_record(session_id: SessionId, *, age: timedelta = timedelta(hours=1))
     )
 
 
+def _bot_with(**notifiers: object) -> PrivateBotBoundary:
+    """A real bot boundary with the named optional notifiers swapped in for the channel."""
+    boundary = build_private_bot(7, 11)
+    for name, notifier in notifiers.items():
+        object.__setattr__(boundary, name, notifier)
+    return boundary
+
+
 def _composition(store: SQLiteSessionStore, terminal: StubTerminal) -> ServiceComposition:
-    return ServiceComposition(build_private_bot(7, 11), terminal, ReconciliationService(store))
+    return ServiceComposition(
+        channels_over(build_private_bot(7, 11)), terminal, ReconciliationService(store)
+    )
 
 
 async def test_a_record_stuck_in_starting_is_resolved_before_polling_begins(
@@ -103,7 +113,9 @@ async def test_a_record_stuck_in_starting_is_resolved_before_polling_begins(
         async def poll(secrets: TelegramSecrets, boundary: PrivateBotBoundary) -> None:
             assert (await store.get(session_id)).state is SessionState.FAILED
 
-        await _serve_with_reconciliation(_SECRETS, _composition(store, terminal), poll, 3600)
+        await _serve_with_reconciliation(
+            served(_composition(store, terminal), poll, secrets=_SECRETS), 3600
+        )
 
         assert (await store.get(session_id)).state is SessionState.FAILED
     finally:
@@ -131,7 +143,9 @@ async def test_a_starting_record_whose_pane_is_live_becomes_running(tmp_path: Pa
         async def poll(secrets: TelegramSecrets, boundary: PrivateBotBoundary) -> None:
             return None
 
-        await _serve_with_reconciliation(_SECRETS, _composition(store, terminal), poll, 3600)
+        await _serve_with_reconciliation(
+            served(_composition(store, terminal), poll, secrets=_SECRETS), 3600
+        )
 
         assert (await store.get(session_id)).state is SessionState.RUNNING
     finally:
@@ -148,7 +162,9 @@ async def test_reconciliation_keeps_running_beside_the_poll(tmp_path: Path) -> N
             while terminal.passes < 3:
                 await asyncio.sleep(0)
 
-        await _serve_with_reconciliation(_SECRETS, _composition(store, terminal), poll, 0)
+        await _serve_with_reconciliation(
+            served(_composition(store, terminal), poll, secrets=_SECRETS), 0
+        )
 
         assert terminal.passes >= 3
     finally:
@@ -165,7 +181,9 @@ async def test_the_periodic_pass_stops_when_polling_returns(tmp_path: Path) -> N
         async def poll(secrets: TelegramSecrets, boundary: PrivateBotBoundary) -> None:
             await asyncio.sleep(0)
 
-        await _serve_with_reconciliation(_SECRETS, _composition(store, terminal), poll, 0)
+        await _serve_with_reconciliation(
+            served(_composition(store, terminal), poll, secrets=_SECRETS), 0
+        )
         settled = terminal.passes
         await asyncio.sleep(0)
         await asyncio.sleep(0)
@@ -185,7 +203,9 @@ async def test_a_failing_reconciliation_never_takes_the_service_down(tmp_path: P
         async def poll(secrets: TelegramSecrets, boundary: PrivateBotBoundary) -> None:
             polled.append(secrets)
 
-        await _serve_with_reconciliation(_SECRETS, _composition(store, terminal), poll, 3600)
+        await _serve_with_reconciliation(
+            served(_composition(store, terminal), poll, secrets=_SECRETS), 3600
+        )
 
         assert polled == [_SECRETS]
     finally:
@@ -202,7 +222,9 @@ async def test_a_failing_poll_still_stops_the_periodic_pass(tmp_path: Path) -> N
             raise RuntimeError("polling failed")
 
         with pytest.raises(RuntimeError):
-            await _serve_with_reconciliation(_SECRETS, _composition(store, terminal), poll, 0)
+            await _serve_with_reconciliation(
+                served(_composition(store, terminal), poll, secrets=_SECRETS), 0
+            )
 
         settled = terminal.passes
         await asyncio.sleep(0)
@@ -247,7 +269,9 @@ async def test_a_launch_still_in_flight_is_left_to_the_call_that_started_it(
         async def poll(secrets: TelegramSecrets, boundary: PrivateBotBoundary) -> None:
             return None
 
-        await _serve_with_reconciliation(_SECRETS, _composition(store, terminal), poll, 3600)
+        await _serve_with_reconciliation(
+            served(_composition(store, terminal), poll, secrets=_SECRETS), 3600
+        )
 
         assert (await store.get(session_id)).state is SessionState.STARTING
     finally:
@@ -268,9 +292,7 @@ async def test_a_query_failure_never_ends_a_live_session_record(tmp_path: Path) 
             return None
 
         await _serve_with_reconciliation(
-            _SECRETS,
-            _composition(store, _EmptyOnAbsentServer(absent=False)),
-            poll,
+            served(_composition(store, _EmptyOnAbsentServer(absent=False)), poll, secrets=_SECRETS),
             3600,
         )
 
@@ -291,7 +313,8 @@ async def test_an_absent_server_does_end_a_record_it_no_longer_holds(tmp_path: P
             return None
 
         await _serve_with_reconciliation(
-            _SECRETS, _composition(store, _EmptyOnAbsentServer(absent=True)), poll, 3600
+            served(_composition(store, _EmptyOnAbsentServer(absent=True)), poll, secrets=_SECRETS),
+            3600,
         )
 
         assert (await store.get(session_id)).state is SessionState.ENDED
@@ -455,7 +478,7 @@ async def test_activity_watching_runs_beside_the_poll_and_stops_with_it(tmp_path
             store, terminal.pane_title, watched_profiles=profiles_watched_by_title()
         )
         composition = ServiceComposition(
-            build_private_bot(7, 11), terminal, ReconciliationService(store), watcher
+            channels_over(build_private_bot(7, 11)), terminal, ReconciliationService(store), watcher
         )
 
         async def poll_briefly(secrets: TelegramSecrets, boundary: PrivateBotBoundary) -> None:
@@ -463,7 +486,7 @@ async def test_activity_watching_runs_beside_the_poll_and_stops_with_it(tmp_path
 
         before = len(asyncio.all_tasks())
         await _serve_with_reconciliation(
-            _SECRETS, composition, poll_briefly, 0.01, activity_interval=0.01
+            served(composition, poll_briefly, secrets=_SECRETS), 0.01, activity_interval=0.01
         )
 
         assert terminal.asked, "the watcher never polled while the service was serving"
@@ -485,7 +508,7 @@ async def test_activity_watching_never_takes_the_service_down(tmp_path: Path) ->
 
         terminal = CapturingTerminal()
         composition = ServiceComposition(
-            build_private_bot(7, 11),
+            channels_over(build_private_bot(7, 11)),
             terminal,
             ReconciliationService(store),
             ExplodingWatcher(
@@ -497,7 +520,7 @@ async def test_activity_watching_never_takes_the_service_down(tmp_path: Path) ->
             await asyncio.sleep(0.06)
 
         await _serve_with_reconciliation(
-            _SECRETS, composition, poll_briefly, 0.01, activity_interval=0.01
+            served(composition, poll_briefly, secrets=_SECRETS), 0.01, activity_interval=0.01
         )
 
         assert passes >= 2, f"the loop did not survive its own failure: {passes} pass(es)"
@@ -537,7 +560,8 @@ async def test_the_trust_pass_runs_on_its_own_clock_and_a_failure_costs_one_pass
     takes every later question with it — and it runs beside the loop that serves the owner, so
     a failure here must never reach that one.
     """
-    from remote_agents.composition.service import _watch_trust_periodically
+    from remote_agents.application.owner_channel import ChannelWatch
+    from remote_agents.composition.service import _tick_watch_periodically
 
     class _Failing:
         def __init__(self) -> None:
@@ -549,8 +573,9 @@ async def test_the_trust_pass_runs_on_its_own_clock_and_a_failure_costs_one_pass
                 raise RuntimeError("Telegram is having a moment")
 
     notifier = _Failing()
-    composition = SimpleNamespace(trust_notifier=notifier)
-    task = asyncio.create_task(_watch_trust_periodically(composition, 0.01))
+    task = asyncio.create_task(
+        _tick_watch_periodically(ChannelWatch("trust", 0.01, notifier.pass_once))
+    )
     try:
         # Bounded, because the failure this asserts is a loop that *stops* — an unbounded
         # wait for a counter that will never move again does not fail, it hangs, and a test
@@ -570,7 +595,7 @@ async def test_the_trust_pass_runs_on_its_own_clock_and_a_failure_costs_one_pass
 async def test_the_serve_loop_actually_schedules_the_trust_pass(tmp_path: Path) -> None:
     """The wiring, not the loop. Mutating the schedule guard past the loop's own test is easy.
 
-    `_watch_trust_periodically` is tested above by calling it directly, which says nothing
+    `_tick_watch_periodically` is tested above by calling it directly, which says nothing
     about whether `_serve_with_reconciliation` ever starts it — and removing the branch that
     does left every other test in this file green.
     """
@@ -587,7 +612,11 @@ async def test_the_serve_loop_actually_schedules_the_trust_pass(tmp_path: Path) 
                 self.passes += 1
 
         notifier = _Counting()
-        composition = replace(_composition(store, terminal), trust_notifier=notifier)
+        composition = ServiceComposition(
+            channels_over(_bot_with(trust_notifier=notifier)),
+            terminal,
+            ReconciliationService(store),
+        )
 
         async def poll(secrets: TelegramSecrets, boundary: PrivateBotBoundary) -> None:
             del secrets, boundary
@@ -595,7 +624,9 @@ async def test_the_serve_loop_actually_schedules_the_trust_pass(tmp_path: Path) 
                 while notifier.passes == 0:
                     await asyncio.sleep(0.01)
 
-        await _serve_with_reconciliation(_SECRETS, composition, poll, 3600, trust_interval=0.01)
+        await _serve_with_reconciliation(
+            served(composition, poll, secrets=_SECRETS, trust_interval=0.01), 3600
+        )
 
         assert notifier.passes >= 1, "the serve loop never started the trust pass"
     finally:
@@ -664,7 +695,9 @@ async def test_a_legacy_marked_pane_still_owns_its_migrated_record(tmp_path: Pat
         async def poll(secrets: TelegramSecrets, boundary: PrivateBotBoundary) -> None:
             return None
 
-        await _serve_with_reconciliation(_SECRETS, _composition(store, terminal), poll, 3600)
+        await _serve_with_reconciliation(
+            served(_composition(store, terminal), poll, secrets=_SECRETS), 3600
+        )
 
         assert (await store.get(session_id)).state is SessionState.RUNNING
         assert pane_is_attachable(observation, migrated), (
@@ -750,17 +783,18 @@ async def test_the_limits_watch_reports_one_early_reset_and_then_stops_talking(
     try:
         store = SQLiteSessionStore(connection)
         composition = ServiceComposition(
-            build_private_bot(7, 11),
+            channels_over(_bot_with(limit_reset_notifier=notifier)),
             StubTerminal(),
             ReconciliationService(store),
-            limit_reset_notifier=notifier,
         )
 
         async def poll(secrets: TelegramSecrets, boundary: PrivateBotBoundary) -> None:
             # Long enough for several ticks of a zero-interval watch, short enough to be a test.
             await asyncio.sleep(0.2)
 
-        await _serve_with_reconciliation(_SECRETS, composition, poll, 3600, limits_interval=0)
+        await _serve_with_reconciliation(
+            served(composition, poll, secrets=_SECRETS, limits_interval=0), 3600
+        )
 
     finally:
         connection.close()
@@ -790,7 +824,7 @@ async def test_the_limits_watch_is_not_created_when_no_notifier_is_wired(
     try:
         store = SQLiteSessionStore(connection)
         composition = _composition(store, StubTerminal())
-        assert composition.limit_reset_notifier is None
+        assert bot_boundary(composition).limit_reset_notifier is None
 
         polled = False
 
@@ -801,7 +835,9 @@ async def test_the_limits_watch_is_not_created_when_no_notifier_is_wired(
             await asyncio.sleep(0.1)
 
         with caplog.at_level(logging.DEBUG, logger="remote_agents.composition.service"):
-            await _serve_with_reconciliation(_SECRETS, composition, poll, 3600, limits_interval=0)
+            await _serve_with_reconciliation(
+                served(composition, poll, secrets=_SECRETS, limits_interval=0), 3600
+            )
     finally:
         connection.close()
 
@@ -829,16 +865,17 @@ async def test_the_limits_watch_survives_a_pass_that_raises(tmp_path: Path) -> N
     try:
         store = SQLiteSessionStore(connection)
         composition = ServiceComposition(
-            build_private_bot(7, 11),
+            channels_over(_bot_with(limit_reset_notifier=_Exploding())),
             StubTerminal(),
             ReconciliationService(store),
-            limit_reset_notifier=_Exploding(),  # type: ignore[arg-type]
         )
 
         async def poll(secrets: TelegramSecrets, boundary: PrivateBotBoundary) -> None:
             await asyncio.sleep(0.15)
 
-        await _serve_with_reconciliation(_SECRETS, composition, poll, 3600, limits_interval=0)
+        await _serve_with_reconciliation(
+            served(composition, poll, secrets=_SECRETS, limits_interval=0), 3600
+        )
 
     finally:
         connection.close()
@@ -859,16 +896,17 @@ async def test_the_limits_watch_is_cancelled_with_the_other_periodic_tasks(
     try:
         store = SQLiteSessionStore(connection)
         composition = ServiceComposition(
-            build_private_bot(7, 11),
+            channels_over(_bot_with(limit_reset_notifier=notifier)),
             StubTerminal(),
             ReconciliationService(store),
-            limit_reset_notifier=notifier,
         )
 
         async def poll(secrets: TelegramSecrets, boundary: PrivateBotBoundary) -> None:
             await asyncio.sleep(0.05)
 
-        await _serve_with_reconciliation(_SECRETS, composition, poll, 3600, limits_interval=3600)
+        await _serve_with_reconciliation(
+            served(composition, poll, secrets=_SECRETS, limits_interval=3600), 3600
+        )
 
     finally:
         connection.close()
@@ -890,7 +928,7 @@ async def test_the_limit_stop_watch_survives_a_pass_that_raises(tmp_path: Path) 
     connection = open_database(tmp_path / "sessions.sqlite3")
     try:
         composition = ServiceComposition(
-            build_private_bot(7, 11),
+            channels_over(build_private_bot(7, 11)),
             StubTerminal(),
             ReconciliationService(SQLiteSessionStore(connection)),
             limit_lift_watcher=_Exploding(),  # type: ignore[arg-type]
@@ -899,7 +937,9 @@ async def test_the_limit_stop_watch_survives_a_pass_that_raises(tmp_path: Path) 
         async def poll(secrets: TelegramSecrets, boundary: PrivateBotBoundary) -> None:
             await asyncio.sleep(0.15)
 
-        await _serve_with_reconciliation(_SECRETS, composition, poll, 3600, limit_stop_interval=0)
+        await _serve_with_reconciliation(
+            served(composition, poll, secrets=_SECRETS), 3600, limit_stop_interval=0
+        )
     finally:
         connection.close()
 
@@ -920,7 +960,7 @@ async def test_the_limit_stop_watch_is_cancelled_with_the_other_periodic_tasks(
     connection = open_database(tmp_path / "sessions.sqlite3")
     try:
         composition = ServiceComposition(
-            build_private_bot(7, 11),
+            channels_over(build_private_bot(7, 11)),
             StubTerminal(),
             ReconciliationService(SQLiteSessionStore(connection)),
             limit_lift_watcher=_Idle(),  # type: ignore[arg-type]
@@ -930,7 +970,7 @@ async def test_the_limit_stop_watch_is_cancelled_with_the_other_periodic_tasks(
             await asyncio.sleep(0.1)
 
         await _serve_with_reconciliation(
-            _SECRETS, composition, poll, 3600, limit_stop_interval=0.01
+            served(composition, poll, secrets=_SECRETS), 3600, limit_stop_interval=0.01
         )
     finally:
         connection.close()
@@ -1014,7 +1054,7 @@ async def test_the_serve_loop_runs_the_worktree_pass_once_a_tick_inside_the_oper
     connection = open_database(tmp_path / "sessions.sqlite3")
     try:
         composition = ServiceComposition(
-            build_private_bot(7, 11),
+            channels_over(build_private_bot(7, 11)),
             StubTerminal(),
             ReconciliationService(SQLiteSessionStore(connection)),
             worktree_cleanup=_cleanup_pass(store, gate),
@@ -1023,7 +1063,9 @@ async def test_the_serve_loop_runs_the_worktree_pass_once_a_tick_inside_the_oper
         async def poll(secrets: TelegramSecrets, boundary: PrivateBotBoundary) -> None:
             await asyncio.wait_for(tick.wait(), timeout=5)
 
-        await _serve_with_reconciliation(_SECRETS, composition, poll, 3600, worktree_interval=0)
+        await _serve_with_reconciliation(
+            served(composition, poll, secrets=_SECRETS), 3600, worktree_interval=0
+        )
     finally:
         connection.close()
 
@@ -1040,7 +1082,7 @@ async def test_a_worktree_pass_that_raises_costs_one_tick(tmp_path: Path) -> Non
     connection = open_database(tmp_path / "sessions.sqlite3")
     try:
         composition = ServiceComposition(
-            build_private_bot(7, 11),
+            channels_over(build_private_bot(7, 11)),
             StubTerminal(),
             ReconciliationService(SQLiteSessionStore(connection)),
             worktree_cleanup=_cleanup_pass(store, []),
@@ -1049,7 +1091,9 @@ async def test_a_worktree_pass_that_raises_costs_one_tick(tmp_path: Path) -> Non
         async def poll(secrets: TelegramSecrets, boundary: PrivateBotBoundary) -> None:
             await asyncio.wait_for(tick.wait(), timeout=5)
 
-        await _serve_with_reconciliation(_SECRETS, composition, poll, 3600, worktree_interval=0)
+        await _serve_with_reconciliation(
+            served(composition, poll, secrets=_SECRETS), 3600, worktree_interval=0
+        )
     finally:
         connection.close()
 
@@ -1064,7 +1108,7 @@ async def test_the_worktree_watch_is_cancelled_with_the_other_periodic_tasks(
     connection = open_database(tmp_path / "sessions.sqlite3")
     try:
         composition = ServiceComposition(
-            build_private_bot(7, 11),
+            channels_over(build_private_bot(7, 11)),
             StubTerminal(),
             ReconciliationService(SQLiteSessionStore(connection)),
             worktree_cleanup=_cleanup_pass(store, []),
@@ -1073,7 +1117,9 @@ async def test_the_worktree_watch_is_cancelled_with_the_other_periodic_tasks(
         async def poll(secrets: TelegramSecrets, boundary: PrivateBotBoundary) -> None:
             await asyncio.sleep(0.1)
 
-        await _serve_with_reconciliation(_SECRETS, composition, poll, 3600, worktree_interval=0.01)
+        await _serve_with_reconciliation(
+            served(composition, poll, secrets=_SECRETS), 3600, worktree_interval=0.01
+        )
     finally:
         connection.close()
 

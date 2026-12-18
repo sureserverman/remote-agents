@@ -30,9 +30,26 @@ from remote_agents.ports.agent_activity import AgentActivity
 
 _LOG = logging.getLogger(__name__)
 
-#: The defaults `serve` has always used: five seconds for a trust question, which is a session
-#: standing still until the owner answers; five minutes for the limits figures.
+#: How often the folder-trust question is looked for. Six times the activity cadence, and the
+#: difference is what the two passes are waiting on. An activity report is news about work that
+#: has already happened, so half a minute late is half a minute late. A trust question is a
+#: session standing still until the owner answers it, and the owner asked for it to appear
+#: "immediately" -- neither the 30 s activity poll nor the 60 s reconcile is that. The pass is
+#: cheap: it reads the records it already has and touches Telegram only when something changed.
 TRUST_POLL_SECONDS = 5.0
+#: How often each provider is asked what its plan's windows now read. Sixty times the trust
+#: cadence, and the gap is what the two are waiting on. A trust question is a session standing
+#: still until the owner answers it. An early limits reset is not waiting on anybody: nothing
+#: the owner does changes it, and the figures are already on the limits screen for whoever
+#: looks. What the message buys is *knowing without looking*, and five minutes is soon enough for
+#: that while costing one bounded read per provider per tick against a rate-limit endpoint.
+#:
+#: It is deliberately *not* compared to `EARLY_RESET_GRACE` here. An earlier version of this
+#: comment called the period "comfortably wider" than that grace while the grace's own comment
+#: claimed the reverse, and the two values are both five minutes, so neither statement was
+#: true. The two numbers answer unrelated questions: this one is how often the figures are
+#: asked for, and the grace is how far ahead of its published instant a wipe must be to count
+#: as early. A scheduled rollover is silent whatever either of them is set to.
 LIMITS_POLL_SECONDS = 300.0
 
 #: The notifiers that hold a notice a send refused, in the order `flush` resends them.
@@ -99,26 +116,26 @@ class TelegramChannel:
         boundary = self.boundary
         match notice:
             case FireReport():
-                if boundary.schedule_notifier is not None:
-                    await boundary.schedule_notifier.notify(notice)
+                if (notifier := self._notifier("schedule_notifier")) is not None:
+                    await notifier.notify(notice)
             case RolloverReport():
-                if boundary.rollover_notifier is not None:
-                    await boundary.rollover_notifier.notify(notice)
+                if (notifier := self._notifier("rollover_notifier")) is not None:
+                    await notifier.notify(notice)
             case ScreenCheckAlert():
-                if boundary.screen_check_notifier is not None:
-                    await boundary.screen_check_notifier.notify(notice)
+                if (notifier := self._notifier("screen_check_notifier")) is not None:
+                    await notifier.notify(notice)
             case ScreenCheckResolved(profile=profile):
-                if boundary.screen_check_notifier is not None:
-                    await boundary.screen_check_notifier.resolve(profile)
+                if (notifier := self._notifier("screen_check_notifier")) is not None:
+                    await notifier.resolve(profile)
             case BindingNotice(record=record):
-                if boundary.binding_notifier is not None:
-                    await boundary.binding_notifier.notify(record)
+                if (notifier := self._notifier("binding_notifier")) is not None:
+                    await notifier.notify(record)
             case PermissionNotice(record=record, reason=reason):
-                if boundary.binding_notifier is not None:
-                    await boundary.binding_notifier.notify_permissions(record, reason)
+                if (notifier := self._notifier("binding_notifier")) is not None:
+                    await notifier.notify_permissions(record, reason)
             case RestartNotice(reports=reports, unchecked=unchecked):
-                if boundary.restart_notifier is not None:
-                    await boundary.restart_notifier.notify(reports, unchecked)
+                if (notifier := self._notifier("restart_notifier")) is not None:
+                    await notifier.notify(reports, unchecked)
             case RelayNotice(session_id=session_id, result=result):
                 await boundary.announce_relayed(session_id, result)
             case _:
@@ -127,7 +144,7 @@ class TelegramChannel:
     async def flush(self) -> None:
         """Resend what each notifier holds, and the queued-message notices a flood hold kept."""
         for name in _HOLDING:
-            notifier = getattr(self.boundary, name)
+            notifier = self._notifier(name)
             if notifier is None:
                 continue
             try:
@@ -143,16 +160,12 @@ class TelegramChannel:
 
     def watches(self) -> Sequence[ChannelWatch]:
         watches: list[ChannelWatch] = []
-        if self.boundary.trust_notifier is not None:
-            watches.append(
-                ChannelWatch("trust", self._trust_interval, self.boundary.trust_notifier.pass_once)
-            )
-        if self.boundary.limit_reset_notifier is not None:
-            watches.append(
-                ChannelWatch(
-                    "early reset",
-                    self._limits_interval,
-                    self.boundary.limit_reset_notifier.pass_once,
-                )
-            )
+        if (trust := self._notifier("trust_notifier")) is not None:
+            watches.append(ChannelWatch("trust", self._trust_interval, trust.pass_once))
+        if (limits := self._notifier("limit_reset_notifier")) is not None:
+            watches.append(ChannelWatch("early reset", self._limits_interval, limits.pass_once))
         return tuple(watches)
+
+    def _notifier(self, name: str):
+        """One of the boundary's optional notifiers, or None where this boundary has none."""
+        return getattr(self.boundary, name, None)

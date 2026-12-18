@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
-from owner_channels import recording_channels
+from owner_channels import bot_boundary, recording_channels
 
 from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
 from remote_agents.adapters.sqlite.database import open_database
@@ -286,8 +286,8 @@ def test_the_bot_composition_wires_the_pass_to_its_notifier(tmp_path, monkeypatc
     try:
         assert isinstance(composition.schedule_pass, SchedulePass)
         assert composition.schedule_pass._notify == composition.channels.notice
-        assert composition.channels.channels[0].boundary is composition.boundary
-        assert composition.boundary.schedule_notifier is not None
+        assert composition.backend is bot_boundary(composition).backend
+        assert bot_boundary(composition).schedule_notifier is not None
     finally:
         connection.close()
         ui.close()

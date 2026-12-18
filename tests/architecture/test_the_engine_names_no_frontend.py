@@ -32,15 +32,7 @@ _FRONTEND_NAMES = frozenset({"TelegramSecrets"})
 _FIELD_SUFFIXES = ("_notifier", "_announcer", "_notice_flush")
 _FIELD_PREFIXES = ("telegram", "tui")
 
-_STILL_TIED: tuple[str, ...] = (
-    "import remote_agents.adapters.telegram.limit_reset_notifications",
-    "import remote_agents.adapters.telegram.service",
-    "import remote_agents.adapters.telegram.trust_notifications",
-    "name TelegramSecrets",
-    "field boundary",
-    "field limit_reset_notifier",
-    "field trust_notifier",
-)
+_STILL_TIED: tuple[str, ...] = ()
 
 
 def _is_frontend(module: str) -> bool:

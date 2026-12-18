@@ -19,6 +19,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from owner_channels import bot_boundary
 
 from remote_agents.adapters.sqlite.database import (
     open_database,
@@ -76,7 +77,7 @@ async def test_watcher_ignores_render(tmp_path: Path, monkeypatch: pytest.Monkey
             ]
 
         before = fingerprints()
-        await _draw_the_sessions_page(composition.boundary)
+        await _draw_the_sessions_page(bot_boundary(composition))
         minted = ui.execute("SELECT COUNT(*) FROM callback_states").fetchone()[0]
         after = fingerprints()
 
@@ -140,7 +141,7 @@ async def test_composition_render_publishes_nothing(
         await watch.poll_once()
         heard.clear()
 
-        await _draw_the_sessions_page(composition.boundary)
+        await _draw_the_sessions_page(bot_boundary(composition))
         await watch.poll_once()
 
         assert not heard, f"a render told the surfaces the store changed: {heard}"
@@ -191,7 +192,7 @@ async def test_the_redraw_entry_point_itself_leaves_the_watched_file_alone(
     from fake_telegram import FakeChat
 
     composition, paths, connection, ui = _composition(tmp_path, monkeypatch)
-    boundary = composition.boundary
+    boundary = bot_boundary(composition)
     watch = StoreWatch(watched_paths(paths.database_path))
     try:
         chat = FakeChat()

@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from owner_channels import channels_over
 
 
 @pytest.fixture
@@ -238,7 +239,7 @@ async def test_native_restart_reaches_poll_after_real_boundary_refresh(monkeypat
         assert secrets.owner_user_id == 7 and secrets.owner_chat_id == 11
 
     await module._serve_native_restart(
-        ServiceComposition(None, Terminal(), Reconciler()), None, poll
+        ServiceComposition(channels_over(None), Terminal(), Reconciler()), None, poll
     )
 
 

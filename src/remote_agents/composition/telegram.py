@@ -46,7 +46,11 @@ from remote_agents.adapters.sqlite.standing_notification_store import (
 from remote_agents.adapters.sqlite.trust_notifications import SQLiteTrustNotificationStore
 from remote_agents.adapters.telegram import FRONTEND
 from remote_agents.adapters.telegram.channel import TelegramChannel
-from remote_agents.adapters.telegram.service import build_private_bot
+from remote_agents.adapters.telegram.service import (
+    PrivateBotBoundary,
+    build_private_bot,
+    run_private_bot,
+)
 from remote_agents.adapters.tmux.screen_check import (
     JsonScreenCheckLedger,
     TmuxScreenChecker,
@@ -119,6 +123,7 @@ def _private_boundary(
     secrets: TelegramSecrets,
     *,
     ui_connection,
+    runner: Callable[[TelegramSecrets, PrivateBotBoundary], Awaitable[None]] = run_private_bot,
 ) -> ServiceComposition:
     """Compose the Telegram surface over **two** stores.
 
@@ -286,7 +291,7 @@ def _private_boundary(
     )
     # The owner's channels (ARCH-08): every pass below tells them its news through `notice`,
     # and the serve loop resends what they hold through `flush`.
-    channels = OwnerChannels((TelegramChannel(boundary, secrets),))
+    channels = OwnerChannels((TelegramChannel(boundary, secrets, runner=runner),))
     limit_stops = SQLiteLimitStopStore(connection)
     # Beside the rollover pass that waits on it. Runs whether or not rollover is switched on: a
     # handoff the owner asks for by hand needs the binding as much.
@@ -331,7 +336,7 @@ def _private_boundary(
         )
     )
     return ServiceComposition(
-        boundary,
+        channels,
         terminal,
         # Readiness is wired in deliberately: without it, reconciliation promotes any
         # FAILED session with a live pane to RUNNING, including one stopped dead on a
@@ -355,8 +360,6 @@ def _private_boundary(
         ),
         paths.activity_directory,
         SQLiteActivityStore(connection),
-        trust_notifier=boundary.trust_notifier,
-        limit_reset_notifier=boundary.limit_reset_notifier,
         prompt_relay=relay,
         drain=locks.drain,
         turn_markers=turn_markers,
@@ -510,7 +513,7 @@ def _private_boundary(
                 lock_path=config.database_path.with_name("restart-resume.lock"),
             )
         ),
-        channels=channels,
+        backend=backend,
     )
 
 

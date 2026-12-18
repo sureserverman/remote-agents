@@ -51,7 +51,7 @@ from remote_agents.ports.agent_usage import AgentLimits, UsageWindow
 #: the time the drop is visible and the rule refuses it for any grace at all, including zero.
 #: An earlier version of this comment claimed the grace had to exceed the polling period or
 #: rollovers would be reported on a schedule; that is not what the arithmetic does, the two
-#: values are equal anyway, and the comment beside `_LIMITS_POLL_SECONDS` claimed the opposite
+#: values are equal anyway, and the comment beside `LIMITS_POLL_SECONDS` claimed the opposite
 #: ordering of the same pair. Found by a Task 2.6 reader, 2026-09-18.
 #:
 #: What it actually buys is the boundary. `resets_at` is written against the provider's clock

@@ -33,6 +33,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from owner_channels import channels_over
 
 from remote_agents.adapters.agents.registry import (
     profile_composers,
@@ -238,7 +239,7 @@ async def _drill(tmp_path: Path) -> None:
 
         screens = profile_limit_screens(provider_descriptors())
         composition = ServiceComposition(
-            SimpleNamespace(notifier=notifier),  # type: ignore[arg-type]
+            channels_over(SimpleNamespace(notifier=notifier)),  # type: ignore[arg-type]
             terminal,
             None,  # type: ignore[arg-type]
             None,

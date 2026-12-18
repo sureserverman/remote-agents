@@ -9,6 +9,8 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
+from owner_channels import bot_boundary
+
 from remote_agents.adapters.agents.registry import adopt_templates
 from remote_agents.adapters.agents.reported_roots import FileReportedRoots
 from remote_agents.adapters.workflow.roots import acceptable_root
@@ -55,7 +57,7 @@ def test_the_bot_composition_wires_the_pass_and_both_surfaces_get_the_book(
         assert isinstance(composition.rollover_pass, RolloverPass)
         # The roots `remote-agents session-id` recorded are read by the pass (DEC-131).
         assert composition.rollover_pass._reported_roots is not None
-        assert isinstance(composition.boundary.backend.rollovers, RolloverBook)
+        assert isinstance(bot_boundary(composition).backend.rollovers, RolloverBook)
         # The pass types what the verticals declare, and the surfaces offer Rollover now on
         # exactly the profiles it acts for: one map, read from the composition's descriptors.
         assert composition.rollover_pass.adopt_templates == adopt_templates()
@@ -63,14 +65,14 @@ def test_the_bot_composition_wires_the_pass_and_both_surfaces_get_the_book(
             ProfileId("claude"),
             ProfileId("codex"),
         }
-        assert composition.boundary.backend.rollovers.rollable == frozenset(
+        assert bot_boundary(composition).backend.rollovers.rollable == frozenset(
             composition.rollover_pass.adopt_templates
         )
         # Failures are told through the channels, where the bot's notifier holds a refused one
         # for the loop's flush.
         assert composition.rollover_pass._notify == composition.channels.notice
-        assert composition.channels.channels[0].boundary is composition.boundary
-        assert composition.boundary.rollover_notifier is not None
+        assert composition.backend is bot_boundary(composition).backend
+        assert bot_boundary(composition).rollover_notifier is not None
     finally:
         connection.close()
         ui.close()

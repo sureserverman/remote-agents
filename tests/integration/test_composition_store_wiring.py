@@ -16,6 +16,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from owner_channels import bot_boundary
 
 from remote_agents.adapters.sqlite.database import (
     open_database,
@@ -95,7 +96,7 @@ def test_every_surface_store_writes_to_the_ui_database(
     """Swept, not listed. A store holding the domain connection is the loop, still armed."""
     composition, paths, connection, ui = _composition(tmp_path, monkeypatch)
     try:
-        stores = _stores_with_connections(composition.boundary)
+        stores = _stores_with_connections(bot_boundary(composition))
         assert stores, "no store on the boundary holds a connection; this swept nothing"
 
         domain_file = paths.database_path.resolve()
@@ -361,7 +362,7 @@ async def test_the_composed_backend_lists_schedules_from_the_migrated_store(
 
     composition, paths, connection, ui = _composition(tmp_path, monkeypatch)
     try:
-        book = composition.boundary.backend.schedules
+        book = bot_boundary(composition).backend.schedules
         assert book is not None
         assert await book.list() == ()
         connection.execute(
@@ -404,7 +405,7 @@ async def test_the_composed_backend_adds_a_schedule_for_a_registered_project(
         encoding="utf-8",
     )
     try:
-        backend = composition.boundary.backend
+        backend = bot_boundary(composition).backend
         (project_id,) = (
             ProjectId(item.opaque_id)
             for item in backend.refresh_catalogue()
@@ -482,7 +483,7 @@ def test_the_relay_asks_whether_a_pane_is_stuck(
     composition, _paths, connection, ui = _composition(tmp_path, monkeypatch)
     try:
         relay = composition.prompt_relay
-        assert relay._stuck == composition.boundary.backend.pane_reconnect.stale
+        assert relay._stuck == bot_boundary(composition).backend.pane_reconnect.stale
     finally:
         connection.close()
         ui.close()

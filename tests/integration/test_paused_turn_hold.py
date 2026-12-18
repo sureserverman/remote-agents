@@ -14,6 +14,8 @@ import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+from owner_channels import channels_over
+
 from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
@@ -160,7 +162,7 @@ async def test_the_activity_pass_holds_a_paused_record_and_releases_it_later(tmp
     )
     notifier = _Notifier()
     composition = ServiceComposition(
-        SimpleNamespace(notifier=notifier), None, None, activity_directory=spool
+        channels_over(SimpleNamespace(notifier=notifier)), None, None, activity_directory=spool
     )
 
     await _watch_activity_once(composition)
@@ -186,7 +188,7 @@ async def test_a_session_closed_while_its_finish_is_held_gets_no_feed_row(tmp_pa
         return live.get(session_id, False)
 
     composition = ServiceComposition(
-        SimpleNamespace(notifier=_Notifier()),
+        channels_over(SimpleNamespace(notifier=_Notifier())),
         None,
         None,
         activity_store=SQLiteActivityStore(connection),

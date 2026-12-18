@@ -81,11 +81,79 @@ def recording_channels(**routes: Any) -> OwnerChannels:
     return OwnerChannels((RecordingChannel(**routes),))
 
 
+async def _no_runner(secrets: object, boundary: object) -> None:
+    """The runner of a channel built for a test that never serves: returns at once."""
+    return None
+
+
+_TEST_SECRETS = None
+
+
+def _secrets():
+    from remote_agents.config import TelegramSecrets
+
+    global _TEST_SECRETS
+    if _TEST_SECRETS is None:
+        _TEST_SECRETS = TelegramSecrets(bot_token="test-token", owner_user_id=7, owner_chat_id=11)
+    return _TEST_SECRETS
+
+
+def channels_over(
+    boundary: object,
+    runner: Callable[[Any, Any], Awaitable[None]] | None = None,
+    *,
+    secrets: object | None = None,
+    **intervals: float,
+) -> OwnerChannels:
+    """The real `TelegramChannel` over a test's boundary, real or fake, as the only channel.
+
+    For a test that used to put a boundary first in `ServiceComposition` and hand `serve` a
+    runner: the runner is the channel's now, as are the trust and limits clocks (`intervals`:
+    `trust_interval`, `limits_interval`).
+    """
+    from remote_agents.adapters.telegram.channel import TelegramChannel
+
+    return OwnerChannels(
+        (
+            TelegramChannel(
+                boundary,  # type: ignore[arg-type]
+                secrets or _secrets(),  # type: ignore[arg-type]
+                runner=runner or _no_runner,
+                **intervals,
+            ),
+        )
+    )
+
+
+def bot_boundary(composition: Any) -> Any:
+    """The bot boundary inside a composition's one Telegram channel."""
+    return composition.channels.channels[0].boundary
+
+
+def served(
+    composition: Any,
+    runner: Callable[[Any, Any], Awaitable[None]],
+    *,
+    secrets: object | None = None,
+    **intervals: float,
+) -> Any:
+    """`composition` with its Telegram channel rebuilt around `runner`, ready for `serve`."""
+    from dataclasses import replace
+
+    return replace(
+        composition,
+        channels=channels_over(bot_boundary(composition), runner, secrets=secrets, **intervals),
+    )
+
+
 __all__ = [
     "BindingNotice",
     "PermissionNotice",
     "RecordingChannel",
     "RestartNotice",
     "ScreenCheckResolved",
+    "bot_boundary",
+    "channels_over",
     "recording_channels",
+    "served",
 ]

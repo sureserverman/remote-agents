@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from owner_channels import bot_boundary, channels_over, served
 
 from remote_agents.adapters.agents.turn_markers import (
     FileConversationMarks,
@@ -152,7 +153,7 @@ class Rig:
 
         object.__setattr__(restart.resume, "run", spied)
         return ServiceComposition(
-            build_private_bot(7, 11),
+            channels_over(build_private_bot(7, 11)),
             self.terminal,
             ReconciliationService(self.store, locks=self.locks),
             restart_resume=restart,
@@ -177,7 +178,9 @@ class Rig:
             else:
                 await asyncio.wait_for(until.wait(), timeout=5.0)
 
-        await _serve_with_reconciliation(_SECRETS, composition, poll, 3600, **intervals)
+        await _serve_with_reconciliation(
+            served(composition, poll, secrets=_SECRETS), 3600, **intervals
+        )
 
     async def by_state(self, state: SessionState) -> list[SessionRecord]:
         return [record for record in await self.store.list() if record.state is state]
@@ -469,7 +472,7 @@ def test_the_bot_composition_wires_the_restart_pass_and_its_notice(tmp_path, mon
         async def notify(reports: object, unchecked: int) -> None:
             told.append((reports, unchecked))
 
-        composition.boundary.restart_notifier.notify = notify
+        bot_boundary(composition).restart_notifier.notify = notify
         asyncio.run(composition.restart_resume.notify((), 2))
         assert told == [((), 2)]
     finally:
@@ -516,7 +519,7 @@ async def test_the_bot_polls_while_the_pass_is_still_resuming(rig: Rig) -> None:
         release.set()
         await asyncio.sleep(0.05)
 
-    await _serve_with_reconciliation(_SECRETS, composition, poll, 3600)
+    await _serve_with_reconciliation(served(composition, poll, secrets=_SECRETS), 3600)
 
     assert polled_during_the_pass == [True]
     assert rig.events == ["resume pass returned"]
@@ -540,7 +543,7 @@ async def test_a_stop_during_the_pass_drains_it_and_keeps_every_intent(rig: Rig)
     async def poll(secrets: TelegramSecrets, boundary: PrivateBotBoundary) -> None:
         await entered.wait()  # SIGTERM arrives while the first resume is under way
 
-    await _serve_with_reconciliation(_SECRETS, composition, poll, 3600)
+    await _serve_with_reconciliation(served(composition, poll, secrets=_SECRETS), 3600)
 
     outcomes = await rig.outcomes.outcomes()
     assert sorted(outcomes) == sorted([str(first.session_id), str(second.session_id)])

@@ -1,4 +1,4 @@
-"""Compose the serving loop: the bot boundary plus its record-keeping companions."""
+"""Compose the serving loop: the owner channels plus their record-keeping companions."""
 
 from __future__ import annotations
 
@@ -33,9 +33,6 @@ from remote_agents.adapters.sqlite.permission_bindings import SQLitePermissionBi
 from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.sqlite.worktree_store import SQLiteWorktreeStore
-from remote_agents.adapters.telegram.limit_reset_notifications import LimitResetNotifier
-from remote_agents.adapters.telegram.service import PrivateBotBoundary
-from remote_agents.adapters.telegram.trust_notifications import TrustNotifier
 from remote_agents.adapters.tmux.profiles import bind_thread_line
 from remote_agents.adapters.tmux.runtime import TmuxTerminal
 from remote_agents.adapters.workflow.destinations import destination_branch
@@ -43,7 +40,11 @@ from remote_agents.adapters.workflow.handoff_envelopes import FileHandoffEnvelop
 from remote_agents.adapters.workflow.handoff_notes import FileHandoffNotes
 from remote_agents.adapters.workflow.roots import acceptable_root, handoff_root
 from remote_agents.application.activity import CodexApprovalWatcher, drain_activity
-from remote_agents.application.backend import CLOSE_TIMEOUT_SECONDS, DRAIN_TIMEOUT_SECONDS
+from remote_agents.application.backend import (
+    CLOSE_TIMEOUT_SECONDS,
+    DRAIN_TIMEOUT_SECONDS,
+    Backend,
+)
 from remote_agents.application.commands import ResumeCommand
 from remote_agents.application.interrupted_resume import (
     InterruptedResumePass,
@@ -56,6 +57,7 @@ from remote_agents.application.limit_lifts import LimitLiftWatcher
 from remote_agents.application.limit_resume import prune_outcomes
 from remote_agents.application.limit_stops import LimitScreenWatcher, LimitStopClassifier
 from remote_agents.application.owner_channel import (
+    ChannelWatch,
     OwnerChannels,
     RelayNotice,
 )
@@ -79,7 +81,6 @@ from remote_agents.application.session_views import CATALOGUE_GAP_RETRY_SECONDS
 from remote_agents.application.thread_binding import LIVE_STATES, ThreadBinder
 from remote_agents.application.worktree_cleanup import WorktreeCleanupPass
 from remote_agents.application.worktrees import main_checkout
-from remote_agents.config import TelegramSecrets
 from remote_agents.domain.conversations import ProfileResumeCapability, ProviderConversationId
 from remote_agents.domain.models import (
     ProfileId,
@@ -109,27 +110,6 @@ _LOG = logging.getLogger(__name__)
 #: The activity pass's period when a caller names none. `bootstrap` passes the configured
 #: `limits.activity_poll_seconds`, whose own default is this same 30.
 _ACTIVITY_POLL_SECONDS = 30.0
-#: How often the folder-trust question is looked for. Six times the activity cadence, and the
-#: difference is what the two passes are waiting on. An activity report is news about work that
-#: has already happened, so half a minute late is half a minute late. A trust question is a
-#: session standing still until the owner answers it, and the owner asked for it to appear
-#: "immediately" -- neither the 30 s activity poll nor the 60 s reconcile is that. The pass is
-#: cheap: it reads the records it already has and touches Telegram only when something changed.
-_TRUST_POLL_SECONDS = 5.0
-#: How often each provider is asked what its plan's windows now read. Sixty times the trust
-#: cadence, and the gap is what the two are waiting on. A trust question is a session standing
-#: still until the owner answers it. An early limits reset is not waiting on anybody: nothing
-#: the owner does changes it, and the figures are already on the limits screen for whoever
-#: looks. What the message buys is *knowing without looking*, and five minutes is prompt for
-#: that while costing one bounded read per provider per tick against a rate-limit endpoint.
-#:
-#: It is deliberately *not* compared to `EARLY_RESET_GRACE` here. An earlier version of this
-#: comment called the period "comfortably wider" than that grace while the grace's own comment
-#: claimed the reverse, and the two values are both five minutes, so neither statement was
-#: true. The two numbers answer unrelated questions: this one is how often the figures are
-#: asked for, and the grace is how far ahead of its published instant a wipe must be to count
-#: as early. A scheduled rollover is silent whatever either of them is set to.
-_LIMITS_POLL_SECONDS = 300.0
 #: How often an undecided limit stop is asked whether it lifted. The activity pass's clock: a
 #: lift is acted on within half a minute of its reset's grace minute, and a pass with no running
 #: session stopped by a limit is a session listing plus one indexed seek per running session.
@@ -197,9 +177,13 @@ _PAUSED_QUIET_SECONDS = 120.0
 
 @dataclass(frozen=True, slots=True)
 class ServiceComposition:
-    """The bot boundary plus what the service needs to keep records honest beside it."""
+    """The owner channels plus what the service needs to keep records honest beside them."""
 
-    boundary: PrivateBotBoundary
+    channels: OwnerChannels
+    """Every owner channel wired into this `serve` (ARCH-08). The loop runs them, tells them
+    each pass's news through `notice`, hands them each activity pass's observations through
+    `deliver`, redraws them on a store change, clocks their watches, and calls `flush` where it
+    used to resend one notifier's held notices. Empty is a composition that tells nobody."""
     terminal: TmuxTerminal
     reconciler: ReconciliationService
     approval_watcher: CodexApprovalWatcher | None = None
@@ -231,27 +215,6 @@ class ServiceComposition:
     notifier state is unchanged. Recorded *before* `deliver` so the feed shows what was
     observed even when Telegram refuses the send; a failed append costs the feed one row
     and never costs the phone its notification.
-    """
-
-    limit_reset_notifier: LimitResetNotifier | None = None
-    """The pass that notices a provider wiping its meters early, or None where nothing does.
-
-    None in compositions that wire no Telegram — the message is bot-only (DEC-097) — and in
-    every composition predating it, which is why it defaults. The watch is created only when
-    this is wired: the notifier is what holds the baseline, so without one there is nothing for
-    a loop to tick.
-
-    Placed after `trust_notifier` for the reason that field's own note gives: this dataclass is
-    constructed positionally in places, so a new field goes at the end with a default.
-    """
-
-    trust_notifier: TrustNotifier | None = None
-    """The pass that asks an untrusted session's question, or None where nothing asks it.
-
-    None in compositions that wire no Telegram -- the local surface never asks (DEC-047) -- and
-    in tests predating it. Typed loosely for the reason the fields above are ordered as they
-    are: `ServiceComposition` is constructed positionally in places, so a new field goes at the
-    end with a default and names what it is in prose.
     """
 
     prompt_relay: MessageRelay | None = None
@@ -365,12 +328,10 @@ class ServiceComposition:
 
     The bot's composition only, as `rollover_pass` is: one process launches unattended."""
 
-    channels: OwnerChannels = field(default_factory=OwnerChannels)
-    """Every owner channel wired into this `serve` (ARCH-08): each pass's news goes to its
-    `notice`, and each periodic loop calls its `flush` where it used to resend one notifier's
-    held notices. No channels is a composition that tells nobody, which today means tests.
-
-    Last, with a default, for the reason the fields above are ordered as they are."""
+    backend: Backend | None = None
+    """The one `Backend` this process composed (DEC-046), for what the loop itself reads off
+    it: the store watcher it subscribes to, and the helpers it closes and sweeps. None in
+    compositions that wire none, which today means tests."""
 
 
 @dataclass(frozen=True)
@@ -551,17 +512,13 @@ def _held_alone(path: Path) -> Iterator[bool]:
 
 
 async def _serve_with_reconciliation(
-    secrets: TelegramSecrets,
     composition: ServiceComposition,
-    serve_runner: Callable[[TelegramSecrets, PrivateBotBoundary], Awaitable[None]],
     interval: float,
     activity_interval: float = _ACTIVITY_POLL_SECONDS,
-    trust_interval: float = _TRUST_POLL_SECONDS,
-    limits_interval: float = _LIMITS_POLL_SECONDS,
     limit_stop_interval: float = _LIMIT_STOP_POLL_SECONDS,
     worktree_interval: float = _WORKTREE_POLL_SECONDS,
 ) -> None:
-    """Poll Telegram while keeping durable records agreeing with observed panes.
+    """Run the owner channels while keeping durable records agreeing with observed panes.
 
     A launch that raises after its record is saved leaves that record STARTING, which no
     owner action can resolve, so reconciliation runs once before polling and periodically
@@ -570,9 +527,9 @@ async def _serve_with_reconciliation(
     records are briefly stale.
 
     RuntimeCoordinator composes the same three parts, but it treats polling returning as a
-    failure; run_private_bot returns normally on SIGTERM, so adopting it would mean moving
-    signal handling out of the polling boundary. That is a larger change to the shutdown
-    path than this repair warrants.
+    failure; a channel's `run` returns normally on SIGTERM (the bot's long-poll does), so
+    adopting it would mean moving signal handling out of the channel. That is a larger change
+    to the shutdown path than this repair warrants.
     """
     # Rank before the first screen can be drawn. The composition hands the catalogue over in
     # registry order and the ranking is applied on refresh, so without this every start and
@@ -580,7 +537,7 @@ async def _serve_with_reconciliation(
     # Refresh — the common case, and the first thing an acceptance run looks at. It lives here
     # rather than inside the long-poll runner because `main` lets a test substitute the runner,
     # which makes this line reachable by a test; the runner is not.
-    await composition.boundary.refresh_catalogue()
+    await composition.channels.refresh_catalogue()
     # Before the first reconcile, which ends every record whose pane a lost server took with it
     # (DEC-127): after it, nothing says which of them were running.
     restart = await _restart_snapshot(composition)
@@ -614,24 +571,12 @@ async def _serve_with_reconciliation(
         periodic.append(
             asyncio.create_task(_check_waiting_turns_periodically(composition, _FAST_CHECK_SECONDS))
         )
-    if composition.trust_notifier is not None:
-        # Its own task on its own clock, for the reason the activity watch has one: a pass
-        # that hangs must not stop records being reconciled, and these three answer different
-        # questions. Unlike the activity watch it runs from the first tick -- there is no
-        # baseline to establish, because an untrusted session standing at start-up is exactly
-        # what the owner most needs to be told about.
-        periodic.append(asyncio.create_task(_watch_trust_periodically(composition, trust_interval)))
-    if composition.limit_reset_notifier is not None:
-        # The fourth, on the same terms as the three above: its own task, its own clock, and it
-        # never raises into serving. Unlike the trust watch it establishes a baseline on its
-        # first tick and reports nothing from it — there is no "already true at start-up" here,
-        # because a reset is a *change* and the first reading is only the thing it will be
-        # compared against. Gated on the notifier rather than on `Backend.limits`: the notifier
-        # is what holds the baseline and what was handed the read, so a wired one is the whole
-        # condition and asking the backend again here would be a second opinion about it.
-        periodic.append(
-            asyncio.create_task(_watch_limits_periodically(composition, limits_interval))
-        )
+    for watch in composition.channels.watches():
+        # A pass a channel owns -- the bot's trust question (DEC-047), its early-reset news
+        # (DEC-097) -- on its own task and clock, for the reason the activity watch has one: a
+        # pass that hangs must not stop records being reconciled. Each runs from its first
+        # tick; whatever baseline it keeps is its own.
+        periodic.append(asyncio.create_task(_tick_watch_periodically(watch)))
     if composition.schedule_pass is not None:
         # Its own task and clock, like the watchers: a pass that raises costs one tick.
         periodic.append(
@@ -686,7 +631,7 @@ async def _serve_with_reconciliation(
     # create here and none to cancel -- detaching stops it.
     detach = _redraw_sessions_on_store_changes(composition)
     try:
-        await serve_runner(secrets, composition.boundary)
+        await composition.channels.run()
     finally:
         if detach is not None:
             detach()
@@ -715,49 +660,30 @@ async def _serve_with_reconciliation(
 
 
 def _redraw_sessions_on_store_changes(composition: ServiceComposition):
-    """Have the open sessions page follow the store, if this composition wired a watcher.
+    """Have the channels follow the store, if this composition wired a watcher.
 
     The listener schedules and returns. `StateEvents.subscribe` is synchronous by contract and
-    the watcher calls its listeners on its own polling task, so awaiting a Telegram edit inside
-    one would stall the watcher for a network round trip -- on the task whose whole job is
-    noticing things promptly.
+    the watcher calls its listeners on its own polling task, so awaiting a channel's redraw
+    inside one would stall the watcher for a network round trip -- on the task whose whole job
+    is noticing things promptly. `OwnerChannels.store_changed` logs a channel's failure, so the
+    scheduled task never raises.
 
-    A host that wired no watcher gets exactly the behaviour it had before one existed: the
-    page is drawn on a press. That is why the absence is answered with `None` rather than an
-    error -- it is a composition that opted out, not one that is broken.
+    A host that wired no watcher gets exactly the behaviour it had before one existed: a page is
+    drawn on a press. That is why the absence is answered with `None` rather than an error -- it
+    is a composition that opted out, not one that is broken.
     """
-    events = composition.boundary.backend.state_events
+    backend = composition.backend
+    events = None if backend is None else backend.state_events
     if events is None:
         return None
 
     def redraw(change: StoreChanged) -> None:
         # Unread: `StoreChanged` carries a time and nothing else, because the watcher reads
-        # file metadata and cannot say what moved. The redraw re-reads the page regardless.
+        # file metadata and cannot say what moved. Each channel re-reads what it draws.
         del change
-        asyncio.create_task(_redraw_sessions(composition))
+        asyncio.create_task(composition.channels.store_changed())
 
     return events.subscribe(redraw)
-
-
-async def _redraw_sessions(composition: ServiceComposition) -> None:
-    """One redraw attempt, with its failures swallowed the way the periodic passes swallow
-    theirs: nobody asked for this edit, so a Telegram hiccup must not surface as an error the
-    owner did not cause -- and must not take down the task that noticed the change."""
-    try:
-        drew = await composition.boundary.redraw_sessions_if_open()
-        if not drew:
-            # A change the edit floor suppressed is owed rather than dropped, and this is
-            # where it gets paid: the watcher is already ticking, so letting it ask costs a
-            # flag test and saves the boundary owning a timer of its own.
-            await composition.boundary.settle_owed_redraw()
-    except Exception:
-        _LOG.warning("the sessions page could not be redrawn after a store change", exc_info=True)
-    try:
-        # The schedules list follows the store the same way, drawing only while on screen; a
-        # failure here is its own, and costs the sessions page nothing.
-        await composition.boundary.redraw_schedules_if_open()
-    except Exception:
-        _LOG.warning("the schedules list could not be redrawn after a store change", exc_info=True)
 
 
 async def _drain_operations(composition: ServiceComposition) -> None:
@@ -789,7 +715,7 @@ async def _close_host_remote_control(composition: ServiceComposition) -> None:
     none (DEC-061), and swallowed because a failure to tidy up must not be the last thing a
     clean shutdown does.
     """
-    backend = getattr(composition.boundary, "backend", None)
+    backend = composition.backend
     if backend is None:
         return
     # Direct attribute access, not `getattr(..., None)`: `Backend` is a frozen slots
@@ -818,7 +744,7 @@ async def _close_usage_readers(composition: ServiceComposition) -> None:
     and shutdown is where an unreclaimed child becomes a stray process. Bounded and swallowed
     on the same grounds, and reached through the declared field rather than a probe.
     """
-    backend = getattr(composition.boundary, "backend", None)
+    backend = composition.backend
     if backend is None:
         return
     close = backend.close_usage_readers
@@ -840,33 +766,18 @@ async def _flush_channels(composition: ServiceComposition) -> None:
         _LOG.exception("the owner channels could not be flushed")
 
 
-async def _watch_trust_periodically(composition: ServiceComposition, interval: float) -> None:
-    """Ask, and amend, on a clock of its own — and never raise into the serving loop."""
+async def _tick_watch_periodically(watch: ChannelWatch) -> None:
+    """Tick a channel's own pass on its clock -- and never raise into the serving loop.
+
+    One pass, logged. A trust question that could not be asked this time is asked next time,
+    and a limits baseline survives a tick lost to a failing reader; a loop that dies takes
+    every later tick with it."""
     while True:
-        await asyncio.sleep(interval)
+        await asyncio.sleep(watch.interval)
         try:
-            await composition.trust_notifier.pass_once()
+            await watch.tick()
         except Exception:
-            # One pass, logged. A trust question that could not be asked this time is asked
-            # next time; a loop that dies takes every later question with it.
-            _LOG.exception("the folder-trust pass failed; it will be retried")
-
-
-async def _watch_limits_periodically(composition: ServiceComposition, interval: float) -> None:
-    """Ask each provider what its windows read, on a clock of its own — and never raise.
-
-    The same shape as the trust watch, and the same contract: one pass, logged, and the loop
-    goes on. A provider's reader that started failing must not stop reconciliation, activity or
-    trust, because every one of those is more urgent than a limits figure being stale.
-    """
-    while True:
-        await asyncio.sleep(interval)
-        try:
-            await composition.limit_reset_notifier.pass_once()
-        except Exception:
-            # One pass, logged. The baseline is the notifier's and survives this, so a tick lost
-            # to a failing reader costs at most the detection that tick would have made.
-            _LOG.exception("the limits watch could not complete a pass")
+            _LOG.exception("the %s watch could not complete a pass; it will be retried", watch.name)
 
 
 async def _watch_limit_stops_periodically(composition: ServiceComposition, interval: float) -> None:
@@ -1596,7 +1507,7 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
             except Exception:
                 _LOG.exception("recording an activity observation failed; delivery continues")
     try:
-        await composition.boundary.notifier.deliver(activities)
+        await composition.channels.deliver(activities)
     except Exception:
         _LOG.exception("delivering activity notifications failed")
     await _retry_waiting_messages(composition, activities)
@@ -1844,7 +1755,7 @@ async def _forget_usage_records(composition: ServiceComposition) -> None:
     DEC-146: the status-line hop's context record goes with its session. Reached through the
     backend's declared field, as `_close_usage_readers` is, and never raises into the loop.
     """
-    backend = getattr(composition.boundary, "backend", None)
+    backend = composition.backend
     if backend is None:
         return
     forget = backend.forget_usage_records

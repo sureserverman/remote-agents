@@ -118,6 +118,7 @@ from codex_home import managed_daemons, retire_codex_home, short_codex_home
 from cross_project_writer import WriterJourney
 from native_checks import NativeChecks
 from native_isolation import claude_command, codex_command, owner_codex_login, sharing_daemon
+from owner_channels import channels_over
 
 from remote_agents.adapters.agents import codex as codex_provider
 from remote_agents.adapters.agents.codex import descriptor as codex_descriptor
@@ -796,7 +797,7 @@ def _compose(
         folders=worktrees.folders,
     )
     composition = ServiceComposition(
-        None,  # no bot boundary: see the module docstring
+        channels_over(None),  # no bot boundary: see the module docstring
         runtime.terminal,
         ReconciliationService(store, confirm_ready=runtime.terminal.confirm_ready, locks=locks),
         rollover_pass=rollover_pass,
@@ -1507,11 +1508,11 @@ async def test_a_mangled_binding_line_is_cleared_by_c_u(
 
 async def _serve_native_restart(composition, restart, poll):
     """Production startup with its real boundary object and a non-network poll runner."""
+    channels = channels_over(
+        build_private_bot(7, 11), poll, secrets=TelegramSecrets("unused", 7, 11)
+    )
     await _serve_with_reconciliation(
-        TelegramSecrets("unused", 7, 11),
-        replace(composition, boundary=build_private_bot(7, 11), restart_resume=restart),
-        poll,
-        3600,
+        replace(composition, channels=channels, restart_resume=restart), 3600
     )
 
 

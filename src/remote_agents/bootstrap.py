@@ -531,11 +531,14 @@ def _serve(arguments, serve_runner) -> int:
         with publishing_rosters(paths.activity_directory):
             asyncio.run(
                 _serve_with_reconciliation(
-                    serve_secrets,
                     _private_boundary(
-                        config, connection, paths, serve_secrets, ui_connection=ui_connection
+                        config,
+                        connection,
+                        paths,
+                        serve_secrets,
+                        ui_connection=ui_connection,
+                        runner=serve_runner,
                     ),
-                    serve_runner,
                     _RECONCILE_INTERVAL_SECONDS,
                     config.activity_poll_seconds,
                 )
