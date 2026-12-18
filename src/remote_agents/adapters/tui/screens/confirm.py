@@ -727,21 +727,34 @@ class OpenCodePairingLinkModal(ModalScreen[None]):
         """
         if self._qr is None or not self.is_mounted:
             return
+        # Before the first Resize the size can read 0x0; the too-small note shows for that
+        # instant and `on_resize` corrects it.
         width, height = self.size
-        lines = self._qr.plain.split("\n")
-        needed_width, needed_height = len(lines[0]), len(lines)
-        text_height = 1 + sum(
-            max(1, -(-len(line) // max(width, 1))) for line in self.rendered_link().split("\n")
-        )
-        fits = needed_width <= width and needed_height + text_height <= height
+        needed_width, needed_height = self._qr_needs(width)
+        fits = needed_width <= width and needed_height <= height
         self.query_one("#opencode-pairing-qr", Static).display = fits
         self.query_one("#opencode-pairing-qr-note", Static).update(
             OPENCODE_PAIRING_SCAN_NOTE
             if fits
-            else OPENCODE_PAIRING_QR_TOO_SMALL.format(
-                columns=needed_width, rows=needed_height + text_height
-            )
+            else OPENCODE_PAIRING_QR_TOO_SMALL.format(columns=needed_width, rows=needed_height)
         )
+
+    def _qr_needs(self, width: int) -> tuple[int, int]:
+        """Columns and rows the whole screen needs at `width` to show the QR uncropped.
+
+        The text above it is measured by wrapping it as it will be drawn, word by word, not
+        estimated by length: one row short is a cropped code. One row of margin on top.
+        """
+        if self._qr is None:
+            return 0, 0
+        lines = self._qr.plain.split("\n")
+        wrap_width = max(width, 1)
+
+        def rows(text: str) -> int:
+            return len(Text(text).wrap(self.app.console, wrap_width))
+
+        text_rows = rows(self.rendered_link()) + rows(OPENCODE_PAIRING_SCAN_NOTE)
+        return len(lines[0]), len(lines) + text_rows + 1
 
     def rendered_link(self) -> str:
         if self._link is None:

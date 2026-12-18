@@ -1277,6 +1277,19 @@ async def test_the_qr_is_shown_only_whole_and_says_how_to_make_room() -> None:
         assert str(note.content) == OPENCODE_PAIRING_SCAN_NOTE
         assert qr.region.bottom <= 70 and qr.region.right <= 140, "drawn whole, not cropped"
 
+        # At the edge, where an estimate would be one row short: at every width, the exact
+        # need shows it whole and one row less hides it.
+        for width in (45, 50, 60, 80, 120):
+            columns, rows = modal._qr_needs(width)
+            if columns > width:
+                continue
+            for height in (rows - 1, rows, rows + 1):
+                await pilot.resize_terminal(width, height)
+                await pilot.pause()
+                if qr.display:
+                    assert qr.region.bottom <= height, (width, height, qr.region)
+                assert qr.display is (height >= rows), (width, height, rows)
+
 
 async def test_cancelling_the_opencode_action_chooser_mutates_nothing() -> None:
     pairing = FakeHostPairingService(fake_pairing_reading())

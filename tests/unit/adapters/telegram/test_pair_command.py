@@ -218,6 +218,7 @@ async def test_a_local_link_is_sent_once_protected_and_labelled_local_only() -> 
     assert not getattr(sent.get("reply_markup"), "inline_keyboard", ())
     assert sent["link_preview_options"].is_disabled is True
     assert "<a href" not in sent["text"]
+    assert "every device signed into this account" not in sent["text"]
     text = unescape(sent["text"])
     assert pairing.local_link in text
     assert "local-only link" in text
@@ -302,6 +303,7 @@ async def test_every_remote_exposure_needs_a_fresh_confirmation_even_after_one_p
         buttons = [button for row in sent["reply_markup"].inline_keyboard for button in row]
         assert [(b.text, b.copy_text.text) for b in buttons] == [("Copy link", pairing.remote_link)]
         assert OPENCODE_PAIRING_COPY_HINT in text
+        assert "every device signed into this account" in text
         assert "exposes this host to the internet" in text
         assert "400 days" in text
 
