@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -102,6 +103,18 @@ from remote_agents.ports.terminal import (
 from remote_agents.ports.worktree_store import WorktreeStore, WorktreeUnavailable
 
 _LOG = logging.getLogger(__name__)
+
+
+def _missing(path: Path) -> bool:
+    """Whether nothing is at `path`, not even a link. Only "not found" counts: a path that
+    cannot be read (permissions, a stale mount) raises `OSError`, which every Fresh surface
+    reports, rather than being taken for gone and replaced by the project folder."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    return False
+
 
 #: How long a stop will wait for the console to step out of the way before destroying anyway.
 #: Short on purpose, and for DEC-030's reason applied to a different caller: a console that has
@@ -508,14 +521,40 @@ class SessionService:
         guard = self._daemon_guards.get(profile_id)
         return contextlib.nullcontext() if guard is None else guard.hold(wait, alone=False)
 
+    async def gone_folder(self, source: SessionRecord) -> Path | None:
+        """The folder `source` was saved to work in -- its worktree, or its folder outside the
+        project -- when that folder no longer exists; None while it does, or when it has none.
+
+        A worktree counts as gone once it is recorded removed, or its path is missing. A
+        folder that is still there under its name, even swapped for a link, is not gone: it
+        is refused, never replaced by the project folder."""
+        worktree = (
+            None if self._worktrees is None else await self._worktrees.folder_for(source.session_id)
+        )
+        if worktree is not None:
+            path = worktree.path
+            return path if worktree.removed_at is not None or _missing(path) else None
+        folder = (
+            None
+            if self._folder_bindings is None
+            else await self._folder_bindings.folder_for(source.session_id)
+        )
+        return folder if folder is not None and _missing(folder) else None
+
     async def fresh_folder(self, source: SessionRecord) -> Path:
-        """Resolve the recorded launch folder and refuse a moved project root."""
+        """Resolve the recorded launch folder and refuse a moved project root.
+
+        When the saved folder is gone (`gone_folder`), the verified project folder: a fresh
+        conversation carries nothing of the old one, so it does not need the old folder, and
+        refusing would block Fresh on that session for good. Resume still refuses."""
         registered = (
             None if self._project_paths is None else self._project_paths.get(source.project_id)
         )
         saved = await self._store.project_root_for(source.session_id)
         if registered is None or saved is None or registered.resolve(strict=True) != saved:
             raise ValueError("Cannot verify the original project folder.")
+        if await self.gone_folder(source) is not None:
+            return saved
         folder = await SessionFolders(
             self._project_paths, self._worktrees, self._folder_bindings
         ).folder_for(source.session_id, source.project_id)
@@ -637,6 +676,7 @@ class SessionService:
                 # and a launch claim. Rebind only after validating the existing pair.
                 if (
                     not await self._store.idempotency_key_claimed(f"fresh-session:{replacement}")
+                    or await self.gone_folder(existing) is not None
                     or existing.project_id != source.project_id
                     or existing.profile_id != source.profile_id
                     or await self.fresh_folder(existing) != folder
@@ -664,7 +704,9 @@ class SessionService:
             source.project_id,
             source.profile_id,
             f"fresh-session:{replacement}",
-            reuse_folder_of=predecessor,
+            # A source whose folder is gone gets the project folder (`fresh_folder`), so its
+            # successor reuses nothing: reusing would refuse the launch as the folder's gone.
+            reuse_folder_of=None if await self.gone_folder(source) is not None else predecessor,
             inherit_permissions_of=predecessor,
         )
         try:

@@ -1,0 +1,44 @@
+   Example session one     Example session two     Example session three  +                                                                 with the plan        +
+     Build · DeepSeek V4.1 Flash 1214 · 11m 15s · 296.9 tok/s
+                                                                                                                                               Continue with the plan
+     ↳ General finished · Example review
+                                                                                                                                               Context
+     + 57 commands, 4 edits, 48 thoughts, 1 tool                                                                                               566,957 tokens
+                                                                                                                                               54% used
+     Example reply line from the agent.                                                                                                        99.4% cached
+     Example reply line from the agent.                                                                                                        $0.63 spent
+                                                                                                                                               $0.22 subagents
+     Build · DeepSeek V4.1 Flash 1214 · 10m 44s · 290.0 tok/s
+
+     ↳ General finished · Example review
+
+     + 16 commands, 13 thoughts, 1 tool
+
+     Example reply line from the agent.
+     Example reply line from the agent.
+
+     Build · DeepSeek V4.1 Flash 1214 · 1m 43s · 309.9 tok/s
+
+     ↳ General finished · Example review
+
+     + 44 commands, 34 thoughts, 2 tools
+
+     Example reply line from the agent.
+     Example reply line from the agent.
+
+     Build · DeepSeek V4.1 Flash 1214 · 12m 44s · 298.5 tok/s
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · DeepSeek V4.1 Flash 1214 Ollama Cloud · high
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  …  ⚙ 2026-01-03-example-feature-plan                      ↓ 2 subagents · 567.0K (54%) · $0.63 · 99.4% cache · $0.22 sub  ctrl+p commands
+     ▐███████████████░░░░░▌ 3/4 (75%)
+     ⚙ sub-02-release ▐████████████████████▌ 10/10 (100%)
+     · S2/2 ◆ S2 gate ↻1/2
+     ⚙ 2026-01-02-small-fixes-one ▐████████████████████▌
+     6/6 (100%) ◌ close-out pending
+     ⚙ 2026-01-01-older-plan-name ▐████████████████████▌
+     25/25 (100%) ◌ close-out pending                                                                                                          …/workspace:main
+
