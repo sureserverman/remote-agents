@@ -18,7 +18,6 @@ import tempfile
 import threading
 import time
 from datetime import date
-from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from uuid import uuid4
@@ -49,12 +48,11 @@ from remote_agents.application.reconcile import ReconciliationService, SessionLo
 from remote_agents.application.session_actions import InterruptOutcome
 from remote_agents.application.session_folders import SessionFolders
 from remote_agents.composition.backend import ProjectCatalogueProvider, compose_backend
+from remote_agents.composition.limits_source import limits_switch_from_config
 from remote_agents.composition.service import build_restart_resume
 from remote_agents.composition.tui import _local_runtime
 from remote_agents.config import (
     load_config,
-    read_claude_limits_source,
-    read_cursor_limits_source,
 )
 from remote_agents.domain.models import ProfileId, SessionId, SessionState
 from remote_agents.ports.agent_control import PermissionAnswer
@@ -177,9 +175,8 @@ class _Rig:
             ),
             claude_context_window_stated=config.claude_context_window_stated,
             claude_limits_path=paths.claude_limits_path,
-            claude_limits_switch=partial(read_claude_limits_source, paths.config_path),
+            limits_switch_for=limits_switch_from_config(paths.config_path),
             claude_home=paths.home,
-            cursor_limits_switch=partial(read_cursor_limits_source, paths.config_path),
             cursor_home=paths.home,
         )
         self.runtime = _local_runtime(

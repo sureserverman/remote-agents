@@ -9,7 +9,7 @@ back and seeing its own intention missing.
 It lives in `composition/` rather than in an adapter for a reason `check_imports.py` enforces:
 `adapters/agents/claude` is not a driver adapter and may not import `remote_agents.config` at
 all. Sub-plan 01 hit the same wall on the read side and answered it the same way -- the root
-hands the adapter a `partial(read_claude_limits_source, path)` rather than letting the package
+hands the adapter a switch built by `limits_switch_from_config` rather than letting the package
 open the file.
 """
 
@@ -27,7 +27,7 @@ from remote_agents.config import (
     DEFAULT_CURSOR_LIMITS_SOURCE,
     DEFAULT_OPENCODE_LIMITS_SOURCE,
     OPENCODE_LIMITS_SOURCES,
-    read_claude_limits_source,
+    read_limits_choice,
 )
 
 _CONFIG = """
@@ -85,7 +85,12 @@ async def test_a_written_source_reads_back_through_the_config(tmp_path: Path) ->
     await setting.write("usage-api")
 
     assert await setting.read() == "usage-api"
-    assert read_claude_limits_source(path) == "usage-api"
+    assert (
+        read_limits_choice(
+            path, "claude_limits_source", CLAUDE_LIMITS_SOURCES, DEFAULT_CLAUDE_LIMITS_SOURCE
+        )
+        == "usage-api"
+    )
 
 
 async def test_writing_keeps_every_other_byte_of_the_owner_s_file(tmp_path: Path) -> None:
@@ -220,15 +225,18 @@ async def test_a_refused_rollover_write_is_not_an_exception(tmp_path: Path) -> N
 async def test_the_cursor_switch_defaults_off_and_round_trips_through_the_config(
     tmp_path: Path,
 ) -> None:
-    from remote_agents.config import read_cursor_limits_source
-
     path = _config(tmp_path)
     setting = _cursor(path)
 
     assert await setting.read() == "off"
     await setting.write("usage-api")
     assert await setting.read() == "usage-api"
-    assert read_cursor_limits_source(path) == "usage-api"
+    assert (
+        read_limits_choice(
+            path, "cursor_limits_source", CURSOR_LIMITS_SOURCES, DEFAULT_CURSOR_LIMITS_SOURCE
+        )
+        == "usage-api"
+    )
     await setting.write("off")
     assert await setting.read() == "off"
 
@@ -263,15 +271,18 @@ async def test_the_claude_and_cursor_switches_flip_without_disturbing_each_other
 async def test_the_opencode_switch_defaults_off_and_round_trips_through_the_config(
     tmp_path: Path,
 ) -> None:
-    from remote_agents.config import read_opencode_limits_source
-
     path = _config(tmp_path)
     setting = _opencode(path)
 
     assert await setting.read() == "off"
     await setting.write("usage-api")
     assert await setting.read() == "usage-api"
-    assert read_opencode_limits_source(path) == "usage-api"
+    assert (
+        read_limits_choice(
+            path, "opencode_limits_source", OPENCODE_LIMITS_SOURCES, DEFAULT_OPENCODE_LIMITS_SOURCE
+        )
+        == "usage-api"
+    )
     await setting.write("off")
     assert await setting.read() == "off"
 

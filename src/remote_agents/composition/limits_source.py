@@ -8,7 +8,7 @@ read -- and a vertical may not import `remote_agents.config`, which is where bot
 and the writer live. `check_imports.py` enforces it: only the two *driver*
 adapters (`telegram`, `tui`) may reach the package root, and `agents` is not one of them.
 Sub-plan 01 met the same wall on the read side and answered it the same way, by handing the
-adapter a `partial(read_claude_limits_source, path)` from the root rather than letting the
+adapter a switch built from the root (`limits_switch_from_config`) rather than letting the
 package open a file. This is that answer for the write side, given a name and a shape.
 
 So the rule it observes is DEC-015's, not a workaround of it: composition is where a file path
@@ -33,7 +33,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Collection
+from collections.abc import Callable, Collection
+from functools import partial
 from pathlib import Path
 
 from remote_agents.config import (
@@ -48,6 +49,7 @@ from remote_agents.config import (
     write_limits_key,
 )
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.provider_descriptor import LimitsSourceSpec
 
 _LOG = logging.getLogger(__name__)
 
@@ -65,6 +67,21 @@ class ConfigPermissionSetting:
         await asyncio.to_thread(
             write_config_key, self._path, "codex", "default_permissions", value.value
         )
+
+
+def limits_switch_from_config(path: Path) -> Callable[[LimitsSourceSpec], Callable[[], str]]:
+    """The factory the registry builds every declared limits switch with (BL-164, ARCH-10).
+
+    Given a vertical's spec, it answers the switch that reads that spec's key from `path` on
+    each call, total, through `read_limits_choice`. The registry cannot take the path itself:
+    `adapters/agents` may not import `remote_agents.config`, so the reading half stays here,
+    and no composition module names a provider's switch.
+    """
+
+    def switch_for(spec: LimitsSourceSpec) -> Callable[[], str]:
+        return partial(read_limits_choice, path, spec.config_key, spec.cycle, spec.default)
+
+    return switch_for
 
 
 class ConfigChoiceSetting:

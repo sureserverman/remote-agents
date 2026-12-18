@@ -2063,8 +2063,10 @@ async def test_the_backend_carries_each_declared_setting_over_the_file_its_reade
         other = next(value for value in spec.cycle if value != spec.default)
         assert await setting.port.read() == spec.default
         await setting.port.write(other)
-        reader = getattr(config_module, f"read_{spec.config_key}")
-        assert reader(config.path) == other, (
+        read = config_module.read_limits_choice(
+            config.path, spec.config_key, spec.cycle, spec.default
+        )
+        assert read == other, (
             f"{profile_id}: the port wrote somewhere the config reader does not look"
         )
         await setting.port.write(spec.default)

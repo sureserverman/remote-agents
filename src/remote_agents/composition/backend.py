@@ -81,11 +81,7 @@ from remote_agents.composition.limits_source import (
     ConfigRestartResumeSetting,
     ConfigResumeSetting,
     ConfigRolloverSetting,
-)
-from remote_agents.config import (
-    read_claude_limits_source,
-    read_cursor_limits_source,
-    read_opencode_limits_source,
+    limits_switch_from_config,
 )
 from remote_agents.domain.models import (
     ProfileId,
@@ -544,14 +540,10 @@ def compose_backend(
         claude_context_directory=paths.claude_context_directory,
         # The file the config was loaded from, not `paths.config_path`: `--config` can name
         # another, and the switch must be read back from the one the owner is editing.
-        claude_limits_switch=partial(read_claude_limits_source, config.path or paths.config_path),
+        limits_switch_for=limits_switch_from_config(config.path or paths.config_path),
         claude_home=paths.home,
-        # Off unless the owner switched it on: the read uses the Cursor CLI's own login.
-        cursor_limits_switch=partial(read_cursor_limits_source, config.path or paths.config_path),
+        # The Cursor CLI's own login, read only when the owner switched Cursor's limits on.
         cursor_home=paths.home,
-        opencode_limits_switch=partial(
-            read_opencode_limits_source, config.path or paths.config_path
-        ),
         opencode_home=paths.home,
     )
     # Which folder each session works in (BL-116), asked by the pane, the usage reader and the

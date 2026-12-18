@@ -49,7 +49,6 @@ import tempfile
 import time
 from dataclasses import replace
 from datetime import UTC, date, datetime
-from functools import partial
 from pathlib import Path
 from uuid import uuid4
 
@@ -77,9 +76,10 @@ from remote_agents.application.commands import (
 from remote_agents.application.reconcile import SessionLocks
 from remote_agents.application.session_folders import SessionFolders
 from remote_agents.composition.backend import ProjectCatalogueProvider, compose_backend
+from remote_agents.composition.limits_source import limits_switch_from_config
 from remote_agents.composition.service import build_permission_apply_pass, build_thread_binder
 from remote_agents.composition.tui import _local_runtime
-from remote_agents.config import load_config, read_claude_limits_source, read_cursor_limits_source
+from remote_agents.config import load_config
 from remote_agents.domain.conversations import (
     ConversationReference,
     ConversationState,
@@ -287,9 +287,8 @@ class _Drill:
             else replace(descriptor, thread_permissions=self.applier)
             for descriptor in provider_descriptors(
                 claude_limits_path=paths.claude_limits_path,
-                claude_limits_switch=partial(read_claude_limits_source, paths.config_path),
+                limits_switch_for=limits_switch_from_config(paths.config_path),
                 claude_home=paths.home,
-                cursor_limits_switch=partial(read_cursor_limits_source, paths.config_path),
                 cursor_home=paths.home,
             )
         )

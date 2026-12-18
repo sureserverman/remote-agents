@@ -196,7 +196,7 @@ class AppConfig:
     A permission, optional for `claude_limits_source`'s reason: a host that never granted it
     has not granted it. Written by the Settings row on either surface through
     `write_limits_key`. The Cursor limits router reads it afresh through
-    `read_cursor_limits_source` on every account read rather than off this field, so a flip
+    `read_limits_choice` on every account read rather than off this field, so a flip
     lands without a restart.
     """
 
@@ -205,8 +205,8 @@ class AppConfig:
 
     A permission, optional for `claude_limits_source`'s reason. Written by the Settings row on
     either surface through `write_limits_key`. The OpenCode limits router reads it afresh
-    through `read_opencode_limits_source` on every account read rather than off this field,
-    so a flip lands without a restart.
+    through `read_limits_choice` on every account read rather than off this field, so a
+    flip lands without a restart.
     """
 
     early_reset_notice: str = DEFAULT_EARLY_RESET_NOTICE
@@ -1046,33 +1046,10 @@ def read_limits_choice(path: Path, key: str, allowed: Collection[str], default: 
     return value if value in allowed else default
 
 
-def read_claude_limits_source(path: Path) -> str:
-    """Claude's switch, or the status-line hop, which grants nothing new, when the file cannot
-    say (`read_limits_choice`)."""
-    return read_limits_choice(
-        path, "claude_limits_source", CLAUDE_LIMITS_SOURCES, DEFAULT_CLAUDE_LIMITS_SOURCE
-    )
-
-
-def read_cursor_limits_source(path: Path) -> str:
-    """Cursor's switch, or off when the file cannot say: a file that is missing, malformed, or
-    states a value outside `CURSOR_LIMITS_SOURCES` never starts a credential read."""
-    return read_limits_choice(
-        path, "cursor_limits_source", CURSOR_LIMITS_SOURCES, DEFAULT_CURSOR_LIMITS_SOURCE
-    )
-
-
-def read_opencode_limits_source(path: Path) -> str:
-    """OpenCode's switch as the file states it right now, or off when it cannot be read."""
-    return read_limits_choice(
-        path, "opencode_limits_source", OPENCODE_LIMITS_SOURCES, DEFAULT_OPENCODE_LIMITS_SOURCE
-    )
-
-
 def read_early_reset_notice(path: Path) -> str:
     """The early-reset choice as the file states it right now, or the default when it cannot.
 
-    Total, like `read_cursor_limits_source`: a file that is missing, malformed, or states a
+    Total, like `read_limits_choice`: a file that is missing, malformed, or states a
     value outside `EARLY_RESET_NOTICES` answers the default rather than raising into a pass.
     """
     try:
@@ -1093,7 +1070,7 @@ def read_resume_after_limit(path: Path, *, when_unsure: bool = DEFAULT_RESUME_AF
     `true` or `false` -- answers `when_unsure`.
 
     **Two callers, two directions.** The Settings rows draw the switch and take the default
-    (`when_unsure` left on), as `read_claude_limits_source` does. The service types into a pane
+    (`when_unsure` left on), as `read_limits_choice` does. The service types into a pane
     on this answer, so it asks with `when_unsure=False`: an owner who wrote `false` and then
     left the file half-edited must not be typed into.
     """

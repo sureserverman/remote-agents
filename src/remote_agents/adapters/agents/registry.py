@@ -149,6 +149,7 @@ from remote_agents.ports.provider_descriptor import (
     AgentDaemon,
     HookIdentity,
     HookLicence,
+    LimitsSourceSpec,
     ProviderDescriptor,
     RuntimeContext,
     TrustDialog,
@@ -350,11 +351,9 @@ def provider_descriptors(
     claude_context_window_stated: bool = False,
     claude_limits_path: Path | None = None,
     claude_context_directory: Path | None = None,
-    claude_limits_switch: Callable[[], str] | None = None,
+    limits_switch_for: Callable[[LimitsSourceSpec], Callable[[], str]] | None = None,
     claude_home: Path | None = None,
-    cursor_limits_switch: Callable[[], str] | None = None,
     cursor_home: Path | None = None,
-    opencode_limits_switch: Callable[[], str] | None = None,
     opencode_home: Path | None = None,
 ) -> tuple[ProviderDescriptor, ...]:
     """One descriptor per provider, in stable UI order, each built by its own vertical.
@@ -362,26 +361,33 @@ def provider_descriptors(
     The keyword arguments thread the host's facts through to each builder: the one
     owner-configurable capability (DEC-061 — the ceiling reaches the reader only when the
     owner stated it), where the status-line hop records the plan's windows and each managed
-    session's own context figure, the switch that
-    names Claude's limits source and the home its credential file lives under -- all of which
-    only the composition root knows (DEC-046). Cursor's and OpenCode's pairs are the same
-    shape for their own opt-in account reads.
+    session's own context figure, and the home each provider's credential file lives under --
+    all of which only the composition root knows (DEC-046).
+
+    `limits_switch_for` builds each limits switch from the spec its vertical declares
+    (ARCH-10, BL-164): composition hands one factory over its config file, and the registry
+    asks it for every declared spec. A fifth provider's switch costs its spec and its
+    `config.py` key, and no argument here.
     """
+
+    def switch(spec: LimitsSourceSpec) -> Callable[[], str] | None:
+        return None if limits_switch_for is None else limits_switch_for(spec)
+
     return (
         claude.descriptor(
             context_window=claude_context_window,
             context_window_stated=claude_context_window_stated,
             limits_path=claude_limits_path,
             context_directory=claude_context_directory,
-            limits_switch=claude_limits_switch,
+            limits_switch=switch(claude.LIMITS_SOURCE),
             home=claude_home,
         ),
         codex.descriptor(),
         opencode.descriptor(
-            limits_switch=opencode_limits_switch,
+            limits_switch=switch(opencode.LIMITS_SOURCE),
             home=opencode_home,
         ),
-        cursor.descriptor(limits_switch=cursor_limits_switch, home=cursor_home),
+        cursor.descriptor(limits_switch=switch(cursor.LIMITS_SOURCE), home=cursor_home),
     )
 
 

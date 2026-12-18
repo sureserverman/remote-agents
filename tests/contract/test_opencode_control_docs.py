@@ -21,7 +21,7 @@ from remote_agents.bootstrap import _OPENCODE_PLUGIN_LINES
 from remote_agents.config import (
     DEFAULT_OPENCODE_LIMITS_SOURCE,
     OPENCODE_LIMITS_SOURCES,
-    read_opencode_limits_source,
+    read_limits_choice,
 )
 from remote_agents.ports.host_pairing import REMOTE_EXPOSURE_QUALIFIED
 
@@ -137,7 +137,15 @@ def test_documented_doctor_install_and_limit_commands_match_the_real_sources() -
     assert "opencode_limits_source" in (_ROOT / "src" / "remote_agents" / "config.py").read_text(
         encoding="utf-8"
     )
-    assert read_opencode_limits_source(_ROOT / "pyproject.toml") == "off"
+    assert (
+        read_limits_choice(
+            _ROOT / "pyproject.toml",
+            "opencode_limits_source",
+            OPENCODE_LIMITS_SOURCES,
+            DEFAULT_OPENCODE_LIMITS_SOURCE,
+        )
+        == "off"
+    )
 
 
 def test_documented_generation_claims_match_the_provider_rule() -> None:

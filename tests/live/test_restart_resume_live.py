@@ -64,7 +64,6 @@ import sys
 import tempfile
 import time
 from datetime import UTC, date, datetime
-from functools import partial
 from pathlib import Path
 from uuid import uuid4
 
@@ -97,6 +96,7 @@ from remote_agents.application.prompt_delivery import DeliveryVerdict, delivery_
 from remote_agents.application.reconcile import ReconciliationService, SessionLocks
 from remote_agents.application.session_folders import SessionFolders
 from remote_agents.composition.backend import ProjectCatalogueProvider, compose_backend
+from remote_agents.composition.limits_source import limits_switch_from_config
 from remote_agents.composition.service import (
     ServiceComposition,
     _serve_with_reconciliation,
@@ -107,8 +107,6 @@ from remote_agents.composition.tui import _local_runtime, _resolve_profile_execu
 from remote_agents.config import (
     TelegramSecrets,
     load_config,
-    read_claude_limits_source,
-    read_cursor_limits_source,
     read_resume_interrupted,
 )
 from remote_agents.domain.models import ProfileId, SessionId, SessionState
@@ -268,13 +266,8 @@ class _Process:
             ),
             claude_context_window_stated=config.claude_context_window_stated,
             claude_limits_path=paths.claude_limits_path,
-            claude_limits_switch=partial(
-                read_claude_limits_source, config.path or paths.config_path
-            ),
+            limits_switch_for=limits_switch_from_config(config.path or paths.config_path),
             claude_home=paths.home,
-            cursor_limits_switch=partial(
-                read_cursor_limits_source, config.path or paths.config_path
-            ),
             cursor_home=paths.home,
         )
         self.runtime = _local_runtime(
