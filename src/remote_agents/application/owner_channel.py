@@ -1,0 +1,170 @@
+"""What `serve` asks of an owner-facing frontend that runs inside it (ARCH-08).
+
+The engine's passes -- schedules, rollovers, the restart resume, thread binding, permissions,
+screen checks, the prompt relay -- each have news for the owner. They hand it to
+`OwnerChannels.notice` as a report, never as a sentence (DEC-043): each channel words it in
+its own surface's voice. The fan-out holds nothing (DEC-026); a channel that cannot send keeps
+its own held list in memory and resends it on `flush`.
+
+A pass a channel owns outright -- one that reads state and decides on its own what to tell,
+like Telegram's trust question (DEC-047) or its early-reset news (DEC-097) -- is a
+`ChannelWatch`: the engine only puts it on a clock.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from typing import Protocol, runtime_checkable
+
+from remote_agents.application.interrupted_resume import ResumeReport
+from remote_agents.application.rollover import RolloverReport
+from remote_agents.application.schedules import FireReport
+from remote_agents.application.screen_checks import ScreenCheckAlert
+from remote_agents.domain.models import SessionRecord
+from remote_agents.ports.agent_activity import AgentActivity
+from remote_agents.ports.message_relay import RelayResult
+
+_LOG = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class BindingNotice:
+    """A fresh session's thread could not be bound."""
+
+    record: SessionRecord
+
+
+@dataclass(frozen=True, slots=True)
+class PermissionNotice:
+    """A launched session's permission preset could not be applied, and why."""
+
+    record: SessionRecord
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class RestartNotice:
+    """What the restart resume pass did, and how many sessions it could not judge."""
+
+    reports: tuple[ResumeReport, ...]
+    unchecked: int
+
+
+@dataclass(frozen=True, slots=True)
+class ScreenCheckResolved:
+    """A profile whose screen check alerted earlier now passes."""
+
+    profile: str
+
+
+@dataclass(frozen=True, slots=True)
+class RelayNotice:
+    """What became of a message the owner left waiting for a session."""
+
+    session_id: str
+    result: RelayResult
+
+
+OwnerNotice = (
+    FireReport
+    | RolloverReport
+    | ScreenCheckAlert
+    | BindingNotice
+    | PermissionNotice
+    | RestartNotice
+    | ScreenCheckResolved
+    | RelayNotice
+)
+"""Every kind of news a pass hands the owner's channels."""
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelWatch:
+    """A pass a channel owns and the engine only clocks: `tick` every `interval` seconds."""
+
+    name: str
+    interval: float
+    tick: Callable[[], Awaitable[None]]
+
+
+@runtime_checkable
+class OwnerChannel(Protocol):
+    """An owner-facing frontend that runs inside `serve`."""
+
+    name: str
+
+    async def run(self) -> None:
+        """Serve the owner until stopped; `serve` ends when this returns."""
+
+    async def refresh_catalogue(self) -> None:
+        """Re-read what the channel offers to launch, before the first screen is drawn."""
+
+    async def store_changed(self) -> None:
+        """The watched store changed: redraw whatever is on screen and follows it."""
+
+    async def deliver(self, activities: Sequence[AgentActivity]) -> None:
+        """One activity pass's observations, and a chance to resend what an earlier one held."""
+
+    async def notice(self, notice: OwnerNotice) -> None:
+        """One pass's news, to be worded and sent (or held) by the channel."""
+
+    async def flush(self) -> None:
+        """Resend whatever the channel holds from a send that failed."""
+
+    def watches(self) -> Sequence[ChannelWatch]:
+        """The passes this channel owns, for the engine to put on their clocks."""
+
+
+class OwnerChannels:
+    """Every wired channel, called in order, each failure costing its own channel alone."""
+
+    name = "channels"
+
+    def __init__(self, channels: Sequence[OwnerChannel] = ()) -> None:
+        self._channels = tuple(channels)
+
+    @property
+    def channels(self) -> tuple[OwnerChannel, ...]:
+        return self._channels
+
+    async def _each(self, what: str, call: Callable[[OwnerChannel], Awaitable[None]]) -> None:
+        for channel in self._channels:
+            try:
+                await call(channel)
+            except Exception:
+                _LOG.exception("the %s channel failed to take %s", channel.name, what)
+
+    async def run(self) -> None:
+        if not self._channels:
+            return
+        tasks = [asyncio.ensure_future(channel.run()) for channel in self._channels]
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        for task in done:
+            task.result()
+
+    async def refresh_catalogue(self) -> None:
+        await self._each("a catalogue refresh", lambda channel: channel.refresh_catalogue())
+
+    async def store_changed(self) -> None:
+        await self._each("a store change", lambda channel: channel.store_changed())
+
+    async def deliver(self, activities: Sequence[AgentActivity]) -> None:
+        await self._each("an activity delivery", lambda channel: channel.deliver(activities))
+
+    async def notice(self, notice: OwnerNotice) -> None:
+        await self._each(type(notice).__name__, lambda channel: channel.notice(notice))
+
+    async def flush(self) -> None:
+        await self._each("a flush", lambda channel: channel.flush())
+
+    def watches(self) -> tuple[ChannelWatch, ...]:
+        return tuple(watch for channel in self._channels for watch in channel.watches())
