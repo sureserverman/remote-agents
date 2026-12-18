@@ -630,9 +630,9 @@ async def test_remote_pair_is_held_until_od_11_qualifies_exposure(
 
 
 async def test_pair_remote_needs_fresh_confirmation_valid_cleanup_and_verified_route(
-    layout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+    layout: tuple[Path, Path],
 ) -> None:
-    monkeypatch.setattr(pairing_module, "REMOTE_EXPOSURE_QUALIFIED", True)
+    """Production default (DEC-164): the switch is on, and every gate below still holds."""
     settings, state = layout
     _write(
         settings,

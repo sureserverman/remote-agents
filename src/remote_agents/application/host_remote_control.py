@@ -1076,9 +1076,7 @@ OPENCODE_PAIRING_REFUSALS: dict[PairingFailure, str] = {
         "The pairing attempt failed and its cleanup could not be verified. Disable the remote "
         "route and revoke paired clients now."
     ),
-    PairingFailure.EXPOSURE_HELD: (
-        "Internet exposure is held until the separate disposable-host check qualifies it."
-    ),
+    PairingFailure.EXPOSURE_HELD: "Internet exposure is switched off in this version.",
     PairingFailure.ALREADY_IN_STATE: "The shared service is already in that state.",
     PairingFailure.LOCK_UNAVAILABLE: (
         "Another pairing change is in progress or its lock could not be opened."

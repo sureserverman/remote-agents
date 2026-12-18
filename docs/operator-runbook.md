@@ -761,7 +761,8 @@ section is the operator summary.
   clients by rotating the service password (`opencode service unset password` then restart),
   verifying the old credential fails. The product never runs `opencode service set password
   <value>`, never starts a disabled service, never overrides a foreign listener or unreadable
-  state, and never runs `opencode pair --remote --yes` while exposure is unqualified.
+  state, and never runs `opencode pair --remote --yes` without a fresh confirmation for that
+  call.
 - **Opt-in account limits.** Settings **OpenCode limits** toggles
   `limits.opencode_limits_source` (`off` default, `usage-api` opt-in) on both surfaces. Off
   reads no service state and makes zero account requests; the row reads `off in Settings`.
