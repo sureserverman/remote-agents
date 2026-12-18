@@ -1,0 +1,32 @@
+# Sub-plan 2 Preflight probes. Run 2026-12-18 at 83554855 (results in the plan's Preflight note); re-run here at 712cd0f8 for the record.
+$ git branch --show-current
+pluggable-frontends
+$ git log --oneline -1 -- tests/integration/test_engine_channels.py
+1ba99ea5 serve refuses to start with no owner channel, and says why
+$ command -v uv tmux && uv run --locked ruff --version
+/home/user/.local/bin/uv
+/usr/bin/tmux
+ruff 0.15.22
+$ uv lock --check && uv sync --locked
+Resolved 67 packages in 1ms
+Resolved 67 packages in 1ms
+Checked 65 packages in 0.61ms
+$ .venv/bin/python -c "import remote_agents; print(remote_agents.__file__)"
+/home/user/dev/infra/remote-agents/.claude/worktrees/pluggable-frontends/src/remote_agents/__init__.py
+$ umask
+0022
+$ echo $RA_STAGED_PLANNING
+/home/user/dev/ai-tools/staged-planning
+# Isolation: no task so far started serve, used a bot token, or touched the live tmux server or the installed service.
+# Baseline stage-scope at 83554855 (-n 3; swap full):
+83554855
+All checks passed!
+977 files already formatted
+8279 passed, 49 skipped, 23 warnings in 336.94s (0:05:36)
+pytest exit 0
+
+real	5m37.856s
+user	8m20.772s
+sys	0m17.604s
+# review-scope: standard — a typing and settings refactor; the config writer is called, not changed
+# Dispatch roster — 0 of 13 tasks. Review: skip annotations at 83554855 — 0 tasks.
