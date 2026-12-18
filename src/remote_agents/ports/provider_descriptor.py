@@ -575,6 +575,11 @@ class LimitsSourceSpec:
     unknown value; `labels` names every value in it and no other. One press moves the switch
     and asks nothing (DEC-169), so a value that reads a login or calls out says both in its
     label: the label is the only place the owner learns it before the press.
+
+    `report` is the sentence `doctor` gives for each value, under `config_key` (BL-164): a
+    value that reads a login or calls out names the file and the host, so the cost of the
+    setting is legible from the report that shows it. A value it does not name is reported
+    as itself.
     """
 
     title: str
@@ -582,6 +587,7 @@ class LimitsSourceSpec:
     cycle: tuple[str, ...]
     config_key: str
     default: str
+    report: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

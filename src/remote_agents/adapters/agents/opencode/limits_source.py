@@ -8,6 +8,7 @@ what turning the read on costs. The value lives in the operator's `config.toml`
 
 from __future__ import annotations
 
+from remote_agents.adapters.agents.opencode.usage import USAGE_API_DESCRIPTION
 from remote_agents.ports.provider_descriptor import LimitsSourceSpec
 
 #: The switch value that turns the read on; every other value is off.
@@ -27,4 +28,5 @@ LIMITS_SOURCE = LimitsSourceSpec(
     cycle=("off", USAGE_API),
     config_key="opencode_limits_source",
     default="off",
+    report={"off": "off", USAGE_API: USAGE_API_DESCRIPTION},
 )

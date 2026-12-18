@@ -86,7 +86,6 @@ from types import MappingProxyType
 from remote_agents.adapters.agents import claude, codex, cursor, opencode
 from remote_agents.adapters.agents.claude.hooks import PROVIDER as _CLAUDE
 from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
-from remote_agents.adapters.agents.claude.usage_api import USAGE_API_DESCRIPTION
 from remote_agents.adapters.agents.codex.account_limits import CodexAccountLimitsReader
 from remote_agents.adapters.agents.codex.hooks import PROVIDER as _CODEX
 from remote_agents.adapters.agents.codex.launch_lock import CodexLaunchLock
@@ -95,9 +94,6 @@ from remote_agents.adapters.agents.cursor.grok_screens import grok_screens
 from remote_agents.adapters.agents.cursor.hooks import GROK_PROVIDER
 from remote_agents.adapters.agents.cursor.hooks import PROVIDER as _CURSOR
 from remote_agents.adapters.agents.cursor.usage import CursorUsageReader
-from remote_agents.adapters.agents.cursor.usage_api import (
-    USAGE_API_DESCRIPTION as _CURSOR_USAGE_API_DESCRIPTION,
-)
 from remote_agents.adapters.agents.hook_settings import (
     HookInstallError,
     _foreign_status_line_note,
@@ -126,9 +122,6 @@ from remote_agents.adapters.agents.opencode.plugin import (
     LEGACY_PLUGIN_PATH,
     PLUGIN_MARKER,
     rendered_by_this_build,
-)
-from remote_agents.adapters.agents.opencode.usage import (
-    USAGE_API_DESCRIPTION as _OPENCODE_USAGE_API_DESCRIPTION,
 )
 from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
 from remote_agents.domain.cli_generation import GENERATIONAL_PROFILES, CliGeneration, controls_key
@@ -1114,15 +1107,6 @@ def remote_control_defaults(
         if descriptor.remote_control_default is not None
     }
 
-
-#: How `doctor` names the usage-API source, in the API module's own words. Re-exported here
-#: because only the registry may import a provider's package (ARCH-04); the root reads it
-#: off this module as it reads everything else provider-shaped.
-CLAUDE_USAGE_API_DESCRIPTION = USAGE_API_DESCRIPTION
-OPENCODE_USAGE_API_DESCRIPTION = _OPENCODE_USAGE_API_DESCRIPTION
-
-#: The same for Cursor's opt-in source, in its own API module's words.
-CURSOR_USAGE_API_DESCRIPTION = _CURSOR_USAGE_API_DESCRIPTION
 
 #: Which program a live `cursor-agent` pane runs, legacy Cursor or Grok Build, read off its
 #: process (Stage 2). Re-exported for the composition root for the same reason (ARCH-04).

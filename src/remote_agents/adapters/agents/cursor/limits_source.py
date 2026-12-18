@@ -31,6 +31,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Protocol
 
+from remote_agents.adapters.agents.cursor.usage_api import USAGE_API_DESCRIPTION
 from remote_agents.domain.models import ProfileId
 from remote_agents.ports.agent_usage import (
     AgentLimits,
@@ -61,6 +62,7 @@ LIMITS_SOURCE = LimitsSourceSpec(
     cycle=("off", USAGE_API),
     config_key="cursor_limits_source",
     default="off",
+    report={"off": "off", USAGE_API: USAGE_API_DESCRIPTION},
 )
 
 

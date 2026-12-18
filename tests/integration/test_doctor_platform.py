@@ -20,7 +20,6 @@ from types import SimpleNamespace
 import pytest
 
 from remote_agents.adapters.agents.registry import (
-    CLAUDE_USAGE_API_DESCRIPTION,
     default_settings_path,
     install_agent_hooks,
 )
@@ -536,7 +535,7 @@ def test_doctor_reports_the_status_line_hop_and_never_moves_healthy_on_it(
 
 
 _SOURCE_STATUS_LINE = "status line"
-_SOURCE_USAGE_API = CLAUDE_USAGE_API_DESCRIPTION
+_SOURCE_USAGE_API = "usage API (reads ~/.claude/.credentials.json and calls api.anthropic.com)"
 
 
 @pytest.mark.parametrize(
@@ -653,3 +652,43 @@ def test_doctor_reports_the_grok_hook_independently_of_delivery(
         path.write_text("broken json")
     assert main(["doctor", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["grok_hook"] == expected
+
+
+def test_doctor_reports_a_switch_a_fourth_vertical_declares_with_no_edit_to_doctor(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """The report is built from the declared specs, not from a fixed list of names (BL-164).
+
+    Codex is given a spec it does not have; its line appears under that spec's key, in that
+    spec's words for the value the file states -- here nothing, so the default."""
+    import dataclasses
+
+    from remote_agents.adapters.agents import registry
+    from remote_agents.ports.provider_descriptor import LimitsSourceSpec
+
+    fourth = LimitsSourceSpec(
+        title="Fourth limits",
+        labels={"off": "Off", "on": "On"},
+        cycle=("off", "on"),
+        config_key="fourth_limits_source",
+        default="off",
+        report={"off": "off (the fourth vertical's words)", "on": "on"},
+    )
+    declared = registry.provider_descriptors
+
+    def with_a_fourth(**kwargs):
+        return tuple(
+            dataclasses.replace(d, limits_source=fourth) if str(d.profile_id) == "codex" else d
+            for d in declared(**kwargs)
+        )
+
+    monkeypatch.setattr(registry, "provider_descriptors", with_a_fourth)
+    _arrange(tmp_path, monkeypatch, _SYSTEMD, liveness_exit_zero=True)
+
+    assert main(["doctor", "--json"]) == 0
+
+    report = json.loads(capsys.readouterr().out)
+    assert report["fourth_limits_source"] == "off (the fourth vertical's words)"
+    assert report["claude_limits_source"] == _SOURCE_STATUS_LINE
+    assert report["cursor_limits_source"] == "off"
+    assert report["opencode_limits_source"] == "off"
