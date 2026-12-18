@@ -302,19 +302,27 @@ failure alert remains unclaimed.
      stopping/restarting the service, ended only by revocation).
   3. Offer only the actions the reading allows: Start shared service (only when configured
      enabled and stopped; never overrides OpenCode's disabled setting), Stop shared service,
-     Mint local-only link, Disable remote route, Revoke paired clients. Internet exposure (Expose and pair)
-     is offered only after a fresh non-default confirmation on every call. Every transition, a local link included, has its own confirmation
-     naming consequences with a Cancel path. A link's says that it grants access to every
-     OpenCode session on this host, and names the managed sessions it cannot control, or says
-     that they could not be read. Stop is refused, with their number, while managed sessions use
-     the service: an open pane starts it again at once. Revoking clients and disabling the route
-     say how many managed sessions the restart interrupts, how many of them are working, and
-     which could not say; a stale confirmation is rejected from a snapshot of the reading and those
-     sessions rather than re-proposed.
-  4. Confirmations re-read the current state under the in-process and cross-process lock,
-     refuse a changed state without claiming a key or mutating, then perform the provider
-     operation and re-read its postcondition. After a restart each managed session is asked
-     again, for up to ten seconds, and one that does not answer is named. Cancel claims nothing and invokes nothing.
+     Mint local-only link, Expose and pair, Disable remote route, Revoke paired clients. Each
+     acts on one press (DEC-169, superseding DEC-163 and DEC-164); there is no confirmation
+     after it. So the action list is the warning: before any press, each offered action is
+     listed with what its press does (`opencode_pairing_offer_text`, one entry shared by both
+     surfaces). A link's entry says that it grants access to every OpenCode session on this
+     host, and names the managed sessions it cannot control, or says that they could not be
+     read. Revoking clients and disabling the route say how many managed sessions the restart
+     interrupts, how many of them are working, and which could not say. An action the service
+     would refuse now is listed with why. Stop is refused, with their number, while managed
+     sessions use the service: an open pane starts it again at once. The list is drawn from
+     `HostPairingService.offered` (one reading, one proposal per action), and each press
+     carries the state key of the proposal it was drawn from.
+  4. A press re-proposes its action and is refused `STALE_STATE` when the reading or the
+     sessions no longer match the key it carries; nothing runs. Otherwise it confirms under
+     the in-process and cross-process lock, which re-reads the current state, refuses a
+     changed state without claiming a key or mutating, then performs the provider operation
+     and re-reads its postcondition. After a restart each managed session is asked again, for
+     up to ten seconds, and one that does not answer is named. Telegram claims the press's
+     token first, so a redelivered press acts on nothing; a question button an older bot sent
+     (`pair.<action>.ask`) redraws the list and changes nothing. Leaving the console chooser
+     claims nothing and invokes nothing.
   5. A minted link is delivered once: one Telegram message apart from the live view with no
      edit/retry, or an ephemeral console modal with no snapshot, history, log or announcement.
      A local link's message is protected and barless. An internet link exists to reach a phone,
@@ -330,7 +338,7 @@ failure alert remains unclaimed.
   401. Stopping the process is **not** revocation: stored route, password and prior grants
   survive a later start. The product never runs `opencode service set password <value>` (a
   secret in argv), never starts a disabled service, never overrides a foreign listener or
-  unreadable state, never runs `opencode pair --remote --yes` without a fresh confirmation for that call,
+  unreadable state, never runs `opencode pair --remote --yes` without an owner press for that call,
   and never runs `opencode pair` against a private server for host pairing.
   Provider children get an allowlisted environment and bounded output; the recorded service
   password is only sent to a loopback URL and never copied or logged.
@@ -338,26 +346,28 @@ failure alert remains unclaimed.
   each accepted transition is confirmed by re-read; a failed remote attempt rolls back route
   and client credentials or reports that cleanup could not be verified; stopping does not
   claim revocation; revocation is distinct from stopping and from disabling the route.
-- **Side effects:** One confirmed shared-service operation or link mint; at most one link delivery. No change to the owner's OpenCode configuration apart from the explicit
+- **Side effects:** One shared-service operation or link mint per press; at most one link delivery. No change to the owner's OpenCode configuration apart from the explicit
   route/password operation performed, and no running session is moved to that service. A
   restart interrupts the sessions on it; their panes stay open and OpenCode continues their turns.
 - **Failure states and unavailable paths:** Disabled configuration, foreign listener, broken
   route, unreadable state, missing executable/service, lock busy, stale reading, managed sessions
   in use (Stop), an unreadable list of managed sessions (Stop, revoke, disable route),
-  unconfirmed action, provider mutation failure and cleanup failure each refuse by name without a
+  a press drawn from an older reading (`STALE_STATE`), provider mutation failure and cleanup failure each refuse by name without a
   false success. External internet reachability was not tested here;
   internet exposure is offered without the OD-11 check (DEC-164). A physical phone demo remains a
   separate owner-action item (OD-3).
 - **Retention:** No pairing code, link, password or token is stored by this project or written
   to logs/callbacks/snapshots; the console modal is memory-only. OpenCode itself keeps
   `service.json` and granted client state; the service's rotation changes its password. This
-  project keeps only ordinary idempotency rows for claimed confirmations.
-- **Confirmation and invariants:** Every mutating action, a local link mint included, requires a
-  fresh explicit confirmation naming its consequence; exposure requires a fresh confirmation every time; Cancel mutates nothing; stale/changed readings never
+  project keeps only ordinary idempotency rows for claimed presses.
+- **Confirmation and invariants:** Every action, a local link mint and an exposure included,
+  acts on one press (DEC-169), and its consequence is on the list before the press; an
+  exposure needs its own press every time; the adapter still refuses `pair(remote=True)`
+  without `confirmed=True`; leaving the chooser mutates nothing; stale/changed readings never
   proceed. Nothing here exposes a listener, copies a credential or claims reachability from a
   URL name.
 - **State ownership:** OpenCode owns its shared service configuration, route, password and
-  granted clients. This service owns only the reading, confirmation/handle state and the
+  granted clients. This service owns only the reading, the drawn proposals' state keys and the
   claimed action row; no separate copy of the service state is stored.
 - **Last verified:** 2026-12-17 against branch `opencode-parity-2026-12-14`; local
   unit/frontend/security/e2e suites and the isolated bubblewrap live scope, revocation and

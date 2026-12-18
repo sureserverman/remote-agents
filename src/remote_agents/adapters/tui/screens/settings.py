@@ -87,9 +87,6 @@ from remote_agents.adapters.tui.preferences import (
     read_theme,
 )
 from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
-from remote_agents.adapters.tui.screens.confirm import (
-    OpenCodePairingConfirmModal,
-)
 
 # From the dashboard rather than re-spelled here, and the direction of the import is what keeps
 # it honest: the dashboard draws the Codex *reading* on its limits pane, so that module owns the
@@ -117,12 +114,12 @@ from remote_agents.application.host_remote_control import (
     OPENCODE_PAIRING_STATE_NOTES,
     OPENCODE_PAIRING_TITLE,
     PairingAction,
+    PairingFailure,
     host_remote_control_directions,
-    opencode_pairing_actions,
-    opencode_pairing_confirm_label,
-    opencode_pairing_confirm_text,
     opencode_pairing_line,
+    opencode_pairing_refusal_text,
     opencode_pairing_result_text,
+    opencode_pairing_state_key,
 )
 from remote_agents.application.permission_presets import PERMISSION_TITLE, permission_label
 from remote_agents.application.provider_settings import (
@@ -905,7 +902,13 @@ class SettingsScreen(ChoiceScreen):
         await self.tui.set_host_remote_control(chosen, self)
 
     async def confirm_opencode_pairing(self) -> None:
-        """Choose and confirm one OpenCode host-pairing transition from this screen handler."""
+        """Choose one OpenCode host-pairing transition and act on it, from this screen handler.
+
+        The choice is the press (DEC-169, superseding DEC-163 and DEC-164): the chooser lists
+        what each action does before it is chosen. The action is then proposed afresh and held
+        against the state key of the proposal the chooser drew; a service or a set of sessions
+        that changed since is refused `STALE_STATE`, and nothing runs.
+        """
         pairing = self.services.backend.host_pairing
         if pairing is None or self.tui.busy:
             return
@@ -920,37 +923,30 @@ class SettingsScreen(ChoiceScreen):
                     f"{OPENCODE_PAIRING_TITLE} could not be read. Try refreshing Settings."
                 )
                 return
-            reading = self._opencode_pairing.value
-            actions = opencode_pairing_actions(reading)
-            if not actions:
+            reading, proposals = await pairing.offered()
+            if not proposals:
                 self.announce(
                     f"{opencode_pairing_line(reading)}. "
                     f"{OPENCODE_PAIRING_STATE_NOTES[reading.state]} "
                     f"{OPENCODE_PAIRING_SCOPE}"
                 )
                 return
-            action = await self.tui.ask_for_opencode_pairing_action(reading, actions)
+            drawn = {p.action: opencode_pairing_state_key(p) for p in proposals}
+            action = await self.tui.ask_for_opencode_pairing_action(reading, proposals)
             if action is None:
                 return
             proposal = await pairing.propose(action)
+            if opencode_pairing_state_key(proposal) != drawn.get(action):
+                self._opencode_pairing.value = proposal.reading
+                self._opencode_pairing.stale = False
+                self._draw_settings_rows()
+                self.announce(opencode_pairing_refusal_text(PairingFailure.STALE_STATE))
+                return
             if not proposal.allowed:
                 self._opencode_pairing.value = proposal.reading
                 self._opencode_pairing.stale = False
                 self._draw_settings_rows()
                 self.announce(opencode_pairing_result_text(proposal))
-                return
-            try:
-                confirmed = await self.tui.ask_to_confirm(
-                    OpenCodePairingConfirmModal(
-                        opencode_pairing_confirm_text(action, proposal.impact),
-                        opencode_pairing_confirm_label(action),
-                    )
-                )
-            except Exception as error:
-                _LOG.exception("the OpenCode pairing confirmation could not be shown")
-                self.announce(f"The confirmation could not be shown: {error} Nothing was changed.")
-                return
-            if not confirmed:
                 return
             try:
                 async with self.awaiting(f"Updating {OPENCODE_PAIRING_TITLE}…"):

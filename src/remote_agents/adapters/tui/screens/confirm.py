@@ -111,7 +111,7 @@ from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
@@ -129,8 +129,10 @@ from remote_agents.application.host_remote_control import (
     OPENCODE_PAIRING_STATE_NOTES,
     OPENCODE_PAIRING_TITLE,
     PairingAction,
-    opencode_pairing_confirm_label,
+    PairingProposal,
+    opencode_pairing_action_label,
     opencode_pairing_line,
+    opencode_pairing_offer_text,
     pairing_link_is_local,
 )
 from remote_agents.application.session_actions import (
@@ -409,49 +411,56 @@ class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):
         self.dismiss(None)
 
 
-class OpenCodePairingConfirmModal(ConfirmScreen):
-    """One guarded OpenCode pairing transition, with Cancel resting under the cursor.
-
-    Deliberately separate from `ALL_CONFIRMS`: every entry there is arranged by a session
-    detail row and a record policy, and this subject is the machine. It inherits the modal
-    and abort-first guarantees from `ConfirmScreen`, and is not baselined because its
-    question comes from the shared application text for each transition.
-    """
-
-    position = ""
-    confirm_key = "opencode-pairing-confirm"
-
-    def __init__(self, question: str, confirm_label: str) -> None:
-        super().__init__(question, confirm_label)
-
-
 class OpenCodePairingActionModal(ModalScreen[PairingAction | None]):
-    """Choose one OpenCode host-pairing action; the guarded ones confirm separately after."""
+    """Choose one OpenCode host-pairing action; the chosen row acts (DEC-169).
+
+    No confirmation follows the choice, so this list is the warning: above the rows it names
+    what each action's press does, and the sessions and working turns it interrupts, from
+    the proposals `HostPairingService.offered` drew (`opencode_pairing_offer_text`, the same
+    entry the bot lists, DEC-091). Cancel rests under the cursor, as everywhere in this file.
+    """
 
     position = ""
     abort_label = "Cancel"
 
     BINDINGS = [Binding("escape", "dismiss_action", "Cancel", show=False)]
 
-    def __init__(self, reading: PairingReading, actions: tuple[PairingAction, ...]) -> None:
+    #: The rows size first and the text takes what is left, scrolling. Six consequences run to
+    #: about forty lines at 80 columns, and drawn whole above the rows they pushed every row
+    #: off a 24-row terminal, Cancel included.
+    DEFAULT_CSS = """
+    OpenCodePairingActionModal #dialog { height: 100%; }
+    OpenCodePairingActionModal #status-scroll { height: 1fr; }
+    OpenCodePairingActionModal #status { height: auto; padding: 0 0 1 0; }
+    OpenCodePairingActionModal #choices { height: auto; max-height: 10; }
+    """
+
+    #: The rows take the keys, not the scrolling text above them: it comes first and can take
+    #: focus, and then Down and Enter scrolled the text and chose nothing.
+    AUTO_FOCUS = "#choices"
+
+    def __init__(self, reading: PairingReading, proposals: tuple[PairingProposal, ...]) -> None:
         super().__init__()
         self._reading = reading
-        self._actions = actions
+        self._proposals = proposals
 
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog"):
-            yield Static(
-                f"{opencode_pairing_line(self._reading)}\n"
-                f"{OPENCODE_PAIRING_STATE_NOTES[self._reading.state]}\n"
-                f"{OPENCODE_PAIRING_SCOPE}\n"
-                f"{OPENCODE_PAIRING_LOCAL_ONLY_NOTE}\n"
-                f"{OPENCODE_PAIRING_GRANT_NOTE}\nChoose an action.",
-                id="status",
-                markup=False,
-            )
+            with VerticalScroll(id="status-scroll"):
+                yield Static(
+                    f"{opencode_pairing_line(self._reading)}\n"
+                    f"{OPENCODE_PAIRING_STATE_NOTES[self._reading.state]}\n"
+                    f"{OPENCODE_PAIRING_SCOPE}\n"
+                    f"{OPENCODE_PAIRING_LOCAL_ONLY_NOTE}\n"
+                    f"{OPENCODE_PAIRING_GRANT_NOTE}\n"
+                    + "".join(f"{opencode_pairing_offer_text(p)}\n" for p in self._proposals)
+                    + "Choose an action; it runs at once.",
+                    id="status",
+                    markup=False,
+                )
             options = [Option(self.abort_label, id=_CANCEL)] + [
-                Option(opencode_pairing_confirm_label(action), id=action.value)
-                for action in self._actions
+                Option(opencode_pairing_action_label(p.action), id=p.action.value)
+                for p in self._proposals
             ]
             yield OptionList(*options, id="choices", markup=False)
 

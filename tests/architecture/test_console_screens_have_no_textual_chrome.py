@@ -63,7 +63,6 @@ from remote_agents.adapters.tui.screens.confirm import (
     HostPairingCodeModal,
     HostRemoteControlDirectionModal,
     OpenCodePairingActionModal,
-    OpenCodePairingConfirmModal,
     OpenCodePairingLinkModal,
 )
 from remote_agents.adapters.tui.screens.launch import ProjectsScreen
@@ -75,7 +74,11 @@ from remote_agents.adapters.tui.screens.schedule import (
     SchedulesScreen,
 )
 from remote_agents.adapters.tui.screens.sessions import SessionListingScreen
-from remote_agents.application.host_remote_control import PairingAction
+from remote_agents.application.host_remote_control import (
+    PairingAction,
+    PairingImpact,
+    PairingProposal,
+)
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.session_queue import QueueEntry
@@ -232,12 +235,18 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
     HostPairingCodeModal: lambda: HostPairingCodeModal(
         PairingCode(code="ABCD-1234", expires_at=datetime.now(UTC) + timedelta(minutes=5))
     ),
-    OpenCodePairingConfirmModal: lambda: OpenCodePairingConfirmModal(
-        "Expose this host?", "Expose and pair"
-    ),
     OpenCodePairingActionModal: lambda: OpenCodePairingActionModal(
         PairingReading(PairingState.SERVING, remote_route=False),
-        (PairingAction.PAIR_LOCAL, PairingAction.STOP_SERVICE),
+        tuple(
+            PairingProposal(
+                action,
+                PairingImpact(),
+                PairingReading(PairingState.SERVING, remote_route=False),
+                allowed=True,
+                refusal=None,
+            )
+            for action in (PairingAction.PAIR_LOCAL, PairingAction.STOP_SERVICE)
+        ),
     ),
     OpenCodePairingLinkModal: lambda: OpenCodePairingLinkModal(
         PairingLink("http://127.0.0.1:49374/auth/connect/snapshot-token"), remote=False

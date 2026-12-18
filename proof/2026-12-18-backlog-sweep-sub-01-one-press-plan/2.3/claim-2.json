@@ -1,0 +1,48 @@
+{
+ "baseline": {
+  "elapsed_s": 40.8,
+  "exit": 0,
+  "tail": "........................................................................ [ 24%]\n........................................................................ [ 48%]\n........................................................................ [ 72%]\n........................................................................ [ 97%]\n........                                                                 [100%]\n296 passed in 38.61s"
+ },
+ "break_patch": "diff --git a/src/remote_agents/adapters/telegram/service.py b/src/remote_agents/adapters/telegram/service.py\nindex 7f4e6ec9..b6286c32 100644\n--- a/src/remote_agents/adapters/telegram/service.py\n+++ b/src/remote_agents/adapters/telegram/service.py\n@@ -2011,7 +2011,7 @@ class PrivateBotBoundary:\n             return\n         chosen = PairingAction.PAIR_REMOTE if remote else PairingAction.PAIR_LOCAL\n         proposal = await pairing.propose(chosen)\n-        if snapshot != opencode_pairing_state_key(proposal):\n+        if False:\n             await self._render(\n                 query,\n                 _reply_arguments(\ndiff --git a/src/remote_agents/adapters/telegram/settings.py b/src/remote_agents/adapters/telegram/settings.py\nindex 30352862..787a744a 100644\n--- a/src/remote_agents/adapters/telegram/settings.py\n+++ b/src/remote_agents/adapters/telegram/settings.py\n@@ -386,7 +386,7 @@ class SettingsScreens(ScreenActions):\n         ):\n             return self._message(\"That action has already run.\")\n         proposal = await pairing.propose(chosen)\n-        if not snapshot or snapshot != opencode_pairing_state_key(proposal):\n+        if False:\n             return await self.pairing_reply(\n                 notice=opencode_pairing_refusal_text(PairingFailure.STALE_STATE)\n             )\ndiff --git a/src/remote_agents/adapters/tui/screens/settings.py b/src/remote_agents/adapters/tui/screens/settings.py\nindex 85cf6756..1b9d0eb9 100644\n--- a/src/remote_agents/adapters/tui/screens/settings.py\n+++ b/src/remote_agents/adapters/tui/screens/settings.py\n@@ -936,7 +936,7 @@ class SettingsScreen(ChoiceScreen):\n             if action is None:\n                 return\n             proposal = await pairing.propose(action)\n-            if opencode_pairing_state_key(proposal) != drawn.get(action):\n+            if False:\n                 self._opencode_pairing.value = proposal.reading\n                 self._opencode_pairing.stale = False\n                 self._draw_settings_rows()\n",
+ "build": null,
+ "created": "2026-12-18T22:15:08+00:00",
+ "fingerprint": "4b2acb945d8e219cde809fcabb3b203e5b2e01cde41a2058cfc3c746384c9366",
+ "index": 2,
+ "kind": "claim",
+ "named_break": "the key is dropped with the question",
+ "no_build_reason": "python package; nothing to build",
+ "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-18-backlog-sweep-sub-01-one-press-plan.md",
+ "red": {
+  "elapsed_s": 40.5,
+  "exit": 1,
+  "tail": "            assert LOCAL in rendered and \"local-only link\" in rendered\n            assert adapter.redeem(LOCAL) is True\n            await pilot.press(\"escape\")\n            await asyncio.wait_for(opening, timeout=5)\n            await pilot.pause()\n    \n            assert not any(\"auth/connect\" in item[\"text\"] for item in sent)\n            await bot.callback(chat.press(_token(chat.messages[anchor], \"Mint local-only link\")), None)\n            links = [item for item in sent if \"auth/connect\" in item[\"text\"]]\n            assert len(links) == 1\n            assert LOCAL in links[0][\"text\"]\n            assert \"local-only link\" in _plain(links[0][\"text\"])\n            assert \"phone pairing link\" not in _plain(links[0][\"text\"])\n            assert adapter.redeem(LOCAL) is True\n    \n            # Concurrent status change: the TUI choice was drawn from the old reading, so it is\n            # stale and changes nothing.\n            opening = await _open_action(\n                app,\n                pilot,\n                PairingAction.STOP_SERVICE,\n                lambda _listed: adapter.mutate(\n                    _reading(PairingState.STOPPED, availability=ServiceAvailability.STOPPED)\n                ),\n            )\n            await asyncio.wait_for(opening, timeout=5)\n            await pilot.pause()\n            assert \"disable\" not in adapter.calls\n>           assert any(\"changed since this screen was drawn\" in m for m in announcements(app))\nE           assert False\nE            +  where False = any(<generator object test_one_status_confirm_redeem_and_revoke_journey_through_both_surfaces.<locals>.<genexpr> at 0x73487a73f6b0>)\n\ntests/e2e/test_stage4_pairing_journey.py:349: AssertionError\n=========================== short test summary info ============================\nFAILED tests/frontend_contract/test_opencode_pairing_surfaces.py::test_a_console_choice_drawn_from_an_older_reading_runs_nothing\nFAILED tests/unit/adapters/telegram/test_pair_command.py::test_a_stale_press_never_runs_even_when_the_action_remains_allowed\nFAILED tests/unit/adapters/telegram/test_pair_command.py::test_a_local_link_whose_list_went_stale_is_not_minted\nFAILED tests/unit/adapters/telegram/test_pair_command.py::test_an_entry_listed_as_unavailable_does_not_act_once_it_becomes_allowed\nFAILED tests/e2e/test_stage4_pairing_journey.py::test_one_status_confirm_redeem_and_revoke_journey_through_both_surfaces\n5 failed, 291 passed in 38.26s"
+ },
+ "schema": 2,
+ "shell": "bash",
+ "task": "2.3",
+ "test": "uv run --locked pytest -q tests/architecture/test_only_a_stop_is_confirmed.py tests/frontend_contract/test_one_press_acts.py tests/frontend_contract/test_opencode_pairing_surfaces.py tests/unit/adapters/telegram/test_pair_command.py tests/unit/application/test_host_remote_control_service.py tests/unit/adapters/agents/opencode/test_pairing.py tests/unit/adapters/tui/test_tui_host_remote_control.py tests/security/test_pairing_code_is_never_persisted_or_logged.py tests/e2e/test_stage4_pairing_journey.py tests/contract/test_opencode_control_docs.py",
+ "text": "a press that carries an older state key is refused `STALE_STATE` and changes nothing (red if the key is dropped with the question)",
+ "touched": [
+  "src/remote_agents/adapters/telegram/service.py",
+  "src/remote_agents/adapters/telegram/settings.py",
+  "src/remote_agents/adapters/tui/screens/settings.py"
+ ],
+ "touched_blobs": {
+  "src/remote_agents/adapters/telegram/service.py": "7f4e6ec92e99d1fb9c6ad37776932c54f5d2b96b",
+  "src/remote_agents/adapters/telegram/settings.py": "303528627aab9c97095a3da1163c52a900f03f47",
+  "src/remote_agents/adapters/tui/screens/settings.py": "85cf6756a9ae9c2af0689c7003a6c86f0ad5c998"
+ },
+ "witness_blobs": {
+  "tests/architecture/test_only_a_stop_is_confirmed.py": "fe9e410c03a827ab206a72b326418149bff7c66c",
+  "tests/contract/test_opencode_control_docs.py": "5b54f74ad520007a54dccd1dfcd9814e0567d36c",
+  "tests/e2e/test_stage4_pairing_journey.py": "ba388e2de55584feeb2a7d5be2d4c1f372f5dcd7",
+  "tests/frontend_contract/test_one_press_acts.py": "5b2e62b2511499215093484d361e2f472adf3182",
+  "tests/frontend_contract/test_opencode_pairing_surfaces.py": "54958c735c742c853fa33c1e9342abfbb23cd424",
+  "tests/security/test_pairing_code_is_never_persisted_or_logged.py": "0f1bdd70ed927903e211425dbdb9166831fb39ff",
+  "tests/unit/adapters/agents/opencode/test_pairing.py": "f13f9225b5d52d41e53d0b7d5355fc9adc83f511",
+  "tests/unit/adapters/telegram/test_pair_command.py": "e935e06b6f40b582f28ee0d3142151e1b9273ca1",
+  "tests/unit/adapters/tui/test_tui_host_remote_control.py": "2bfb48c5dd76479558070bf1e1ed4ef5c3b7c7ba",
+  "tests/unit/application/test_host_remote_control_service.py": "6a2f35c838c393eda0415ad26b39e19a81ec14ae"
+ }
+}

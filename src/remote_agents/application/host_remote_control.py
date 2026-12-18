@@ -547,8 +547,14 @@ def _signature(reading: PairingReading, use: ServiceUse | None) -> tuple[object,
 
 
 def opencode_pairing_state_key(proposal: PairingProposal) -> str:
-    """Opaque stable key for one proposal, so a Telegram confirmation can detect staleness."""
-    drawn = repr(_signature(proposal.reading, proposal.use))
+    """Opaque stable key for one drawn proposal, so a press can detect staleness.
+
+    It covers whether the action was allowed, and why not, as well as the reading and its
+    sessions. An entry drawn as "not available now" says why instead of what its press does,
+    so a press on it must not act once it becomes allowed -- the cleanup check can turn
+    true without the reading changing -- but redraw the list, where the consequence is said.
+    """
+    drawn = repr((_signature(proposal.reading, proposal.use), proposal.allowed, proposal.refusal))
     return hashlib.sha256(drawn.encode("utf-8")).hexdigest()[:24]
 
 
@@ -607,7 +613,7 @@ _INTERRUPTS = frozenset(
 
 
 class HostPairingService:
-    """Coordinate OpenCode's host pairing with claims, freshness and explicit confirmation.
+    """Coordinate OpenCode's host pairing with claims, freshness and one owner press each.
 
     Reads are unlocked and fail closed to an UNREADABLE reading. A proposal is read-only; a
     confirmation re-reads the current state, refuses a proposal whose reading went stale, and
@@ -653,6 +659,34 @@ class HostPairingService:
             else None
         )
         return self._proposal(action, reading, await self._concerned(action, reading), cleanup)
+
+    async def offered(self) -> tuple[PairingReading, tuple[PairingProposal, ...]]:
+        """One reading, and a proposal for every action the policy offers on it.
+
+        What an action list is drawn from: each action acts on its one press (DEC-169), so
+        the list must already say what each costs, counts included, and each proposal's
+        `opencode_pairing_state_key` is what that press is later checked against. Read once:
+        the reading, the cleanup check and each kind of service use are shared by every
+        proposal rather than read again per action.
+        """
+        reading = await self.reading()
+        actions = opencode_pairing_actions(reading)
+        cleanup = (
+            await self._cleanup_ready()
+            if any(a in {PairingAction.PAIR_REMOTE, PairingAction.REVOKE_CLIENTS} for a in actions)
+            else None
+        )
+        uses: dict[str, ServiceUse | None] = {}
+        proposals: list[PairingProposal] = []
+        for action in actions:
+            kind = "grants" if action in _GRANTS else "interrupts" if action in _INTERRUPTS else ""
+            if kind not in uses:
+                uses[kind] = await self._concerned(action, reading)
+            needs_cleanup = action in {PairingAction.PAIR_REMOTE, PairingAction.REVOKE_CLIENTS}
+            proposals.append(
+                self._proposal(action, reading, uses[kind], cleanup if needs_cleanup else None)
+            )
+        return reading, tuple(proposals)
 
     async def _concerned(self, action: PairingAction, reading: PairingReading) -> ServiceUse | None:
         """Who this transition interrupts, or who a link it grants cannot reach.
@@ -772,12 +806,14 @@ class HostPairingService:
         idempotency_key: str,
         confirmed: bool,
     ) -> PairingOutcome:
-        """Apply a proposed transition only after a fresh explicit confirmation.
+        """Apply a proposed transition for one owner press.
 
+        `confirmed=True` is that press: since DEC-169 no question stands between the action
+        list and this call, and the list drawn from `offered` carried the warning instead.
         `confirmed=False` is Cancel: it returns NOT_CONFIRMED without reading, claiming or
         mutating. A proposal whose reading or whose sessions no longer match is STALE_STATE and
-        mutates nothing. Every remote exposure needs this fresh confirmation on each call, even when
-        the route was already configured by a previous pairing.
+        mutates nothing. Every remote exposure needs its own press on each call, even when the
+        route was already configured by a previous pairing.
         """
         if not confirmed:
             return PairingOutcome(
@@ -945,7 +981,7 @@ class HostPairingService:
 
 def _use_refusal(action: PairingAction, use: ServiceUse | None) -> PairingFailure | None:
     if action in _GRANTS:
-        return None  # It interrupts nobody, and the confirmation says what it could not read.
+        return None  # It interrupts nobody, and the action list says what it could not read.
     if use is None:
         return PairingFailure.UNREADABLE_STATE
     if action is PairingAction.STOP_SERVICE and use.sessions:
@@ -1023,58 +1059,57 @@ OPENCODE_PAIRING_GRANT_NOTE = (
     "ended only by revoking paired clients (rotating the service password)."
 )
 
-OPENCODE_PAIRING_LOCAL_CONFIRM = (
-    "Mint a pairing link?\n"
-    "A client paired with it can see every OpenCode session on this host, and can answer "
-    "approvals and send prompts in each one on the shared service, managed sessions included. "
-    "The link expires in five minutes, but a paired client keeps access for about 400 days. "
-    "Only revoking paired clients ends it."
+#: What each action does, said in the action list before the press: every action acts on its
+#: one press (DEC-169, superseding DEC-163 and DEC-164), so this is the only warning there is.
+#: Both surfaces draw it from here (DEC-091). The wording is what each confirmation asked,
+#: restated as what the press does.
+OPENCODE_PAIRING_LOCAL_CONSEQUENCE = (
+    "Mints a pairing link. A client paired with it can see every OpenCode session on this "
+    "host, and can answer approvals and send prompts in each one on the shared service, "
+    "managed sessions included. The link expires in five minutes, but a paired client keeps "
+    "access for about 400 days. Only revoking paired clients ends it."
 )
 
-OPENCODE_PAIRING_EXPOSURE_CONFIRM = (
-    "Expose this host to the internet?\n"
-    "The pairing link works through OpenCode's tunnel. Anyone who opens it can drive every "
-    "session the shared OpenCode service owns. The link expires in five minutes, but a paired "
-    "client keeps access for about 400 days and stopping the service does not revoke it. "
-    "Disable the remote route and revoke paired clients to end it."
+OPENCODE_PAIRING_EXPOSURE_CONSEQUENCE = (
+    "Exposes this host to the internet. The pairing link works through OpenCode's tunnel. "
+    "Anyone who opens it can drive every session the shared OpenCode service owns. The link "
+    "expires in five minutes, but a paired client keeps access for about 400 days and "
+    "stopping the service does not revoke it. Disable the remote route and revoke paired "
+    "clients to end it."
 )
 
-OPENCODE_PAIRING_START_CONFIRM = (
-    "Start the shared OpenCode service?\n"
-    "This starts the machine-wide background service that new managed sessions and host "
-    "pairing use. It does not move a session that already runs on a private server, and it "
-    "never overrides a disabled configuration."
+OPENCODE_PAIRING_START_CONSEQUENCE = (
+    "Starts the machine-wide background service that new managed sessions and host pairing "
+    "use. It does not move a session that already runs on a private server, and it never "
+    "overrides a disabled configuration."
 )
 
-OPENCODE_PAIRING_STOP_CONFIRM = (
-    "Stop the shared OpenCode service?\n"
-    "Sessions attached to the shared service lose their connection and paired clients are "
-    "disconnected. This does not revoke access already granted: a paired client can reconnect "
-    "after the service starts again. The stored remote route is kept."
+OPENCODE_PAIRING_STOP_CONSEQUENCE = (
+    "Stops the shared service. Sessions attached to it lose their connection and paired "
+    "clients are disconnected. This does not revoke access already granted: a paired client "
+    "can reconnect after the service starts again. The stored remote route is kept."
 )
 
-OPENCODE_PAIRING_DISABLE_ROUTE_CONFIRM = (
-    "Disable the remote access route?\n"
-    "This removes the stored remote route (and restarts a running shared service so a live "
-    "tunnel closes). Local pairing still works; already granted clients are not revoked."
+OPENCODE_PAIRING_DISABLE_ROUTE_CONSEQUENCE = (
+    "Removes the stored remote route (and restarts a running shared service so a live tunnel "
+    "closes). Local pairing still works; already granted clients are not revoked."
 )
 
-OPENCODE_PAIRING_REVOKE_CONFIRM = (
-    "Revoke paired clients?\n"
-    "This rotates the shared service password and restarts a running service. Every previously "
+OPENCODE_PAIRING_REVOKE_CONSEQUENCE = (
+    "Rotates the shared service password and restarts a running service. Every previously "
     "granted pairing token stops working; session history is kept."
 )
 
-_OPENCODE_CONFIRM_TEXT: dict[PairingAction, str] = {
-    PairingAction.PAIR_LOCAL: OPENCODE_PAIRING_LOCAL_CONFIRM,
-    PairingAction.PAIR_REMOTE: OPENCODE_PAIRING_EXPOSURE_CONFIRM,
-    PairingAction.START_SERVICE: OPENCODE_PAIRING_START_CONFIRM,
-    PairingAction.STOP_SERVICE: OPENCODE_PAIRING_STOP_CONFIRM,
-    PairingAction.DISABLE_ROUTE: OPENCODE_PAIRING_DISABLE_ROUTE_CONFIRM,
-    PairingAction.REVOKE_CLIENTS: OPENCODE_PAIRING_REVOKE_CONFIRM,
+_OPENCODE_CONSEQUENCES: dict[PairingAction, str] = {
+    PairingAction.PAIR_LOCAL: OPENCODE_PAIRING_LOCAL_CONSEQUENCE,
+    PairingAction.PAIR_REMOTE: OPENCODE_PAIRING_EXPOSURE_CONSEQUENCE,
+    PairingAction.START_SERVICE: OPENCODE_PAIRING_START_CONSEQUENCE,
+    PairingAction.STOP_SERVICE: OPENCODE_PAIRING_STOP_CONSEQUENCE,
+    PairingAction.DISABLE_ROUTE: OPENCODE_PAIRING_DISABLE_ROUTE_CONSEQUENCE,
+    PairingAction.REVOKE_CLIENTS: OPENCODE_PAIRING_REVOKE_CONSEQUENCE,
 }
 
-_OPENCODE_CONFIRM_LABELS: dict[PairingAction, str] = {
+_OPENCODE_ACTION_LABELS: dict[PairingAction, str] = {
     PairingAction.PAIR_LOCAL: "Mint local-only link",
     PairingAction.PAIR_REMOTE: "Expose and pair",
     PairingAction.START_SERVICE: "Start shared service",
@@ -1153,14 +1188,39 @@ def opencode_pairing_actions(reading: PairingReading | None) -> tuple[PairingAct
     return tuple(actions)
 
 
-def opencode_pairing_confirm_text(action: PairingAction, impact: PairingImpact) -> str:
-    """The exact confirmation question for a transition, every one of which has one."""
-    question = _OPENCODE_CONFIRM_TEXT[action]
+def opencode_pairing_consequence_text(action: PairingAction, impact: PairingImpact) -> str:
+    """What one press of a transition does, with whom it interrupts or cannot reach."""
+    said = _OPENCODE_CONSEQUENCES[action]
     if action in _GRANTS:
-        return "\n".join(filter(None, (question, _out_of_reach(impact))))
+        return " ".join(filter(None, (said, _out_of_reach(impact))))
     if action not in _INTERRUPTS or not impact.interrupts_shared_service:
-        return question
-    return f"{question}\n{_interruption(impact)}"
+        return said
+    return f"{said} {_interruption(impact)}"
+
+
+def opencode_pairing_offer_text(proposal: PairingProposal) -> str:
+    """One entry of the action list, drawn before the press (DEC-169): the action's label and
+    what its press does, counts included -- or, for one the service would refuse now, why.
+
+    Both surfaces draw the list from this, so the warning reads the same on each (DEC-091).
+    """
+    label = _OPENCODE_ACTION_LABELS[proposal.action]
+    if not proposal.allowed:
+        return f"{label}: not available now. {opencode_pairing_result_text(proposal)}"
+    return f"{label}: {opencode_pairing_consequence_text(proposal.action, proposal.impact)}"
+
+
+#: How many session names one entry of the action list spells out before it counts the rest.
+#: The list is one Telegram message, capped at 4,096 characters, and every name is spelled in
+#: up to two entries (both links) -- uncapped, a host with many sessions stopped the pairing
+#: screen rendering at all.
+_NAMES_SHOWN = 5
+
+
+def _named(names: Sequence[str]) -> str:
+    shown = ", ".join(names[:_NAMES_SHOWN])
+    rest = len(names) - _NAMES_SHOWN
+    return shown if rest <= 0 else f"{shown} and {rest} more"
 
 
 def _out_of_reach(impact: PairingImpact) -> str:
@@ -1170,7 +1230,7 @@ def _out_of_reach(impact: PairingImpact) -> str:
         return ""
     return (
         "A paired client cannot control these managed sessions, because they do not run on the "
-        f"shared service: {', '.join(impact.out_of_reach)}."
+        f"shared service: {_named(impact.out_of_reach)}."
     )
 
 
@@ -1185,7 +1245,7 @@ def _interruption(impact: PairingImpact) -> str:
     turns = impact.running_turns
     working = "none" if not turns else str(turns)
     unread = (
-        f" Whether these are working could not be read: {', '.join(impact.unanswered)}."
+        f" Whether these are working could not be read: {_named(impact.unanswered)}."
         if impact.unanswered
         else ""
     )
@@ -1210,15 +1270,15 @@ def opencode_pairing_result_text(result: PairingProposal | PairingOutcome) -> st
     if isinstance(result, PairingOutcome) and result.not_back:
         left = (
             "These sessions did not answer afterwards: "
-            f"{', '.join(result.not_back)}. Open them to check."
+            f"{_named(result.not_back)}. Open them to check."
         )
         said = f"{said} {left}".strip()
     return said
 
 
-def opencode_pairing_confirm_label(action: PairingAction) -> str:
-    """The confirming row/button's label, shared so the two surfaces cannot drift."""
-    return _OPENCODE_CONFIRM_LABELS[action]
+def opencode_pairing_action_label(action: PairingAction) -> str:
+    """The action's row/button label, shared so the two surfaces cannot drift."""
+    return _OPENCODE_ACTION_LABELS[action]
 
 
 def opencode_pairing_refusal_text(failure: PairingFailure | None) -> str:

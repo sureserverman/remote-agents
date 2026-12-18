@@ -170,12 +170,13 @@ async def test_three_presses_of_the_claude_row_walk_the_cycle_and_come_home() ->
 
 
 async def test_the_codex_row_hands_the_owner_to_the_host_screen_it_already_had() -> None:
-    """Two presses after the row, because the host screen confirms before it acts.
+    """One press after the row: the host screen's direction acts on its press (DEC-169), and
+    its caution is on the screen before it.
 
-    Nothing here is new behaviour: the row is a door, and what is behind it is the shipped
-    `/remote` screen with its own directions and its own caution (DEC-071 keeps the two
-    vocabularies apart). What this pins is that the door opens onto that screen rather than
-    onto a second toggle minted for Settings.
+    The row is a door, and what is behind it is the shipped `/remote` screen with its own
+    directions and its own caution (DEC-071 keeps the two vocabularies apart). What this pins
+    is that the door opens onto that screen rather than onto a second toggle minted for
+    Settings.
     """
     claude = FakeClaudeDefault(RemoteControlDefault.ON)
     codex = FakeHostRemoteControl(HostConnection.DISABLED)
@@ -188,8 +189,8 @@ async def test_the_codex_row_hands_the_owner_to_the_host_screen_it_already_had()
     codex_row = _row(chat.messages[anchor], HOST_REMOTE_CONTROL_TITLE)
     await boundary.callback(chat.press(codex_row), None)
     assert ON in _labels(chat.messages[anchor]), _labels(chat.messages[anchor])
-    await boundary.callback(chat.press(_button(chat.messages[anchor], ON)), None)
-    assert codex.calls.count("set_state:active") == 0, "the direction press asks first"
+    assert "daemon restarts" in chat.messages[anchor].text, "the caution precedes the press"
+    assert codex.calls.count("set_state:active") == 0, "opening the screen acts on nothing"
     await boundary.callback(chat.press(_button(chat.messages[anchor], ON)), None)
 
     assert codex.connection is HostConnection.CONNECTED

@@ -10,6 +10,7 @@ earlier pairing, and cancelling either confirmation changes nothing.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from html import unescape
 
 import pytest
@@ -25,7 +26,6 @@ from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens.confirm import (
     OpenCodePairingActionModal,
-    OpenCodePairingConfirmModal,
     OpenCodePairingLinkModal,
 )
 from remote_agents.adapters.tui.screens.dashboard import SETTINGS_KEY
@@ -35,12 +35,12 @@ from remote_agents.application.host_remote_control import (
     OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
     OPENCODE_PAIRING_SCOPE,
     OPENCODE_PAIRING_STATE_NOTES,
-    OPENCODE_PAIRING_STOP_CONFIRM,
+    OPENCODE_PAIRING_STOP_CONSEQUENCE,
     OPENCODE_PAIRING_TITLE,
     PairingAction,
     PairingImpact,
+    opencode_pairing_action_label,
     opencode_pairing_actions,
-    opencode_pairing_confirm_label,
     opencode_pairing_line,
 )
 from remote_agents.application.profiles import ProfileAvailability
@@ -229,7 +229,7 @@ async def test_both_surfaces_show_the_same_status_reachability_scope_and_actions
     assert OPENCODE_PAIRING_STATE_NOTES[reading.state] in text, surface
     assert OPENCODE_PAIRING_SCOPE in text, surface
     expected_actions = [
-        opencode_pairing_confirm_label(action) for action in opencode_pairing_actions(reading)
+        opencode_pairing_action_label(action) for action in opencode_pairing_actions(reading)
     ]
     assert labels == expected_actions, (surface, labels, expected_actions)
 
@@ -253,10 +253,10 @@ async def test_remote_exposure_is_withheld_while_local_pairing_and_revocation_re
     text, labels = await facts(pairing)
 
     assert OPENCODE_PAIRING_GRANT_NOTE in text, surface
-    assert opencode_pairing_confirm_label(PairingAction.PAIR_REMOTE) not in labels, surface
-    assert opencode_pairing_confirm_label(PairingAction.PAIR_LOCAL) in labels, surface
-    assert opencode_pairing_confirm_label(PairingAction.STOP_SERVICE) in labels, surface
-    assert opencode_pairing_confirm_label(PairingAction.REVOKE_CLIENTS) in labels, surface
+    assert opencode_pairing_action_label(PairingAction.PAIR_REMOTE) not in labels, surface
+    assert opencode_pairing_action_label(PairingAction.PAIR_LOCAL) in labels, surface
+    assert opencode_pairing_action_label(PairingAction.STOP_SERVICE) in labels, surface
+    assert opencode_pairing_action_label(PairingAction.REVOKE_CLIENTS) in labels, surface
     assert not any(isinstance(call, tuple) and call[0] == "pair" for call in pairing.calls)
 
 
@@ -266,25 +266,21 @@ async def test_remote_exposure_is_offered_on_both_surfaces_by_default(surface: s
     pairing = FakeHostPairingService(_reading(route=RemoteRouteState.CONFIGURED))
     _text, labels = await facts(pairing)
 
-    assert opencode_pairing_confirm_label(PairingAction.PAIR_REMOTE) in labels, surface
-    assert opencode_pairing_confirm_label(PairingAction.PAIR_LOCAL) in labels, surface
+    assert opencode_pairing_action_label(PairingAction.PAIR_REMOTE) in labels, surface
+    assert opencode_pairing_action_label(PairingAction.PAIR_LOCAL) in labels, surface
     assert not any(isinstance(call, tuple) and call[0] == "pair" for call in pairing.calls)
 
 
-async def test_both_surfaces_confirm_stop_and_label_a_local_link_only() -> None:
+async def test_both_surfaces_list_what_stop_does_and_label_a_local_link_only() -> None:
     pairing = FakeHostPairingService(_reading())
-    chat, anchor, sent = await _telegram_press(pairing, "Stop shared service")
-    assert OPENCODE_PAIRING_STOP_CONFIRM.splitlines()[0] in _plain(chat.messages[anchor].text)
-    chat, anchor, sent = await _telegram_press(pairing, "Stop shared service", "Cancel")
-    assert opencode_pairing_line(pairing.current) in _plain(chat.messages[anchor].text)
+    chat, anchor, sent = await _telegram_press(pairing)
+    assert OPENCODE_PAIRING_STOP_CONSEQUENCE in _plain(chat.messages[anchor].text)
     assert not _confirmed(pairing) and _links(sent) == []
 
     local_pairing = FakeHostPairingService(_reading())
-    chat, anchor, sent = await _telegram_press(
-        local_pairing, "Mint local-only link", "Mint local-only link"
-    )
+    chat, anchor, sent = await _telegram_press(local_pairing, "Mint local-only link")
     links = [item for item in sent if "auth/connect" in item["text"]]
-    assert len(links) == 1
+    assert len(links) == 1, "one press, one link"
     text = _plain(links[0]["text"])
     assert local_pairing.local_link in text
     assert "local-only link" in text
@@ -299,10 +295,7 @@ async def test_both_surfaces_confirm_stop_and_label_a_local_link_only() -> None:
         await pilot.press(SETTINGS_KEY)
         await pilot.pause()
         pressing = asyncio.create_task(app.screen.confirm_opencode_pairing())
-        for _ in range(100):
-            await pilot.pause()
-            if isinstance(app.screen, OpenCodePairingActionModal):
-                break
+        await _until_screen(app, pilot, OpenCodePairingActionModal)
         action_options = app.screen.query_one("#choices", OptionList)
         action_target = next(
             i
@@ -313,14 +306,7 @@ async def test_both_surfaces_confirm_stop_and_label_a_local_link_only() -> None:
             await pilot.press("down")
             await pilot.pause()
         await pilot.press("enter")
-        await _until_screen(app, pilot, OpenCodePairingConfirmModal)
-        await pilot.press("down")
-        await pilot.press("enter")
-        for _ in range(100):
-            await pilot.pause()
-            if isinstance(app.screen, OpenCodePairingLinkModal):
-                break
-        assert isinstance(app.screen, OpenCodePairingLinkModal)
+        await _until_screen(app, pilot, OpenCodePairingLinkModal)
         rendered = app.screen.rendered_link()
         assert tui_pairing.local_link in rendered
         assert "local-only link" in rendered
@@ -341,16 +327,13 @@ async def _until_screen(app, pilot, kind) -> None:
     raise AssertionError(f"never reached {kind.__name__}")
 
 
-async def _asked_on_telegram(pairing: FakeHostPairingService) -> str:
-    chat, anchor, sent = await _telegram_press(pairing, "Mint local-only link")
-    asked = _plain(chat.messages[anchor].text)
+async def _listed_on_telegram(pairing: FakeHostPairingService) -> str:
+    chat, anchor, sent = await _telegram_press(pairing)
     assert not _confirmed(pairing) and _links(sent) == []
-    _chat, _anchor, sent = await _telegram_press(pairing, "Mint local-only link", "Cancel")
-    assert _links(sent) == []
-    return asked
+    return _plain(chat.messages[anchor].text)
 
 
-async def _asked_in_the_tui(pairing: FakeHostPairingService) -> str:
+async def _listed_in_the_tui(pairing: FakeHostPairingService) -> str:
     app = RemoteAgentsTui(_tui_context(pairing))
     async with app.run_test() as pilot:
         await pilot.pause()
@@ -358,27 +341,112 @@ async def _asked_in_the_tui(pairing: FakeHostPairingService) -> str:
         await pilot.pause()
         pressing = asyncio.create_task(app.screen.confirm_opencode_pairing())
         await _until_screen(app, pilot, OpenCodePairingActionModal)
-        app.screen.dismiss(PairingAction.PAIR_LOCAL)
-        await _until_screen(app, pilot, OpenCodePairingConfirmModal)
-        asked = app.screen._question
+        listed = str(app.screen.query_one("#status", Static).content)
         assert not _confirmed(pairing)
-        # Enter on the resting choice, which is Cancel.
-        await pilot.press("enter")
+        await pilot.press("escape")
         await asyncio.wait_for(pressing, timeout=5)
         await pilot.pause()
         assert not isinstance(app.screen, OpenCodePairingLinkModal)
-    return asked
+    return listed
 
 
-@pytest.mark.parametrize(
-    "surface,asked", surface_pairs(telegram=_asked_on_telegram, tui=_asked_in_the_tui)
-)
-async def test_both_surfaces_say_what_a_link_grants_before_one_exists(surface: str, asked) -> None:
+LISTED = surface_pairs(telegram=_listed_on_telegram, tui=_listed_in_the_tui)
+
+
+@pytest.mark.parametrize("surface,listed", LISTED)
+async def test_both_surfaces_say_what_a_link_grants_before_one_exists(surface: str, listed) -> None:
     pairing = FakeHostPairingService(_reading())
     pairing.impact = PairingImpact(out_of_reach=("demo - opencode - #1",))
 
-    said = await asked(pairing)
+    said = await listed(pairing)
 
     assert "every OpenCode session on this host" in said, surface
     assert "demo - opencode - #1" in said, surface
-    assert not _confirmed(pairing), "Cancel minted a link"
+    assert not _confirmed(pairing), "leaving the list minted a link"
+
+
+@pytest.mark.parametrize("surface,listed", LISTED)
+async def test_both_surfaces_list_the_interrupted_sessions_and_turns_before_any_press(
+    surface: str, listed
+) -> None:
+    """The counts are on the list, not only in the result (DEC-169: no question follows)."""
+    pairing = FakeHostPairingService(_reading(route=RemoteRouteState.CONFIGURED))
+    pairing.impact = PairingImpact(
+        interrupts_shared_service=True, managed_sessions=2, running_turns=1
+    )
+
+    said = " ".join((await listed(pairing)).split())
+
+    assert "2 managed sessions use it, and 1 of them is working" in said, (surface, said)
+    assert not _confirmed(pairing)
+
+
+_FOR_ACTION = {
+    PairingAction.START_SERVICE: _reading(
+        PairingState.STOPPED, availability=ServiceAvailability.STOPPED
+    ),
+    PairingAction.STOP_SERVICE: _reading(),
+    PairingAction.PAIR_LOCAL: _reading(),
+    PairingAction.PAIR_REMOTE: _reading(),
+    PairingAction.DISABLE_ROUTE: _reading(route=RemoteRouteState.CONFIGURED),
+    PairingAction.REVOKE_CLIENTS: _reading(),
+}
+
+
+async def _telegram_one_press(pairing, action: PairingAction) -> None:
+    await _telegram_press(pairing, opencode_pairing_action_label(action))
+
+
+async def _tui_one_press(pairing, action: PairingAction) -> None:
+    app = RemoteAgentsTui(_tui_context(pairing))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press(SETTINGS_KEY)
+        await pilot.pause()
+        pressing = asyncio.create_task(app.screen.confirm_opencode_pairing())
+        await _until_screen(app, pilot, OpenCodePairingActionModal)
+        app.screen.dismiss(action)
+        for _ in range(100):
+            await pilot.pause()
+            if _confirmed(pairing):
+                break
+        if isinstance(app.screen, OpenCodePairingLinkModal):
+            await pilot.press("escape")
+        await asyncio.wait_for(pressing, timeout=5)
+
+
+@pytest.mark.parametrize(
+    "surface,press", surface_pairs(telegram=_telegram_one_press, tui=_tui_one_press)
+)
+@pytest.mark.parametrize("action", list(PairingAction), ids=lambda a: a.value)
+async def test_each_action_runs_on_one_press_on_both_surfaces(
+    surface: str, press, action: PairingAction
+) -> None:
+    pairing = FakeHostPairingService(_FOR_ACTION[action])
+    assert action in opencode_pairing_actions(pairing.current)
+
+    await press(pairing, action)
+
+    confirms = [c for c in pairing.calls if isinstance(c, tuple) and c[0] == "confirm"]
+    assert confirms == [("confirm", action, True)], (surface, pairing.calls)
+
+
+async def test_a_console_choice_drawn_from_an_older_reading_runs_nothing() -> None:
+    """The console's press is held against the key its chooser drew (red if dropped)."""
+    pairing = FakeHostPairingService(_reading())
+    app = RemoteAgentsTui(_tui_context(pairing))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press(SETTINGS_KEY)
+        await pilot.pause()
+        pressing = asyncio.create_task(app.screen.confirm_opencode_pairing())
+        await _until_screen(app, pilot, OpenCodePairingActionModal)
+        identity = pairing.current.identity
+        assert identity is not None
+        pairing.current = replace(pairing.current, identity=replace(identity, pid=identity.pid + 1))
+        app.screen.dismiss(PairingAction.REVOKE_CLIENTS)
+        await asyncio.wait_for(pressing, timeout=5)
+        await pilot.pause()
+        said = announcements(app)
+    assert not _confirmed(pairing), pairing.calls
+    assert any("changed since this screen was drawn" in line for line in said), said

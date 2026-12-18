@@ -40,7 +40,8 @@ from remote_agents.application.host_remote_control import (
     ServiceUse,
     SharedServiceUse,
     opencode_pairing_actions,
-    opencode_pairing_confirm_text,
+    opencode_pairing_consequence_text,
+    opencode_pairing_offer_text,
     opencode_pairing_result_text,
     opencode_pairing_state_key,
 )
@@ -1121,7 +1122,7 @@ async def test_a_session_that_cannot_say_whether_it_works_is_named_and_blocks_no
     service, _ = _pairing_service(fake, use=FakeUse(ServiceUse((_A, _B), unknown=(_B,))))
 
     proposal = await service.propose(action)
-    said = opencode_pairing_confirm_text(action, proposal.impact)
+    said = opencode_pairing_consequence_text(action, proposal.impact)
     outcome = await service.confirm(proposal, idempotency_key="k", confirmed=True)
 
     assert "2 managed sessions" in said and "none of them is known to be working" in said
@@ -1138,7 +1139,7 @@ async def test_a_restart_is_confirmed_with_both_counts(action: PairingAction) ->
 
     proposal = await service.propose(action)
     assert (proposal.impact.managed_sessions, proposal.impact.running_turns) == (2, 1)
-    said = opencode_pairing_confirm_text(action, proposal.impact)
+    said = opencode_pairing_consequence_text(action, proposal.impact)
     assert "2 managed sessions" in said and "1 of them is working" in said
 
     outcome = await service.confirm(proposal, idempotency_key="k", confirmed=True)
@@ -1147,13 +1148,100 @@ async def test_a_restart_is_confirmed_with_both_counts(action: PairingAction) ->
     assert opencode_pairing_result_text(outcome) == ""
 
 
+async def test_offered_proposes_every_offered_action_against_one_reading() -> None:
+    """The list a one-press surface draws (DEC-169): every action the policy offers, read once,
+    each with the state key that a press is later held against."""
+    fake = FakePairing(_serving(RemoteRouteState.CONFIGURED))
+    use = FakeUse(ServiceUse((_A, _B), working=(_A,)))
+    service, store = _pairing_service(fake, use=use)
+
+    reading, proposals = await service.offered()
+
+    assert [p.action for p in proposals] == list(opencode_pairing_actions(reading))
+    assert fake.calls.count("reading") == 1, fake.calls
+    assert fake.cleanup_calls <= 1
+    for proposal in proposals:
+        again = await service.propose(proposal.action)
+        assert opencode_pairing_state_key(again) == opencode_pairing_state_key(proposal)
+        assert (again.allowed, again.refusal, again.impact) == (
+            proposal.allowed,
+            proposal.refusal,
+            proposal.impact,
+        )
+    assert (_mutations(fake), store.claims) == ([], set()), "drawing the list acts on nothing"
+
+
+@pytest.mark.parametrize("action", _RESTARTS)
+async def test_the_list_says_both_counts_before_any_press(action: PairingAction) -> None:
+    """The count of sessions and of working turns is on the list, not only in the result."""
+    fake = FakePairing(_serving(RemoteRouteState.CONFIGURED))
+    service, store = _pairing_service(fake, use=FakeUse(ServiceUse((_A, _B), working=(_A,))))
+
+    _, proposals = await service.offered()
+    said = opencode_pairing_offer_text(next(p for p in proposals if p.action is action))
+
+    assert "2 managed sessions" in said and "1 of them is working" in said, said
+    assert (_mutations(fake), store.claims) == ([], set())
+
+
+async def test_a_change_in_who_uses_the_service_changes_the_key_a_press_carries() -> None:
+    """A press drawn before a session started working must not act on the new state."""
+    fake = FakePairing(_serving(RemoteRouteState.CONFIGURED))
+    # Drawing reads use twice -- who a link cannot reach, then who a restart interrupts -- and
+    # the press reads it a third time, after the session started working.
+    use = FakeUse(ServiceUse((_A,)), ServiceUse((_A,)), ServiceUse((_A,), working=(_A,)))
+    service, _ = _pairing_service(fake, use=use)
+
+    _, proposals = await service.offered()
+    drawn = next(p for p in proposals if p.action is PairingAction.REVOKE_CLIENTS)
+    pressed = await service.propose(PairingAction.REVOKE_CLIENTS)
+
+    assert opencode_pairing_state_key(pressed) != opencode_pairing_state_key(drawn)
+
+
+def test_the_key_differs_when_only_whether_the_action_is_allowed_changed() -> None:
+    from remote_agents.application.host_remote_control import PairingProposal
+
+    def drawn(allowed: bool) -> PairingProposal:
+        return PairingProposal(
+            PairingAction.PAIR_REMOTE,
+            PairingImpact(),
+            _serving(),
+            allowed=allowed,
+            refusal=None if allowed else PairingFailure.CLEANUP_UNVERIFIED,
+        )
+
+    assert opencode_pairing_state_key(drawn(False)) != opencode_pairing_state_key(drawn(True))
+
+
+def test_a_refused_entry_says_why_instead_of_what_it_would_do() -> None:
+    from remote_agents.application.host_remote_control import PairingProposal
+
+    proposal = PairingProposal(
+        PairingAction.STOP_SERVICE,
+        PairingImpact(),
+        _serving(),
+        allowed=False,
+        refusal=PairingFailure.FOREIGN_LISTENER,
+    )
+
+    said = opencode_pairing_offer_text(proposal)
+
+    assert "not available now" in said and "another process" in said, said
+    assert (
+        opencode_pairing_consequence_text(PairingAction.STOP_SERVICE, PairingImpact()) not in said
+    )
+
+
 @pytest.mark.parametrize("action", _RESTARTS)
 async def test_a_confirmation_for_no_session_names_no_interruption(action) -> None:
     service, _ = _pairing_service(FakePairing(_serving(RemoteRouteState.CONFIGURED)))
 
     proposal = await service.propose(action)
 
-    assert "No managed session uses it" in opencode_pairing_confirm_text(action, proposal.impact)
+    assert "No managed session uses it" in opencode_pairing_consequence_text(
+        action, proposal.impact
+    )
 
 
 @pytest.mark.parametrize(
@@ -1366,7 +1454,7 @@ async def test_a_link_is_confirmed_with_what_it_grants_and_what_it_cannot_reach(
     service, store = _pairing_service(fake, use=FakeUse(ServiceUse(private=(_A,))))
 
     proposal = await service.propose(PairingAction.PAIR_LOCAL)
-    said = opencode_pairing_confirm_text(PairingAction.PAIR_LOCAL, proposal.impact)
+    said = opencode_pairing_consequence_text(PairingAction.PAIR_LOCAL, proposal.impact)
 
     assert "every OpenCode session on this host" in said and "400 days" in said
     assert "cannot control" in said and "project - a" in said
@@ -1379,11 +1467,11 @@ async def test_a_link_says_when_the_sessions_it_cannot_reach_are_unread() -> Non
     proposal = await service.propose(PairingAction.PAIR_LOCAL)
 
     assert proposal.allowed
-    said = opencode_pairing_confirm_text(PairingAction.PAIR_LOCAL, proposal.impact)
+    said = opencode_pairing_consequence_text(PairingAction.PAIR_LOCAL, proposal.impact)
     assert "could not be read" in said
     service, _ = _pairing_service(FakePairing(_serving()))
     proposal = await service.propose(PairingAction.PAIR_LOCAL)
-    said = opencode_pairing_confirm_text(PairingAction.PAIR_LOCAL, proposal.impact)
+    said = opencode_pairing_consequence_text(PairingAction.PAIR_LOCAL, proposal.impact)
     assert "could not be read" not in said and "cannot control" not in said
 
 
@@ -1400,7 +1488,7 @@ async def test_a_link_is_not_minted_once_its_confirmation_names_the_wrong_sessio
 
 
 def test_every_transition_has_a_question_of_its_own() -> None:
-    questions = {opencode_pairing_confirm_text(a, PairingImpact()) for a in PairingAction}
+    questions = {opencode_pairing_consequence_text(a, PairingImpact()) for a in PairingAction}
     assert len(questions) == len(PairingAction) and "" not in questions
 
 

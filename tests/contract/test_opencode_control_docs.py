@@ -204,7 +204,7 @@ def test_documented_safe_refusal_paths_and_never_run_commands_are_pinned() -> No
         "never runs `opencode service set password",
         "never starts a disabled service",
         "never overrides a foreign listener",
-        "never runs `opencode pair --remote --yes` without a fresh confirmation",
+        "never runs `opencode pair --remote --yes` without an owner press",
         "never starts the shared service",
         "never reads or copies the console",
     ):

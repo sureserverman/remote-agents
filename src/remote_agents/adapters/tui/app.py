@@ -89,6 +89,7 @@ from remote_agents.application.host_remote_control import (
     HostRemoteControlCommand,
     PairCommand,
     PairingAction,
+    PairingProposal,
 )
 from remote_agents.application.permission_apply import permissions_notice
 from remote_agents.application.profiles import ProfileAvailability
@@ -2320,11 +2321,11 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             raise failure.error from None
 
     async def ask_for_opencode_pairing_action(
-        self, reading: PairingReading, actions: tuple[PairingAction, ...]
+        self, reading: PairingReading, proposals: tuple[PairingProposal, ...]
     ) -> PairingAction | None:
-        """Ask which OpenCode pairing action; guarded actions confirm separately afterwards."""
+        """Ask which OpenCode pairing action; the chosen one acts with no question (DEC-169)."""
         try:
-            return await self._ask(OpenCodePairingActionModal(reading, actions)).wait()
+            return await self._ask(OpenCodePairingActionModal(reading, proposals)).wait()
         except WorkerCancelled:
             return None
         except WorkerFailed as failure:

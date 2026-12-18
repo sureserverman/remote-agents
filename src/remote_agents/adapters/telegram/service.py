@@ -2016,7 +2016,6 @@ class PrivateBotBoundary:
                 query,
                 _reply_arguments(
                     await self.settings.pairing_reply(
-                        reading=proposal.reading,
                         notice=opencode_pairing_refusal_text(PairingFailure.STALE_STATE),
                     )
                 ),
@@ -2027,7 +2026,6 @@ class PrivateBotBoundary:
                 query,
                 _reply_arguments(
                     await self.settings.pairing_reply(
-                        reading=proposal.reading,
                         notice=opencode_pairing_result_text(proposal),
                     )
                 ),
@@ -2041,7 +2039,6 @@ class PrivateBotBoundary:
                 query,
                 _reply_arguments(
                     await self.settings.pairing_reply(
-                        reading=await pairing.reading(),
                         notice="The shared service did not confirm the link.",
                     )
                 ),
@@ -2052,9 +2049,7 @@ class PrivateBotBoundary:
         # chat and no later redraw pushes it up.
         await self._render(
             query,
-            _reply_arguments(
-                await self.settings.pairing_reply(reading=outcome.reading, notice=notice)
-            ),
+            _reply_arguments(await self.settings.pairing_reply(notice=notice)),
         )
         link = outcome.link
         if not outcome.succeeded or link is None:

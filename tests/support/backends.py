@@ -41,6 +41,7 @@ from remote_agents.application.host_remote_control import (
     PairingImpact,
     PairingOutcome,
     PairingProposal,
+    opencode_pairing_actions,
 )
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.domain.models import SessionId
@@ -492,8 +493,19 @@ class FakeHostPairingService:
     async def cleanup_ready(self) -> bool:
         return self.cleanup
 
+    async def offered(self) -> tuple[PairingReading, tuple[PairingProposal, ...]]:
+        """One reading and a proposal per offered action, as the real service draws a list."""
+        self.calls.append("offered")
+        reading = self.current
+        return reading, tuple(
+            self._proposal(action) for action in opencode_pairing_actions(reading)
+        )
+
     async def propose(self, action: PairingAction) -> PairingProposal:
         self.calls.append(("propose", action))
+        return self._proposal(action)
+
+    def _proposal(self, action: PairingAction) -> PairingProposal:
         refusal = self.propose_refusals.get(action)
         if refusal is None and self.current.state is PairingState.DISABLED:
             if action in {

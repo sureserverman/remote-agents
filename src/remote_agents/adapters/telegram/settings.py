@@ -32,10 +32,9 @@ from remote_agents.application.host_remote_control import (
     HostRemoteControlCommand,
     PairingAction,
     host_remote_control_directions,
-    opencode_pairing_actions,
-    opencode_pairing_confirm_label,
-    opencode_pairing_confirm_text,
+    opencode_pairing_action_label,
     opencode_pairing_line,
+    opencode_pairing_offer_text,
     opencode_pairing_refusal_text,
     opencode_pairing_result_text,
     opencode_pairing_state_key,
@@ -79,30 +78,36 @@ PAIRING_TITLE = OPENCODE_PAIRING_TITLE
 #: The Telegram button words for each shared action. The action set and order come from
 #: `opencode_pairing_actions`; only the surface's wording lives here (DEC-043).
 _PAIRING_ACTION_LABELS: dict[PairingAction, str] = {
-    action: opencode_pairing_confirm_label(action) for action in PairingAction
+    action: opencode_pairing_action_label(action) for action in PairingAction
 }
 
-_PAIRING_ASK_ACTIONS: dict[str, PairingAction] = {
-    "pair.start.ask": PairingAction.START_SERVICE,
-    "pair.stop.ask": PairingAction.STOP_SERVICE,
-    "pair.local.ask": PairingAction.PAIR_LOCAL,
-    "pair.remote.ask": PairingAction.PAIR_REMOTE,
-    "pair.route.ask": PairingAction.DISABLE_ROUTE,
-    "pair.revoke.ask": PairingAction.REVOKE_CLIENTS,
-}
+#: The question buttons an older bot drew (`pair.<action>.ask`, and `pair.remote` before
+#: those). No question exists since DEC-169, so a press on one redraws the action list, whose
+#: buttons act, and changes nothing itself.
+_PAIRING_OLD_ASKS = frozenset(
+    {
+        "pair.remote",
+        "pair.start.ask",
+        "pair.stop.ask",
+        "pair.local.ask",
+        "pair.remote.ask",
+        "pair.route.ask",
+        "pair.revoke.ask",
+    }
+)
 
-_PAIRING_ACTION_CALLBACKS: dict[PairingAction, str] = {
-    action: callback for callback, action in _PAIRING_ASK_ACTIONS.items()
-}
-
-_PAIRING_CONFIRM_ACTIONS: dict[str, PairingAction] = {
+#: The press handled here. The two link actions are not: `PrivateBotBoundary.callback` sends a
+#: link apart from the live view (`_send_pairing_link`), so `pair.link` and `pair.remote.yes`
+#: never reach this table. The strings are the ones the confirmation buttons carried, so a
+#: confirmation an older bot already sent still acts as it said it would.
+_PAIRING_PRESS_ACTIONS: dict[str, PairingAction] = {
     "pair.start.confirm": PairingAction.START_SERVICE,
     "pair.stop.confirm": PairingAction.STOP_SERVICE,
     "pair.route.confirm": PairingAction.DISABLE_ROUTE,
     "pair.revoke.confirm": PairingAction.REVOKE_CLIENTS,
 }
 
-_PAIRING_CONFIRM_CALLBACKS: dict[PairingAction, str] = {
+_PAIRING_PRESS_CALLBACKS: dict[PairingAction, str] = {
     PairingAction.START_SERVICE: "pair.start.confirm",
     PairingAction.STOP_SERVICE: "pair.stop.confirm",
     PairingAction.PAIR_LOCAL: "pair.link",
@@ -304,13 +309,20 @@ class SettingsScreens(ScreenActions):
             reading = f"{reading} ({status.server_name})"
         return escape(reading)
 
-    async def pairing_reply(self, reading=None, notice: str = "") -> RenderedMessage:
-        """OpenCode's verified host pairing: status, reachability, scope and actions."""
+    async def pairing_reply(self, notice: str = "") -> RenderedMessage:
+        """OpenCode's verified host pairing: status, reachability, scope, and every action
+        with what its one press does.
+
+        Each action acts on its press (DEC-169, superseding DEC-163 and DEC-164), so the list
+        is the warning: each entry names the action's consequence, and the sessions and
+        working turns it interrupts, before anything is pressed. Each button carries the
+        state key of the proposal it was drawn from, and the press is refused `STALE_STATE`
+        when the service or its sessions no longer match what this screen showed.
+        """
         pairing = self.backend.host_pairing
         if pairing is None:
             return self._message("OpenCode pairing is unavailable on this host.")
-        if reading is None:
-            reading = await pairing.reading()
+        reading, proposals = await pairing.offered()
         lines = [
             f"<b>{escape(OPENCODE_PAIRING_TITLE)}</b>",
             f"<code>{escape(opencode_pairing_line(reading))}</code>",
@@ -326,63 +338,42 @@ class SettingsScreens(ScreenActions):
                 escape(OPENCODE_PAIRING_GRANT_NOTE),
             )
         )
-        rows: list[tuple[Button, ...]] = []
-        for action in opencode_pairing_actions(reading):
-            rows.append(
-                (
-                    Button(
-                        _PAIRING_ACTION_LABELS[action],
-                        self._callback(_PAIRING_ACTION_CALLBACKS[action], "pair"),
-                    ),
-                )
+        if proposals:
+            lines.extend(
+                ("", "Each button acts on one press:")
+                + tuple(f"• {escape(opencode_pairing_offer_text(p))}" for p in proposals)
             )
-        return self._message(
-            "\n".join(lines),
-            tuple(rows),
-            back=self._callback("settings.section", "remote"),
-            back_label="‹ Back to Remote Control",
-        )
-
-    async def pairing_confirm_reply(self, action: str) -> RenderedMessage:
-        """Ask a separate non-default confirmation for one guarded transition."""
-        pairing = self.backend.host_pairing
-        chosen = _PAIRING_ASK_ACTIONS.get(action)
-        if pairing is None or chosen is None:
-            return await self.pairing_reply()
-        proposal = await pairing.propose(chosen)
-        if not proposal.allowed:
-            return await self.pairing_reply(
-                reading=proposal.reading,
-                notice=opencode_pairing_result_text(proposal),
-            )
-        question = opencode_pairing_confirm_text(chosen, proposal.impact)
-        confirm_label = opencode_pairing_confirm_label(chosen)
-        confirm_action = _PAIRING_CONFIRM_CALLBACKS[chosen]
-        return self._message(
-            f"<b>{escape(OPENCODE_PAIRING_TITLE)}</b>\n{escape(question)}",
+        rows = tuple(
             (
-                (Button("Cancel", self._callback("pair.open", "pair")),),
-                (
-                    Button(
-                        confirm_label,
-                        self._callback(
-                            confirm_action,
-                            opencode_pairing_state_key(proposal),
-                            mutation=True,
-                        ),
+                Button(
+                    _PAIRING_ACTION_LABELS[proposal.action],
+                    self._callback(
+                        _PAIRING_PRESS_CALLBACKS[proposal.action],
+                        opencode_pairing_state_key(proposal),
+                        mutation=True,
                     ),
                 ),
-            ),
-            back=self._callback("pair.open", "pair"),
-            back_label="‹ Back to pairing",
+            )
+            for proposal in proposals
+        )
+        return self._message(
+            "\n".join(lines),
+            rows,
+            back=self._callback("settings.section", "remote"),
+            back_label="‹ Back to Remote Control",
         )
 
     async def pairing_action_reply(
         self, action: str, token: str = "", message_id: int = 0, snapshot: str = ""
     ) -> RenderedMessage:
-        """Confirm one guarded transition once and redraw the fresh reading."""
+        """Act on one press of a listed transition, once, and redraw the list.
+
+        The token is claimed first, so a redelivery acts on nothing. The press is then held
+        against the state key its button was drawn with: a service or a set of sessions that
+        changed since is refused `STALE_STATE`, and nothing runs.
+        """
         pairing = self.backend.host_pairing
-        chosen = _PAIRING_CONFIRM_ACTIONS.get(action)
+        chosen = _PAIRING_PRESS_ACTIONS.get(action)
         if pairing is None:
             return self._message("OpenCode pairing is unavailable on this host.")
         if chosen is None:
@@ -397,26 +388,17 @@ class SettingsScreens(ScreenActions):
         proposal = await pairing.propose(chosen)
         if not snapshot or snapshot != opencode_pairing_state_key(proposal):
             return await self.pairing_reply(
-                reading=proposal.reading,
-                notice=opencode_pairing_refusal_text(PairingFailure.STALE_STATE),
+                notice=opencode_pairing_refusal_text(PairingFailure.STALE_STATE)
             )
         if not proposal.allowed:
-            return await self.pairing_reply(
-                reading=proposal.reading,
-                notice=opencode_pairing_result_text(proposal),
-            )
+            return await self.pairing_reply(notice=opencode_pairing_result_text(proposal))
         try:
             outcome = await pairing.confirm(proposal, idempotency_key=token, confirmed=True)
         except DuplicateCommandError:
             return self._message("That action has already run.")
         except Exception:
-            return await self.pairing_reply(
-                reading=await pairing.reading(),
-                notice="The shared service did not confirm the change.",
-            )
-        return await self.pairing_reply(
-            reading=outcome.reading, notice=opencode_pairing_result_text(outcome)
-        )
+            return await self.pairing_reply(notice="The shared service did not confirm the change.")
+        return await self.pairing_reply(notice=opencode_pairing_result_text(outcome))
 
     def _host_unavailable(self) -> RenderedMessage:
         """What a composition that declared no host capability answers, at every door."""
@@ -882,11 +864,9 @@ class SettingsScreens(ScreenActions):
     ) -> RenderedMessage:
         if action == "pair.open":
             return await self.pairing_reply()
-        if action == "pair.remote":
-            return await self.pairing_confirm_reply("pair.remote.ask")
-        if action in _PAIRING_ASK_ACTIONS:
-            return await self.pairing_confirm_reply(action)
-        if action in _PAIRING_CONFIRM_ACTIONS:
+        if action in _PAIRING_OLD_ASKS:
+            return await self.pairing_reply()
+        if action in _PAIRING_PRESS_ACTIONS:
             return await self.pairing_action_reply(action, token, message_id, snapshot=entity_id)
         return self._message("That pairing request is no longer available.")
 
