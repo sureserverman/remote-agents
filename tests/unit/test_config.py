@@ -1655,3 +1655,15 @@ def test_mark_at_profiles_are_the_closed_profiles() -> None:
     from remote_agents.domain.profiles import closed_profiles
 
     assert {str(profile.profile_id) for profile in closed_profiles()} == MARK_AT_PROFILES
+
+
+def test_read_limits_choice_is_the_one_total_reader_of_a_limits_key(tmp_path: Path) -> None:
+    """The three named readers are this one function with their key, set and default."""
+    from remote_agents.config import read_limits_choice
+
+    path = tmp_path / "config.toml"
+    path.write_text('[limits]\nsome_switch = "b"\n', encoding="utf-8")
+    assert read_limits_choice(path, "some_switch", ("a", "b"), "a") == "b"
+    assert read_limits_choice(path, "some_switch", ("a", "c"), "a") == "a"
+    assert read_limits_choice(path, "other_switch", ("a", "b"), "a") == "a"
+    assert read_limits_choice(tmp_path / "absent.toml", "some_switch", ("a", "b"), "b") == "b"

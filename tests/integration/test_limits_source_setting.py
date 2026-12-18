@@ -19,8 +19,16 @@ from pathlib import Path
 
 import pytest
 
-from remote_agents.composition.limits_source import ConfigLimitsSource
-from remote_agents.config import DEFAULT_CLAUDE_LIMITS_SOURCE, read_claude_limits_source
+from remote_agents.composition.limits_source import ConfigChoiceSetting
+from remote_agents.config import (
+    CLAUDE_LIMITS_SOURCES,
+    CURSOR_LIMITS_SOURCES,
+    DEFAULT_CLAUDE_LIMITS_SOURCE,
+    DEFAULT_CURSOR_LIMITS_SOURCE,
+    DEFAULT_OPENCODE_LIMITS_SOURCE,
+    OPENCODE_LIMITS_SOURCES,
+    read_claude_limits_source,
+)
 
 _CONFIG = """
 [paths]
@@ -31,6 +39,31 @@ claude_context_window = 200000
 """
 
 
+def _claude(path: Path) -> ConfigChoiceSetting:
+    return ConfigChoiceSetting(
+        path, "claude_limits_source", CLAUDE_LIMITS_SOURCES, DEFAULT_CLAUDE_LIMITS_SOURCE
+    )
+
+
+def _cursor(path: Path) -> ConfigChoiceSetting:
+    return ConfigChoiceSetting(
+        path, "cursor_limits_source", CURSOR_LIMITS_SOURCES, DEFAULT_CURSOR_LIMITS_SOURCE
+    )
+
+
+def _opencode(path: Path) -> ConfigChoiceSetting:
+    return ConfigChoiceSetting(
+        path, "opencode_limits_source", OPENCODE_LIMITS_SOURCES, DEFAULT_OPENCODE_LIMITS_SOURCE
+    )
+
+
+_SWITCHES = [
+    pytest.param(_claude, "claude_limits_source", "status-line", "usage-api", id="claude"),
+    pytest.param(_cursor, "cursor_limits_source", "off", "usage-api", id="cursor"),
+    pytest.param(_opencode, "opencode_limits_source", "off", "usage-api", id="opencode"),
+]
+
+
 def _config(tmp_path: Path, body: str = _CONFIG) -> Path:
     path = tmp_path / "config.toml"
     path.write_text(body, encoding="utf-8")
@@ -38,7 +71,7 @@ def _config(tmp_path: Path, body: str = _CONFIG) -> Path:
 
 
 async def test_a_default_config_reads_as_the_hop(tmp_path: Path) -> None:
-    setting = ConfigLimitsSource(_config(tmp_path))
+    setting = _claude(_config(tmp_path))
 
     assert await setting.read() == DEFAULT_CLAUDE_LIMITS_SOURCE
 
@@ -47,7 +80,7 @@ async def test_a_written_source_reads_back_through_the_config(tmp_path: Path) ->
     """Through `config`'s own reader, not the object's memory -- a setting that cached its
     last write would report success for a write the file refused."""
     path = _config(tmp_path)
-    setting = ConfigLimitsSource(path)
+    setting = _claude(path)
 
     await setting.write("usage-api")
 
@@ -60,7 +93,7 @@ async def test_writing_keeps_every_other_byte_of_the_owner_s_file(tmp_path: Path
     a re-render of the schema."""
     body = _CONFIG + '\n# a comment the owner wrote\nclaude_limits_source = "status-line"\n'
     path = _config(tmp_path, body)
-    setting = ConfigLimitsSource(path)
+    setting = _claude(path)
 
     await setting.write("usage-api")
 
@@ -83,7 +116,7 @@ async def test_a_refused_write_is_not_an_exception_and_the_read_back_reports_it(
     """The port's contract, and the one the Settings row depends on: `write` never raises, so
     the row detects a refusal by the read-back not being what it asked for."""
     path = _config(tmp_path, body)
-    setting = ConfigLimitsSource(path)
+    setting = _claude(path)
 
     await setting.write("usage-api")
 
@@ -95,7 +128,7 @@ async def test_a_missing_config_file_reads_as_the_default_and_refuses_the_write(
 ) -> None:
     """A host that never ran `serve` has no file. Reading is the default; writing declines
     rather than minting a config this project did not render."""
-    setting = ConfigLimitsSource(tmp_path / "absent.toml")
+    setting = _claude(tmp_path / "absent.toml")
 
     assert await setting.read() == DEFAULT_CLAUDE_LIMITS_SOURCE
     await setting.write("usage-api")
@@ -107,7 +140,7 @@ async def test_a_value_outside_the_closed_set_is_refused_rather_than_stored(
 ) -> None:
     """The reader forgives an unknown source; the writer must not be what creates one."""
     path = _config(tmp_path)
-    setting = ConfigLimitsSource(path)
+    setting = _claude(path)
 
     await setting.write("carrier-pigeon")
 
@@ -187,11 +220,10 @@ async def test_a_refused_rollover_write_is_not_an_exception(tmp_path: Path) -> N
 async def test_the_cursor_switch_defaults_off_and_round_trips_through_the_config(
     tmp_path: Path,
 ) -> None:
-    from remote_agents.composition.limits_source import ConfigCursorLimitsSource
     from remote_agents.config import read_cursor_limits_source
 
     path = _config(tmp_path)
-    setting = ConfigCursorLimitsSource(path)
+    setting = _cursor(path)
 
     assert await setting.read() == "off"
     await setting.write("usage-api")
@@ -205,11 +237,10 @@ async def test_the_claude_and_cursor_switches_flip_without_disturbing_each_other
     tmp_path: Path,
 ) -> None:
     """Two keys, one writer: each flip changes its own line and leaves the other's value."""
-    from remote_agents.composition.limits_source import ConfigCursorLimitsSource
 
     path = _config(tmp_path, _CONFIG + "\n# a comment the owner wrote\n")
-    claude = ConfigLimitsSource(path)
-    cursor = ConfigCursorLimitsSource(path)
+    claude = _claude(path)
+    cursor = _cursor(path)
 
     await cursor.write("usage-api")
     assert (await claude.read(), await cursor.read()) == ("status-line", "usage-api")
@@ -232,11 +263,10 @@ async def test_the_claude_and_cursor_switches_flip_without_disturbing_each_other
 async def test_the_opencode_switch_defaults_off_and_round_trips_through_the_config(
     tmp_path: Path,
 ) -> None:
-    from remote_agents.composition.limits_source import ConfigOpenCodeLimitsSource
     from remote_agents.config import read_opencode_limits_source
 
     path = _config(tmp_path)
-    setting = ConfigOpenCodeLimitsSource(path)
+    setting = _opencode(path)
 
     assert await setting.read() == "off"
     await setting.write("usage-api")
@@ -247,14 +277,10 @@ async def test_the_opencode_switch_defaults_off_and_round_trips_through_the_conf
 
 
 async def test_opencode_and_cursor_switches_do_not_disturb_each_other(tmp_path: Path) -> None:
-    from remote_agents.composition.limits_source import (
-        ConfigCursorLimitsSource,
-        ConfigOpenCodeLimitsSource,
-    )
 
     path = _config(tmp_path, _CONFIG)
-    cursor = ConfigCursorLimitsSource(path)
-    opencode = ConfigOpenCodeLimitsSource(path)
+    cursor = _cursor(path)
+    opencode = _opencode(path)
 
     await opencode.write("usage-api")
     assert (await cursor.read(), await opencode.read()) == ("off", "usage-api")
@@ -267,11 +293,10 @@ async def test_opencode_and_cursor_switches_do_not_disturb_each_other(tmp_path: 
 async def test_a_refused_opencode_write_is_not_an_exception_and_reads_back_off(
     tmp_path: Path,
 ) -> None:
-    from remote_agents.composition.limits_source import ConfigOpenCodeLimitsSource
 
     for body in ("this is not toml at all [[[", '[paths]\ndev_root = "/tmp/dev"\n'):
         path = _config(tmp_path, body)
-        setting = ConfigOpenCodeLimitsSource(path)
+        setting = _opencode(path)
 
         await setting.write("usage-api")
         await setting.write("carrier-pigeon")
@@ -290,10 +315,9 @@ async def test_a_refused_opencode_write_is_not_an_exception_and_reads_back_off(
 async def test_a_refused_cursor_write_is_not_an_exception_and_reads_back_off(
     tmp_path: Path, body: str, why: str
 ) -> None:
-    from remote_agents.composition.limits_source import ConfigCursorLimitsSource
 
     path = _config(tmp_path, body)
-    setting = ConfigCursorLimitsSource(path)
+    setting = _cursor(path)
 
     await setting.write("usage-api")
     await setting.write("carrier-pigeon")
@@ -330,3 +354,67 @@ async def test_a_refused_restart_resume_write_is_not_an_exception(tmp_path: Path
     await setting.write(False)
 
     assert path.read_text(encoding="utf-8") == "this is not toml [[[\n"
+
+
+@pytest.mark.parametrize(("build", "key", "default", "other"), _SWITCHES)
+@pytest.mark.parametrize(
+    "shape", ["absent", "unreadable", "malformed", "unknown value", "not a table"]
+)
+async def test_every_switch_reads_its_default_from_a_file_that_does_not_answer(
+    tmp_path: Path, build, key: str, default: str, other: str, shape: str
+) -> None:
+    """For each of the three keys, a file that cannot answer reads as that switch's default and
+    never raises: absent, unreadable, not TOML, naming a value outside the closed set, or with
+    `limits` not a table."""
+    path = tmp_path / "config.toml"
+    if shape == "unreadable":
+        path.write_bytes(b"\xff\xfe not utf-8")
+    elif shape == "malformed":
+        path.write_text("[limits\n", encoding="utf-8")
+    elif shape == "unknown value":
+        path.write_text(f'[limits]\n{key} = "from-a-later-version"\n', encoding="utf-8")
+    elif shape == "not a table":
+        path.write_text('limits = "flat"\n', encoding="utf-8")
+    assert await build(path).read() == default
+
+
+@pytest.mark.parametrize(("build", "key", "default", "other"), _SWITCHES)
+async def test_every_switch_writes_through_the_one_config_writer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build, key: str, default: str, other: str
+) -> None:
+    """The write goes through `config.write_limits_key` under the switch's own key, and the
+    value reads back. Red if a second writer appears."""
+    from remote_agents import config
+    from remote_agents.composition import limits_source
+
+    calls: list[tuple] = []
+    real = config.write_limits_key
+
+    def spy(path, written_key, value):
+        calls.append((written_key, value))
+        return real(path, written_key, value)
+
+    monkeypatch.setattr(limits_source, "write_limits_key", spy)
+    path = _config(tmp_path)
+    setting = build(path)
+
+    await setting.write(other)
+
+    assert calls == [(key, other)]
+    assert await setting.read() == other
+
+
+@pytest.mark.parametrize(("build", "key", "default", "other"), _SWITCHES)
+async def test_every_refused_write_leaves_the_read_back_unchanged(
+    tmp_path: Path, build, key: str, default: str, other: str
+) -> None:
+    """A file the writer refuses (no `[limits]` table) is not an exception, and the switch
+    still reads what it read before the press."""
+    path = _config(tmp_path, '[paths]\ndev_root = "/tmp/dev"\n')
+    setting = build(path)
+    before = path.read_bytes()
+
+    await setting.write(other)
+
+    assert await setting.read() == default
+    assert path.read_bytes() == before

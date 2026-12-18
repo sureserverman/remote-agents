@@ -71,16 +71,20 @@ from remote_agents.application.store_watch import StoreWatch
 from remote_agents.application.thread_binding import LIVE_STATES, UnboundWatch
 from remote_agents.application.worktrees import WorktreeService
 from remote_agents.composition.limits_source import (
-    ConfigCursorLimitsSource,
+    ConfigChoiceSetting,
     ConfigEarlyResetSetting,
-    ConfigLimitsSource,
-    ConfigOpenCodeLimitsSource,
     ConfigPermissionSetting,
     ConfigRestartResumeSetting,
     ConfigResumeSetting,
     ConfigRolloverSetting,
 )
 from remote_agents.config import (
+    CLAUDE_LIMITS_SOURCES,
+    CURSOR_LIMITS_SOURCES,
+    DEFAULT_CLAUDE_LIMITS_SOURCE,
+    DEFAULT_CURSOR_LIMITS_SOURCE,
+    DEFAULT_OPENCODE_LIMITS_SOURCE,
+    OPENCODE_LIMITS_SOURCES,
     read_claude_limits_source,
     read_cursor_limits_source,
     read_opencode_limits_source,
@@ -714,9 +718,24 @@ def compose_backend(
         # selector looks. `config.path` rather than `paths.config_path` for the reason the
         # read side gives: `--config` can name another file, and a row that wrote the default
         # path would flip a switch the running process never consults.
-        claude_limits_source=ConfigLimitsSource(config.path or paths.config_path),
-        cursor_limits_source=ConfigCursorLimitsSource(config.path or paths.config_path),
-        opencode_limits_source=ConfigOpenCodeLimitsSource(config.path or paths.config_path),
+        claude_limits_source=ConfigChoiceSetting(
+            config.path or paths.config_path,
+            "claude_limits_source",
+            CLAUDE_LIMITS_SOURCES,
+            DEFAULT_CLAUDE_LIMITS_SOURCE,
+        ),
+        cursor_limits_source=ConfigChoiceSetting(
+            config.path or paths.config_path,
+            "cursor_limits_source",
+            CURSOR_LIMITS_SOURCES,
+            DEFAULT_CURSOR_LIMITS_SOURCE,
+        ),
+        opencode_limits_source=ConfigChoiceSetting(
+            config.path or paths.config_path,
+            "opencode_limits_source",
+            OPENCODE_LIMITS_SOURCES,
+            DEFAULT_OPENCODE_LIMITS_SOURCE,
+        ),
         resume_after_limit=ConfigResumeSetting(config.path or paths.config_path),
         early_reset_notice=ConfigEarlyResetSetting(config.path or paths.config_path),
         auto_rollover=ConfigRolloverSetting(config.path or paths.config_path),
