@@ -1141,11 +1141,13 @@ class SessionScreens(ScreenActions):
                 await sessions.fresh_folder(source),
                 await sessions.continuation_permissions(source),
             )
+            gone = await sessions.gone_folder(source)
         except (OSError, KeyError, ValueError) as error:
             return self._message(f"Cannot verify Fresh: {escape(str(error))}", back=back)
         payload = json.dumps([entity, str(origin.folder), origin.permissions])
         return self._message(
-            f"Replace {escape(source.display.rendered)} with an empty conversation?\n"
+            ("" if gone is None else f"Its folder {escape(str(gone))} is gone.\n")
+            + f"Replace {escape(source.display.rendered)} with an empty conversation?\n"
             f"Provider: {escape(str(source.profile_id))}\nFolder: {escape(str(origin.folder))}\n"
             f"Permissions: {escape(self._fresh_permissions(origin))}\n"
             "The original closes after the replacement is shown and both panes are ready.",

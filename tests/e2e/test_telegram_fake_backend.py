@@ -3554,6 +3554,28 @@ async def test_selected_session_offers_fresh_and_can_cancel_before_launch():
     launcher.fresh_successor.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_fresh_on_a_session_whose_folder_is_gone_names_it_and_offers_the_project():
+    """The bot asks the same as F6: it names the gone folder and the project folder used."""
+    from pathlib import Path
+    from unittest.mock import AsyncMock
+
+    boundary, launcher = _attachable(present=True)
+    gone, project = Path("/projects/demo-worktree"), Path("/projects/demo")
+    launcher.fresh_folder = AsyncMock(return_value=project)
+    launcher.gone_folder = AsyncMock(return_value=gone)
+    launcher.continuation_permissions = AsyncMock(return_value=None)
+    launcher.fresh_successor = AsyncMock()
+    chat = FakeChat()
+    anchor = await _open_detail(chat, boundary)
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "Fresh session…")), None)
+    text = chat.messages[anchor].text
+    assert f"Its folder {gone} is gone." in text
+    assert f"Folder: {project}" in text
+    assert _button(chat.messages[anchor], "Replace session")
+    launcher.fresh_successor.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     "interruption", ["delivery", "final-delivery", "blocked", "concurrent", "console-finished"]
 )

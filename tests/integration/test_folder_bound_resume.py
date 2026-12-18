@@ -814,3 +814,80 @@ async def test_fresh_rechecks_idle_and_refuses_an_unrelated_same_project_session
     with pytest.raises(ValueError, match="replacement"):
         await rig.service.close_fresh_predecessor(source, successor, rig.project)
     assert all(row.state is SessionState.RUNNING for row in await rig.store.list())
+
+
+async def _fresh_source(rig, saved):
+    """A running source whose saved folder is a recorded worktree or a folder outside the
+    project, with that folder."""
+    from remote_agents.ports.worktree_store import Worktree
+
+    if saved == "outside":
+        command = LaunchCommand(
+            PROJECT, CODEX, "plan", permissions=PermissionPreset.ASK, folder=rig.outside
+        )
+        return (await rig.service.launch(command)).record, rig.outside
+    source = (
+        await rig.service.launch(
+            LaunchCommand(PROJECT, CODEX, "plan", permissions=PermissionPreset.ASK)
+        )
+    ).record
+    worktree = checkout(rig.project.with_name("worktree"))
+    await rig.worktrees.record(
+        Worktree(worktree, PROJECT, "work", "main", "base", {}, NOW, None),
+        bound_to=source.session_id,
+    )
+    return source, worktree
+
+
+async def _gone(rig, saved, folder):
+    """Take the saved folder away: deleted from disk, or (a worktree) also marked removed."""
+    import shutil
+
+    shutil.rmtree(folder)
+    if saved == "worktree-marked":
+        await rig.worktrees.mark_removed(folder, at=NOW)
+
+
+@pytest.mark.parametrize("saved", ["worktree", "worktree-marked", "outside"])
+async def test_fresh_falls_back_to_the_project_when_the_saved_folder_is_gone(rig, saved):
+    """A removed worktree or deleted outside folder no longer blocks Fresh for good: a fresh
+    conversation carries nothing of the old one, so the verified project folder is offered."""
+    source, folder = await _fresh_source(rig, "outside" if saved == "outside" else "worktree")
+    assert await rig.service.fresh_folder(source) == folder
+    assert await rig.service.gone_folder(source) is None
+    await _gone(rig, saved, folder)
+
+    assert await rig.service.gone_folder(source) == folder
+    assert await rig.service.fresh_folder(source) == rig.project
+    successor = await rig.service.fresh_successor(source.session_id, rig.project)
+    assert successor.session_id != source.session_id
+    assert successor.state is SessionState.RUNNING
+    assert await rig.service.fresh_folder(successor) == rig.project
+    assert await rig.service.gone_folder(successor) is None
+    assert await rig.bindings.for_session(successor.session_id) == PermissionPreset.ASK
+    assert len(rig.terminal.argv) == 2
+
+
+@pytest.mark.parametrize("change", ["symlink", "other-project", "moved-root", "removed-root"])
+async def test_fresh_still_refuses_a_folder_it_cannot_verify(rig, change):
+    """The fallback is for a folder that is gone, nothing else: a saved folder swapped for a
+    link, one another project also uses, or a project root that changed still refuse."""
+    source, folder = await _fresh_source(rig, "outside")
+    if change == "symlink":
+        moved = folder.rename(folder.with_name("moved-outside"))
+        folder.symlink_to(moved, target_is_directory=True)
+    elif change == "other-project":
+        other = replace(source, session_id=SessionId.new(), project_id=OTHER)
+        await rig.store.save(other)
+        await rig.folders.bind(other.session_id, folder)
+    else:
+        await _gone(rig, "outside", folder)
+        if change == "moved-root":
+            rig.authority._project_paths[PROJECT] = checkout(rig.project.with_name("replacement"))
+        else:
+            del rig.authority._project_paths[PROJECT]
+    with pytest.raises((KeyError, ValueError)):
+        await rig.service.fresh_folder(source)
+    with pytest.raises((KeyError, ValueError)):
+        await rig.service.fresh_successor(source.session_id, rig.project)
+    assert len(rig.terminal.argv) == 1

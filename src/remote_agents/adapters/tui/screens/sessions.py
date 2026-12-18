@@ -2374,6 +2374,7 @@ class SessionDetailScreen(ChoiceScreen):
                 try:
                     sessions = self.services.backend.sessions
                     folder = await sessions.fresh_folder(record)
+                    gone = await sessions.gone_folder(record)
                     preset = await sessions.continuation_permissions(record)
                     origin = FreshOrigin(record.session_id, folder, preset)
                 except (OSError, KeyError, ValueError) as error:
@@ -2385,7 +2386,8 @@ class SessionDetailScreen(ChoiceScreen):
                     return
                 confirmed = await self.tui.ask_to_confirm(
                     FreshSessionConfirmModal(
-                        f"Open a fresh {record.profile_id} session in {folder} for project "
+                        ("" if gone is None else f"Its folder {gone} is gone. ")
+                        + f"Open a fresh {record.profile_id} session in {folder} for project "
                         f"{record.display.project_slug} with "
                         f"{preset.value if preset else 'provider default'} permissions, "
                         f"then close {record.display.rendered}?"

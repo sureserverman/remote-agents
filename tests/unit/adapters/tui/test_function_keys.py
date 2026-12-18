@@ -394,6 +394,44 @@ async def test_f6_confirms_the_displayed_agent_and_preserves_it_on_cancel() -> N
         assert launch.await_args.args[0].session_id == displayed.session_id
 
 
+async def test_f6_on_a_session_whose_folder_is_gone_names_it_and_offers_the_project() -> None:
+    """The fallback is asked, never silent: the confirmation names the folder that is gone and
+    the project folder the fresh session would open in, and confirming replaces it there."""
+    displayed = _record()
+    gone, project = Path("/fixture/worktrees/x"), Path("/fixture/project")
+
+    class Gone(_Listing):
+        async def fresh_folder(self, record):
+            return project
+
+        async def gone_folder(self, record):
+            return gone
+
+    context = _on_a_console(Gone((displayed,)), SelectionConsole(selected=displayed.session_id))
+    launch = AsyncMock()
+    app = SessionsPane(
+        replace(
+            context,
+            console_displayed_session=AsyncMock(return_value=displayed.session_id),
+            pane_idle=AsyncMock(return_value=True),
+        )
+    )
+    app.replace_with_fresh = launch
+    # Read inside, asserted after: an assertion failing while the modal is up leaves the app
+    # waiting on it, and the test hangs instead of failing.
+    async with app.run_test() as pilot:
+        await pilot.press("f6")
+        await pilot.pause()
+        position = getattr(app.screen, "position", None)
+        question = getattr(app.screen, "_question", "")
+        await pilot.press("down", "enter")
+        await pilot.pause()
+    assert position == "FRESH_SESSION_CONFIRM"
+    assert f"Its folder {gone} is gone." in question
+    assert f"session in {project} for project" in question
+    assert launch.await_args.args[1].folder == project
+
+
 async def test_the_stop_keys_are_refused_on_the_rename_box_and_the_others_are_not() -> None:
     """F8/F9 inherit exactly the bare `s`/`f` bounds on a screen that commits typed text.
 

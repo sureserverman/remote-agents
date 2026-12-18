@@ -242,6 +242,11 @@ class SessionUseCaseDouble:
     async def fresh_origin(self, session_id: object) -> None:
         return None
 
+    async def gone_folder(self, record: object) -> None:
+        """Every saved folder still there: no Fresh question names one as gone."""
+        del record
+        return None
+
     async def hook_review(self, session_id: object) -> None:
         return None
 
