@@ -3,8 +3,9 @@
 The console asks through one kind of thing: a `ConfirmScreen` subclass, awaited through
 `ask_to_confirm`. This file reads `src/remote_agents/adapters/tui/` with `ast` and pins both
 sets — the subclasses that exist and the ones a call site passes — to `ForceConfirmModal` plus
-`_STILL_ASKED`, the questions not yet removed. Each task of the one-press plan takes its name
-out of `_STILL_ASKED` as it removes the question; the plan's last task leaves it empty.
+`_STILL_ASKED`, the questions not yet removed. Each task of the one-press plan took its name
+out of `_STILL_ASKED` as it removed the question; it has been empty since the plan's Task 3.2,
+so both sets are the force stop alone, which `test_only_the_force_stop_is_a_question` states.
 
 The equality is exact in both directions. A question added later fails here, and so does one
 removed without leaving the list, so the list cannot drift into an upper bound.
@@ -20,8 +21,8 @@ TUI = Path(__file__).resolve().parents[2] / "src" / "remote_agents" / "adapters"
 #: The owner's one exception (DEC-169): it always asks.
 ALWAYS_ASKED = "ForceConfirmModal"
 
-#: Questions this plan has not removed yet. Emptied task by task.
-_STILL_ASKED = frozenset({})
+#: Questions this plan has not removed yet. Empty since Task 3.2.
+_STILL_ASKED: frozenset[str] = frozenset()
 
 
 def _trees() -> list[tuple[Path, ast.Module]]:
@@ -60,7 +61,7 @@ def _asked_names() -> set[str]:
     """The modal class each `ask_to_confirm(...)` call passes, by the name it is built from.
 
     A call that passes a variable is resolved through that variable's assignments in the
-    same function, so `modal = LimitsConfirmModal.for_spec(spec)` counts as that class.
+    same function, so `modal = SomeModal.for_record(record)` counts as `SomeModal`.
     """
     asked: set[str] = set()
     calls = 0
@@ -96,6 +97,16 @@ def test_the_console_s_questions_are_exactly_the_force_stop_and_the_list() -> No
 
 def test_every_question_asked_is_the_force_stop_or_on_the_list() -> None:
     assert _asked_names() == {ALWAYS_ASKED} | _STILL_ASKED
+
+
+def test_only_the_force_stop_is_a_question() -> None:
+    """DEC-169's end state, stated rather than left to an empty list."""
+    assert _STILL_ASKED == frozenset()
+    assert _confirm_subclasses() == {"ForceConfirmModal"}
+    assert _asked_names() == {"ForceConfirmModal"}
+    from remote_agents.adapters.tui.screens import ALL_CONFIRMS, ForceConfirmModal
+
+    assert ALL_CONFIRMS == (ForceConfirmModal,)
 
 
 def test_the_force_stop_is_never_on_the_list() -> None:

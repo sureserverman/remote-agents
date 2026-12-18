@@ -6,9 +6,12 @@ press, and after the second press when a question was shown. A row whose console
 in `_STILL_ASKED` must ask (0 then 1); every other row must act at once (1, and no question).
 The force stop always asks.
 
-`_STILL_ASKED` is the same list as `tests/architecture/test_only_a_stop_is_confirmed.py`'s,
-and is emptied task by task. Because a row in the list must ask and a row out of it must act
-at once, the list is exact: it cannot drift into an upper bound.
+`_STILL_ASKED` is the same list as `tests/architecture/test_only_a_stop_is_confirmed.py`'s. It
+was emptied task by task and has been empty since the plan's Task 3.2: the force stop is the
+one row that asks, which `test_only_the_force_stop_asks` states outright. Because a row in the
+list must ask and a row out of it must act at once, the list is exact: it cannot drift into an
+upper bound. A row's `modal` names the question it asked at v0.85.1 in words, not by the class
+name, since those classes are gone.
 
 The table is held against the session actions `test_session_actions_parity.py` compares
 (`ACTION_LABELS`, `RECONNECT`, `INTERRUPT`, `ROLLOVER_ACTION_LABELS`, and the Fresh and
@@ -88,8 +91,8 @@ from remote_agents.ports.terminal import TerminalObservation
 
 OWNER, CHAT = 7, 11
 
-#: The same list as the architecture pin's. Emptied task by task.
-_STILL_ASKED = frozenset({})
+#: The same list as the architecture pin's. Empty since Task 3.2: only the force stop asks.
+_STILL_ASKED: frozenset[str] = frozenset()
 
 #: Session actions that never asked: a graceful stop (DEC-018), its cleanup, an interrupt and
 #: the rollover rows.
@@ -99,7 +102,8 @@ _NEVER_ASKED = frozenset({GRACEFUL, CLEANUP, INTERRUPT, *ROLLOVER_ACTION_LABELS}
 @dataclass(frozen=True)
 class Row:
     name: str
-    #: The console question this row asked at v0.85.1.
+    #: The console question this row asked at v0.85.1: the force stop's class, which still
+    #: asks, or the removed question in words.
     modal: str
     #: The bot's stored action strings that perform the act after a question.
     bot_acts: frozenset[str]
@@ -111,34 +115,38 @@ ROWS = (
     Row("force stop", "ForceConfirmModal", frozenset({CONFIRMED_FORCE}), FORCE),
     Row(
         "fresh session",
-        "FreshSessionConfirmModal",
+        "the Fresh session question",
         frozenset({"session.fresh.confirm"}),
         "fresh",
     ),
     Row(
         "reconnect",
-        "ReconnectConfirmModal",
+        "the Reconnect question",
         frozenset({"session.reconnect.confirm"}),
         RECONNECT,
     ),
     Row(
         "pane remote control",
-        "RemoteControlConfirmModal",
+        "the pane Remote Control question",
         frozenset({"remote.confirm"}),
         "remote-control",
     ),
     Row(
         "limits switch",
-        "LimitsConfirmModal",
+        "the limits switch question",
         frozenset({"settings.limits.example_agent_limits_source.set"}),
     ),
-    Row("host remote control", "HostRemoteControlConfirmModal", frozenset({"host.remote.set"})),
+    Row(
+        "host remote control",
+        "the host Remote Control question",
+        frozenset({"host.remote.set"}),
+    ),
     Row(
         "opencode pairing",
-        "OpenCodePairingConfirmModal",
+        "the OpenCode pairing question",
         frozenset({"pair.stop.run"}),
     ),
-    Row("schedule delete", "ScheduleDeleteConfirmModal", frozenset({"schedules.deleted"})),
+    Row("schedule delete", "the schedule delete question", frozenset({"schedules.deleted"})),
 )
 BY_NAME = {row.name: row for row in ROWS}
 
@@ -755,6 +763,12 @@ def test_the_list_matches_the_architecture_pin() -> None:
 
     assert _STILL_ASKED == PINNED
     assert {row.modal for row in ROWS} >= _STILL_ASKED | {"ForceConfirmModal"}
+
+
+def test_only_the_force_stop_asks() -> None:
+    """DEC-169's end state, stated rather than left to an empty list: one row asks."""
+    assert _STILL_ASKED == frozenset()
+    assert {row.session_action for row in ROWS if _expected(row)[0]} == {FORCE}
 
 
 # --- What Fresh says at the press ------------------------------------------------------------
