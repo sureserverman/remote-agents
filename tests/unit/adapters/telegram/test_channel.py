@@ -98,10 +98,21 @@ def _method(name: str, function: Any) -> None:
     _MONKEYPATCH.setattr(PrivateBotBoundary, name, lambda self, *args: function(*args))
 
 
-def _boundary(log: list, *, without: tuple[str, ...] = (), raising: str = "") -> PrivateBotBoundary:
+def _boundary(
+    log: list,
+    *,
+    without: tuple[str, ...] = (),
+    raising: str = "",
+    holding: tuple[str, ...] = (),
+) -> PrivateBotBoundary:
     boundary = build_private_bot(OWNER, CHAT, backend=backend_for())
     for name in _NOTIFIERS:
-        value = None if name in without else _Recorder(log, name, raises=name == raising)
+        pending = ["held"] if name in holding else []
+        value = (
+            None
+            if name in without
+            else _Recorder(log, name, raises=name == raising, pending=pending)
+        )
         object.__setattr__(boundary, name, value)
     object.__setattr__(boundary, "notifier", _Recorder(log, "notifier"))
 
@@ -170,71 +181,100 @@ def test_a_notice_kind_the_channel_does_not_know_is_ignored() -> None:
     assert log == []
 
 
-def test_flush_resends_every_held_notice_even_when_one_raises(
+_SENDERS = (
+    "schedule_notifier",
+    "rollover_notifier",
+    "restart_notifier",
+    "binding_notifier",
+    "screen_check_notifier",
+)
+
+
+def test_flush_resends_every_notifier_that_holds_something_even_when_one_raises(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     log: list = []
-    channel = TelegramChannel(_boundary(log, raising="schedule_notifier"), SECRETS)
+    boundary = _boundary(log, raising="schedule_notifier", holding=_SENDERS)
+    channel = TelegramChannel(boundary, SECRETS)
 
     with caplog.at_level(logging.ERROR):
         asyncio.run(channel.flush())
 
     assert sorted(name for name, _ in log) == sorted(
-        [
-            "schedule_notifier.pass_once",
-            "rollover_notifier.pass_once",
-            "restart_notifier.pass_once",
-            "binding_notifier.pass_once",
-            "screen_check_notifier.pass_once",
-            "flush_relay_notices",
-        ]
+        [f"{name}.pass_once" for name in _SENDERS] + ["flush_relay_notices"]
     )
     assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
+
+
+def test_flush_leaves_a_notifier_that_holds_nothing_alone() -> None:
+    """A flush is a resend, not a sweep. The binding loop flushes every three seconds, and a
+    rollover or screen-check pass also deletes the messages that are over: run from every flush,
+    those deletes would come ten times (rollover) and twelve hundred times (screen check) as
+    often as their own clocks ask. Red if `flush` passes every notifier."""
+    log: list = []
+    asyncio.run(TelegramChannel(_boundary(log, holding=("binding_notifier",)), SECRETS).flush())
+    assert sorted(name for name, _ in log) == ["binding_notifier.pass_once", "flush_relay_notices"]
 
 
 def test_flush_skips_notifiers_the_boundary_does_not_have() -> None:
     log: list = []
     without = ("schedule_notifier", "rollover_notifier", "restart_notifier", "binding_notifier")
-    asyncio.run(TelegramChannel(_boundary(log, without=without), SECRETS).flush())
+    channel = TelegramChannel(_boundary(log, without=without, holding=_SENDERS), SECRETS)
+    asyncio.run(channel.flush())
     assert sorted(name for name, _ in log) == [
         "flush_relay_notices",
         "screen_check_notifier.pass_once",
     ]
 
 
-def test_watches_are_the_trust_and_early_reset_passes_on_their_own_clocks() -> None:
+@pytest.mark.parametrize("holder", _SENDERS)
+def test_the_channel_holds_something_while_any_notifier_does(holder: str) -> None:
+    assert TelegramChannel(_boundary([], holding=(holder,)), SECRETS).holding() is True
+
+
+def test_the_channel_holds_something_while_a_queued_message_notice_waits() -> None:
+    boundary = _boundary([])
+    boundary.held_relay_notices.append("held")
+    assert TelegramChannel(boundary, SECRETS).holding() is True
+
+
+def test_the_channel_holds_nothing_when_nothing_waits() -> None:
+    assert TelegramChannel(_boundary([]), SECRETS).holding() is False
+
+
+_WATCHES = {
+    "trust": ("trust_notifier", 5.0),
+    "early reset": ("limit_reset_notifier", 300.0),
+    "binding sweep": ("binding_notifier", 3.0),
+    "rollover sweep": ("rollover_notifier", 30.0),
+    "screen-check sweep": ("screen_check_notifier", 3600.0),
+}
+
+
+def test_watches_are_the_channels_own_passes_on_their_own_clocks() -> None:
+    """The trust and early-reset passes, and the three passes that delete messages that are
+    over, each on the clock the engine's loop gave it before channels existed."""
     log: list = []
     channel = TelegramChannel(_boundary(log), SECRETS, trust_interval=5.0, limits_interval=300.0)
     watches = {watch.name: watch for watch in channel.watches()}
     assert {name: watch.interval for name, watch in watches.items()} == {
-        "trust": 5.0,
-        "early reset": 300.0,
+        name: interval for name, (_, interval) in _WATCHES.items()
     }
 
-    async def tick_both() -> None:
-        await watches["trust"].tick()
-        await watches["early reset"].tick()
+    async def tick_all() -> None:
+        for watch in watches.values():
+            await watch.tick()
 
-    asyncio.run(tick_both())
+    asyncio.run(tick_all())
     assert [name for name, _ in log] == [
-        "trust_notifier.pass_once",
-        "limit_reset_notifier.pass_once",
+        f"{notifier}.pass_once" for notifier, _ in _WATCHES.values()
     ]
 
 
-@pytest.mark.parametrize(
-    ("without", "names"),
-    [
-        (("trust_notifier",), ["early reset"]),
-        (("limit_reset_notifier",), ["trust"]),
-        (("trust_notifier", "limit_reset_notifier"), []),
-    ],
-)
-def test_a_watch_exists_only_where_the_boundary_has_its_notifier(
-    without: tuple[str, ...], names: list[str]
-) -> None:
-    channel = TelegramChannel(_boundary([], without=without), SECRETS)
-    assert [watch.name for watch in channel.watches()] == names
+@pytest.mark.parametrize("missing", list(_WATCHES))
+def test_a_watch_exists_only_where_the_boundary_has_its_notifier(missing: str) -> None:
+    channel = TelegramChannel(_boundary([], without=(_WATCHES[missing][0],)), SECRETS)
+    assert [watch.name for watch in channel.watches()] == [n for n in _WATCHES if n != missing]
 
 
 def test_deliver_hands_the_activities_to_the_activity_notifier() -> None:

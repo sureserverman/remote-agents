@@ -598,3 +598,34 @@ async def test_a_started_mark_goes_when_its_session_ends_and_stays_while_it_live
     await rig.serve(rig.composition())
 
     assert rig.started.sessions() == (str(alive.session_id),)
+
+
+async def test_a_notice_still_held_when_the_restart_pass_ends_is_flushed_until_it_is_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The bot attaches moments after the restart pass starts, and a flood hold can outlast the
+    pass. Before channels the loop ran while the restart notifier held its notice; it now runs
+    while any channel holds one, and needs no other loop to finish its work. Red if the flush
+    stops when the pass returns."""
+    from types import SimpleNamespace
+
+    from owner_channels import recording_channels
+
+    from remote_agents.composition import service
+
+    monkeypatch.setattr(service, "_RESTART_NOTICE_POLL_SECONDS", 0.0)
+    held = 3
+
+    async def flush() -> None:
+        nonlocal held
+        held -= 1
+
+    composition = SimpleNamespace(
+        channels=recording_channels(flush=flush, holding=lambda: held > 0)
+    )
+    finished = asyncio.create_task(asyncio.sleep(0))
+    await finished
+
+    await asyncio.wait_for(service._flush_restart_notice(composition, finished), timeout=5)  # noqa: SLF001
+
+    assert held == 0, "the flush stopped while a notice was still held"

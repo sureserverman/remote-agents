@@ -35,6 +35,7 @@ class _Recording:
     calls: list[tuple[str, object]] = field(default_factory=list)
     finished: asyncio.Event = field(default_factory=asyncio.Event)
     run_for: float | None = 0.0
+    holds: bool = False
 
     def _maybe_raise(self) -> None:
         if self.raises:
@@ -70,6 +71,10 @@ class _Recording:
     def watches(self) -> Sequence[ChannelWatch]:
         return self.own_watches
 
+    def holding(self) -> bool:
+        self._maybe_raise()
+        return self.holds
+
 
 def _notice() -> OwnerNotice:
     return ScreenCheckResolved("codex")
@@ -77,6 +82,33 @@ def _notice() -> OwnerNotice:
 
 def test_a_recording_channel_meets_the_protocol() -> None:
     assert isinstance(_Recording("a"), OwnerChannel)
+
+
+@pytest.mark.parametrize(
+    ("holds", "expected"), [((False, False), False), ((False, True), True), ((True, False), True)]
+)
+def test_the_channels_hold_something_when_any_one_does(
+    holds: tuple[bool, bool], expected: bool
+) -> None:
+    channels = OwnerChannels(tuple(_Recording(str(i), holds=h) for i, h in enumerate(holds)))
+    assert channels.holding() is expected
+
+
+def test_a_channel_that_raises_when_asked_what_it_holds_counts_as_holding_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A loop that waits on `holding` must still end when one channel cannot answer."""
+    channels = OwnerChannels((_Recording("first", raises=True), _Recording("second")))
+
+    with caplog.at_level(logging.ERROR, logger="remote_agents.application.owner_channel"):
+        assert channels.holding() is False
+
+    lines = [record for record in caplog.records if record.levelno >= logging.ERROR]
+    assert len(lines) == 1 and "first" in lines[0].getMessage()
+
+
+def test_no_channels_hold_nothing() -> None:
+    assert OwnerChannels(()).holding() is False
 
 
 def test_two_channels_both_receive_one_notice() -> None:

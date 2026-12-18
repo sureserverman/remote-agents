@@ -1446,14 +1446,14 @@ async def test_a_composition_predating_the_limits_watch_still_constructs(tmp_pat
     """The fourth loop is additive: every composition written before it keeps working.
 
     `ServiceComposition` is constructed positionally in places, so a field added anywhere but
-    the end with anything but a default would break callers that never mentioned it — which is
-    the rule `trust_notifier`'s own note records, applied again. This asserts it on the shape
-    rather than on the convention: the three positional arguments every composition has always
-    passed still build one, and with no notifier there is no watch to clock.
+    the end with anything but a default would break callers that never mentioned it. This
+    asserts it on the shape rather than on the convention: the three positional arguments every
+    composition has always passed still build one, and with no notifier there is no watch to
+    clock.
 
-    `None` is also the production answer on a host whose providers publish no limits, so this
-    is not only a compatibility check — it is the no-watch path (DEC-097 is bot-only, and
-    `Backend.limits` is what the boundary gates on).
+    No early-reset watch is also the production answer on a host whose providers publish no
+    limits, so this is not only a compatibility check — it is the no-watch path (DEC-097 is
+    bot-only, and `Backend.limits` is what the boundary gates on).
     """
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
@@ -1470,7 +1470,8 @@ async def test_a_composition_predating_the_limits_watch_still_constructs(tmp_pat
         )
         # The watches moved into the channel (ARCH-08): a bot built with no limits read and no
         # trust store offers neither, and a composition naming no backend has none.
-        assert composition.channels.watches() == ()
+        names = {watch.name for watch in composition.channels.watches()}
+        assert not names & {"trust", "early reset"}, names
         assert composition.backend is None
     finally:
         connection.close()

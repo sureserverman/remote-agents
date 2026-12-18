@@ -52,6 +52,16 @@ TRUST_POLL_SECONDS = 5.0
 #: as early. A scheduled rollover is silent whatever either of them is set to.
 LIMITS_POLL_SECONDS = 300.0
 
+#: The notifiers whose pass also deletes the messages that are over, each with the clock the
+#: engine's loop gave that pass before channels existed: the binding loop's three seconds, the
+#: rollover loop's thirty, the screen check's hour. A flush runs a pass only when it holds
+#: something, so these watches are what keeps the deletes on their own clocks.
+_SWEEPS = (
+    ("binding sweep", "binding_notifier", 3.0),
+    ("rollover sweep", "rollover_notifier", 30.0),
+    ("screen-check sweep", "screen_check_notifier", 3600.0),
+)
+
 #: The notifiers that hold a notice a send refused, in the order `flush` resends them.
 _HOLDING = (
     "schedule_notifier",
@@ -116,25 +126,25 @@ class TelegramChannel:
         boundary = self.boundary
         match notice:
             case FireReport():
-                if (notifier := self._notifier("schedule_notifier")) is not None:
+                if (notifier := self._wired("schedule_notifier", notice)) is not None:
                     await notifier.notify(notice)
             case RolloverReport():
-                if (notifier := self._notifier("rollover_notifier")) is not None:
+                if (notifier := self._wired("rollover_notifier", notice)) is not None:
                     await notifier.notify(notice)
             case ScreenCheckAlert():
-                if (notifier := self._notifier("screen_check_notifier")) is not None:
+                if (notifier := self._wired("screen_check_notifier", notice)) is not None:
                     await notifier.notify(notice)
             case ScreenCheckResolved(profile=profile):
-                if (notifier := self._notifier("screen_check_notifier")) is not None:
+                if (notifier := self._wired("screen_check_notifier", notice)) is not None:
                     await notifier.resolve(profile)
             case BindingNotice(record=record):
-                if (notifier := self._notifier("binding_notifier")) is not None:
+                if (notifier := self._wired("binding_notifier", notice)) is not None:
                     await notifier.notify(record)
             case PermissionNotice(record=record, reason=reason):
-                if (notifier := self._notifier("binding_notifier")) is not None:
+                if (notifier := self._wired("binding_notifier", notice)) is not None:
                     await notifier.notify_permissions(record, reason)
             case RestartNotice(reports=reports, unchecked=unchecked):
-                if (notifier := self._notifier("restart_notifier")) is not None:
+                if (notifier := self._wired("restart_notifier", notice)) is not None:
                     await notifier.notify(reports, unchecked)
             case RelayNotice(session_id=session_id, result=result):
                 await boundary.announce_relayed(session_id, result)
@@ -142,10 +152,13 @@ class TelegramChannel:
                 _LOG.debug("the telegram channel takes no %s notice", type(notice).__name__)
 
     async def flush(self) -> None:
-        """Resend what each notifier holds, and the queued-message notices a flood hold kept."""
+        """Resend what each notifier holds, and the queued-message notices a flood hold kept.
+
+        A notifier holding nothing is left alone: its pass also deletes messages that are over,
+        and that runs on its own clock (`_SWEEPS`), not on every loop that flushes."""
         for name in _HOLDING:
             notifier = self._notifier(name)
-            if notifier is None:
+            if notifier is None or not notifier.pending:
                 continue
             try:
                 await notifier.pass_once()
@@ -164,8 +177,25 @@ class TelegramChannel:
             watches.append(ChannelWatch("trust", self._trust_interval, trust.pass_once))
         if (limits := self._notifier("limit_reset_notifier")) is not None:
             watches.append(ChannelWatch("early reset", self._limits_interval, limits.pass_once))
+        for watch_name, name, interval in _SWEEPS:
+            if (notifier := self._notifier(name)) is not None:
+                watches.append(ChannelWatch(watch_name, interval, notifier.pass_once))
         return tuple(watches)
+
+    def holding(self) -> bool:
+        """Whether a notifier, or the queued-message notices, still hold something to send."""
+        held = (self._notifier(name) for name in _HOLDING)
+        return any(n is not None and n.pending for n in held) or bool(
+            self.boundary.held_relay_notices
+        )
 
     def _notifier(self, name: str):
         """One of the boundary's optional notifiers, or None where this boundary has none."""
         return getattr(self.boundary, name, None)
+
+    def _wired(self, name: str, notice: OwnerNotice):
+        """The notifier that takes `notice`, or None -- and a debug line saying it was dropped."""
+        notifier = self._notifier(name)
+        if notifier is None:
+            _LOG.debug("no %s is wired; the %s is dropped", name, type(notice).__name__)
+        return notifier

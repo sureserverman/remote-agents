@@ -183,7 +183,8 @@ class ServiceComposition:
     """Every owner channel wired into this `serve` (ARCH-08). The loop runs them, tells them
     each pass's news through `notice`, hands them each activity pass's observations through
     `deliver`, redraws them on a store change, clocks their watches, and calls `flush` where it
-    used to resend one notifier's held notices. Empty is a composition that tells nobody."""
+    used to resend one notifier's held notices. Empty is a composition that tells nobody, and
+    whose `serve` returns at once: `OwnerChannels.run` has nothing to wait on."""
     terminal: TmuxTerminal
     reconciler: ReconciliationService
     approval_watcher: CodexApprovalWatcher | None = None
@@ -1711,15 +1712,15 @@ async def _resume_held(restart: RestartResume, snapshot: RestartSnapshot) -> Non
 
 
 async def _flush_restart_notice(composition: ServiceComposition, pass_: asyncio.Task) -> None:
-    """Flush the channels every second while the restart pass runs, and once after it returns.
+    """Flush the channels every second while the restart pass runs, and after it while any
+    channel still holds a notice.
 
     The notice is handed over while a channel may not be attached yet (the bot attaches moments
-    after the pass starts), so the channels hold it. What this last flush still finds held is
-    resent by the other loops' flushes -- the binding pass's every three seconds."""
-    while not pass_.done():
+    after the pass starts), or while a flood hold is in force, so the channels hold it. Done
+    once the pass has returned and nothing is held."""
+    while not pass_.done() or composition.channels.holding():
         await asyncio.sleep(_RESTART_NOTICE_POLL_SECONDS)
         await _flush_channels(composition)
-    await _flush_channels(composition)
 
 
 async def _reconcile_periodically(composition: ServiceComposition, interval: float) -> None:

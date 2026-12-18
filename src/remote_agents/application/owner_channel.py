@@ -117,6 +117,9 @@ class OwnerChannel(Protocol):
     def watches(self) -> Sequence[ChannelWatch]:
         """The passes this channel owns, for the engine to put on their clocks."""
 
+    def holding(self) -> bool:
+        """Whether a notice is still held for a later flush."""
+
 
 class OwnerChannels:
     """Every wired channel, called in order.
@@ -183,3 +186,14 @@ class OwnerChannels:
 
     def watches(self) -> tuple[ChannelWatch, ...]:
         return tuple(watch for channel in self._channels for watch in channel.watches())
+
+    def holding(self) -> bool:
+        """Whether any channel still holds a notice. A channel that raises is logged and counts
+        as holding nothing, so a loop that waits on this still ends."""
+        for channel in self._channels:
+            try:
+                if channel.holding():
+                    return True
+            except Exception:
+                _LOG.exception("the %s channel failed to say what it holds", channel.name)
+        return False

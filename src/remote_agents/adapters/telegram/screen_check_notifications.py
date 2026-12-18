@@ -64,6 +64,11 @@ class ScreenCheckNotifier:
         self._resolved: set[str] = set()
         self._sending = asyncio.Lock()
 
+    @property
+    def pending(self) -> tuple[str, ...]:
+        """The profiles whose alert is held, not yet sent."""
+        return tuple(self._pending)
+
     def attach(self, bot: object) -> None:
         self._bot = bot
 

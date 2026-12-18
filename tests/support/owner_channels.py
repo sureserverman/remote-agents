@@ -24,7 +24,8 @@ from remote_agents.application.owner_channel import (
 
 
 class RecordingChannel:
-    """Routes notices to the callables it was given, records every call, and holds nothing."""
+    """Routes notices to the callables it was given, records every call, and holds what `holding`
+    answers (nothing, unless given)."""
 
     name = "recording"
 
@@ -36,12 +37,14 @@ class RecordingChannel:
         notify: Callable[[OwnerNotice], Awaitable[None]] | None = None,
         deliver: Callable[[Sequence[Any]], Awaitable[None]] | None = None,
         watches: Sequence[ChannelWatch] = (),
+        holding: Callable[[], bool] | None = None,
     ) -> None:
         self._announce = announce
         self._flush = flush
         self._notify = notify
         self._deliver = deliver
         self._watches = tuple(watches)
+        self._holding = holding
         self.notices: list[OwnerNotice] = []
         self.flushes = 0
         self.store_changes = 0
@@ -74,6 +77,9 @@ class RecordingChannel:
 
     def watches(self) -> Sequence[ChannelWatch]:
         return self._watches
+
+    def holding(self) -> bool:
+        return self._holding() if self._holding is not None else False
 
 
 def recording_channels(**routes: Any) -> OwnerChannels:
