@@ -44,6 +44,10 @@ def append_project(
         raise RegistryWriteError(str(error)) from error
     canonical = _canonical_project_path(dev_root, project_path, name, area)
     target = _writable_registry_target(registry_path)
+    if not target.stat().st_mode & stat.S_IWUSR:
+        # The append replaces the file through its folder, which would ignore the owner's
+        # read-only mark on the file itself.
+        raise RegistryWriteError("registry is read-only; make it writable to add a project")
     with _exclusive_lock(target):
         existing = _verified_bytes(target)
         if canonical in _registered_paths(existing):

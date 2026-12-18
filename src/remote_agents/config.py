@@ -1250,8 +1250,10 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
     Atomic and owner-only, the way the credential file is written: a sibling temporary opened
     `O_CREAT | O_EXCL` at 0600, filled, fsynced, then `os.replace`d over the **resolved** target
     so a symlinked config is written through rather than replaced by a regular file. The target
-    keeps its own mode when that is not 0600 -- an operator who chose 0644 chose it. Stdlib
-    only: this is a root-layer module and may not reach for an adapter.
+    keeps its own mode when that is not 0600 -- an operator who chose 0644 chose it, and one
+    who took the owner's write bit away chose that too: a read-only file is refused, because a
+    replace through the folder would ignore the mark the file carries. Stdlib only: this is a
+    root-layer module and may not reach for an adapter.
     """
     validate = _CONFIG_VALUE_VALIDATORS.get((table, key))
     if validate is not None:
@@ -1291,6 +1293,10 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
         if path.exists():
             raise ConfigError(_unreadable(path, error)) from error
         raise ConfigError(_unreadable(path, error)) from None
+    if not original.st_mode & stat.S_IWUSR:
+        raise ConfigError(
+            f"refusing to write {table}.{key}: {path} is read-only; make it writable to change it"
+        )
     if table == "limits" or table in raw:
         if not isinstance(raw.get(table), dict):
             raise ConfigError(f"{table} must be a TOML table")

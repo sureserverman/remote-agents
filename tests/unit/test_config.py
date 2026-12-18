@@ -565,6 +565,21 @@ def test_write_limits_key_preserves_the_mode_when_flipping_claude_limits_source(
     assert [child.name for child in tmp_path.iterdir() if child.name.endswith(".tmp")] == []
 
 
+def test_write_limits_key_refuses_a_read_only_config(tmp_path: Path) -> None:
+    """The write replaces the file through its folder, so it must honour the file's own mark."""
+    from remote_agents.config import write_limits_key
+
+    path = write_config(tmp_path, limits_source_body(tmp_path))
+    path.chmod(0o444)
+    before = path.read_bytes()
+
+    with pytest.raises(ConfigError, match="read-only"):
+        write_limits_key(path, "claude_limits_source", "usage-api")
+
+    assert path.read_bytes() == before
+    assert [child.name for child in tmp_path.iterdir() if child.name.endswith(".tmp")] == []
+
+
 def test_write_limits_key_refuses_a_claude_limits_source_outside_the_set(tmp_path: Path) -> None:
     from remote_agents.config import write_limits_key
 
