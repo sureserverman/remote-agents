@@ -238,8 +238,10 @@ class OwnerChannels:
             try:
                 if not await ask(channel):
                     answer = False
-            except Exception:
-                _LOG.exception("the %s channel failed to take %s", channel.name, what)
+            except Exception as error:
+                # One line, no traceback: "no bot yet" is expected each pass until the bot
+                # attaches, and the pass asks again.
+                _LOG.warning("the %s channel failed to take %s: %s", channel.name, what, error)
                 answer = False
         return answer
 

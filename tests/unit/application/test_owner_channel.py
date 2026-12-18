@@ -154,7 +154,7 @@ def test_a_channel_that_raises_on_a_line_is_not_done_and_the_next_is_still_asked
     ask: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     first, second = _Recording("first", raises=True), _Recording("second")
-    with caplog.at_level(logging.ERROR, logger="remote_agents.application.owner_channel"):
+    with caplog.at_level(logging.WARNING, logger="remote_agents.application.owner_channel"):
         answer = asyncio.run(
             getattr(OwnerChannels((first, second)), ask)(
                 "s1", ActivityKind.LIMIT_REACHED, observed_at=_AT
@@ -162,7 +162,8 @@ def test_a_channel_that_raises_on_a_line_is_not_done_and_the_next_is_still_asked
         )
     assert answer is False
     assert second.calls, "the second channel was not asked"
-    lines = [record for record in caplog.records if record.levelno >= logging.ERROR]
+    lines = [record for record in caplog.records if record.levelno >= logging.WARNING]
+    assert all(record.exc_info is None for record in lines), "a traceback on every pass"
     assert len(lines) == 1 and "first" in lines[0].getMessage()
 
 

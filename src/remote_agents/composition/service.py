@@ -6,6 +6,7 @@ import asyncio
 import fcntl
 import logging
 import os
+import sqlite3
 import threading
 import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
@@ -128,6 +129,7 @@ from remote_agents.composition.tui import (
     _resolve_profile_executable,
 )
 from remote_agents.config import (
+    AppConfig,
     read_claude_limits_source,
     read_cursor_limits_source,
     read_opencode_limits_source,
@@ -1833,15 +1835,15 @@ async def _forget_usage_records(composition: ServiceComposition) -> None:
 class EngineParts:
     """What a channel builder may read: the engine's one build of each, shared (ARCH-08)."""
 
-    config: object
+    config: AppConfig
     paths: ProductionPaths
     descriptors: Sequence[ProviderDescriptor]
     backend: Backend
     terminal: TmuxTerminal
     store: SQLiteSessionStore
     relay: PromptRelay
-    connection: object
-    ui_connection: object
+    connection: sqlite3.Connection
+    ui_connection: sqlite3.Connection
 
 
 async def _no_limits() -> tuple[AgentLimits, ...]:

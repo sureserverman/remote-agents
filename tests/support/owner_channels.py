@@ -52,6 +52,7 @@ class RecordingChannel:
         self.store_changes = 0
         self.catalogue_refreshes = 0
         self.retired: list[tuple] = []
+        self.settled: list[tuple] = []
 
     async def run(self) -> None:
         return None
@@ -89,6 +90,7 @@ class RecordingChannel:
         return True
 
     async def line_settled(self, session_id, kind, *, observed_at) -> bool:
+        self.settled.append((session_id, kind, observed_at))
         return True
 
 

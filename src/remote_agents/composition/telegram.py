@@ -33,13 +33,7 @@ from remote_agents.composition.service import EngineParts, ServiceComposition, c
 from remote_agents.config import (
     TelegramSecrets,
 )
-from remote_agents.ports.agent_usage import AgentLimits
 from remote_agents.production import ProductionPaths
-
-
-async def _no_limits() -> tuple[AgentLimits, ...]:
-    """The limits read of a backend that has none: every stop lifts on its schedule alone."""
-    return ()
 
 
 def telegram_channel(

@@ -152,7 +152,7 @@ field here is what a process *wired*, and this one is where a process *looks*.
 ## ARCH-B2 — composed once per process, not once globally
 
 `bootstrap.compose_backend(config, connection, paths, ...)` is the single function that builds
-a `Backend`, and it is called twice in production (DEC-046): once from `_private_boundary` (the `serve`
+a `Backend`, and it is called twice in production (DEC-046): once from `compose_service` (the `serve`
 composition) and once from `local_context` (the local surface composition). What used to be
 four call sites that happened to agree is one, so a capability added for one surface cannot
 miss the other.
@@ -190,7 +190,7 @@ Anything only one process has stays out of `Backend` and is wired by that proces
 composer.
 
 **`serve` owns**: the shared `SessionLocks` instance — constructed exactly once in
-`bootstrap._private_boundary` and handed to both `SessionService` and
+`composition/service.py: compose_service` and handed to both `SessionService` and
 `ReconciliationService`, which is the whole of DEC-030's fix; the `ReconciliationService`
 itself, constructed in exactly one place in `src/`; the Codex approval watcher; and the durable
 Telegram stores (callbacks, chat-view anchors, standing notifications, trust notifications),
@@ -210,7 +210,7 @@ that command names; DEC-040 is the exchange model it names it under).
 in what each composer is allowed to do rather than in who has one. Both are built by
 `_console_composer`, so both name the same lock file. The surface's composer builds and
 arranges the console — it calls `ensure()`, and the recovery report and the layout come from
-it. The bot's is hide-only: nothing in `_private_boundary` calls `ensure`, and `hide` degrades
+it. The bot's is hide-only: nothing in `compose_service` calls `ensure`, and `hide` degrades
 to nothing on a host with no console at all, which is every host that has never run
 `remote-agents`. It exists for one operation — stepping the console out of the way before a
 stop destroys a pane — because without it, stopping a displayed session from a phone left the
@@ -478,8 +478,10 @@ that raises in one channel is logged, naming it, and the next channel is still c
 is the exception: one channel's `run` ending or raising stops the others, and a raise
 propagates, so a crash ends `serve` with an error systemd restarts. `retire_line` and
 `line_settled` answer done only when every channel does, and a channel that raises counts as
-not done. With no channel wired, every pass still runs
-(`tests/integration/test_engine_channels.py`).
+not done. With no channel wired, the passes still tick when driven
+(`tests/integration/test_engine_channels.py`), but `serve` itself returns at once:
+`OwnerChannels.run` has nothing to wait on, and `_serve_with_reconciliation` then stops every
+pass. A headless engine would need a channel whose `run` blocks.
 
 **What stays the channel's.** Each Telegram notifier keeps its held list, its flood gate and
 its wording (DEC-044); `ActivityNotifier` is reached through `deliver` unchanged (DEC-049).

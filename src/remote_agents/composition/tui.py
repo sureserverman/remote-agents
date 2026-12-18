@@ -344,11 +344,11 @@ def _console_composer(gateway=None, home: Path | None = None):
     that disagreed with its siblings about any of those would install a binding running a
     different program, or create a console somewhere else.
 
-    **`_private_boundary` is the fourth, and it is why the lock file is supplied here rather
-    than by each caller.** The bot arranges the console too now — it steps it aside before a
-    stop destroys a pane — so the composers in two different processes have to be naming the
-    same file or the lock excludes nothing. One factory, one path, and a caller cannot forget
-    it. Derived from the owner's home the way every other production path is.
+    **`compose_service` (for `serve`) is the fourth, and it is why the lock file is supplied
+    here rather than by each caller.** The bot arranges the console too now — it steps it
+    aside before a stop destroys a pane — so the composers in two different processes have to
+    be naming the same file or the lock excludes nothing. One factory, one path, and a caller
+    cannot forget it. Derived from the owner's home the way every other production path is.
     """
     # **Imported here rather than at module scope**, and it is an invariant rather than a
     # style: `remote_agents.bootstrap` imports this module, and `serve` must never load Textual
@@ -603,7 +603,7 @@ def local_context(config, connection, paths: ProductionPaths):
         # The stop paths ask the console to step out of the way before a pane is destroyed.
         # Wired only where a composer exists: elsewhere `SessionService` keeps the destruction
         # contract it has always had. The bot builds a composer of its own for this one
-        # operation (see `_private_boundary`), so both writers now hide before destroying;
+        # operation (see `compose_service`), so both writers now hide before destroying;
         # what still reaches `sync` is a hide that timed out, a degraded console, or a pane
         # that ended without either writer asking.
         hide_in_console = composer.hide
@@ -626,7 +626,7 @@ def local_context(config, connection, paths: ProductionPaths):
         ),
     )
     return TuiContext(
-        # The whole backend, as `_private_boundary` hands the bot the same object. What used
+        # The whole backend, as `compose_service` hands the bot the same object. What used
         # to be eight arguments taken out of it one at a time -- launcher, creator,
         # refresh_catalogue, catalogue, capture, conversations, activity_feed,
         # max_label_length -- is one, so a capability added to the backend cannot reach one

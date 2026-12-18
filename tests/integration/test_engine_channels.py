@@ -81,13 +81,24 @@ def engine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assert started == [], f"a process was started: {started}"
 
 
-async def _tick_every_pass(composition) -> None:
-    """One tick of each pass `compose_service` wires, by the entry point `serve` uses."""
-    from remote_agents.composition.service import _watch_activity_once
+async def _tick_the_passes(composition) -> None:
+    """One tick of each pass below, driven by hand, as no `serve` loop runs here.
 
-    observations = await composition.terminal.managed_observations()
-    await composition.reconciler.reconcile(observations)
+    Through `serve`'s own one-pass helpers where it has them (reconcile with its server sweep,
+    the activity pass, the waiting-message check, the outcome prune); the others by the method
+    their loop calls. The restart pass runs once at start, not on a clock, so only its
+    snapshot is taken. Not ticked: the usage-record sweep and the channels' watches."""
+    from remote_agents.composition.service import (
+        _check_waiting_turns_once,
+        _prune_limit_stop_outcomes_once,
+        _reconcile_quietly,
+        _watch_activity_once,
+    )
+
+    await _reconcile_quietly(composition)
     await _watch_activity_once(composition)
+    await _check_waiting_turns_once(composition)
+    await _prune_limit_stop_outcomes_once(composition)
     await composition.schedule_pass.run()
     await composition.thread_binder.run_once()
     await composition.permission_apply.run_once()
@@ -102,11 +113,11 @@ async def _tick_every_pass(composition) -> None:
     await composition.channels.flush()
 
 
-async def test_with_no_channel_every_pass_ticks_and_a_store_change_completes(engine) -> None:
+async def test_with_no_channel_the_passes_tick_and_a_store_change_completes(engine) -> None:
     composition = engine()
 
     assert composition.channels.channels == ()
-    await _tick_every_pass(composition)
+    await _tick_the_passes(composition)
 
 
 async def _missed_schedule(connection) -> None:
@@ -169,3 +180,30 @@ async def test_a_channel_that_raises_on_the_report_leaves_the_other_its_copy(
     assert [type(n) for n in second.notices] == [FireReport]
     lines = [r for r in caplog.records if r.name == "remote_agents.application.owner_channel"]
     assert len(lines) == 1 and "first" in lines[0].getMessage()
+
+
+async def test_the_lift_pass_retires_and_amends_a_line_in_every_channel(engine) -> None:
+    """The limit-lift pass's three calls about a stop's line -- retire, settled, amend -- reach
+    every channel through the fan-out, with the stop's session, `LIMIT_REACHED`, the stop's
+    instant and the note. Red if `compose_service` reverts to one channel, drops the note or
+    names another kind."""
+    from remote_agents.ports.agent_activity import ActivityKind
+    from remote_agents.ports.limit_stop_outcomes import LimitStop
+
+    first, second = RecordingChannel(name="first"), RecordingChannel(name="second")
+    composition = engine(lambda parts: first, lambda parts: second)
+    watcher = composition.limit_lift_watcher
+    stopped = datetime(2026, 12, 18, 9, 30, tzinfo=UTC)
+    stop = LimitStop("session-1", stopped, None, stopped.isoformat())  # type: ignore[arg-type]
+
+    assert await watcher._retire(stop) is True  # noqa: SLF001
+    assert await watcher._resume.settled(stop) is True  # noqa: SLF001
+    assert await watcher._resume.amend(stop, "busy") is True  # noqa: SLF001
+
+    expected = [
+        ("session-1", ActivityKind.LIMIT_REACHED, stopped, None),
+        ("session-1", ActivityKind.LIMIT_REACHED, stopped, "busy"),
+    ]
+    assert first.retired == expected
+    assert second.retired == expected
+    assert first.settled == second.settled == [("session-1", ActivityKind.LIMIT_REACHED, stopped)]
