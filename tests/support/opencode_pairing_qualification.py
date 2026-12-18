@@ -1,7 +1,7 @@
 """Test-only OD-11 qualification path; never imported by production composition.
 
-Production `OpenCodePairing` keeps `REMOTE_EXPOSURE_QUALIFIED = False`, so the product offers no
-internet exposure. The separately authorized OD-11 drill constructs
+Production `OpenCodePairing` reads `REMOTE_EXPOSURE_QUALIFIED`, on since DEC-164; the guard
+stays so a test can turn it off. The separately authorized OD-11 drill constructs
 this subclass only after its disposable-host attestation, independent client and revocation
 prerequisites have all passed. Unit tests drive this path with doubles before any live run.
 """

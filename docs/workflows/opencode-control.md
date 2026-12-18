@@ -12,7 +12,7 @@ Scope and measurement records: `docs/acceptance-2026-12-14-opencode-events.md`,
 `docs/acceptance-2026-12-17-opencode-shared-service.md` and
 `docs/acceptance-opencode-metered-limits.md`. Three claims stay explicitly open:
 OD-10's authorized metered sample is blocked/unqualified, OD-11's disposable-host internet
-pairing receipt is outstanding (the product withholds internet exposure), and no OpenCode
+pairing receipt is outstanding (the owner turned internet exposure on without it, DEC-164), and no OpenCode
 limit-stop screen has been observed. The local model produced a terminal failure. A dedicated
 failure alert remains unclaimed.
 
@@ -274,12 +274,12 @@ failure alert remains unclaimed.
 - **Preconditions:** OpenCode 2's shared background service may or may not exist; its config
   (`$XDG_CONFIG_HOME/opencode/service.json`), recorded state
   (`$XDG_STATE_HOME/opencode/service.json`) and fixed loopback listener are read independently.
-  A local pairing link requires an enabled, verified-serving shared service. Internet exposure
-  is product-held: `REMOTE_EXPOSURE_QUALIFIED = False` until the separate OD-11 disposable-host
-  check is performed and reviewed. The production adapter refuses remote pairing through its
-  `_remote_exposure_allowed` guard; only the test-only qualification subclass under
-  `tests/support/opencode_pairing_qualification.py`, constructed after the disposable-host
-  attestation and double-tested first, may exercise the real OD-11 workflow.
+  A local pairing link requires an enabled, verified-serving shared service. Internet exposure is offered:
+  `REMOTE_EXPOSURE_QUALIFIED = True` since the owner turned it on before the OD-11
+  disposable-host check ran (DEC-164, 2026-12-18), so revocation over the internet route is
+  unproven. The test-only qualification subclass under
+  `tests/support/opencode_pairing_qualification.py` still drives the OD-11 live check once a
+  disposable host exists.
 - **Scope verdict:** Pairing is host-wide. A paired client can see every OpenCode session on
   this host, and can answer, prompt and continue each one on the shared service, managed or
   not; the original pane follows. A managed session on a private server is out of its reach:
@@ -302,9 +302,8 @@ failure alert remains unclaimed.
      stopping/restarting the service, ended only by revocation).
   3. Offer only the actions the reading allows: Start shared service (only when configured
      enabled and stopped; never overrides OpenCode's disabled setting), Stop shared service,
-     Mint local-only link, Disable remote route, Revoke paired clients. Internet exposure is
-     withheld while unqualified and offered only after a fresh non-default confirmation on every
-     call once qualified. Every transition, a local link included, has its own confirmation
+     Mint local-only link, Disable remote route, Revoke paired clients. Internet exposure (Expose and pair)
+     is offered only after a fresh non-default confirmation on every call. Every transition, a local link included, has its own confirmation
      naming consequences with a Cancel path. A link's says that it grants access to every
      OpenCode session on this host, and names the managed sessions it cannot control, or says
      that they could not be read. Stop is refused, with their number, while managed sessions use
@@ -328,7 +327,7 @@ failure alert remains unclaimed.
   401. Stopping the process is **not** revocation: stored route, password and prior grants
   survive a later start. The product never runs `opencode service set password <value>` (a
   secret in argv), never starts a disabled service, never overrides a foreign listener or
-  unreadable state, never runs `opencode pair --remote --yes` while exposure is unqualified,
+  unreadable state, never runs `opencode pair --remote --yes` without a fresh confirmation for that call,
   and never runs `opencode pair` against a private server for host pairing.
   Provider children get an allowlisted environment and bounded output; the recorded service
   password is only sent to a loopback URL and never copied or logged.
@@ -344,16 +343,15 @@ failure alert remains unclaimed.
   route, unreadable state, missing executable/service, lock busy, stale reading, managed sessions
   in use (Stop), an unreadable list of managed sessions (Stop, revoke, disable route),
   unconfirmed action, provider mutation failure and cleanup failure each refuse by name without a
-  false success. External internet reachability is unavailable;
-  internet exposure is withheld until OD-11 qualifies it. A physical phone demo remains a
+  false success. External internet reachability was not tested here;
+  internet exposure is offered without the OD-11 check (DEC-164). A physical phone demo remains a
   separate owner-action item (OD-3).
 - **Retention:** No pairing code, link, password or token is stored by this project or written
   to logs/callbacks/snapshots; the console modal is memory-only. OpenCode itself keeps
   `service.json` and granted client state; the service's rotation changes its password. This
   project keeps only ordinary idempotency rows for claimed confirmations.
 - **Confirmation and invariants:** Every mutating action, a local link mint included, requires a
-  fresh explicit confirmation naming its consequence; exposure requires a fresh confirmation
-  every time and is currently withheld; Cancel mutates nothing; stale/changed readings never
+  fresh explicit confirmation naming its consequence; exposure requires a fresh confirmation every time; Cancel mutates nothing; stale/changed readings never
   proceed. Nothing here exposes a listener, copies a credential or claims reachability from a
   URL name.
 - **State ownership:** OpenCode owns its shared service configuration, route, password and
@@ -362,7 +360,7 @@ failure alert remains unclaimed.
 - **Last verified:** 2026-12-17 against branch `opencode-parity-2026-12-14`; local
   unit/frontend/security/e2e suites and the isolated bubblewrap live scope, revocation and
   shared-service probes pass. The OD-11 external disposable-host check and revocation receipt remain outstanding;
-  exposure stays disabled in the product.
+  since 2026-12-18 internet exposure is on in the product anyway (DEC-164).
 
 ## WF-OC-005 — Opt-in OpenCode account limits
 

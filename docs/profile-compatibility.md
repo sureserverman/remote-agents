@@ -437,9 +437,9 @@ pairing. The acceptance records are `docs/acceptance-2026-12-14-opencode-events.
   (restarting a serving service), and revocation uses `opencode service unset password` then a
   restart, verifying old credentials fail. The product never runs `opencode service set
   password <value>`, never starts a disabled service, never overrides a foreign listener or
-  unreadable state, and never runs `opencode pair --remote --yes` while exposure is withheld.
-  Internet exposure is held (`REMOTE_EXPOSURE_QUALIFIED = False`) until the separate disposable-
-  host check and revocation receipt are qualified; the physical phone demo remains separate
+  unreadable state, and never runs `opencode pair --remote --yes` without a fresh confirmation for that call.
+  Internet exposure is on (`REMOTE_EXPOSURE_QUALIFIED = True`, DEC-164) before the disposable-
+  host check and revocation receipt; the physical phone demo remains separate
   (OD-3).
 - **Opt-in account limits.** `limits.opencode_limits_source` is `off` by default and closed to
   `off|usage-api`, with a shared Settings row and confirmation. Off reads no service state and

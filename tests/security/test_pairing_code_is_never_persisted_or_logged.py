@@ -558,8 +558,11 @@ def test_no_snapshot_baseline_contains_an_opencode_connect_link() -> None:
 
 
 async def test_the_default_pair_screen_withholds_remote_exposure_and_keeps_local_link_secret(
-    caplog: pytest.LogCaptureFixture,
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from remote_agents.application import host_remote_control as host_remote_control_module
+
+    monkeypatch.setattr(host_remote_control_module, "REMOTE_EXPOSURE_QUALIFIED", False)
     from backends import FakeHostPairingService, backend_for
     from fake_telegram import FakeChat
 

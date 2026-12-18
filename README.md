@@ -78,7 +78,7 @@ find `uv`, verify it, and sequence what follows, not to install anything differe
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.84.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.84.1"
 remote-agents onboard --install-daemon
 ```
 
@@ -489,8 +489,8 @@ it reads whether the host's shared service is configured, serving and verified, 
 actions that reading allows, and mints one local-only link that works once and expires in five
 minutes. It first asks, because a paired client can see every OpenCode session on this host and
 control each one on the shared service; managed sessions it cannot control are
-named. Internet exposure is a separate operation, currently withheld until its disposable-host
-check is qualified. Stopping the shared service does not revoke a paired
+named. Internet exposure is a separate operation with its own confirmation each time; it is on
+since 0.84.1 by the owner's decision (DEC-164), before its disposable-host check ran. Stopping the shared service does not revoke a paired
 client: route disablement and client revocation are separate confirmed actions. Re-run
 `remote-agents install-agent-hooks --provider opencode` after upgrading and check the
 `opencode_plugin` line from `remote-agents doctor --json`.

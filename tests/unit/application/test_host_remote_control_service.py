@@ -690,7 +690,11 @@ async def test_pairing_proposals_are_read_only_and_name_their_impact(
         assert store.claims == set()
 
 
-async def test_remote_exposure_is_held_while_local_revocation_and_route_controls_remain() -> None:
+async def test_remote_exposure_is_held_while_local_revocation_and_route_controls_remain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With the switch off (DEC-164 turned it on), exposure is refused and the rest remains."""
+    monkeypatch.setattr(host_remote_control_module, "REMOTE_EXPOSURE_QUALIFIED", False)
     reading = _serving()
     offered = opencode_pairing_actions(reading)
     assert PairingAction.PAIR_REMOTE not in offered
@@ -716,6 +720,11 @@ async def test_remote_exposure_is_held_while_local_revocation_and_route_controls
     assert revoke.allowed is True
     revoke_outcome = await service.confirm(revoke, idempotency_key="revoke-key", confirmed=True)
     assert revoke_outcome.succeeded is True
+
+
+def test_remote_exposure_is_offered_by_default() -> None:
+    """DEC-164: the owner turned internet exposure on; it is offered on a serving reading."""
+    assert PairingAction.PAIR_REMOTE in opencode_pairing_actions(_serving())
 
 
 async def test_disabled_malformed_foreign_broken_route_and_unverified_cleanup_refuse(

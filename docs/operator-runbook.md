@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.84.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.84.1"
 remote-agents onboard --install-daemon
 ```
 
@@ -190,7 +190,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.84.0 bash
+  | REMOTE_AGENTS_VERSION=v0.84.1 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -754,13 +754,15 @@ section is the operator summary.
   expires in five minutes; a granted client's access lasts about 400 days and survives stopping
   or restarting the service. Start/stop, local link, route disablement and client revocation are
   separate confirmed actions with their consequences; a stale confirmation is refused without
-  mutation. Internet exposure is currently withheld (`REMOTE_EXPOSURE_QUALIFIED = False`) until
-  the separate disposable-host check is qualified. Stopping is **not** revocation; disable the
+  mutation. Internet exposure (Expose and pair) is offered since 0.84.1,
+  with its own fresh confirmation each time; the owner turned it on before the disposable-host
+  check ran (DEC-164), so revocation over the internet route is unproven. Stopping is **not** revocation; disable the
   route with `opencode service set remote false` (and restart a serving service), and revoke
   clients by rotating the service password (`opencode service unset password` then restart),
   verifying the old credential fails. The product never runs `opencode service set password
   <value>`, never starts a disabled service, never overrides a foreign listener or unreadable
-  state, and never runs `opencode pair --remote --yes` while exposure is unqualified.
+  state, and never runs `opencode pair --remote --yes` without a fresh confirmation for that
+  call.
 - **Opt-in account limits.** Settings **OpenCode limits** toggles
   `limits.opencode_limits_source` (`off` default, `usage-api` opt-in) on both surfaces. Off
   reads no service state and makes zero account requests; the row reads `off in Settings`.
@@ -1547,8 +1549,8 @@ request and full displayed payload, so a stale or changed request refuses by nam
 settles a newer one. `/pair` reads the host's shared service and offers the actions that
 verified reading allows; a local link is confirmed first, is local-only, is shown once in a protected
 message or ephemeral console modal, and expires in five minutes. A paired client can control
-every session on the shared service and none on a private server, and internet exposure is withheld until
-its disposable-host check is qualified. The spool keeps the provider conversation ID in the
+every session on the shared service and none on a private server, and internet exposure is
+offered with its own confirmation each time (DEC-164). The spool keeps the provider conversation ID in the
 resume mark. A plain OpenCode 2 launch has no managed root and creates no subscription.
 OpenCode 1 uses the same package's v1 handler for `session.idle` and `permission.asked`.
 

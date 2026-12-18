@@ -244,8 +244,11 @@ async def test_both_surfaces_show_the_grant_and_local_only_notes(surface: str, f
 
 @pytest.mark.parametrize("surface,facts", SURFACES)
 async def test_remote_exposure_is_withheld_while_local_pairing_and_revocation_remain(
-    surface: str, facts
+    surface: str, facts, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(
+        "remote_agents.application.host_remote_control.REMOTE_EXPOSURE_QUALIFIED", False
+    )
     pairing = FakeHostPairingService(_reading(route=RemoteRouteState.CONFIGURED))
     text, labels = await facts(pairing)
 
@@ -254,6 +257,17 @@ async def test_remote_exposure_is_withheld_while_local_pairing_and_revocation_re
     assert opencode_pairing_confirm_label(PairingAction.PAIR_LOCAL) in labels, surface
     assert opencode_pairing_confirm_label(PairingAction.STOP_SERVICE) in labels, surface
     assert opencode_pairing_confirm_label(PairingAction.REVOKE_CLIENTS) in labels, surface
+    assert not any(isinstance(call, tuple) and call[0] == "pair" for call in pairing.calls)
+
+
+@pytest.mark.parametrize("surface,facts", SURFACES)
+async def test_remote_exposure_is_offered_on_both_surfaces_by_default(surface: str, facts) -> None:
+    """DEC-164: Expose and pair is offered, beside the local link, on both surfaces."""
+    pairing = FakeHostPairingService(_reading(route=RemoteRouteState.CONFIGURED))
+    _text, labels = await facts(pairing)
+
+    assert opencode_pairing_confirm_label(PairingAction.PAIR_REMOTE) in labels, surface
+    assert opencode_pairing_confirm_label(PairingAction.PAIR_LOCAL) in labels, surface
     assert not any(isinstance(call, tuple) and call[0] == "pair" for call in pairing.calls)
 
 

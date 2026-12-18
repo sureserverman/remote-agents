@@ -99,8 +99,8 @@ async def test_a_serving_host_shows_status_scope_reachability_and_the_shared_act
     assert OPENCODE_PAIRING_LOCAL_ONLY_NOTE in text
     assert OPENCODE_PAIRING_GRANT_NOTE in text
     assert any("local-only link" in label for label in labels)
-    assert not any("Expose and pair" in label for label in labels), (
-        "OD-11 holds internet exposure until the separate disposable-host check qualifies it"
+    assert any("Expose and pair" in label for label in labels), (
+        "DEC-164: the owner turned internet exposure on"
     )
     assert any("Stop shared service" in label for label in labels)
     assert any("Revoke paired clients" in label for label in labels)
