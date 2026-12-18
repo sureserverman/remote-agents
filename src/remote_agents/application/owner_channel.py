@@ -119,7 +119,12 @@ class OwnerChannel(Protocol):
 
 
 class OwnerChannels:
-    """Every wired channel, called in order, each failure costing its own channel alone."""
+    """Every wired channel, called in order.
+
+    A call that raises in one channel is logged, naming it, and the next channel is still
+    called. A channel that is slow to answer delays the ones after it: the calls are awaited
+    one at a time, in wiring order. `run` is the exception, and says why in its own docstring.
+    """
 
     name = "channels"
 
@@ -138,18 +143,28 @@ class OwnerChannels:
                 _LOG.exception("the %s channel failed to take %s", channel.name, what)
 
     async def run(self) -> None:
+        """Run every channel together, until the first one returns or raises.
+
+        A channel's `run` returning is a request to stop (the bot's long-poll returns on
+        SIGTERM), so `serve` ends with it, and the other channels are cancelled. A channel whose
+        `run` raises stops the rest the same way and its failure propagates, so a crashed
+        frontend ends `serve` with an error rather than a clean exit a supervisor would not
+        restart. Among runs that ended together, the first wired one decides. Cancelling this
+        cancels every channel. With no channel wired it returns at once.
+        """
         if not self._channels:
             return
         tasks = [asyncio.ensure_future(channel.run()) for channel in self._channels]
         try:
-            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         finally:
             for task in tasks:
                 if not task.done():
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-        for task in done:
-            task.result()
+        ended = next((task for task in tasks if task.done() and not task.cancelled()), None)
+        if ended is not None:
+            ended.result()
 
     async def refresh_catalogue(self) -> None:
         await self._each("a catalogue refresh", lambda channel: channel.refresh_catalogue())

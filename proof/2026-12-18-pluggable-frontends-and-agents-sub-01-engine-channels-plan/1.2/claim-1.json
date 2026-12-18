@@ -6,8 +6,8 @@
  },
  "break_patch": "diff --git a/src/remote_agents/composition/service.py b/src/remote_agents/composition/service.py\nindex f223377c..1d620c6b 100644\n--- a/src/remote_agents/composition/service.py\n+++ b/src/remote_agents/composition/service.py\n@@ -38,6 +38,7 @@ from remote_agents.adapters.telegram.rollover_notifications import RolloverNotif\n from remote_agents.adapters.telegram.schedule_notifications import ScheduleNotifier\n from remote_agents.adapters.telegram.service import PrivateBotBoundary\n from remote_agents.adapters.telegram.trust_notifications import TrustNotifier\n+from remote_agents.adapters.telegram.callbacks import CallbackStateStore  # planted\n from remote_agents.adapters.tmux.profiles import bind_thread_line\n from remote_agents.adapters.tmux.runtime import TmuxTerminal\n from remote_agents.adapters.workflow.destinations import destination_branch\n",
  "build": null,
- "created": "2026-12-18T13:40:42+00:00",
- "fingerprint": "258f8407e1f720e59f8e832ea46f271f24bfa0711d7349da0007945f62ba6430",
+ "created": "2026-12-18T13:54:09+00:00",
+ "fingerprint": "575c044f142785396270a51e91a1fdaf06f4732ce3b37f4855b710871b3b7903",
  "index": 1,
  "kind": "claim",
  "named_break": null,
@@ -16,7 +16,7 @@
  "red": {
   "elapsed_s": 0.3,
   "exit": 1,
-  "tail": "F..                                                                      [100%]\n=================================== FAILURES ===================================\n_______________ test_the_engine_ties_are_exactly_the_listed_ones _______________\n\n    def test_the_engine_ties_are_exactly_the_listed_ones() -> None:\n        _parsed()\n        ties = engine_ties(_ENGINE.read_text(encoding=\"utf-8\"))\n        added = sorted(ties - _STILL_TIED)\n        removed = sorted(_STILL_TIED - ties)\n>       assert not added, f\"the engine gained a tie to a frontend: {added}\"\nE       AssertionError: the engine gained a tie to a frontend: ['import remote_agents.adapters.telegram.callbacks']\nE       assert not ['import remote_agents.adapters.telegram.callbacks']\n\ntests/architecture/test_the_engine_names_no_frontend.py:93: AssertionError\n=========================== short test summary info ============================\nFAILED tests/architecture/test_the_engine_names_no_frontend.py::test_the_engine_ties_are_exactly_the_listed_ones\n1 failed, 2 passed in 0.05s"
+  "tail": "F..                                                                      [100%]\n=================================== FAILURES ===================================\n_______________ test_the_engine_ties_are_exactly_the_listed_ones _______________\n\n    def test_the_engine_ties_are_exactly_the_listed_ones() -> None:\n        _parsed()\n        ties = engine_ties(_ENGINE.read_text(encoding=\"utf-8\"))\n        listed = Counter(_STILL_TIED)\n        added = sorted((ties - listed).elements())\n        removed = sorted((listed - ties).elements())\n>       assert not added, f\"the engine gained a tie to a frontend: {added}\"\nE       AssertionError: the engine gained a tie to a frontend: ['import remote_agents.adapters.telegram.callbacks']\nE       assert not ['import remote_agents.adapters.telegram.callbacks']\n\ntests/architecture/test_the_engine_names_no_frontend.py:148: AssertionError\n=========================== short test summary info ============================\nFAILED tests/architecture/test_the_engine_names_no_frontend.py::test_the_engine_ties_are_exactly_the_listed_ones\n1 failed, 2 passed in 0.05s"
  },
  "schema": 2,
  "shell": "bash",
@@ -30,6 +30,6 @@
   "src/remote_agents/composition/service.py": "f223377c1eeeadab0873adee8052c1583a7917d0"
  },
  "witness_blobs": {
-  "tests/architecture/test_the_engine_names_no_frontend.py": "b4c5597f7fefab9da6ee885e7158d45f735da056"
+  "tests/architecture/test_the_engine_names_no_frontend.py": "fe05d5ff86dec7e3e86dec34ac9a85e23b6a3645"
  }
 }

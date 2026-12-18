@@ -159,15 +159,75 @@ def test_watches_returns_every_channels_watches_in_order() -> None:
     assert tuple(OwnerChannels((first, second)).watches()) == (one, two, three)
 
 
-def test_run_returns_when_the_first_channel_returns() -> None:
-    quick, forever = _Recording("quick", run_for=0.0), _Recording("forever", run_for=None)
+class _Forever:
+    """A channel whose `run` never returns, and which records being cancelled."""
+
+    name = "forever"
+
+    def __init__(self) -> None:
+        self.cancelled = False
+
+    async def run(self) -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+
+
+class _Crashing:
+    """A channel whose `run` raises once it has started."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    async def run(self) -> None:
+        await asyncio.sleep(0)
+        raise RuntimeError(f"{self.name} crashed")
+
+
+def test_run_returns_when_the_first_channel_returns_and_cancels_the_rest() -> None:
+    quick, forever = _Recording("quick", run_for=0.0), _Forever()
 
     async def scenario() -> None:
-        await asyncio.wait_for(OwnerChannels((quick, forever)).run(), timeout=2)
+        await asyncio.wait_for(OwnerChannels((quick, forever)).run(), timeout=2)  # type: ignore[arg-type]
 
     asyncio.run(scenario())
     assert quick.finished.is_set()
-    assert ("run", None) in forever.calls
+    assert forever.cancelled
+
+
+def test_a_channel_whose_run_raises_stops_the_rest_and_the_failure_propagates() -> None:
+    forever = _Forever()
+
+    async def scenario() -> None:
+        await OwnerChannels((forever, _Crashing("broken"))).run()  # type: ignore[arg-type]
+
+    with pytest.raises(RuntimeError, match="broken crashed"):
+        asyncio.run(scenario())
+    assert forever.cancelled
+
+
+def test_when_two_runs_end_together_the_first_wired_failure_is_raised() -> None:
+    async def scenario() -> None:
+        await OwnerChannels((_Crashing("first"), _Crashing("second"))).run()  # type: ignore[arg-type]
+
+    with pytest.raises(RuntimeError, match="first crashed"):
+        asyncio.run(scenario())
+
+
+def test_cancelling_run_cancels_every_channel() -> None:
+    one, two = _Forever(), _Forever()
+
+    async def scenario() -> None:
+        task = asyncio.ensure_future(OwnerChannels((one, two)).run())  # type: ignore[arg-type]
+        await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    assert one.cancelled and two.cancelled
 
 
 def test_the_notice_types_carry_reports_not_sentences() -> None:
