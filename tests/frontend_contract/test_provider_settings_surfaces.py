@@ -127,14 +127,15 @@ async def _telegram_press(bot, token: str, message_id: int) -> dict[str, object]
     return await bot._reply_for(state.action, state.entity_id, token=token, message_id=message_id)
 
 
-async def _telegram_limits(switch: _Switch) -> tuple[str, str]:
+async def _telegram_limits(switch: _Switch) -> tuple[str, str, str]:
     bot = build_private_bot(OWNER, CHAT, backend=_backend(switch, _StoredDefault()))
     screen = await bot.settings.limits()
     labels = [unmarked(unpadded(b.text)) for row in screen.keyboard for b in row]
+    before = _plain(screen.text) + "\n" + "\n".join(labels)
     row = next(label for label in labels if label.startswith(SPEC.title))
     pressed = await _telegram_press(bot, _token(screen.keyboard, SPEC.title), 1)
     after = [unmarked(unpadded(b.text)) for r in pressed["reply_markup"].inline_keyboard for b in r]
-    return row, next(label for label in after if label.startswith(SPEC.title))
+    return row, next(label for label in after if label.startswith(SPEC.title)), before
 
 
 async def _telegram_remote(stored: _StoredDefault) -> str:
@@ -171,17 +172,18 @@ async def _open_settings(app: RemoteAgentsTui, pilot) -> list[tuple[str, str]]:
     ]
 
 
-async def _tui_limits(switch: _Switch) -> tuple[str, str]:
+async def _tui_limits(switch: _Switch) -> tuple[str, str, str]:
     app = _app(switch, _StoredDefault())
     async with app.run_test() as pilot:
         rows = await _open_settings(app, pilot)
+        before = "\n".join(line for _, line in rows)
         key, row = next((key, line) for key, line in rows if line.startswith(SPEC.title))
         await asyncio.wait_for(app.screen.choose(key), timeout=5)
         await pilot.pause()
         assert isinstance(app.screen, SettingsScreen), "the press opened something"
         choices = app.screen.query_one("#choices", OptionList)
         after = [str(choices.get_option_at_index(i).prompt) for i in range(choices.option_count)]
-        return row, next(line for line in after if line.startswith(SPEC.title))
+        return row, next(line for line in after if line.startswith(SPEC.title)), before
 
 
 async def _tui_remote(stored: _StoredDefault) -> str:
@@ -204,11 +206,22 @@ async def test_a_switch_no_frontend_names_gets_its_row_its_words_and_its_one_pre
 ) -> None:
     switch = _Switch("off")
 
-    row, after = await drive(switch)
+    row, after, _before = await drive(switch)
 
     assert SPEC.title in row and SPEC.labels["off"] in row, f"{surface}: {row!r}"
     assert switch.writes == ["on"], f"{surface} wrote {switch.writes}"
     assert SPEC.labels["on"] in after, f"{surface}: {after!r}"
+
+
+@pytest.mark.parametrize(("surface", "drive"), LIMITS, ids=[name for name, _ in LIMITS])
+async def test_what_turning_a_switch_on_reads_and_calls_is_on_screen_before_the_press(
+    surface, drive
+) -> None:
+    """From "off", the read and the call are named by the value the press writes. No question
+    stands between the press and them any more (DEC-169), so the screen says it first."""
+    _row, _after, before = await drive(_Switch("off"))
+
+    assert SPEC.labels["on"] in before, f"{surface}: {before!r}"
 
 
 @pytest.mark.parametrize(("surface", "drive"), REMOTE, ids=[name for name, _ in REMOTE])

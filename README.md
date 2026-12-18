@@ -785,7 +785,8 @@ ends a session from one that reads it.
 #### Codex Remote Control, for the whole machine
 
 In the dashboard's header the terminal shows this computer's Codex Remote Control — `on`, `off`,
-`connecting`, `no daemon`, `link broken` or `unreachable` — and `h` toggles it. Its subject is
+`connecting`, `no daemon`, `link broken` or `unreachable` — and `h` opens its row in Settings,
+which says what each direction costs and toggles it on one press. Its subject is
 the machine rather than a row, which is why it sits with the host facts and not on the sessions
 list: turning it on enrols this host with OpenAI's relay so a paired phone can drive the Codex
 sessions running here.

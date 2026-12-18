@@ -343,7 +343,8 @@ async def _probe_resume(app, launcher, pilot) -> None:
 
 
 async def _probe_host_remote_control(app, launcher, pilot) -> None:
-    """The host toggle: the reading is drawn, and the real key acts once (DEC-169).
+    """The host toggle: the reading is drawn, the real key opens its row, and one press on the
+    row acts once (DEC-169).
 
     Driven from the dashboard rather than a session detail, because its subject is the
     machine -- there is no row to open first, which is the structural difference from
@@ -365,21 +366,36 @@ async def _probe_host_remote_control(app, launcher, pilot) -> None:
 
     connection = _HOST_CONTROL.connection
     before = [call for call in _HOST_CONTROL.calls if call.startswith("set_state")]
-    pressing = asyncio.create_task(pilot.press(HOST_REMOTE_CONTROL_KEY))
+    from remote_agents.adapters.tui.screens.settings import SettingsScreen
+
+    await asyncio.wait_for(pilot.press(HOST_REMOTE_CONTROL_KEY), timeout=10)
     try:
+        for _ in range(200):
+            await pilot.pause()
+            if isinstance(app.screen, SettingsScreen):
+                break
+        assert isinstance(app.screen, SettingsScreen), "the key did not open its row"
+        await app.workers.wait_for_complete()
+        assert not [c for c in _HOST_CONTROL.calls if c.startswith("set_state")][len(before) :], (
+            "the key acted before its row was shown"
+        )
+        pressing = asyncio.create_task(pilot.press("enter"))
         for _ in range(200):
             await pilot.pause()
             if len([c for c in _HOST_CONTROL.calls if c.startswith("set_state")]) > len(before):
                 break
         await asyncio.wait_for(pressing, timeout=10)
         acted = [c for c in _HOST_CONTROL.calls if c.startswith("set_state")][len(before) :]
-        assert len(acted) == 1, f"the host toggle key acted {len(acted)} times, not once"
+        assert len(acted) == 1, f"the host row's press acted {len(acted)} times, not once"
     finally:
-        if not pressing.done():
-            pressing.cancel()
-        await asyncio.gather(pressing, return_exceptions=True)
         # The press changed the shared fake's machine; the probes after this one read it.
         _HOST_CONTROL.connection = connection
+        if isinstance(app.screen, SettingsScreen):
+            await pilot.press("escape")
+            for _ in range(200):
+                await pilot.pause()
+                if not isinstance(app.screen, SettingsScreen):
+                    break
 
 
 async def _probe_host_pairing(app, launcher, pilot) -> None:

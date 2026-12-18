@@ -577,7 +577,8 @@ lands where `/sessions` lands.
     It appears beside `Plan limits` on both surfaces rather than on a session, because it is a
     setting on the shared `codex app-server` daemon this machine runs: on means this host is
     enrolled with OpenAI's relay and a paired phone can drive the Codex sessions running here.
-    Toggle it with `h` in the terminal or `/remote` in Telegram; both confirm.
+    Toggle it from its row in Settings in the terminal (`h` opens it) or `/remote` in Telegram;
+    each acts on one press and says what each direction costs before it (DEC-169).
 
     Verify the reading is one of the six words and that `no daemon` is not read as `off` — the
     enrolment preference outlives the daemon, so a stopped daemon says nothing about whether

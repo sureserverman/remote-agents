@@ -1,10 +1,11 @@
-"""The destructive confirmations, as modals that must be answered before anything else.
+"""The one destructive confirmation, and the choosers, as modals that must be answered first.
 
-Since 2026-12-18 (DEC-169) only a force stop asks before it acts on a session; the others
-below ask about the host or a schedule until later stages of that change remove them.
+Since 2026-12-18 (DEC-169) only a force stop asks before it acts. The other modals here are
+choosers -- which direction, which pairing action -- and notices; the row chosen in one acts
+with no further question.
 
-Stage 2 gave these two positions a `Screen` each so `Step` could be deleted. That was the
-mechanical half. This is the half DEC-007 actually asks for: a `ModalScreen[bool]`, awaited
+An earlier change gave the confirmations a `Screen` each so `Step` could be deleted. That was
+the mechanical half. This is the half DEC-007 actually asks for: a `ModalScreen[bool]`, awaited
 through `push_screen_wait`, which is what makes an unanswered confirmation impossible to walk
 away from.
 

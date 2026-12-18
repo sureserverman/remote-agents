@@ -51,6 +51,7 @@ from remote_agents.application.provider_settings import (
     LimitsSourceSetting,
     RemoteControlDefaultSetting,
     next_choice,
+    press_label,
 )
 from remote_agents.application.remote_control_default import (
     REMOTE_CONTROL_DEFAULT_LABELS,
@@ -594,6 +595,11 @@ class SettingsScreens(ScreenActions):
                 spec.title, setting.port.read, lines, (landed or {}).get(setting.profile_id)
             )
             if chosen is not None:
+                # What the press writes, drawn before it: the button names only the value held.
+                lines.append(
+                    f"{escape(spec.title)} — a press sets: "
+                    f"<i>{escape(press_label(spec, chosen))}</i>"
+                )
                 rows.append(
                     (
                         Button(

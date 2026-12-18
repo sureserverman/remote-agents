@@ -323,9 +323,11 @@ async def _tui_host_offer(status) -> tuple[frozenset[str], bool]:
     surface what it would do, rather than watching what it does, cannot see the divergence it
     exists to catch.
 
-    So this drives `confirm_host_remote_control` and reads what actually happens: one open
-    direction acts on the press (DEC-169), so the daemon is asked for it; several open the
-    chooser, whose rows are read; neither means none were offered.
+    So this drives the Settings Codex row's press, `confirm_codex_remote_control` -- the one
+    terminal press that sets the host toggle; the dashboard's `h` key opens that row -- and
+    reads what actually happens: one open direction acts on the press (DEC-169), so the daemon
+    is asked for it; several open the chooser, whose rows are read; neither means none were
+    offered.
     """
     import asyncio
 
@@ -356,8 +358,12 @@ async def _tui_host_offer(status) -> tuple[frozenset[str], bool]:
     async with app.run_test() as pilot:
         await pilot.pause()
         dashboard = app.screen
+        await app.show_settings()
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        settings = app.screen
 
-        asking = asyncio.create_task(dashboard.confirm_host_remote_control())
+        asking = asyncio.create_task(settings.confirm_codex_remote_control())
         offered: frozenset[str] = frozenset()
         try:
             for _ in range(60):
@@ -391,6 +397,10 @@ async def _tui_host_offer(status) -> tuple[frozenset[str], bool]:
             await asyncio.gather(asking, return_exceptions=True)
         # The press may have changed the machine; pairing is asked of the reading under test.
         control.connection = status.connection
+        # Pairing is the dashboard's key, so the probe returns there first.
+        while app.screen is not dashboard:
+            await app.pop_screen()
+            await pilot.pause()
 
         pairing = asyncio.create_task(dashboard.confirm_host_pair())
         try:

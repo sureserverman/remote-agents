@@ -451,14 +451,14 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
             f"{OPENCODE_PAIRING}::test_the_link_is_taken_by_its_route_never_repr_logged_or_stored",
             f"{TG_PAIR}::test_a_local_link_is_sent_once_protected_and_labelled_local_only",
             "tests/security/test_pairing_code_is_never_persisted_or_logged.py::test_the_default_pair_screen_withholds_remote_exposure_and_keeps_local_link_secret",
-            "tests/security/test_pairing_code_is_never_persisted_or_logged.py::test_the_opencode_remote_confirmation_and_link_are_never_logged",
+            "tests/security/test_pairing_code_is_never_persisted_or_logged.py::test_the_opencode_remote_link_is_never_logged",
         ),
         "console": (
             "tests/live/test_opencode_pairing_scope.py::test_host_pairing_controls_no_session_on_a_private_server",
             f"{OPENCODE_PAIRING}::test_the_link_is_taken_by_its_route_never_repr_logged_or_stored",
             "tests/security/test_pairing_code_is_never_persisted_or_logged.py::test_the_opencode_link_modal_is_ephemeral_unbaselined_and_clears_the_link",
             "tests/security/test_pairing_code_is_never_persisted_or_logged.py::test_the_default_pair_screen_withholds_remote_exposure_and_keeps_local_link_secret",
-            "tests/security/test_pairing_code_is_never_persisted_or_logged.py::test_the_opencode_remote_confirmation_and_link_are_never_logged",
+            "tests/security/test_pairing_code_is_never_persisted_or_logged.py::test_the_opencode_remote_link_is_never_logged",
         ),
     },
     "host.disabled_and_foreign": {
@@ -498,7 +498,7 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
         "telegram": (
             "tests/live/test_opencode_pairing_scope.py::test_revocation_procedure_works_in_isolation",
             f"{HOST_SERVICE}::test_cancel_invokes_no_mutation_claim_or_reread",
-            f"{TG_PAIR}::test_a_stale_confirmation_never_runs_even_when_the_action_remains_allowed",
+            f"{TG_PAIR}::test_a_stale_press_never_runs_even_when_the_action_remains_allowed",
             STAGE4,
         ),
         "console": (
@@ -549,7 +549,7 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
             f"{USAGE_LIMITS}::test_every_value_but_the_one_literal_is_off",
             "tests/unit/test_config.py::test_opencode_limits_source_defaults_to_off",
             f"{LIMIT_PARITY}::test_limits_parity_every_fact_is_on_each_surface",
-            "tests/contract/adapters/telegram/test_settings_actions.py::test_opencode_limits_asks_before_turning_on_and_reads_usage_api_back",
+            "tests/contract/adapters/telegram/test_settings_actions.py::test_opencode_limits_turns_on_with_one_press_and_reads_usage_api_back",
         ),
         "console": (
             "tests/live/test_opencode_pairing_scope.py::test_revocation_procedure_works_in_isolation",

@@ -99,6 +99,7 @@ from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
 from remote_agents.adapters.tui.screens.dashboard import (
     _HOST_AMBIGUOUS_REMEDY,
     _HOST_CONNECTION_EXPLANATIONS,
+    HOST_SETTINGS_ROW,
     host_remote_control_line,
 )
 from remote_agents.application.backend import Backend
@@ -126,6 +127,7 @@ from remote_agents.application.provider_settings import (
     LimitsSourceSetting,
     RemoteControlDefaultSetting,
     next_choice,
+    press_label,
 )
 from remote_agents.application.remote_control_default import (
     UNAVAILABLE,
@@ -149,7 +151,7 @@ _LOG = logging.getLogger(__name__)
 #: Stable ids for the rows, so `choose` routes on what the row *is* rather than on the
 #: position it happened to be drawn at. A row found by index is a row that acts on the wrong
 #: provider the day a third one is added.
-_CODEX_ROW = "settings:codex-remote-control"
+_CODEX_ROW = HOST_SETTINGS_ROW
 _OPENCODE_ROW = "settings:opencode-remote-control"
 _PERMISSIONS_ROW = "settings:codex-permissions"
 _RESUME_ROW = "settings:resume-after-limit"
@@ -211,8 +213,11 @@ def _limits_line(setting: LimitsSourceSetting) -> Callable[[str | None], str]:
     spec = setting.spec
 
     def line(value: str | None) -> str:
-        word = UNAVAILABLE if value is None else spec.labels.get(value, value)
-        return f"{spec.title} · {word}"
+        if value is None:
+            return f"{spec.title} · {UNAVAILABLE}"
+        # The second line is what the press writes, drawn before it (`press_label`).
+        word = spec.labels.get(value, value)
+        return f"{spec.title} · {word}\nA press sets: {press_label(spec, value)}"
 
     return line
 
@@ -330,8 +335,11 @@ class SettingsScreen(ChoiceScreen):
     #: footer takes this flag's word for it (`check_action`).
     can_refresh = True
 
-    def __init__(self) -> None:
+    def __init__(self, at_row: str | None = None) -> None:
         super().__init__()
+        #: The row the cursor rests on at the first draw that has it, then forgotten
+        #: (`DashboardScreen.open_host_remote_control` opens this screen at the Codex row).
+        self._at_row = at_row
         #: One reading per declared setting, by profile id, made when the backend is first
         #: read (the screen is built before it is mounted on a backend).
         self._remote_defaults: dict[ProfileId, _Reading[RemoteControlDefault]] = {}
@@ -425,36 +433,34 @@ class SettingsScreen(ChoiceScreen):
         if not self.showing:
             return
         backend = self.services.backend
-        self.show_choices(
-            (
-                *(
-                    (remote_default_row(setting), self._remote_defaults[setting.profile_id].line())
-                    for setting in backend.remote_control_defaults.values()
-                    if setting.profile_id in self._remote_defaults
-                ),
-                (_CODEX_ROW, self._codex_row_line()),
-                (_OPENCODE_ROW, self._opencode_pairing.line()),
-                (_PERMISSIONS_ROW, self._permissions.line()),
-                *(
-                    (limits_row(setting), self._limits[setting.profile_id].line())
-                    for setting in backend.limits_sources.values()
-                    if setting.profile_id in self._limits
-                ),
-                (_RESUME_ROW, self._resume.line()),
-                (_EARLY_RESET_ROW, self._early_reset.line()),
-                (_ROLLOVER_ROW, self._rollover.line()),
-                (_RESTART_RESUME_ROW, self._restart_resume.line()),
-                (_THEME_ROW, f"{THEME_TITLE} · {THEME_LABELS.get(self._theme, self._theme)}"),
-                (
-                    _ORDER_ROW,
-                    f"{PROJECT_ORDER_TITLE} · "
-                    f"{PROJECT_ORDER_LABELS.get(self._project_order, self._project_order)}",
-                ),
+        entries: tuple[tuple[str, str], ...] = (
+            *(
+                (remote_default_row(setting), self._remote_defaults[setting.profile_id].line())
+                for setting in backend.remote_control_defaults.values()
+                if setting.profile_id in self._remote_defaults
             ),
-            highlight=self._highlighted_row(),
+            (_CODEX_ROW, self._codex_row_line()),
+            (_OPENCODE_ROW, self._opencode_pairing.line()),
+            (_PERMISSIONS_ROW, self._permissions.line()),
+            *(
+                (limits_row(setting), self._limits[setting.profile_id].line())
+                for setting in backend.limits_sources.values()
+                if setting.profile_id in self._limits
+            ),
+            (_RESUME_ROW, self._resume.line()),
+            (_EARLY_RESET_ROW, self._early_reset.line()),
+            (_ROLLOVER_ROW, self._rollover.line()),
+            (_RESTART_RESUME_ROW, self._restart_resume.line()),
+            (_THEME_ROW, f"{THEME_TITLE} · {THEME_LABELS.get(self._theme, self._theme)}"),
+            (
+                _ORDER_ROW,
+                f"{PROJECT_ORDER_TITLE} · "
+                f"{PROJECT_ORDER_LABELS.get(self._project_order, self._project_order)}",
+            ),
         )
+        self.show_choices(entries, highlight=self._highlighted_row(entries))
 
-    def _highlighted_row(self) -> int:
+    def _highlighted_row(self, entries: tuple[tuple[str, str], ...]) -> int:
         """Keep the cursor on the row the owner is acting on across a redraw.
 
         A press redraws every row, and `show_choices` rests on row 0 by default -- so pressing
@@ -464,6 +470,10 @@ class SettingsScreen(ChoiceScreen):
         got worse rather than better as the screen grew: this is the one position where *every*
         row mutates something, so there is no harmless row for a sprung cursor to land on.
         """
+        keys = [key for key, _ in entries]
+        if self._at_row in keys:
+            at, self._at_row = keys.index(self._at_row), None
+            return at
         found = self.query("#choices")
         if not found:
             return 0
@@ -476,10 +486,11 @@ class SettingsScreen(ChoiceScreen):
             return
         """Act on the row the owner pressed.
 
-        **This is the screen handler every confirmation in this tree is raised from**, reached
-        from `on_option_list_option_selected` on this screen's own message pump -- which is
-        what makes the suspension inside `ask_to_confirm` safe (DEC-025). A row that posted to
-        a binding instead would be the caller DEC-068 forbids.
+        **This is the screen handler every chooser a row opens is raised from**, reached from
+        `on_option_list_option_selected` on this screen's own message pump -- which is what
+        makes the suspension inside `ask_for_host_direction` and its siblings safe (DEC-025).
+        No row asks a yes-or-no question any more (DEC-169). A row that posted to a binding
+        instead would be the caller DEC-068 forbids.
         """
         backend = self.services.backend
         for remote_default in backend.remote_control_defaults.values():
@@ -539,8 +550,9 @@ class SettingsScreen(ChoiceScreen):
         is. One handler for every switch a vertical declares (ARCH-10).
 
         **No switch asks first** (DEC-169): the read, write and read-back all sit under one
-        "Changing" status. A value that reads a login or calls out says so in its label, which
-        is where the owner learns it before the press; it is one press back.
+        "Changing" status. A value that reads a login or calls out says so in its label, and the
+        row draws the label of the value its press writes, which is where the owner learns it
+        before the press; it is one press back.
 
         **A refused write is reported as a refusal, detected by the read-back.** `write` cannot
         raise to say it declined -- and `write_limits_key` declines more shapes than any other
@@ -852,11 +864,9 @@ class SettingsScreen(ChoiceScreen):
 
         One press acts (DEC-169, OD-19): the row itself carries what each direction costs
         (`HOST_DIRECTION_CAUTIONS`, drawn under it), so nothing is asked after the press.
-        Shaped after `DashboardScreen.confirm_host_remote_control` and reaching the same policy
-        and the same one command issuer, so the two positions cannot disagree about what a
-        press does. What is not shared is the body: the dashboard's version belongs
-        to a key on a pane that draws the line, this one belongs to a row, and the plan's scope
-        for this task is the new screen rather than a refactor of the one that shipped.
+        The one press that sets this machine's host toggle in the terminal: the dashboard's `h`
+        key opens this row rather than acting (`DashboardScreen.open_host_remote_control`),
+        because this row is where what each direction costs is drawn before the press.
 
         The guard is held across the re-read and any direction chooser, so an escape landing
         mid-read cannot pop this screen out from under it, and it is released before the call

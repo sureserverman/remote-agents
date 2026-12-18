@@ -2030,7 +2030,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             return
         await self.switch_flow(SessionsScreen())
 
-    async def show_settings(self) -> None:
+    async def show_settings(self, *, at_row: str | None = None) -> None:
         """Open -- or leave alone -- the Settings position.
 
         **Pushed rather than switched**, unlike the three flow jumps `switch_flow` serves: those
@@ -2044,10 +2044,12 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         grow the stack by one screen every time, and the owner would need two escapes to leave
         a position they visited once. Nothing is re-read here -- `ctrl+r` is the key that means
         that, and this screen declares `can_refresh`.
+
+        `at_row` is the row the cursor first rests on, for a key that leads to one row.
         """
         if isinstance(self.screen, SettingsScreen):
             return
-        await self.push_screen(SettingsScreen())
+        await self.push_screen(SettingsScreen(at_row=at_row))
 
     async def show_detail(self, session_value: str, opening_action: str | None = None) -> None:
         """Open — or redraw — the detail for one session, optionally performing one action.
@@ -2397,15 +2399,16 @@ class RemoteAgentsTui(App[AttachRequest | None]):
     ) -> None:
         """Flip **this machine's** host Remote Control once, for one owner press.
 
-        **Two positions reach this and neither owns the command**, which is the reason the
-        annotation names both rather than being loosened to `ChoiceScreen`: the dashboard's `h`
-        key and the Settings screen's Codex row are two entry points to one toggle, and what
-        they have in common is not "being a screen" but declaring `show_host_remote_control` --
-        the one write path each of them offers for a reading it did not read itself.
+        **Two positions are named and one reaches this**, and neither owns the command: the
+        Settings screen's Codex row presses it, and the dashboard's `h` key opens that row
+        rather than acting, since the row is where what each direction costs is drawn before
+        the press (DEC-169). The annotation keeps naming both rather than being loosened to
+        `ChoiceScreen`: what they have in common is not "being a screen" but declaring
+        `show_host_remote_control` -- the one write path for a reading neither read itself.
 
         The sibling above re-reads a record and re-checks a policy against it. There is no
         record here — the subject is the host — so what stands in for that mitigation is the
-        re-read `confirm_host_remote_control` makes immediately before acting, and the
+        re-read `confirm_codex_remote_control` makes immediately before acting, and the
         service's own fail-closed contract underneath: a boundary that will not answer comes
         back as a *reading* rather than as a traceback, so a failed toggle still leaves the
         line saying something true.

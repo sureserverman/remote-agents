@@ -7,9 +7,9 @@ id in registry order. A surface loops over them and draws one row each, in its o
 (DEC-043), so a provider that declares a switch gets its row on both surfaces with no frontend
 edit.
 
-The two functions are the decisions a row asks -- what one press advances to, and whether that
-value asks first -- and they return values, never a sentence: the words are the spec's labels
-and question, and how a surface sets them out is its own.
+The two functions are what a row decides -- what one press advances to, and the label of that
+value -- and they return values, never a sentence: the words are the spec's labels, and how a
+surface sets them out is its own.
 """
 
 from __future__ import annotations
@@ -53,3 +53,14 @@ def next_choice(cycle: Sequence[str], current: str) -> str:
     """
     index = cycle.index(current) if current in cycle else -1
     return cycle[(index + 1) % len(cycle)]
+
+
+def press_label(spec: LimitsSourceSpec, current: str) -> str:
+    """The label of the value one press on a row reading `current` writes.
+
+    Both surfaces draw it beside the row, before the press. No switch asks first (DEC-169), and
+    a value that reads a login or calls out says so only in its own label -- so a row drawing
+    just the value it holds would show that label only after the press that turned it on.
+    """
+    target = next_choice(spec.cycle, current)
+    return spec.labels.get(target, target)

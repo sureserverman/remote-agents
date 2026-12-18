@@ -52,7 +52,7 @@ from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.panes import ProjectsPane
 from remote_agents.adapters.tui.screens.confirm import ConfirmScreen, OpenCodePairingActionModal
-from remote_agents.adapters.tui.screens.dashboard import SETTINGS_KEY, DashboardScreen
+from remote_agents.adapters.tui.screens.dashboard import SETTINGS_KEY
 from remote_agents.adapters.tui.screens.settings import SettingsScreen
 from remote_agents.application.host_remote_control import PairingAction
 from remote_agents.application.pane_reconnect import ReconnectOutcome
@@ -546,10 +546,14 @@ async def _host_tui(_row: Row) -> Pressed:
     )
     async with app.run_test() as pilot:
         await pilot.pause()
+        # The terminal's press is the Settings Codex row; the dashboard's `h` key opens it.
+        await app.show_settings()
+        await pilot.pause()
+        await app.workers.wait_for_complete()
         screen = app.screen
-        assert isinstance(screen, DashboardScreen)
+        assert isinstance(screen, SettingsScreen)
         return await _console(
-            app, pilot, screen.confirm_host_remote_control, lambda: _set_states(control)
+            app, pilot, screen.confirm_codex_remote_control, lambda: _set_states(control)
         )
 
 

@@ -131,6 +131,11 @@ LIMITS_TITLE = "Limits"
 
 HOST_REMOTE_CONTROL_KEY = "h"
 
+#: The Settings row `HOST_REMOTE_CONTROL_KEY` opens: Codex Remote Control's, the row that draws
+#: what each direction costs and acts on its press. Defined here, beside the key, because the
+#: Settings screen imports from this module and not the reverse.
+HOST_SETTINGS_ROW = "settings:codex-remote-control"
+
 #: Pairing, on the same screen as the reading it depends on. `P` rather than `p` because
 #: the sessions pane advertises `p` for Projects, and a key the frame names for one subject
 #: must not quietly mean another -- the same rule that kept the toggle off `m`.
@@ -1074,9 +1079,10 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         # key only means something while the sessions pane holds a highlighted row — the
         # sessions pane's border title advertises it instead, where it is true.
         Binding("d", "session_detail", "Session detail", show=False),
-        # The host toggle, on the screen that draws the line it changes. Hidden for the same
-        # reason `d` is, and labelled from the application's title rather than spelled here:
-        # the two Remote Controls share one vocabulary by identity, not by agreement (DEC-007).
+        # The way to the host toggle: it opens Settings on the Codex row, which says what each
+        # direction costs and acts on its press. Hidden for the same reason `d` is, and
+        # labelled from the application's title rather than spelled here: the two Remote
+        # Controls share one vocabulary by identity, not by agreement (DEC-007).
         Binding(
             HOST_REMOTE_CONTROL_KEY, "host_remote_control", HOST_REMOTE_CONTROL_TITLE, show=False
         ),
@@ -1356,19 +1362,18 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         """Hand the key to this screen's own pump and return immediately.
 
         **Nothing is awaited here, and that is the whole of DEC-068.** A screen's binding is
-        dispatched from `App._on_key`, so this body runs on the *App's* message-pump task --
-        and the confirmation this key leads to suspends its caller until the owner answers.
-        Suspending here suspends the application: the modal draws and then no key works,
-        quit included. `on_host_remote_control_action` is where the work happens, on this
-        screen's own pump, which is the shape DEC-025 says makes every other confirmation in
-        this tree safe.
+        dispatched from `App._on_key`, so this body runs on the *App's* message-pump task. The
+        key now only opens Settings, but it is still handed on rather than awaited here: a
+        binding body that awaits screen work is the caller DEC-068 forbids, whatever that work
+        is today. `on_host_remote_control_action` is where the work happens, on this screen's
+        own pump.
         """
         self.post_message(HostRemoteControlAction())
 
     async def on_host_remote_control_action(self, message: HostRemoteControlAction) -> None:
         """The screen handler `HostRemoteControlAction` is delivered to."""
         del message
-        await self.confirm_host_remote_control()
+        await self.open_host_remote_control()
 
     def action_host_pair(self) -> None:
         """Hand the pairing key to this screen's own pump, for DEC-068's reason exactly."""
@@ -1429,69 +1434,23 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         """Whether this screen will mint a code for `status`. Same reason as above."""
         return pair_available(status)
 
-    async def confirm_host_remote_control(self) -> None:
-        """Re-read the machine and act in the one open direction, on the press (DEC-169, OD-19).
+    async def open_host_remote_control(self) -> None:
+        """Open Settings with the cursor on the Codex row; the press that acts is made there.
 
-        Shaped after `SessionDetailScreen.confirm_remote_control` and guarded for the same
-        reasons: the guard is held across the re-read and any direction chooser, so an Escape
-        landing mid-read cannot pop this screen out from under it, and it is released before
-        the call that takes it itself. What each direction costs is drawn on the Settings row
-        that offers the same toggle and on the direction chooser (`HOST_DIRECTION_CAUTIONS`);
-        this key is that row's shortcut, so it asks nothing either.
+        **The key used to act from here, and it cannot any more** (DEC-169). The toggle
+        restarts the Codex daemon, so running Codex sessions lose the conversation they are in,
+        and DEC-169 puts that warning on the screen that offers the press, before it. This
+        screen has no room for it -- R15 took Remote Control's lines off it, and its bar draws
+        a mark, not words -- so a key acting here would act with nothing on screen saying what
+        it costs. The Settings row draws each direction's caution under it and acts on one
+        press (`SettingsScreen.confirm_codex_remote_control`), so the key takes the owner there.
 
-        **DEC-052 is satisfied by construction rather than by a mitigation.** That decision is
-        about a mutating key acting on whichever row the cursor happens to be on; this key
-        reads no row at all. Its subject is the machine, and the direction is fixed by a fresh
-        read before anything is issued.
-
-        **The direction comes from a fresh read, not from the drawn line.** The line is up to
-        one reload old, and a direction taken from it would be a decision made against a
-        reading the owner may have been looking at for a minute. Where the policy opens *two*
-        directions -- ERRORED and UNREACHABLE, the two readings that mean "we do not know" --
-        this refuses in words rather than picking one: choosing a side of a question the
-        policy deliberately declines to answer would be guessing about a machine-wide setting.
-        The refusal names the reading and the remedy, which is the thing an owner pressing a
-        button most needs and the one this line exists to stop withholding.
-
-        The cost of that refusal, stated because it is real: from those two readings the
-        terminal offers no way to re-assert a direction, so an owner whose daemon is wedged
-        fixes it where codex runs rather than from here.
+        A host with no toggle wired keeps a dead key rather than a door onto a row that could
+        do nothing, and a busy surface opens nothing, as before.
         """
         if self.tui.busy or self.services.backend.host_remote_control is None:
-            # A dead-end entry is worse than an absent one: a host that wired no toggle draws
-            # the line saying so and the key does nothing, rather than opening a question
-            # nothing could answer.
             return
-        async with self.holding_the_guard():
-            await self._reload_host_remote_control()
-            if not self.showing:
-                return
-            self._draw_limits()
-            status = self._host_status
-            directions = self.host_directions_offered(status)
-            if not directions:
-                return
-            chosen = directions[0]
-            if len(directions) > 1:
-                # The policy declined to say which way the host is set, so this asks rather
-                # than guessing -- and rather than refusing, which is what it used to do. The
-                # bot renders both directions as buttons, and a surface offering a smaller
-                # set than its sibling is exactly the drift DEC-007's parity contract exists
-                # to catch. It caught this one.
-                remedy = _HOST_AMBIGUOUS_REMEDY.get(status.connection, "") if status else ""
-                if remedy:
-                    self.announce(
-                        f"{host_remote_control_line(status)}. {remedy}".strip(),
-                        severity="warning",
-                    )
-                explanation = (
-                    _HOST_CONNECTION_EXPLANATIONS.get(status.connection, "") if status else ""
-                )
-                picked = await self.tui.ask_for_host_direction(directions, explanation)
-                if picked is None:
-                    return
-                chosen = picked
-        await self.tui.set_host_remote_control(chosen, self)
+        await self.tui.show_settings(at_row=HOST_SETTINGS_ROW)
 
     async def populate(self) -> None:
         await super().populate()
