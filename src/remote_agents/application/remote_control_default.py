@@ -105,7 +105,9 @@ def remote_control_default_word(value: RemoteControlDefault | None) -> str:
     return UNAVAILABLE if value is None else REMOTE_CONTROL_DEFAULT_LABELS[value]
 
 
-def remote_control_default_line(value: RemoteControlDefault | None) -> str:
+def remote_control_default_line(
+    value: RemoteControlDefault | None, title: str = REMOTE_CONTROL_DEFAULT_TITLE
+) -> str:
     """The Claude row, for a stored default or for a capability nobody wired.
 
     Module-level and named, for the reason `host_remote_control_line` is: all four readings can
@@ -116,5 +118,7 @@ def remote_control_default_line(value: RemoteControlDefault | None) -> str:
     `None` is *unavailable* rather than an omitted row or a guessed state (DEC-009/DEC-061): a
     composition with no Claude provider wired has no default to offer, and a missing row is
     indistinguishable from a surface that forgot to draw one.
+
+    `title` is the row's as its vertical declares it (ARCH-10); Claude's by default.
     """
-    return f"{REMOTE_CONTROL_DEFAULT_TITLE} · {remote_control_default_word(value)}"
+    return f"{title} · {remote_control_default_word(value)}"

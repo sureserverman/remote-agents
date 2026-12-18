@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from html import escape
 from operator import not_
 from typing import Protocol
@@ -40,23 +40,6 @@ from remote_agents.application.host_remote_control import (
     opencode_pairing_state_key,
     pair_available,
 )
-from remote_agents.application.limits_source import (
-    CURSOR_LIMITS_CONFIRM_LABEL,
-    CURSOR_LIMITS_CONFIRM_QUESTION,
-    CURSOR_LIMITS_ON,
-    CURSOR_LIMITS_SOURCE_LABELS,
-    CURSOR_LIMITS_SOURCE_TITLE,
-    LIMITS_SOURCE_LABELS,
-    LIMITS_SOURCE_TITLE,
-    OPENCODE_LIMITS_CONFIRM_LABEL,
-    OPENCODE_LIMITS_CONFIRM_QUESTION,
-    OPENCODE_LIMITS_ON,
-    OPENCODE_LIMITS_SOURCE_LABELS,
-    OPENCODE_LIMITS_SOURCE_TITLE,
-    next_cursor_limits_source,
-    next_limits_source,
-    next_opencode_limits_source,
-)
 from remote_agents.application.permission_presets import (
     PERMISSION_CHOICES,
     PERMISSION_EFFECT,
@@ -64,9 +47,14 @@ from remote_agents.application.permission_presets import (
     PERMISSION_TITLE,
     permission_label,
 )
+from remote_agents.application.provider_settings import (
+    LimitsSourceSetting,
+    RemoteControlDefaultSetting,
+    needs_confirmation,
+    next_choice,
+)
 from remote_agents.application.remote_control_default import (
     REMOTE_CONTROL_DEFAULT_LABELS,
-    REMOTE_CONTROL_DEFAULT_TITLE,
     next_remote_control_default,
 )
 from remote_agents.application.restart_resume_setting import (
@@ -75,6 +63,7 @@ from remote_agents.application.restart_resume_setting import (
 )
 from remote_agents.application.resume_setting import RESUME_LABELS, RESUME_TITLE
 from remote_agents.application.rollover_setting import ROLLOVER_LABELS, ROLLOVER_TITLE
+from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import (
     HostConnection,
@@ -227,27 +216,15 @@ def available_sections(backend: Backend) -> tuple[tuple[str, str, bool], ...]:
         (
             "remote",
             "Remote Control",
-            any(
-                port is not None
-                for port in (
-                    backend.claude_remote_control_default,
-                    backend.host_remote_control,
-                    backend.host_pairing,
-                )
+            bool(backend.remote_control_defaults)
+            or any(
+                port is not None for port in (backend.host_remote_control, backend.host_pairing)
             ),
         ),
         (
             "limits",
             "Usage limits",
-            any(
-                port is not None
-                for port in (
-                    backend.claude_limits_source,
-                    backend.cursor_limits_source,
-                    backend.opencode_limits_source,
-                    backend.early_reset_notice,
-                )
-            ),
+            bool(backend.limits_sources) or backend.early_reset_notice is not None,
         ),
         (
             "recovery",
@@ -263,6 +240,60 @@ def available_sections(backend: Backend) -> tuple[tuple[str, str, bool], ...]:
         ),
         ("permissions", PERMISSION_TITLE, backend.permission_presets is not None),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _LimitsRowActions:
+    """The callback actions one limits row mints and answers.
+
+    `ask` opens the row's question, carrying `entity`; `set` writes the value its entity names.
+    `advance`, where present, is a press that reads the file afresh and writes the next value.
+    """
+
+    ask: str
+    set: str
+    entity: str
+    advance: str | None = None
+
+
+#: The actions each limits row minted in v0.84.2, by its switch's config key. A Settings
+#: message already on the owner's phone keeps its buttons across an upgrade --
+#: `callback_states` answers a token by its action string, whatever code minted it -- so these
+#: rows mint the same strings and answer them. Never edit an entry: a renamed string is a dead
+#: button on a message already sent. Claude's row advanced from a fresh read rather than
+#: carrying its target, and still does.
+_STORED_LIMITS_ACTIONS: dict[str, _LimitsRowActions] = {
+    "claude_limits_source": _LimitsRowActions(
+        ask="settings.limits.claude_limits_source.ask",
+        set="settings.limits.claude_limits_source.set",
+        entity="claude",
+        advance="settings.limits_source",
+    ),
+    "cursor_limits_source": _LimitsRowActions(
+        ask="settings.cursor_limits.ask", set="settings.cursor_limits.set", entity="cursor"
+    ),
+    "opencode_limits_source": _LimitsRowActions(
+        ask="settings.opencode_limits.ask", set="settings.opencode_limits.set", entity="opencode"
+    ),
+}
+
+
+def _limits_row_actions(setting: LimitsSourceSetting) -> _LimitsRowActions:
+    """The actions a limits row mints: the stored ones for a switch v0.84.2 drew, otherwise a
+    pair named by the switch's config key, which the `[limits]` table keeps unique."""
+    key = setting.spec.config_key
+    stored = _STORED_LIMITS_ACTIONS.get(key)
+    if stored is not None:
+        return stored
+    return _LimitsRowActions(
+        ask=f"settings.limits.{key}.ask", set=f"settings.limits.{key}.set", entity=key
+    )
+
+
+def _remote_default_action(setting: RemoteControlDefaultSetting) -> str:
+    """`settings.<profile id>`: the rule that gives Claude's row the `settings.claude` it
+    minted in v0.84.2, so a message already sent keeps its button."""
+    return f"settings.{setting.profile_id}"
 
 
 class _ChoicePort[T](Protocol):
@@ -558,30 +589,33 @@ class SettingsScreens(ScreenActions):
             back_label="‹ Back to Settings",
         )
 
-    async def remote(self, claude_default: RemoteControlDefault | None = None) -> RenderedMessage:
+    async def remote(
+        self, landed: Mapping[ProfileId, RemoteControlDefault] | None = None
+    ) -> RenderedMessage:
         lines = ["<b>Remote Control</b>"]
         rows: list[tuple[Button, ...]] = []
         lines.append(
             "Claude sets the default for future sessions. "
             "Codex controls enrollment for the whole machine."
         )
-        default = self.backend.claude_remote_control_default
-        current = await _read_value(
-            REMOTE_CONTROL_DEFAULT_TITLE,
-            default.read if default is not None else None,
-            lines,
-            claude_default,
-        )
-        if current is not None:
-            rows.append(
-                (
-                    Button(
-                        f"{_REMOTE_EMOJI} {REMOTE_CONTROL_DEFAULT_TITLE}: "
-                        f"{REMOTE_CONTROL_DEFAULT_LABELS[current]}",
-                        self._callback("settings.claude", "claude", mutation=True),
-                    ),
-                )
+        for setting in self.backend.remote_control_defaults.values():
+            current = await _read_value(
+                setting.title, setting.port.read, lines, (landed or {}).get(setting.profile_id)
             )
+            if current is not None:
+                rows.append(
+                    (
+                        Button(
+                            f"{_REMOTE_EMOJI} {setting.title}: "
+                            f"{REMOTE_CONTROL_DEFAULT_LABELS[current]}",
+                            self._callback(
+                                _remote_default_action(setting),
+                                str(setting.profile_id),
+                                mutation=True,
+                            ),
+                        ),
+                    )
+                )
         control = self.backend.host_remote_control
         status = await _read_value(
             HOST_REMOTE_CONTROL_TITLE, control.status if control is not None else None, lines
@@ -612,69 +646,29 @@ class SettingsScreens(ScreenActions):
 
     async def limits(
         self,
-        limits_source: str | None = None,
-        cursor_limits: str | None = None,
-        opencode_limits: str | None = None,
+        landed: Mapping[ProfileId, str] | None = None,
         early_reset: str | None = None,
     ) -> RenderedMessage:
+        """One row per declared limits switch, in registry order, then the early-reset row.
+
+        `landed` carries a value a press just read back, so the redraw does not read it twice.
+        """
         lines = ["<b>Usage limits</b>"]
         rows: list[tuple[Button, ...]] = []
-        source = self.backend.claude_limits_source
-        chosen = await _read_value(
-            LIMITS_SOURCE_TITLE, source.read if source is not None else None, lines, limits_source
-        )
-        if chosen is not None:
-            rows.append(
-                (
-                    Button(
-                        f"{_LIMITS_EMOJI} {LIMITS_SOURCE_TITLE}: "
-                        f"{LIMITS_SOURCE_LABELS.get(chosen, chosen)}",
-                        self._callback("settings.limits_source", "claude", mutation=True),
-                    ),
-                )
+        for setting in self.backend.limits_sources.values():
+            spec = setting.spec
+            chosen = await _read_value(
+                spec.title, setting.port.read, lines, (landed or {}).get(setting.profile_id)
             )
-        cursor = self.backend.cursor_limits_source
-        chosen_cursor = await _read_value(
-            CURSOR_LIMITS_SOURCE_TITLE,
-            cursor.read if cursor is not None else None,
-            lines,
-            cursor_limits,
-        )
-        if chosen_cursor is not None:
-            intended = next_cursor_limits_source(chosen_cursor)
-            rows.append(
-                (
-                    Button(
-                        f"{_LIMITS_EMOJI} {CURSOR_LIMITS_SOURCE_TITLE}: "
-                        f"{CURSOR_LIMITS_SOURCE_LABELS.get(chosen_cursor, chosen_cursor)}",
-                        self._callback("settings.cursor_limits.ask", "cursor")
-                        if intended == CURSOR_LIMITS_ON
-                        else self._callback("settings.cursor_limits.set", intended, mutation=True),
-                    ),
-                )
-            )
-        opencode = self.backend.opencode_limits_source
-        chosen_opencode = await _read_value(
-            OPENCODE_LIMITS_SOURCE_TITLE,
-            opencode.read if opencode is not None else None,
-            lines,
-            opencode_limits,
-        )
-        if chosen_opencode is not None:
-            intended = next_opencode_limits_source(chosen_opencode)
-            rows.append(
-                (
-                    Button(
-                        f"{_LIMITS_EMOJI} {OPENCODE_LIMITS_SOURCE_TITLE}: "
-                        f"{OPENCODE_LIMITS_SOURCE_LABELS.get(chosen_opencode, chosen_opencode)}",
-                        self._callback("settings.opencode_limits.ask", "opencode")
-                        if intended == OPENCODE_LIMITS_ON
-                        else self._callback(
-                            "settings.opencode_limits.set", intended, mutation=True
+            if chosen is not None:
+                rows.append(
+                    (
+                        Button(
+                            f"{_LIMITS_EMOJI} {spec.title}: {spec.labels.get(chosen, chosen)}",
+                            self._limits_row_callback(setting, chosen),
                         ),
-                    ),
+                    )
                 )
-            )
         early_choice = self.backend.early_reset_notice
         chosen_early = await _read_value(
             EARLY_RESET_TITLE,
@@ -842,7 +836,12 @@ class SettingsScreens(ScreenActions):
         labels: Mapping[T, str],
         advance: Callable[[T], T],
         draw: Callable[[T], Awaitable[RenderedMessage]],
+        *,
+        carried: bool = False,
     ) -> dict[str, object]:
+        """Claim the press, write, read back and redraw. `carried` is a press whose button
+        names its value: it writes that value without reading first, as those rows always did.
+        """
         if choice is None:
             return _reply_arguments(self.root(f"{title} is unavailable."))
         if not self.callbacks.claim_mutation(
@@ -852,7 +851,7 @@ class SettingsScreens(ScreenActions):
         # The terminal may have written since the button was drawn. Read before advancing
         # and after writing so that the row shows what the two frontends now share.
         try:
-            intended = advance(await choice.read())
+            intended = advance(None) if carried else advance(await choice.read())
             await choice.write(intended)
             landed = await choice.read()
         except Exception:
@@ -866,24 +865,34 @@ class SettingsScreens(ScreenActions):
             screen = replace(screen, text=f"{notice}\n\n{screen.text}")
         return _reply_arguments(screen)
 
-    def _settings_cursor_limits_confirm(self) -> RenderedMessage:
-        """Ask before Cursor limits are turned on. A question, so nothing is read or written.
+    def _limits_row_callback(self, setting: LimitsSourceSetting, chosen: str) -> str:
+        """What pressing a limits row carries: its question when the next value asks first,
+        otherwise the write itself, as the stored action for that switch names it."""
+        actions = _limits_row_actions(setting)
+        target = next_choice(setting.spec.cycle, chosen)
+        if needs_confirmation(setting.spec, target):
+            return self._callback(actions.ask, actions.entity)
+        if actions.advance is not None:
+            return self._callback(actions.advance, actions.entity, mutation=True)
+        return self._callback(actions.set, target, mutation=True)
 
-        The words are the application's, and the terminal's modal asks with the same two. The
-        confirm button carries the direction and a fresh one-shot token. Cancel redraws
-        Settings.
-        """
-        if self.backend.cursor_limits_source is None:
-            return self._message(f"{escape(CURSOR_LIMITS_SOURCE_TITLE)} is unavailable.")
-        title, _, body = CURSOR_LIMITS_CONFIRM_QUESTION.partition("\n")
+    async def _limits_confirm(self, setting: LimitsSourceSetting) -> RenderedMessage:
+        """Ask before a switch that reads an account is turned on. A question, so nothing is
+        read or written; the words are the vertical's, and the terminal's modal asks with the
+        same two. The confirm button carries the value and a fresh one-shot token. Cancel
+        redraws the group. A switch that no longer asks just shows the group."""
+        spec = setting.spec
+        if spec.confirm_value is None:
+            return await self.limits()
+        title, _, body = (spec.confirm_question or "").partition("\n")
         return self._message(
             f"<b>{escape(title)}</b>\n{escape(body)}",
             (
                 (
                     Button(
-                        CURSOR_LIMITS_CONFIRM_LABEL,
+                        spec.confirm_label or spec.labels.get(spec.confirm_value, ""),
                         self._callback(
-                            "settings.cursor_limits.set", CURSOR_LIMITS_ON, mutation=True
+                            _limits_row_actions(setting).set, spec.confirm_value, mutation=True
                         ),
                     ),
                 ),
@@ -891,93 +900,55 @@ class SettingsScreens(ScreenActions):
             ),
         )
 
-    async def _settings_cursor_limits_reply(
-        self, entity_id: str, token: str, message_id: int
-    ) -> dict[str, object]:
-        """Write the direction this press carries, then draw what the file says.
+    async def _limits_reply(
+        self,
+        setting: LimitsSourceSetting,
+        action: str,
+        entity_id: str,
+        token: str,
+        message_id: int,
+    ) -> dict[str, object] | None:
+        """Answer a press on a limits row: one handler for every declared switch, the row told
+        apart by the action its stored strings name. `None` for an action no row owns.
 
-        `_settings_limits_source_reply`'s shape, except that the value comes from the button
-        and not from advancing a fresh read. On is only ever minted by the question screen,
-        and a redelivered callback is answered "already run". A refused write is detected by
-        the read-back.
+        A set carries its value; an advance reads afresh and writes the next. Either way the
+        row is redrawn from what the file says after the write, so a refused write shows the
+        unchanged value with a sentence saying so.
         """
-        source = self.backend.cursor_limits_source
-        if source is None:
-            return _reply_arguments(
-                self._message(f"{escape(CURSOR_LIMITS_SOURCE_TITLE)} is unavailable.")
-            )
-        if entity_id not in CURSOR_LIMITS_SOURCE_LABELS:
-            return _reply_arguments(self._message("That Cursor limits request is incomplete."))
-        if not self.callbacks.claim_mutation(
-            token,
-            owner_id=self.owner_user_id,
-            chat_id=self.owner_chat_id,
-            message_id=message_id,
-        ):
-            return _reply_arguments(self._message("That action has already run."))
-        await source.write(entity_id)
-        landed = await source.read()
-        screen = await self.limits(cursor_limits=landed)
-        if landed == entity_id:
-            return _reply_arguments(screen)
-        return _reply_arguments(
-            replace(
-                screen,
-                text=f"{escape(CURSOR_LIMITS_SOURCE_TITLE)} could not be changed; it is still "
-                f"<code>{escape(CURSOR_LIMITS_SOURCE_LABELS.get(landed, landed))}</code>.",
-            )
-        )
+        actions = _limits_row_actions(setting)
+        spec = setting.spec
 
-    def _settings_opencode_limits_confirm(self) -> RenderedMessage:
-        """Ask before OpenCode limits are turned on, with the shared question and label."""
-        if self.backend.opencode_limits_source is None:
-            return self._message(f"{escape(OPENCODE_LIMITS_SOURCE_TITLE)} is unavailable.")
-        title, _, body = OPENCODE_LIMITS_CONFIRM_QUESTION.partition("\n")
-        return self._message(
-            f"<b>{escape(title)}</b>\n{escape(body)}",
-            (
-                (
-                    Button(
-                        OPENCODE_LIMITS_CONFIRM_LABEL,
-                        self._callback(
-                            "settings.opencode_limits.set", OPENCODE_LIMITS_ON, mutation=True
-                        ),
-                    ),
-                ),
-                (Button("Cancel", self._callback("settings.section", "limits")),),
-            ),
-        )
+        def draw(value: str) -> Awaitable[RenderedMessage]:
+            return self.limits({setting.profile_id: value})
 
-    async def _settings_opencode_limits_reply(
-        self, entity_id: str, token: str, message_id: int
-    ) -> dict[str, object]:
-        """Write the direction this press carries, then draw what the file says."""
-        source = self.backend.opencode_limits_source
-        if source is None:
-            return _reply_arguments(
-                self._message(f"{escape(OPENCODE_LIMITS_SOURCE_TITLE)} is unavailable.")
+        if action == actions.ask:
+            return _reply_arguments(await self._limits_confirm(setting))
+        if action == actions.set:
+            if entity_id not in spec.labels:
+                return _reply_arguments(
+                    self._message(f"That {escape(spec.title)} request is incomplete.")
+                )
+            return await self._advance(
+                token,
+                message_id,
+                setting.port,
+                spec.title,
+                spec.labels,
+                lambda _: entity_id,
+                draw,
+                carried=True,
             )
-        if entity_id not in OPENCODE_LIMITS_SOURCE_LABELS:
-            return _reply_arguments(self._message("That OpenCode limits request is incomplete."))
-        if not self.callbacks.claim_mutation(
-            token,
-            owner_id=self.owner_user_id,
-            chat_id=self.owner_chat_id,
-            message_id=message_id,
-        ):
-            return _reply_arguments(self._message("That action has already run."))
-        await source.write(entity_id)
-        landed = await source.read()
-        screen = await self.limits(opencode_limits=landed)
-        if landed == entity_id:
-            return _reply_arguments(screen)
-        return _reply_arguments(
-            replace(
-                screen,
-                text=f"{escape(OPENCODE_LIMITS_SOURCE_TITLE)} could not be changed; it is still "
-                f"<code>{escape(OPENCODE_LIMITS_SOURCE_LABELS.get(landed, landed))}</code>.",
+        if action == actions.advance:
+            return await self._advance(
+                token,
+                message_id,
+                setting.port,
+                spec.title,
+                spec.labels,
+                lambda value: next_choice(spec.cycle, value),
+                draw,
             )
-        )
+        return None
 
     async def _pairing_reply_for(
         self, action: str, entity_id: str, token: str, message_id: int
@@ -1011,26 +982,6 @@ class SettingsScreens(ScreenActions):
             return _reply_arguments(await self._host_remote_control_confirm_reply(entity_id))
         if action == "host.remote.confirm":
             return await self._host_remote_control_act_reply(entity_id, token, message_id)
-        if action == "settings.claude":
-            return await self._advance(
-                token,
-                message_id,
-                self.backend.claude_remote_control_default,
-                REMOTE_CONTROL_DEFAULT_TITLE,
-                REMOTE_CONTROL_DEFAULT_LABELS,
-                next_remote_control_default,
-                self.remote,
-            )
-        if action == "settings.limits_source":
-            return await self._advance(
-                token,
-                message_id,
-                self.backend.claude_limits_source,
-                LIMITS_SOURCE_TITLE,
-                LIMITS_SOURCE_LABELS,
-                next_limits_source,
-                lambda value: self.limits(limits_source=value),
-            )
         if action == "settings.resume_after_limit":
             return await self._advance(
                 token,
@@ -1071,18 +1022,26 @@ class SettingsScreens(ScreenActions):
                 not_,
                 lambda value: self.recovery(resume_interrupted=value),
             )
-        if action == "settings.cursor_limits.ask":
-            return _reply_arguments(self._settings_cursor_limits_confirm())
-        if action == "settings.cursor_limits.set":
-            return await self._settings_cursor_limits_reply(entity_id, token, message_id)
-        if action == "settings.opencode_limits.ask":
-            return _reply_arguments(self._settings_opencode_limits_confirm())
-        if action == "settings.opencode_limits.set":
-            return await self._settings_opencode_limits_reply(entity_id, token, message_id)
         if action == "settings.open":
             return _reply_arguments(self.root())
         if action == "settings.permissions.open":
             return _reply_arguments(await self._permission_question("settings", "default"))
         if action == "settings.permissions.set":
             return await self._settings_permissions_reply(entity_id, token, message_id)
+        for remote_default in self.backend.remote_control_defaults.values():
+            if action == _remote_default_action(remote_default):
+                profile_id = remote_default.profile_id
+                return await self._advance(
+                    token,
+                    message_id,
+                    remote_default.port,
+                    remote_default.title,
+                    REMOTE_CONTROL_DEFAULT_LABELS,
+                    next_remote_control_default,
+                    lambda value: self.remote({profile_id: value}),
+                )
+        for setting in self.backend.limits_sources.values():
+            reply = await self._limits_reply(setting, action, entity_id, token, message_id)
+            if reply is not None:
+                return reply
         return _reply_arguments(self.root("That action is no longer available."))

@@ -15,7 +15,13 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from backends import FakeHostRemoteControl, SessionUseCaseDouble, backend_for
+from backends import (
+    FakeHostRemoteControl,
+    SessionUseCaseDouble,
+    backend_for,
+    declared_limits,
+    declared_remote_defaults,
+)
 from fake_telegram import FakeChat
 from telegram.error import BadRequest
 
@@ -78,7 +84,9 @@ def _boundary(claude: object | None, codex: object | None) -> PrivateBotBoundary
     boundary = build_private_bot(
         7, 11, backend=backend_for(sessions=_NoSessions(), host_remote_control=codex)
     )
-    boundary.backend = replace(boundary.backend, claude_remote_control_default=claude)
+    boundary.backend = replace(
+        boundary.backend, remote_control_defaults=declared_remote_defaults(claude=claude)
+    )
     return boundary
 
 
@@ -395,3 +403,150 @@ async def test_two_settings_survive_recomposition_and_a_bound_button_still_works
         assert await restored.backend.early_reset_notice.read() == "6h"
         assert len(chat.content_messages) == 1
     second.close()
+
+
+# --- The rows are the declared settings; the strings they mint are v0.84.2's -----------------
+
+
+class _Switch:
+    """A scripted limits switch: a write lands where the next read sees it."""
+
+    def __init__(self, value: str) -> None:
+        self.value = value
+        self.writes: list[str] = []
+
+    async def read(self) -> str:
+        return self.value
+
+    async def write(self, value: str) -> None:
+        self.writes.append(value)
+        self.value = value
+
+
+def _declared_bot(
+    claude: str = "status-line", cursor: str = "off", opencode: str = "off"
+) -> tuple[PrivateBotBoundary, dict[str, _Switch], FakeClaudeDefault]:
+    switches = {"claude": _Switch(claude), "cursor": _Switch(cursor), "opencode": _Switch(opencode)}
+    default = FakeClaudeDefault(RemoteControlDefault.OFF)
+    boundary = build_private_bot(7, 11, backend=backend_for(sessions=_NoSessions()))
+    boundary.backend = replace(
+        boundary.backend,
+        limits_sources=declared_limits(
+            claude=switches["claude"],
+            opencode=switches["opencode"],
+            cursor_agent=switches["cursor"],
+        ),
+        remote_control_defaults=declared_remote_defaults(claude=default),
+    )
+    return boundary, switches, default
+
+
+def _drawn_labels(screen) -> list[str]:
+    return [unmarked(unpadded(button.text)) for row in screen.keyboard for button in row]
+
+
+def _drawn_row(screen, title: str) -> str:
+    """The token on the drawn row whose label starts with `title`."""
+    for row in screen.keyboard:
+        for button in row:
+            if unmarked(unpadded(button.text)).startswith(title):
+                return button.callback_data
+    raise AssertionError(f"no {title!r} row among {_drawn_labels(screen)}")
+
+
+def _minted(boundary: PrivateBotBoundary, screen) -> list[tuple[str, str]]:
+    """The (action, entity) each button of a drawn screen carries, in order."""
+    return [
+        (state.action, state.entity_id)
+        for row in screen.keyboard
+        for button in row
+        if (state := boundary.callbacks.reread(button.callback_data, owner_id=7, chat_id=11))
+    ]
+
+
+async def test_each_declared_limits_switch_is_one_row_with_its_vertical_s_words() -> None:
+    from remote_agents.adapters.agents.registry import provider_descriptors
+
+    boundary, _switches, _ = _declared_bot()
+    screen = await boundary.settings.limits()
+
+    specs = [d.limits_source for d in provider_descriptors() if d.limits_source is not None]
+    rows = [
+        label for label in _drawn_labels(screen) if any(label.startswith(s.title) for s in specs)
+    ]
+    assert rows == [f"{s.title}: {s.labels[s.default]}" for s in specs]
+
+
+async def test_every_settings_row_mints_the_action_it_minted_before() -> None:
+    """The strings v0.84.2 minted, read off its source (Stage 3 premise 2). A token is
+    answered by its action string, so a row minting another one leaves every Settings message
+    already on the owner's phone with a button that answers "no longer available"."""
+    boundary, _switches, _ = _declared_bot()
+    limits = _minted(boundary, await boundary.settings.limits())
+    remote = _minted(boundary, await boundary.settings.remote())
+
+    assert ("settings.limits_source", "claude") in limits
+    assert ("settings.cursor_limits.ask", "cursor") in limits
+    assert ("settings.opencode_limits.ask", "opencode") in limits
+    assert ("settings.claude", "claude") in remote
+
+    turned_on, _switches, _ = _declared_bot(cursor="usage-api", opencode="usage-api")
+    on = _minted(turned_on, await turned_on.settings.limits())
+    assert ("settings.cursor_limits.set", "off") in on
+    assert ("settings.opencode_limits.set", "off") in on
+
+
+async def test_a_token_minted_by_the_old_code_still_does_what_it_did() -> None:
+    """Every (action, entity) v0.84.2 minted for these rows, pressed against the new screens,
+    does what it did then: red if a stored token no longer resolves to its row."""
+    boundary, switches, default = _declared_bot()
+
+    async def press(action: str, entity: str) -> dict[str, object]:
+        token = boundary.callbacks.create(
+            action, entity, 7, 11, 1, mutation=not action.endswith(".ask")
+        )
+        return await boundary._reply_for(action, entity, token=token, message_id=1)
+
+    await press("settings.claude", "claude")
+    assert default.writes == [RemoteControlDefault.PROVIDER_DEFAULT]
+
+    await press("settings.limits_source", "claude")
+    assert switches["claude"].writes == ["usage-api"]
+
+    for name, title in (("cursor", "Cursor limits"), ("opencode", "OpenCode limits")):
+        asked = await press(f"settings.{name}_limits.ask", name)
+        assert "<b>" in asked["text"] and switches[name].writes == [], asked["text"]
+        await press(f"settings.{name}_limits.set", "usage-api")
+        assert switches[name].writes == ["usage-api"], name
+        landed = await press(f"settings.{name}_limits.set", "off")
+        assert switches[name].writes == ["usage-api", "off"], name
+        assert "no longer available" not in landed["text"]
+
+
+async def test_one_handler_serves_every_limits_row_told_apart_by_its_profile() -> None:
+    """A press on one row writes that switch and no other."""
+    boundary, switches, _ = _declared_bot(cursor="usage-api")
+    screen = await boundary.settings.limits()
+    token = _drawn_row(screen, "Cursor limits")
+    boundary.callbacks.bind_pending(11, 1)
+
+    await boundary._reply_for("settings.cursor_limits.set", "off", token=token, message_id=1)
+
+    assert switches["cursor"].writes == ["off"]
+    assert switches["claude"].writes == [] and switches["opencode"].writes == []
+
+
+async def test_cursor_and_opencode_still_ask_before_turning_on() -> None:
+    from remote_agents.adapters.agents.registry import provider_descriptors
+
+    boundary, switches, _ = _declared_bot()
+    specs = {str(d.profile_id): d.limits_source for d in provider_descriptors()}
+    for name, profile in (("cursor", "cursor-agent"), ("opencode", "opencode")):
+        spec = specs[profile]
+        screen = await boundary.settings.limits()
+        token = _drawn_row(screen, spec.title)
+        state = boundary.callbacks.reread(token, owner_id=7, chat_id=11)
+        asked = await boundary._reply_for(state.action, state.entity_id, token=token, message_id=0)
+        question = spec.confirm_question.partition("\n")[0]
+        assert question in asked["text"], asked["text"]
+        assert switches[name].writes == []

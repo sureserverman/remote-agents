@@ -2172,15 +2172,16 @@ class PrivateBotBoundary:
         composition wiring something else or a read cancelled under a redraw, and neither of
         those may cost the owner the list.
         """
-        default = self.backend.claude_remote_control_default
-        if default is None:
-            return ""
-        try:
-            value = await default.read()
-        except Exception:
-            _LOG.debug("claude remote control default read failed", exc_info=True)
-            return ""
-        return f"\n\n<code>{escape(remote_control_default_line(value))}</code>"
+        block = ""
+        for setting in self.backend.remote_control_defaults.values():
+            try:
+                value = await setting.port.read()
+            except Exception:
+                _LOG.debug("%s default read failed", setting.title, exc_info=True)
+                continue
+            line = remote_control_default_line(value, setting.title)
+            block += f"\n\n<code>{escape(line)}</code>"
+        return block
 
     async def _send_inspection(self, query, session_value: str) -> None:
         result = await self._inspection_result(session_value)

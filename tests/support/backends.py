@@ -66,6 +66,48 @@ from remote_agents.ports.host_pairing import (
 )
 
 _UNSET: object = object()
+
+
+def declared_limits(**ports: object) -> dict:
+    """`Backend.limits_sources` as composition builds it, over the real descriptors' specs.
+
+    Keyword per profile id, with `_` for `-` (`claude=`, `opencode=`, `cursor_agent=`); a
+    `None` port is left out, which is how a host that wired no such switch looks (ARCH-10).
+    Registry order, as `compose_backend` builds it.
+    """
+    from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.application.provider_settings import LimitsSourceSetting
+
+    wanted = {name.replace("_", "-"): port for name, port in ports.items()}
+    declared = {str(d.profile_id): d for d in provider_descriptors() if d.limits_source is not None}
+    unknown = set(wanted) - set(declared)
+    assert not unknown, f"no vertical declares a limits switch for {sorted(unknown)}"
+    return {
+        d.profile_id: LimitsSourceSetting(d.profile_id, d.limits_source, wanted[name])
+        for name, d in declared.items()
+        if wanted.get(name) is not None
+    }
+
+
+def declared_remote_defaults(**ports: object) -> dict:
+    """`Backend.remote_control_defaults` as composition builds it: `claude=<port>`."""
+    from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.application.provider_settings import RemoteControlDefaultSetting
+
+    declared = {
+        str(d.profile_id): d for d in provider_descriptors() if d.remote_control_default is not None
+    }
+    unknown = set(ports) - set(declared)
+    assert not unknown, f"no vertical declares a Remote Control default for {sorted(unknown)}"
+    return {
+        d.profile_id: RemoteControlDefaultSetting(
+            d.profile_id, d.remote_control_default.title, ports[name]
+        )
+        for name, d in declared.items()
+        if ports.get(name) is not None
+    }
+
+
 """Distinguishes "the caller said nothing" from "the caller said None".
 
 `None` is a meaningful value for four of these fields — it is how a host says it offers no

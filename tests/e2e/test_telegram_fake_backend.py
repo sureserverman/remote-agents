@@ -12,7 +12,12 @@ from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
-from backends import FakeHostRemoteControl, SessionUseCaseDouble, backend_for
+from backends import (
+    FakeHostRemoteControl,
+    SessionUseCaseDouble,
+    backend_for,
+    declared_remote_defaults,
+)
 from fake_telegram import FakeChat
 from owner_channels import recording_channels
 from stop_results import (
@@ -2954,7 +2959,9 @@ def _limits_block_boundary(
     # Through `replace` rather than through `backend_for`, which has no parameter for it: this
     # task may not edit test support, and a field set on the frozen dataclass afterwards is the
     # same composition either way.
-    boundary.backend = replace(boundary.backend, claude_remote_control_default=claude)
+    boundary.backend = replace(
+        boundary.backend, remote_control_defaults=declared_remote_defaults(claude=claude)
+    )
     return boundary
 
 
