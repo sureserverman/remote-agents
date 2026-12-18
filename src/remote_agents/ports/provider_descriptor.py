@@ -572,9 +572,9 @@ class LimitsSourceSpec:
     `config_key` (DEC-088), and the composition root wires the port that reads and writes it.
 
     `cycle` is the order one press walks, its first value the one a press lands on from an
-    unknown value; `labels` names every value in it and no other. A switch whose turning on
-    asks first names that value in `confirm_value`, with the question and the confirming
-    row's label; one that asks nothing leaves all three `None`.
+    unknown value; `labels` names every value in it and no other. One press moves the switch
+    and asks nothing (DEC-169), so a value that reads a login or calls out says both in its
+    label: the label is the only place the owner learns it before the press.
     """
 
     title: str
@@ -582,18 +582,6 @@ class LimitsSourceSpec:
     cycle: tuple[str, ...]
     config_key: str
     default: str
-    confirm_value: str | None = None
-    confirm_question: str | None = None
-    confirm_label: str | None = None
-
-    def __post_init__(self) -> None:
-        # All three or none: the surfaces fall back differently for a missing question or
-        # label, so a half-declared confirmation would ask two different things.
-        confirm = (self.confirm_value, self.confirm_question, self.confirm_label)
-        if any(part is None for part in confirm) and any(part is not None for part in confirm):
-            raise ValueError(f"{self.title}: declare confirm_value, question and label together")
-        if self.confirm_value is not None and self.confirm_value not in self.cycle:
-            raise ValueError(f"{self.title}: confirm_value {self.confirm_value!r} is not in cycle")
 
 
 @dataclass(frozen=True, slots=True)

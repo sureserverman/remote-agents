@@ -480,14 +480,17 @@ async def test_each_declared_limits_switch_is_one_row_with_its_vertical_s_words(
 async def test_every_settings_row_mints_the_action_it_minted_before() -> None:
     """The strings v0.84.2 minted, read off its source (Stage 3 premise 2). A token is
     answered by its action string, so a row minting another one leaves every Settings message
-    already on the owner's phone with a button that answers "no longer available"."""
+    already on the owner's phone with a button that answers "no longer available". Since
+    DEC-169 a row that is off mints the write to on where it minted its question; the
+    question's `ask` string is still answered (the next test), and no row mints it now."""
     boundary, _switches, _ = _declared_bot()
     limits = _minted(boundary, await boundary.settings.limits())
     remote = _minted(boundary, await boundary.settings.remote())
 
     assert ("settings.limits_source", "claude") in limits
-    assert ("settings.cursor_limits.ask", "cursor") in limits
-    assert ("settings.opencode_limits.ask", "opencode") in limits
+    assert ("settings.cursor_limits.set", "usage-api") in limits
+    assert ("settings.opencode_limits.set", "usage-api") in limits
+    assert not [action for action, _ in limits if action.endswith(".ask")], limits
     assert ("settings.claude", "claude") in remote
 
     turned_on, _switches, _ = _declared_bot(cursor="usage-api", opencode="usage-api")
@@ -515,7 +518,10 @@ async def test_a_token_minted_by_the_old_code_still_does_what_it_did() -> None:
 
     for name, title in (("cursor", "Cursor limits"), ("opencode", "OpenCode limits")):
         asked = await press(f"settings.{name}_limits.ask", name)
-        assert "<b>" in asked["text"] and switches[name].writes == [], asked["text"]
+        # The question is gone (DEC-169): the old button shows the group and writes nothing.
+        shown = [b.text for row in asked["reply_markup"].inline_keyboard for b in row]
+        assert any(title in label for label in shown), shown
+        assert switches[name].writes == [], name
         await press(f"settings.{name}_limits.set", "usage-api")
         assert switches[name].writes == ["usage-api"], name
         landed = await press(f"settings.{name}_limits.set", "off")
@@ -536,17 +542,19 @@ async def test_one_handler_serves_every_limits_row_told_apart_by_its_profile() -
     assert switches["claude"].writes == [] and switches["opencode"].writes == []
 
 
-async def test_cursor_and_opencode_still_ask_before_turning_on() -> None:
+async def test_cursor_and_opencode_turn_on_with_one_press() -> None:
+    """No switch asks first (DEC-169): the drawn row's press writes usage-api, once."""
     from remote_agents.adapters.agents.registry import provider_descriptors
 
     boundary, switches, _ = _declared_bot()
     specs = {str(d.profile_id): d.limits_source for d in provider_descriptors()}
-    for name, profile in (("cursor", "cursor-agent"), ("opencode", "opencode")):
+    for number, (name, profile) in enumerate(
+        (("cursor", "cursor-agent"), ("opencode", "opencode")), start=1
+    ):
         spec = specs[profile]
         screen = await boundary.settings.limits()
         token = _drawn_row(screen, spec.title)
+        boundary.callbacks.bind_pending(11, number)
         state = boundary.callbacks.reread(token, owner_id=7, chat_id=11)
-        asked = await boundary._reply_for(state.action, state.entity_id, token=token, message_id=0)
-        question = spec.confirm_question.partition("\n")[0]
-        assert question in asked["text"], asked["text"]
-        assert switches[name].writes == []
+        await boundary._reply_for(state.action, state.entity_id, token=token, message_id=number)
+        assert switches[name].writes == ["usage-api"], name

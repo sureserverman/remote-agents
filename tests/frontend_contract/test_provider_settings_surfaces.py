@@ -3,8 +3,8 @@
 ARCH-10: a provider's Settings rows are declared on its descriptor and reach both surfaces
 through `Backend.limits_sources` and `Backend.remote_control_defaults`. The proof that no
 screen still lists its rows by name is a profile id no frontend has ever seen, with its own
-title, labels and question: each surface must offer its row, show its words, ask its
-question before the value that asks, and write the pressed value to its port.
+title and labels: each surface must offer its row, show its words, and write the next value
+to its port on one press, asking nothing first (DEC-169), then show the new value's words.
 
 Driven through the registry-derived surface list (`surfaces.surface_pairs`), so a third
 frontend breaks this file until it draws declared rows too.
@@ -19,13 +19,12 @@ from html import unescape
 import pytest
 from backends import SessionUseCaseDouble, backend_for
 from surfaces import surface_pairs
-from textual.widgets import OptionList, Static
+from textual.widgets import OptionList
 
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot, unmarked
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
-from remote_agents.adapters.tui.screens.confirm import LimitsConfirmModal
 from remote_agents.adapters.tui.screens.dashboard import SETTINGS_KEY
 from remote_agents.adapters.tui.screens.settings import SettingsScreen
 from remote_agents.application.provider_settings import (
@@ -44,13 +43,10 @@ UNKNOWN = ProfileId("example-agent")
 
 SPEC = LimitsSourceSpec(
     title="Example agent limits",
-    labels={"off": "off (reads nothing)", "on": "on (reads the Example account)"},
+    labels={"off": "off", "on": "on (reads the Example account, calls Example)"},
     cycle=("off", "on"),
     config_key="example_agent_limits_source",
     default="off",
-    confirm_value="on",
-    confirm_question="Read the Example account?\nThis calls the Example server with its token.",
-    confirm_label="Yes, read the Example account",
 )
 
 REMOTE_TITLE = "Example agent Remote Control"
@@ -136,11 +132,9 @@ async def _telegram_limits(switch: _Switch) -> tuple[str, str]:
     screen = await bot.settings.limits()
     labels = [unmarked(unpadded(b.text)) for row in screen.keyboard for b in row]
     row = next(label for label in labels if label.startswith(SPEC.title))
-    asked = await _telegram_press(bot, _token(screen.keyboard, SPEC.title), 1)
-    question = _plain(str(asked["text"]))
-    keyboard = asked["reply_markup"].inline_keyboard
-    await _telegram_press(bot, _token(keyboard, SPEC.confirm_label), 2)
-    return row, question
+    pressed = await _telegram_press(bot, _token(screen.keyboard, SPEC.title), 1)
+    after = [unmarked(unpadded(b.text)) for r in pressed["reply_markup"].inline_keyboard for b in r]
+    return row, next(label for label in after if label.startswith(SPEC.title))
 
 
 async def _telegram_remote(stored: _StoredDefault) -> str:
@@ -182,18 +176,12 @@ async def _tui_limits(switch: _Switch) -> tuple[str, str]:
     async with app.run_test() as pilot:
         rows = await _open_settings(app, pilot)
         key, row = next((key, line) for key, line in rows if line.startswith(SPEC.title))
-        pressing = asyncio.create_task(app.screen.choose(key))
-        for _ in range(200):
-            await pilot.pause()
-            if isinstance(app.screen, LimitsConfirmModal):
-                break
-        assert isinstance(app.screen, LimitsConfirmModal), "the row did not ask first"
-        question = str(app.screen.query_one("#status", Static).content)
-        await pilot.press("down")
-        await pilot.press("enter")
-        await asyncio.wait_for(pressing, timeout=5)
+        await asyncio.wait_for(app.screen.choose(key), timeout=5)
         await pilot.pause()
-        return row, question
+        assert isinstance(app.screen, SettingsScreen), "the press opened something"
+        choices = app.screen.query_one("#choices", OptionList)
+        after = [str(choices.get_option_at_index(i).prompt) for i in range(choices.option_count)]
+        return row, next(line for line in after if line.startswith(SPEC.title))
 
 
 async def _tui_remote(stored: _StoredDefault) -> str:
@@ -211,17 +199,16 @@ REMOTE = surface_pairs(telegram=_telegram_remote, tui=_tui_remote)
 
 
 @pytest.mark.parametrize(("surface", "drive"), LIMITS, ids=[name for name, _ in LIMITS])
-async def test_a_switch_no_frontend_names_gets_its_row_its_words_and_its_question(
+async def test_a_switch_no_frontend_names_gets_its_row_its_words_and_its_one_press(
     surface, drive
 ) -> None:
     switch = _Switch("off")
 
-    row, question = await drive(switch)
+    row, after = await drive(switch)
 
     assert SPEC.title in row and SPEC.labels["off"] in row, f"{surface}: {row!r}"
-    title, _, body = SPEC.confirm_question.partition("\n")
-    assert title in question and body in question, f"{surface}: {question!r}"
     assert switch.writes == ["on"], f"{surface} wrote {switch.writes}"
+    assert SPEC.labels["on"] in after, f"{surface}: {after!r}"
 
 
 @pytest.mark.parametrize(("surface", "drive"), REMOTE, ids=[name for name, _ in REMOTE])

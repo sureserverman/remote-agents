@@ -23,7 +23,6 @@ ALWAYS_ASKED = "ForceConfirmModal"
 #: Questions this plan has not removed yet. Emptied task by task.
 _STILL_ASKED = frozenset(
     {
-        "LimitsConfirmModal",
         "HostRemoteControlConfirmModal",
         "OpenCodePairingConfirmModal",
         "ScheduleDeleteConfirmModal",

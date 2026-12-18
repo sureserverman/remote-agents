@@ -91,7 +91,6 @@ OWNER, CHAT = 7, 11
 #: The same list as the architecture pin's. Emptied task by task.
 _STILL_ASKED = frozenset(
     {
-        "LimitsConfirmModal",
         "HostRemoteControlConfirmModal",
         "OpenCodePairingConfirmModal",
         "ScheduleDeleteConfirmModal",
@@ -195,9 +194,13 @@ async def _bot(
     acts: frozenset[str],
     calls: Callable[[], int],
 ) -> Pressed:
-    """Press the opener; if a button carrying the act is then shown, press it too."""
+    """Press the opener; if it acted nothing and a button carrying the act is then shown,
+    press that too. A press that already acted asked nothing, whatever its redraw offers next
+    (a limits row redraws with the write to its next value)."""
     await press(_token(keyboard(), opener))
     seen = Pressed(calls())
+    if seen.first:
+        return seen
     for _label, token in _tokens(keyboard()):
         state = boundary.callbacks.reread(token, owner_id=OWNER, chat_id=CHAT)
         if state is not None and state.action in acts:
@@ -423,13 +426,10 @@ async def _session_tui(row: Row) -> Pressed:
 _EXAMPLE = ProfileId("example-agent")
 _SPEC = LimitsSourceSpec(
     title="Example agent limits",
-    labels={"off": "off (reads nothing)", "on": "on (reads the Example account)"},
+    labels={"off": "off", "on": "on (reads the Example account, calls Example)"},
     cycle=("off", "on"),
     config_key="example_agent_limits_source",
     default="off",
-    confirm_value="on",
-    confirm_question="Read the Example account?\nThis calls the Example server with its token.",
-    confirm_label="Yes, read the Example account",
 )
 
 

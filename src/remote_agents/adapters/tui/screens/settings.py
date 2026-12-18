@@ -89,7 +89,6 @@ from remote_agents.adapters.tui.preferences import (
 from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
 from remote_agents.adapters.tui.screens.confirm import (
     HostRemoteControlConfirmModal,
-    LimitsConfirmModal,
     OpenCodePairingConfirmModal,
 )
 
@@ -128,7 +127,6 @@ from remote_agents.application.permission_presets import PERMISSION_TITLE, permi
 from remote_agents.application.provider_settings import (
     LimitsSourceSetting,
     RemoteControlDefaultSetting,
-    needs_confirmation,
     next_choice,
 )
 from remote_agents.application.remote_control_default import (
@@ -539,18 +537,12 @@ class SettingsScreen(ChoiceScreen):
         await self.advance_to(PermissionsScreen(current, save))
 
     async def advance_declared_limits(self, profile_id: ProfileId) -> None:
-        """One press on a limits row: read, ask if the next value asks first, write, read back,
-        say what it now is. One handler for every switch a vertical declares (ARCH-10).
+        """One press on a limits row: read, write the next value, read back, say what it now
+        is. One handler for every switch a vertical declares (ARCH-10).
 
-        **A switch that asks nothing is the Claude row's shape exactly**: the read, write and
-        read-back all sit under one "Changing" status. Turning Claude's to the API makes the
-        service read the owner's Claude credential and call Anthropic, and it still asks
-        nothing, because a confirmation exists to stop an owner changing something they cannot
-        put back and this is one press back; the consequence is spelled into the label.
-
-        **A switch that declares a question asks it** (`LimitsConfirmModal`) before the value
-        it names, from this screen handler (DEC-025/068), with the guard held across the read
-        and the whole modal; the other direction asks nothing.
+        **No switch asks first** (DEC-169): the read, write and read-back all sit under one
+        "Changing" status. A value that reads a login or calls out says so in its label, which
+        is where the owner learns it before the press; it is one press back.
 
         **A refused write is reported as a refusal, detected by the read-back.** `write` cannot
         raise to say it declined -- and `write_limits_key` declines more shapes than any other
@@ -565,21 +557,10 @@ class SettingsScreen(ChoiceScreen):
         spec, port = setting.spec, setting.port
         async with self.holding_the_guard():
             try:
-                if spec.confirm_value is None:
-                    async with self.awaiting(f"Changing {spec.title}…"):
-                        intended = next_choice(spec.cycle, await reading.read(port.read))
-                        await port.write(intended)
-                        verified = await reading.read(port.read)
-                else:
+                async with self.awaiting(f"Changing {spec.title}…"):
                     intended = next_choice(spec.cycle, await reading.read(port.read))
-                    if needs_confirmation(spec, intended):
-                        modal = LimitsConfirmModal.for_spec(spec)
-                        if not await self.tui.ask_to_confirm(modal):
-                            self._draw_settings_rows()
-                            return
-                    async with self.awaiting(f"Changing {spec.title}…"):
-                        await port.write(intended)
-                        verified = await reading.read(port.read)
+                    await port.write(intended)
+                    verified = await reading.read(port.read)
             except Exception as error:
                 reading.stale = True
                 self._draw_settings_rows()

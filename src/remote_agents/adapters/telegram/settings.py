@@ -50,7 +50,6 @@ from remote_agents.application.permission_presets import (
 from remote_agents.application.provider_settings import (
     LimitsSourceSetting,
     RemoteControlDefaultSetting,
-    needs_confirmation,
     next_choice,
 )
 from remote_agents.application.remote_control_default import (
@@ -246,7 +245,8 @@ def available_sections(backend: Backend) -> tuple[tuple[str, str, bool], ...]:
 class _LimitsRowActions:
     """The callback actions one limits row mints and answers.
 
-    `ask` opens the row's question, carrying `entity`; `set` writes the value its entity names.
+    `ask` opened the row's question, carrying `entity`; an older button still carries it and is
+    answered with the group. `set` writes the value its entity names.
     `advance`, where present, is a press that reads the file afresh and writes the next value.
     """
 
@@ -866,39 +866,13 @@ class SettingsScreens(ScreenActions):
         return _reply_arguments(screen)
 
     def _limits_row_callback(self, setting: LimitsSourceSetting, chosen: str) -> str:
-        """What pressing a limits row carries: its question when the next value asks first,
-        otherwise the write itself, as the stored action for that switch names it."""
+        """What pressing a limits row carries: the write itself, one-shot, as the stored action
+        for that switch names it. No switch asks first (DEC-169)."""
         actions = _limits_row_actions(setting)
         target = next_choice(setting.spec.cycle, chosen)
-        if needs_confirmation(setting.spec, target):
-            return self._callback(actions.ask, actions.entity)
         if actions.advance is not None:
             return self._callback(actions.advance, actions.entity, mutation=True)
         return self._callback(actions.set, target, mutation=True)
-
-    async def _limits_confirm(self, setting: LimitsSourceSetting) -> RenderedMessage:
-        """Ask before a switch that reads an account is turned on. A question, so nothing is
-        read or written; the words are the vertical's, and the terminal's modal asks with the
-        same two. The confirm button carries the value and a fresh one-shot token. Cancel
-        redraws the group. A switch that no longer asks just shows the group."""
-        spec = setting.spec
-        if spec.confirm_value is None:
-            return await self.limits()
-        title, _, body = (spec.confirm_question or "").partition("\n")
-        return self._message(
-            f"<b>{escape(title)}</b>\n{escape(body)}",
-            (
-                (
-                    Button(
-                        spec.confirm_label or spec.labels.get(spec.confirm_value, ""),
-                        self._callback(
-                            _limits_row_actions(setting).set, spec.confirm_value, mutation=True
-                        ),
-                    ),
-                ),
-                (Button("Cancel", self._callback("settings.section", "limits")),),
-            ),
-        )
 
     async def _limits_reply(
         self,
@@ -922,7 +896,9 @@ class SettingsScreens(ScreenActions):
             return self.limits({setting.profile_id: value})
 
         if action == actions.ask:
-            return _reply_arguments(await self._limits_confirm(setting))
+            # A question an older bot drew a button for; no switch asks now (DEC-169), so the
+            # button shows the group, whose row press is the write.
+            return _reply_arguments(await self.limits())
         if action == actions.set:
             if entity_id not in spec.labels:
                 return _reply_arguments(

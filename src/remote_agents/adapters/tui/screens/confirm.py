@@ -138,7 +138,6 @@ from remote_agents.application.session_actions import (
 from remote_agents.domain.models import SessionRecord
 from remote_agents.domain.remote_control import PairingCode, RemoteControlState
 from remote_agents.ports.host_pairing import PairingLink, PairingReading
-from remote_agents.ports.provider_descriptor import LimitsSourceSpec
 
 
 class ConfirmScreen(ModalScreen[bool]):
@@ -400,30 +399,6 @@ class HostRemoteControlConfirmModal(ConfirmScreen):
             f"{effect}",
             confirm_label=f"Yes, {label.casefold()}",
         )
-
-
-class LimitsConfirmModal(ConfirmScreen):
-    """Ask before this service starts reading an account for a provider's limits.
-
-    The one Settings question that is not about Remote Control. Turning such a switch on is
-    one press back, so it is not asked because it cannot be undone. It is asked because the
-    read uses a credential or service this project does not own, and the owner ruled each such
-    switch opt-in. The question and the confirm label are the vertical's (`LimitsSourceSpec`,
-    ARCH-10), and the bot asks with the same two; one modal serves every switch that declares
-    a question.
-
-    **Not in `ALL_CONFIRMS`**, for `HostRemoteControlConfirmModal`'s reason: that registry's
-    arrangements are keyed by a session-detail row, and this question has no session. The
-    abort resting under the cursor is inherited from `ConfirmScreen` and asserted in
-    `tests/unit/adapters/tui/test_settings_screen.py`.
-    """
-
-    position = "LIMITS_MODAL"
-    confirm_key = "limits-confirm"
-
-    @classmethod
-    def for_spec(cls, spec: LimitsSourceSpec) -> LimitsConfirmModal:
-        return cls(spec.confirm_question or "", spec.confirm_label or "")
 
 
 class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):

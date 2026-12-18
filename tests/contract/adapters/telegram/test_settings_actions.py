@@ -787,33 +787,10 @@ async def test_the_cursor_limits_row_reads_off_by_default() -> None:
     assert source.calls == ["read"], "drawing the screen reads; it must not write"
 
 
-async def test_pressing_the_cursor_limits_row_while_off_asks_and_writes_nothing() -> None:
-    """The question names the outbound call and the local login token, before anything lands."""
+async def test_turning_cursor_limits_on_is_one_press_that_writes_and_reads_it_back() -> None:
+    """No question (DEC-169): the row press writes usage-api and the redrawn row carries the
+    label that names the login read and the call."""
     from limits_words import (
-        CURSOR_LIMITS_CONFIRM_LABEL,
-        CURSOR_LIMITS_SOURCE_TITLE,
-    )
-
-    source = FakeLimitsSource("off")
-    bot = _bot_with_cursor_limits(source)
-    screen = await bot.settings.limits()
-
-    asked = await _press(
-        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.cursor_limits.ask"
-    )
-
-    said = str(asked["text"])
-    assert "login token" in said and "Cursor CLI" in said, said
-    assert "Cursor&#x27;s server" in said or "Cursor's server" in said, said
-    # The confirm row, then Cancel, above the fixed navigation bar.
-    assert _labels(_Screen(asked))[:2] == [CURSOR_LIMITS_CONFIRM_LABEL, "Cancel"]
-    assert not [call for call in source.calls if call.startswith("write")], source.calls
-    assert source.value == "off"
-
-
-async def test_confirming_cursor_limits_writes_usage_api_and_reads_it_back() -> None:
-    from limits_words import (
-        CURSOR_LIMITS_CONFIRM_LABEL,
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -821,13 +798,10 @@ async def test_confirming_cursor_limits_writes_usage_api_and_reads_it_back() -> 
     source = FakeLimitsSource("off")
     bot = _bot_with_cursor_limits(source)
     screen = await bot.settings.limits()
-    asked = await _press(
-        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.cursor_limits.ask"
-    )
     source.calls.clear()
 
     result = await _press(
-        bot, _Screen(asked), CURSOR_LIMITS_CONFIRM_LABEL, "settings.cursor_limits.set"
+        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.cursor_limits.set"
     )
 
     assert source.value == "usage-api"
@@ -837,24 +811,13 @@ async def test_confirming_cursor_limits_writes_usage_api_and_reads_it_back() -> 
     )
 
 
-async def test_a_redelivered_cursor_limits_confirmation_does_not_run_twice() -> None:
-    from limits_words import (
-        CURSOR_LIMITS_CONFIRM_LABEL,
-        CURSOR_LIMITS_SOURCE_TITLE,
-    )
+async def test_a_redelivered_cursor_limits_press_does_not_run_twice() -> None:
+    from limits_words import CURSOR_LIMITS_SOURCE_TITLE
 
     source = FakeLimitsSource("off")
     bot = _bot_with_cursor_limits(source)
     screen = await bot.settings.limits()
-    asked = _Screen(
-        await _press(
-            bot,
-            screen,
-            _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE),
-            "settings.cursor_limits.ask",
-        )
-    )
-    token = _token(asked, CURSOR_LIMITS_CONFIRM_LABEL)
+    token = _token(screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE))
     bot.callbacks.bind_pending(CHAT, 1)
     state = bot.callbacks.resolve(token, owner_id=OWNER, chat_id=CHAT, message_id=1)
     assert state is not None
@@ -866,7 +829,9 @@ async def test_a_redelivered_cursor_limits_confirmation_does_not_run_twice() -> 
     assert "already run" in str(again["text"]), again["text"]
 
 
-async def test_cancelling_the_cursor_limits_question_returns_to_usage_limits_unchanged() -> None:
+async def test_an_older_cursor_limits_question_button_shows_the_group_and_writes_nothing() -> None:
+    """A Settings message an older bot sent still carries `settings.cursor_limits.ask`; no
+    switch asks now, so that button answers with the group, whose row press is the write."""
     from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
@@ -874,17 +839,14 @@ async def test_cancelling_the_cursor_limits_question_returns_to_usage_limits_unc
 
     source = FakeLimitsSource("off")
     bot = _bot_with_cursor_limits(source)
-    screen = await bot.settings.limits()
-    asked = await _press(
-        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.cursor_limits.ask"
-    )
+    token = bot._callback("settings.cursor_limits.ask", "cursor")
+    bot.callbacks.bind_pending(CHAT, 1)
 
-    back = await _press(bot, _Screen(asked), "Cancel", "settings.section")
+    reply = await bot._reply_for("settings.cursor_limits.ask", "cursor", token=token, message_id=1)
 
-    assert source.value == "off"
-    assert not [call for call in source.calls if call.startswith("write")]
+    assert not [call for call in source.calls if call.startswith("write")], source.calls
     assert f"{CURSOR_LIMITS_SOURCE_TITLE}: {CURSOR_LIMITS_SOURCE_LABELS['off']}" in _labels(
-        _Screen(back)
+        _Screen(reply)
     )
 
 
@@ -986,9 +948,8 @@ def _bot_with_opencode_limits(source: object | None) -> PrivateBotBoundary:
     return bot
 
 
-async def test_opencode_limits_asks_before_turning_on_and_reads_usage_api_back() -> None:
+async def test_opencode_limits_turns_on_with_one_press_and_reads_usage_api_back() -> None:
     from limits_words import (
-        OPENCODE_LIMITS_CONFIRM_LABEL,
         OPENCODE_LIMITS_SOURCE_LABELS,
         OPENCODE_LIMITS_SOURCE_TITLE,
     )
@@ -999,22 +960,15 @@ async def test_opencode_limits_asks_before_turning_on_and_reads_usage_api_back()
     assert _row_label(screen, OPENCODE_LIMITS_SOURCE_TITLE) == (
         f"{OPENCODE_LIMITS_SOURCE_TITLE}: {OPENCODE_LIMITS_SOURCE_LABELS['off']}"
     )
-
-    asked = await _press(
-        bot,
-        screen,
-        _row_label(screen, OPENCODE_LIMITS_SOURCE_TITLE),
-        "settings.opencode_limits.ask",
-    )
-    said = str(asked["text"])
-    assert "running OpenCode shared service" in said and "Console workspace login" in said
-    assert _labels(_Screen(asked))[:2] == [OPENCODE_LIMITS_CONFIRM_LABEL, "Cancel"]
-    assert source.value == "off"
     source.calls.clear()
 
     result = await _press(
-        bot, _Screen(asked), OPENCODE_LIMITS_CONFIRM_LABEL, "settings.opencode_limits.set"
+        bot,
+        screen,
+        _row_label(screen, OPENCODE_LIMITS_SOURCE_TITLE),
+        "settings.opencode_limits.set",
     )
+
     assert source.value == "usage-api"
     assert source.calls[:2] == ["write:usage-api", "read"]
     assert f"{OPENCODE_LIMITS_SOURCE_TITLE}: {OPENCODE_LIMITS_SOURCE_LABELS['usage-api']}" in (

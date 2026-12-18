@@ -53,8 +53,3 @@ def next_choice(cycle: Sequence[str], current: str) -> str:
     """
     index = cycle.index(current) if current in cycle else -1
     return cycle[(index + 1) % len(cycle)]
-
-
-def needs_confirmation(spec: LimitsSourceSpec, target: str) -> bool:
-    """Whether pressing to `target` asks the spec's question first."""
-    return spec.confirm_value is not None and target == spec.confirm_value

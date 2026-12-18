@@ -12,8 +12,6 @@ import re
 from pathlib import Path
 
 from limits_words import (
-    OPENCODE_LIMITS_CONFIRM_LABEL,
-    OPENCODE_LIMITS_CONFIRM_QUESTION,
     OPENCODE_LIMITS_SOURCE_LABELS,
     OPENCODE_LIMITS_SOURCE_TITLE,
 )
@@ -122,8 +120,11 @@ def test_documented_doctor_install_and_limit_commands_match_the_real_sources() -
     assert OPENCODE_LIMITS_SOURCE_TITLE in docs["workflow"]
     assert OPENCODE_LIMITS_SOURCE_LABELS["off"] == "off"
     assert "unqualified" in OPENCODE_LIMITS_SOURCE_LABELS["usage-api"]
-    assert OPENCODE_LIMITS_CONFIRM_LABEL == "Yes, turn on OpenCode limits"
-    assert OPENCODE_LIMITS_CONFIRM_QUESTION.startswith("Turn on OpenCode limits?")
+    # No question asks before it (DEC-169): the on label names the read and the call, and the
+    # workflow quotes that label as it is.
+    assert "reads" in OPENCODE_LIMITS_SOURCE_LABELS["usage-api"]
+    assert "opencode.ai" in OPENCODE_LIMITS_SOURCE_LABELS["usage-api"]
+    assert OPENCODE_LIMITS_SOURCE_LABELS["usage-api"] in " ".join(docs["workflow"].split())
     assert "unqualified" in docs["workflow"].lower()
     assert "blocked" in docs["workflow"].lower()
     # The switch is a real config key read from the file and is off by default.

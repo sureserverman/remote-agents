@@ -63,7 +63,6 @@ from remote_agents.adapters.tui.screens.confirm import (
     HostPairingCodeModal,
     HostRemoteControlConfirmModal,
     HostRemoteControlDirectionModal,
-    LimitsConfirmModal,
     OpenCodePairingActionModal,
     OpenCodePairingConfirmModal,
     OpenCodePairingLinkModal,
@@ -231,7 +230,6 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
     HostRemoteControlConfirmModal: lambda: HostRemoteControlConfirmModal.for_direction(
         RemoteControlState.ACTIVE
     ),
-    LimitsConfirmModal: lambda: LimitsConfirmModal("Read it?\nIt calls out.", "Turn on"),
     HostRemoteControlDirectionModal: lambda: HostRemoteControlDirectionModal(
         (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE)
     ),

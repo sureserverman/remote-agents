@@ -375,9 +375,10 @@ failure alert remains unclaimed.
   `application/session_views.py`/`adapters/{telegram,tui}`; `doctor`'s
   `opencode_limits_source` line; opt-in live probe
   `tests/live/test_opencode_metered_read.py`.
-- **Preconditions:** The preference is off unless the owner turns it on. Turning it on asks a
-  confirmation on both surfaces (label reads `on (unqualified: no measured sample; limits stay
-  withheld)` while the gate is false). There is no authorized measured sample: the OD-10
+- **Preconditions:** The preference is off unless the owner turns it on. One press turns it on
+  and asks nothing (DEC-169); the on label says what it reads, where it calls and that readings
+  are withheld: `on (reads the OpenCode service, which calls opencode.ai; unqualified, so
+  withheld)`. There is no authorized measured sample: the OD-10
   read-only check is blocked and no live receipt exists; the product gate
   `METERED_SHAPE_QUALIFIED = False` withholds all unmeasured windows from normal display and
   decisions.
@@ -419,15 +420,15 @@ failure alert remains unclaimed.
 - **Failure states and unavailable paths:** No measured sample/OD-10 blocked → unqualified and
   withheld; switch off → off in Settings; `data: null` → no reading/sign-in; malformed,
   partial, denied, timeout or read fault → unreadable; stale reading dims and loses countdown;
-  missing terminal/screen evidence → no OpenCode stop or lift qualification. The Settings
-  confirmation states the unqualified state and withheld behavior explicitly; doctor reports
-  whether the switch is off or on with its cost.
+  missing terminal/screen evidence → no OpenCode stop or lift qualification. The on label
+  states the read, the call and the withheld behavior; doctor reports whether the switch is
+  off or on with its cost.
 - **Retention:** The preference lives in the owner's config; readings are transient process
   state (60 s memo); the service state record's password is never exposed; the sanitized
   fixture and receipts contain no credentials, URLs, identifiers, transcript or raw responses.
   No quota sample is deliberately induced and no owner login is copied or linked.
-- **Confirmation and invariants:** Enabling asks first on both surfaces; disabling asks
-  nothing; off reads nothing; unqualified windows are withheld from display, stop detection and
+- **Confirmation and invariants:** No confirmation in either direction (DEC-169); the on label
+  names the read and the call before the press; off reads nothing; unqualified windows are withheld from display, stop detection and
   lift; no simulated or fixture reading is labelled live or qualified; source and freshness
   travel with any qualified figure.
 - **State ownership:** The owner's config owns the preference. OpenCode's running shared
