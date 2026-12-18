@@ -194,7 +194,6 @@ def _arrangements():
         ProjectReviewScreen,
         ProjectsPaneScreen,
         QueueReplaceScreen,
-        RemoteControlConfirmModal,
         RenameScreen,
         ResumeConversationsScreen,
         ResumeProfilesScreen,
@@ -207,7 +206,6 @@ def _arrangements():
         SessionsScreen,
         SettingsScreen,
     )
-    from remote_agents.domain.remote_control import RemoteControlState
 
     capable = (
         ProfileResumeCapability(
@@ -255,9 +253,6 @@ def _arrangements():
         ResumeProfilesScreen: lambda: ResumeProfilesScreen(_PROJECT, capable),
         ResumeConversationsScreen: lambda: ResumeConversationsScreen(_PROJECT, "claude", page),
         ForceConfirmModal: lambda: ForceConfirmModal.for_record(_record()),
-        RemoteControlConfirmModal: lambda: RemoteControlConfirmModal.for_change(
-            _record(), RemoteControlState.ACTIVE
-        ),
     }
 
 

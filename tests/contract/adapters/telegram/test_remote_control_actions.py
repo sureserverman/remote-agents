@@ -4,6 +4,7 @@ import pytest
 from backends import SessionUseCaseDouble, backend_for
 
 from remote_agents.adapters.telegram.service import build_private_bot
+from remote_agents.application.session_actions import remote_control_result
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -71,21 +72,16 @@ def _toggle_token(detail) -> str | None:
     return tokens[0] if tokens else None
 
 
-async def _confirm_for(boundary, launcher):
-    """Press the toggle and return (the confirm screen, the mutation button's entity id)."""
+async def _press(boundary, launcher):
+    """Press the toggle once; one press acts (DEC-169). Returns (the reply, the token)."""
     detail = await boundary.sessions._detail_reply(str(launcher.record.session_id))
     token = _toggle_token(detail)
     assert token is not None
     boundary.callbacks.bind_pending(11, 1)
     state = boundary.callbacks.resolve(token, owner_id=7, chat_id=11, message_id=1)
     assert state is not None and state.action == "remote.control"
-    confirmation = await boundary.sessions._remote_control_confirm_reply(state.entity_id)
-    boundary.callbacks.bind_pending(11, 1)
-    mutation = boundary.callbacks.resolve(
-        confirmation.keyboard[0][0].callback_data, owner_id=7, chat_id=11, message_id=1
-    )
-    assert mutation is not None
-    return confirmation, mutation.entity_id
+    reply = await boundary.sessions._remote_control_press(state.entity_id, token, 1)
+    return reply, token
 
 
 async def test_a_running_claude_session_carries_exactly_one_remote_control_button() -> None:
@@ -110,70 +106,54 @@ async def test_a_non_claude_session_carries_no_remote_control_button() -> None:
 
 
 @pytest.mark.parametrize(
-    ("reading", "carried", "sentence"),
+    ("reading", "desired"),
     [
-        (RemoteControlState.ACTIVE, "inactive", "Remote Control is on. Turn it off?"),
-        (RemoteControlState.INACTIVE, "active", "Remote Control is off. Turn it on?"),
-        (
-            RemoteControlState.UNKNOWN,
-            "active",
-            "Remote Control could not be read. Turn it on?",
-        ),
+        (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE),
+        (RemoteControlState.INACTIVE, RemoteControlState.ACTIVE),
+        (RemoteControlState.UNKNOWN, RemoteControlState.ACTIVE),
     ],
 )
-async def test_the_confirmation_names_the_direction_the_pane_read_implies(
-    reading: RemoteControlState, carried: str, sentence: str
+async def test_one_press_flips_the_direction_the_pane_read_implies_and_says_so(
+    reading: RemoteControlState, desired: RemoteControlState
 ) -> None:
-    """One button, and the reading decides what pressing it will mean.
+    """One button, and the reading taken at the press decides which way it goes.
 
-    UNKNOWN offers *on*, which is the direction that was always safe from an unreadable
-    pane (DEC-003): enabling sends one curated sequence, while disabling has to open
-    Claude's status menu and arrow through it, and a menu opened against a pane that was
-    not where we thought it was stays open.
+    UNKNOWN only ever turns *on*, the direction that was always safe from an unreadable pane
+    (DEC-003): enabling sends one curated sequence, while disabling has to open Claude's
+    status menu and arrow through it, and a menu opened against a pane that was not where we
+    thought it was stays open. The mutation carries an explicit ACTIVE or INACTIVE, so
+    `set_remote_control` never re-reads a pane to find out what it was asked to do.
     """
     launcher = Launcher(_record(), reading)
     boundary = build_private_bot(7, 11, backend=backend_for(sessions=launcher))
 
-    confirmation, entity_id = await _confirm_for(boundary, launcher)
+    reply, _ = await _press(boundary, launcher)
 
-    assert launcher.reads == 1, "the confirmation must read the pane, once"
-    assert sentence in confirmation.text
-    assert entity_id.endswith(f"|{carried}")
-
-
-async def test_the_confirmation_cancels_back_to_the_detail_it_came_from() -> None:
-    launcher = Launcher(_record(), RemoteControlState.ACTIVE)
-    boundary = build_private_bot(7, 11, backend=backend_for(sessions=launcher))
-
-    confirmation, _ = await _confirm_for(boundary, launcher)
-
-    cancel = next(
-        button for row in confirmation.keyboard for button in row if button.text == "Cancel"
-    )
-    boundary.callbacks.bind_pending(11, 1)
-    state = boundary.callbacks.resolve(cancel.callback_data, owner_id=7, chat_id=11, message_id=1)
-    assert state is not None and state.action == "session.detail"
-    assert state.entity_id == str(launcher.record.session_id)
+    assert launcher.reads == 1, "the press reads the pane, once"
+    assert [command.desired_state for command in launcher.commands] == [desired]
+    assert remote_control_result(reading, desired) in reply["text"]
 
 
-async def test_claude_remote_control_requires_confirmation_and_uses_opaque_callbacks() -> None:
-    """The whole press-confirm-mutate path, with the direction resolved from the reading.
-
-    The mutation still carries an explicit ACTIVE or INACTIVE: the confirmation is where the
-    toggle stops being a toggle, so `set_remote_control` never has to re-read a pane to find
-    out what it was asked to do.
-    """
+async def test_a_second_tap_on_the_same_button_flips_nothing_more() -> None:
     launcher = Launcher(_record(), RemoteControlState.INACTIVE)
     boundary = build_private_bot(7, 11, backend=backend_for(sessions=launcher))
 
-    confirmation, entity_id = await _confirm_for(boundary, launcher)
-    boundary.callbacks.bind_pending(11, 1)
-    result = await boundary.sessions._remote_control_reply(
-        entity_id, confirmation.keyboard[0][0].callback_data, 1
-    )
+    _, token = await _press(boundary, launcher)
+    state = boundary.callbacks.reread(token, owner_id=7, chat_id=11)
+    again = await boundary.sessions._remote_control_press(state.entity_id, token, 1)
 
-    assert "Remote Control: active" in result["text"]
-    assert launcher.commands[0].desired_state is RemoteControlState.ACTIVE
+    assert len(launcher.commands) == 1
+    assert "already run" in again["text"]
+
+
+async def test_the_toggle_token_is_opaque() -> None:
+    launcher = Launcher(_record(), RemoteControlState.INACTIVE)
+    boundary = build_private_bot(7, 11, backend=backend_for(sessions=launcher))
+
+    _, token = await _press(boundary, launcher)
+
+    assert str(launcher.record.session_id) not in token
+    assert "remote" not in token
 
 
 async def test_a_refusal_says_why_and_that_nothing_changed() -> None:
@@ -188,13 +168,8 @@ async def test_a_refusal_says_why_and_that_nothing_changed() -> None:
     launcher = Refusing(_record(), RemoteControlState.INACTIVE)
     boundary = build_private_bot(7, 11, backend=backend_for(sessions=launcher))
 
-    confirmation, entity_id = await _confirm_for(boundary, launcher)
-    boundary.callbacks.bind_pending(11, 1)
-    result = await boundary.sessions._remote_control_reply(
-        entity_id, confirmation.keyboard[0][0].callback_data, 1
-    )
+    reply, _ = await _press(boundary, launcher)
 
     assert (
-        "Remote Control: not changed — the agent is working — try when it is idle."
-        in result["text"]
+        "Remote Control: not changed — the agent is working — try when it is idle." in reply["text"]
     )

@@ -108,6 +108,7 @@ from remote_agents.application.session_actions import (
     explain_state,
     remote_control_available,
     remote_control_refusal,
+    remote_control_result,
 )
 from remote_agents.application.session_folders import (
     FOLDER_UNAVAILABLE_SENTENCE,
@@ -2212,7 +2213,11 @@ class RemoteAgentsTui(App[AttachRequest | None]):
     # every one of them.
 
     async def set_remote_control(
-        self, session_value: str, desired: RemoteControlState, screen: ChoiceScreen
+        self,
+        session_value: str,
+        desired: RemoteControlState,
+        screen: ChoiceScreen,
+        observed: RemoteControlState | None = None,
     ) -> None:
         """Change one session's control mode, after re-reading and re-checking the policy.
 
@@ -2284,7 +2289,11 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             # The session's own name is dropped from this line because the header carries it
             # now — that is what the breadcrumb is for, and repeating it here is what made
             # this a two-line message in a one-line region.
-            screen.set_status(f"Remote Control: {state.value}")
+            screen.set_status(
+                f"Remote Control: {state.value}"
+                if observed is None
+                else remote_control_result(observed, state)
+            )
         finally:
             self._busy = False
 

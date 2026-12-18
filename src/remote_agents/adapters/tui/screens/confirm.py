@@ -96,11 +96,9 @@ here.** It used to be a three-row screen — Cancel, Enable, Disable — which i
 a confirmation: the direction was still undecided when the question was asked. Moving the
 choice to the session detail is what made it answerable with a `bool`.
 
-The detail no longer chooses either, as of 2026-09-11. It offers one direction-free row, and
-this modal resolves the direction from a fresh read of the pane taken between the press and
-the question — see `RemoteControlConfirmModal` below. That is still one direction per
-question, so the `bool` shape is untouched; what moved is *where* the one direction comes
-from, and it is the same place the bot gets it (`telegram/service.py`, `_detail_reply`).
+The detail no longer chooses either, as of 2026-09-11. It offers one direction-free row. Since
+2026-12-18 (DEC-169) that row acts on its press: the direction is resolved from a fresh read of
+the pane taken at the press, the same place the bot gets it, and the result names it.
 """
 
 from __future__ import annotations
@@ -133,7 +131,6 @@ from remote_agents.application.host_remote_control import (
 )
 from remote_agents.application.session_actions import (
     explain_state,
-    remote_control_target,
 )
 from remote_agents.domain.models import SessionRecord
 from remote_agents.domain.remote_control import PairingCode, RemoteControlState
@@ -331,67 +328,6 @@ class ForceConfirmModal(ConfirmScreen):
             "This kills the agent immediately and cannot be undone. Any work it has not "
             "saved is lost.\n"
             f"{explain_state(record.state, record.orphan_provenance)}"
-        )
-
-
-class RemoteControlConfirmModal(ConfirmScreen):
-    """Ask before changing a live pane's control mode, with Cancel as the resting row.
-
-    **This modal is where the toggle stops being a toggle**, which is a change from how it
-    worked until 2026-09-11. The direction used to be chosen on the session detail -- one row
-    per direction, picked from the record's last observation -- and carried here already
-    decided. That observation is as old as the last toggle, so a pane the owner had since
-    changed from inside Claude could be offered a row that confidently named the wrong way.
-
-    The detail offers one row now. `confirm_remote_control` reads the pane between the press
-    and the question, and this modal is built from that reading: it says what was found and
-    proposes the one direction that follows. The bot does the identical thing from the same
-    shared resolver (`remote_control_target`), so the two surfaces cannot answer the same
-    reading differently -- while each still words it in its own voice (DEC-007, DEC-043).
-
-    It is still the same `ModalScreen[bool]` as the force confirm: what changed is where the
-    direction comes from, not how many answers this question has.
-    """
-
-    position = "REMOTE_CONTROL_MODAL"
-    question = "Change Remote Control for this session?"
-    confirm_key = "remote-control-confirm"
-    confirm_label = "Yes, change it"
-
-    @classmethod
-    def for_change(
-        cls, record: SessionRecord, observed: RemoteControlState
-    ) -> RemoteControlConfirmModal:
-        """The question the reading implies, named in the prompt and on the confirm row.
-
-        Naming the direction on the row as well as in the prompt is deliberate: the row is
-        what the owner reads while the cursor is next to it, and a generic "Yes" would leave
-        the two directions indistinguishable at the moment of the decision.
-
-        The prompt states the reading first and the proposal second, so an owner who
-        disagrees with what was found can cancel on the strength of the sentence rather than
-        having to notice which way the button points. An unreadable pane says so, and is
-        offered *on* -- the direction that was always safe from UNKNOWN (DEC-003).
-        """
-        desired = remote_control_target(observed)
-        # "Turn it on", not "Turn on": the phrase is interpolated into a question and onto the
-        # confirm row, and splitting the object out of it produced "Turn on it?" and "Yes, turn
-        # on it". Caught by the committed baseline rather than by an assertion -- which is the
-        # whole argument for keeping pictures of every position.
-        action = "Turn it on" if desired is RemoteControlState.ACTIVE else "Turn it off"
-        found = {
-            RemoteControlState.ACTIVE: "Remote Control is on for",
-            RemoteControlState.INACTIVE: "Remote Control is off for",
-            RemoteControlState.UNKNOWN: "Remote Control could not be read for",
-        }[observed]
-        effect = (
-            "Turning it on lets this session be driven remotely."
-            if desired is RemoteControlState.ACTIVE
-            else "Turning it off returns it to local control only."
-        )
-        return cls(
-            f"{found} {record.display.rendered}. {action}?\n{effect}",
-            confirm_label=f"Yes, {action.casefold()}",
         )
 
 
@@ -860,4 +796,4 @@ class HostPairingCodeModal(ModalScreen[None]):
 #: that are not here — graceful and cleanup — are absent for the same rule, recorded in the
 #: Stage 3 handoff: neither surface confirms them, and confirming on one side only would break
 #: the parity DEC-007's first mitigation exists to hold.
-ALL_CONFIRMS = (ForceConfirmModal, RemoteControlConfirmModal)
+ALL_CONFIRMS = (ForceConfirmModal,)

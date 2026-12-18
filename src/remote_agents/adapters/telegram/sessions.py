@@ -90,6 +90,7 @@ from remote_agents.application.session_actions import (
     remote_control_directions,
     remote_control_reading,
     remote_control_refusal,
+    remote_control_result,
     remote_control_target,
     trust_available,
 )
@@ -273,17 +274,6 @@ _RELAY_REASON_WORDS: dict[PromptReason, str] = {
 }
 """Why a relayed message did not simply go, in the owner's words (DEC-099). Every reason has
 one, so a new reason fails the Send message flow tests rather than reaching the chat as a key."""
-
-_REMOTE_CONTROL_ACTIONS: dict[RemoteControlState, str] = {
-    RemoteControlState.ACTIVE: "Turn it on",
-    RemoteControlState.INACTIVE: "Turn it off",
-}
-
-_REMOTE_CONTROL_QUESTIONS: dict[RemoteControlState, str] = {
-    RemoteControlState.ACTIVE: "Remote Control is on. Turn it off?",
-    RemoteControlState.INACTIVE: "Remote Control is off. Turn it on?",
-    RemoteControlState.UNKNOWN: "Remote Control could not be read. Turn it on?",
-}
 
 _REMOTE_CONTROL_WORDS: dict[RemoteControlState, str] = {
     RemoteControlState.ACTIVE: "on",
@@ -666,7 +656,9 @@ class SessionScreens(ScreenActions):
             second.append(
                 Button(
                     f"{_REMOTE_EMOJI} {REMOTE_CONTROL_LABELS[direction]}",
-                    self._callback("remote.control", f"{session_value}|{direction.value}"),
+                    self._callback(
+                        "remote.control", f"{session_value}|{direction.value}", mutation=True
+                    ),
                 )
             )
         if second:
@@ -2298,51 +2290,55 @@ class SessionScreens(ScreenActions):
         observation = await self.backend.sessions.inspect(InspectQuery(record.session_id))
         return pane_is_attachable(observation, record)
 
-    async def _remote_control_confirm_reply(self, entity_id: str) -> RenderedMessage:
-        """Read the pane, then ask the owner about the one direction that reading implies.
+    async def _remote_control_press(
+        self, entity_id: str, token: str, message_id: int
+    ) -> dict[str, object]:
+        """Read the pane, then flip it the one direction that reading implies, on the press.
 
-        This screen is where the toggle stops being a toggle. The button that reached it
-        carries no direction at all — it cannot, because the state it would have to name is
-        only knowable by looking — so the reading is taken here, once, and the mutation
-        callback below carries the explicit ACTIVE or INACTIVE that `RemoteControlCommand`
-        has always wanted. DEC-003's confirmation is untouched: there is still exactly one
-        press between the owner and a live pane, and it still names what it will do.
+        One press acts (DEC-169, amending DEC-084). The button carries no direction -- it
+        cannot, because the state it would have to name is only knowable by looking -- so the
+        reading is taken here, once, at the press, and `remote_control_target` turns it into
+        the explicit ACTIVE or INACTIVE that `RemoteControlCommand` wants. An unreadable pane
+        is only ever turned on. The result names the reading and the direction.
 
         Availability is re-asked through `remote_control_available` rather than by re-testing
-        the profile alone. The old guard let a session that had left RUNNING since the screen
-        was drawn through to a confirmation the policy would no longer offer; asking the same
-        function the button asked keeps the two from disagreeing (DEC-007).
+        the profile alone, so a session that left RUNNING since the card was drawn is refused
+        (DEC-007). The one-shot token is claimed after that re-read and before anything acts,
+        so a second tap acts once.
         """
         session_value, separator, direction_value = entity_id.partition("|")
         if not separator or direction_value != RemoteControlDirection.TOGGLE.value:
-            return self._message("That Remote Control request is incomplete.")
+            return _reply_arguments(self._message("That Remote Control request is incomplete."))
         if self.backend.sessions is None:
-            return self._message("Remote Control is unavailable.")
+            return _reply_arguments(self._message("Remote Control is unavailable."))
         record = await self._record(session_value)
         if record is None or not remote_control_available(record):
-            return self._message("Remote Control is unavailable for this session.")
+            return _reply_arguments(
+                self._message("Remote Control is unavailable for this session.")
+            )
+        if not self.callbacks.claim_mutation(
+            token,
+            owner_id=self.owner_user_id,
+            chat_id=self.owner_chat_id,
+            message_id=message_id,
+        ):
+            return _reply_arguments(self._message("That action has already run."))
         reading = remote_control_reading(
             await self.backend.sessions.remote_control_state(record.session_id),
             record.remote_control_state,
         )
-        desired = remote_control_target(reading)
-        question = _REMOTE_CONTROL_QUESTIONS[reading]
-        action = _REMOTE_CONTROL_ACTIONS[desired]
-        return self._message(
-            f"<b>{question}</b>\nThis uses only the verified Claude interaction.",
-            (
-                (
-                    Button(
-                        action,
-                        self._callback(
-                            "remote.confirm",
-                            f"{session_value}|{desired.value}",
-                            mutation=True,
-                        ),
-                    ),
-                ),
-                (Button("Cancel", self._callback("session.detail", session_value)),),
-            ),
+        try:
+            result = await self.backend.sessions.set_remote_control(
+                RemoteControlCommand(record.session_id, remote_control_target(reading), token)
+            )
+        except RemoteControlRefused as refused:
+            return _reply_arguments(self._message(remote_control_refusal(refused)))
+        return _reply_arguments(
+            self._message(
+                escape(remote_control_result(reading, result)),
+                back=self._callback("session.detail", session_value),
+                back_label="Back to session",
+            )
         )
 
     async def _remote_control_reply(
@@ -2874,7 +2870,7 @@ class SessionScreens(ScreenActions):
             return _reply_arguments(await self._attach_reply(entity_id))
 
         if action == "remote.control":
-            return _reply_arguments(await self._remote_control_confirm_reply(entity_id))
+            return await self._remote_control_press(entity_id, token, message_id)
 
         if action in {"session.hooks.trust", "session.hooks.decline"}:
             return await self._hook_reply(

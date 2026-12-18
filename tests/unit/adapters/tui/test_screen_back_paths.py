@@ -46,7 +46,6 @@ from remote_agents.adapters.tui.screens import (
     ProjectReviewScreen,
     ProjectsPaneScreen,
     QueueReplaceScreen,
-    RemoteControlConfirmModal,
     RenameScreen,
     ResumeConversationsScreen,
     ResumeProfilesScreen,
@@ -79,7 +78,6 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
-from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.ports.agent_control import FormField, FormOption, PendingForm
 
 _PROJECT = CatalogProject("opaque-existing", "existing", "infra", "Registered")
@@ -234,9 +232,6 @@ _DIRECT: dict[type[Screen], Callable[[], Screen]] = {
     ResumeProfilesScreen: lambda: ResumeProfilesScreen(_PROJECT, _CAPABLE),
     ResumeConversationsScreen: lambda: ResumeConversationsScreen(_PROJECT, "claude", _PAGE),
     ForceConfirmModal: lambda: ForceConfirmModal.for_record(_record()),
-    RemoteControlConfirmModal: lambda: RemoteControlConfirmModal.for_change(
-        _record(), RemoteControlState.ACTIVE
-    ),
 }
 
 

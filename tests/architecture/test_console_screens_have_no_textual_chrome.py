@@ -47,7 +47,6 @@ from remote_agents.adapters.tui.screens import (
     ProjectReviewScreen,
     ProjectsPaneScreen,
     QueueReplaceScreen,
-    RemoteControlConfirmModal,
     RenameScreen,
     ResumeConversationsScreen,
     ResumeProfilesScreen,
@@ -229,9 +228,6 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
     ResumeConversationsScreen: lambda: ResumeConversationsScreen(_PROJECT, "claude", _PAGE),
     ConfirmScreen: lambda: ConfirmScreen("Stop it?", "Stop"),
     ForceConfirmModal: lambda: ForceConfirmModal.for_record(_record()),
-    RemoteControlConfirmModal: lambda: RemoteControlConfirmModal.for_change(
-        _record(), RemoteControlState.ACTIVE
-    ),
     HostRemoteControlConfirmModal: lambda: HostRemoteControlConfirmModal.for_direction(
         RemoteControlState.ACTIVE
     ),

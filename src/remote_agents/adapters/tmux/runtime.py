@@ -1979,8 +1979,8 @@ class TmuxTerminal:
         """Report what this pane says about Remote Control, without typing at it.
 
         The same capture-and-classify `remote_control` performs before it acts, with the keys
-        left out -- which is what lets one button ask the owner "Remote Control is on. Turn it
-        off?" instead of offering a pair and letting half of it be a no-op.
+        left out -- which is what lets one button flip the pane the way it was read, instead of
+        offering a pair and letting half of it be a no-op.
 
         **The guard is duplicated from `remote_control` rather than shared, deliberately.**
         Both methods refuse anything that is not a live exact managed Claude pane, but they

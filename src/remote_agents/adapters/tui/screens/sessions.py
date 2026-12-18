@@ -39,7 +39,6 @@ from remote_agents.adapters.tui.screens.base import (
 )
 from remote_agents.adapters.tui.screens.confirm import (
     ForceConfirmModal,
-    RemoteControlConfirmModal,
 )
 from remote_agents.adapters.tui.screens.validation import LabelWithinBound
 from remote_agents.application.ask_text import (
@@ -2515,34 +2514,22 @@ class SessionDetailScreen(ChoiceScreen):
         await self.tui.stop(FORCE, self.session_value, self)
 
     async def confirm_remote_control(self) -> None:
-        """Read the pane, then ask about the one direction that reading implies.
+        """Read the pane, then flip it the one direction that reading implies, on the press.
 
-        Takes no direction any more. The row that reaches here names only its subject, so the
-        direction is resolved between the press and the question -- from
-        `RemoteAgentsTui.remote_control_state`, which captures the pane and types nothing,
-        and `remote_control_target`, which is the same resolver the bot uses so the two
-        surfaces cannot answer one reading differently (DEC-007).
+        One press acts (DEC-169, amending DEC-084): the row names only its subject, so the
+        direction is resolved at the press -- from `RemoteAgentsTui.remote_control_state`,
+        which captures the pane and types nothing, and `remote_control_target`, the same
+        resolver the bot uses so the two surfaces cannot answer one reading differently
+        (DEC-007). The result names the reading and the direction (`remote_control_result`).
 
         **The read is inside the guard, before `showing` is re-checked**, so a pane capture
         cannot start after the owner has navigated away. A failed read is not special-cased:
-        the terminal answers UNKNOWN for a pane it could not capture, and UNKNOWN is already
-        a case this screen knows how to ask about -- it proposes *on*, the direction that was
-        always safe from an unreadable pane (DEC-003).
+        the terminal answers UNKNOWN for a pane it could not capture, and UNKNOWN only ever
+        turns the pane *on* -- the direction that was always safe from an unreadable pane
+        (DEC-003).
 
-        Guarded, answered and released for the reasons given on `confirm_force`, and to the
-        same shape: read under the guard, check the policy, ask, refresh on an abort without
-        letting go, and take the guard off only for the call that takes it itself.
-
-        An earlier version of this sentence claimed the two methods mirrored each other "line
-        for line", and they did not — this one re-checked its policy before asking and
-        `confirm_force` did not. That was true the day it was written, which is the useful
-        part of the story: a claim of symmetry is a claim about two things at once and goes
-        stale when either moves. They are symmetric now because `confirm_force` gained the
-        check, not because the sentence was softened.
-
-        The policy is re-checked here *and* again inside `set_remote_control`. That is not
-        redundant — this check decides whether to ask at all, and that one decides whether to
-        act on the answer, with the modal's whole open duration in between.
+        The policy is checked here *and* again inside `set_remote_control`, which takes the
+        guard itself, so it is called after this block releases it.
         """
         async with self.holding_the_guard():
             record = await self.tui.current_record(self.session_value)
@@ -2562,18 +2549,7 @@ class SessionDetailScreen(ChoiceScreen):
             desired = remote_control_target(observed)
             if not self.showing:
                 return
-            try:
-                confirmed = await self.tui.ask_to_confirm(
-                    RemoteControlConfirmModal.for_change(record, observed)
-                )
-            except Exception as error:
-                _LOG.exception("the Remote Control confirmation could not be shown")
-                self.announce(f"The confirmation could not be shown: {error} Nothing was changed.")
-                return
-            if not confirmed:
-                await self.on_reveal()
-                return
-        await self.tui.set_remote_control(self.session_value, desired, self)
+        await self.tui.set_remote_control(self.session_value, desired, self, observed)
 
     async def show_attach(self) -> None:
         """Render the command that reaches this pane, or say why there is none.

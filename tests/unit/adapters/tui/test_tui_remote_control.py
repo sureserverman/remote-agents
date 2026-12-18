@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for
-from textual.widgets import OptionList, Static
+from textual.widgets import OptionList
 from tui_feedback import announcements
 from tui_feedback import status as _status
 from tui_positions import position
@@ -29,7 +29,10 @@ from remote_agents.adapters.tui.model import _BACK
 from remote_agents.application.commands import RemoteControlCommand
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
-from remote_agents.application.session_actions import remote_control_available
+from remote_agents.application.session_actions import (
+    remote_control_available,
+    remote_control_result,
+)
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -105,21 +108,14 @@ def _keys(app: RemoteAgentsTui) -> list[str]:
 #: The one row the detail offers when the policy allows the toggle at all. It was a pair
 #: (`remote-control-active` / `remote-control-inactive`) until 2026-09-11: the row named the
 #: direction a press would take, which this surface cannot promise before the pane has been
-#: read. The read happens in the confirmation now, so the row names only its subject.
+#: read. The read happens at the press, so the row names only its subject.
 _TOGGLE = "remote-control"
 
 
-async def _open_the_confirm(app: RemoteAgentsTui, pilot, key: str = _TOGGLE) -> asyncio.Task:
-    """Choose the toggle on the detail and leave its confirmation open."""
-    task = asyncio.create_task(app.screen.choose(key))
+async def _press(app: RemoteAgentsTui, pilot, key: str = _TOGGLE) -> None:
+    """Choose the toggle on the detail: one press acts (DEC-169)."""
+    await asyncio.wait_for(app.screen.choose(key), timeout=5)
     await pilot.pause()
-    return task
-
-
-async def _confirm(pilot) -> None:
-    """Move off the resting Cancel and answer yes."""
-    await pilot.press("down")
-    await pilot.press("enter")
 
 
 @pytest.mark.parametrize("state", list(SessionState))
@@ -146,8 +142,8 @@ async def test_the_toggle_is_offered_exactly_where_the_policy_allows_it(
     assert offered == ({_TOGGLE} if remote_control_available(record) else set())
 
 
-async def test_the_toggle_requires_a_confirm_step() -> None:
-    """Selecting the row changes nothing: the press opens a question, it does not answer one."""
+async def test_the_toggle_acts_on_one_press() -> None:
+    """Selecting the row flips the pane: no question comes between (DEC-169)."""
     record = _record()
     launcher = _RecordingLauncher((record,))
     app = RemoteAgentsTui(_context(launcher))
@@ -155,77 +151,50 @@ async def test_the_toggle_requires_a_confirm_step() -> None:
     async with app.run_test() as pilot:
         await app.show_detail(str(record.session_id))
         await pilot.pause()
-        asking = await _open_the_confirm(app, pilot)
+        await _press(app, pilot)
         step = position(app)
         modal = app.screen.is_modal
-        await pilot.press("escape")
-        await asyncio.wait_for(asking, timeout=5)
 
-    assert step == "REMOTE_CONTROL_MODAL"
-    assert modal, "an app binding must not be able to leave this question unanswered"
-    assert launcher.issued == [], "the first selection must not toggle anything"
+    assert step == "SESSION_DETAIL"
+    assert not modal, "no question is asked"
+    assert len(launcher.issued) == 1, "one press issues one command"
 
 
 @pytest.mark.parametrize(
-    "reading,desired,found,asked",
+    "reading,desired",
     [
-        (
-            RemoteControlState.ACTIVE,
-            RemoteControlState.INACTIVE,
-            "Remote Control is on for",
-            "Turn it off?",
-        ),
-        (
-            RemoteControlState.INACTIVE,
-            RemoteControlState.ACTIVE,
-            "Remote Control is off for",
-            "Turn it on?",
-        ),
-        (
-            RemoteControlState.UNKNOWN,
-            RemoteControlState.ACTIVE,
-            "Remote Control could not be read for",
-            "Turn it on?",
-        ),
+        (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE),
+        (RemoteControlState.INACTIVE, RemoteControlState.ACTIVE),
+        (RemoteControlState.UNKNOWN, RemoteControlState.ACTIVE),
     ],
 )
-async def test_the_confirmed_direction_is_the_one_the_pane_read_implies(
-    reading, desired, found, asked
-) -> None:
-    """One row, and the reading taken when it is chosen decides what confirming will do.
+async def test_the_direction_is_the_one_the_pane_read_implies(reading, desired) -> None:
+    """One row, and the reading taken at the press decides which way it goes.
 
     The direction used to be chosen on the detail from the *stored* observation, which is as
     old as the last toggle -- so a pane the owner had since changed from inside Claude could
-    be offered a row that confidently named the wrong way. The reading is taken here instead,
-    between the press and the question, and the question says which way it found.
+    be flipped the wrong way. The reading is taken at the press, and the result says which
+    way it found and which way it went.
 
-    UNKNOWN proposes *on*: enabling is one curated sequence, while disabling opens Claude's
-    status menu and arrows through it, so a disable aimed at a pane that was not where we
-    thought it was leaves a menu open in somebody's session (DEC-003).
+    UNKNOWN only ever turns *on*: enabling is one curated sequence, while disabling opens
+    Claude's status menu and arrows through it, so a disable aimed at a pane that was not
+    where we thought it was leaves a menu open in somebody's session (DEC-003).
     """
     record = _record()
-    launcher = _RecordingLauncher((record,), reading=reading)
+    launcher = _RecordingLauncher((record,), reading=reading, result=desired)
     app = RemoteAgentsTui(_context(launcher))
 
     async with app.run_test() as pilot:
         await app.show_detail(str(record.session_id))
         await pilot.pause()
-        asking = await _open_the_confirm(app, pilot)
-        # `#status` is the modal's prompt: `ConfirmScreen.compose` deliberately reuses the
-        # shared body's ids so a renamed widget cannot hide from the checks that matter.
-        prompt = app.screen.query_one("#status", Static)
-        question = " ".join(
-            prompt.render_line(row).text for row in range(max(prompt.size.height, 0))
-        )
-        await _confirm(pilot)
-        await asyncio.wait_for(asking, timeout=5)
+        read_before = launcher.reads
+        await _press(app, pilot)
+        status = _status(app)
 
-    assert launcher.reads == 1, "the confirmation reads the pane, once, per press"
+    assert read_before == 0, "the pane is read at the press, not when the detail draws"
+    assert launcher.reads == 1, "the press reads the pane, once"
     assert [command.desired_state for command in launcher.issued] == [desired]
-    # Both halves, and the exact words. Asserting only the verb passed "Turn on it?" -- the
-    # committed baseline caught that, and this is the assertion that should have.
-    assert found in question, question
-    assert asked in question, question
+    assert remote_control_result(reading, desired) in status, status
 
 
 async def test_confirming_issues_the_command_with_a_tui_idempotency_key() -> None:
@@ -236,9 +205,7 @@ async def test_confirming_issues_the_command_with_a_tui_idempotency_key() -> Non
     async with app.run_test() as pilot:
         await app.show_detail(str(record.session_id))
         await pilot.pause()
-        asking = await _open_the_confirm(app, pilot)
-        await _confirm(pilot)
-        await asyncio.wait_for(asking, timeout=5)
+        await _press(app, pilot)
 
     assert len(launcher.issued) == 1
     command = launcher.issued[0]
@@ -255,38 +222,11 @@ async def test_the_returned_state_is_surfaced() -> None:
     async with app.run_test() as pilot:
         await app.show_detail(str(record.session_id))
         await pilot.pause()
-        asking = await _open_the_confirm(app, pilot)
-        await _confirm(pilot)
-        await asyncio.wait_for(asking, timeout=5)
+        await _press(app, pilot)
         await pilot.pause()
         status = _status(app)
 
     assert "active" in status.casefold()
-
-
-async def test_aborting_the_confirm_issues_nothing() -> None:
-    """Escape, not `action_back`: the app binding cannot reach a modal, which is the point.
-
-    The earlier version drove `app.action_back()` directly, which was the same thing while
-    the confirmation was an ordinary screen. Under the modal it is not — the app's escape
-    binding is out of the chain — so calling it would prove that a path nobody can take
-    changes nothing. The key is what the owner has.
-    """
-    record = _record()
-    launcher = _RecordingLauncher((record,))
-    app = RemoteAgentsTui(_context(launcher))
-
-    async with app.run_test() as pilot:
-        await app.show_detail(str(record.session_id))
-        await pilot.pause()
-        asking = await _open_the_confirm(app, pilot)
-        await pilot.press("escape")
-        await asyncio.wait_for(asking, timeout=5)
-        await pilot.pause()
-        step = position(app)
-
-    assert launcher.issued == []
-    assert step == "SESSION_DETAIL"
 
 
 async def test_a_failure_reports_itself_and_does_not_claim_a_state() -> None:
@@ -297,9 +237,7 @@ async def test_a_failure_reports_itself_and_does_not_claim_a_state() -> None:
     async with app.run_test() as pilot:
         await app.show_detail(str(record.session_id))
         await pilot.pause()
-        asking = await _open_the_confirm(app, pilot)
-        await _confirm(pilot)
-        await asyncio.wait_for(asking, timeout=5)
+        await _press(app, pilot)
         await pilot.pause()
         reported = announcements(app, severity="error")
 
@@ -350,9 +288,7 @@ async def test_a_failed_toggle_does_not_leave_the_cursor_on_the_button_that_fail
     async with app.run_test() as pilot:
         await app.show_detail(str(record.session_id))
         await pilot.pause()
-        asking = await _open_the_confirm(app, pilot)
-        await _confirm(pilot)
-        await asyncio.wait_for(asking, timeout=5)
+        await _press(app, pilot)
         await pilot.pause()
         assert len(launcher.issued) == 1
 
@@ -382,9 +318,7 @@ async def test_a_refusal_says_why_on_the_status_line_and_is_not_an_error() -> No
     async with app.run_test() as pilot:
         await app.show_detail(str(record.session_id))
         await pilot.pause()
-        asking = await _open_the_confirm(app, pilot)
-        await _confirm(pilot)
-        await asyncio.wait_for(asking, timeout=5)
+        await _press(app, pilot)
         await pilot.pause()
         status = _status(app)
         errors = announcements(app, severity="error")

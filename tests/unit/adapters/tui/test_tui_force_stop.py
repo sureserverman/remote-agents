@@ -449,6 +449,11 @@ _DETAIL_READS: dict[str, Callable[[object], Awaitable[None]]] = {
     "show_inspect": lambda detail: detail.show_inspect(),
 }
 
+#: The entry points that act on their press (DEC-169): no question stands between the read and
+#: the command. The guard refuses the Escape while the read runs, so the detail is still on top
+#: and the press issues its one command; what is ruled out is a command after the Escape won.
+_ACTS_ON_PRESS = frozenset({"confirm_remote_control"})
+
 
 @pytest.mark.parametrize("entry_point", _DETAIL_READS)
 async def test_escape_during_a_detail_read_neither_crashes_nor_detaches(
@@ -533,7 +538,10 @@ async def test_escape_during_a_detail_read_neither_crashes_nor_detaches(
             )
         await _answer_any_open_modal(app, pilot)
         await asyncio.wait_for(reading, timeout=5)
-        assert launcher.issued == [], f"{entry_point} must issue nothing"
+        if entry_point in _ACTS_ON_PRESS and app.screen is detail:
+            assert len(launcher.issued) <= 1, f"{entry_point} issued more than its one press"
+        else:
+            assert launcher.issued == [], f"{entry_point} must issue nothing"
 
 
 @pytest.mark.parametrize("entry_point", _DETAIL_READS)

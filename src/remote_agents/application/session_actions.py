@@ -420,9 +420,8 @@ def remote_control_target(observed: RemoteControlState) -> RemoteControlState:
     """Which direction one press should take, given what the pane was *just* read to be.
 
     The other half of the toggle, and it lives here rather than in either surface because
-    both ask the same question a second apart and must answer it identically (DEC-007). What
-    each surface owns is the *wording* -- "Turn it off?" on the phone, a modal row in the
-    terminal -- and that stays where the wording belongs.
+    both resolve the same press a second apart and must answer it identically (DEC-007). The
+    result both surfaces print is `remote_control_result`, one sentence written once.
 
     UNKNOWN targets ACTIVE, which is not a guess but the direction that costs least when the
     pane turns out to be something other than what was assumed. Enabling is one command whose
@@ -443,6 +442,23 @@ def remote_control_target(observed: RemoteControlState) -> RemoteControlState:
     return RemoteControlState.ACTIVE
 
 
+_REMOTE_CONTROL_FOUND: dict[RemoteControlState, str] = {
+    RemoteControlState.ACTIVE: "Remote Control was on, so it was turned off.",
+    RemoteControlState.INACTIVE: "Remote Control was off, so it was turned on.",
+    RemoteControlState.UNKNOWN: "Remote Control could not be read, so it was only turned on.",
+}
+
+
+def remote_control_result(observed: RemoteControlState, result: RemoteControlState) -> str:
+    """What one press on the pane toggle did, on both surfaces (DEC-084 as amended by DEC-169).
+
+    The press acts with no question, so the result carries what the question used to: the
+    reading taken at the press, the direction that reading implied, and -- for a pane that
+    could not be read -- that only *on* was tried. Then the state the pane reports now.
+    """
+    return f"{_REMOTE_CONTROL_FOUND[observed]} Remote Control: {result.value}."
+
+
 REMOTE_CONTROL_LABELS: dict[RemoteControlDirection, str] = {
     RemoteControlDirection.TOGGLE: "Remote Control",
 }
@@ -454,8 +470,9 @@ identically by coincidence rather than by construction, and a coincidence is not
 **The label names no direction, and that is the change.** It read `Remote Control on` /
 `Remote Control off` from the 2026-09-02 redesign until 2026-09-11, naming the state the
 press would leave the pane in. One button cannot promise that before it has looked, so the
-wording moved to the confirmation, which asks *"Remote Control is on. Turn it off?"* from a
-reading taken at press time. The detail's `remote` fact line keeps the old words and is now
+direction is resolved from a reading taken at press time, and since DEC-169 the result says it:
+*"Remote Control was on, so it was turned off."* The detail's `remote` fact line keeps the old
+words and is now
 the only place they appear, which is the right place: it reports a state rather than offering
 one.
 

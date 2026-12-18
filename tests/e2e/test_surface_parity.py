@@ -315,13 +315,10 @@ async def _probe_force(app, launcher, pilot) -> None:
 async def _probe_remote_control(app, launcher, pilot) -> None:
     await _open_detail(app, launcher, pilot)
     # One row, named for its subject rather than for a direction: the terminal reads the pane
-    # in the confirmation and resolves the direction there, exactly as the bot does.
-    asking = asyncio.create_task(_choose(app, pilot, "remote-control"))
-    await pilot.pause()
-    await _settle_position(app, pilot, "REMOTE_CONTROL_MODAL")
-    await pilot.press("down")
-    await pilot.press("enter")
-    await asyncio.wait_for(asking, timeout=5)
+    # at the press and resolves the direction there, exactly as the bot does. One press acts
+    # (DEC-169), so the probe selects and does not answer anything.
+    await _choose(app, pilot, "remote-control")
+    await _settle_position(app, pilot, "SESSION_DETAIL")
     assert any(isinstance(item, RemoteControlCommand) for item in launcher.issued)
 
 

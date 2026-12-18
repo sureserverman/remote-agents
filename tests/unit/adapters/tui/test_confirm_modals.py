@@ -55,7 +55,6 @@ from remote_agents.adapters.tui.screens import ALL_CONFIRMS
 from remote_agents.adapters.tui.screens.confirm import (
     ConfirmScreen,
     ForceConfirmModal,
-    RemoteControlConfirmModal,
 )
 from remote_agents.application.commands import ForceStopCommand, RemoteControlCommand
 from remote_agents.application.profiles import ProfileAvailability
@@ -63,8 +62,6 @@ from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.session_actions import (
     FORCE,
     available_actions,
-    remote_control_available,
-    remote_control_target,
 )
 from remote_agents.domain.models import (
     ProfileId,
@@ -213,32 +210,6 @@ _ARRANGED: dict[type[ConfirmScreen], tuple[_Arrangement, ...]] = {
             refusal_names="force stop",
             expects=lambda command: (
                 isinstance(command, ForceStopCommand) and command.session_id == _SESSION_ID
-            ),
-        ),
-    ),
-    # `remote_control_available` requires a RUNNING Claude pane, so PRESERVED is the same
-    # shape of refusal for the toggle.
-    #
-    # **One arrangement, where there were two.** The detail offered `remote-control-active`
-    # and `remote-control-inactive` until 2026-09-11, and both were arranged here because a
-    # row that named a direction could be mis-wired to the other one. The row names no
-    # direction now -- `confirm_remote_control` reads the pane and resolves it -- so what
-    # this sweep covers is the one row, and *which* direction a reading implies is pinned
-    # where the reading can be varied, in `test_tui_remote_control.py`.
-    #
-    # `_Launcher` reads UNKNOWN (`SessionUseCaseDouble` models no pane), which DEC-003 sends
-    # to ACTIVE. Written as the resolver rather than as the word, so this expectation follows
-    # the policy instead of restating it.
-    RemoteControlConfirmModal: (
-        _Arrangement(
-            open_key="remote-control",
-            offered_when=remote_control_available,
-            refused_state=SessionState.PRESERVED,
-            refusal_names="remote control",
-            expects=lambda command: (
-                isinstance(command, RemoteControlCommand)
-                and command.session_id == _SESSION_ID
-                and command.desired_state is remote_control_target(RemoteControlState.UNKNOWN)
             ),
         ),
     ),

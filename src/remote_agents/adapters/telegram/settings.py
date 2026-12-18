@@ -495,11 +495,11 @@ class SettingsScreens(ScreenActions):
         return self._host_remote_screen(await control.status())
 
     async def _host_remote_control_confirm_reply(self, entity_id: str) -> RenderedMessage:
-        """Ask before the machine changes, the way the pane toggle asks before a pane does.
+        """Ask before the machine changes.
 
         The entity is a direction and nothing else: this screen names no session, which is the
-        whole structural difference from `_remote_control_confirm_reply` and the reason the two
-        are siblings rather than one function with an optional session in it.
+        whole structural difference from the pane toggle (`_remote_control_press`) and the
+        reason the two are siblings rather than one function with an optional session in it.
         """
         control = self.backend.host_remote_control
         if control is None:

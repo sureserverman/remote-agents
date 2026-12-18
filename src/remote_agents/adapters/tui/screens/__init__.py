@@ -21,7 +21,6 @@ from __future__ import annotations
 from remote_agents.adapters.tui.screens.confirm import (
     ALL_CONFIRMS,
     ForceConfirmModal,
-    RemoteControlConfirmModal,
 )
 from remote_agents.adapters.tui.screens.dashboard import (
     DashboardScreen,
@@ -95,7 +94,6 @@ ALL_SCREENS = (
     ScheduleScreen,
     SchedulesScreen,
     ForceConfirmModal,
-    RemoteControlConfirmModal,
 )
 
 __all__ = [
@@ -114,7 +112,6 @@ __all__ = [
     "ProjectChooserScreen",
     "ProjectReviewScreen",
     "ProjectsPaneScreen",
-    "RemoteControlConfirmModal",
     "RenameScreen",
     "ResumeConversationsScreen",
     "ResumeProfilesScreen",

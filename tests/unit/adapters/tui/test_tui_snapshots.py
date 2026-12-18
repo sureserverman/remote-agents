@@ -225,7 +225,6 @@ _POSITIONS = (
     "QUEUE_REPLACE",
     "RENAME",
     "FORCE_MODAL",
-    "REMOTE_CONTROL_MODAL",
     "INSPECT",
     "RESUME_PROJECTS",
     "RESUME_PROFILES",
@@ -881,7 +880,6 @@ async def _drive(app: RemoteAgentsTui, pilot, step: str) -> asyncio.Task[None] |
         "SESSION_FORM",
         "QUEUE_REPLACE",
         "FORCE_MODAL",
-        "REMOTE_CONTROL_MODAL",
         "INSPECT",
         "RENAME",
     }:
@@ -906,13 +904,7 @@ async def _drive(app: RemoteAgentsTui, pilot, step: str) -> asyncio.Task[None] |
             # it is answered, and answering it is exactly what would take the screen being
             # captured off screen. The test joins it after the capture.
             return asyncio.create_task(app.screen.confirm_force())
-        if step == "REMOTE_CONTROL_MODAL":
-            # No direction argument: the confirmation reads the pane itself and resolves one.
-            # `_Launcher` reads UNKNOWN, which DEC-003 sends to *on* -- so this baseline is the
-            # unreadable-pane wording, which is the case an owner meets on a pane nobody has
-            # toggled and therefore the right one to have a picture of.
-            return asyncio.create_task(app.screen.confirm_remote_control())
-        elif step == "INSPECT":
+        if step == "INSPECT":
             await app.screen.show_inspect()
         return None
     # The three resume positions, each one step further into the same flow. It was four: the

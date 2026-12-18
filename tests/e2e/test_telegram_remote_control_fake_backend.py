@@ -1,7 +1,7 @@
 """The bot's single Remote Control button, driven through a real use case and a fake pane.
 
 The contract test beside this one models the use case; this one wires the real
-`SessionService` to `FakeTerminal`, so the reading the confirmation names has actually
+`SessionService` to `FakeTerminal`, so the reading the press acts on has actually
 travelled the whole path a press takes -- bot, use case, port, pane -- rather than being
 handed to the screen by a double that agreed with it in advance.
 """
@@ -15,6 +15,7 @@ from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.adapters.tmux.runtime import _remote_control_state
 from remote_agents.application.services import SessionService
+from remote_agents.application.session_actions import remote_control_result
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -89,7 +90,18 @@ def _wired(reading: RemoteControlState):
 async def test_one_press_carries_the_direction_the_real_pane_read_implies(
     reading: RemoteControlState, carried: RemoteControlState
 ) -> None:
+    """One press acts (DEC-169): the reading travels bot, use case, port and pane, then the
+    press flips the pane the way that reading implies and the reply names both."""
     record, store, terminal, service = _wired(reading)
+    asked: list[RemoteControlState] = []
+
+    async def _remote_control(session_id, desired_state):
+        # The port reports the state it reached; this pane is there, so it reaches it.
+        del session_id
+        asked.append(desired_state)
+        return desired_state
+
+    terminal.remote_control = _remote_control
     boundary = build_private_bot(7, 11, backend=backend_for(sessions=service))
 
     detail = await boundary.sessions._detail_reply(str(record.session_id))
@@ -102,12 +114,8 @@ async def test_one_press_carries_the_direction_the_real_pane_read_implies(
     boundary.callbacks.bind_pending(11, 1)
     pressed = boundary.callbacks.resolve(token, owner_id=7, chat_id=11, message_id=1)
     assert pressed is not None
-    confirmation = await boundary.sessions._remote_control_confirm_reply(pressed.entity_id)
-    boundary.callbacks.bind_pending(11, 1)
-    mutation = boundary.callbacks.resolve(
-        confirmation.keyboard[0][0].callback_data, owner_id=7, chat_id=11, message_id=1
-    )
-    assert mutation is not None
+    reply = await boundary.sessions._remote_control_press(pressed.entity_id, token, 1)
 
-    assert mutation.entity_id.endswith(f"|{carried.value}")
-    assert terminal.remote_control_states == [], "the reading was consumed by the confirmation"
+    assert terminal.remote_control_states == [], "the reading was consumed by the press"
+    assert asked == [carried]
+    assert remote_control_result(reading, carried) in reply["text"]
