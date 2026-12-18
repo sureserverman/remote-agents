@@ -367,8 +367,8 @@ failure alert remains unclaimed.
 ## WF-OC-005 — Opt-in OpenCode account limits
 
 - **Entry:** Shared Settings row **OpenCode limits** on both surfaces (Telegram
-  `/settings` → Usage limits, terminal `F2` → Settings) through
-  `application/limits_source.py`; preference `limits.opencode_limits_source` in `config.toml`
+  `/settings` → Usage limits, terminal `F2` → Settings), declared as `LIMITS_SOURCE` in
+  `adapters/agents/opencode/limits_source.py` (ARCH-10); preference `limits.opencode_limits_source` in `config.toml`
   (`"off"` default, optional, closed set `off` or `usage-api`) through `config.py`; readers
   `adapters/agents/opencode/usage.py` (`OpenCodeLimitsSource`,
   `OpenCodeAccountLimitsReader`); shared limit renderers

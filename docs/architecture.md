@@ -65,13 +65,18 @@ tests in `tests/architecture/`.
 
 ## ARCH-B1 — one `Backend`, and both frontends receive it
 
-`application/backend.py: Backend` is a frozen, slotted dataclass carrying twenty-one fields
-(DEC-046), in declaration order:
-`sessions`, `projects`, `conversations`, `catalogue`, `refresh_catalogue`, `profiles`,
-`capture`, `activity_feed`, `usage`, `limits`, `close_usage_readers`, `host_remote_control`,
-`claude_remote_control_default`, `claude_limits_source`, `cursor_limits_source`,
-`resume_after_limit`, `early_reset_notice`, `auto_rollover`, `state_events`, `schedules`, `rollovers`,
-`max_label_length`.
+`application/backend.py: Backend` is a frozen, slotted dataclass carrying these fields
+(DEC-046), in declaration order, as derived from the type on 2026-12-18:
+`sessions`, `permission_presets`, `projects`, `conversations`, `catalogue`,
+`refresh_catalogue`, `profiles`, `capture`, `activity_feed`, `usage`, `git_summary`,
+`shared_server`, `limits`, `close_usage_readers`, `last_words`, `mark_at`,
+`forget_usage_records`, `pane_reconnect`, `host_pairing`, `host_remote_control`,
+`limits_sources`, `remote_control_defaults`, `resume_after_limit`, `early_reset_notice`,
+`auto_rollover`, `resume_interrupted`, `state_events`, `schedules`, `rollovers`,
+`unbound_watch`, `permission_failures`, `max_label_length`.
+`tests/architecture/test_frontends_share_one_backend.py` pins the count; read it there, not
+here. *(This list gave a count of twenty-one, and still named four provider fields ARCH-10
+removed, until 2026-12-18: the third drift of the kind the next sentences describe.)*
 (It read "nine" and omitted
 `usage` before `limits` was added beside it; a count in prose next to the list it counts is a
 second copy to keep agreeing, and this one had already drifted. **It then drifted a second
@@ -99,20 +104,11 @@ ARCH-02 violation the checker fails on (DEC-015), and the mistake is not hypothe
 `bootstrap.LocalRuntime` used to be typed against a Telegram wizard type and hand it to the
 local surface, which converted it back.
 
-**Seven fields are typed `object | None` today, deliberately and temporarily** — `sessions`,
-`projects`, `conversations`, `host_remote_control`, `claude_remote_control_default`,
-`claude_limits_source` and `state_events`. They name their real types only in their docstrings
-(`application.services.SessionService`, `application.project_admin.ProjectCreationService`,
-the conversation service, and for the four later ones a port protocol each); naming them in the
-annotations would be correct and would pull the whole port graph into every module that reads a
-`Backend`, including both frontends' test doubles. The field docstrings say this is for one
-release. Read `Backend` as documented rather than as annotated on those seven.
-
-*This said "Three" and named the first three until 2026-09-17.* The four newer ones each carry
-a docstring reading *"Typed `object` for the reason `sessions` is"* — the same deliberate and
-temporary case, so the omission was drift rather than scoping, and it renewed the "for one
-release" promise silently every time a field was added. Derive the set instead of counting it:
-`ast.unparse` the annotation of each `Backend` field and take those containing `object`.
+**Every field names its type (ARCH-09).** Seven fields were typed `object | None` for a
+release that lasted from 2026-09 to 2026-12, their real types only in docstrings. They name
+their classes now, imported under `TYPE_CHECKING` so that reading a `Backend` loads no more of
+the port graph than before. The project runs no type checker; three tests stand in for one
+(see ARCH-09 below).
 
 **Optionality is a record of what a process wired, not a licence to skip wiring.** The bot's
 boundary has always answered "that is unavailable" rather than failing to start — at thirteen
@@ -136,23 +132,25 @@ a backend missing `sessions` or `projects`. Nothing anywhere probes for a capabi
 any more — absence is a declared field checked as `is None`, which is what
 `tests/architecture/test_frontends_share_one_backend.py` rule 2 exists to keep true.
 
-**One field's value lives in the operator's file rather than in the composition.**
-`claude_limits_source` (a `ports.limits_source` port) decides whether the service reads the
-owner's Claude credential and calls Anthropic on a timer, so its value is
+**One field's values live in the operator's file rather than in the composition.** Each
+entry of `limits_sources` (ARCH-10) holds a `ports.limits_source` port. Claude's decides
+whether the service reads the owner's Claude credential and calls Anthropic on a timer, so its
+value is
 `limits.claude_limits_source` in `config.toml` — `"status-line"` | `"usage-api"`, default
 `"status-line"`, optional in the schema the way `claude_context_window` is (DEC-087/DEC-088).
 `config.write_limits_key(path, "claude_limits_source", value)` is the **one** writer, called by
-the Settings row and by nothing else; `read_claude_limits_source` is the **total** reader, which
+the Settings row's port and by nothing else (Cursor's and OpenCode's switches write their own
+keys the same way); `read_claude_limits_source` is the **total** reader, which
 answers the default rather than raising on a file that never mentions the key. `AppConfig`
 records the path it was loaded from and the compositions read the switch back from that file on
-every account read, so a flip needs no restart and no recompose — the field on `Backend` is the
-port, not a value captured at composition time. That is the distinction to keep: every other
+every account read, so a flip needs no restart and no recompose — the entry on `Backend` holds
+the port, not a value captured at composition time. That is the distinction to keep: every other
 field here is what a process *wired*, and this one is where a process *looks*.
 
 ## ARCH-B2 — composed once per process, not once globally
 
 `bootstrap.compose_backend(config, connection, paths, ...)` is the single function that builds
-a `Backend`, and it is called twice in production (DEC-046): once from `_private_boundary` (the `serve`
+a `Backend`, and it is called twice in production (DEC-046): once from `compose_service` (the `serve`
 composition) and once from `local_context` (the local surface composition). What used to be
 four call sites that happened to agree is one, so a capability added for one surface cannot
 miss the other.
@@ -190,7 +188,7 @@ Anything only one process has stays out of `Backend` and is wired by that proces
 composer.
 
 **`serve` owns**: the shared `SessionLocks` instance — constructed exactly once in
-`bootstrap._private_boundary` and handed to both `SessionService` and
+`composition/service.py: compose_service` and handed to both `SessionService` and
 `ReconciliationService`, which is the whole of DEC-030's fix; the `ReconciliationService`
 itself, constructed in exactly one place in `src/`; the Codex approval watcher; and the durable
 Telegram stores (callbacks, chat-view anchors, standing notifications, trust notifications),
@@ -210,7 +208,7 @@ that command names; DEC-040 is the exchange model it names it under).
 in what each composer is allowed to do rather than in who has one. Both are built by
 `_console_composer`, so both name the same lock file. The surface's composer builds and
 arranges the console — it calls `ensure()`, and the recovery report and the layout come from
-it. The bot's is hide-only: nothing in `_private_boundary` calls `ensure`, and `hide` degrades
+it. The bot's is hide-only: nothing in `compose_service` calls `ensure`, and `hide` degrades
 to nothing on a host with no console at all, which is every host that has never run
 `remote-agents`. It exists for one operation — stepping the console out of the way before a
 stop destroys a pane — because without it, stopping a displayed session from a phone left the
@@ -429,6 +427,127 @@ session once, in its own conversation, and nudges the ones that were mid-turn.
 - `Backend.resume_interrupted` (`ports.restart_resume_setting`) is the Settings row's port on
   both surfaces. `serve` does not read it: it reads the file itself, toward off.
 
+## ARCH-08 — owner channels
+
+`serve` is an engine with owner channels wired into it. The engine is
+`composition/service.py`: `compose_service(config, connection, paths, *, ui_connection,
+channels)` builds every pass, and `_serve_with_reconciliation` runs them. A channel is a
+frontend that runs inside `serve`. Today there is one, the Telegram bot.
+
+**The engine names no frontend.** `composition/service.py` imports no
+`remote_agents.adapters.telegram` or `remote_agents.adapters.tui` module, no `telegram` or
+`textual` package, and no `TelegramSecrets`. Two tests check it.
+`tests/architecture/test_the_engine_names_no_frontend.py` reads the module's source for such
+imports and for notifier fields, and starts a fresh interpreter that imports the module and
+lists the frontend modules it loaded; the answer must be empty. The source read cannot see a
+transitive import, so the interpreter check is the one that would catch
+`composition/tui.py` loading `remote_agents.adapters.tui` at module scope. That is why
+`composition/tui.py` imports the TUI's `FRONTEND` inside `local_context`.
+
+**A channel is wired by a builder.** A builder is a `Callable[[EngineParts], OwnerChannel]`.
+`EngineParts` is what a builder may read: `config`, `paths`, `descriptors`, `backend`,
+`terminal`, `store`, `relay`, `connection` and `ui_connection`. The engine builds each of
+those once, then calls every builder with the same parts, so every channel gets the one
+`Backend` (DEC-046). `composition/telegram.py: telegram_channel(secrets, *, runner)` is the
+Telegram builder: it checks the bot's capability claim against `parts.backend` and builds the
+bot over the parts, composing nothing the engine has. `_private_boundary` is
+`compose_service` with that one builder, and `bootstrap._serve` calls it.
+
+**The contract.** `application/owner_channel.py: OwnerChannel` has eleven members:
+
+- `name`, and `run()`, which serves the owner until stopped; `serve` ends when a channel's
+  `run` returns.
+- `refresh_catalogue()`, before the first screen is drawn, and `store_changed()`, when the
+  watched store changes.
+- `deliver(activities)`, each activity pass's observations.
+- `notice(notice)`, one pass's news. `OwnerNotice` has eight kinds: `FireReport`,
+  `RolloverReport`, `ScreenCheckAlert`, `BindingNotice`, `PermissionNotice`, `RestartNotice`,
+  `ScreenCheckResolved` and `RelayNotice`. A notice carries the report; the channel words it
+  (DEC-043).
+- `flush()` resends what a refused send left held. `holding()` says whether a notice that
+  gives up on its own is still held; for Telegram that is the restart notice alone. The restart
+  flush runs once a second while the restart pass runs or any channel says it is holding. A
+  notice held with no deadline does not count, or the loop would never end; the activity pass
+  flushes it.
+- `retire_line(...)` and `line_settled(...)`, for the limit-lift pass: retire the line
+  `deliver` drew for one stop, and ask whether it has reached the owner.
+- `watches()`, the passes the channel owns, for the engine to put on their clocks.
+
+`OwnerChannels` is the fan-out the engine holds. It calls each channel in wiring order. A call
+that raises in one channel is logged, naming it, and the next channel is still called. `run`
+is the exception: one channel's `run` ending or raising stops the others, and a raise
+propagates, so a crash ends `serve` with an error systemd restarts. `retire_line` and
+`line_settled` answer done only when every channel does, and a channel that raises counts as
+not done. With no channel wired, the passes still tick when driven
+(`tests/integration/test_engine_channels.py`), but `serve` refuses to start:
+`_serve_with_reconciliation` raises `ValueError` before any pass runs, since `serve` ends when
+its channels' `run` does and with none it would end at once, silently. A headless engine would
+need a channel whose `run` blocks.
+
+**What stays the channel's.** Each Telegram notifier keeps its held list, its flood gate and
+its wording (DEC-044); `ActivityNotifier` is reached through `deliver` unchanged (DEC-049).
+The trust question (DEC-047) and the early-reset news (DEC-097) are watches the Telegram
+channel owns, not notices. So are the three passes that delete messages that are over: their
+clocks are the old loops' (binding 3 s, rollover 30 s, screen check 3600 s), and `flush` runs
+a notifier's pass only when it holds something.
+
+## ARCH-09 — a typed `Backend`
+
+Every `Backend` field names its type. A field typed `object` told a frontend author nothing:
+they read the docstring, guessed, and nothing checked the guess. The classes a field names come
+from `application/`, `ports/` or `domain/`, never an adapter (ARCH-02), and are imported under
+`TYPE_CHECKING`. A fresh interpreter importing `application/backend.py` loads the same project
+modules it did before the annotations (pinned).
+
+The project runs no type checker (ruff only). Three tests stand in for one:
+
+1. `tests/architecture/test_backend_fields_name_their_types.py`: no field's annotation holds
+   the bare name `object`, and each names a class from an allowed package.
+2. `tests/integration/test_composition_lifecycle.py::test_what_composition_wires_into_each_backend_field_meets_its_annotation`:
+   what `serve` and the console wire into each field is what its annotation says.
+3. `tests/architecture/test_frontends_call_what_backend_declares.py`: every
+   `backend.<field>.<member>` a frontend writes, and every `<local>.<member>` on a local bound
+   from a field, names a member the field's class declares.
+
+**What the third cannot see**: a field passed as an argument and used under a parameter name,
+a field kept on an attribute, a member reached by `getattr`, and a field whose annotation is
+not one class. Those are the cost of standing in for a checker with three tests.
+
+## ARCH-10 — declared provider settings
+
+A provider's Settings rows are declared by its vertical and reach both surfaces through two
+`Backend` fields keyed by profile id. Adding a provider with a switch adds entries, never a
+field, and no frontend edit.
+
+- **Declared on the descriptor.** `ports/provider_descriptor.py: LimitsSourceSpec` holds a
+  limits switch's title, labels, cycle, config key, default, and the value that asks first,
+  with its question and confirm label. `RemoteControlDefaultSpec` holds a stored Remote
+  Control default's title and the port factory. Each vertical declares its own
+  (`adapters/agents/<provider>/limits_source.py: LIMITS_SOURCE`,
+  `adapters/agents/claude/remote_control_default.py: REMOTE_CONTROL_DEFAULT`). Claude, OpenCode
+  and Cursor declare a limits switch; Claude alone declares a Remote Control default.
+- **Carried on `Backend`.** `limits_sources: Mapping[ProfileId, LimitsSourceSetting]` and
+  `remote_control_defaults: Mapping[ProfileId, RemoteControlDefaultSetting]`
+  (`application/provider_settings.py`), in registry order. `compose_backend` builds one entry
+  per declaring descriptor. A limits port is `composition/limits_source.ConfigChoiceSetting`
+  over the spec's key in the file the config was loaded from. A Remote Control port is the
+  same object `SessionService` reads at launch. Empty is a host with no such switch, and
+  draws no row; there is no "unavailable" row for a switch nobody declared.
+- **Drawn by both surfaces.** The bot's Settings and the console's Settings each draw one row
+  per entry, with the spec's words, and one handler serves every limits row. The console
+  tells rows apart by profile id; the bot by the callback actions each row mints, named from
+  its config key. The bot keeps the callback action strings v0.84.2 minted for the three known
+  switches, so a Settings message sent before the upgrade still answers; a new switch mints
+  `settings.limits.<config key>.ask` / `.set`.
+- **Checked.** `tests/architecture/test_backend_names_no_provider.py`: no field name holds a
+  profile id or hook name the registry declares.
+  `tests/frontend_contract/test_provider_settings_surfaces.py`: a profile id no frontend
+  names, with its own words and question, gets its row on both surfaces.
+
+Config keys and the named config readers keep their provider names: they are the operator's
+file. **The cost**: the Remote Control default and the limits switch stay two capabilities,
+not one general "provider setting"; a third kind of setting would be a third mapping.
+
 ## The process model — one `serve`, three pane processes, two SQLite files
 
 The processes that *serve* the owner all open the same **domain** database file and refuse to
@@ -444,7 +563,8 @@ diagnostics rather than surfaces, which is the line — `doctor --history` reads
 content* and is confined for that reason, in a comment that says so at `bootstrap.py:1285`.
 
 - **`remote-agents serve`** — one process. It holds one long-lived connection and runs the
-  Telegram bot, the reconciler, the Codex approval watcher and the activity poller over it.
+  engine over it: the reconciler, the Codex approval watcher, the activity poller and every
+  other pass. The owner channels run inside it (ARCH-08); today that is the Telegram bot.
 - **`remote-agents pane <name>`** — one process per console pane. `PANE_NAMES` is
   `("projects", "sessions", "feed")` and the parser's `choices` is keyed off it, so the count
   is three and cannot drift from `PANE_SURFACES`. A Textual app owns a terminal, so the

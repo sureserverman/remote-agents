@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for
+from owner_channels import channels_over, recording_channels
 from stop_results import a_clean_stop, a_stop_that_did_not_take, a_verified_force_stop
 from telegram.error import BadRequest, TelegramError
 
@@ -595,8 +596,10 @@ def test_serve_command_loads_config_and_runs_the_injected_private_bot(
     )
     monkeypatch.setattr(
         "remote_agents.bootstrap._private_boundary",
-        lambda _config, _connection, _paths, _secrets, **_stores: ServiceComposition(
-            build_private_bot(7, 11), _SilentTerminal(), _SilentReconciler()
+        lambda _config, _connection, _paths, _secrets, *, runner, **_stores: ServiceComposition(
+            channels_over(build_private_bot(7, 11), runner, secrets=_secrets),
+            _SilentTerminal(),
+            _SilentReconciler(),
         ),
     )
 
@@ -669,8 +672,10 @@ def test_serve_ranks_the_catalogue_before_the_first_screen_can_be_drawn(
     )
     monkeypatch.setattr(
         "remote_agents.bootstrap._private_boundary",
-        lambda _config, _connection, _paths, _secrets, **_stores: ServiceComposition(
-            boundary, _SilentTerminal(), _SilentReconciler()
+        lambda _config, _connection, _paths, _secrets, *, runner, **_stores: ServiceComposition(
+            channels_over(boundary, runner, secrets=_secrets),
+            _SilentTerminal(),
+            _SilentReconciler(),
         ),
     )
     assert boundary.catalogue == (older, newer), "registry order before serve runs"
@@ -1593,7 +1598,7 @@ async def test_a_spooled_activity_is_delivered_once_and_leaves_no_file(
     spool = tmp_path / "activity"
     _spool(spool, str(record.session_id))
     composition = ServiceComposition(
-        boundary, _SilentTerminal(), _SilentReconciler(), activity_directory=spool
+        channels_over(boundary), _SilentTerminal(), _SilentReconciler(), activity_directory=spool
     )
 
     await _watch_activity_once(composition)
@@ -1615,14 +1620,19 @@ async def test_a_restart_over_a_drained_spool_sends_no_notification(tmp_path) ->
 
     first, first_bot = _notified(record)
     await _watch_activity_once(
-        ServiceComposition(first, _SilentTerminal(), _SilentReconciler(), activity_directory=spool)
+        ServiceComposition(
+            channels_over(first), _SilentTerminal(), _SilentReconciler(), activity_directory=spool
+        )
     )
     assert len(first_bot.sends) == 1
 
     restarted, restarted_bot = _notified(record)
     await _watch_activity_once(
         ServiceComposition(
-            restarted, _SilentTerminal(), _SilentReconciler(), activity_directory=spool
+            channels_over(restarted),
+            _SilentTerminal(),
+            _SilentReconciler(),
+            activity_directory=spool,
         )
     )
 
@@ -1647,7 +1657,7 @@ async def test_everything_one_session_says_lands_in_that_session_s_one_message(
     for index in range(5):
         _spool(spool, session_id, stamp=f"00000{index}")
     composition = ServiceComposition(
-        boundary, _SilentTerminal(), _SilentReconciler(), activity_directory=spool
+        channels_over(boundary), _SilentTerminal(), _SilentReconciler(), activity_directory=spool
     )
 
     await _watch_activity_once(composition)
@@ -1671,7 +1681,7 @@ async def test_a_notification_whose_send_fails_is_retried_on_the_next_pass(tmp_p
     spool = tmp_path / "activity"
     _spool(spool, str(record.session_id))
     composition = ServiceComposition(
-        boundary, _SilentTerminal(), _SilentReconciler(), activity_directory=spool
+        channels_over(boundary), _SilentTerminal(), _SilentReconciler(), activity_directory=spool
     )
 
     await _watch_activity_once(composition)
@@ -1714,7 +1724,10 @@ async def test_a_session_the_owner_has_already_dealt_with_is_not_notified_about(
 
     await _watch_activity_once(
         ServiceComposition(
-            boundary, _SilentTerminal(), _SilentReconciler(), activity_directory=spool
+            channels_over(boundary),
+            _SilentTerminal(),
+            _SilentReconciler(),
+            activity_directory=spool,
         )
     )
 
@@ -1747,7 +1760,10 @@ async def test_only_an_actionable_report_about_a_live_session_reaches_the_owner(
 
     await _watch_activity_once(
         ServiceComposition(
-            boundary, _SilentTerminal(), _SilentReconciler(), activity_directory=spool
+            channels_over(boundary),
+            _SilentTerminal(),
+            _SilentReconciler(),
+            activity_directory=spool,
         )
     )
 
@@ -1772,7 +1788,7 @@ async def test_a_session_that_stops_while_its_notification_waits_is_not_notified
     spool = tmp_path / "activity"
     _spool(spool, str(record.session_id))
     composition = ServiceComposition(
-        boundary, _SilentTerminal(), _SilentReconciler(), activity_directory=spool
+        channels_over(boundary), _SilentTerminal(), _SilentReconciler(), activity_directory=spool
     )
 
     await _watch_activity_once(composition)
@@ -1818,7 +1834,7 @@ async def test_a_watched_pane_reaches_the_owner_as_a_notification(tmp_path) -> N
 
     watcher = _ApprovalWatcher()
     await _watch_activity_once(
-        ServiceComposition(boundary, _SilentTerminal(), _SilentReconciler(), watcher)
+        ServiceComposition(channels_over(boundary), _SilentTerminal(), _SilentReconciler(), watcher)
     )
 
     assert watcher.passes == 1
@@ -1841,7 +1857,10 @@ async def test_a_notification_is_not_the_live_view_and_keeps_its_own_keyboard(tm
 
     await _watch_activity_once(
         ServiceComposition(
-            boundary, _SilentTerminal(), _SilentReconciler(), activity_directory=spool
+            channels_over(boundary),
+            _SilentTerminal(),
+            _SilentReconciler(),
+            activity_directory=spool,
         )
     )
 
@@ -1894,7 +1913,7 @@ async def test_a_failing_drain_does_not_discard_a_watched_notification_already_c
 
     await _watch_activity_once(
         ServiceComposition(
-            boundary,
+            channels_over(boundary),
             _SilentTerminal(),
             _SilentReconciler(),
             _ApprovalWatcher(),
@@ -1917,7 +1936,7 @@ async def test_a_pass_that_observes_nothing_still_retries_a_held_notification(tm
     spool = tmp_path / "activity"
     _spool(spool, str(record.session_id))
     composition = ServiceComposition(
-        boundary, _SilentTerminal(), _SilentReconciler(), activity_directory=spool
+        channels_over(boundary), _SilentTerminal(), _SilentReconciler(), activity_directory=spool
     )
 
     await _watch_activity_once(composition)
@@ -2088,7 +2107,10 @@ async def test_one_session_saying_several_things_in_a_pass_gets_one_message(tmp_
 
     await _watch_activity_once(
         ServiceComposition(
-            boundary, _SilentTerminal(), _SilentReconciler(), activity_directory=spool
+            channels_over(boundary),
+            _SilentTerminal(),
+            _SilentReconciler(),
+            activity_directory=spool,
         )
     )
 
@@ -2120,7 +2142,10 @@ async def test_two_sessions_in_one_pass_get_one_message_each(tmp_path) -> None:
 
     await _watch_activity_once(
         ServiceComposition(
-            boundary, _SilentTerminal(), _SilentReconciler(), activity_directory=spool
+            channels_over(boundary),
+            _SilentTerminal(),
+            _SilentReconciler(),
+            activity_directory=spool,
         )
     )
 
@@ -2147,7 +2172,10 @@ async def test_the_same_thing_said_twice_in_one_pass_is_shown_once(tmp_path) -> 
 
     await _watch_activity_once(
         ServiceComposition(
-            boundary, _SilentTerminal(), _SilentReconciler(), activity_directory=spool
+            channels_over(boundary),
+            _SilentTerminal(),
+            _SilentReconciler(),
+            activity_directory=spool,
         )
     )
 
@@ -2175,7 +2203,7 @@ async def test_a_drained_observation_is_durable_before_it_is_delivered(tmp_path)
     store = SQLiteActivityStore(connection)
     try:
         composition = ServiceComposition(
-            boundary,
+            channels_over(boundary),
             _SilentTerminal(),
             _SilentReconciler(),
             activity_directory=spool,
@@ -2203,7 +2231,7 @@ async def test_codex_permission_request_reaches_both_feed_and_notification(tmp_p
     try:
         await _watch_activity_once(
             ServiceComposition(
-                boundary,
+                channels_over(boundary),
                 _SilentTerminal(),
                 _SilentReconciler(),
                 activity_directory=spool,
@@ -2512,12 +2540,11 @@ async def test_a_finished_activity_retries_that_sessions_waiting_message(tmp_pat
         announced.append((str(session_id), result))
 
     composition = ServiceComposition(
-        boundary,
+        recording_channels(announce=announce, deliver=boundary.notifier.deliver),
         _SilentTerminal(),
         _SilentReconciler(),
         activity_directory=spool,
         prompt_relay=relay,
-        relay_announcer=announce,
     )
 
     await _watch_activity_once(composition)
@@ -2533,7 +2560,7 @@ async def test_a_pass_with_nothing_finished_still_sweeps_and_retries_nothing(tmp
     boundary, _bot = _notified(_running())
     relay = _RecordingRelay()
     composition = ServiceComposition(
-        boundary, _SilentTerminal(), _SilentReconciler(), prompt_relay=relay
+        channels_over(boundary), _SilentTerminal(), _SilentReconciler(), prompt_relay=relay
     )
 
     await _watch_activity_once(composition)
@@ -2591,11 +2618,10 @@ def _fast_composition(relay, markers=None, announced=None):
             announced.append((str(session_id), result.outcome))
 
     return ServiceComposition(
-        boundary,
+        recording_channels(announce=announce, deliver=boundary.notifier.deliver),
         _SilentTerminal(),
         _SilentReconciler(),
         prompt_relay=relay,
-        relay_announcer=announce,
         turn_markers=markers,
     )
 
@@ -2685,12 +2711,11 @@ async def test_fast_check_retries_a_finished_turn_whose_screen_still_read_busy(t
         announced.append((str(session_id), result.outcome))
 
     composition = ServiceComposition(
-        boundary,
+        recording_channels(announce=announce, deliver=boundary.notifier.deliver),
         _SilentTerminal(),
         _SilentReconciler(),
         activity_directory=spool,
         prompt_relay=relay,
-        relay_announcer=announce,
         turn_markers=_MarkedSessions(),
     )
 
@@ -2818,7 +2843,9 @@ async def test_every_activity_pass_flushes_held_relay_notices() -> None:
     async def flush() -> None:
         flushed.append(True)
 
-    composition = replace(_fast_composition(_WaitingRelay({}), None, []), relay_notice_flush=flush)
+    composition = replace(
+        _fast_composition(_WaitingRelay({}), None, []), channels=recording_channels(flush=flush)
+    )
 
     await _retry_waiting_messages(composition, [])
 
@@ -2875,7 +2902,7 @@ async def test_an_ended_sessions_record_is_not_stored_in_the_feed(tmp_path) -> N
     try:
         await _watch_activity_once(
             ServiceComposition(
-                boundary,
+                channels_over(boundary),
                 _SilentTerminal(),
                 _SilentReconciler(),
                 activity_directory=spool,
@@ -2901,7 +2928,7 @@ async def test_a_running_session_is_not_filtered_like_an_ended_one(tmp_path) -> 
     try:
         await _watch_activity_once(
             ServiceComposition(
-                boundary,
+                channels_over(boundary),
                 _SilentTerminal(),
                 _SilentReconciler(),
                 activity_directory=spool,
@@ -2930,7 +2957,10 @@ async def test_the_roster_is_published_at_start_not_one_interval_later() -> None
     loop = asyncio.create_task(
         _watch_activity_periodically(
             ServiceComposition(
-                SimpleNamespace(), _SilentTerminal(), _SilentReconciler(), hook_roster=roster
+                channels_over(SimpleNamespace()),
+                _SilentTerminal(),
+                _SilentReconciler(),
+                hook_roster=roster,
             ),
             3600.0,
         )

@@ -84,7 +84,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from backends import FakeHostPairingService, SessionUseCaseDouble, backend_for
+from backends import (
+    FakeHostPairingService,
+    SessionUseCaseDouble,
+    backend_for,
+    declared_limits,
+    declared_remote_defaults,
+)
 from textual.widgets import Input
 from tui_positions import position
 
@@ -624,7 +630,7 @@ def _context(
             # show. And it is the *long* label, so the 80x24 captures record the truncation
             # this row really has at that width (`· Claude's default` is 40 cells against a
             # 28-cell pane) rather than hiding it behind a state that happens to fit.
-            claude_remote_control_default=_ClaudeRemoteControlDefault(),
+            remote_control_defaults=declared_remote_defaults(claude=_ClaudeRemoteControlDefault()),
             usage=_session_usage() if usage is None else usage,
         ),
         profiles=(
@@ -650,12 +656,12 @@ def _settings_context() -> TuiContext:
 
     **Why this position gets a context of its own, when every other one shares `_context`.**
     One reason only, and it is narrower than the first version of this docstring claimed:
-    `claude_limits_source` is read by the Settings screen and by nothing else that is
+    The limits switches are read by the Settings screen and by nothing else that is
     baselined, so wiring it into the shared host would be arranging a capability no other
     capture renders.
 
     **The other row is not like that, and the difference cost six baselines.**
-    `claude_remote_control_default` is drawn by the limits pane too, directly above its host
+    Claude's stored Remote Control default is drawn by the limits pane too, directly above its host
     line -- so wiring it *only* here left DASHBOARD, LIMITS_PANE and all four themed
     dashboards photographing a row that read `unavailable` on a host where production always
     wires it: a picture of the fixture rather than of the product, and the same defect the
@@ -688,13 +694,15 @@ def _settings_context() -> TuiContext:
         context,
         backend=replace(
             context.backend,
-            claude_remote_control_default=_ClaudeRemoteControlDefault(),
+            remote_control_defaults=declared_remote_defaults(claude=_ClaudeRemoteControlDefault()),
             host_pairing=FakeHostPairingService(),
-            claude_limits_source=_ClaudeLimitsSource(),
-            # Wired for the rule above: unwired, the baseline would photograph a Cursor or
-            # OpenCode row reading `unavailable` on a host where production always wires it.
-            cursor_limits_source=_CursorLimitsSource(),
-            opencode_limits_source=_OpenCodeLimitsSource(),
+            # Every declared switch, for the rule above: production wires each one, so a
+            # baseline missing one would photograph a screen no host shows.
+            limits_sources=declared_limits(
+                claude=_ClaudeLimitsSource(),
+                cursor_agent=_CursorLimitsSource(),
+                opencode=_OpenCodeLimitsSource(),
+            ),
             # The three stored switches, for the same rule: production wires each one
             # unconditionally (`composition/backend.py`), so `unavailable` is never its row.
             resume_after_limit=_Switch(True),

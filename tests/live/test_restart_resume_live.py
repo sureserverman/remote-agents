@@ -18,7 +18,7 @@ crash: the daemon and its turn survive, and nothing is typed.
 
 **What is real.** The `claude` and `codex` binaries and the owner's own logins. tmux. The
 service's composition: `_local_runtime` and `compose_backend`, built the way
-`composition/telegram.py: _private_boundary` builds them, the restart pass from
+`composition/service.py: compose_service` builds them, the restart pass from
 `composition/service.py: build_restart_resume`, and `_serve_with_reconciliation`, the loop
 `serve` runs.
 
@@ -73,6 +73,7 @@ import yaml
 from agent_panes import answer_hook_review
 from codex_home import managed_daemons, retire_codex_home, short_codex_home, stop_codex_home
 from native_isolation import claude_command, codex_command, owner_codex_login, sharing_daemon
+from owner_channels import channels_over, served
 
 from remote_agents.adapters.agents.registry import install_agent_hooks, provider_descriptors
 from remote_agents.adapters.agents.thread_binding import thread_of
@@ -419,7 +420,7 @@ class _Process:
 
         object.__setattr__(restart.resume, "run", counted_pass)
         return ServiceComposition(
-            build_private_bot(7, 11),
+            channels_over(build_private_bot(7, 11)),
             self.terminal,
             ReconciliationService(
                 self.store, confirm_ready=self.terminal.confirm_ready, locks=self.locks
@@ -506,7 +507,7 @@ async def test_a_lost_server_brings_real_claude_and_codex_back_in_their_own_conv
                 await asyncio.sleep(_POLL_SECONDS)
 
         await _serve_with_reconciliation(
-            TelegramSecrets("token", 7, 11), second.composition(), poll, 3600
+            served(second.composition(), poll, secrets=TelegramSecrets("token", 7, 11)), 3600
         )
 
         assert len(second.notices) == 1, await _diagnosis(second, "no single restart notice")
@@ -635,7 +636,7 @@ async def test_a_codex_turn_that_outlives_the_server_in_its_daemon_is_not_nudged
                 await asyncio.sleep(_POLL_SECONDS)
 
         await _serve_with_reconciliation(
-            TelegramSecrets("token", 7, 11), second.composition(), poll, 3600
+            served(second.composition(), poll, secrets=TelegramSecrets("token", 7, 11)), 3600
         )
         seen["after_pass"] = _alive(codex_home)
         seen["old_marker"] = markers.started_at(str(session_id))

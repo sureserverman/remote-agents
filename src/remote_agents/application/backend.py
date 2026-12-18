@@ -41,15 +41,44 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from remote_agents.application.permission_presets import PermissionChange, PermissionSettings
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.session_views import SessionGit
-from remote_agents.domain.models import MAX_LABEL_LENGTH, SessionId, SessionRecord
+from remote_agents.domain.models import MAX_LABEL_LENGTH, ProfileId, SessionId, SessionRecord
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.agent_activity import AgentActivity
 from remote_agents.ports.agent_usage import AgentLimits, AgentUsage
+
+if TYPE_CHECKING:
+    # Under TYPE_CHECKING, and `from __future__ import annotations` above, so a field's real
+    # type costs nothing at run time: `SessionService` alone imports the whole port graph,
+    # and every test double that builds a partial `Backend` would load it.
+    # `tests/architecture/test_backend_fields_name_their_types.py` pins that this module
+    # loads nothing more than it did before its fields were typed.
+    from remote_agents.application.conversations import ConversationService
+    from remote_agents.application.host_remote_control import (
+        HostPairingService,
+        HostRemoteControlService,
+    )
+    from remote_agents.application.pane_reconnect import PaneReconnect
+    from remote_agents.application.permission_apply import PermissionFailureWatch
+    from remote_agents.application.project_admin import ProjectCreationService
+    from remote_agents.application.provider_settings import (
+        LimitsSourceSetting,
+        RemoteControlDefaultSetting,
+    )
+    from remote_agents.application.rollover_book import RolloverBook
+    from remote_agents.application.schedule_book import ScheduleBook
+    from remote_agents.application.services import SessionService
+    from remote_agents.application.thread_binding import UnboundWatch
+    from remote_agents.ports.early_reset_setting import EarlyResetSettingPort
+    from remote_agents.ports.restart_resume_setting import RestartResumeSettingPort
+    from remote_agents.ports.resume_setting import ResumeSettingPort
+    from remote_agents.ports.rollover_setting import RolloverSettingPort
+    from remote_agents.ports.state_events import StateEvents
 
 #: How long either surface waits, on its way out, for `Backend.close_usage_readers` (and the
 #: service for its host-control close). One number for both, so the two shutdown budgets
@@ -67,14 +96,12 @@ DRAIN_TIMEOUT_SECONDS = 10.0
 class Backend:
     """The sealed set of use cases a frontend may drive, and nothing besides."""
 
-    sessions: object | None = None
-    """The session lifecycle use case (`application.services.SessionService`).
+    sessions: SessionService | None = None
+    """The session lifecycle use case.
 
-    Typed `object` for one release only. `SessionService` imports `ports.terminal`, and
-    naming it here would be correct but would pull the whole port graph into every module
-    that reads a `Backend` — including the two frontends' test doubles, which is the churn
-    Task 3.1's `backend_for` factory exists to avoid. Sub-plan 4 tightens it once the
-    frontends no longer construct partial backends.
+    Its class is imported under `TYPE_CHECKING` only, like every class this module names
+    for an annotation alone: the annotation tells a frontend author what to call, and costs
+    nothing at run time.
 
     **Optional because the bot's existing contract needs it to be, and only the bot's.**
     `PrivateBotBoundary` answers "that is unavailable" rather than failing to start, at
@@ -104,7 +131,7 @@ class Backend:
     permission_presets: PermissionSettings | None = None
     """The persisted launch default shared by both control surfaces."""
 
-    projects: object | None = None
+    projects: ProjectCreationService | None = None
     """Project creation (`application.project_admin.ProjectCreationService`).
 
     Optional for the reason `sessions` is, and independently of it: forty-nine boundaries
@@ -113,7 +140,7 @@ class Backend:
     composition describes itself.
     """
 
-    conversations: object | None = None
+    conversations: ConversationService | None = None
     """Resume catalogue and resolution, or None on a host that offers no resume."""
 
     catalogue: tuple[CatalogProject, ...] = ()
@@ -225,21 +252,22 @@ class Backend:
     a surface that runs no reconciliation never calls it. `None` keeps nothing to drop.
     """
 
-    pane_reconnect: object | None = None
+    pane_reconnect: PaneReconnect | None = None
     """Reopening a stuck pane (`application.pane_reconnect.PaneReconnect`), or `None`.
 
     Its own field rather than a `sessions` method: it needs the provider's own answer about a
     waiting request, which only an agent with a server can give.
     """
 
-    host_pairing: object | None = None
-    """A provider's host-level pairing (`ports.host_pairing.HostPairing`), or `None`.
+    host_pairing: HostPairingService | None = None
+    """A provider's host-level pairing, or `None`: the use case over its `ports.host_pairing`
+    boundary, which adds freshness, claims and confirmation.
 
     OpenCode's Remote Control is a machine-wide service whose one-time link reaches every
     session it serves; it is a second subject of the same kind as the host toggle above and is
     deliberately a field of its own rather than a second owner of that one, which refuses two.
     """
-    host_remote_control: object | None = None
+    host_remote_control: HostRemoteControlService | None = None
     """The one host-level action (`application.host_remote_control.HostRemoteControlService`).
 
     Wired from whichever provider descriptor declares `remote_control`, and `None` when none
@@ -253,125 +281,86 @@ class Backend:
 
     """
 
-    claude_remote_control_default: object | None = None
-    """Claude's stored Remote Control default, a `ports.remote_control_default` port.
+    limits_sources: Mapping[ProfileId, LimitsSourceSetting] = field(default_factory=dict)
+    """Each provider's limits switch as its vertical declares it, with the port over its
+    value, keyed by profile id in registry order (ARCH-10).
 
-    The second capability whose subject is neither a session nor a project, and it is worth
-    saying how it differs from `host_remote_control` rather than reading as more of the same.
-    That one asks a live daemon what is true now; this one reads an intention out of a file that
-    decides what happens *next* time. So the two sit on one Settings screen as two rows, and
-    neither can answer for the other: turning Codex's daemon off says nothing about whether the
-    next `claude` pane comes up connected.
-
-    Optional for the reason the rest are, and this one's absence is ordinary rather than
-    exceptional: a composition with no Claude provider wired has no such default to offer, and
-    the row renders unavailable from `is None` (DEC-061/067). Typed `object` for the reason
-    `sessions` is -- naming the port here would pull its import into every test double that
-    builds a partial backend.
+    Both Settings screens draw one row per entry, so a provider that declares a switch gets
+    its row on both surfaces with no frontend edit. Empty, not `None`, is a host that wired
+    none: a surface draws no rows rather than an unavailable one, because no provider has a
+    switch to be unavailable.
     """
 
-    claude_limits_source: object | None = None
-    """Where Claude's account-wide limits are read from, a `ports.limits_source` port.
+    remote_control_defaults: Mapping[ProfileId, RemoteControlDefaultSetting] = field(
+        default_factory=dict
+    )
+    """Each provider's stored Remote Control default, with its row's title and the port over
+    it, keyed by profile id in registry order (ARCH-10). Claude's alone today."""
 
-    The third capability whose subject is the machine rather than a session, and the first
-    whose subject is *this project's own behaviour*: the two above it report and change what a
-    provider does, while this one decides whether the service reads the owner's Claude
-    credential and calls Anthropic on a timer (DEC-087/DEC-088). That is why its value lives in
-    the operator's `config.toml` rather than beside the theme in the preference file, and why
-    the row that renders it says what the second option costs.
-
-    Optional for the reason the rest are, and its absence is ordinary: a composition that wired
-    no Claude provider has no such choice to offer, and the row renders unavailable from `is
-    None` (DEC-061/067). Typed `object` for the reason `sessions` is -- naming the port here
-    would pull its import into every test double that builds a partial backend.
-    """
-
-    cursor_limits_source: object | None = None
-    """Whether Cursor's monthly usage is read at all, a `ports.limits_source` port.
-
-    `claude_limits_source`'s sibling for Cursor's switch (`limits.cursor_limits_source`): on
-    makes this service read the Cursor CLI's login and call Cursor's server, so both surfaces
-    ask before turning it on. Optional for the same reason, and its absence renders
-    unavailable from `is None` (DEC-061/067). Typed `object` for the reason `sessions` is.
-    """
-
-    opencode_limits_source: object | None = None
-    """Whether OpenCode's account-wide limits are read at all, a `ports.limits_source` port.
-
-    `cursor_limits_source`'s sibling for OpenCode's switch (`limits.opencode_limits_source`):
-    on asks the running local OpenCode service for its documented read-only limits route, so
-    both surfaces ask before turning it on. Optional for the same reason, and its absence
-    renders unavailable from `is None` (DEC-061/067).
-    """
-
-    resume_after_limit: object | None = None
+    resume_after_limit: ResumeSettingPort | None = None
     """Whether a limit-stopped session is sent one nudge after its lift, a `ports.resume_setting`.
 
-    `claude_limits_source`'s sibling: a switch in the operator's `config.toml` that decides what
-    this service does, on by default. Optional for the same reason, and its absence renders
-    unavailable from `is None` (DEC-061/067). Typed `object` for the reason `sessions` is.
+    A switch in the operator's `config.toml`, like the declared limits switches, that decides
+    what this service does, on by default. Optional for the same reason, and its absence renders
+    unavailable from `is None` (DEC-061/067).
     """
 
-    early_reset_notice: object | None = None
+    early_reset_notice: EarlyResetSettingPort | None = None
     """Whether an early limits reset is told and for how long, a `ports.early_reset_setting`.
 
     `resume_after_limit`'s sibling: a choice in the operator's `config.toml` (off, 1 hour, 6
     hours), an hour by default. The limits watch reads it on every pass. Optional for the same
-    reason, and its absence renders unavailable from `is None` (DEC-061/067). Typed `object`
-    for the reason `sessions` is.
+    reason, and its absence renders unavailable from `is None` (DEC-061/067).
     """
 
-    auto_rollover: object | None = None
+    auto_rollover: RolloverSettingPort | None = None
     """Whether a session is rolled over when its workflow hands off, a `ports.rollover_setting`.
 
     `resume_after_limit`'s sibling: a switch in the operator's `config.toml` that decides what
     this service does, off by default (DEC-115). The rollover pass reads it on every run.
     Optional for the same reason, and its absence renders unavailable from `is None`
-    (DEC-061/067). Typed `object` for the reason `sessions` is.
+    (DEC-061/067).
     """
 
-    resume_interrupted: object | None = None
+    resume_interrupted: RestartResumeSettingPort | None = None
     """Whether interrupted sessions are resumed after a restart, a `ports.restart_resume_setting`.
 
     `auto_rollover`'s sibling: a switch in the operator's `config.toml` that decides what this
     service does, on by default. The startup pass reads the file itself rather than this
     field. Optional for the same reason, and its absence renders unavailable from `is None`
-    (DEC-061/067). Typed `object` for the reason `sessions` is.
+    (DEC-061/067).
     """
 
-    state_events: object | None = None
+    state_events: StateEvents | None = None
     """The store-change source (`application.store_watch.StoreWatch`), a `ports.state_events`.
 
-    Typed `object` for the reason `sessions` is, and optional for a different one: a frontend
+    Optional for a reason of its own: a frontend
     that does not subscribe is not broken, it is a frontend on its timers. Both surfaces treat
     an absent watcher as "fall back to the interval", so a composition that wires nothing
     behaves exactly as this project did before the watcher existed -- which is what makes the
     subscription an improvement rather than a new way for a list to stop updating.
     """
 
-    schedules: object | None = None
+    schedules: ScheduleBook | None = None
     """Scheduled sessions (`application.schedule_book.ScheduleBook`): add, list, pause, resume
     and delete -- what both surfaces manage them through. Firing them is the service's alone,
-    and is not reached through this field. Optional for the reason the rest are, and typed
-    `object` for the reason `sessions` is."""
+    and is not reached through this field. Optional for the reason the rest are."""
 
-    rollovers: object | None = None
+    rollovers: RolloverBook | None = None
     """Workflow rollovers (`application.rollover_book.RolloverBook`): ask for one, cancel a
     request, and read the open ones and each session's lineage -- what both surfaces show and
     offer through (DEC-115). Acting on one is the service's pass alone, and is not reached
-    through this field. Optional for the reason the rest are, and typed `object` for the reason
-    `sessions` is."""
+    through this field. Optional for the reason the rest are."""
 
-    unbound_watch: object | None = None
+    unbound_watch: UnboundWatch | None = None
     """Which sessions gave up their thread binding (`application.thread_binding.UnboundWatch`):
     how the console, another process, learns what the binding pass told the bot. Optional for the
-    reason the rest are, and typed `object` for the reason `sessions` is."""
+    reason the rest are."""
 
-    permission_failures: object | None = None
+    permission_failures: PermissionFailureWatch | None = None
     """Which sessions' permission presets failed to apply
     (`application.permission_apply.PermissionFailureWatch`): how the console, another process,
-    learns what the permission pass told the bot. Optional and typed `object` for the reasons
-    `unbound_watch` is."""
+    learns what the permission pass told the bot. Optional for the reason `unbound_watch` is."""
 
     max_label_length: int = MAX_LABEL_LENGTH
     """The host's configured bound, clamped by `config` to 1..40 and never looser than the

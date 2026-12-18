@@ -1527,9 +1527,9 @@ async def test_the_function_keys_reach_the_pane_the_owner_is_in_and_the_agent_th
             f"projects pane, which is the position the whole row exists for: {opened!r}"
         )
         # A sample of the rows, enough to say this is the Settings screen. That every surface
-        # draws exactly `SETTINGS_ROWS` is pinned headless in
+        # draws exactly `settings_rows` is pinned headless in
         # `tests/unit/adapters/tui/test_function_keys.py`; this compared its own five titles to
-        # that tuple's length and went stale when Settings grew past five rows.
+        # its length and went stale when Settings grew past five rows.
         for title in settings_titles:
             assert title in opened, f"the Settings screen is missing {title!r}: {opened!r}"
         assert agent_sink.read_bytes() == handed_over, (

@@ -66,6 +66,61 @@ from remote_agents.ports.host_pairing import (
 )
 
 _UNSET: object = object()
+
+
+def declared_limits(**ports: object) -> dict:
+    """`Backend.limits_sources` as composition builds it, over the real descriptors' specs.
+
+    Keyword per profile id, with `_` for `-` (`claude=`, `opencode=`, `cursor_agent=`); a
+    `None` port is left out, which is how a host that wired no such switch looks (ARCH-10).
+    Registry order, as `compose_backend` builds it.
+    """
+    from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.application.provider_settings import LimitsSourceSetting
+
+    wanted = {name.replace("_", "-"): port for name, port in ports.items()}
+    declared = {str(d.profile_id): d for d in provider_descriptors() if d.limits_source is not None}
+    unknown = set(wanted) - set(declared)
+    assert not unknown, f"no vertical declares a limits switch for {sorted(unknown)}"
+    return {
+        d.profile_id: LimitsSourceSetting(d.profile_id, d.limits_source, wanted[name])
+        for name, d in declared.items()
+        if wanted.get(name) is not None
+    }
+
+
+def with_declared_limits(backend: Backend, **ports: object) -> Backend:
+    """`backend` with these limits switches wired over the ones it already has (a `None` port
+    unwires one), still in registry order -- for a test that adds one switch at a time."""
+    from dataclasses import replace
+
+    current = {
+        str(profile_id).replace("-", "_"): setting.port
+        for profile_id, setting in backend.limits_sources.items()
+    }
+    current.update(ports)
+    return replace(backend, limits_sources=declared_limits(**current))
+
+
+def declared_remote_defaults(**ports: object) -> dict:
+    """`Backend.remote_control_defaults` as composition builds it: `claude=<port>`."""
+    from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.application.provider_settings import RemoteControlDefaultSetting
+
+    declared = {
+        str(d.profile_id): d for d in provider_descriptors() if d.remote_control_default is not None
+    }
+    unknown = set(ports) - set(declared)
+    assert not unknown, f"no vertical declares a Remote Control default for {sorted(unknown)}"
+    return {
+        d.profile_id: RemoteControlDefaultSetting(
+            d.profile_id, d.remote_control_default.title, ports[name]
+        )
+        for name, d in declared.items()
+        if ports.get(name) is not None
+    }
+
+
 """Distinguishes "the caller said nothing" from "the caller said None".
 
 `None` is a meaningful value for four of these fields — it is how a host says it offers no
@@ -90,10 +145,8 @@ def backend_for(
     pane_reconnect: object | None = _UNSET,
     host_pairing: object | None = _UNSET,
     host_remote_control: object | None = _UNSET,
-    claude_remote_control_default: object | None = _UNSET,
-    claude_limits_source: object | None = _UNSET,
-    cursor_limits_source: object | None = _UNSET,
-    opencode_limits_source: object | None = _UNSET,
+    limits_sources: object = _UNSET,
+    remote_control_defaults: object = _UNSET,
     auto_rollover: object | None = _UNSET,
     state_events: object | None = _UNSET,
     close_usage_readers: Callable[[], Awaitable[None]] | None = _UNSET,  # type: ignore[assignment]
@@ -112,7 +165,8 @@ def backend_for(
     drifting the first time one of those defaults changes.
 
     **The two Settings capabilities were missing until 2026-09-15, and the cost is the
-    argument for keeping that first sentence true.** `claude_remote_control_default` shipped
+    argument for keeping that first sentence true.** Claude's stored default (a named
+    field then, `remote_control_defaults` since ARCH-10) shipped
     with no parameter here, so every test needing it reached past this helper with
     `dataclasses.replace` on the frozen result -- and each such site grew a comment explaining
     that editing shared support belonged to some other task. Three files carried that
@@ -134,10 +188,8 @@ def backend_for(
         "pane_reconnect": pane_reconnect,
         "host_pairing": host_pairing,
         "host_remote_control": host_remote_control,
-        "claude_remote_control_default": claude_remote_control_default,
-        "claude_limits_source": claude_limits_source,
-        "cursor_limits_source": cursor_limits_source,
-        "opencode_limits_source": opencode_limits_source,
+        "limits_sources": limits_sources,
+        "remote_control_defaults": remote_control_defaults,
         "auto_rollover": auto_rollover,
         "state_events": state_events,
         "limits": limits,

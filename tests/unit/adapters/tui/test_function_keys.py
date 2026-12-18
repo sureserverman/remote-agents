@@ -509,10 +509,10 @@ async def test_f2_opens_the_settings_screen_from_every_surface() -> None:
 
     Started with ten rows for the then-current settings; OpenCode's remote control, limits
     source, early reset and restart rows brought the shared list to thirteen, and this test
-    asserts the rendered list equals `SETTINGS_ROWS` rather than restating each addition."""
+    asserts the rendered list equals `settings_rows` rather than restating each addition."""
     from textual.widgets import OptionList
 
-    from remote_agents.adapters.tui.screens.settings import SETTINGS_ROWS, SettingsScreen
+    from remote_agents.adapters.tui.screens.settings import SettingsScreen, settings_rows
 
     for surface in _surfaces():
         app = surface(_context(_Listing(())))
@@ -526,8 +526,9 @@ async def test_f2_opens_the_settings_screen_from_every_surface() -> None:
             )
             choices = app.screen.query_one("#choices", OptionList)
             drawn = [choices.get_option_at_index(index).id for index in range(choices.option_count)]
-            assert drawn == list(SETTINGS_ROWS), f"{surface.__name__} drew {drawn}"
-            assert len(drawn) == 13
+            expected = list(settings_rows(app.screen.services.backend))
+            assert drawn == expected, f"{surface.__name__} drew {drawn}"
+            assert len(drawn) == len(set(drawn))
 
             await pilot.press("escape")
             await pilot.pause()

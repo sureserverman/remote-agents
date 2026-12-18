@@ -7,7 +7,7 @@ import os
 import re
 import stat
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import KW_ONLY, dataclass, field
 from pathlib import Path
 
@@ -1026,51 +1026,47 @@ _ANY_HEADER = re.compile(r"^\s*\[")
 _LINE_END = re.compile(r"\r?\n$")
 
 
-def read_claude_limits_source(path: Path) -> str:
-    """The switch as the file states it right now, or the default when it cannot be read.
+def read_limits_choice(path: Path, key: str, allowed: Collection[str], default: str) -> str:
+    """One `[limits]` switch as the file states it right now, or `default` when it cannot say.
 
-    Total on purpose, and lighter than `load_config`: the limits selector consults this on
-    every account read (once a minute per surface), and a file that is missing, malformed, or
-    states a value outside `CLAUDE_LIMITS_SOURCES` routes to the default -- the hop, which
-    grants nothing new -- rather than raising into a screen. It parses the TOML and reads one
-    key; it does not validate the rest of the file, because a wrong `dev_root` is `serve`'s
-    business and not a reason to start calling an API. `bootstrap`'s `doctor` line reads the
-    loaded config instead, where a refused file is worth reporting.
+    Total on purpose, and lighter than `load_config`: a limits selector consults its switch on
+    every account read (once a minute per surface), and a file that is missing, unreadable,
+    not TOML, or states a value outside `allowed` answers `default` -- for every switch the
+    one that reads nothing new -- rather than raising into a screen. It parses the TOML and
+    reads one key; it does not validate the rest of the file, because a wrong `dev_root` is
+    `serve`'s business and not a reason to start calling an API. `bootstrap`'s `doctor` line
+    reads the loaded config instead, where a refused file is worth reporting.
     """
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
-        return DEFAULT_CLAUDE_LIMITS_SOURCE
+        return default
     limits = raw.get("limits") if isinstance(raw, dict) else None
-    value = limits.get("claude_limits_source") if isinstance(limits, dict) else None
-    return value if value in CLAUDE_LIMITS_SOURCES else DEFAULT_CLAUDE_LIMITS_SOURCE
+    value = limits.get(key) if isinstance(limits, dict) else None
+    return value if value in allowed else default
+
+
+def read_claude_limits_source(path: Path) -> str:
+    """Claude's switch, or the status-line hop, which grants nothing new, when the file cannot
+    say (`read_limits_choice`)."""
+    return read_limits_choice(
+        path, "claude_limits_source", CLAUDE_LIMITS_SOURCES, DEFAULT_CLAUDE_LIMITS_SOURCE
+    )
 
 
 def read_cursor_limits_source(path: Path) -> str:
-    """Cursor's switch as the file states it right now, or off when it cannot be read.
-
-    Total, like `read_claude_limits_source`, and failing the same way: toward the default,
-    which here is no read at all. A file that is missing, malformed, or states a value outside
-    `CURSOR_LIMITS_SOURCES` never starts a credential read.
-    """
-    try:
-        raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
-        return DEFAULT_CURSOR_LIMITS_SOURCE
-    limits = raw.get("limits") if isinstance(raw, dict) else None
-    value = limits.get("cursor_limits_source") if isinstance(limits, dict) else None
-    return value if value in CURSOR_LIMITS_SOURCES else DEFAULT_CURSOR_LIMITS_SOURCE
+    """Cursor's switch, or off when the file cannot say: a file that is missing, malformed, or
+    states a value outside `CURSOR_LIMITS_SOURCES` never starts a credential read."""
+    return read_limits_choice(
+        path, "cursor_limits_source", CURSOR_LIMITS_SOURCES, DEFAULT_CURSOR_LIMITS_SOURCE
+    )
 
 
 def read_opencode_limits_source(path: Path) -> str:
     """OpenCode's switch as the file states it right now, or off when it cannot be read."""
-    try:
-        raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
-        return DEFAULT_OPENCODE_LIMITS_SOURCE
-    limits = raw.get("limits") if isinstance(raw, dict) else None
-    value = limits.get("opencode_limits_source") if isinstance(limits, dict) else None
-    return value if value in OPENCODE_LIMITS_SOURCES else DEFAULT_OPENCODE_LIMITS_SOURCE
+    return read_limits_choice(
+        path, "opencode_limits_source", OPENCODE_LIMITS_SOURCES, DEFAULT_OPENCODE_LIMITS_SOURCE
+    )
 
 
 def read_early_reset_notice(path: Path) -> str:

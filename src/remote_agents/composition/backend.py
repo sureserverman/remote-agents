@@ -17,7 +17,6 @@ from remote_agents.adapters.agents.catalogue import ProfileConversationCatalogue
 from remote_agents.adapters.agents.hook_identity import FileHookRoster
 from remote_agents.adapters.agents.registry import (
     ProfileUsageReaders,
-    claude_remote_control_default,
     codex_daemon_guard,
     profile_composers,
     profile_controls,
@@ -28,6 +27,7 @@ from remote_agents.adapters.agents.registry import (
     profiles_that_roll_over_with_a_note,
     provider_descriptors,
     read_cli_generation,
+    remote_control_defaults,
     usage_readers,
 )
 from remote_agents.adapters.agents.thread_binding import FileThreadBindings
@@ -60,6 +60,10 @@ from remote_agents.application.permission_presets import PermissionSettings, Ses
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_admin import ProjectCreationService
 from remote_agents.application.project_catalog import CatalogProject, build_catalogue
+from remote_agents.application.provider_settings import (
+    LimitsSourceSetting,
+    RemoteControlDefaultSetting,
+)
 from remote_agents.application.reconcile import SessionLocks
 from remote_agents.application.rollover_book import RolloverBook
 from remote_agents.application.schedule_book import ScheduleBook
@@ -71,10 +75,8 @@ from remote_agents.application.store_watch import StoreWatch
 from remote_agents.application.thread_binding import LIVE_STATES, UnboundWatch
 from remote_agents.application.worktrees import WorktreeService
 from remote_agents.composition.limits_source import (
-    ConfigCursorLimitsSource,
+    ConfigChoiceSetting,
     ConfigEarlyResetSetting,
-    ConfigLimitsSource,
-    ConfigOpenCodeLimitsSource,
     ConfigPermissionSetting,
     ConfigRestartResumeSetting,
     ConfigResumeSetting,
@@ -599,11 +601,12 @@ def compose_backend(
     # and two watchers would mean two `stat` pairs per second saying the same thing at
     # slightly different moments. It opens no connection -- that is the point of it -- so it
     # is built here from the paths rather than from `backend_store`.
-    # One instance, read by two callers for two different purposes: the Settings rows draw and
-    # write it, and `SessionService.launch` reads it to decide the argv. A second instance
-    # would be a second reader of the same file, which is harmless today and is exactly the
-    # shape that lets a cached read drift from a written one tomorrow.
-    claude_default = claude_remote_control_default(paths.home)
+    # One port per provider that declares a stored Remote Control default (ARCH-10), each read
+    # by two callers for two purposes: the Settings rows draw and write it, and
+    # `SessionService.launch` reads it to decide the argv. A second instance would be a second
+    # reader of the same file, which is harmless today and is exactly the shape that lets a
+    # cached read drift from a written one tomorrow.
+    stored_defaults = remote_control_defaults(descriptors, paths.home)
     # One guard for the machine's one daemon, held by the launches of whichever provider owns
     # host Remote Control and by that provider's toggles (BL-037). The profiles come from the
     # descriptors, as `_host_remote_control`'s owner does, rather than from a name here.
@@ -673,11 +676,10 @@ def compose_backend(
             ),
             locks=backend_locks,
             hide_in_console=hide_in_console,
-            # Which launches the stored default governs is **asked of the port**, not named
-            # here: a profile id outside its own provider package is what
-            # `test_a_provider_lives_in_one_package` refuses, and the answer is Claude's to
-            # give. The root's job is to connect the two, which is this line.
-            remote_control_defaults=dict.fromkeys(claude_default.profiles, claude_default),
+            # Which launches a stored default governs is the declaring descriptor's profile,
+            # not a name here: a profile id outside its own provider package is what
+            # `test_a_provider_lives_in_one_package` refuses.
+            remote_control_defaults=dict(stored_defaults),
             daemon_guards=dict.fromkeys(daemon_profiles, daemon_guard),
             before_pane=hook_roster.publish,
             after_launch=generation_binder(connection, runtime.terminal).bind_launched,
@@ -706,22 +708,35 @@ def compose_backend(
         host_remote_control=_host_remote_control(
             descriptors, store=backend_store, locks=backend_locks, guard=daemon_guard
         ),
-        # Built from the operator home rather than from a descriptor field, which is the one
-        # place this capability parts company with the host toggle above. Codex's is declared by
-        # its descriptor because the *daemon* is a provider capability somebody could ship a
-        # second of; Claude's default is a key in a file at a path `default_settings_path`
-        # already owns, so routing it through a descriptor field would add a table whose only
-        # possible content is the answer this line already has (DEC-070 -- the tables stay
-        # closed, and this is not one). Built through the registry, which is the only module
-        # allowed to import a provider's package (`test_a_provider_lives_in_one_package`).
-        claude_remote_control_default=claude_default,
-        # The same file the switch above is read from, so the Settings row writes where the
-        # selector looks. `config.path` rather than `paths.config_path` for the reason the
-        # read side gives: `--config` can name another file, and a row that wrote the default
-        # path would flip a switch the running process never consults.
-        claude_limits_source=ConfigLimitsSource(config.path or paths.config_path),
-        cursor_limits_source=ConfigCursorLimitsSource(config.path or paths.config_path),
-        opencode_limits_source=ConfigOpenCodeLimitsSource(config.path or paths.config_path),
+        # Each provider's declared settings, with their live ports, in registry order
+        # (ARCH-10). Each limits port writes the same file its switch is read from:
+        # `config.path` rather than `paths.config_path`, because `--config` can name another
+        # file, and a row that wrote the default path would flip a switch the running process
+        # never consults. The Remote Control ports are the very objects `SessionService` reads
+        # at launch.
+        limits_sources={
+            descriptor.profile_id: LimitsSourceSetting(
+                descriptor.profile_id,
+                descriptor.limits_source,
+                ConfigChoiceSetting(
+                    config.path or paths.config_path,
+                    descriptor.limits_source.config_key,
+                    descriptor.limits_source.cycle,
+                    descriptor.limits_source.default,
+                ),
+            )
+            for descriptor in descriptors
+            if descriptor.limits_source is not None
+        },
+        remote_control_defaults={
+            descriptor.profile_id: RemoteControlDefaultSetting(
+                descriptor.profile_id,
+                descriptor.remote_control_default.title,
+                stored_defaults[descriptor.profile_id],
+            )
+            for descriptor in descriptors
+            if descriptor.remote_control_default is not None
+        },
         resume_after_limit=ConfigResumeSetting(config.path or paths.config_path),
         early_reset_notice=ConfigEarlyResetSetting(config.path or paths.config_path),
         auto_rollover=ConfigRolloverSetting(config.path or paths.config_path),

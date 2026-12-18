@@ -1,0 +1,35 @@
+{
+ "baseline": {
+  "elapsed_s": 0.3,
+  "exit": 0,
+  "tail": "........                                                                 [100%]\n8 passed in 0.02s"
+ },
+ "break_patch": "--- a/src/remote_agents/application/backend.py\t2026-12-18 15:23:38.722859686 +0000\n+++ b/src/remote_agents/application/backend.py\t2026-12-18 15:23:38.734438392 +0000\n@@ -67,7 +67,7 @@\n class Backend:\n     \"\"\"The sealed set of use cases a frontend may drive, and nothing besides.\"\"\"\n \n-    sessions: object | None = None\n+    sessions: SessionRecord | None = None\n     \"\"\"The session lifecycle use case (`application.services.SessionService`).\n \n     Typed `object` for one release only. `SessionService` imports `ports.terminal`, and\n",
+ "build": null,
+ "created": "2026-12-18T15:28:57+00:00",
+ "fingerprint": "96f517229c0e4d3732b0333479ad413305cf96fdb2ba032e624ed41f12bf891c",
+ "index": 3,
+ "kind": "claim",
+ "named_break": "the list is only an upper bound",
+ "no_build_reason": "python only",
+ "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-18-pluggable-frontends-and-agents-sub-02-backend-contract-plan.md",
+ "red": {
+  "elapsed_s": 0.3,
+  "exit": 1,
+  "tail": "F.......                                                                 [100%]\n=================================== FAILURES ===================================\n___________ test_the_fields_typed_object_are_exactly_the_listed_ones ___________\n\n    def test_the_fields_typed_object_are_exactly_the_listed_ones() -> None:\n        source = _BACKEND.read_text(encoding=\"utf-8\")\n        fields = _fields(source)\n        assert len(fields) >= _AT_LEAST, f\"found {len(fields)} Backend fields; the parse is vacuous\"\n        untyped = _untyped(source)\n        assert untyped - _STILL_UNTYPED == frozenset(), \"a field typed `object` that is not listed\"\n>       assert _STILL_UNTYPED - untyped == frozenset(), (\n            \"a listed field is typed now: take its name out of _STILL_UNTYPED\"\n        )\nE       AssertionError: a listed field is typed now: take its name out of _STILL_UNTYPED\nE       assert frozenset({'sessions'}) == frozenset()\nE         \nE         Extra items in the left set:\nE         'sessions'\nE         Use -v to get more diff\n\ntests/architecture/test_backend_fields_name_their_types.py:90: AssertionError\n=========================== short test summary info ============================\nFAILED tests/architecture/test_backend_fields_name_their_types.py::test_the_fields_typed_object_are_exactly_the_listed_ones\n1 failed, 7 passed in 0.04s"
+ },
+ "schema": 2,
+ "shell": "bash",
+ "task": "1.1",
+ "test": "uv run --locked pytest -q tests/architecture/test_backend_fields_name_their_types.py",
+ "text": "typing a field without removing its name fails it too (red if the list is only an upper bound)",
+ "touched": [
+  "src/remote_agents/application/backend.py"
+ ],
+ "touched_blobs": {
+  "src/remote_agents/application/backend.py": "46ea09685a6282c00aac7df172f288f30861e103"
+ },
+ "witness_blobs": {
+  "tests/architecture/test_backend_fields_name_their_types.py": "93c96032f6d1ae473fab24b971c9d2cd4b0de936"
+ }
+}

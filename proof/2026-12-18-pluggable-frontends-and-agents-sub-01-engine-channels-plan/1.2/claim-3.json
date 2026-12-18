@@ -1,0 +1,35 @@
+{
+ "baseline": {
+  "elapsed_s": 0.3,
+  "exit": 0,
+  "tail": "...                                                                      [100%]\n3 passed in 0.03s"
+ },
+ "break_patch": "diff --git a/src/remote_agents/composition/service.py b/src/remote_agents/composition/service.py\nindex f223377c..205f6ba1 100644\n--- a/src/remote_agents/composition/service.py\n+++ b/src/remote_agents/composition/service.py\n@@ -35,7 +35,6 @@ from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore\n from remote_agents.adapters.sqlite.worktree_store import SQLiteWorktreeStore\n from remote_agents.adapters.telegram.limit_reset_notifications import LimitResetNotifier\n from remote_agents.adapters.telegram.rollover_notifications import RolloverNotifier\n-from remote_agents.adapters.telegram.schedule_notifications import ScheduleNotifier\n from remote_agents.adapters.telegram.service import PrivateBotBoundary\n from remote_agents.adapters.telegram.trust_notifications import TrustNotifier\n from remote_agents.adapters.tmux.profiles import bind_thread_line\n",
+ "build": null,
+ "created": "2026-12-18T13:54:10+00:00",
+ "fingerprint": "575c044f142785396270a51e91a1fdaf06f4732ce3b37f4855b710871b3b7903",
+ "index": 3,
+ "kind": "claim",
+ "named_break": "the list is only an upper bound",
+ "no_build_reason": "pure-python test over the source text; no build",
+ "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-18-pluggable-frontends-and-agents-sub-01-engine-channels-plan.md",
+ "red": {
+  "elapsed_s": 0.3,
+  "exit": 1,
+  "tail": "F..                                                                      [100%]\n=================================== FAILURES ===================================\n_______________ test_the_engine_ties_are_exactly_the_listed_ones _______________\n\n    def test_the_engine_ties_are_exactly_the_listed_ones() -> None:\n        _parsed()\n        ties = engine_ties(_ENGINE.read_text(encoding=\"utf-8\"))\n        listed = Counter(_STILL_TIED)\n        added = sorted((ties - listed).elements())\n        removed = sorted((listed - ties).elements())\n        assert not added, f\"the engine gained a tie to a frontend: {added}\"\n>       assert not removed, f\"these ties are gone; remove them from _STILL_TIED too: {removed}\"\nE       AssertionError: these ties are gone; remove them from _STILL_TIED too: ['import remote_agents.adapters.telegram.schedule_notifications']\nE       assert not ['import remote_agents.adapters.telegram.schedule_notifications']\n\ntests/architecture/test_the_engine_names_no_frontend.py:149: AssertionError\n=========================== short test summary info ============================\nFAILED tests/architecture/test_the_engine_names_no_frontend.py::test_the_engine_ties_are_exactly_the_listed_ones\n1 failed, 2 passed in 0.05s"
+ },
+ "schema": 2,
+ "shell": "bash",
+ "task": "1.2",
+ "test": "uv run --locked pytest -q tests/architecture/test_the_engine_names_no_frontend.py",
+ "text": "removing a tie without removing its entry fails it too (red if the list is only an upper bound)",
+ "touched": [
+  "src/remote_agents/composition/service.py"
+ ],
+ "touched_blobs": {
+  "src/remote_agents/composition/service.py": "f223377c1eeeadab0873adee8052c1583a7917d0"
+ },
+ "witness_blobs": {
+  "tests/architecture/test_the_engine_names_no_frontend.py": "fe05d5ff86dec7e3e86dec34ac9a85e23b6a3645"
+ }
+}

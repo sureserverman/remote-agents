@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
+from owner_channels import bot_boundary, recording_channels
 
 from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
 from remote_agents.adapters.sqlite.database import open_database
@@ -133,7 +134,9 @@ async def test_a_due_schedule_fires_types_and_tells_once_over_three_ticks(connec
     await SQLiteScheduleStore(connection).add(_schedule())
     view, launches = _View(), []
     schedule_pass, notifier = _pass(connection, view=view, launches=launches)
-    composition = SimpleNamespace(schedule_pass=schedule_pass, schedule_notifier=notifier)
+    composition = SimpleNamespace(
+        schedule_pass=schedule_pass, channels=recording_channels(flush=notifier.pass_once)
+    )
 
     await _ticks(composition, 0.1)
 
@@ -223,7 +226,7 @@ async def test_a_pass_that_raises_does_not_end_the_loop() -> None:
             calls += 1
             raise RuntimeError("the store is locked")
 
-    await _ticks(SimpleNamespace(schedule_pass=_Raising(), schedule_notifier=None), 0.1)
+    await _ticks(SimpleNamespace(schedule_pass=_Raising(), channels=recording_channels()), 0.1)
 
     assert calls >= 2
 
@@ -240,7 +243,12 @@ async def test_a_held_notice_is_retried_on_the_next_tick() -> None:
         async def run(self):
             return ()
 
-    await _ticks(SimpleNamespace(schedule_pass=_Quiet(), schedule_notifier=_Notifier()), 0.1)
+    await _ticks(
+        SimpleNamespace(
+            schedule_pass=_Quiet(), channels=recording_channels(flush=_Notifier().pass_once)
+        ),
+        0.1,
+    )
 
     assert retried >= 2
 
@@ -277,8 +285,9 @@ def test_the_bot_composition_wires_the_pass_to_its_notifier(tmp_path, monkeypatc
     composition, paths, connection, ui = _composition(tmp_path, monkeypatch)
     try:
         assert isinstance(composition.schedule_pass, SchedulePass)
-        assert composition.schedule_notifier is composition.boundary.schedule_notifier
-        assert composition.schedule_notifier is not None
+        assert composition.schedule_pass._notify == composition.channels.notice
+        assert composition.backend is bot_boundary(composition).backend
+        assert bot_boundary(composition).schedule_notifier is not None
     finally:
         connection.close()
         ui.close()

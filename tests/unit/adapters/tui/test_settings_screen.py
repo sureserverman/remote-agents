@@ -52,7 +52,13 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from backends import FakeHostRemoteControl, SessionUseCaseDouble, backend_for
+from backends import (
+    FakeHostRemoteControl,
+    SessionUseCaseDouble,
+    backend_for,
+    declared_remote_defaults,
+    with_declared_limits,
+)
 from textual.widgets import OptionList
 from tui_feedback import announcements, status
 
@@ -188,7 +194,9 @@ def _context(
         host_remote_control=host_remote_control,
     )
     return TuiContext(
-        backend=replace(backend, claude_remote_control_default=claude_default),
+        backend=replace(
+            backend, remote_control_defaults=declared_remote_defaults(claude=claude_default)
+        ),
         profiles=(ProfileAvailability("claude", True),),
         attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
         preferences_path=preferences_path,
@@ -286,13 +294,15 @@ async def test_the_screen_mounts_showing_both_current_values() -> None:
         assert _row(app, HOST_REMOTE_CONTROL_TITLE) == f"{HOST_REMOTE_CONTROL_TITLE} · off"
 
 
-async def test_a_host_that_wired_neither_capability_still_draws_both_rows() -> None:
-    """Two declared absences, both stated. Omitting a row hides the wiring question."""
+async def test_a_host_that_wired_neither_capability_draws_the_host_row_alone() -> None:
+    """The host row is a capability of its own and states its absence. A stored default is a
+    declared setting (ARCH-10): composition wires every declaration, so a host with none has
+    no provider that keeps one, and the screen draws no row for it."""
     app = RemoteAgentsTui(_context())
     async with app.run_test() as pilot:
         await pilot.pause()
         await _open_settings(app, pilot)
-        assert _row(app, REMOTE_CONTROL_DEFAULT_TITLE).endswith("· unavailable")
+        assert not any(line.startswith(REMOTE_CONTROL_DEFAULT_TITLE) for line in _rows(app))
         assert _row(app, HOST_REMOTE_CONTROL_TITLE) == host_remote_control_line(None)
 
 
@@ -353,16 +363,14 @@ async def test_three_presses_return_the_claude_row_to_where_it_started() -> None
         )
 
 
-async def test_the_claude_row_is_inert_where_no_port_is_wired() -> None:
-    """A dead-end row is worse than an absent one: no write, no crash, no false report."""
+async def test_no_claude_row_is_drawn_where_no_stored_default_is_declared() -> None:
+    """No row rather than a dead-end one: nothing to press, no false report (ARCH-10)."""
     app = RemoteAgentsTui(_context(host_remote_control=FakeHostRemoteControl()))
     async with app.run_test() as pilot:
         await pilot.pause()
         await _open_settings(app, pilot)
-        await pilot.press("enter")
-        await pilot.pause()
         assert isinstance(app.screen, SettingsScreen)
-        assert _row(app, REMOTE_CONTROL_DEFAULT_TITLE).endswith("· unavailable")
+        assert not any(line.startswith(REMOTE_CONTROL_DEFAULT_TITLE) for line in _rows(app))
         assert not announcements(app)
 
 
@@ -380,7 +388,9 @@ async def test_enter_on_the_codex_row_asks_from_the_screen_handler_and_leaves_us
     confirmation in this tree is raised from, and the proof is that escape still lands.
     """
     control = FakeHostRemoteControl(HostConnection.DISABLED)
-    app = RemoteAgentsTui(_context(host_remote_control=control))
+    app = RemoteAgentsTui(
+        _context(host_remote_control=control, claude_default=FakeRemoteControlDefault())
+    )
     async with app.run_test() as pilot:
         await pilot.pause()
         await _open_settings(app, pilot)
@@ -638,7 +648,7 @@ async def test_read_failures_and_recovery_are_visible_per_setting(port_name, met
     port = AsyncMock()
     reader = getattr(port, method)
     reader.side_effect = RuntimeError("offline")
-    app = RemoteAgentsTui(replace(context, backend=replace(context.backend, **{port_name: port})))
+    app = RemoteAgentsTui(replace(context, backend=_wire(context.backend, port_name, port)))
     async with app.run_test() as pilot:
         await _open_settings(app, pilot)
         failed = [line for line in _rows(app) if "Could not read" in line]
@@ -703,7 +713,7 @@ async def test_setting_change_requires_verified_prerequisite_and_readback(port_n
     port = AsyncMock()
     port.read.return_value = value
     context = _context()
-    app = RemoteAgentsTui(replace(context, backend=replace(context.backend, **{port_name: port})))
+    app = RemoteAgentsTui(replace(context, backend=_wire(context.backend, port_name, port)))
     async with app.run_test() as pilot:
         await _open_settings(app, pilot)
         word = _row(app, title).split(" · ", 1)[1]
@@ -1115,32 +1125,71 @@ class FakeLimitsSource:
             self.value = value
 
 
+def _spec(profile: str):
+    """The limits switch a vertical declares, by profile id."""
+    from remote_agents.adapters.agents.registry import provider_descriptors
+
+    return next(d.limits_source for d in provider_descriptors() if str(d.profile_id) == profile)
+
+
+#: The capabilities a vertical declares, by the name these tests give them, and the keyword
+#: `with_declared_limits` takes for each.
+_DECLARED_LIMITS = {
+    "claude_limits_source": "claude",
+    "cursor_limits_source": "cursor_agent",
+    "opencode_limits_source": "opencode",
+}
+
+
+def _wire(backend, name: str, port: object):
+    """`backend` with this capability wired: a declared setting into its mapping (ARCH-10),
+    anything else as the field of that name."""
+    if name in _DECLARED_LIMITS:
+        return with_declared_limits(backend, **{_DECLARED_LIMITS[name]: port})
+    if name == "claude_remote_control_default":
+        return replace(backend, remote_control_defaults=declared_remote_defaults(claude=port))
+    return replace(backend, **{name: port})
+
+
 def _with_limits_source(context: TuiContext, port: object | None) -> TuiContext:
-    return replace(context, backend=replace(context.backend, claude_limits_source=port))
+    return replace(context, backend=with_declared_limits(context.backend, claude=port))
 
 
-async def test_the_screen_draws_nine_rows_in_the_declared_order(tmp_path: Path) -> None:
-    """The set of rows swept from the screen's own table, so the count is the declaration and
-    not a numeral in a docstring that the list grows past."""
+async def test_the_screen_draws_its_rows_in_the_declared_order(tmp_path: Path) -> None:
+    """The rows swept from `settings_rows`, so the count is the declaration and not a numeral
+    in a docstring that the list grows past. With every declared setting wired, as production
+    wires them, the screen holds thirteen rows: the stored default first, the declared limits
+    switches after launch permissions in registry order (ARCH-10)."""
     from remote_agents.adapters.tui.screens import settings as module
 
-    context = _with_limits_source(
-        _context(preferences_path=tmp_path / "preferences.json"), FakeLimitsSource()
+    context = _context(
+        preferences_path=tmp_path / "preferences.json", claude_default=FakeRemoteControlDefault()
     )
-    app = RemoteAgentsTui(context)
+    backend = with_declared_limits(
+        context.backend,
+        claude=FakeLimitsSource(),
+        cursor_agent=FakeCursorLimitsSource(),
+        opencode=FakeCursorLimitsSource(),
+    )
+    app = RemoteAgentsTui(replace(context, backend=backend))
     async with app.run_test() as pilot:
         await pilot.pause()
         await _open_settings(app, pilot)
         choices = app.screen.query_one("#choices", OptionList)
         drawn = [choices.get_option_at_index(i).id for i in range(choices.option_count)]
 
-        assert len(module.SETTINGS_ROWS) == 13
-        assert drawn == list(module.SETTINGS_ROWS)
-        assert len(set(drawn)) == 13, "every row needs a stable id of its own"
+        assert drawn == list(module.settings_rows(backend))
+        assert len(drawn) == len(set(drawn)) == 13, "every row needs a stable id of its own"
+        assert drawn[0] == "settings:claude-remote-control-default"
+        assert drawn[4:7] == [
+            "settings:claude-limits-source",
+            "settings:opencode-limits-source",
+            "settings:cursor-limits-source",
+        ]
 
 
 async def test_the_limits_source_row_reads_the_hop_on_a_default_config(tmp_path: Path) -> None:
-    from remote_agents.application.limits_source import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
 
     context = _with_limits_source(
         _context(preferences_path=tmp_path / "preferences.json"), FakeLimitsSource()
@@ -1158,7 +1207,7 @@ async def test_the_limits_source_row_reads_the_hop_on_a_default_config(tmp_path:
 async def test_one_press_on_the_limits_source_row_writes_the_api_and_a_second_returns(
     tmp_path: Path,
 ) -> None:
-    from remote_agents.application.limits_source import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
 
     port = FakeLimitsSource()
     context = _with_limits_source(_context(preferences_path=tmp_path / "preferences.json"), port)
@@ -1179,7 +1228,7 @@ async def test_one_press_on_the_limits_source_row_writes_the_api_and_a_second_re
 async def test_a_refused_limits_source_write_reads_as_a_refusal(tmp_path: Path) -> None:
     """The port cannot raise to say it declined, so the row compares the read-back against
     what the press intended -- the same detection the Claude row makes, for the same reason."""
-    from remote_agents.application.limits_source import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
 
     port = FakeLimitsSource(refuse=True)
     context = _with_limits_source(_context(preferences_path=tmp_path / "preferences.json"), port)
@@ -1197,13 +1246,42 @@ async def test_a_refused_limits_source_write_reads_as_a_refusal(tmp_path: Path) 
         assert "still" in said.lower(), said
 
 
-async def test_an_unwired_limits_source_row_says_unavailable_and_its_press_does_nothing(
+async def test_one_handler_serves_every_limits_row_and_each_press_writes_its_own_switch(
     tmp_path: Path,
 ) -> None:
-    """DEC-009/DEC-061: a composition with no Claude provider has no such choice to offer, and
-    a vanished row is indistinguishable from a surface that forgot to draw one."""
-    from remote_agents.application.limits_source import LIMITS_SOURCE_TITLE
-    from remote_agents.application.remote_control_default import UNAVAILABLE
+    """Each declared row, pressed, writes its own switch and no other, through the one
+    handler the screen has for them (ARCH-10). Cursor and OpenCode start on, so turning them
+    off asks nothing."""
+    from remote_agents.adapters.tui.screens.settings import SettingsScreen as Screen
+
+    ports = {
+        "claude": FakeLimitsSource(),
+        "cursor_agent": FakeCursorLimitsSource("usage-api"),
+        "opencode": FakeCursorLimitsSource("usage-api"),
+    }
+    context = _context(preferences_path=tmp_path / "preferences.json")
+    app = RemoteAgentsTui(replace(context, backend=with_declared_limits(context.backend, **ports)))
+    handlers = [name for name in vars(Screen) if "limits" in name and name.startswith("advance")]
+    assert handlers == ["advance_declared_limits"], handlers
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_settings(app, pilot)
+        for name, title in (
+            ("claude", "Claude limits source"),
+            ("opencode", "OpenCode limits"),
+            ("cursor_agent", "Cursor limits"),
+        ):
+            before = {key: list(port.writes) for key, port in ports.items()}
+            await _press_row(app, pilot, title)
+            changed = [key for key, port in ports.items() if port.writes != before[key]]
+            assert changed == [name], (title, changed)
+
+
+async def test_a_host_with_no_claude_switch_draws_no_row_for_it(tmp_path: Path) -> None:
+    """ARCH-10: the rows are the declared switches composition wired, and it wires every
+    declaration -- so an empty mapping is a host with no such switch, which gets no row rather
+    than a dead-end one (as Codex has never had a limits row)."""
+    from limits_words import LIMITS_SOURCE_TITLE
 
     context = _with_limits_source(_context(preferences_path=tmp_path / "preferences.json"), None)
     app = RemoteAgentsTui(context)
@@ -1211,22 +1289,21 @@ async def test_an_unwired_limits_source_row_says_unavailable_and_its_press_does_
         await pilot.pause()
         await _open_settings(app, pilot)
 
-        assert _row(app, LIMITS_SOURCE_TITLE).endswith(UNAVAILABLE)
-        await _press_row(app, pilot, LIMITS_SOURCE_TITLE)
-        assert _row(app, LIMITS_SOURCE_TITLE).endswith(UNAVAILABLE)
+        assert not any(line.startswith(LIMITS_SOURCE_TITLE) for line in _rows(app))
 
 
-def test_the_limits_source_is_read_as_a_declared_backend_field_not_probed() -> None:
-    """Rule 2, asserted on the field rather than left to the architecture sweep: absence is a
-    field that is `None`, and a host that wired nothing must be distinguishable from an object
-    that never had a `write`."""
+def test_the_limits_switches_are_read_as_a_declared_backend_field_not_probed() -> None:
+    """Rule 2, asserted on the field rather than left to the architecture sweep: the switches
+    are one declared mapping (ARCH-10), and a host that wired none holds an empty one rather
+    than an object that never had a `write`."""
     from dataclasses import fields
 
     from remote_agents.application.backend import Backend
 
     declared = {field.name for field in fields(Backend)}
-    assert "claude_limits_source" in declared
-    assert Backend(sessions=object(), projects=object()).claude_limits_source is None
+    assert "limits_sources" in declared
+    assert not ({"claude_limits_source", "cursor_limits_source"} & declared)
+    assert Backend(sessions=object(), projects=object()).limits_sources == {}
 
 
 # --- The resume-after-limit row ---------------------------------------------------------------
@@ -1340,7 +1417,7 @@ class FakeCursorLimitsSource:
 
 
 def _with_cursor_limits(context: TuiContext, port: object | None) -> TuiContext:
-    return replace(context, backend=replace(context.backend, cursor_limits_source=port))
+    return replace(context, backend=with_declared_limits(context.backend, cursor_agent=port))
 
 
 def _cursor_app(tmp_path: Path, port: object | None) -> RemoteAgentsTui:
@@ -1350,20 +1427,20 @@ def _cursor_app(tmp_path: Path, port: object | None) -> RemoteAgentsTui:
 
 async def _ask_cursor_limits(app: RemoteAgentsTui, pilot) -> asyncio.Task[None]:
     """Start the row's press as a task: its handler suspends on the modal until answered."""
-    from remote_agents.adapters.tui.screens.confirm import CursorLimitsConfirmModal
+    from remote_agents.adapters.tui.screens.confirm import LimitsConfirmModal
 
     screen = app.screen
     assert isinstance(screen, SettingsScreen)
-    asking = asyncio.create_task(screen.advance_cursor_limits_source())
+    asking = asyncio.create_task(screen.advance_declared_limits(ProfileId("cursor-agent")))
     await _until(
-        lambda: isinstance(app.screen, CursorLimitsConfirmModal),
+        lambda: isinstance(app.screen, LimitsConfirmModal),
         why="the Cursor limits row to raise its confirmation",
     )
     return asking
 
 
 async def test_the_cursor_limits_row_reads_off_on_a_default_config(tmp_path: Path) -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -1383,8 +1460,9 @@ async def test_turning_cursor_limits_on_asks_first_naming_the_call_and_the_token
 ) -> None:
     """Enter on the row, as the owner presses it: the question is raised from the screen's own
     handler (DEC-025/068), so the app still answers the next key, and nothing is written yet."""
-    from remote_agents.adapters.tui.screens.confirm import CursorLimitsConfirmModal
-    from remote_agents.application.limits_source import CURSOR_LIMITS_SOURCE_TITLE
+    from limits_words import CURSOR_LIMITS_SOURCE_TITLE
+
+    from remote_agents.adapters.tui.screens.confirm import LimitsConfirmModal
 
     port = FakeCursorLimitsSource()
     app = _cursor_app(tmp_path, port)
@@ -1403,7 +1481,7 @@ async def test_turning_cursor_limits_on_asks_first_naming_the_call_and_the_token
         dismissing: asyncio.Task[None] | None = None
         try:
             await _until(
-                lambda: isinstance(app.screen, CursorLimitsConfirmModal),
+                lambda: isinstance(app.screen, LimitsConfirmModal),
                 why="the row to raise the confirmation",
             )
             question = str(app.screen.query_one("#status").render())
@@ -1427,7 +1505,7 @@ async def test_turning_cursor_limits_on_asks_first_naming_the_call_and_the_token
 async def test_confirming_cursor_limits_writes_usage_api_once_and_redraws(
     tmp_path: Path,
 ) -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -1454,7 +1532,7 @@ async def test_confirming_cursor_limits_writes_usage_api_once_and_redraws(
 async def test_declining_cursor_limits_writes_nothing_and_leaves_the_row_off(
     tmp_path: Path,
 ) -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -1474,7 +1552,7 @@ async def test_declining_cursor_limits_writes_nothing_and_leaves_the_row_off(
 
 
 async def test_turning_cursor_limits_off_asks_nothing(tmp_path: Path) -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -1493,7 +1571,7 @@ async def test_turning_cursor_limits_off_asks_nothing(tmp_path: Path) -> None:
 
 
 async def test_a_refused_cursor_limits_write_reads_as_a_refusal(tmp_path: Path) -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -1512,43 +1590,29 @@ async def test_a_refused_cursor_limits_write_reads_as_a_refusal(tmp_path: Path) 
         assert CURSOR_LIMITS_SOURCE_TITLE in said and "still" in said.lower(), said
 
 
-async def test_an_unwired_cursor_limits_row_says_unavailable_and_its_press_does_nothing(
-    tmp_path: Path,
-) -> None:
-    from remote_agents.application.limits_source import CURSOR_LIMITS_SOURCE_TITLE
-    from remote_agents.application.remote_control_default import UNAVAILABLE
+async def test_a_host_with_no_cursor_switch_draws_no_row_for_it(tmp_path: Path) -> None:
+    from limits_words import CURSOR_LIMITS_SOURCE_TITLE
 
     app = _cursor_app(tmp_path, None)
     async with app.run_test() as pilot:
         await pilot.pause()
         await _open_settings(app, pilot)
 
-        assert _row(app, CURSOR_LIMITS_SOURCE_TITLE).endswith(UNAVAILABLE)
-        await _press_row(app, pilot, CURSOR_LIMITS_SOURCE_TITLE)
-        assert isinstance(app.screen, SettingsScreen)
-        assert _row(app, CURSOR_LIMITS_SOURCE_TITLE).endswith(UNAVAILABLE)
+        assert not any(line.startswith(CURSOR_LIMITS_SOURCE_TITLE) for line in _rows(app))
 
 
 def test_the_cursor_limits_confirmation_rests_on_cancel() -> None:
-    from remote_agents.adapters.tui.screens.confirm import CursorLimitsConfirmModal
+    from remote_agents.adapters.tui.screens.confirm import LimitsConfirmModal
 
-    assert CursorLimitsConfirmModal().initial_focus_is_mutating is False
-
-
-def test_the_cursor_limits_source_is_a_declared_backend_field() -> None:
-    from dataclasses import fields
-
-    from remote_agents.application.backend import Backend
-
-    assert "cursor_limits_source" in {field.name for field in fields(Backend)}
-    assert Backend(sessions=object(), projects=object()).cursor_limits_source is None
+    assert LimitsConfirmModal.for_spec(_spec("cursor-agent")).initial_focus_is_mutating is False
 
 
 def test_the_cursor_limits_words_cover_exactly_the_config_s_closed_set() -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         next_cursor_limits_source,
     )
+
     from remote_agents.config import CURSOR_LIMITS_SOURCES, DEFAULT_CURSOR_LIMITS_SOURCE
 
     assert set(CURSOR_LIMITS_SOURCE_LABELS) == set(CURSOR_LIMITS_SOURCES)
@@ -1563,7 +1627,7 @@ def test_the_cursor_limits_words_cover_exactly_the_config_s_closed_set() -> None
 
 
 def _with_opencode_limits(context: TuiContext, port: object | None) -> TuiContext:
-    return replace(context, backend=replace(context.backend, opencode_limits_source=port))
+    return replace(context, backend=with_declared_limits(context.backend, opencode=port))
 
 
 def _opencode_app(tmp_path: Path, port: object | None) -> RemoteAgentsTui:
@@ -1572,13 +1636,13 @@ def _opencode_app(tmp_path: Path, port: object | None) -> RemoteAgentsTui:
 
 
 async def _ask_opencode_limits(app: RemoteAgentsTui, pilot) -> asyncio.Task[None]:
-    from remote_agents.adapters.tui.screens.confirm import OpenCodeLimitsConfirmModal
+    from remote_agents.adapters.tui.screens.confirm import LimitsConfirmModal
 
     screen = app.screen
     assert isinstance(screen, SettingsScreen)
-    asking = asyncio.create_task(screen.advance_opencode_limits_source())
+    asking = asyncio.create_task(screen.advance_declared_limits(ProfileId("opencode")))
     await _until(
-        lambda: isinstance(app.screen, OpenCodeLimitsConfirmModal),
+        lambda: isinstance(app.screen, LimitsConfirmModal),
         why="the OpenCode limits row to raise its confirmation",
     )
     return asking
@@ -1587,11 +1651,12 @@ async def _ask_opencode_limits(app: RemoteAgentsTui, pilot) -> asyncio.Task[None
 async def test_turning_opencode_limits_on_asks_first_and_writes_usage_api_once(
     tmp_path: Path,
 ) -> None:
-    from remote_agents.adapters.tui.screens.confirm import OpenCodeLimitsConfirmModal
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         OPENCODE_LIMITS_SOURCE_LABELS,
         OPENCODE_LIMITS_SOURCE_TITLE,
     )
+
+    from remote_agents.adapters.tui.screens.confirm import LimitsConfirmModal
 
     port = FakeCursorLimitsSource()
     app = _opencode_app(tmp_path, port)
@@ -1614,11 +1679,11 @@ async def test_turning_opencode_limits_on_asks_first_and_writes_usage_api_once(
         assert _row(app, OPENCODE_LIMITS_SOURCE_TITLE).endswith(
             OPENCODE_LIMITS_SOURCE_LABELS["usage-api"]
         )
-        assert OpenCodeLimitsConfirmModal().initial_focus_is_mutating is False
+        assert LimitsConfirmModal.for_spec(_spec("opencode")).initial_focus_is_mutating is False
 
 
 async def test_turning_opencode_limits_off_asks_nothing(tmp_path: Path) -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         OPENCODE_LIMITS_SOURCE_LABELS,
         OPENCODE_LIMITS_SOURCE_TITLE,
     )
@@ -1637,10 +1702,11 @@ async def test_turning_opencode_limits_off_asks_nothing(tmp_path: Path) -> None:
 
 
 def test_the_opencode_limits_words_cover_the_closed_set() -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         OPENCODE_LIMITS_SOURCE_LABELS,
         next_opencode_limits_source,
     )
+
     from remote_agents.config import DEFAULT_OPENCODE_LIMITS_SOURCE, OPENCODE_LIMITS_SOURCES
 
     assert set(OPENCODE_LIMITS_SOURCE_LABELS) == set(OPENCODE_LIMITS_SOURCES)

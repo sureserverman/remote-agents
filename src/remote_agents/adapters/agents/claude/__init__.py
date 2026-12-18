@@ -7,7 +7,8 @@ from pathlib import Path
 
 from remote_agents.adapters.agents.claude.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.claude.limit_screen import LIMIT_SCREEN
-from remote_agents.adapters.agents.claude.limits_source import ClaudeLimitsSource
+from remote_agents.adapters.agents.claude.limits_source import LIMITS_SOURCE, ClaudeLimitsSource
+from remote_agents.adapters.agents.claude.remote_control_default import REMOTE_CONTROL_DEFAULT
 from remote_agents.adapters.agents.claude.sessions import ClaudeSessionCatalogue
 from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
 from remote_agents.adapters.agents.claude.usage_api import ClaudeUsageApiReader
@@ -87,6 +88,8 @@ def descriptor(
             limits_switch,
             home,
         ),
+        limits_source=LIMITS_SOURCE,
+        remote_control_default=REMOTE_CONTROL_DEFAULT,
         hooks="claude",
         activity=HOOK_LICENCE,
         # **Carried from 2.1.263, not measured** -- and the acceptance document

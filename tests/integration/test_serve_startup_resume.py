@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from owner_channels import bot_boundary, channels_over, served
 
 from remote_agents.adapters.agents.turn_markers import (
     FileConversationMarks,
@@ -152,7 +153,7 @@ class Rig:
 
         object.__setattr__(restart.resume, "run", spied)
         return ServiceComposition(
-            build_private_bot(7, 11),
+            channels_over(build_private_bot(7, 11)),
             self.terminal,
             ReconciliationService(self.store, locks=self.locks),
             restart_resume=restart,
@@ -177,7 +178,9 @@ class Rig:
             else:
                 await asyncio.wait_for(until.wait(), timeout=5.0)
 
-        await _serve_with_reconciliation(_SECRETS, composition, poll, 3600, **intervals)
+        await _serve_with_reconciliation(
+            served(composition, poll, secrets=_SECRETS), 3600, **intervals
+        )
 
     async def by_state(self, state: SessionState) -> list[SessionRecord]:
         return [record for record in await self.store.list() if record.state is state]
@@ -462,8 +465,16 @@ def test_the_bot_composition_wires_the_restart_pass_and_its_notice(tmp_path, mon
     composition, _paths, connection, ui = _composition(tmp_path, monkeypatch)
     try:
         assert composition.restart_resume is not None
-        assert composition.restart_notifier is composition.boundary.restart_notifier
         assert composition.restart_resume.notify is not None
+        # The notice reaches the bot's restart notifier through the channels, arguments intact.
+        told: list[tuple[object, int]] = []
+
+        async def notify(reports: object, unchecked: int) -> None:
+            told.append((reports, unchecked))
+
+        bot_boundary(composition).restart_notifier.notify = notify
+        asyncio.run(composition.restart_resume.notify((), 2))
+        assert told == [((), 2)]
     finally:
         connection.close()
         ui.close()
@@ -473,9 +484,10 @@ def test_only_the_bot_composition_builds_the_restart_pass() -> None:
     """One process resumes unattended (DEC-030): the local surface never builds or runs it."""
     src = Path(__file__).resolve().parents[2] / "src" / "remote_agents"
     allowed = {
-        "build_restart_resume": {"composition/service.py", "composition/telegram.py"},
+        "build_restart_resume": {"composition/service.py"},
         "InterruptedResumePass(": {"composition/service.py"},
-        "restart_resume=": {"composition/telegram.py"},
+        # `compose_service`, which only `serve` calls; the TUI composes `local_context`.
+        "restart_resume=": {"composition/service.py"},
     }
     for needle, files in allowed.items():
         found = {
@@ -508,7 +520,7 @@ async def test_the_bot_polls_while_the_pass_is_still_resuming(rig: Rig) -> None:
         release.set()
         await asyncio.sleep(0.05)
 
-    await _serve_with_reconciliation(_SECRETS, composition, poll, 3600)
+    await _serve_with_reconciliation(served(composition, poll, secrets=_SECRETS), 3600)
 
     assert polled_during_the_pass == [True]
     assert rig.events == ["resume pass returned"]
@@ -532,7 +544,7 @@ async def test_a_stop_during_the_pass_drains_it_and_keeps_every_intent(rig: Rig)
     async def poll(secrets: TelegramSecrets, boundary: PrivateBotBoundary) -> None:
         await entered.wait()  # SIGTERM arrives while the first resume is under way
 
-    await _serve_with_reconciliation(_SECRETS, composition, poll, 3600)
+    await _serve_with_reconciliation(served(composition, poll, secrets=_SECRETS), 3600)
 
     outcomes = await rig.outcomes.outcomes()
     assert sorted(outcomes) == sorted([str(first.session_id), str(second.session_id)])
@@ -587,3 +599,34 @@ async def test_a_started_mark_goes_when_its_session_ends_and_stays_while_it_live
     await rig.serve(rig.composition())
 
     assert rig.started.sessions() == (str(alive.session_id),)
+
+
+async def test_a_notice_still_held_when_the_restart_pass_ends_is_flushed_until_it_is_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The bot attaches moments after the restart pass starts, and a flood hold can outlast the
+    pass. Before channels the loop ran while the restart notifier held its notice; it now runs
+    while any channel holds one, and needs no other loop to finish its work. Red if the flush
+    stops when the pass returns."""
+    from types import SimpleNamespace
+
+    from owner_channels import recording_channels
+
+    from remote_agents.composition import service
+
+    monkeypatch.setattr(service, "_RESTART_NOTICE_POLL_SECONDS", 0.0)
+    held = 3
+
+    async def flush() -> None:
+        nonlocal held
+        held -= 1
+
+    composition = SimpleNamespace(
+        channels=recording_channels(flush=flush, holding=lambda: held > 0)
+    )
+    finished = asyncio.create_task(asyncio.sleep(0))
+    await finished
+
+    await asyncio.wait_for(service._flush_restart_notice(composition, finished), timeout=5)  # noqa: SLF001
+
+    assert held == 0, "the flush stopped while a notice was still held"

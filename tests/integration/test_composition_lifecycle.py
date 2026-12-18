@@ -6,6 +6,7 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from owner_channels import bot_boundary, channels_over, served
 
 from remote_agents.application.runtime import RuntimeCoordinator
 
@@ -169,17 +170,17 @@ def test_the_service_composition_gives_the_bot_a_durable_callback_store(
     finally:
         connection.close()
 
-    assert isinstance(composition.boundary.callbacks, SQLiteCallbackStateStore)
+    assert isinstance(bot_boundary(composition).callbacks, SQLiteCallbackStateStore)
     # Both halves of the durable pair, not just the one. `callbacks` and `anchors` are the
     # only two boundary fields that fall back to an in-memory store when the wiring is
     # dropped, and a fallback is silent — the suite stayed green with `anchors` deleted from
     # `bootstrap`, which is the restart defect back: a forgotten anchor sends a second live
     # view and leaves the first above it, still holding buttons that resolve.
-    assert isinstance(composition.boundary.anchors, SQLiteChatViewStore)
+    assert isinstance(bot_boundary(composition).anchors, SQLiteChatViewStore)
     # And the third silent fallback, added for the same reason the two above are pinned: the
     # standing notification each session owns is durable, so a restart amends the message
     # already in the chat instead of sending a second one beside it.
-    assert isinstance(composition.boundary.standing, SQLiteStandingNotificationStore)
+    assert isinstance(bot_boundary(composition).standing, SQLiteStandingNotificationStore)
 
 
 def test_the_service_composition_wires_the_limit_stop_watch(tmp_path, monkeypatch) -> None:
@@ -250,8 +251,17 @@ def test_the_service_composition_runs_the_binding_pass_and_tells_the_owner(
     binder = composition.thread_binder
     assert isinstance(binder, ThreadBinder)
     assert binder._hooks == {"codex": "codex"}
-    assert isinstance(composition.binding_notifier, BindingNotifier)
-    assert binder._notify == composition.binding_notifier.notify
+    # The binder tells the owner through the channels, and the bot's binding notifier takes it.
+    notifier = bot_boundary(composition).binding_notifier
+    assert isinstance(notifier, BindingNotifier)
+    told: list[object] = []
+
+    async def notify(record: object) -> None:
+        told.append(record)
+
+    notifier.notify = notify
+    asyncio.run(binder._notify("record"))
+    assert told == ["record"]
     # Each automatic typer waits on the permission pass, which waits on the binder first.
     ready = composition.permission_apply.wait_ready
     assert composition.permission_apply._bound == binder.wait_bound
@@ -259,7 +269,7 @@ def test_the_service_composition_runs_the_binding_pass_and_tells_the_owner(
     assert composition.schedule_pass._ready is not None
     assert composition.restart_resume.resume._ready == ready
     assert composition.limit_lift_watcher._resume._ready == ready
-    backend = composition.boundary.backend
+    backend = bot_boundary(composition).backend
     assert isinstance(backend.unbound_watch, UnboundWatch)
     assert backend.sessions._request_binding is not None
 
@@ -301,11 +311,18 @@ async def test_the_permission_pass_is_wired_beside_the_binder(tmp_path, monkeypa
     assert apply_pass._unbound is not None
     # The owner is told through the bot's own notifier, and a rollover's successor is left to
     # the rollover; the console learns from the store.
-    assert apply_pass._notify == composition.binding_notifier.notify_permissions
+    told: list[tuple[object, str]] = []
+
+    async def notify_permissions(record: object, reason: str) -> None:
+        told.append((record, reason))
+
+    bot_boundary(composition).binding_notifier.notify_permissions = notify_permissions
+    await apply_pass._notify("record", "refused")
+    assert told == [("record", "refused")]
     assert apply_pass._told_elsewhere is not None
     from remote_agents.application.permission_apply import PermissionFailureWatch
 
-    assert isinstance(composition.boundary.backend.permission_failures, PermissionFailureWatch)
+    assert isinstance(bot_boundary(composition).backend.permission_failures, PermissionFailureWatch)
 
 
 async def test_the_serve_loop_starts_the_permission_pass() -> None:
@@ -416,7 +433,7 @@ def test_the_service_composition_lets_the_bot_step_the_console_aside(tmp_path, m
     finally:
         connection.close()
 
-    launcher = composition.boundary.backend.sessions
+    launcher = bot_boundary(composition).backend.sessions
     assert launcher._hide_in_console is not None, "a phone stop cannot move the console"
     # The same file the local surface's composer takes, or the lock excludes nothing.
     assert (
@@ -680,10 +697,11 @@ def test_compose_backend_wires_the_stored_default_to_the_launches_it_governs(
 ):
     """The root connects Claude's stored default to the launches it decides, and to nothing else.
 
-    Three things, each of which has a failure mode worth naming. The mapping is keyed off the
-    **port's own** `profiles` declaration, so a provider id never has to be written down
-    outside its package (`test_a_provider_lives_in_one_package` refuses that, and caught it
-    here). The key set is exactly `claude`, so a codex launch cannot pick up a flag decided by
+    Three things, each of which has a failure mode worth naming. The mapping is keyed by the
+    profile id of each descriptor that declares a `remote_control_default` (ARCH-10), so a
+    provider id never has to be written down outside its package
+    (`test_a_provider_lives_in_one_package` refuses that). The key set is exactly `claude`,
+    so a codex launch cannot pick up a flag decided by
     a file that says nothing about codex. And it is the **same instance** the Settings rows
     draw from, so the row the owner pressed and the launch that reads it cannot be two readers
     of one file that disagree.
@@ -701,11 +719,19 @@ def test_compose_backend_wires_the_stored_default_to_the_launches_it_governs(
         backend = compose_backend(config, connection, paths)
 
         governed = backend.sessions._remote_control_defaults
-        assert set(governed) == backend.claude_remote_control_default.profiles, (
-            "the root must take the governed set from the port rather than naming a profile"
+        from remote_agents.adapters.agents.registry import provider_descriptors
+
+        declaring = {
+            d.profile_id for d in provider_descriptors() if d.remote_control_default is not None
+        }
+        assert set(governed) == declaring, (
+            "the root must take the governed set from the descriptors rather than naming a profile"
         )
         assert {str(profile) for profile in governed} == {"claude"}
-        assert governed[ProfileId("claude")] is backend.claude_remote_control_default, (
+        assert (
+            governed[ProfileId("claude")]
+            is backend.remote_control_defaults[ProfileId("claude")].port
+        ), (
             "the Settings row and the launch must read one instance, or a cached read can "
             "drift from a written one"
         )
@@ -838,7 +864,7 @@ def test_both_compositions_wire_hide_in_console_from_their_own_composers(
         )
         context = local_context(config, connection, paths)
 
-        assert composition.boundary.backend.sessions._hide_in_console is not None, (  # noqa: SLF001
+        assert bot_boundary(composition).backend.sessions._hide_in_console is not None, (  # noqa: SLF001
             "the bot lost its hide-only composer; a phone stop would leave the console "
             "a pane short until the next sync"
         )
@@ -881,7 +907,7 @@ def test_the_reconciler_and_the_backend_share_one_lock_map(composed_home, tmp_pa
             config, connection, paths, load_secrets(), ui_connection=_ui(paths)
         )
 
-        assert composition.boundary.backend.sessions._locks is composition.reconciler._locks, (  # noqa: SLF001
+        assert bot_boundary(composition).backend.sessions._locks is composition.reconciler._locks, (  # noqa: SLF001
             "the service and the reconciler hold different lock maps (DEC-030)"
         )
     finally:
@@ -925,8 +951,8 @@ def test_the_bot_is_offered_the_narrowed_profiles_not_the_domain_ones(
             config, connection, paths, load_secrets(), ui_connection=_ui(paths)
         )
 
-        assert composition.boundary.profiles, "the wizard was offered no profiles at all"
-        for profile in composition.boundary.profiles:
+        assert bot_boundary(composition).profiles, "the wizard was offered no profiles at all"
+        for profile in bot_boundary(composition).profiles:
             assert isinstance(profile, ProfileAvailability), (
                 "the bot was handed the domain ProfileCompatibility rather than the one "
                 "narrowing both surfaces share -- see Backend.profiles"
@@ -1280,18 +1306,25 @@ async def test_service_shutdown_reports_usage_closed_within_the_bounded_timeout(
         boundary = build_private_bot(
             7, 11, backend=backend_for(close_usage_readers=close_usage_readers)
         )
-        return ServiceComposition(boundary, _Terminal(), ReconciliationService(store))
+        return ServiceComposition(
+            channels_over(boundary),
+            _Terminal(),
+            ReconciliationService(store),
+            backend=boundary.backend,
+        )
 
     connection = open_database(tmp_path / "sessions.sqlite3")
     try:
         store = SQLiteSessionStore(connection)
         secrets = TelegramSecrets("token", 7, 11)
-        await _serve_with_reconciliation(secrets, composition(close), poll, 3600)
+        await _serve_with_reconciliation(served(composition(close), poll, secrets=secrets), 3600)
         assert events == ["polling", "usage-closed"]
 
         monkeypatch.setattr(service_module, "CLOSE_TIMEOUT_SECONDS", 0.05)
         await asyncio.wait_for(
-            _serve_with_reconciliation(secrets, composition(hanging_close), poll, 3600),
+            _serve_with_reconciliation(
+                served(composition(hanging_close), poll, secrets=secrets), 3600
+            ),
             timeout=5,
         )
     finally:
@@ -1422,14 +1455,14 @@ async def test_a_composition_predating_the_limits_watch_still_constructs(tmp_pat
     """The fourth loop is additive: every composition written before it keeps working.
 
     `ServiceComposition` is constructed positionally in places, so a field added anywhere but
-    the end with anything but a default would break callers that never mentioned it — which is
-    the rule `trust_notifier`'s own note records, applied again. This asserts it on the shape
-    rather than on the convention: the three positional arguments every composition has always
-    passed still build one, and the new field answers `None`.
+    the end with anything but a default would break callers that never mentioned it. This
+    asserts it on the shape rather than on the convention: the three positional arguments every
+    composition has always passed still build one, and with no notifier there is no watch to
+    clock.
 
-    `None` is also the production answer on a host whose providers publish no limits, so this
-    is not only a compatibility check — it is the no-watch path (DEC-097 is bot-only, and
-    `Backend.limits` is what the boundary gates on).
+    No early-reset watch is also the production answer on a host whose providers publish no
+    limits, so this is not only a compatibility check — it is the no-watch path (DEC-097 is
+    bot-only, and `Backend.limits` is what the boundary gates on).
     """
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
@@ -1440,14 +1473,15 @@ async def test_a_composition_predating_the_limits_watch_still_constructs(tmp_pat
     connection = open_database(tmp_path / "sessions.sqlite3")
     try:
         composition = ServiceComposition(
-            build_private_bot(7, 11),
+            channels_over(build_private_bot(7, 11)),
             FakeTerminal(),  # type: ignore[arg-type]
             ReconciliationService(SQLiteSessionStore(connection)),
         )
-        assert composition.limit_reset_notifier is None
-        # The field it was placed after, still where it was: the ordering argument is only
-        # worth anything if nothing shifted underneath it.
-        assert composition.trust_notifier is None
+        # The watches moved into the channel (ARCH-08): a bot built with no limits read and no
+        # trust store offers neither, and a composition naming no backend has none.
+        names = {watch.name for watch in composition.channels.watches()}
+        assert not names & {"trust", "early reset"}, names
+        assert composition.backend is None
     finally:
         connection.close()
 
@@ -1498,11 +1532,12 @@ def _held_launch_composition(store, locks, held: asyncio.Event, started: asyncio
     schedule_pass = _SchedulePass()
     boundary = build_private_bot(7, 11, backend=backend_for())
     composition = ServiceComposition(
-        boundary,
+        channels_over(boundary),
         terminal,
         ReconciliationService(store),
         schedule_pass=schedule_pass,
         drain=locks.drain,
+        backend=boundary.backend,
     )
     return composition, schedule_pass
 
@@ -1534,7 +1569,7 @@ async def test_shutdown_finishes_an_operation_in_flight_before_cancelling_the_pa
         with caplog.at_level("DEBUG", logger=service_module.__name__):
             await asyncio.wait_for(
                 _serve_with_reconciliation(
-                    TelegramSecrets("token", 7, 11), composition, poll, 3600
+                    served(composition, poll, secrets=TelegramSecrets("token", 7, 11)), 3600
                 ),
                 timeout=5,
             )
@@ -1574,7 +1609,7 @@ async def test_shutdown_abandons_a_wedged_operation_after_the_drain_bound(
         with caplog.at_level("WARNING", logger=service_module.__name__):
             await asyncio.wait_for(
                 _serve_with_reconciliation(
-                    TelegramSecrets("token", 7, 11), composition, poll, 3600
+                    served(composition, poll, secrets=TelegramSecrets("token", 7, 11)), 3600
                 ),
                 timeout=5,
             )
@@ -1631,7 +1666,7 @@ async def test_shutdown_abandons_an_enable_holding_the_codex_lock_after_the_drai
         toggles = HostRemoteControlService(_WedgedControl(), store, locks, guard=lock)
         terminal = _Terminal()
         composition = ServiceComposition(
-            build_private_bot(7, 11, backend=backend_for()),
+            channels_over(build_private_bot(7, 11, backend=backend_for())),
             terminal,
             ReconciliationService(store),
             drain=locks.drain,
@@ -1651,7 +1686,7 @@ async def test_shutdown_abandons_an_enable_holding_the_codex_lock_after_the_drai
         with caplog.at_level("WARNING", logger=service_module.__name__):
             await asyncio.wait_for(
                 _serve_with_reconciliation(
-                    TelegramSecrets("token", 7, 11), composition, poll, 3600
+                    served(composition, poll, secrets=TelegramSecrets("token", 7, 11)), 3600
                 ),
                 timeout=5,
             )
@@ -1698,7 +1733,12 @@ async def test_a_reconciliation_pass_sweeps_the_ended_sessions_usage_records(
         for sweep in (forget, failing, None):
             boundary = build_private_bot(7, 11, backend=backend_for(forget_usage_records=sweep))
             await _reconcile_quietly(
-                ServiceComposition(boundary, _Terminal(), ReconciliationService(store))
+                ServiceComposition(
+                    channels_over(boundary),
+                    _Terminal(),
+                    ReconciliationService(store),
+                    backend=boundary.backend,
+                )
             )
         # Once for the sweep that works; the failing one is logged, never raised; `None` skips.
         assert swept == ["swept"]
@@ -1748,7 +1788,7 @@ def test_the_bot_composition_wires_the_screen_check_pass(tmp_path: Path, monkeyp
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.adapters.sqlite.migrations import MIGRATIONS
     from remote_agents.adapters.tmux.screen_check import JsonScreenCheckLedger, TmuxScreenChecker
-    from remote_agents.application.screen_checks import ScreenCheckPass
+    from remote_agents.application.screen_checks import ScreenCheckAlert, ScreenCheckPass
     from remote_agents.bootstrap import _private_boundary
     from remote_agents.config import AppConfig, load_secrets
     from remote_agents.production import ProductionPaths
@@ -1782,6 +1822,251 @@ def test_the_bot_composition_wires_the_screen_check_pass(tmp_path: Path, monkeyp
     assert isinstance(checks._ledger, JsonScreenCheckLedger)
     assert checks._ledger._path == paths.state_directory / "screen-checks.json"
     assert checks._own_version == __version__
-    notifier = composition.boundary.screen_check_notifier
-    assert composition.screen_check_notifier is notifier
-    assert checks._notify == notifier.notify and checks._resolve == notifier.resolve
+    notifier = bot_boundary(composition).screen_check_notifier
+    told: list[tuple[str, object]] = []
+
+    async def notify(alert: object) -> None:
+        told.append(("notify", alert))
+
+    async def resolve(profile: str) -> None:
+        told.append(("resolve", profile))
+
+    notifier.notify, notifier.resolve = notify, resolve
+    alert = object.__new__(ScreenCheckAlert)
+    asyncio.run(checks._notify(alert))
+    asyncio.run(checks._resolve("codex"))
+    assert told == [("notify", alert), ("resolve", "codex")]
+
+
+def _compose_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """What `serve` composes over, on a temporary home: config, both stores, paths, secrets."""
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+    from remote_agents.config import AppConfig, load_secrets
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.setenv("REMOTE_AGENTS_TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_USER_ID", "7")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_CHAT_ID", "11")
+    home = tmp_path / "home"
+    paths = ProductionPaths.for_home(home)
+    paths.ensure_directories()
+    (home / "dev").mkdir()
+    config = AppConfig(home / "dev", home / "registry.yaml", paths.database_path, 40, 10, 30)
+    connection = open_database(paths.database_path, migrations=MIGRATIONS)
+    return config, connection, paths, _ui(paths), load_secrets()
+
+
+def _count_calls(monkeypatch: pytest.MonkeyPatch, module: object, name: str) -> list:
+    """Wrap `module.name` so each call's result is recorded; the wrapped thing still runs."""
+    made: list = []
+    real = getattr(module, name)
+
+    def counting(*args, **kwargs):
+        made.append(real(*args, **kwargs))
+        return made[-1]
+
+    monkeypatch.setattr(module, name, counting)
+    return made
+
+
+def test_compose_service_builds_one_backend_and_hands_it_to_every_channel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ARCH-08, DEC-046: the engine composes the one `Backend`, and every channel builder is
+    handed that object. Red if a builder, or the engine, composes a second one."""
+    from owner_channels import RecordingChannel
+
+    from remote_agents.composition import service, telegram
+
+    config, connection, paths, ui, secrets = _compose_inputs(tmp_path, monkeypatch)
+    built = _count_calls(monkeypatch, service, "compose_backend")
+    # A builder that composed its own would reach `compose_backend` through its module.
+    monkeypatch.setattr(
+        telegram,
+        "compose_backend",
+        lambda *a, **k: pytest.fail("a builder composed a backend"),
+        raising=False,
+    )
+    seen: list = []
+
+    def recording(parts):
+        seen.append(parts)
+        return RecordingChannel()
+
+    try:
+        composition = service.compose_service(
+            config,
+            connection,
+            paths,
+            ui_connection=ui,
+            channels=(recording, telegram.telegram_channel(secrets), recording),
+        )
+    finally:
+        connection.close()
+
+    assert len(built) == 1, f"compose_backend ran {len(built)} times"
+    assert [parts.backend for parts in seen] == [built[0], built[0]]
+    assert all(parts.backend is built[0] for parts in seen)
+    assert composition.backend is built[0]
+    assert composition.channels.channels[1].boundary.backend is built[0]
+    assert len(composition.channels.channels) == 3
+
+
+def test_the_bot_composition_is_compose_service_with_the_telegram_builder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_private_boundary` is a thin caller: what it returns is what `compose_service` returns
+    for the one Telegram builder, and nothing is composed beside it."""
+    from remote_agents.composition import telegram
+    from remote_agents.config import TelegramSecrets
+
+    calls: list = []
+    composed = object()
+
+    def spy(config, connection, paths, *, ui_connection, channels):
+        calls.append((config, connection, paths, ui_connection, tuple(channels)))
+        return composed
+
+    monkeypatch.setattr(telegram, "compose_service", spy)
+
+    result = telegram._private_boundary(  # noqa: SLF001
+        "config", "connection", "paths", TelegramSecrets("t", 7, 11), ui_connection="ui"
+    )
+
+    assert result is composed
+    assert len(calls) == 1
+    assert calls[0][:4] == ("config", "connection", "paths", "ui")
+    assert len(calls[0][4]) == 1, "the bot composition wires exactly one channel builder"
+
+
+@pytest.mark.parametrize("name", ["SQLiteSessionStore", "SessionLocks", "PromptRelay"])
+def test_the_engine_builds_the_store_the_locks_and_the_relay_once(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One session store, one lock map, one relay for the whole composition: two lock maps
+    would type-check and fix nothing (the reconciler and the service would not share a gate),
+    and a channel that built its own relay would queue into a queue nothing drains."""
+    from remote_agents.composition import service, telegram
+
+    config, connection, paths, ui, secrets = _compose_inputs(tmp_path, monkeypatch)
+    made = _count_calls(monkeypatch, service, name)
+    if hasattr(telegram, name):
+        monkeypatch.setattr(
+            telegram, name, lambda *a, **k: pytest.fail(f"the Telegram builder built a {name}")
+        )
+    try:
+        telegram._private_boundary(  # noqa: SLF001
+            config, connection, paths, secrets, ui_connection=ui
+        )
+    finally:
+        connection.close()
+
+    assert len(made) == 1, f"{name} was built {len(made)} times"
+
+
+def test_what_composition_wires_into_each_backend_field_meets_its_annotation(
+    composed_home, tmp_path, monkeypatch
+) -> None:
+    """ARCH-09: the project runs no type checker, so this is what holds each annotation to
+    the wiring. For the `Backend` `serve` composes and the one the console composes, each
+    field that names one class and is not `None` holds an instance of it, or, for a protocol,
+    something with every member it declares. Red if a field is annotated with a type its
+    wiring does not meet. Presence of members only: neither a signature nor sync against
+    async is compared."""
+    from backend_types import backend_hints, meets, named_class
+
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.bootstrap import local_context
+    from remote_agents.composition.service import compose_service
+    from remote_agents.config import load_config
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.delenv("TMUX", raising=False)
+    paths = ProductionPaths.for_home(composed_home)
+    config = load_config(_config_file(composed_home, paths))
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    hints = backend_hints()
+    try:
+        backends = {
+            "serve": compose_service(
+                config, connection, paths, ui_connection=_ui(paths), channels=()
+            ).backend,
+            "console": local_context(config, connection, paths).backend,
+        }
+        checked: dict[str, int] = {}
+        wrong = []
+        for where, backend in backends.items():
+            checked[where] = 0
+            for name, hint in hints.items():
+                cls = named_class(hint)
+                value = getattr(backend, name)
+                if cls is None or value is None:
+                    continue
+                checked[where] += 1
+                if not meets(value, cls):
+                    wrong.append(
+                        f"{where}: {name} holds {type(value).__name__}, not {cls.__name__}"
+                    )
+    finally:
+        connection.close()
+
+    assert wrong == []
+    # Every field that names one of this project's classes is wired on this home, in both
+    # processes; one left `None` would go unchecked, so the count is exact rather than a floor.
+    # Sixteen: the fifteen ARCH-09 typed and `permission_presets`, typed before it.
+    named = sum(1 for hint in hints.values() if named_class(hint) is not None)
+    assert named == 16
+    assert checked == {"serve": named, "console": named}
+
+
+async def test_the_backend_carries_each_declared_setting_over_the_file_its_reader_reads(
+    composed_home, tmp_path, monkeypatch
+) -> None:
+    """ARCH-10: `Backend.limits_sources` holds one setting per descriptor that declares a
+    limits switch, keyed by profile id in registry order, and `remote_control_defaults` holds
+    Claude's. Each limits port writes the key the selectors read on every pass: a value written
+    through the row is what `config.read_*_limits_source` reads back. Red if the port writes
+    another file or key."""
+    from remote_agents import config as config_module
+    from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.bootstrap import local_context
+    from remote_agents.config import load_config
+    from remote_agents.domain.models import ProfileId
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.delenv("TMUX", raising=False)
+    paths = ProductionPaths.for_home(composed_home)
+    config = load_config(_config_file(composed_home, paths))
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        backend = local_context(config, connection, paths).backend
+    finally:
+        connection.close()
+
+    declaring = [d.profile_id for d in provider_descriptors() if d.limits_source is not None]
+    assert list(backend.limits_sources) == declaring
+    assert [str(p) for p in declaring] == ["claude", "opencode", "cursor-agent"]
+    specs = {d.profile_id: d.limits_source for d in provider_descriptors()}
+    for profile_id, setting in backend.limits_sources.items():
+        assert setting.profile_id == profile_id
+        assert setting.spec == specs[profile_id]
+    for profile_id, setting in backend.limits_sources.items():
+        spec = setting.spec
+        other = next(value for value in spec.cycle if value != spec.default)
+        assert await setting.port.read() == spec.default
+        await setting.port.write(other)
+        reader = getattr(config_module, f"read_{spec.config_key}")
+        assert reader(config.path) == other, (
+            f"{profile_id}: the port wrote somewhere the config reader does not look"
+        )
+        await setting.port.write(spec.default)
+        assert await setting.port.read() == spec.default
+
+    assert list(backend.remote_control_defaults) == [ProfileId("claude")]
+    claude_default = backend.remote_control_defaults[ProfileId("claude")]
+    assert claude_default.title == "Claude Remote Control"
+    assert backend.sessions._remote_control_defaults[ProfileId("claude")] is claude_default.port, (
+        "the Settings row and the launch must read one instance"
+    )

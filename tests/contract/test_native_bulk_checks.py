@@ -20,6 +20,7 @@ from uuid import uuid4
 import pytest
 from native_checks import NativeChecks
 from native_run_report import finalize
+from owner_channels import channels_over
 
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.tmux.runtime import TmuxTerminal
@@ -316,7 +317,7 @@ def bulk_case(monkeypatch, tmp_path):
         return module._Harness(
             backend,
             terminal,
-            ServiceComposition(None, terminal, None),
+            ServiceComposition(channels_over(None), terminal, None),
             SimpleNamespace(paths={project: repo}),
             [],
             binder,

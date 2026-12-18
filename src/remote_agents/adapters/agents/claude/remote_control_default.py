@@ -41,8 +41,8 @@ from remote_agents.adapters.agents.hook_settings import (
     read_settings_document,
     set_settings_key,
 )
-from remote_agents.domain.models import ProfileId
 from remote_agents.domain.remote_control import RemoteControlDefault
+from remote_agents.ports.provider_descriptor import RemoteControlDefaultSpec
 
 _LOG = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ class ClaudeRemoteControlDefault:
     """Read and write `remoteControlAtStartup` in the settings file `claude` reads at startup.
 
     **Takes the file, and does not work out where it is.** Resolving it lives with
-    `registry.claude_remote_control_default`, beside `default_settings_path`, which is where this
+    `registry.remote_control_defaults`, beside `default_settings_path`, which is where this
     project already decides where each agent keeps its configuration -- and it has to be there
     rather than here, because a vertical importing the registry to ask is a cycle: the registry
     imports the vertical (it is the only module allowed to). The first version of this class did
@@ -75,20 +75,6 @@ class ClaudeRemoteControlDefault:
 
     What is left here is the part that is genuinely Claude's: the key's name, the two values its
     schema accepts, and what their absence means.
-    """
-
-    profiles = frozenset({ProfileId("claude")})
-    """Which launches this stored default governs, declared by the provider that owns it.
-
-    Read by the composition root to wire `SessionService.launch`. **Declared here rather than
-    named there**, on `ClaudeUsageReader.profiles`'s precedent and for the same two reasons: a
-    profile id outside its own provider package is exactly what
-    `test_a_provider_lives_in_one_package` refuses, and the question "which agents does
-    `remoteControlAtStartup` decide for" is Claude's to answer, not the root's.
-
-    A frozenset because the answer has been plural before: while `claude-remote` existed, this
-    key governed both ids -- the same binary under two curated names. It is one now, and the
-    type is what let that change without touching the caller.
     """
 
     def __init__(self, settings_path: Path) -> None:
@@ -154,3 +140,13 @@ class ClaudeRemoteControlDefault:
             f"{value!r} is not a Remote Control default this project can store -- "
             f"one of {[member.value for member in RemoteControlDefault]}"
         )
+
+
+#: Claude's stored default as both Settings screens draw it (ARCH-10). Named for the provider,
+#: as the host-level row is: the screen carries this row and Codex's side by side, and a bare
+#: "Remote Control" names neither. The port is built over the settings file the registry
+#: resolves for this provider.
+REMOTE_CONTROL_DEFAULT = RemoteControlDefaultSpec(
+    title="Claude Remote Control",
+    port=ClaudeRemoteControlDefault,
+)

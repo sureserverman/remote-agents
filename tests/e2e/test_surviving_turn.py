@@ -26,6 +26,7 @@ from uuid import uuid4
 
 import fake_codex_screens
 import pytest
+from owner_channels import channels_over, served
 
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.agents.turn_markers import (
@@ -185,7 +186,7 @@ class Rig:
             stopping=lambda: locks.draining,
         )
         return ServiceComposition(
-            build_private_bot(7, 11),
+            channels_over(build_private_bot(7, 11)),
             self.terminal,
             ReconciliationService(self.store, locks=locks),
             restart_resume=restart,
@@ -198,7 +199,7 @@ class Rig:
             while not until() and asyncio.get_running_loop().time() < deadline:
                 await asyncio.sleep(0.1)
 
-        await _serve_with_reconciliation(_SECRETS, self.composition(), poll, 3600)
+        await _serve_with_reconciliation(served(self.composition(), poll, secrets=_SECRETS), 3600)
 
     async def kill_server(self) -> None:
         """Kill the server and wait until it is gone (see `test_terminal_restart_resume`)."""

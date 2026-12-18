@@ -26,6 +26,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from owner_channels import recording_channels
 
 from remote_agents.adapters.agents.activity_spool import spool_agent_event
 from remote_agents.adapters.agents.hook_licences import hook_licence
@@ -189,9 +190,8 @@ class Rig:
         )
         self.composition = SimpleNamespace(
             prompt_relay=self.relay,
-            relay_notice_flush=None,
             relay_rechecks={},
-            relay_announcer=None,
+            channels=recording_channels(),
         )
 
     def hook(self, pane: Pane, event: str, *, reason=None, turn=None, agent=None) -> None:
@@ -308,7 +308,7 @@ async def test_an_owner_draft_in_the_finished_pane_gets_nothing_typed_onto_it(ri
     async def announce(session_id, result):
         told.append((session_id, result.outcome, result.reason))
 
-    rig.composition.relay_announcer = announce
+    rig.composition.channels = recording_channels(announce=announce)
     rig.hook(a, "UserPromptSubmit", turn=1)
     assert (await rig.relay.submit(a.session_id, "queued")).outcome is RelayOutcome.QUEUED
     await rig.finish_screen(a)

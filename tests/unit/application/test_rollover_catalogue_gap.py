@@ -25,7 +25,7 @@ from remote_agents.application.rollover_destinations import (
     DestinationRefused,
     RolloverDestinations,
 )
-from remote_agents.composition import backend, telegram
+from remote_agents.composition import backend, service
 from remote_agents.composition.backend import ProjectCatalogueProvider
 from remote_agents.composition.service import CatalogueGap, build_rollover_pass
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId, SessionState
@@ -181,7 +181,7 @@ async def test_the_rollover_pass_itself_closes_the_gap(tmp_path: Path) -> None:
 
 
 def test_the_service_hands_the_pass_its_catalogue() -> None:
-    tree = ast.parse(inspect.getsource(telegram))
+    tree = ast.parse(inspect.getsource(service))
     calls = [
         node
         for node in ast.walk(tree)

@@ -572,8 +572,13 @@ def test_the_backend_capability_set_is_read_from_the_dataclass() -> None:
     # details say whether a paired phone can reach the session.
     # Thirty-four since `pane_reconnect` joined them (the same plan, Task 3.5): both details
     # offer to reopen a stuck pane.
-    assert len(fields) == 34, (
-        f"`Backend` now declares {len(fields)} fields, not 34. That is fine — but it widens "
+    # Thirty-six since `limits_sources` and `remote_control_defaults` joined them
+    # (pluggable-frontends Sub-plan 2, Task 2.4, ARCH-10): each provider's declared settings,
+    # keyed by profile id.
+    # Thirty-two since the four provider-named fields they replace left (the same sub-plan,
+    # Task 3.4): `claude_remote_control_default` and the three `*_limits_source` ports.
+    assert len(fields) == 32, (
+        f"`Backend` now declares {len(fields)} fields, not 32. That is fine — but it widens "
         "what Rule 2 forbids probing for, so confirm the new field is a capability an adapter "
         "should read as a declared field rather than discover."
     )

@@ -5,7 +5,13 @@ from dataclasses import replace
 from html import escape as escape_html
 
 import pytest
-from backends import FakeHostRemoteControl, SessionUseCaseDouble, backend_for
+from backends import (
+    FakeHostRemoteControl,
+    SessionUseCaseDouble,
+    backend_for,
+    declared_limits,
+    declared_remote_defaults,
+)
 from fake_telegram import FakeChat
 
 from remote_agents.adapters.telegram.presenters import unpadded
@@ -38,7 +44,7 @@ class FakeClaudeDefault:
     """A scripted `ports.remote_control_default.RemoteControlDefaultPort`.
 
     Shaped like the port rather than like the Claude adapter beneath it, because that is what
-    `Backend.claude_remote_control_default` carries and all a surface may assume. It keeps the
+    an entry of `Backend.remote_control_defaults` carries and all a surface may assume. It keeps the
     port's two observable contracts -- a read answers a state and never raises, a write lands
     where the next read will see it -- so a screen exercising this fake exercises the real
     shape, and it records its calls in order so a test can tell a read from a write.
@@ -81,16 +87,17 @@ class _NoSessions(SessionUseCaseDouble):
 def _bot(claude: object | None, codex: object | None) -> PrivateBotBoundary:
     """A boundary wired with exactly the two capabilities this screen renders.
 
-    `claude_remote_control_default` arrives through `replace` rather than through
-    `backend_for`. That was once because the helper had no parameter for it and editing shared
-    support belonged to another task; since 2026-09-15 it has one, and this call is simply not
-    worth rewriting -- a field set on the frozen dataclass afterwards is the same composition
-    either way. New call sites should prefer the parameter.
+    Claude's stored default arrives through `replace` rather than through `backend_for`, as
+    the one entry of `remote_control_defaults` (ARCH-10). A field set on the frozen dataclass
+    afterwards is the same composition either way; new call sites should prefer the
+    parameter.
     """
     bot = build_private_bot(
         OWNER, CHAT, backend=backend_for(sessions=_NoSessions(), host_remote_control=codex)
     )
-    bot.backend = replace(bot.backend, claude_remote_control_default=claude)
+    bot.backend = replace(
+        bot.backend, remote_control_defaults=declared_remote_defaults(claude=claude)
+    )
     return bot
 
 
@@ -298,17 +305,15 @@ async def test_the_codex_row_reaches_the_daemon_and_leaves_claude_alone() -> Non
     assert claude.value is RemoteControlDefault.ON
 
 
-async def test_a_composition_with_no_claude_port_says_so_rather_than_hiding_the_row() -> None:
-    """DEC-061/067: a declared absence is a reading, and the honest one has to be visible.
-
-    Stated in the screen's text rather than as a button, because Telegram has no disabled
-    button and a pressable row that answers "unavailable" is a worse answer than a sentence.
-    What must not happen is the row simply not being there -- an owner cannot tell a missing
-    capability from a missing feature.
+async def test_a_host_that_declared_no_stored_default_draws_no_row_for_one() -> None:
+    """ARCH-10: the rows are what the verticals declare and composition wires, and composition
+    wires every declaration. So an empty `remote_control_defaults` is a host where no provider
+    has a stored default -- as Codex has never had one -- and the screen draws no row and no
+    "unavailable" line for it. The host row, a capability of its own, is unaffected.
     """
     screen = await _bot(None, FakeHostRemoteControl(HostConnection.DISABLED)).settings.remote()
 
-    assert f"{REMOTE_CONTROL_DEFAULT_TITLE} is unavailable." in screen.text, screen.text
+    assert REMOTE_CONTROL_DEFAULT_TITLE not in screen.text, screen.text
     assert not any(label.startswith(REMOTE_CONTROL_DEFAULT_TITLE) for label in _labels(screen)), (
         _labels(screen)
     )
@@ -328,7 +333,7 @@ async def test_a_composition_with_no_codex_control_says_so_rather_than_hiding_th
 async def test_a_host_that_wired_neither_row_still_draws_a_screen() -> None:
     screen = await _bot(None, None).settings.remote()
 
-    assert f"{REMOTE_CONTROL_DEFAULT_TITLE} is unavailable." in screen.text
+    assert REMOTE_CONTROL_DEFAULT_TITLE not in screen.text
     assert f"{HOST_REMOTE_CONTROL_TITLE} is unavailable." in screen.text
 
 
@@ -430,14 +435,14 @@ def _bot_with_limits_source(
     claude: object | None, codex: object | None, source: object | None
 ) -> PrivateBotBoundary:
     bot = _bot(claude, codex)
-    bot.backend = replace(bot.backend, claude_limits_source=source)
+    bot.backend = replace(bot.backend, limits_sources=declared_limits(claude=source))
     return bot
 
 
 async def _press_limits_source(bot: PrivateBotBoundary, screen) -> dict[str, object]:
     """One whole owner press of the limits-source row, token and all -- driven through the
     registry, because the token *is* the idempotency key."""
-    from remote_agents.application.limits_source import LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_TITLE
 
     token = _token(screen, _row_label(screen, LIMITS_SOURCE_TITLE))
     bot.callbacks.bind_pending(CHAT, 1)
@@ -461,7 +466,7 @@ async def test_the_root_lists_only_available_groups_without_reading_their_ports(
 
 
 async def test_the_limits_source_row_reads_the_value_it_currently_has() -> None:
-    from remote_agents.application.limits_source import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
 
     source = FakeLimitsSource("usage-api")
 
@@ -474,7 +479,7 @@ async def test_the_limits_source_row_reads_the_value_it_currently_has() -> None:
 
 
 async def test_pressing_the_limits_source_row_advances_by_one_and_reads_it_back() -> None:
-    from remote_agents.application.limits_source import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
 
     source = FakeLimitsSource("status-line")
     bot = _bot_with_limits_source(None, None, source)
@@ -506,7 +511,7 @@ async def test_two_presses_return_the_limits_source_to_where_it_started() -> Non
 async def test_a_redelivered_limits_source_callback_does_not_advance_twice() -> None:
     """`mutation=True`: the press writes, so a Telegram retry of the same callback must be
     answered with "already run" rather than with a second step round the cycle."""
-    from remote_agents.application.limits_source import LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_TITLE
 
     source = FakeLimitsSource("status-line")
     bot = _bot_with_limits_source(None, None, source)
@@ -526,7 +531,7 @@ async def test_a_redelivered_limits_source_callback_does_not_advance_twice() -> 
 async def test_a_refused_limits_source_write_says_so_rather_than_redrawing_an_unchanged_row() -> (
     None
 ):
-    from remote_agents.application.limits_source import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
 
     source = FakeLimitsSource("status-line", refuse=True)
     bot = _bot_with_limits_source(None, None, source)
@@ -541,15 +546,15 @@ async def test_a_refused_limits_source_write_says_so_rather_than_redrawing_an_un
     assert LIMITS_SOURCE_LABELS["status-line"] in said, said
 
 
-async def test_a_composition_with_no_limits_source_says_so_rather_than_hiding_the_row() -> None:
-    """DEC-061/067: a vanished row leaves the owner unable to tell a capability this host
-    lacks from a feature this bot lost."""
-    from remote_agents.application.limits_source import LIMITS_SOURCE_TITLE
+async def test_a_host_that_declared_no_limits_switch_draws_no_row_for_one() -> None:
+    """ARCH-10: an empty `limits_sources` is a host where no provider declares a switch, as
+    Codex never has; the group draws no row and no "unavailable" line for it."""
+    from limits_words import LIMITS_SOURCE_TITLE
 
     screen = await _bot_with_limits_source(FakeClaudeDefault(), None, None).settings.limits()
 
-    assert LIMITS_SOURCE_TITLE not in _labels(screen)
-    assert f"{LIMITS_SOURCE_TITLE} is unavailable." in screen.text
+    assert LIMITS_SOURCE_TITLE not in screen.text
+    assert not any(label.startswith(LIMITS_SOURCE_TITLE) for label in _labels(screen))
 
 
 async def test_the_bot_settings_screen_carries_no_terminal_preference() -> None:
@@ -745,7 +750,7 @@ async def test_a_composition_with_no_resume_setting_says_so_rather_than_hiding_t
 
 def _bot_with_cursor_limits(source: object | None) -> PrivateBotBoundary:
     bot = _bot(None, None)
-    bot.backend = replace(bot.backend, cursor_limits_source=source)
+    bot.backend = replace(bot.backend, limits_sources=declared_limits(cursor_agent=source))
     return bot
 
 
@@ -767,7 +772,7 @@ async def _press(bot: PrivateBotBoundary, screen, label: str, action: str) -> di
 
 
 async def test_the_cursor_limits_row_reads_off_by_default() -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -784,7 +789,7 @@ async def test_the_cursor_limits_row_reads_off_by_default() -> None:
 
 async def test_pressing_the_cursor_limits_row_while_off_asks_and_writes_nothing() -> None:
     """The question names the outbound call and the local login token, before anything lands."""
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_CONFIRM_LABEL,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -807,7 +812,7 @@ async def test_pressing_the_cursor_limits_row_while_off_asks_and_writes_nothing(
 
 
 async def test_confirming_cursor_limits_writes_usage_api_and_reads_it_back() -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_CONFIRM_LABEL,
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
@@ -833,7 +838,7 @@ async def test_confirming_cursor_limits_writes_usage_api_and_reads_it_back() -> 
 
 
 async def test_a_redelivered_cursor_limits_confirmation_does_not_run_twice() -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_CONFIRM_LABEL,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -862,7 +867,7 @@ async def test_a_redelivered_cursor_limits_confirmation_does_not_run_twice() -> 
 
 
 async def test_cancelling_the_cursor_limits_question_returns_to_usage_limits_unchanged() -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -884,7 +889,7 @@ async def test_cancelling_the_cursor_limits_question_returns_to_usage_limits_unc
 
 
 async def test_turning_cursor_limits_off_is_one_press_and_asks_nothing() -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -906,7 +911,7 @@ async def test_turning_cursor_limits_off_is_one_press_and_asks_nothing() -> None
 async def test_a_cursor_limits_press_carries_its_direction_and_never_toggles() -> None:
     """A token outlives its screen (DEC-011). A stale "turn off" pressed after the terminal
     already turned it off writes off again; it never turns the credential read on."""
-    from remote_agents.application.limits_source import CURSOR_LIMITS_SOURCE_TITLE
+    from limits_words import CURSOR_LIMITS_SOURCE_TITLE
 
     source = FakeLimitsSource("usage-api")
     bot = _bot_with_cursor_limits(source)
@@ -936,7 +941,7 @@ async def test_a_cursor_limits_direction_outside_the_set_writes_nothing() -> Non
 
 
 async def test_a_refused_cursor_limits_write_says_so() -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
     )
@@ -954,13 +959,13 @@ async def test_a_refused_cursor_limits_write_says_so() -> None:
     assert escape_html(CURSOR_LIMITS_SOURCE_LABELS["usage-api"]) in said, said
 
 
-async def test_a_composition_with_no_cursor_limits_source_says_so() -> None:
-    from remote_agents.application.limits_source import CURSOR_LIMITS_SOURCE_TITLE
+async def test_a_host_with_no_cursor_switch_draws_no_row_for_it() -> None:
+    from limits_words import CURSOR_LIMITS_SOURCE_TITLE
 
     screen = await _bot_with_cursor_limits(None).settings.limits()
 
     assert all(not label.startswith(CURSOR_LIMITS_SOURCE_TITLE) for label in _labels(screen))
-    assert f"{CURSOR_LIMITS_SOURCE_TITLE} is unavailable." in screen.text
+    assert CURSOR_LIMITS_SOURCE_TITLE not in screen.text
 
 
 async def test_help_names_the_settings_screen_for_a_host_that_wired_only_cursor_limits() -> None:
@@ -977,12 +982,12 @@ async def test_help_names_the_settings_screen_for_a_host_that_wired_only_cursor_
 
 def _bot_with_opencode_limits(source: object | None) -> PrivateBotBoundary:
     bot = _bot(None, None)
-    bot.backend = replace(bot.backend, opencode_limits_source=source)
+    bot.backend = replace(bot.backend, limits_sources=declared_limits(opencode=source))
     return bot
 
 
 async def test_opencode_limits_asks_before_turning_on_and_reads_usage_api_back() -> None:
-    from remote_agents.application.limits_source import (
+    from limits_words import (
         OPENCODE_LIMITS_CONFIRM_LABEL,
         OPENCODE_LIMITS_SOURCE_LABELS,
         OPENCODE_LIMITS_SOURCE_TITLE,
@@ -1017,13 +1022,13 @@ async def test_opencode_limits_asks_before_turning_on_and_reads_usage_api_back()
     )
 
 
-async def test_a_composition_with_no_opencode_limits_source_says_so() -> None:
-    from remote_agents.application.limits_source import OPENCODE_LIMITS_SOURCE_TITLE
+async def test_a_host_with_no_opencode_switch_draws_no_row_for_it() -> None:
+    from limits_words import OPENCODE_LIMITS_SOURCE_TITLE
 
     screen = await _bot_with_opencode_limits(None).settings.limits()
 
     assert all(not label.startswith(OPENCODE_LIMITS_SOURCE_TITLE) for label in _labels(screen))
-    assert f"{OPENCODE_LIMITS_SOURCE_TITLE} is unavailable." in screen.text
+    assert OPENCODE_LIMITS_SOURCE_TITLE not in screen.text
 
 
 # --- The auto-rollover row --------------------------------------------------------------------
@@ -1320,6 +1325,35 @@ async def test_an_unwired_early_reset_setting_says_so_rather_than_hiding_the_row
     assert f"{EARLY_RESET_TITLE} is unavailable." in screen.text, screen.text
 
 
+#: The capabilities a vertical declares, by the name these tests give them, and the keyword
+#: `declared_limits` takes for each.
+_DECLARED_LIMITS = {
+    "claude_limits_source": "claude",
+    "cursor_limits_source": "cursor_agent",
+    "opencode_limits_source": "opencode",
+}
+
+
+def _wiring(ports: dict[str, object]) -> dict[str, object]:
+    """`Backend` keywords that wire these capabilities: a declared setting goes into its
+    mapping (ARCH-10), anything else is the field of that name."""
+    fields = {
+        name: port
+        for name, port in ports.items()
+        if name not in _DECLARED_LIMITS and name != "claude_remote_control_default"
+    }
+    limits = {
+        _DECLARED_LIMITS[name]: port for name, port in ports.items() if name in _DECLARED_LIMITS
+    }
+    if limits:
+        fields["limits_sources"] = declared_limits(**limits)
+    if "claude_remote_control_default" in ports:
+        fields["remote_control_defaults"] = declared_remote_defaults(
+            claude=ports["claude_remote_control_default"]
+        )
+    return fields
+
+
 @pytest.mark.parametrize(
     ("capability", "entry"),
     [
@@ -1337,7 +1371,7 @@ async def test_an_unwired_early_reset_setting_says_so_rather_than_hiding_the_row
 )
 def test_each_capability_has_one_root_destination_without_reading_it(capability, entry):
     bot = _bot(None, None)
-    bot.backend = replace(bot.backend, **{capability: object()})
+    bot.backend = replace(bot.backend, **_wiring({capability: object()}))
     assert _rows(bot.settings.root()) == [[entry]]
 
 
@@ -1396,7 +1430,7 @@ async def test_each_settings_page_reads_only_its_own_controls_through_the_chat()
     readers = {name: port.read for name, port in ports.items()}
     readers["host_remote_control"] = host.status
     bot = build_private_bot(
-        OWNER, CHAT, backend=replace(backend_for(host_remote_control=host), **ports)
+        OWNER, CHAT, backend=replace(backend_for(host_remote_control=host), **_wiring(ports))
     )
     chat = FakeChat()
 

@@ -1,9 +1,11 @@
-"""The limits-source switch as a capability, over `config`'s reader and its one writer.
+"""The config-backed settings ports: `ConfigChoiceSetting` for every limits switch a vertical
+declares (ARCH-10), and the launch, resume, early-reset and rollover settings beside it, each
+over `config`'s readers and its writers.
 
-**Why this is in `composition/` and not beside Claude's other adapters.** The obvious home is
-`adapters/agents/claude/limits_source.py`, next to the reader router that consults this switch
-on every account read -- and that module may not import `remote_agents.config`, which is where
-both the reader and the writer live. `check_imports.py` enforces it: only the two *driver*
+**Why this is in `composition/` and not beside each provider's adapters.** The obvious home for
+a limits switch is its vertical, next to the reader router that consults it on every account
+read -- and a vertical may not import `remote_agents.config`, which is where both the reader
+and the writer live. `check_imports.py` enforces it: only the two *driver*
 adapters (`telegram`, `tui`) may reach the package root, and `agents` is not one of them.
 Sub-plan 01 met the same wall on the read side and answered it the same way, by handing the
 adapter a `partial(read_claude_limits_source, path)` from the root rather than letting the
@@ -31,16 +33,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Collection
 from pathlib import Path
 
 from remote_agents.config import (
     ConfigError,
     read_auto_rollover,
-    read_claude_limits_source,
     read_codex_permissions,
-    read_cursor_limits_source,
     read_early_reset_notice,
-    read_opencode_limits_source,
+    read_limits_choice,
     read_resume_after_limit,
     read_resume_interrupted,
     write_config_key,
@@ -49,10 +50,6 @@ from remote_agents.config import (
 from remote_agents.domain.profiles import PermissionPreset
 
 _LOG = logging.getLogger(__name__)
-
-#: The one key this setting owns. Spelled once here so the writer and the reader cannot be
-#: pointed at different keys by a later edit.
-_KEY = "claude_limits_source"
 
 
 class ConfigPermissionSetting:
@@ -70,27 +67,36 @@ class ConfigPermissionSetting:
         )
 
 
-class ConfigLimitsSource:
-    """`ports.limits_source.LimitsSourcePort` over the operator's `config.toml`."""
+class ConfigChoiceSetting:
+    """`ports.limits_source.LimitsSourcePort` over one `[limits]` key of the operator's
+    `config.toml` (DEC-088): every limits switch a vertical declares, by its key, its closed
+    set and its default (ARCH-10).
 
-    def __init__(self, path: Path) -> None:
-        #: The file the config was loaded from, so a flip lands where the selector reads.
-        #: `AppConfig.path` where there is one and the production default where there is not
-        #: -- the caller resolves that, for the reason the read side already does.
+    One class for the three switches that were three near-identical classes; what told them
+    apart was data, and the data is now the vertical's `LimitsSourceSpec`.
+    """
+
+    def __init__(self, path: Path, key: str, allowed: Collection[str], default: str) -> None:
         self._path = path
+        self._key = key
+        self._allowed = tuple(allowed)
+        self._default = default
 
     async def read(self) -> str:
         """What the file says now, read afresh rather than remembered.
 
         No cache, deliberately. The bot and the terminal are separate processes over one file
         (DEC-005's accepted multi-writer world), so a value held from the last read is a value
-        the other surface may have changed -- and this row's whole job is to say what the
+        the other surface may have changed -- and the row's whole job is to say what the
         selector will actually consult on its next account read.
         """
-        return await asyncio.to_thread(read_claude_limits_source, self._path)
+        return await asyncio.to_thread(
+            read_limits_choice, self._path, self._key, self._allowed, self._default
+        )
 
     async def write(self, value: str) -> None:
-        """Record the choice, or log why it could not be recorded. Never raises.
+        """Record the choice through `config`'s one limits writer, or log why it could not be
+        recorded. Never raises.
 
         `ConfigError` is caught by name because it is the refusal the writer is *designed* to
         make -- the owner's file is in a shape this project declines to rewrite -- and it is
@@ -100,74 +106,17 @@ class ConfigLimitsSource:
         already about to tell the owner by reading back.
         """
         try:
-            await asyncio.to_thread(write_limits_key, self._path, _KEY, value)
+            await asyncio.to_thread(write_limits_key, self._path, self._key, value)
         except ConfigError as error:
-            _LOG.warning("the limits source could not be written to %s: %s", self._path, error)
+            _LOG.warning("limits.%s could not be written to %s: %s", self._key, self._path, error)
         except Exception:
-            _LOG.debug("the limits source could not be written", exc_info=True)
-
-
-class ConfigCursorLimitsSource:
-    """`ports.limits_source.LimitsSourcePort` over `limits.cursor_limits_source`.
-
-    `ConfigLimitsSource`'s twin for Cursor's switch, in this module for its reason, and total
-    on both verbs the same way. Read afresh on every call: it is the Settings rows' read, and
-    the Cursor limits router reads the same key through `read_cursor_limits_source` itself.
-    """
-
-    _KEY = "cursor_limits_source"
-
-    def __init__(self, path: Path) -> None:
-        self._path = path
-
-    async def read(self) -> str:
-        return await asyncio.to_thread(read_cursor_limits_source, self._path)
-
-    async def write(self, value: str) -> None:
-        """Record the choice, or log why it could not be recorded. Never raises."""
-        try:
-            await asyncio.to_thread(write_limits_key, self._path, self._KEY, value)
-        except ConfigError as error:
-            _LOG.warning(
-                "the Cursor limits source could not be written to %s: %s", self._path, error
-            )
-        except Exception:
-            _LOG.debug("the Cursor limits source could not be written", exc_info=True)
-
-
-class ConfigOpenCodeLimitsSource:
-    """`ports.limits_source.LimitsSourcePort` over `limits.opencode_limits_source`.
-
-    `ConfigCursorLimitsSource`'s twin for OpenCode's switch, read afresh on every call and
-    total on both verbs the same way.
-    """
-
-    _KEY = "opencode_limits_source"
-
-    def __init__(self, path: Path) -> None:
-        self._path = path
-
-    async def read(self) -> str:
-        return await asyncio.to_thread(read_opencode_limits_source, self._path)
-
-    async def write(self, value: str) -> None:
-        """Record the choice, or log why it could not be recorded. Never raises."""
-        try:
-            await asyncio.to_thread(write_limits_key, self._path, self._KEY, value)
-        except ConfigError as error:
-            _LOG.warning(
-                "the OpenCode limits source could not be written to %s: %s",
-                self._path,
-                error,
-            )
-        except Exception:
-            _LOG.debug("the OpenCode limits switch could not be recorded", exc_info=True)
+            _LOG.debug("limits.%s could not be written", self._key, exc_info=True)
 
 
 class ConfigResumeSetting:
     """`ports.resume_setting.ResumeSettingPort` over the operator's `config.toml`.
 
-    `ConfigLimitsSource`'s twin for `limits.resume_after_limit`, in this module for its reason:
+    `ConfigChoiceSetting`'s sibling for `limits.resume_after_limit`, in this module for its reason:
     a file path meeting a port is composition's business, and both switches go through the
     same one writer. Read afresh on every call, since the bot and the terminal are two writers
     over one file. It is the Settings rows' read; the service reads the switch itself, stricter

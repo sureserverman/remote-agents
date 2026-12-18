@@ -22,6 +22,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from owner_channels import channels_over, served
 
 from remote_agents.adapters.agents.turn_markers import (
     FileConversationMarks,
@@ -223,7 +224,7 @@ class Rig:
 
         object.__setattr__(restart.resume, "run", counted)
         return ServiceComposition(
-            build_private_bot(7, 11),
+            channels_over(build_private_bot(7, 11)),
             self.terminal,
             ReconciliationService(self.store, locks=locks),
             restart_resume=restart,
@@ -242,7 +243,7 @@ class Rig:
             while not until() and asyncio.get_running_loop().time() < deadline:
                 await asyncio.sleep(0.1)
 
-        await _serve_with_reconciliation(_SECRETS, self.composition(), poll, 3600)
+        await _serve_with_reconciliation(served(self.composition(), poll, secrets=_SECRETS), 3600)
 
     async def kill_server(self) -> None:
         """Kill the server and wait until it is gone, as it is once a reboot has finished.
@@ -434,6 +435,7 @@ _CHILD = """\
 import asyncio, json, os, sys
 from pathlib import Path
 sys.path.insert(0, os.environ["RA_E2E_DIR"])
+sys.path.insert(0, str(Path(os.environ["RA_E2E_DIR"]).parent / "support"))
 from test_terminal_restart_resume import Rig
 
 async def main() -> None:

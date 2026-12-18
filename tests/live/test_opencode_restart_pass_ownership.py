@@ -25,6 +25,7 @@ from uuid import uuid4
 
 import pytest
 import yaml
+from owner_channels import recording_channels
 
 from remote_agents.adapters.agents.opencode.engines import OpenCodeEngines
 from remote_agents.adapters.agents.opencode.server import OpenCodeServer
@@ -857,7 +858,7 @@ async def test_session_controls_and_early_lift(
             turn_markers=markers,
         )
         composition = SimpleNamespace(
-            prompt_relay=relay, relay_announcer=None, relay_notice_flush=None, relay_rechecks={}
+            prompt_relay=relay, relay_rechecks={}, channels=recording_channels()
         )
 
         inspected = await service.inspect(InspectQuery(sid))

@@ -1,6 +1,6 @@
 """Settings: what this machine does, and what this terminal remembers.
 
-Two groups of rows, listed in `SETTINGS_ROWS`. The first group has the **machine** as its
+Two groups of rows, listed by `settings_rows`. The first group has the **machine** as its
 subject -- whether each provider's next session starts remote-controlled, where Claude's
 account limits are read from, whether Cursor's are read at all, whether a limit-stopped
 session is resumed, whether an early limits reset is told and for how long, and whether an
@@ -35,14 +35,16 @@ session on the host, including one started by hand at the keyboard, because the 
 the one Claude itself resolves at startup. The narrower claim was found by the Stage 3 gate's
 evaluator, which was right about the code as it stood then.
 
-**Every word on every row is the application's, and so is the Claude row's renderer.**
-`REMOTE_CONTROL_DEFAULT_TITLE` and `REMOTE_CONTROL_DEFAULT_LABELS` spell the Claude row and
-`remote_control_default_line` assembles it -- all three in
-`application/remote_control_default.py`, not here, because the bot's `/settings` screen renders
-that same row and `tests/architecture/check_imports.py` confines each driver adapter to its own
-subtree, so a line the bot must also draw cannot live in the terminal's. `HOST_REMOTE_CONTROL_TITLE`
-and `host_remote_control_line` spell the Codex one, and the bot's `/settings` screen renders the
-first three of these rows from the same tables -- the last two are this terminal's alone.
+**No word on any row is this screen's own.** A provider's declared rows take their words
+from its vertical's spec (ARCH-10): a limits switch's title and labels from its
+`LimitsSourceSpec`, a stored default's title from its `RemoteControlDefaultSpec`.
+`REMOTE_CONTROL_DEFAULT_LABELS` and `remote_control_default_line`, which assembles a stored
+default's row, live in `application/remote_control_default.py`, not here, because the bot's
+`/settings` screen renders that same row and `tests/architecture/check_imports.py` confines
+each driver adapter to its own subtree, so a line the bot must also draw cannot live in the
+terminal's. `HOST_REMOTE_CONTROL_TITLE` and `host_remote_control_line` spell the Codex
+one. The bot's `/settings` screen draws the shared settings from the same words; the two
+terminal rows are this terminal's alone.
 That is DEC-007's point rather than a tidiness preference:
 two surfaces that *agreed* about a wording would be free to stop agreeing, and this row's
 vocabulary is the one place in the project where a wrong word is acted on by not acting --
@@ -86,9 +88,8 @@ from remote_agents.adapters.tui.preferences import (
 )
 from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
 from remote_agents.adapters.tui.screens.confirm import (
-    CursorLimitsConfirmModal,
     HostRemoteControlConfirmModal,
-    OpenCodeLimitsConfirmModal,
+    LimitsConfirmModal,
     OpenCodePairingConfirmModal,
 )
 
@@ -105,6 +106,7 @@ from remote_agents.adapters.tui.screens.dashboard import (
     _HOST_CONNECTION_EXPLANATIONS,
     host_remote_control_line,
 )
+from remote_agents.application.backend import Backend
 from remote_agents.application.early_reset_setting import (
     EARLY_RESET_LABELS,
     EARLY_RESET_TITLE,
@@ -122,22 +124,14 @@ from remote_agents.application.host_remote_control import (
     opencode_pairing_line,
     opencode_pairing_result_text,
 )
-from remote_agents.application.limits_source import (
-    CURSOR_LIMITS_ON,
-    CURSOR_LIMITS_SOURCE_LABELS,
-    CURSOR_LIMITS_SOURCE_TITLE,
-    LIMITS_SOURCE_LABELS,
-    LIMITS_SOURCE_TITLE,
-    OPENCODE_LIMITS_ON,
-    OPENCODE_LIMITS_SOURCE_LABELS,
-    OPENCODE_LIMITS_SOURCE_TITLE,
-    next_cursor_limits_source,
-    next_limits_source,
-    next_opencode_limits_source,
-)
 from remote_agents.application.permission_presets import PERMISSION_TITLE, permission_label
+from remote_agents.application.provider_settings import (
+    LimitsSourceSetting,
+    RemoteControlDefaultSetting,
+    needs_confirmation,
+    next_choice,
+)
 from remote_agents.application.remote_control_default import (
-    REMOTE_CONTROL_DEFAULT_TITLE,
     UNAVAILABLE,
     next_remote_control_default,
     remote_control_default_line,
@@ -149,6 +143,7 @@ from remote_agents.application.restart_resume_setting import (
 )
 from remote_agents.application.resume_setting import RESUME_LABELS, RESUME_TITLE
 from remote_agents.application.rollover_setting import ROLLOVER_LABELS, ROLLOVER_TITLE
+from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import HostRemoteControlStatus, RemoteControlDefault
 from remote_agents.ports.host_pairing import PairingLink, PairingReading
@@ -158,13 +153,9 @@ _LOG = logging.getLogger(__name__)
 #: Stable ids for the rows, so `choose` routes on what the row *is* rather than on the
 #: position it happened to be drawn at. A row found by index is a row that acts on the wrong
 #: provider the day a third one is added.
-_CLAUDE_ROW = "settings:claude-remote-control-default"
 _CODEX_ROW = "settings:codex-remote-control"
 _OPENCODE_ROW = "settings:opencode-remote-control"
 _PERMISSIONS_ROW = "settings:codex-permissions"
-_LIMITS_SOURCE_ROW = "settings:claude-limits-source"
-_CURSOR_LIMITS_ROW = "settings:cursor-limits-source"
-_OPENCODE_LIMITS_ROW = "settings:opencode-limits-source"
 _RESUME_ROW = "settings:resume-after-limit"
 _EARLY_RESET_ROW = "settings:early-reset-notice"
 _ROLLOVER_ROW = "settings:auto-rollover"
@@ -172,64 +163,71 @@ _RESTART_RESUME_ROW = "settings:resume-interrupted"
 _THEME_ROW = "settings:theme"
 _ORDER_ROW = "settings:project-order"
 
-#: The rows this screen declares, in the order it draws them: the machine's subjects first,
-#: then the two the terminal keeps for itself.
-#:
-#: A tuple rather than a count in prose, for the reason `ALL_SCREENS` gives next door -- a
-#: numeral written once is a numeral the list grows past in silence. The tests sweep this
-#: instead of counting a render, so a row added without being declared here fails rather than
-#: quietly changing what "the third row" means to every test that walks the cursor.
-SETTINGS_ROWS = (
-    _CLAUDE_ROW,
-    _CODEX_ROW,
-    _OPENCODE_ROW,
-    _PERMISSIONS_ROW,
-    _LIMITS_SOURCE_ROW,
-    _CURSOR_LIMITS_ROW,
-    _OPENCODE_LIMITS_ROW,
-    _RESUME_ROW,
-    _EARLY_RESET_ROW,
-    _ROLLOVER_ROW,
-    _RESTART_RESUME_ROW,
-    _THEME_ROW,
-    _ORDER_ROW,
-)
+
+def remote_default_row(setting: RemoteControlDefaultSetting) -> str:
+    """A stored Remote Control default's row id: `settings:<profile id>-remote-control-default`,
+    which is the id Claude's row had before the rows were declared (ARCH-10)."""
+    return f"settings:{setting.profile_id}-remote-control-default"
 
 
-def _limits_source_line(value: str | None) -> str:
-    """The limits-source row, for a stored choice or for a host that has none to make.
+def limits_row(setting: LimitsSourceSetting) -> str:
+    """A limits switch's row id: `settings:` and its config key, dashed -- the ids the three
+    switches had before the rows were declared (`settings:cursor-limits-source`), and unique
+    because the `[limits]` table keys are."""
+    return "settings:" + setting.spec.config_key.replace("_", "-")
 
-    Private and here rather than in `application/` beside its labels, which is the one place
-    this row parts company with the Claude row above it. That line is assembled in
-    `application/` because the **bot draws the same line**; this one is not, because the bot's
-    `/settings` renders this choice as a *button* carrying its own label and emoji, never as a
-    ` · ` row. Putting the assembly in `application/` would be a shared renderer with one
-    caller -- a promise of agreement between surfaces that do not in fact draw the same thing.
-    What they do share, and what DEC-007 actually asks for, is the words: both reach
-    `LIMITS_SOURCE_TITLE` and `LIMITS_SOURCE_LABELS`.
 
-    `None` is *unavailable* rather than the default's word, and the distinction is load-bearing
-    on this row more than on any other: a host with no Claude provider cannot choose, and
-    rendering that as *status line* would tell the owner their limits come from a hop that is
-    not running.
+#: The rows that do not come from a vertical's declaration, by the group they sit in.
+_MACHINE_ROWS = (_CODEX_ROW, _OPENCODE_ROW, _PERMISSIONS_ROW)
+_RECOVERY_ROWS = (_RESUME_ROW, _EARLY_RESET_ROW, _ROLLOVER_ROW, _RESTART_RESUME_ROW)
+_TERMINAL_ROWS = (_THEME_ROW, _ORDER_ROW)
+
+
+def settings_rows(backend: Backend) -> tuple[str, ...]:
+    """The rows this screen draws for `backend`, in the order it draws them: each declared
+    stored default, the machine's other subjects, each declared limits switch in registry order
+    (ARCH-10), recovery, then the two the terminal keeps for itself.
+
+    A function rather than a counted tuple, for the reason `ALL_SCREENS` gives next door -- a
+    numeral written once is a numeral the list grows past in silence -- and because the
+    declared rows are the backend's to say. The tests sweep this instead of counting a render.
     """
-    if value is None:
-        return f"{LIMITS_SOURCE_TITLE} · {UNAVAILABLE}"
-    return f"{LIMITS_SOURCE_TITLE} · {LIMITS_SOURCE_LABELS.get(value, value)}"
+    return (
+        *(remote_default_row(s) for s in backend.remote_control_defaults.values()),
+        *_MACHINE_ROWS,
+        *(limits_row(s) for s in backend.limits_sources.values()),
+        *_RECOVERY_ROWS,
+        *_TERMINAL_ROWS,
+    )
 
 
-def _cursor_limits_line(value: str | None) -> str:
-    """The Cursor limits row, or *unavailable* for a composition that wired no switch."""
-    if value is None:
-        return f"{CURSOR_LIMITS_SOURCE_TITLE} · {UNAVAILABLE}"
-    return f"{CURSOR_LIMITS_SOURCE_TITLE} · {CURSOR_LIMITS_SOURCE_LABELS.get(value, value)}"
+def _limits_line(setting: LimitsSourceSetting) -> Callable[[str | None], str]:
+    """A limits row's line, in its vertical's words.
+
+    Assembled here rather than in `application/`: the bot draws this choice as a *button*
+    carrying its own label and emoji, never as a ` · ` row, so a shared renderer would have one
+    caller. What the two surfaces share, and what DEC-007 asks for, is the words -- the spec's
+    title and labels. `None`, a row whose first read failed and which has no reading to keep,
+    is *unavailable* rather than the default's word: a row that could not be read must not
+    tell the owner their limits come from a source that is not running. (A switch nobody
+    declared has no row at all.)
+    """
+    spec = setting.spec
+
+    def line(value: str | None) -> str:
+        word = UNAVAILABLE if value is None else spec.labels.get(value, value)
+        return f"{spec.title} · {word}"
+
+    return line
 
 
-def _opencode_limits_line(value: str | None) -> str:
-    """The OpenCode limits row, or *unavailable* for a composition that wired no switch."""
-    if value is None:
-        return f"{OPENCODE_LIMITS_SOURCE_TITLE} · {UNAVAILABLE}"
-    return f"{OPENCODE_LIMITS_SOURCE_TITLE} · {OPENCODE_LIMITS_SOURCE_LABELS.get(value, value)}"
+def _remote_default_line(
+    setting: RemoteControlDefaultSetting,
+) -> Callable[[RemoteControlDefault | None], str]:
+    def line(value: RemoteControlDefault | None) -> str:
+        return remote_control_default_line(value, setting.title)
+
+    return line
 
 
 def _resume_line(value: bool | None) -> str:
@@ -320,8 +318,10 @@ class SettingsScreen(ChoiceScreen):
     a bigger thing to read than the rows it introduced.
     """
 
-    #: Fixed by construction -- every row is drawn whatever its capability answers -- so there
-    #: is no emptiness for an empty state to describe (DEC-009's `NEVER_EMPTY` case).
+    #: Never empty: the machine, recovery and terminal rows are drawn whatever their
+    #: capabilities answer; only a provider's declared rows come and go with its declaration
+    #: (ARCH-10). So there is no emptiness for an empty state to describe (DEC-009's
+    #: `NEVER_EMPTY` case).
     empty_state = NEVER_EMPTY
 
     position = "SETTINGS"
@@ -336,13 +336,13 @@ class SettingsScreen(ChoiceScreen):
 
     def __init__(self) -> None:
         super().__init__()
-        self._claude_default = _Reading[RemoteControlDefault](remote_control_default_line)
+        #: One reading per declared setting, by profile id, made when the backend is first
+        #: read (the screen is built before it is mounted on a backend).
+        self._remote_defaults: dict[ProfileId, _Reading[RemoteControlDefault]] = {}
+        self._limits: dict[ProfileId, _Reading[str]] = {}
         self._host_status = _Reading[HostRemoteControlStatus](host_remote_control_line)
         self._opencode_pairing = _Reading[PairingReading](opencode_pairing_line)
         self._permissions = _Reading[PermissionPreset](_permissions_line)
-        self._limits_source = _Reading[str](_limits_source_line)
-        self._cursor_limits = _Reading[str](_cursor_limits_line)
-        self._opencode_limits = _Reading[str](_opencode_limits_line)
         self._resume = _Reading[bool](_resume_line)
         self._early_reset = _Reading[str](_early_reset_line)
         self._rollover = _Reading[bool](_rollover_line)
@@ -388,24 +388,20 @@ class SettingsScreen(ChoiceScreen):
     async def _read_every_row(self) -> None:
         """Refresh each backend independently so that one failed read only marks its row."""
         backend = self.services.backend
-        claude_default = backend.claude_remote_control_default
-        await self._claude_default.refresh(
-            claude_default.read if claude_default is not None else None
-        )
+        for setting in backend.remote_control_defaults.values():
+            reading = self._remote_defaults.setdefault(
+                setting.profile_id, _Reading(_remote_default_line(setting))
+            )
+            await reading.refresh(setting.port.read)
         host_status = backend.host_remote_control
         await self._host_status.refresh(host_status.status if host_status is not None else None)
         pairing = backend.host_pairing
         await self._opencode_pairing.refresh(pairing.reading if pairing is not None else None)
         permissions = backend.permission_presets
         await self._permissions.refresh(permissions.read if permissions is not None else None)
-        limits_source = backend.claude_limits_source
-        await self._limits_source.refresh(limits_source.read if limits_source is not None else None)
-        cursor_limits = backend.cursor_limits_source
-        await self._cursor_limits.refresh(cursor_limits.read if cursor_limits is not None else None)
-        opencode_limits = backend.opencode_limits_source
-        await self._opencode_limits.refresh(
-            opencode_limits.read if opencode_limits is not None else None
-        )
+        for setting in backend.limits_sources.values():
+            limits = self._limits.setdefault(setting.profile_id, _Reading(_limits_line(setting)))
+            await limits.refresh(setting.port.read)
         resume = backend.resume_after_limit
         await self._resume.refresh(resume.read if resume is not None else None)
         early_reset = backend.early_reset_notice
@@ -419,11 +415,12 @@ class SettingsScreen(ChoiceScreen):
         self._read_preferences()
 
     def _draw_settings_rows(self) -> None:
-        """Draw every row, Claude first because it is the provider the host launches most.
+        """Draw every row in `settings_rows` order: the declared stored defaults first, then the
+        machine's subjects, the declared limits switches in registry order, recovery and the
+        terminal's two.
 
-        The order is `SETTINGS_ROWS` and the tests sweep that tuple, so a row added to one and
-        not the other fails rather than silently renumbering what every cursor-walking test
-        thinks it is pressing.
+        The tests sweep `settings_rows`, so a row drawn here and not there fails rather than
+        silently renumbering what every cursor-walking test thinks it is pressing.
 
         Enabled rows, unlike the limits pane's: here the row *is* the control, so a cursor
         resting on one and answering Enter with silence would be the broken key that pane's own
@@ -431,15 +428,22 @@ class SettingsScreen(ChoiceScreen):
         """
         if not self.showing:
             return
+        backend = self.services.backend
         self.show_choices(
             (
-                (_CLAUDE_ROW, self._claude_default.line()),
+                *(
+                    (remote_default_row(setting), self._remote_defaults[setting.profile_id].line())
+                    for setting in backend.remote_control_defaults.values()
+                    if setting.profile_id in self._remote_defaults
+                ),
                 (_CODEX_ROW, self._host_status.line()),
                 (_OPENCODE_ROW, self._opencode_pairing.line()),
                 (_PERMISSIONS_ROW, self._permissions.line()),
-                (_LIMITS_SOURCE_ROW, self._limits_source.line()),
-                (_CURSOR_LIMITS_ROW, self._cursor_limits.line()),
-                (_OPENCODE_LIMITS_ROW, self._opencode_limits.line()),
+                *(
+                    (limits_row(setting), self._limits[setting.profile_id].line())
+                    for setting in backend.limits_sources.values()
+                    if setting.profile_id in self._limits
+                ),
                 (_RESUME_ROW, self._resume.line()),
                 (_EARLY_RESET_ROW, self._early_reset.line()),
                 (_ROLLOVER_ROW, self._rollover.line()),
@@ -481,23 +485,20 @@ class SettingsScreen(ChoiceScreen):
         what makes the suspension inside `ask_to_confirm` safe (DEC-025). A row that posted to
         a binding instead would be the caller DEC-068 forbids.
         """
-        if key == _CLAUDE_ROW:
-            await self.advance_claude_remote_control_default()
-            return
+        backend = self.services.backend
+        for remote_default in backend.remote_control_defaults.values():
+            if key == remote_default_row(remote_default):
+                await self.advance_remote_control_default(remote_default.profile_id)
+                return
+        for setting in backend.limits_sources.values():
+            if key == limits_row(setting):
+                await self.advance_declared_limits(setting.profile_id)
+                return
         if key == _CODEX_ROW:
             await self.confirm_codex_remote_control()
             return
         if key == _OPENCODE_ROW:
             await self.confirm_opencode_pairing()
-            return
-        if key == _LIMITS_SOURCE_ROW:
-            await self.advance_limits_source()
-            return
-        if key == _CURSOR_LIMITS_ROW:
-            await self.advance_cursor_limits_source()
-            return
-        if key == _OPENCODE_LIMITS_ROW:
-            await self.advance_opencode_limits_source()
             return
         if key == _RESUME_ROW:
             await self.flip_resume()
@@ -537,21 +538,19 @@ class SettingsScreen(ChoiceScreen):
 
         await self.advance_to(PermissionsScreen(current, save))
 
-    async def advance_limits_source(self) -> None:
-        """One press: read, advance by one, write, read back, say what it now is.
+    async def advance_declared_limits(self, profile_id: ProfileId) -> None:
+        """One press on a limits row: read, ask if the next value asks first, write, read back,
+        say what it now is. One handler for every switch a vertical declares (ARCH-10).
 
-        **The Claude row's shape exactly**, and that is the point rather than an economy: the
-        two rows write to different files owned by different programs, but what the owner can
-        observe is identical -- one press moves one step, a second returns, and the row after a
-        press is drawn from what the file now says rather than from what the press intended.
+        **A switch that asks nothing is the Claude row's shape exactly**: the read, write and
+        read-back all sit under one "Changing" status. Turning Claude's to the API makes the
+        service read the owner's Claude credential and call Anthropic, and it still asks
+        nothing, because a confirmation exists to stop an owner changing something they cannot
+        put back and this is one press back; the consequence is spelled into the label.
 
-        **No confirmation, and this is the row where that was worth arguing.** Turning it to
-        the API makes the service read the owner's Claude credential and call Anthropic, which
-        is the most consequential thing any row on this screen does. It still asks nothing,
-        because a confirmation exists to stop an owner changing something they cannot put back,
-        and this is one press back. What the consequence needs is to be *visible*, not to be
-        confirmed -- so it is spelled into the label itself (`LIMITS_SOURCE_LABELS`), where the
-        owner reads it before pressing rather than in a modal after.
+        **A switch that declares a question asks it** (`LimitsConfirmModal`) before the value
+        it names, from this screen handler (DEC-025/068), with the guard held across the read
+        and the whole modal; the other direction asks nothing.
 
         **A refused write is reported as a refusal, detected by the read-back.** `write` cannot
         raise to say it declined -- and `write_limits_key` declines more shapes than any other
@@ -559,129 +558,54 @@ class SettingsScreen(ChoiceScreen):
         `config.toml` -- so the only signal on this side is that the re-read is not what was
         asked for.
         """
-        port = self.services.backend.claude_limits_source
-        if port is None or self.tui.busy:
-            # A dead-end press is worse than an absent row: the row says "unavailable" and the
-            # key does nothing, rather than reporting a change nothing could have made.
+        setting = self.services.backend.limits_sources.get(profile_id)
+        reading = self._limits.get(profile_id)
+        if setting is None or reading is None or self.tui.busy:
             return
+        spec, port = setting.spec, setting.port
         async with self.holding_the_guard():
             try:
-                async with self.awaiting(f"Changing {LIMITS_SOURCE_TITLE}…"):
-                    intended = next_limits_source(await self._limits_source.read(port.read))
-                    await port.write(intended)
-                    # Read back rather than drawing `intended`: the write may have been
-                    # refused, and the file is the only thing that knows.
-                    verified = await self._limits_source.read(port.read)
+                if spec.confirm_value is None:
+                    async with self.awaiting(f"Changing {spec.title}…"):
+                        intended = next_choice(spec.cycle, await reading.read(port.read))
+                        await port.write(intended)
+                        verified = await reading.read(port.read)
+                else:
+                    intended = next_choice(spec.cycle, await reading.read(port.read))
+                    if needs_confirmation(spec, intended):
+                        modal = LimitsConfirmModal.for_spec(spec)
+                        if not await self.tui.ask_to_confirm(modal):
+                            self._draw_settings_rows()
+                            return
+                    async with self.awaiting(f"Changing {spec.title}…"):
+                        await port.write(intended)
+                        verified = await reading.read(port.read)
             except Exception as error:
-                self._limits_source.stale = True
+                reading.stale = True
                 self._draw_settings_rows()
-                _LOG.exception("the Claude limits source could not be changed")
+                _LOG.exception("%s could not be changed", spec.title)
                 # Not "was not changed": the write may have landed and only the read-back
                 # failed, which would make that sentence the false half of a true-sounding pair.
                 self.announce(
-                    f"{LIMITS_SOURCE_TITLE} could not be confirmed: {error} "
+                    f"{spec.title} could not be confirmed: {error} "
                     "Reopen Settings to see what it says."
                 )
                 return
             if not self.showing:
                 return
             self._draw_settings_rows()
-            word = LIMITS_SOURCE_LABELS.get(verified, verified)
+            word = spec.labels.get(verified, verified)
             if verified == intended:
-                self.set_status(f"{LIMITS_SOURCE_TITLE} is now {word}.")
+                self.set_status(f"{spec.title} is now {word}.")
             else:
-                self.announce(f"{LIMITS_SOURCE_TITLE} could not be changed; it is still {word}.")
-
-    async def advance_cursor_limits_source(self) -> None:
-        """One press: read, ask if the press turns it on, write, read back, say what it now is.
-
-        `advance_limits_source`'s shape with one step added. Turning it on makes this service
-        read the Cursor CLI's login and call Cursor's server, so that direction is confirmed
-        first (`CursorLimitsConfirmModal`), from this screen handler (DEC-025/068). Turning it
-        off asks nothing. The guard is held across the read and the whole modal, as
-        `confirm_codex_remote_control` holds it.
-
-        A refused write is detected by the read-back, because the port cannot raise to say it
-        declined.
-        """
-        port = self.services.backend.cursor_limits_source
-        if port is None or self.tui.busy:
-            return
-        async with self.holding_the_guard():
-            try:
-                intended = next_cursor_limits_source(await self._cursor_limits.read(port.read))
-                if intended == CURSOR_LIMITS_ON:
-                    if not await self.tui.ask_to_confirm(CursorLimitsConfirmModal()):
-                        self._draw_settings_rows()
-                        return
-                async with self.awaiting(f"Changing {CURSOR_LIMITS_SOURCE_TITLE}…"):
-                    await port.write(intended)
-                    verified = await self._cursor_limits.read(port.read)
-            except Exception as error:
-                self._cursor_limits.stale = True
-                self._draw_settings_rows()
-                _LOG.exception("the Cursor limits switch could not be changed")
-                self.announce(
-                    f"{CURSOR_LIMITS_SOURCE_TITLE} could not be confirmed: {error} "
-                    "Reopen Settings to see what it says."
-                )
-                return
-            if not self.showing:
-                return
-            self._draw_settings_rows()
-            word = CURSOR_LIMITS_SOURCE_LABELS.get(verified, verified)
-            if verified == intended:
-                self.set_status(f"{CURSOR_LIMITS_SOURCE_TITLE} is now {word}.")
-            else:
-                self.announce(
-                    f"{CURSOR_LIMITS_SOURCE_TITLE} could not be changed; it is still {word}."
-                )
-
-    async def advance_opencode_limits_source(self) -> None:
-        """One press: read, ask if turning it on, write, read back, say what it now is.
-
-        `advance_cursor_limits_source`'s shape: turning it on is confirmed first from this
-        screen handler, and turning it off asks nothing.
-        """
-        port = self.services.backend.opencode_limits_source
-        if port is None or self.tui.busy:
-            return
-        async with self.holding_the_guard():
-            try:
-                intended = next_opencode_limits_source(await self._opencode_limits.read(port.read))
-                if intended == OPENCODE_LIMITS_ON:
-                    if not await self.tui.ask_to_confirm(OpenCodeLimitsConfirmModal()):
-                        self._draw_settings_rows()
-                        return
-                async with self.awaiting(f"Changing {OPENCODE_LIMITS_SOURCE_TITLE}…"):
-                    await port.write(intended)
-                    verified = await self._opencode_limits.read(port.read)
-            except Exception as error:
-                self._opencode_limits.stale = True
-                self._draw_settings_rows()
-                _LOG.exception("the OpenCode limits switch could not be changed")
-                self.announce(
-                    f"{OPENCODE_LIMITS_SOURCE_TITLE} could not be confirmed: {error} "
-                    "Reopen Settings to see what it says."
-                )
-                return
-            if not self.showing:
-                return
-            self._draw_settings_rows()
-            word = OPENCODE_LIMITS_SOURCE_LABELS.get(verified, verified)
-            if verified == intended:
-                self.set_status(f"{OPENCODE_LIMITS_SOURCE_TITLE} is now {word}.")
-            else:
-                self.announce(
-                    f"{OPENCODE_LIMITS_SOURCE_TITLE} could not be changed; it is still {word}."
-                )
+                self.announce(f"{spec.title} could not be changed; it is still {word}.")
 
     async def flip_resume(self) -> None:
         """One press: read, flip, write, read back, say what it now is.
 
-        `advance_limits_source`'s shape: the press flips from a fresh read rather than from the
-        drawn value (the bot writes the same file), and a refused write is detected by the
-        read-back, because the port cannot raise to say it declined.
+        `advance_declared_limits`'s shape for a switch that asks nothing: the press flips from a
+        fresh read rather than from the drawn value (the bot writes the same file), and a refused
+        write is detected by the read-back, because the port cannot raise to say it declined.
         """
         port = self.services.backend.resume_after_limit
         if port is None or self.tui.busy:
@@ -740,7 +664,7 @@ class SettingsScreen(ChoiceScreen):
                 self.announce(f"{ROLLOVER_TITLE} could not be changed; it is still {word}.")
 
     async def advance_early_reset(self) -> None:
-        """One press: read, advance by one, write, read back -- `advance_limits_source`'s shape."""
+        """One press: read, advance by one, write, read back: `advance_declared_limits`'s shape."""
         port = self.services.backend.early_reset_notice
         if port is None or self.tui.busy:
             return
@@ -864,7 +788,7 @@ class SettingsScreen(ChoiceScreen):
                     severity="warning",
                 )
 
-    async def advance_claude_remote_control_default(self) -> None:
+    async def advance_remote_control_default(self, profile_id: ProfileId) -> None:
         """One press: read, advance by one, write, read back, say what it now is.
 
         **No confirmation**, and that is a decision rather than an omission. A confirmation
@@ -888,31 +812,28 @@ class SettingsScreen(ChoiceScreen):
         contract), so the only signal available on this side is that the re-read is not the value
         asked for. Found by the Stage 3 gate's adversarial review.
         """
-        port = self.services.backend.claude_remote_control_default
-        if port is None or self.tui.busy:
-            # A dead-end press is worse than an absent row: the row says "unavailable" and the
-            # key does nothing, rather than reporting a change nothing could have made.
+        setting = self.services.backend.remote_control_defaults.get(profile_id)
+        reading = self._remote_defaults.get(profile_id)
+        if setting is None or reading is None or self.tui.busy:
             return
+        port, title = setting.port, setting.title
         async with self.holding_the_guard():
             try:
-                async with self.awaiting(f"Changing {REMOTE_CONTROL_DEFAULT_TITLE}…"):
-                    intended = next_remote_control_default(
-                        await self._claude_default.read(port.read)
-                    )
+                async with self.awaiting(f"Changing {title}…"):
+                    intended = next_remote_control_default(await reading.read(port.read))
                     await port.write(intended)
                     # Read back rather than drawing `intended`. The write may have been refused,
                     # and `PROVIDER_DEFAULT` is stored as the key's *absence*, so the file is the
                     # only thing that knows.
-                    verified = await self._claude_default.read(port.read)
+                    verified = await reading.read(port.read)
             except Exception as error:
-                self._claude_default.stale = True
+                reading.stale = True
                 self._draw_settings_rows()
-                _LOG.exception("Claude's stored Remote Control default could not be changed")
+                _LOG.exception("%s's stored default could not be changed", title)
                 # Not "was not changed": the write may have landed and only the read-back failed,
                 # in which case that sentence would be the false half of a true-sounding pair.
                 self.announce(
-                    f"{REMOTE_CONTROL_DEFAULT_TITLE} could not be confirmed: {error} "
-                    "Reopen Settings to see what it says."
+                    f"{title} could not be confirmed: {error} Reopen Settings to see what it says."
                 )
                 return
             if not self.showing:
@@ -920,11 +841,9 @@ class SettingsScreen(ChoiceScreen):
             self._draw_settings_rows()
             word = remote_control_default_word(verified)
             if verified is intended:
-                self.set_status(f"{REMOTE_CONTROL_DEFAULT_TITLE} is now {word}.")
+                self.set_status(f"{title} is now {word}.")
             else:
-                self.announce(
-                    f"{REMOTE_CONTROL_DEFAULT_TITLE} could not be changed; it is still {word}."
-                )
+                self.announce(f"{title} could not be changed; it is still {word}.")
 
     async def confirm_codex_remote_control(self) -> None:
         """Re-read the daemon, offer the direction its reading opens, and issue only on `True`.

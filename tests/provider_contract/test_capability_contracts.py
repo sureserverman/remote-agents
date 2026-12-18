@@ -238,3 +238,41 @@ def test_remote_control_contract(descriptor) -> None:
         assert inspect.iscoroutinefunction(method), (
             f"{descriptor.profile_id}'s remote control cannot be awaited for {verb}"
         )
+
+
+def test_limits_source_contract(descriptor) -> None:
+    """A provider declaring a limits switch gives a row both Settings screens can draw: a
+    title, a label for every value its cycle walks and no other, a default and a config key,
+    and either no confirmation at all or one whose value is in its cycle (ARCH-10)."""
+    spec = drive_or_skip(descriptor, "limits_source")
+    where = descriptor.profile_id
+    assert spec.title.strip(), f"{where}'s limits switch has no title"
+    assert spec.cycle, f"{where}'s limits switch has no values"
+    assert len(set(spec.cycle)) == len(spec.cycle), f"{where}'s cycle repeats a value"
+    assert set(spec.labels) == set(spec.cycle), f"{where}: labels and cycle disagree"
+    assert all(label.strip() for label in spec.labels.values())
+    assert spec.default in spec.cycle, f"{where}'s default is not a value it offers"
+    assert spec.cycle[0] == spec.default, (
+        f"{where}'s cycle does not start at its default, so a press from a value the file "
+        "cannot name would land somewhere the read does not"
+    )
+    assert spec.config_key.strip(), f"{where}'s limits switch names no config key"
+    confirm = (spec.confirm_value, spec.confirm_question, spec.confirm_label)
+    assert all(part is None for part in confirm) or all(part for part in confirm), (
+        f"{where}: a confirmation needs its value, question and label together"
+    )
+    if spec.confirm_value is not None:
+        assert spec.confirm_value in spec.cycle, f"{where} confirms a value it never offers"
+
+
+async def test_remote_control_default_contract(descriptor, tmp_path: Path) -> None:
+    """A provider declaring a stored Remote Control default gives its row a title and a port
+    factory; the port built over a settings file that does not exist yet answers a state
+    rather than raising (DEC-085). A throwaway path, so the host's own file is never read."""
+    from remote_agents.domain.remote_control import RemoteControlDefault
+
+    spec = drive_or_skip(descriptor, "remote_control_default")
+    assert spec.title.strip(), f"{descriptor.profile_id}'s default has no title"
+    port = spec.port(tmp_path / "absent" / "settings.json")
+    assert isinstance(await port.read(), RemoteControlDefault)
+    assert not (tmp_path / "absent").exists(), "a read created the settings file"

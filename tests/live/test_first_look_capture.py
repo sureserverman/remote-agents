@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 from codex_home import retire_codex_home, short_codex_home
+from owner_channels import served
 
 from live.test_restart_resume_live import (
     _LONG_TURN,
@@ -125,7 +126,7 @@ async def test_first_look_capture(
                 await asyncio.sleep(_POLL_SECONDS)
 
         await _serve_with_reconciliation(
-            TelegramSecrets("token", 7, 11), second.composition(), poll, 3600
+            served(second.composition(), poll, secrets=TelegramSecrets("token", 7, 11)), 3600
         )
         seen["after_pass"] = _alive(codex_home)
         seen["notices"] = [

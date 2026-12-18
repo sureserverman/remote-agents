@@ -51,7 +51,7 @@ from remote_agents.adapters.tmux.runtime import TmuxTerminal
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.model import _BACK, _EMPTY
 from remote_agents.adapters.tui.screens.dashboard import SETTINGS_KEY
-from remote_agents.adapters.tui.screens.settings import SETTINGS_ROWS
+from remote_agents.adapters.tui.screens.settings import settings_rows
 from remote_agents.application.commands import ForceStopCommand, LaunchCommand
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.services import SessionService
@@ -448,7 +448,7 @@ async def test_the_terminal_shows_five_settings_rows(
 
     **Counted against the screen's own declaration, never against a literal five.** A test
     spelling the number would have to be edited in step with the screen and would pass on a
-    screen that drew the wrong five. `SETTINGS_ROWS` is what the screen builds from, so a row
+    screen that drew the wrong five. `settings_rows` is what the screen builds from, so a row
     the composition drops is a row missing from the render and present in the tuple.
 
     The readings themselves are deliberately not asserted. What each row says depends on this
@@ -466,15 +466,16 @@ async def test_the_terminal_shows_five_settings_rows(
                 "opened the Settings position",
             )
             drawn = _rows(app)
+            declared = list(settings_rows(app.screen.services.backend))
             lines = [
                 str(app.screen.query_one("#choices", OptionList).get_option_at_index(index).prompt)
                 for index in range(len(drawn))
             ]
 
-        assert drawn == list(SETTINGS_ROWS), (
-            f"the composed surface drew {drawn}, and the screen declares {list(SETTINGS_ROWS)}"
+        assert drawn == declared, (
+            f"the composed surface drew {drawn}, and the screen declares {declared}"
         )
-        assert len(drawn) == 5, drawn
+        assert len(drawn) == len(set(drawn)), drawn
         # Printed rather than asserted: what each row reads is this host's business, and the
         # acceptance document quotes this output rather than a fixture's.
         for line in lines:
