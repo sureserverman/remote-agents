@@ -235,15 +235,23 @@ def test_flush_skips_notifiers_the_boundary_does_not_have() -> None:
     ]
 
 
-@pytest.mark.parametrize("holder", _SENDERS)
-def test_the_channel_holds_something_while_any_notifier_does(holder: str) -> None:
-    assert TelegramChannel(_boundary([], holding=(holder,)), SECRETS).holding() is True
+def test_the_channel_holds_something_while_the_restart_notice_waits() -> None:
+    holding = ("restart_notifier",)
+    assert TelegramChannel(_boundary([], holding=holding), SECRETS).holding() is True
 
 
-def test_the_channel_holds_something_while_a_queued_message_notice_waits() -> None:
+@pytest.mark.parametrize("holder", [name for name in _SENDERS if name != "restart_notifier"])
+def test_another_held_notice_does_not_keep_the_startup_loop_flushing(holder: str) -> None:
+    """Only the restart notice gives the 1 s startup loop a reason to go on: it gives up after
+    ten minutes, so the loop ends. A screen-check notice never gives up, and every held notice is
+    flushed by the activity pass anyway; counting them would retry once a second, unbounded."""
+    assert TelegramChannel(_boundary([], holding=(holder,)), SECRETS).holding() is False
+
+
+def test_a_queued_message_notice_does_not_keep_the_startup_loop_flushing() -> None:
     boundary = _boundary([])
     boundary.held_relay_notices.append("held")
-    assert TelegramChannel(boundary, SECRETS).holding() is True
+    assert TelegramChannel(boundary, SECRETS).holding() is False
 
 
 def test_the_channel_holds_nothing_when_nothing_waits() -> None:

@@ -464,9 +464,11 @@ bot over the parts, composing nothing the engine has. `_private_boundary` is
   `RolloverReport`, `ScreenCheckAlert`, `BindingNotice`, `PermissionNotice`, `RestartNotice`,
   `ScreenCheckResolved` and `RelayNotice`. A notice carries the report; the channel words it
   (DEC-043).
-- `flush()` resends what a refused send left held, and `holding()` says whether anything is
-  still held. The restart flush runs while the restart pass runs or any channel holds a
-  notice.
+- `flush()` resends what a refused send left held. `holding()` says whether a notice that
+  gives up on its own is still held; for Telegram that is the restart notice alone. The restart
+  flush runs once a second while the restart pass runs or any channel says it is holding. A
+  notice held with no deadline does not count, or the loop would never end; the activity pass
+  flushes it.
 - `retire_line(...)` and `line_settled(...)`, for the limit-lift pass: retire the line
   `deliver` drew for one stop, and ask whether it has reached the owner.
 - `watches()`, the passes the channel owns, for the engine to put on their clocks.

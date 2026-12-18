@@ -202,11 +202,14 @@ class TelegramChannel:
         return await self.boundary.notifier.line_settled(session_id, kind, observed_at=observed_at)
 
     def holding(self) -> bool:
-        """Whether a notifier, or the queued-message notices, still hold something to send."""
-        held = (self._notifier(name) for name in _HOLDING)
-        return any(n is not None and n.pending for n in held) or bool(
-            self.boundary.held_relay_notices
-        )
+        """Whether the restart notice is still held -- the one notice the engine's startup loop
+        keeps flushing once a second until it is sent.
+
+        Only that notice counts: it gives up after ten minutes, so the loop ends. A screen-check
+        or queued-message notice never gives up, and every held notice is flushed by the
+        activity pass anyway; counting them would retry once a second for a whole outage."""
+        notifier = self._notifier("restart_notifier")
+        return notifier is not None and bool(notifier.pending)
 
     def _notifier(self, name: str):
         """One of the boundary's optional notifiers, or None where this boundary has none."""

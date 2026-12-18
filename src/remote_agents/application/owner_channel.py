@@ -119,7 +119,11 @@ class OwnerChannel(Protocol):
         """The passes this channel owns, for the engine to put on their clocks."""
 
     def holding(self) -> bool:
-        """Whether a notice is still held for a later flush."""
+        """Whether a notice the startup loop should keep flushing is still held.
+
+        The engine flushes once a second while this answers True, so count only a notice that
+        gives up on its own (Telegram's restart notice); one held with no deadline would keep
+        that loop retrying for a whole outage. The activity pass flushes every held notice."""
 
     async def retire_line(
         self,

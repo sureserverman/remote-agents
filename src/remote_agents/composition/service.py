@@ -1785,7 +1785,7 @@ async def _resume_held(restart: RestartResume, snapshot: RestartSnapshot) -> Non
 
 async def _flush_restart_notice(composition: ServiceComposition, pass_: asyncio.Task) -> None:
     """Flush the channels every second while the restart pass runs, and after it while any
-    channel still holds a notice.
+    channel still holds a notice that gives up on its own (`OwnerChannel.holding`).
 
     The notice is handed over while a channel may not be attached yet (the bot attaches moments
     after the pass starts), or while a flood hold is in force, so the channels hold it. Done
