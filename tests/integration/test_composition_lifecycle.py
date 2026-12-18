@@ -1954,3 +1954,56 @@ def test_the_engine_builds_the_store_the_locks_and_the_relay_once(
         connection.close()
 
     assert len(made) == 1, f"{name} was built {len(made)} times"
+
+
+def test_what_composition_wires_into_each_backend_field_meets_its_annotation(
+    composed_home, tmp_path, monkeypatch
+) -> None:
+    """ARCH-09: the project runs no type checker, so this is what holds each annotation to
+    the wiring. For the `Backend` `serve` composes and the one the console composes, each
+    field that names one class and is not `None` holds an instance of it, or, for a protocol,
+    something with every member it declares. Red if a field is annotated with a type its
+    wiring does not meet."""
+    from backend_types import backend_hints, meets, named_class
+
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.bootstrap import local_context
+    from remote_agents.composition.service import compose_service
+    from remote_agents.config import load_config
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.delenv("TMUX", raising=False)
+    paths = ProductionPaths.for_home(composed_home)
+    config = load_config(_config_file(composed_home, paths))
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    hints = backend_hints()
+    try:
+        backends = {
+            "serve": compose_service(
+                config, connection, paths, ui_connection=_ui(paths), channels=()
+            ).backend,
+            "console": local_context(config, connection, paths).backend,
+        }
+        checked: dict[str, int] = {}
+        wrong = []
+        for where, backend in backends.items():
+            checked[where] = 0
+            for name, hint in hints.items():
+                cls = named_class(hint)
+                value = getattr(backend, name)
+                if cls is None or value is None:
+                    continue
+                checked[where] += 1
+                if not meets(value, cls):
+                    wrong.append(
+                        f"{where}: {name} holds {type(value).__name__}, not {cls.__name__}"
+                    )
+    finally:
+        connection.close()
+
+    assert wrong == []
+    # Every field that names one class is wired on this home, in both processes; one left
+    # `None` would go unchecked, so the count is exact rather than a floor.
+    named = sum(1 for hint in hints.values() if named_class(hint) is not None)
+    assert named >= 15
+    assert checked == {"serve": named, "console": named}

@@ -23,9 +23,12 @@ matters, a bare `object` anywhere in it (`object | None` included), is plainest 
 from __future__ import annotations
 
 import ast
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+from backend_types import ALLOWED_PACKAGES, backend_hints, named_class
 
 _BACKEND = (
     Path(__file__).resolve().parents[2] / "src" / "remote_agents" / "application" / "backend.py"
@@ -34,25 +37,10 @@ _BACKEND = (
 #: The fields still typed `object`, exactly. Each name leaves when its field is typed.
 _STILL_UNTYPED = frozenset(
     {
-        "sessions",
-        "projects",
-        "conversations",
-        "pane_reconnect",
-        "host_pairing",
-        "host_remote_control",
         "claude_remote_control_default",
         "claude_limits_source",
         "cursor_limits_source",
         "opencode_limits_source",
-        "resume_after_limit",
-        "early_reset_notice",
-        "auto_rollover",
-        "resume_interrupted",
-        "state_events",
-        "schedules",
-        "rollovers",
-        "unbound_watch",
-        "permission_failures",
     }
 )
 
@@ -115,3 +103,75 @@ class Backend:
 )
 def test_the_parse_sees_object_anywhere_in_an_annotation(name: str, untyped: bool) -> None:
     assert (name in _untyped(_SHAPES)) is untyped
+
+
+def test_every_annotation_resolves_to_a_type_in_application_ports_or_domain() -> None:
+    """Each annotation resolves, its `TYPE_CHECKING` imports included, and every class it
+    names from this project lives in `application/`, `ports/` or `domain/`, never an adapter
+    (ARCH-B1). Red if a field names a type that is not imported, or an adapter's."""
+    hints = backend_hints()
+    assert len(hints) >= _AT_LEAST
+    outside = {}
+    for name, hint in hints.items():
+        cls = named_class(hint)
+        if cls is None or not cls.__module__.startswith("remote_agents"):
+            continue
+        if not cls.__module__.startswith(ALLOWED_PACKAGES):
+            outside[name] = cls.__module__
+    assert outside == {}
+
+
+#: What importing `application.backend` loaded from this project before its fields were typed
+#: (measured at 83554855). Typing a field imports its class under `TYPE_CHECKING` only, so
+#: this set may not grow: a frontend's test double reading a `Backend` pulls in no more.
+_LOADED_BEFORE = frozenset(
+    {
+        "remote_agents",
+        "remote_agents.application",
+        "remote_agents.application.backend",
+        "remote_agents.application.permission_presets",
+        "remote_agents.application.profiles",
+        "remote_agents.application.project_catalog",
+        "remote_agents.application.relative_time",
+        "remote_agents.application.session_actions",
+        "remote_agents.application.session_views",
+        "remote_agents.domain",
+        "remote_agents.domain.cli_generation",
+        "remote_agents.domain.conversations",
+        "remote_agents.domain.models",
+        "remote_agents.domain.profiles",
+        "remote_agents.domain.projects",
+        "remote_agents.domain.remote_control",
+        "remote_agents.domain.rollover",
+        "remote_agents.domain.state_machine",
+        "remote_agents.domain.trust",
+        "remote_agents.ports",
+        "remote_agents.ports.agent_activity",
+        "remote_agents.ports.agent_server",
+        "remote_agents.ports.agent_usage",
+        "remote_agents.ports.git_checkout",
+        "remote_agents.ports.handoff_envelopes",
+        "remote_agents.ports.hook_review",
+        "remote_agents.ports.permission_bindings",
+        "remote_agents.ports.permission_setting",
+        "remote_agents.ports.rollover_store",
+        "remote_agents.ports.schedules",
+        "remote_agents.ports.session_store",
+        "remote_agents.ports.terminal",
+        "remote_agents.ports.terminal_text",
+    }
+)
+
+
+def test_importing_the_backend_loads_nothing_it_did_not_load_before() -> None:
+    """A fresh interpreter, so no other test's imports hide a new one."""
+    probe = (
+        "import sys; import remote_agents.application.backend; "
+        "print('\\n'.join(m for m in sys.modules if m.startswith('remote_agents')))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, check=True, timeout=60
+    )
+    loaded = frozenset(result.stdout.split())
+    assert "remote_agents.application.backend" in loaded, "the probe imported nothing"
+    assert loaded - _LOADED_BEFORE == frozenset()
