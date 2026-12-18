@@ -27,6 +27,7 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, time
+from pathlib import Path
 from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
@@ -70,6 +71,7 @@ from remote_agents.application.session_actions import (
     RECONNECT_LABEL,
     ROLLOVER_ACTION_LABELS,
 )
+from remote_agents.application.session_folders import FreshTarget, fresh_sentence
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -78,6 +80,7 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
+from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import HostConnection, RemoteControlState
 from remote_agents.ports.provider_descriptor import ComposerScreen, LimitsSourceSpec
 from remote_agents.ports.schedules import Repeat, Schedule
@@ -88,7 +91,6 @@ OWNER, CHAT = 7, 11
 #: The same list as the architecture pin's. Emptied task by task.
 _STILL_ASKED = frozenset(
     {
-        "FreshSessionConfirmModal",
         "ReconnectConfirmModal",
         "RemoteControlConfirmModal",
         "LimitsConfirmModal",
@@ -280,6 +282,7 @@ class _Sessions(SessionUseCaseDouble):
     def __init__(self, record: SessionRecord) -> None:
         self.record = record
         self.acts: list[str] = []
+        self.fresh_calls: list[tuple[SessionId, Path, object]] = []
 
     async def list_sessions(self):
         return (self.record,)
@@ -303,16 +306,30 @@ class _Sessions(SessionUseCaseDouble):
             profile_id=self.record.profile_id,
         )
 
-    async def fresh_folder(self, _record):
-        from pathlib import Path
+    #: Set per test: where Fresh opens, and the saved folder that is gone.
+    target = FreshTarget(Path("/projects/demo"))
+    preset: PermissionPreset | None = None
 
-        return Path("/projects/demo")
+    async def fresh_target(self, _record):
+        return self.target
+
+    async def continuation_permissions(self, _record):
+        return self.preset
+
+    async def fresh_folder(self, _record):
+        """Disagrees with `fresh_target` on purpose: a surface that still reads the folder
+        and the gone folder apart names a folder it never opened in."""
+        return Path("/projects/demo-worktree")
+
+    async def gone_folder(self, _record):
+        return Path("/projects/demo-worktree")
 
     async def fresh_ready(self, _session_id):
         return False
 
-    async def fresh_successor(self, *_args, **_kwargs):
+    async def fresh_successor(self, predecessor, folder, *, confirmed=None):
         self.acts.append("fresh")
+        self.fresh_calls.append((predecessor, folder, confirmed))
         raise RuntimeError("stopped here: the count is what this test reads")
 
     async def remote_control_state(self, _session_id):
@@ -742,3 +759,77 @@ def test_the_list_matches_the_architecture_pin() -> None:
 
     assert _STILL_ASKED == PINNED
     assert {row.modal for row in ROWS} >= _STILL_ASKED | {"ForceConfirmModal"}
+
+
+# --- What Fresh says at the press ------------------------------------------------------------
+
+
+async def _fresh_said_on_telegram(sessions: _Sessions) -> str:
+    boundary = build_private_bot(OWNER, CHAT, backend=backend_for(sessions=sessions))
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    await boundary.sessions_command(chat.message_update("/sessions"), None)
+    anchor = chat.content_messages[0].message_id
+    first = chat.messages[anchor].reply_markup.inline_keyboard[0][0].callback_data
+    await boundary.callback(chat.press(first), None)
+    token = _token(chat.messages[anchor].reply_markup.inline_keyboard, "Fresh session")
+    await boundary.callback(chat.press(token, on=anchor), None)
+    return _plain(chat.messages[anchor].text)
+
+
+async def _fresh_said_in_the_tui(sessions: _Sessions) -> str:
+    app = RemoteAgentsTui(
+        TuiContext(
+            backend=backend_for(
+                sessions=sessions,  # type: ignore[arg-type]
+                projects=object(),  # type: ignore[arg-type]
+                refresh_catalogue=tuple,
+            ),
+            profiles=(ProfileAvailability("claude", True),),
+            attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
+        )
+    )
+    said: list[str] = []
+
+    async def replace_with_fresh(source, origin) -> None:  # noqa: ANN001
+        try:
+            await sessions.fresh_successor(source.session_id, origin.folder, confirmed=origin)
+        except RuntimeError:
+            pass
+
+    app.replace_with_fresh = replace_with_fresh  # type: ignore[method-assign]
+    async with app.run_test(size=(120, 50)) as pilot:
+        await app.show_detail(str(sessions.record.session_id))
+        await pilot.pause()
+        detail = app.screen
+        detail.announce = lambda message, **_: said.append(message)
+        await detail.choose("fresh")
+        await pilot.pause()
+    return " ".join(" ".join(said).split())
+
+
+FRESH_SAID = surface_pairs(telegram=_fresh_said_on_telegram, tui=_fresh_said_in_the_tui)
+
+
+@pytest.mark.parametrize(("surface", "meet"), FRESH_SAID)
+@pytest.mark.parametrize("gone", [None, Path("/projects/demo-worktree")])
+@pytest.mark.parametrize("preset", [None, PermissionPreset.ASK])
+async def test_fresh_names_the_folder_it_opens_in_and_its_permissions(
+    surface, meet, gone, preset
+) -> None:
+    """One read, one result: the folder, the permissions and a gone folder, on both surfaces.
+
+    The double's `fresh_folder` and `gone_folder` disagree with its `fresh_target`, so a
+    surface that still reads the folder and the gone folder apart says something else.
+    """
+    sessions = _Sessions(_record())
+    sessions.target = FreshTarget(Path("/projects/demo"), gone)
+    sessions.preset = preset
+
+    said = await meet(sessions)
+
+    expected = fresh_sentence("claude", sessions.target, preset, sessions.record.display.rendered)
+    assert " ".join(expected.split()) in said, f"{surface}: {said!r}"
+    assert ("is gone" in said) is (gone is not None), f"{surface}: {said!r}"
+    ((_source, folder, origin),) = sessions.fresh_calls
+    assert folder == origin.folder == Path("/projects/demo"), surface
+    assert origin.permissions == preset, surface

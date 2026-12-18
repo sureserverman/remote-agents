@@ -39,7 +39,6 @@ from remote_agents.adapters.tui.screens.base import (
 )
 from remote_agents.adapters.tui.screens.confirm import (
     ForceConfirmModal,
-    FreshSessionConfirmModal,
     ReconnectConfirmModal,
     RemoteControlConfirmModal,
 )
@@ -84,6 +83,7 @@ from remote_agents.application.session_actions import (
     remote_control_target,
     rollover_outcome,
 )
+from remote_agents.application.session_folders import fresh_sentence
 from remote_agents.application.session_form import answerable_form
 from remote_agents.application.session_queue import (
     QueueEntry,
@@ -2373,10 +2373,9 @@ class SessionDetailScreen(ChoiceScreen):
                     return
                 try:
                     sessions = self.services.backend.sessions
-                    folder = await sessions.fresh_folder(record)
-                    gone = await sessions.gone_folder(record)
+                    target = await sessions.fresh_target(record)
                     preset = await sessions.continuation_permissions(record)
-                    origin = FreshOrigin(record.session_id, folder, preset)
+                    origin = FreshOrigin(record.session_id, target.folder, preset)
                 except (OSError, KeyError, ValueError) as error:
                     await self.tui.dismiss_fresh_overlay()
                     message = f"Cannot verify the working folder: {error}"
@@ -2384,18 +2383,15 @@ class SessionDetailScreen(ChoiceScreen):
                     if self.services.console_flash:
                         await self.services.console_flash(message)
                     return
-                confirmed = await self.tui.ask_to_confirm(
-                    FreshSessionConfirmModal(
-                        ("" if gone is None else f"Its folder {gone} is gone. ")
-                        + f"Open a fresh {record.profile_id} session in {folder} for project "
-                        f"{record.display.project_slug} with "
-                        f"{preset.value if preset else 'provider default'} permissions, "
-                        f"then close {record.display.rendered}?"
-                    )
+                # One press acts (DEC-169): the question's facts are the press's result.
+                said = fresh_sentence(
+                    str(record.profile_id), target, preset, record.display.rendered
                 )
+                self.announce(said, severity="information")
+                if self.services.console_flash:
+                    await self.services.console_flash(said)
                 await self.tui.dismiss_fresh_overlay()
-                if confirmed:
-                    await self.tui.replace_with_fresh(record, origin)
+                await self.tui.replace_with_fresh(record, origin)
         elif key == "permissions":
             await self.show_permissions()
         elif key in _REMOTE_CONTROL_DIRECTIONS:

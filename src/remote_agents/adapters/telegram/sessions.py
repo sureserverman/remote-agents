@@ -93,6 +93,7 @@ from remote_agents.application.session_actions import (
     remote_control_target,
     trust_available,
 )
+from remote_agents.application.session_folders import fresh_sentence
 from remote_agents.application.session_form import (
     MAX_ANSWER_CHARS,
     QUESTION_CHANGED,
@@ -1011,7 +1012,12 @@ class SessionScreens(ScreenActions):
                     )
             elif record.state is SessionState.RUNNING and waits is None:
                 buttons.append(
-                    (Button("Fresh session…", self._callback("session.fresh", session_value)),)
+                    (
+                        Button(
+                            "Fresh session",
+                            self._callback("session.fresh", session_value, mutation=True),
+                        ),
+                    )
                 )
         if review:
             count = "1 hook is" if review.count == 1 else f"{review.count} hooks are"
@@ -1127,41 +1133,6 @@ class SessionScreens(ScreenActions):
     def _fresh_permissions(origin: FreshOrigin) -> str:
         return permission_label(origin.permissions) if origin.permissions else "Provider default"
 
-    async def _fresh_question(self, entity: str) -> RenderedMessage:
-        source = await self._record(entity)
-        back = self._callback("session.detail", entity)
-        if source is None or source.state is not SessionState.RUNNING:
-            return self._message(
-                "The selected session is no longer running.", back=self._sessions_back()
-            )
-        sessions = self.backend.sessions
-        try:
-            origin = FreshOrigin(
-                source.session_id,
-                await sessions.fresh_folder(source),
-                await sessions.continuation_permissions(source),
-            )
-            gone = await sessions.gone_folder(source)
-        except (OSError, KeyError, ValueError) as error:
-            return self._message(f"Cannot verify Fresh: {escape(str(error))}", back=back)
-        payload = json.dumps([entity, str(origin.folder), origin.permissions])
-        return self._message(
-            ("" if gone is None else f"Its folder {escape(str(gone))} is gone.\n")
-            + f"Replace {escape(source.display.rendered)} with an empty conversation?\n"
-            f"Provider: {escape(str(source.profile_id))}\nFolder: {escape(str(origin.folder))}\n"
-            f"Permissions: {escape(self._fresh_permissions(origin))}\n"
-            "The original closes after the replacement is shown and both panes are ready.",
-            (
-                (
-                    Button(
-                        "Replace session",
-                        self._callback("session.fresh.confirm", payload, mutation=True),
-                    ),
-                ),
-                (Button("Cancel", back),),
-            ),
-        )
-
     async def handle_fresh(
         self,
         action: str,
@@ -1179,15 +1150,26 @@ class SessionScreens(ScreenActions):
         sessions = self.backend.sessions
         successor = None
         source = None
+        said = ""
         try:
-            if action == "session.fresh.confirm":
-                sid, path, preset = json.loads(entity)
+            if action in {"session.fresh", "session.fresh.confirm"}:
+                # "session.fresh" is the card's one press (DEC-169): the origin is read here,
+                # at the press, once. "session.fresh.confirm" is a button an older bot drew
+                # under its question; it still acts on the origin that question showed.
+                if action == "session.fresh":
+                    sid, path, preset = entity, None, None
+                else:
+                    sid, path, preset = json.loads(entity)
                 source = await self._record(sid)
-                if source is None:
+                if source is None or source.state is not SessionState.RUNNING:
                     source = await sessions.fresh_source(SessionId.parse(sid))
                     successor = await sessions.latest_fresh_replacement(source.session_id)
                     if not source.closed or successor is None:
-                        raise ValueError("The original is no longer available. Open Sessions.")
+                        raise ValueError(
+                            "The selected session is no longer running."
+                            if path is None
+                            else "The original is no longer available. Open Sessions."
+                        )
                     detail = await self._detail_reply(str(successor.session_id), message_id)
                     source, successor = await self._named((source, successor))
                     await publish(
@@ -1200,9 +1182,26 @@ class SessionScreens(ScreenActions):
                     return
                 if pending_target == sid:
                     raise ValueError("Finish or cancel the pending input for the original first.")
-                origin = FreshOrigin(
-                    source.session_id, Path(path), PermissionPreset(preset) if preset else None
-                )
+                if path is None:
+                    target = await sessions.fresh_target(source)
+                    origin = FreshOrigin(
+                        source.session_id,
+                        target.folder,
+                        await sessions.continuation_permissions(source),
+                    )
+                    (named,) = await self._named((source,))
+                    said = escape(
+                        fresh_sentence(
+                            str(source.profile_id),
+                            target,
+                            origin.permissions,
+                            named.display.rendered,
+                        )
+                    )
+                else:
+                    origin = FreshOrigin(
+                        source.session_id, Path(path), PermissionPreset(preset) if preset else None
+                    )
                 successor = await sessions.fresh_successor(
                     source.session_id, origin.folder, confirmed=origin
                 )
@@ -1217,6 +1216,8 @@ class SessionScreens(ScreenActions):
             detail = await self._detail_reply(
                 str(successor.session_id), message_id, require_present=True
             )
+            if said:
+                detail = RenderedMessage(f"{said}\n\n{detail.text}", detail.keyboard)
             await publish(detail)
             if not await sessions.fresh_ready(successor.session_id):
                 return
@@ -1228,7 +1229,8 @@ class SessionScreens(ScreenActions):
             details = " · ".join(escape(name) for name in names)
             await publish(
                 self._message(
-                    f"Fresh could not finish. {details}\n{escape(str(error))}\n"
+                    (f"{said}\n" if said else "")
+                    + f"Fresh could not finish. {details}\n{escape(str(error))}\n"
                     "Open Sessions to inspect the pair.",
                     back=self._sessions_back(),
                     back_label=_BACK_TO_SESSIONS,
@@ -1240,7 +1242,8 @@ class SessionScreens(ScreenActions):
         try:
             await publish(
                 RenderedMessage(
-                    f"Original {escape(source.display.rendered)} closed.\n\n{detail.text}",
+                    (f"{said}\n" if said else "")
+                    + f"Original {escape(source.display.rendered)} closed.\n\n{detail.text}",
                     detail.keyboard,
                 )
             )
@@ -2872,9 +2875,6 @@ class SessionScreens(ScreenActions):
 
         if action == "session.detail":
             return _reply_arguments(await self._detail_reply(entity_id, message_id))
-
-        if action == "session.fresh":
-            return _reply_arguments(await self._fresh_question(entity_id))
 
         if action == "session.attach":
             return _reply_arguments(await self._attach_reply(entity_id))

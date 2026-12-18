@@ -292,17 +292,22 @@ qualification remains an independent final gate.
 
 ## WF-CONT-008 — Fresh session in the same working folder
 
-F6 operates on the agent displayed in the console. Telegram’s **Fresh session…** operates on the selected session card. The confirmation identifies the source,
-project, profile and recorded working folder. A fresh conversation inherits that folder
-and the effective permissions shown in the confirmation. The operator supplies the first conversational command.
+F6 operates on the agent displayed in the console. Telegram’s **Fresh session** operates on the
+selected session card. Both act on one press, with no confirmation (DEC-169). The folder and the
+permissions are read once, at the press. The result names the source, the profile, the working
+folder and the effective permissions, and says the original closes once both are ready. A fresh
+conversation inherits that folder and those permissions. The operator supplies the first
+conversational command.
 
 When the recorded folder no longer exists — a removed worktree, or a deleted folder outside
-the project — the confirmation names it as gone and offers the verified project folder
-instead. The fresh conversation then starts there. A recorded folder that still exists but
-fails the folder check, for example one replaced by a link, is still refused. So is a project
-whose registered folder changed. Resuming the same conversation still refuses a missing folder.
+the project — the result names it as gone and says the fresh conversation opens in the
+verified project folder. The folder and the gone folder come from one reading, so the result
+cannot name a folder other than the one the session opened in. A recorded folder that still
+exists but fails the folder check, for example one replaced by a link, is still refused. So is a
+project whose registered folder changed. Resuming the same conversation still refuses a missing
+folder.
 
-A stable replacement identity lets repeated confirmations recover a launch across console
+A stable replacement identity lets a repeated press recover a launch across console
 restarts. The console displays and focuses the replacement and checks for an empty ready
 prompt before requesting an idle-only graceful close of the named original. A changed
 folder, unverified readiness or failed display leaves the original available. If closing
@@ -312,11 +317,12 @@ Sessions and press **c** to finish cleanup.
 
 Telegram shows the successor card before requesting the close. A dialog, a draft or
 failure to show that first card leaves the source open. The successor records the
-confirmed source, folder and permissions. After resolving a dialog, choose **Finish replacement** on the successor
+source, folder and permissions read at the press. After resolving a dialog, choose **Finish replacement** on the successor
 card to retry the guarded close. If the original closed before its acknowledgement
 arrived, reopening the successor identifies the original
 and reports that it already closed. The desktop keeps its current focus.
 
 Coverage lives in `tests/e2e/test_telegram_fake_backend.py`,
-`tests/integration/test_folder_bound_resume.py` and
-`tests/unit/adapters/tui/test_function_keys.py`.
+`tests/integration/test_folder_bound_resume.py`,
+`tests/unit/adapters/tui/test_function_keys.py` and
+`tests/frontend_contract/test_one_press_acts.py`.

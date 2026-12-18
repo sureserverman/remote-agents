@@ -474,20 +474,24 @@ def test_the_parity_claim_names_every_capability_the_plan_enumerated() -> None:
     assert set(CAPABILITIES) == expected
 
 
-async def test_fresh_confirmation_names_the_same_source_folder_and_permissions(tmp_path):
+async def test_fresh_result_names_the_same_source_folder_and_permissions(tmp_path):
+    """Fresh acts on its press (DEC-169); both surfaces' results carry the same facts."""
     from dataclasses import replace
     from unittest.mock import AsyncMock
 
     from fake_telegram import FakeChat
     from test_telegram_fake_backend import _button
+    from tui_feedback import announcements
 
     from remote_agents.adapters.telegram.service import build_private_bot
+    from remote_agents.application.session_folders import FreshTarget
     from remote_agents.domain.profiles import PermissionPreset
     from remote_agents.ports.terminal import TerminalObservation
 
     base, sessions = _app()
     source = sessions.record
-    sessions.fresh_folder = AsyncMock(return_value=tmp_path)
+    sessions.fresh_target = AsyncMock(return_value=FreshTarget(tmp_path))
+    sessions.fresh_successor = AsyncMock(side_effect=ValueError("stopped for the test"))
     sessions.continuation_permissions = AsyncMock(return_value=PermissionPreset.ASK)
     sessions.inspect = AsyncMock(
         return_value=TerminalObservation(
@@ -505,17 +509,20 @@ async def test_fresh_confirmation_names_the_same_source_folder_and_permissions(t
             console_present_overlay=AsyncMock(return_value=source.session_id),
         )
     )
+    app.replace_with_fresh = AsyncMock()
     async with app.run_test() as pilot:
         await pilot.press("f6")
-        await _settle_position(app, pilot, "FRESH_SESSION_CONFIRM")
-        local = app.screen._question
-        await pilot.press("escape")
-        await pilot.pause()
+        for _ in range(20):
+            await pilot.pause()
+            if app.replace_with_fresh.await_count:
+                break
+        local = " ".join(announcements(app))
+    app.replace_with_fresh.assert_awaited_once()
     bot = build_private_bot(7, 11, backend=base.services.backend)
     chat = FakeChat()
     await bot.sessions_command(chat.message_update("/sessions"), None)
     anchor = bot.view.anchor()
-    for label in ("existing · Claude · regular · #1", "Fresh session…"):
+    for label in ("existing · Claude · regular · #1", "Fresh session"):
         await bot.callback(chat.press(_button(chat.messages[anchor], label)), None)
     for value in ("#1", str(tmp_path), "claude", "ask"):
         assert value in local.lower() and value in chat.messages[anchor].text.lower()

@@ -55,7 +55,6 @@ from remote_agents.adapters.tui.screens import ALL_CONFIRMS
 from remote_agents.adapters.tui.screens.confirm import (
     ConfirmScreen,
     ForceConfirmModal,
-    FreshSessionConfirmModal,
     RemoteControlConfirmModal,
 )
 from remote_agents.application.commands import ForceStopCommand, RemoteControlCommand
@@ -261,9 +260,7 @@ def test_every_registered_confirm_is_arranged_here() -> None:
     destructive confirm would ship with none of these guarantees and every test in this file
     would still be green — verified by registering one and watching ten cases fail.
     """
-    # Fresh is reached via F6 on the displayed agent, independently of any detail row.
-    # Its interactive arrangements live in test_function_keys.
-    assert set(ALL_CONFIRMS) == {*_ARRANGED, FreshSessionConfirmModal}, (
+    assert set(ALL_CONFIRMS) == set(_ARRANGED), (
         "every confirm in ALL_CONFIRMS needs an arrangement in this file, and every "
         "arrangement needs to still be registered"
     )

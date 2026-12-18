@@ -3524,56 +3524,74 @@ async def test_hook_answer_uses_current_session_card_once_and_reads_binding(answ
 
 
 @pytest.mark.asyncio
-async def test_selected_session_offers_fresh_and_can_cancel_before_launch():
+async def test_selected_session_replaces_on_one_press_and_says_where():
+    """Fresh acts on its press (DEC-169): no question, the origin read at the press, and the
+    result names the folder and the permissions. A second tap on the same button acts once."""
     from pathlib import Path
     from unittest.mock import AsyncMock
 
+    from remote_agents.application.session_folders import FreshTarget
+
     boundary, launcher = _attachable(present=True)
-    launcher.fresh_folder = AsyncMock(return_value=Path("/projects/demo-worktree"))
+    launcher.fresh_target = AsyncMock(return_value=FreshTarget(Path("/projects/demo-worktree")))
+    launcher.continuation_permissions = AsyncMock(return_value=None)
+    launcher.fresh_successor = AsyncMock(side_effect=ValueError("stopped for the test"))
+    chat = FakeChat()
+    anchor = await _open_detail(chat, boundary)
+    token = _button(chat.messages[anchor], "Fresh session")
+    await boundary.callback(chat.press(token), None)
+    text = chat.messages[anchor].text
+    assert "/projects/demo-worktree" in text
+    assert "Current default permissions" in text
+    assert launcher.record.display.rendered in text
+    launcher.fresh_successor.assert_awaited_once()
+    await boundary.callback(chat.press(token, on=anchor), None)
+    launcher.fresh_successor.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_fresh_waits_for_the_pending_input_of_the_original():
+    from pathlib import Path
+    from unittest.mock import AsyncMock
+
+    from remote_agents.application.session_folders import FreshTarget
+
+    boundary, launcher = _attachable(present=True)
+    launcher.fresh_target = AsyncMock(return_value=FreshTarget(Path("/projects/demo")))
     launcher.continuation_permissions = AsyncMock(return_value=None)
     launcher.fresh_successor = AsyncMock()
     chat = FakeChat()
     anchor = await _open_detail(chat, boundary)
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Fresh session…")), None)
-    assert "/projects/demo-worktree" in chat.messages[anchor].text
-    assert launcher.record.display.rendered in chat.messages[anchor].text
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Cancel")), None)
-    assert _button(chat.messages[anchor], "Fresh session…")
-    launcher.fresh_successor.assert_not_awaited()
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Rename")), None)
     await boundary.text(chat.message_update("Sessions"), None)
     await boundary.callback(
         chat.press(_button(chat.messages[anchor], "Demo · Claude · regular · #1")), None
     )
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Fresh session…")), None)
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Replace session")), None)
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "Fresh session")), None)
     assert "pending input for the original" in chat.messages[anchor].text
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Return to input")), None)
-    assert boundary.anchors.entry(7, 11).entity_id == str(launcher.record.session_id)
-    assert not boundary.anchors.entry(7, 11).suspended
     launcher.fresh_successor.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_fresh_on_a_session_whose_folder_is_gone_names_it_and_offers_the_project():
-    """The bot asks the same as F6: it names the gone folder and the project folder used."""
+async def test_fresh_on_a_session_whose_folder_is_gone_names_it_and_opens_the_project():
+    """The bot says the same as F6: it names the gone folder and the project folder used."""
     from pathlib import Path
     from unittest.mock import AsyncMock
 
+    from remote_agents.application.session_folders import FreshTarget
+
     boundary, launcher = _attachable(present=True)
     gone, project = Path("/projects/demo-worktree"), Path("/projects/demo")
-    launcher.fresh_folder = AsyncMock(return_value=project)
-    launcher.gone_folder = AsyncMock(return_value=gone)
+    launcher.fresh_target = AsyncMock(return_value=FreshTarget(project, gone))
     launcher.continuation_permissions = AsyncMock(return_value=None)
-    launcher.fresh_successor = AsyncMock()
+    launcher.fresh_successor = AsyncMock(side_effect=ValueError("stopped for the test"))
     chat = FakeChat()
     anchor = await _open_detail(chat, boundary)
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Fresh session…")), None)
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "Fresh session")), None)
     text = chat.messages[anchor].text
-    assert f"Its folder {gone} is gone." in text
-    assert f"Folder: {project}" in text
-    assert _button(chat.messages[anchor], "Replace session")
-    launcher.fresh_successor.assert_not_awaited()
+    assert f"Its folder {gone} is gone, so it opens in the project folder." in text
+    assert f"session in {project} with" in text
+    assert launcher.fresh_successor.await_args.args[1] == project
 
 
 @pytest.mark.parametrize(
@@ -3617,8 +3635,8 @@ async def test_fresh_reopens_the_confirmed_pair_after_interruption(tmp_path, int
         ]
         chat = FakeChat()
         anchor = await _open_detail(chat, bot)
-        await bot.callback(chat.press(_button(chat.messages[anchor], "Fresh session…")), None)
-        confirm = _button(chat.messages[anchor], "Replace session")
+        # One press acts (DEC-169): the card's own button is the press that replaces.
+        confirm = _button(chat.messages[anchor], "Fresh session")
         real_edit = chat.bot.edit_message_text
         drawn = []
 
@@ -3626,11 +3644,13 @@ async def test_fresh_reopens_the_confirmed_pair_after_interruption(tmp_path, int
             drawn.append(kwargs["text"])
             if (
                 interruption == "delivery"
-                and kwargs["text"].startswith("<b>")
+                and kwargs["text"].startswith("Opening a fresh")
                 and "#3" in kwargs["text"]
+                and "closed.\n" not in kwargs["text"]
+                and "Fresh could not finish" not in kwargs["text"]
             ):
                 raise RuntimeError("fixture delivery failure")
-            if interruption == "final-delivery" and kwargs["text"].startswith("Original "):
+            if interruption == "final-delivery" and "\nOriginal " in kwargs["text"]:
                 raise RuntimeError("acknowledgement lost")
             return await real_edit(**kwargs)
 

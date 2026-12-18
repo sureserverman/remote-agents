@@ -44,7 +44,7 @@ from remote_agents.application.session_actions import (
     available_actions,
     pane_is_attachable,
 )
-from remote_agents.application.session_folders import SessionFolders, live_folder
+from remote_agents.application.session_folders import FreshTarget, SessionFolders, live_folder
 from remote_agents.application.session_form import MAX_ANSWER_CHARS, answerable_form
 from remote_agents.application.session_queue import (
     QueueEntry,
@@ -541,26 +541,33 @@ class SessionService:
         )
         return folder if folder is not None and _missing(folder) else None
 
-    async def fresh_folder(self, source: SessionRecord) -> Path:
-        """Resolve the recorded launch folder and refuse a moved project root.
+    async def fresh_target(self, source: SessionRecord) -> FreshTarget:
+        """The folder a fresh session opens in, and the saved folder that is gone, read once.
 
-        When the saved folder is gone (`gone_folder`), the verified project folder: a fresh
-        conversation carries nothing of the old one, so it does not need the old folder, and
-        refusing would block Fresh on that session for good. Resume still refuses."""
+        Refuses a moved project root. When the saved folder is gone (`gone_folder`), the
+        verified project folder: a fresh conversation carries nothing of the old one, so it
+        does not need the old folder, and refusing would block Fresh on that session for good.
+        Resume still refuses. Both facts come from the one gone check, so a folder removed
+        during the press cannot be named as gone beside a folder it was opened in (BL-166)."""
         registered = (
             None if self._project_paths is None else self._project_paths.get(source.project_id)
         )
         saved = await self._store.project_root_for(source.session_id)
         if registered is None or saved is None or registered.resolve(strict=True) != saved:
             raise ValueError("Cannot verify the original project folder.")
-        if await self.gone_folder(source) is not None:
-            return saved
+        gone = await self.gone_folder(source)
+        if gone is not None:
+            return FreshTarget(saved, gone)
         folder = await SessionFolders(
             self._project_paths, self._worktrees, self._folder_bindings
         ).folder_for(source.session_id, source.project_id)
         if folder is None or not folder.is_dir():
             raise ValueError("The original working folder is unavailable.")
-        return folder.resolve(strict=True)
+        return FreshTarget(folder.resolve(strict=True))
+
+    async def fresh_folder(self, source: SessionRecord) -> Path:
+        """`fresh_target`'s folder, for a check that needs only where the session works."""
+        return (await self.fresh_target(source)).folder
 
     async def _verify_fresh_source(self, source: SessionRecord) -> None:
         observed = await self._terminal.inspect(source.session_id)

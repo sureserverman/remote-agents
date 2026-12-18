@@ -21,7 +21,7 @@ from remote_agents.application.interrupted_resume import (
     RestartSnapshot,
     SessionAtRestart,
 )
-from remote_agents.application.session_folders import SessionFolders
+from remote_agents.application.session_folders import FreshTarget, SessionFolders
 from remote_agents.domain.models import ProjectId, SessionId, SessionState
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.state_machine import LifecycleEvent
@@ -855,10 +855,13 @@ async def test_fresh_falls_back_to_the_project_when_the_saved_folder_is_gone(rig
     source, folder = await _fresh_source(rig, "outside" if saved == "outside" else "worktree")
     assert await rig.service.fresh_folder(source) == folder
     assert await rig.service.gone_folder(source) is None
+    assert await rig.service.fresh_target(source) == FreshTarget(folder)
     await _gone(rig, saved, folder)
 
     assert await rig.service.gone_folder(source) == folder
     assert await rig.service.fresh_folder(source) == rig.project
+    # One reading answers both: where Fresh opens, and the folder that is gone (BL-166).
+    assert await rig.service.fresh_target(source) == FreshTarget(rig.project, folder)
     successor = await rig.service.fresh_successor(source.session_id, rig.project)
     assert successor.session_id != source.session_id
     assert successor.state is SessionState.RUNNING

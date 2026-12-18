@@ -34,7 +34,7 @@ from remote_agents.adapters.tui.keys import (
     function_key_bindings,
 )
 from remote_agents.adapters.tui.panes import FeedPane, ProjectsPane, SessionsPane
-from remote_agents.adapters.tui.screens.confirm import ForceConfirmModal
+from remote_agents.adapters.tui.screens.confirm import ConfirmScreen, ForceConfirmModal
 from remote_agents.adapters.tui.screens.sessions import (
     RenameScreen,
     SessionDetailScreen,
@@ -46,6 +46,7 @@ from remote_agents.application.commands import (
 )
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
+from remote_agents.application.session_folders import FreshTarget
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -90,6 +91,9 @@ def _record(state: SessionState = SessionState.RUNNING, *, ordinal: int = 1) -> 
 
 @dataclass(slots=True)
 class _Listing(SessionUseCaseDouble):
+    async def fresh_target(self, record):
+        return FreshTarget(Path("/tmp/project"))
+
     async def fresh_folder(self, record):
         return Path("/tmp/project")
 
@@ -368,7 +372,9 @@ async def test_f9_posts_the_force_question_and_it_rests_on_abort() -> None:
     assert alive, "the surface stopped answering after the modal"
 
 
-async def test_f6_confirms_the_displayed_agent_and_preserves_it_on_cancel() -> None:
+async def test_f6_replaces_the_displayed_agent_on_one_press() -> None:
+    """F6 acts on its press (DEC-169): no question, and the displayed agent, not the
+    selected row, is the one replaced; the result names the folder."""
     displayed, selected = _record(), _record(ordinal=2)
     context = _on_a_console(
         _Listing((displayed, selected)), SelectionConsole(selected=selected.session_id)
@@ -385,27 +391,22 @@ async def test_f6_confirms_the_displayed_agent_and_preserves_it_on_cancel() -> N
     async with app.run_test() as pilot:
         await pilot.press("down", "f6")
         await pilot.pause()
-        assert app.screen.position == "FRESH_SESSION_CONFIRM"
-        assert "#1" in app.screen._question
-        await pilot.press("escape")
-        launch.assert_not_awaited()
-        await pilot.press("f6", "down", "enter")
         await pilot.pause()
+        launch.assert_awaited_once()
         assert launch.await_args.args[0].session_id == displayed.session_id
+        assert not isinstance(app.screen, ConfirmScreen)
+        assert any("/tmp/project" in said for said in announcements(app))
 
 
-async def test_f6_on_a_session_whose_folder_is_gone_names_it_and_offers_the_project() -> None:
-    """The fallback is asked, never silent: the confirmation names the folder that is gone and
-    the project folder the fresh session would open in, and confirming replaces it there."""
+async def test_f6_on_a_session_whose_folder_is_gone_names_it_and_opens_the_project() -> None:
+    """The fallback is never silent: the result names the folder that is gone and the
+    project folder the fresh session opens in, and the replacement is made there."""
     displayed = _record()
     gone, project = Path("/fixture/worktrees/x"), Path("/fixture/project")
 
     class Gone(_Listing):
-        async def fresh_folder(self, record):
-            return project
-
-        async def gone_folder(self, record):
-            return gone
+        async def fresh_target(self, record):
+            return FreshTarget(project, gone)
 
     context = _on_a_console(Gone((displayed,)), SelectionConsole(selected=displayed.session_id))
     launch = AsyncMock()
@@ -417,18 +418,13 @@ async def test_f6_on_a_session_whose_folder_is_gone_names_it_and_offers_the_proj
         )
     )
     app.replace_with_fresh = launch
-    # Read inside, asserted after: an assertion failing while the modal is up leaves the app
-    # waiting on it, and the test hangs instead of failing.
     async with app.run_test() as pilot:
         await pilot.press("f6")
         await pilot.pause()
-        position = getattr(app.screen, "position", None)
-        question = getattr(app.screen, "_question", "")
-        await pilot.press("down", "enter")
         await pilot.pause()
-    assert position == "FRESH_SESSION_CONFIRM"
-    assert f"Its folder {gone} is gone." in question
-    assert f"session in {project} for project" in question
+        said = " ".join(announcements(app))
+    assert f"Its folder {gone} is gone, so it opens in the project folder." in said
+    assert f"session in {project} with" in said
     assert launch.await_args.args[1].folder == project
 
 
