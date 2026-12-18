@@ -25,12 +25,30 @@ from typing import Protocol
 
 from remote_agents.domain.models import ProfileId
 from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, UsageQuery
+from remote_agents.ports.provider_descriptor import LimitsSourceSpec
 
 #: The switch value that routes to the usage API; every other value is the hop. Spelled here
 #: rather than imported from `config` because an adapter may not import that module; that it
 #: is a member of the config's closed set is pinned by
 #: `test_the_selector_literal_for_claude_limits_source_is_in_the_closed_set`.
 USAGE_API = "usage-api"
+
+
+#: Claude's limits switch as both Settings screens draw it (ARCH-10, DEC-122). The hop is first
+#: and the default: it grants nothing new, so its label is the short one. The API label is long
+#: on purpose and says the two things a press cannot show afterwards -- that it reads the
+#: owner's credential, and that it calls Anthropic. Asks nothing before turning on: the label
+#: carries the consequence.
+LIMITS_SOURCE = LimitsSourceSpec(
+    title="Claude limits source",
+    labels={
+        "status-line": "status line",
+        USAGE_API: "usage API (reads your Claude credential, calls Anthropic)",
+    },
+    cycle=("status-line", USAGE_API),
+    config_key="claude_limits_source",
+    default="status-line",
+)
 
 
 class LimitsReader(Protocol):

@@ -561,6 +561,32 @@ class ProviderRuntime:
 
 
 @dataclass(frozen=True, slots=True)
+class LimitsSourceSpec:
+    """A provider's limits switch, as its vertical declares it: the Settings row both
+    surfaces draw from it, and where its value lives (ARCH-10).
+
+    The words are the vertical's (DEC-122): the provider that reads an account is the one that
+    knows what turning the read on costs. Each surface still lays the row out its own way
+    (DEC-043). The value lives in the operator's `config.toml` under `[limits]`, at
+    `config_key` (DEC-088), and the composition root wires the port that reads and writes it.
+
+    `cycle` is the order one press walks, its first value the one a press lands on from an
+    unknown value; `labels` names every value in it and no other. A switch whose turning on
+    asks first names that value in `confirm_value`, with the question and the confirming
+    row's label; one that asks nothing leaves all three `None`.
+    """
+
+    title: str
+    labels: Mapping[str, str]
+    cycle: tuple[str, ...]
+    config_key: str
+    default: str
+    confirm_value: str | None = None
+    confirm_question: str | None = None
+    confirm_label: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ProviderDescriptor:
     """One provider's declared capability set, keyed by its profile.
 
@@ -712,6 +738,10 @@ class ProviderDescriptor:
 
     Codex, Claude and OpenCode reach it with a dummy key or none (measured 2026-12-06); Cursor
     refuses a dummy key and asks for a login, so it declares None and is never checked (OD-1)."""
+
+    limits_source: LimitsSourceSpec | None = None
+    """The switch that decides whether, or from where, this provider's account limits are
+    read, or None for a provider that has none (Codex's are read from the pane)."""
 
     reserved_keys: frozenset[str] = frozenset()
     """The tmux key names this provider's own agent binds, which a console must pass through.

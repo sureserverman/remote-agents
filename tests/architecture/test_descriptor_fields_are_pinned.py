@@ -108,6 +108,7 @@ _CAPABILITY_FIELDS = (
     "screen_check",
     "confirm_resume",
     "runtime",
+    "limits_source",
 )
 _RESERVATION_FIELDS = ("reserved_keys",)
 _FLAG_FIELDS = ("note_rollover",)

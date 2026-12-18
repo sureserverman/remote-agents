@@ -39,12 +39,41 @@ from remote_agents.ports.agent_usage import (
     LimitsNote,
     UsageQuery,
 )
+from remote_agents.ports.provider_descriptor import LimitsSourceSpec
 
 #: The switch value that routes to the usage API; every other value is off. Spelled here
 #: rather than imported from `config` because an adapter may not import that module; that it
 #: is a member of the config's closed set is pinned by
 #: `test_the_selector_literal_for_cursor_limits_source_is_in_the_closed_set`.
 USAGE_API = "usage-api"
+
+#: Cursor's limits switch as both Settings screens draw it (ARCH-10, DEC-122). Named for the
+#: provider and not "source": Cursor has one place its limits can be read from, so the choice is
+#: whether to read at all. Off is the default, so its label is the short one; the on label says
+#: the two things the row cannot show afterwards. Turning it on asks first, naming the outbound
+#: call and the local login token, because on is the one state that does something outside this
+#: machine with a credential this project does not own. Turning it off asks nothing.
+LIMITS_SOURCE = LimitsSourceSpec(
+    title="Cursor limits",
+    labels={
+        "off": "off",
+        USAGE_API: "on (reads your Cursor login, calls Cursor)",
+    },
+    cycle=("off", USAGE_API),
+    config_key="cursor_limits_source",
+    default="off",
+    confirm_value=USAGE_API,
+    confirm_question=(
+        "Turn on Cursor limits?\n"
+        "This service will read the login token the Cursor CLI keeps on this machine and send it "
+        "to Cursor's server to ask for your usage, at most once a minute from each surface. "
+        "It never changes or refreshes that token. Once that login is unusable, it runs "
+        "`cursor-agent --version`, and if that is Grok, `cursor-agent usage --json`, which uses "
+        "and may renew Grok's own login. "
+        "Nothing is read or sent while this is off."
+    ),
+    confirm_label="Yes, turn on Cursor limits",
+)
 
 
 class LimitsReader(Protocol):

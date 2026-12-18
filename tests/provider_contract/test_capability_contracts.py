@@ -238,3 +238,24 @@ def test_remote_control_contract(descriptor) -> None:
         assert inspect.iscoroutinefunction(method), (
             f"{descriptor.profile_id}'s remote control cannot be awaited for {verb}"
         )
+
+
+def test_limits_source_contract(descriptor) -> None:
+    """A provider declaring a limits switch gives a row both Settings screens can draw: a
+    title, a label for every value its cycle walks and no other, a default and a config key,
+    and either no confirmation at all or one whose value is in its cycle (ARCH-10)."""
+    spec = drive_or_skip(descriptor, "limits_source")
+    where = descriptor.profile_id
+    assert spec.title.strip(), f"{where}'s limits switch has no title"
+    assert spec.cycle, f"{where}'s limits switch has no values"
+    assert len(set(spec.cycle)) == len(spec.cycle), f"{where}'s cycle repeats a value"
+    assert set(spec.labels) == set(spec.cycle), f"{where}: labels and cycle disagree"
+    assert all(label.strip() for label in spec.labels.values())
+    assert spec.default in spec.cycle, f"{where}'s default is not a value it offers"
+    assert spec.config_key.strip(), f"{where}'s limits switch names no config key"
+    confirm = (spec.confirm_value, spec.confirm_question, spec.confirm_label)
+    assert all(part is None for part in confirm) or all(part for part in confirm), (
+        f"{where}: a confirmation needs its value, question and label together"
+    )
+    if spec.confirm_value is not None:
+        assert spec.confirm_value in spec.cycle, f"{where} confirms a value it never offers"

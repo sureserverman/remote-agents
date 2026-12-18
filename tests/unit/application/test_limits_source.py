@@ -74,3 +74,65 @@ def test_the_limits_source_title_names_the_provider_it_is_about() -> None:
 def test_every_limits_source_has_a_word_and_no_two_share_one(value: str) -> None:
     assert LIMITS_SOURCE_LABELS[value]
     assert len(set(LIMITS_SOURCE_LABELS.values())) == len(LIMITS_SOURCE_LABELS)
+
+
+def _declared_limits_sources() -> dict[str, object]:
+    from remote_agents.adapters.agents.registry import provider_descriptors
+
+    return {str(d.profile_id): d.limits_source for d in provider_descriptors()}
+
+
+def test_each_vertical_declares_today_s_words_for_its_limits_switch() -> None:
+    """ARCH-10, until Task 3.4 removes the constants here: each vertical's declared switch
+    says, word for word, what this module says today. Red if a label, title, cycle or
+    question drifts while both copies exist."""
+    from remote_agents.application import limits_source as words
+
+    declared = _declared_limits_sources()
+    assert declared["codex"] is None
+    claude, cursor, opencode = declared["claude"], declared["cursor-agent"], declared["opencode"]
+
+    assert (claude.title, dict(claude.labels), claude.cycle) == (
+        words.LIMITS_SOURCE_TITLE,
+        words.LIMITS_SOURCE_LABELS,
+        words._CYCLE,  # noqa: SLF001
+    )
+    assert (claude.confirm_value, claude.confirm_question, claude.confirm_label) == (None,) * 3
+    assert (claude.config_key, claude.default) == ("claude_limits_source", "status-line")
+
+    assert (cursor.title, dict(cursor.labels), cursor.cycle) == (
+        words.CURSOR_LIMITS_SOURCE_TITLE,
+        words.CURSOR_LIMITS_SOURCE_LABELS,
+        words._CURSOR_CYCLE,  # noqa: SLF001
+    )
+    assert (cursor.confirm_value, cursor.confirm_question, cursor.confirm_label) == (
+        words.CURSOR_LIMITS_ON,
+        words.CURSOR_LIMITS_CONFIRM_QUESTION,
+        words.CURSOR_LIMITS_CONFIRM_LABEL,
+    )
+    assert (cursor.config_key, cursor.default) == ("cursor_limits_source", "off")
+
+    assert (opencode.title, dict(opencode.labels), opencode.cycle) == (
+        words.OPENCODE_LIMITS_SOURCE_TITLE,
+        words.OPENCODE_LIMITS_SOURCE_LABELS,
+        words._OPENCODE_CYCLE,  # noqa: SLF001
+    )
+    assert (opencode.confirm_value, opencode.confirm_question, opencode.confirm_label) == (
+        words.OPENCODE_LIMITS_ON,
+        words.OPENCODE_LIMITS_CONFIRM_QUESTION,
+        words.OPENCODE_LIMITS_CONFIRM_LABEL,
+    )
+    assert (opencode.config_key, opencode.default) == ("opencode_limits_source", "off")
+
+
+def test_each_declared_config_key_and_default_is_the_config_s() -> None:
+    """The spec restates the config's key and default; pinned against `config` itself."""
+    from remote_agents import config
+
+    declared = _declared_limits_sources()
+    assert declared["claude"].default == config.DEFAULT_CLAUDE_LIMITS_SOURCE
+    assert declared["cursor-agent"].default == config.DEFAULT_CURSOR_LIMITS_SOURCE
+    assert declared["opencode"].default == config.DEFAULT_OPENCODE_LIMITS_SOURCE
+    assert set(declared["claude"].cycle) == set(config.CLAUDE_LIMITS_SOURCES)
+    assert set(declared["cursor-agent"].cycle) == set(config.CURSOR_LIMITS_SOURCES)
+    assert set(declared["opencode"].cycle) == set(config.OPENCODE_LIMITS_SOURCES)

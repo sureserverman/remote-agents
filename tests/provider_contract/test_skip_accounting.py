@@ -73,7 +73,10 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # 23 -> 26 on 2026-12-15: `runtime` joined the capability set and is declared unsupported
     # for claude, codex and cursor-agent -- none of them runs a server outside its pane. No kit
     # test drives the field, so the three add no SKIPPED test; the kit's run is unchanged.
-    assert expected_skips() == 26, (
+    # 26 -> 27 on 2026-12-18: `limits_source` joined the capability set, declared unsupported
+    # for codex, which has no limits switch (ARCH-10, pluggable-frontends Sub-plan 2 Task 2.1).
+    # `test_limits_source_contract` drives it, so codex adds one SKIPPED test.
+    assert expected_skips() == 27, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

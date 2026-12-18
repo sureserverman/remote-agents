@@ -67,6 +67,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "confirm_resume": (UNSUPPORTED, "resumes its catalogued id; the registry declares None"),
         "action_required_title": (UNSUPPORTED, "its hooks see every ask; draws no approval title"),
         "screen_check": (SUPPORTED, "dummy key approved, project trusted; 2.1.337, 2026-12-06"),
+        "limits_source": (SUPPORTED, "status line or usage API, `limits.claude_limits_source`"),
     },
     "codex": {
         "runtime": (UNSUPPORTED, "the daemon predates this declaration; its toggle stays its own"),
@@ -91,6 +92,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "confirm_resume": (UNSUPPORTED, "resumes its catalogued id; the registry declares None"),
         "action_required_title": (SUPPORTED, "the approval title its watcher infers asks from"),
         "screen_check": (SUPPORTED, "dummy auth.json, project trusted; 0.174.0, 2026-12-06"),
+        "limits_source": (UNSUPPORTED, "no limits switch; the registry declares None"),
     },
     "opencode": {
         "runtime": (SUPPORTED, "a per-session server, its asks, and host pairing on v2"),
@@ -124,6 +126,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "confirm_resume": (UNSUPPORTED, "resumes its catalogued id; the registry declares None"),
         "action_required_title": (UNSUPPORTED, "its hooks see every ask; draws no approval title"),
         "screen_check": (SUPPORTED, "reaches its composer with no login; 1.19.3, 2026-12-06"),
+        "limits_source": (SUPPORTED, "off or usage API, `limits.opencode_limits_source`"),
     },
     "cursor-agent": {
         "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),
@@ -154,5 +157,6 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         ),
         "action_required_title": (UNSUPPORTED, "its hooks see every ask; draws no approval title"),
         "screen_check": (UNSUPPORTED, "needs a login (OD-1); the registry declares None"),
+        "limits_source": (SUPPORTED, "off or usage API, `limits.cursor_limits_source`"),
     },
 }

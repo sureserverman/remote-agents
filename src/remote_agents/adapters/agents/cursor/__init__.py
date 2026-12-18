@@ -10,7 +10,7 @@ from remote_agents.adapters.agents.cursor.grok_conversations import GrokConversa
 from remote_agents.adapters.agents.cursor.grok_usage import GrokUsageReader
 from remote_agents.adapters.agents.cursor.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.cursor.limit_screen import LIMIT_SCREEN
-from remote_agents.adapters.agents.cursor.limits_source import CursorLimitsSource
+from remote_agents.adapters.agents.cursor.limits_source import LIMITS_SOURCE, CursorLimitsSource
 from remote_agents.adapters.agents.cursor.sessions import CursorSessionCatalogue
 from remote_agents.adapters.agents.cursor.usage import CursorUsageReader
 from remote_agents.adapters.agents.cursor.usage_api import CursorUsageApiReader
@@ -151,6 +151,7 @@ def descriptor(
         note_rollover=False,
         # 2026.12.04 refuses a dummy `CURSOR_API_KEY` ("The provided API key is invalid") and
         # asks for a login without one (2026-12-06), so its screens are never checked (OD-1).
+        limits_source=LIMITS_SOURCE,
         screen_check=None,
         # Grok Build binds F2, and the channel switch makes this profile run it. Reserved so the
         # console's prefix-F2 forward reaches a cursor-agent pane; legacy Cursor binds no
