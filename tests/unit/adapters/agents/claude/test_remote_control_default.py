@@ -429,7 +429,9 @@ def test_only_claude_declares_a_remote_control_default() -> None:
 
     declared = {str(d.profile_id): d.remote_control_default for d in provider_descriptors()}
     assert {name for name, spec in declared.items() if spec is not None} == {"claude"}
-    assert declared["claude"].title == "Claude Remote Control"
+    from remote_agents.application.remote_control_default import REMOTE_CONTROL_DEFAULT_TITLE
+
+    assert declared["claude"].title == REMOTE_CONTROL_DEFAULT_TITLE == "Claude Remote Control"
 
 
 async def test_the_declared_port_reads_and_writes_claude_s_own_settings_file(

@@ -45,7 +45,8 @@ def next_choice(cycle: Sequence[str], current: str) -> str:
     """What one press advances to from `current`.
 
     Total, and answering a value outside the cycle with the cycle's first value rather than
-    raising or keeping it -- the same answer the config reader gives that value, so a file
+    raising or keeping it -- the same answer the config reader gives that value, since every
+    declared cycle starts at its default (`test_limits_source_contract` pins it), so a file
     written by a later version cannot make a press the one place an unknown value survives.
     Never answers `current` for a value in a cycle of two or more: a press that redrew an
     identical row would read to the owner as a control that does not work.

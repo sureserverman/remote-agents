@@ -1,9 +1,11 @@
-"""The limits-source switch as a capability, over `config`'s reader and its one writer.
+"""The config-backed settings ports: `ConfigChoiceSetting` for every limits switch a vertical
+declares (ARCH-10), and the launch, resume, early-reset and rollover settings beside it, each
+over `config`'s readers and its writers.
 
-**Why this is in `composition/` and not beside Claude's other adapters.** The obvious home is
-`adapters/agents/claude/limits_source.py`, next to the reader router that consults this switch
-on every account read -- and that module may not import `remote_agents.config`, which is where
-both the reader and the writer live. `check_imports.py` enforces it: only the two *driver*
+**Why this is in `composition/` and not beside each provider's adapters.** The obvious home for
+a limits switch is its vertical, next to the reader router that consults it on every account
+read -- and a vertical may not import `remote_agents.config`, which is where both the reader
+and the writer live. `check_imports.py` enforces it: only the two *driver*
 adapters (`telegram`, `tui`) may reach the package root, and `agents` is not one of them.
 Sub-plan 01 met the same wall on the read side and answered it the same way, by handing the
 adapter a `partial(read_claude_limits_source, path)` from the root rather than letting the
@@ -50,8 +52,6 @@ from remote_agents.domain.profiles import PermissionPreset
 _LOG = logging.getLogger(__name__)
 
 
-#: The one key this setting owns. Spelled once here so the writer and the reader cannot be
-#: pointed at different keys by a later edit.
 class ConfigPermissionSetting:
     """The launch default through the existing atomic config writer."""
 

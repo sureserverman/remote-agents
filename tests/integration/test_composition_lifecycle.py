@@ -697,10 +697,11 @@ def test_compose_backend_wires_the_stored_default_to_the_launches_it_governs(
 ):
     """The root connects Claude's stored default to the launches it decides, and to nothing else.
 
-    Three things, each of which has a failure mode worth naming. The mapping is keyed off the
-    **port's own** `profiles` declaration, so a provider id never has to be written down
-    outside its package (`test_a_provider_lives_in_one_package` refuses that, and caught it
-    here). The key set is exactly `claude`, so a codex launch cannot pick up a flag decided by
+    Three things, each of which has a failure mode worth naming. The mapping is keyed by the
+    profile id of each descriptor that declares a `remote_control_default` (ARCH-10), so a
+    provider id never has to be written down outside its package
+    (`test_a_provider_lives_in_one_package` refuses that). The key set is exactly `claude`,
+    so a codex launch cannot pick up a flag decided by
     a file that says nothing about codex. And it is the **same instance** the Settings rows
     draw from, so the row the owner pressed and the launch that reads it cannot be two readers
     of one file that disagree.
@@ -718,8 +719,13 @@ def test_compose_backend_wires_the_stored_default_to_the_launches_it_governs(
         backend = compose_backend(config, connection, paths)
 
         governed = backend.sessions._remote_control_defaults
-        assert set(governed) == backend.claude_remote_control_default.profiles, (
-            "the root must take the governed set from the port rather than naming a profile"
+        from remote_agents.adapters.agents.registry import provider_descriptors
+
+        declaring = {
+            d.profile_id for d in provider_descriptors() if d.remote_control_default is not None
+        }
+        assert set(governed) == declaring, (
+            "the root must take the governed set from the descriptors rather than naming a profile"
         )
         assert {str(profile) for profile in governed} == {"claude"}
         assert governed[ProfileId("claude")] is backend.claude_remote_control_default, (
@@ -2060,3 +2066,6 @@ async def test_the_backend_carries_each_declared_setting_over_the_named_fields_f
     claude_default = backend.remote_control_defaults[ProfileId("claude")]
     assert claude_default.title == "Claude Remote Control"
     assert claude_default.port is backend.claude_remote_control_default
+    assert backend.sessions._remote_control_defaults[ProfileId("claude")] is claude_default.port, (
+        "the Settings row and the launch must read one instance"
+    )

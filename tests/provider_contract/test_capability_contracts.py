@@ -252,6 +252,10 @@ def test_limits_source_contract(descriptor) -> None:
     assert set(spec.labels) == set(spec.cycle), f"{where}: labels and cycle disagree"
     assert all(label.strip() for label in spec.labels.values())
     assert spec.default in spec.cycle, f"{where}'s default is not a value it offers"
+    assert spec.cycle[0] == spec.default, (
+        f"{where}'s cycle does not start at its default, so a press from a value the file "
+        "cannot name would land somewhere the read does not"
+    )
     assert spec.config_key.strip(), f"{where}'s limits switch names no config key"
     confirm = (spec.confirm_value, spec.confirm_question, spec.confirm_label)
     assert all(part is None for part in confirm) or all(part for part in confirm), (
