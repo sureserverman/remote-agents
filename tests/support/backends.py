@@ -89,6 +89,19 @@ def declared_limits(**ports: object) -> dict:
     }
 
 
+def with_declared_limits(backend: Backend, **ports: object) -> Backend:
+    """`backend` with these limits switches wired over the ones it already has (a `None` port
+    unwires one), still in registry order -- for a test that adds one switch at a time."""
+    from dataclasses import replace
+
+    current = {
+        str(profile_id).replace("-", "_"): setting.port
+        for profile_id, setting in backend.limits_sources.items()
+    }
+    current.update(ports)
+    return replace(backend, limits_sources=declared_limits(**current))
+
+
 def declared_remote_defaults(**ports: object) -> dict:
     """`Backend.remote_control_defaults` as composition builds it: `claude=<port>`."""
     from remote_agents.adapters.agents.registry import provider_descriptors

@@ -46,7 +46,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from backends import SessionUseCaseDouble, backend_for
+from backends import SessionUseCaseDouble, backend_for, declared_remote_defaults
 from textual.widgets import OptionList, Static
 
 from remote_agents.adapters.tui import rows as rows_module
@@ -491,7 +491,9 @@ def _context(*, claude_default: object | None = None, limits=None) -> TuiContext
         limits=limits,
     )
     return TuiContext(
-        backend=replace(backend, claude_remote_control_default=claude_default),
+        backend=replace(
+            backend, remote_control_defaults=declared_remote_defaults(claude=claude_default)
+        ),
         profiles=(ProfileAvailability("claude", True),),
         attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
     )

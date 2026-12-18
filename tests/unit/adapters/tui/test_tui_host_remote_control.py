@@ -45,6 +45,7 @@ from backends import (
     FakeHostRemoteControl,
     SessionUseCaseDouble,
     backend_for,
+    declared_remote_defaults,
     fake_pairing_reading,
 )
 from rich.style import Style
@@ -917,7 +918,7 @@ def _bar_context(control, stored, bar: _BarWords) -> TuiContext:
             refresh_catalogue=lambda: (_PROJECT,),
             catalogue=(_PROJECT,),
             host_remote_control=control,
-            claude_remote_control_default=stored,
+            remote_control_defaults=declared_remote_defaults(claude=stored),
         ),
         profiles=(ProfileAvailability("claude", True),),
         attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),

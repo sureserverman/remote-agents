@@ -131,12 +131,6 @@ from remote_agents.application.host_remote_control import (
     opencode_pairing_line,
     pairing_link_is_local,
 )
-from remote_agents.application.limits_source import (
-    CURSOR_LIMITS_CONFIRM_LABEL,
-    CURSOR_LIMITS_CONFIRM_QUESTION,
-    OPENCODE_LIMITS_CONFIRM_LABEL,
-    OPENCODE_LIMITS_CONFIRM_QUESTION,
-)
 from remote_agents.application.pane_reconnect import RECONNECT_WARNING
 from remote_agents.application.session_actions import (
     RECONNECT_LABEL,
@@ -146,6 +140,7 @@ from remote_agents.application.session_actions import (
 from remote_agents.domain.models import SessionRecord
 from remote_agents.domain.remote_control import PairingCode, RemoteControlState
 from remote_agents.ports.host_pairing import PairingLink, PairingReading
+from remote_agents.ports.provider_descriptor import LimitsSourceSpec
 
 
 class ConfirmScreen(ModalScreen[bool]):
@@ -477,13 +472,15 @@ class HostRemoteControlConfirmModal(ConfirmScreen):
         )
 
 
-class CursorLimitsConfirmModal(ConfirmScreen):
-    """Ask before this service starts reading the Cursor CLI's login and calling Cursor.
+class LimitsConfirmModal(ConfirmScreen):
+    """Ask before this service starts reading an account for a provider's limits.
 
-    The one Settings question that is not about Remote Control. Turning Cursor limits on is
-    one press back, so it is not asked because it cannot be undone. It is asked because on
-    uses a credential this project does not own, and the owner ruled the switch opt-in. The
-    question and the confirm label are the application's, and the bot asks with the same two.
+    The one Settings question that is not about Remote Control. Turning such a switch on is
+    one press back, so it is not asked because it cannot be undone. It is asked because the
+    read uses a credential or service this project does not own, and the owner ruled each such
+    switch opt-in. The question and the confirm label are the vertical's (`LimitsSourceSpec`,
+    ARCH-10), and the bot asks with the same two; one modal serves every switch that declares
+    a question.
 
     **Not in `ALL_CONFIRMS`**, for `HostRemoteControlConfirmModal`'s reason: that registry's
     arrangements are keyed by a session-detail row, and this question has no session. The
@@ -491,23 +488,12 @@ class CursorLimitsConfirmModal(ConfirmScreen):
     `tests/unit/adapters/tui/test_settings_screen.py`.
     """
 
-    position = "CURSOR_LIMITS_MODAL"
-    question = CURSOR_LIMITS_CONFIRM_QUESTION
-    confirm_key = "cursor-limits-confirm"
-    confirm_label = CURSOR_LIMITS_CONFIRM_LABEL
+    position = "LIMITS_MODAL"
+    confirm_key = "limits-confirm"
 
-
-class OpenCodeLimitsConfirmModal(ConfirmScreen):
-    """Ask before this service reads OpenCode's account-wide limits through its local service.
-
-    `CursorLimitsConfirmModal`'s sibling: the question and label are shared with the bot, and
-    the abort rests under the cursor. Not in `ALL_CONFIRMS` for the same no-session reason.
-    """
-
-    position = "OPENCODE_LIMITS_MODAL"
-    question = OPENCODE_LIMITS_CONFIRM_QUESTION
-    confirm_key = "opencode-limits-confirm"
-    confirm_label = OPENCODE_LIMITS_CONFIRM_LABEL
+    @classmethod
+    def for_spec(cls, spec: LimitsSourceSpec) -> LimitsConfirmModal:
+        return cls(spec.confirm_question or "", spec.confirm_label or "")
 
 
 class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):

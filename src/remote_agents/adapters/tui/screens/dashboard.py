@@ -559,14 +559,16 @@ class LimitsRegion:
         Clearing the reading on a failure would be worse than useless here, because the row it
         would repaint says *unavailable*, which states that no Claude provider is wired at all.
         """
-        port = self.services.backend.claude_remote_control_default
-        if port is None:
+        # The pane carries one stored-default line, Claude's: the first declared default in
+        # registry order, and the only one any vertical declares (ARCH-10).
+        setting = next(iter(self.services.backend.remote_control_defaults.values()), None)
+        if setting is None:
             # A declared absence, not a failure (DEC-061). Left as `None` so the line says
             # "unavailable" rather than keeping a reading from a capability that is gone.
             self._claude_default = None
             return
         try:
-            self._claude_default = await port.read()
+            self._claude_default = await setting.port.read()
         except Exception:
             _LOG.exception("Claude's stored Remote Control default could not be read")
 
@@ -582,7 +584,7 @@ class LimitsRegion:
         `RemoteAgentsTui.set_host_remote_control` performs the write and then hands the
         daemon's own reading back to whichever screen asked, so pushing it in beats a second
         round trip that could only disagree. Claude's stored default has no such path --
-        `SettingsScreen.advance_claude_remote_control_default` reads, writes and re-reads
+        `SettingsScreen.advance_remote_control_default` reads, writes and re-reads
         entirely on its own screen, which is the shape DEC-025 wants for a row that needs no
         confirmation, and it never reaches into this region.
 
