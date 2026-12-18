@@ -105,6 +105,8 @@ from, and it is the same place the bot gets it (`telegram/service.py`, `_detail_
 
 from __future__ import annotations
 
+import segno
+from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -119,6 +121,7 @@ from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_TITLE,
     OPENCODE_PAIRING_GRANT_NOTE,
     OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
+    OPENCODE_PAIRING_SCAN_NOTE,
     OPENCODE_PAIRING_SCOPE,
     OPENCODE_PAIRING_STATE_NOTES,
     OPENCODE_PAIRING_TITLE,
@@ -652,6 +655,32 @@ class OpenCodePairingActionModal(ModalScreen[PairingAction | None]):
         self.dismiss(None)
 
 
+#: Exact black and white, not ANSI names a terminal theme may remap: a camera needs contrast.
+_QR_DARK = "#000000"
+_QR_LIGHT = "#ffffff"
+#: The quiet zone the QR specification asks for, in modules, drawn light on every side.
+_QR_BORDER = 4
+
+
+def pairing_qr(url: str) -> Text:
+    """`url` as a QR code, two modules to a character cell with upper half blocks."""
+    matrix = segno.make(url, error="m", micro=False).matrix
+    size = len(matrix)
+
+    def dark(row: int, column: int) -> bool:
+        return 0 <= row < size and 0 <= column < size and bool(matrix[row][column])
+
+    drawn = Text(no_wrap=True, overflow="crop")
+    for row in range(-_QR_BORDER, size + _QR_BORDER, 2):
+        for column in range(-_QR_BORDER, size + _QR_BORDER):
+            top = _QR_DARK if dark(row, column) else _QR_LIGHT
+            bottom = _QR_DARK if dark(row + 1, column) else _QR_LIGHT
+            drawn.append("\u2580", style=f"{top} on {bottom}")
+        drawn.append("\n")
+    drawn.rstrip()
+    return drawn
+
+
 class OpenCodePairingLinkModal(ModalScreen[None]):
     """Show an OpenCode pairing link once, then forget it.
 
@@ -675,6 +704,10 @@ class OpenCodePairingLinkModal(ModalScreen[None]):
 
     def compose(self) -> ComposeResult:
         yield Static(self.rendered_link(), id="opencode-pairing-link", markup=False)
+        if self._link is not None and not pairing_link_is_local(self._link.url):
+            # An internet link exists to reach a phone, and a terminal under tmux cannot hand
+            # text to one: a QR code the phone's camera reads is the way across.
+            yield Static(pairing_qr(self._link.url), id="opencode-pairing-qr")
 
     def rendered_link(self) -> str:
         if self._link is None:
@@ -696,7 +729,8 @@ class OpenCodePairingLinkModal(ModalScreen[None]):
             f"{reach}\n"
             f"{OPENCODE_PAIRING_GRANT_NOTE}\n"
             f"{OPENCODE_PAIRING_SCOPE}\n"
-            "Do not forward it. Press any key to dismiss."
+            + ("" if local else f"{OPENCODE_PAIRING_SCAN_NOTE}\n")
+            + "Do not forward it. Press any key to dismiss."
         )
 
     def action_dismiss_link(self) -> None:

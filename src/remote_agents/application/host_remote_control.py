@@ -985,6 +985,11 @@ OPENCODE_PAIRING_SCOPE = (
     "session on a private server may be listed, but an answer sent there does nothing."
 )
 
+#: The tappable label of an internet pairing link, and how to copy it instead.
+OPENCODE_PAIRING_OPEN_LINK = "Open this link on the phone you are pairing"
+OPENCODE_PAIRING_COPY_HINT = "Or press Copy link below and paste it on that phone."
+OPENCODE_PAIRING_SCAN_NOTE = "Scan the code below with the phone you are pairing."
+
 OPENCODE_PAIRING_LOCAL_ONLY_NOTE = (
     "A link pointing at 127.0.0.1 is local to this host only and is not a working phone connection."
 )

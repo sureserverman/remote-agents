@@ -20,6 +20,7 @@ from telegram import (
     ForceReply,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    LinkPreviewOptions,
     MenuButtonCommands,
     Update,
 )
@@ -89,8 +90,10 @@ from remote_agents.application.errors import (
 )
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_TITLE,
+    OPENCODE_PAIRING_COPY_HINT,
     OPENCODE_PAIRING_GRANT_NOTE,
     OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
+    OPENCODE_PAIRING_OPEN_LINK,
     OPENCODE_PAIRING_TITLE,
     PairCommand,
     PairingAction,
@@ -1981,10 +1984,12 @@ class PrivateBotBoundary:
     ) -> None:
         """Mint one OpenCode link and send it once, apart from every remembered screen.
 
-        The link is a credential for every session the shared service owns, so it follows the
-        Codex code's path exactly: a protected `sendMessage` with no keyboard under it, never
-        an edit of the live view, and no copy in this process after it is sent. A loopback
-        link is labelled local-only and is never offered as a working phone connection.
+        The link is a credential for every session the shared service owns, so it is sent
+        once with no keyboard under it, never an edit of the live view, and no copy is kept in
+        this process after it is sent. A loopback link is labelled local-only, is never offered
+        as a working phone connection, and is protected from copying. An internet link exists
+        to be carried to the phone, so it is tappable and copyable; its preview is off, because
+        Telegram fetching a preview would open the one-time link first.
         """
         pairing = self.backend.host_pairing
         if pairing is None:
@@ -2064,11 +2069,17 @@ class PrivateBotBoundary:
                 _reply_arguments(render_message(text)),
             )
             return
-        if pairing_link_is_local(link.url):
+        local = pairing_link_is_local(link.url)
+        if local:
             title = f"{OPENCODE_PAIRING_TITLE} local-only link"
+            reach = f"<code>{escape(link.url)}</code>"
             notes = f"{OPENCODE_PAIRING_LOCAL_ONLY_NOTE}\n{OPENCODE_PAIRING_GRANT_NOTE}"
         else:
             title = f"{OPENCODE_PAIRING_TITLE} phone pairing link"
+            reach = (
+                f'<a href="{escape(link.url, quote=True)}">{escape(OPENCODE_PAIRING_OPEN_LINK)}</a>'
+                f"\n<code>{escape(link.url)}</code>\n{escape(OPENCODE_PAIRING_COPY_HINT)}"
+            )
             notes = (
                 "This exposes this host to the internet: anyone who opens it can drive every "
                 "session the shared OpenCode service owns.\n"
@@ -2077,13 +2088,19 @@ class PrivateBotBoundary:
         arguments = _reply_arguments(
             render_message(
                 f"<b>{escape(title)}</b>\n"
-                f"<code>{escape(link.url)}</code>\n\n"
+                f"{reach}\n\n"
                 f"{escape(notes)}\n"
                 "Do not forward it.\n"
                 "<b>This message removes itself</b> the next time you use this bot.",
             ),
-            protect_content=True,
+            protect_content=local,
         )
+        arguments["link_preview_options"] = LinkPreviewOptions(is_disabled=True)
+        if not local:
+            # The same one-tap copy the Codex code has: a phone cannot select text reliably.
+            arguments["reply_markup"] = InlineKeyboardMarkup(
+                ((InlineKeyboardButton("Copy link", copy_text=CopyTextButton(link.url)),),)
+            )
         self._pairing_message = await self.view.send_apart(query.get_bot(), arguments)
 
     async def _host_remote_block(self) -> str:

@@ -751,7 +751,9 @@ section is the operator summary.
   shared service** is refused, with their number, while managed sessions use it. Revoking clients
   and disabling the route restart the service: the confirmation gives the number of sessions
   interrupted, their panes stay open, and OpenCode continues their turns. A local link is labelled local-only, shown once in a protected message or ephemeral console modal, and
-  expires in five minutes; a granted client's access lasts about 400 days and survives stopping
+  expires in five minutes. An internet link (Expose and pair) is sent as a copyable, tappable
+  message with a Copy link button and no preview, and the console shows it with a QR code to
+  scan with the phone; a granted client's access lasts about 400 days and survives stopping
   or restarting the service. Start/stop, local link, route disablement and client revocation are
   separate confirmed actions with their consequences; a stale confirmation is refused without
   mutation. Internet exposure (Expose and pair) is offered since 0.84.1,

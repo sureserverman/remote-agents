@@ -315,9 +315,12 @@ failure alert remains unclaimed.
      refuse a changed state without claiming a key or mutating, then perform the provider
      operation and re-read its postcondition. After a restart each managed session is asked
      again, for up to ten seconds, and one that does not answer is named. Cancel claims nothing and invokes nothing.
-  5. A minted link is delivered once through the existing protected path: one barless Telegram
-     message with no keyboard/edit/retry, or an ephemeral console modal with no snapshot,
-     history, log or announcement. The link is never in `repr`, logs, exception text, durable
+  5. A minted link is delivered once: one Telegram message apart from the live view with no
+     edit/retry, or an ephemeral console modal with no snapshot, history, log or announcement.
+     A local link's message is protected and barless. An internet link exists to reach a phone,
+     so its message is copyable, tappable and carries one Copy link button, with the link
+     preview off (a preview fetch would open the one-time link first), and the console modal
+     draws it as a QR code to scan (0.84.2). The link is never in `repr`, logs, exception text, durable
      callbacks or retained evidence; the adapter accepts only the expected `/auth/connect/`
      route.
 - **Commands and provider operations:** Start/stop use `opencode service start|stop`; route
@@ -335,8 +338,7 @@ failure alert remains unclaimed.
   each accepted transition is confirmed by re-read; a failed remote attempt rolls back route
   and client credentials or reports that cleanup could not be verified; stopping does not
   claim revocation; revocation is distinct from stopping and from disabling the route.
-- **Side effects:** One confirmed shared-service operation or link mint; at most one protected
-  link delivery. No change to the owner's OpenCode configuration apart from the explicit
+- **Side effects:** One confirmed shared-service operation or link mint; at most one link delivery. No change to the owner's OpenCode configuration apart from the explicit
   route/password operation performed, and no running session is moved to that service. A
   restart interrupts the sessions on it; their panes stay open and OpenCode continues their turns.
 - **Failure states and unavailable paths:** Disabled configuration, foreign listener, broken

@@ -665,6 +665,9 @@ async def test_the_opencode_remote_confirmation_and_link_are_never_logged(
 
     links = [item for item in sent if "auth/connect" in item["text"]]
     assert len(links) == 1 and secret_link in links[0]["text"]
-    assert links[0]["protect_content"] is True
+    # Copyable on purpose (it has to reach the phone), but its preview is off: Telegram
+    # fetching one would open the one-time link before the owner does.
+    assert links[0].get("protect_content", False) is False
+    assert links[0]["link_preview_options"].is_disabled is True
     assert secret_link not in caplog.text
     assert secret_link not in chat.messages[anchor].text

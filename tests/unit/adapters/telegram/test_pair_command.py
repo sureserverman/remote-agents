@@ -24,6 +24,7 @@ from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.application import host_remote_control as host_remote_control_module
 from remote_agents.application.host_remote_control import (
+    OPENCODE_PAIRING_COPY_HINT,
     OPENCODE_PAIRING_EXPOSURE_CONFIRM,
     OPENCODE_PAIRING_GRANT_NOTE,
     OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
@@ -215,6 +216,8 @@ async def test_a_local_link_is_sent_once_protected_and_labelled_local_only() -> 
     sent = links[0]
     assert sent["protect_content"] is True
     assert not getattr(sent.get("reply_markup"), "inline_keyboard", ())
+    assert sent["link_preview_options"].is_disabled is True
+    assert "<a href" not in sent["text"]
     text = unescape(sent["text"])
     assert pairing.local_link in text
     assert "local-only link" in text
@@ -266,6 +269,15 @@ async def test_every_remote_exposure_needs_a_fresh_confirmation_even_after_one_p
         text = unescape(links[-1]["text"])
         assert pairing.remote_link in text
         assert "phone pairing link" in text
+        # An internet link exists to reach a phone: copyable, tappable, one-tap Copy link,
+        # and no preview, which would have Telegram open the one-time link first.
+        sent = links[-1]
+        assert sent.get("protect_content", False) is False
+        assert sent["link_preview_options"].is_disabled is True
+        assert f'<a href="{pairing.remote_link}">' in sent["text"]
+        buttons = [button for row in sent["reply_markup"].inline_keyboard for button in row]
+        assert [(b.text, b.copy_text.text) for b in buttons] == [("Copy link", pairing.remote_link)]
+        assert OPENCODE_PAIRING_COPY_HINT in text
         assert "exposes this host to the internet" in text
         assert "400 days" in text
 

@@ -39,6 +39,7 @@ import re
 from datetime import UTC, datetime
 
 import pytest
+import segno
 from backends import (
     FakeHostPairingService,
     FakeHostRemoteControl,
@@ -46,6 +47,8 @@ from backends import (
     backend_for,
     fake_pairing_reading,
 )
+from rich.style import Style
+from rich.text import Text
 from textual.widgets import OptionList, Static
 from tui_feedback import announcements
 from tui_feedback import status as _status
@@ -1214,6 +1217,35 @@ async def test_the_settings_row_shows_the_shared_status_and_reachability() -> No
         assert any(opencode_pairing_line(None) in row for row in _settings_rows(app))
 
 
+def _qr_modules(drawn: Text) -> list[list[bool]]:
+    """Read a drawn QR back into modules: each cell's foreground is the upper module."""
+    rows: list[list[bool]] = []
+    for line in drawn.split("\n"):
+        top: list[bool] = []
+        bottom: list[bool] = []
+        for span in line.spans:
+            style = Style.parse(str(span.style))
+            for _ in range(span.end - span.start):
+                top.append(style.color.triplet.hex == "#000000")
+                bottom.append(style.bgcolor.triplet.hex == "#000000")
+        rows += [top, bottom]
+    return rows
+
+
+def _expected_qr_modules(url: str) -> list[list[bool]]:
+    """The link's QR symbol with its 4-module light quiet zone, padded to an even height."""
+    matrix = segno.make(url, error="m", micro=False).matrix
+    size = len(matrix) + 8
+    rows = [
+        [
+            0 <= r - 4 < len(matrix) and 0 <= c - 4 < len(matrix) and bool(matrix[r - 4][c - 4])
+            for c in range(size)
+        ]
+        for r in range(size + size % 2)
+    ]
+    return rows
+
+
 async def test_cancelling_the_opencode_action_chooser_mutates_nothing() -> None:
     pairing = FakeHostPairingService(fake_pairing_reading())
     app = RemoteAgentsTui(_pairing_context(pairing))
@@ -1324,6 +1356,9 @@ async def test_remote_exposure_confirms_every_time_and_shows_an_ephemeral_link_m
             assert "exposes this host to the internet" in rendered
             assert OPENCODE_PAIRING_GRANT_NOTE in rendered
             assert OPENCODE_PAIRING_SCOPE in rendered
+            # The phone's way across: a QR code drawn module for module from the link.
+            qr = link_modal.query_one("#opencode-pairing-qr", Static)
+            assert _qr_modules(qr.content) == _expected_qr_modules(pairing.remote_link)
             assert getattr(OpenCodePairingLinkModal, "position", "") == ""
             assert OpenCodePairingLinkModal not in ALL_CONFIRMS
             assert pairing.remote_link not in repr(link_modal)
@@ -1366,6 +1401,7 @@ async def test_a_local_link_modal_is_local_only_and_not_a_phone_connection() -> 
         assert "local-only link" in rendered
         assert OPENCODE_PAIRING_LOCAL_ONLY_NOTE in rendered
         assert "phone pairing link" not in rendered
+        assert not modal.query("#opencode-pairing-qr"), "a local-only link is not for a phone"
         assert OPENCODE_PAIRING_GRANT_NOTE in rendered
         assert pairing.local_link not in repr(modal)
         await pilot.press("j")
