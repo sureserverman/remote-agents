@@ -109,6 +109,7 @@ _CAPABILITY_FIELDS = (
     "confirm_resume",
     "runtime",
     "limits_source",
+    "remote_control_default",
 )
 _RESERVATION_FIELDS = ("reserved_keys",)
 _FLAG_FIELDS = ("note_rollover",)

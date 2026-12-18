@@ -341,11 +341,13 @@ def test_the_factory_points_the_port_at_the_file_the_hook_installer_edits(tmp_pa
     but the feature quietly not working.
     """
     from remote_agents.adapters.agents.registry import (
-        claude_remote_control_default,
         default_settings_path,
+        provider_descriptors,
+        remote_control_defaults,
     )
+    from remote_agents.domain.models import ProfileId
 
-    port = claude_remote_control_default(tmp_path)
+    port = remote_control_defaults(provider_descriptors(), tmp_path)[ProfileId("claude")]
     assert port.settings_path == default_settings_path(tmp_path, provider="claude")
     assert port.settings_path == tmp_path / ".claude" / "settings.json"
 
@@ -419,3 +421,40 @@ async def test_clearing_a_key_in_a_file_that_does_not_exist_creates_nothing(tmp_
     clear_settings_key(path, "remoteControlAtStartup")
 
     assert not path.exists(), f"the file was created holding {path.read_bytes()!r}"
+
+
+def test_only_claude_declares_a_remote_control_default() -> None:
+    """ARCH-10: the row is declared by the vertical that has the setting, and only Claude does."""
+    from remote_agents.adapters.agents.registry import provider_descriptors
+
+    declared = {str(d.profile_id): d.remote_control_default for d in provider_descriptors()}
+    assert {name for name, spec in declared.items() if spec is not None} == {"claude"}
+    assert declared["claude"].title == "Claude Remote Control"
+
+
+async def test_the_declared_port_reads_and_writes_claude_s_own_settings_file(
+    tmp_path: Path,
+) -> None:
+    """The port the registry builds from Claude's declaration writes `remoteControlAtStartup`
+    into `<home>/.claude/settings.json` and nowhere else, and reads an absent key as the
+    provider default (DEC-085). Red if the value is stored anywhere else."""
+    from remote_agents.adapters.agents.registry import (
+        provider_descriptors,
+        remote_control_defaults,
+    )
+    from remote_agents.domain.models import ProfileId
+
+    port = remote_control_defaults(provider_descriptors(), tmp_path)[ProfileId("claude")]
+    assert await port.read() is PROVIDER_DEFAULT, "an absent file is the provider default"
+
+    # A write never creates `~/.claude` (an absent one is a refusal), so the home has Claude's
+    # settings file already, as any host that ran `claude` does.
+    settings = _settings(tmp_path, A_REAL_LOOKING_FILE)
+    assert settings == tmp_path / ".claude" / "settings.json"
+    assert await port.read() is PROVIDER_DEFAULT, "a file without the key is the default"
+
+    await port.write(RemoteControlDefault.ON)
+
+    assert json.loads(settings.read_text(encoding="utf-8"))["remoteControlAtStartup"] is True
+    assert sorted(p.name for p in tmp_path.rglob("*.json")) == ["settings.json"]
+    assert await port.read() is RemoteControlDefault.ON

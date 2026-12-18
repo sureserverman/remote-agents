@@ -259,3 +259,16 @@ def test_limits_source_contract(descriptor) -> None:
     )
     if spec.confirm_value is not None:
         assert spec.confirm_value in spec.cycle, f"{where} confirms a value it never offers"
+
+
+async def test_remote_control_default_contract(descriptor, tmp_path: Path) -> None:
+    """A provider declaring a stored Remote Control default gives its row a title and a port
+    factory; the port built over a settings file that does not exist yet answers a state
+    rather than raising (DEC-085). A throwaway path, so the host's own file is never read."""
+    from remote_agents.domain.remote_control import RemoteControlDefault
+
+    spec = drive_or_skip(descriptor, "remote_control_default")
+    assert spec.title.strip(), f"{descriptor.profile_id}'s default has no title"
+    port = spec.port(tmp_path / "absent" / "settings.json")
+    assert isinstance(await port.read(), RemoteControlDefault)
+    assert not (tmp_path / "absent").exists(), "a read created the settings file"

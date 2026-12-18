@@ -85,9 +85,6 @@ from types import MappingProxyType
 
 from remote_agents.adapters.agents import claude, codex, cursor, opencode
 from remote_agents.adapters.agents.claude.hooks import PROVIDER as _CLAUDE
-from remote_agents.adapters.agents.claude.remote_control_default import (
-    ClaudeRemoteControlDefault,
-)
 from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
 from remote_agents.adapters.agents.claude.usage_api import USAGE_API_DESCRIPTION
 from remote_agents.adapters.agents.codex.account_limits import CodexAccountLimitsReader
@@ -157,6 +154,7 @@ from remote_agents.ports.provider_descriptor import (
     TrustDialog,
 )
 from remote_agents.ports.provider_errors import ProviderUnavailable
+from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 
 ProjectPaths = Mapping[ProjectId, Path]
 
@@ -1083,31 +1081,32 @@ class HookInstallOutcome:
 def codex_daemon_guard(path: Path | None) -> CodexLaunchLock:
     """Build the lock Codex launches and Codex Remote Control changes share (BL-037).
 
-    Here for `claude_remote_control_default`'s reason: this module is the one importer of a
+    Here for `remote_control_defaults`'s reason: this module is the one importer of a
     provider package. Not a descriptor field: the lock's file is a path the composition owns,
     and the descriptor is built without one.
     """
     return CodexLaunchLock(path)
 
 
-def claude_remote_control_default(home: Path) -> ClaudeRemoteControlDefault:
-    """Build the port that reads and writes Claude's stored Remote Control default.
+def remote_control_defaults(
+    descriptors: Iterable[ProviderDescriptor], home: Path
+) -> dict[ProfileId, RemoteControlDefaultPort]:
+    """The port over each declaring provider's stored Remote Control default, by profile id,
+    in registry order (ARCH-10).
 
-    **Here rather than in the composition root, because the architecture says so and the reason
-    is good.** `test_a_provider_lives_in_one_package` allows exactly one module outside a
-    provider package to import that package, and it is this one -- so a provider's file layout
-    has one importer and a fifth provider is added by editing the registry rather than by
-    editing everything that wanted something from a vertical. The composition root asks for a
-    capability; it does not learn which package implements it.
-
-    Not a `ProviderDescriptor` field, which was the other candidate. The descriptor's field set
-    is pinned (`test_descriptor_fields_are_pinned`) and a field there would have to be a
-    capability a second provider could plausibly declare -- the way `remote_control` is, since
-    any agent might ship a daemon. This is one key in one file at a path this module already
-    resolves, so a descriptor field's only possible content is the call below (DEC-070: the
-    tables stay closed, and this is not one of them).
+    The vertical declares the setting (`ProviderDescriptor.remote_control_default`); this
+    module resolves the file it lives in, because a vertical asking the registry for its own
+    path is a cycle -- the registry is the only module allowed to import the vertical
+    (`test_a_provider_lives_in_one_package`). The composition root asks for the capability and
+    never learns which package implements it.
     """
-    return ClaudeRemoteControlDefault(default_settings_path(home, provider="claude"))
+    return {
+        descriptor.profile_id: descriptor.remote_control_default.port(
+            default_settings_path(home, provider=str(descriptor.profile_id))
+        )
+        for descriptor in descriptors
+        if descriptor.remote_control_default is not None
+    }
 
 
 #: How `doctor` names the usage-API source, in the API module's own words. Re-exported here

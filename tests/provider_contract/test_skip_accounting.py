@@ -76,7 +76,10 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # 26 -> 27 on 2026-12-18: `limits_source` joined the capability set, declared unsupported
     # for codex, which has no limits switch (ARCH-10, pluggable-frontends Sub-plan 2 Task 2.1).
     # `test_limits_source_contract` drives it, so codex adds one SKIPPED test.
-    assert expected_skips() == 27, (
+    # 27 -> 30 the same day: `remote_control_default` joined the capability set, declared
+    # unsupported for codex, opencode and cursor-agent (Task 2.2). Its contract drives it, so
+    # the three add three SKIPPED tests.
+    assert expected_skips() == 30, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

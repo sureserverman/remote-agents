@@ -43,6 +43,7 @@ from remote_agents.adapters.agents.hook_settings import (
 )
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.remote_control import RemoteControlDefault
+from remote_agents.ports.provider_descriptor import RemoteControlDefaultSpec
 
 _LOG = logging.getLogger(__name__)
 
@@ -67,7 +68,7 @@ class ClaudeRemoteControlDefault:
     """Read and write `remoteControlAtStartup` in the settings file `claude` reads at startup.
 
     **Takes the file, and does not work out where it is.** Resolving it lives with
-    `registry.claude_remote_control_default`, beside `default_settings_path`, which is where this
+    `registry.remote_control_defaults`, beside `default_settings_path`, which is where this
     project already decides where each agent keeps its configuration -- and it has to be there
     rather than here, because a vertical importing the registry to ask is a cycle: the registry
     imports the vertical (it is the only module allowed to). The first version of this class did
@@ -154,3 +155,13 @@ class ClaudeRemoteControlDefault:
             f"{value!r} is not a Remote Control default this project can store -- "
             f"one of {[member.value for member in RemoteControlDefault]}"
         )
+
+
+#: Claude's stored default as both Settings screens draw it (ARCH-10). Named for the provider,
+#: as the host-level row is: the screen carries this row and Codex's side by side, and a bare
+#: "Remote Control" names neither. The port is built over the settings file the registry
+#: resolves for this provider.
+REMOTE_CONTROL_DEFAULT = RemoteControlDefaultSpec(
+    title="Claude Remote Control",
+    port=ClaudeRemoteControlDefault,
+)

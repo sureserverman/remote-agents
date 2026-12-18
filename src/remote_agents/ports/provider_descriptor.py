@@ -42,6 +42,7 @@ from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.limit_screen import LimitScreen
+from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 from remote_agents.ports.screen_check import ScreenCheck
 from remote_agents.ports.thread_permissions import ThreadPermissions
 
@@ -587,6 +588,22 @@ class LimitsSourceSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class RemoteControlDefaultSpec:
+    """A provider's stored Remote Control default, as its vertical declares it (ARCH-10).
+
+    The three-state setting a provider keeps in its own settings file (DEC-085): whether its
+    next session starts with Remote Control on, off, or as the provider decides. `port` builds
+    the port over that file; the file's path is the registry's to resolve
+    (`default_settings_path`), since a vertical asking the registry for its own path would be
+    an import cycle. The words a row shows for each state stay in
+    `application/remote_control_default.py` (DEC-091); the title is the vertical's.
+    """
+
+    title: str
+    port: Callable[[Path], RemoteControlDefaultPort]
+
+
+@dataclass(frozen=True, slots=True)
 class ProviderDescriptor:
     """One provider's declared capability set, keyed by its profile.
 
@@ -742,6 +759,10 @@ class ProviderDescriptor:
     limits_source: LimitsSourceSpec | None = None
     """The switch that decides whether, or from where, this provider's account limits are
     read, or None for a provider that has none (Codex's are read from the pane)."""
+
+    remote_control_default: RemoteControlDefaultSpec | None = None
+    """The stored Remote Control default this provider's settings file keeps, or None for a
+    provider that keeps none (Claude's alone today)."""
 
     reserved_keys: frozenset[str] = frozenset()
     """The tmux key names this provider's own agent binds, which a console must pass through.
