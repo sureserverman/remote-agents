@@ -655,8 +655,10 @@ def test_the_shared_use_case_set_is_read_from_its_modules() -> None:
     # inside it -- and both surfaces must still ask the same question and say the same thing.
     # 30 -> 31 on 2026-12-17: `session_actions.work_left`, what a stop says when a server that
     # outlives the session did not confirm that its turn stopped.
-    assert len(names) == 31, (
-        f"the shared use-case modules now define {len(names)} public names, not 31. Adding one "
+    # 31 -> 32 on 2026-12-18: `session_actions.remote_control_result`, what one press on the
+    # pane toggle says it found and did, now that no question names the direction (DEC-169).
+    assert len(names) == 32, (
+        f"the shared use-case modules now define {len(names)} public names, not 32. Adding one "
         "is ordinary; this assertion exists so that adding one is *noticed*, because every "
         "name here is a name no adapter may define."
     )

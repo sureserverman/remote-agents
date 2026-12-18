@@ -266,10 +266,8 @@ _FLOWS = {
 async def _issue(app: RemoteAgentsTui, pilot, flow: str) -> asyncio.Task:
     """Start `flow`'s command and hand back the task still waiting on the gate.
 
-    Remote Control is the one flow that asks before it acts, so its command is not issued by
-    the row selection at all — the modal has to be answered first. Walking it that way rather
-    than reaching past the modal is what keeps this asserting about the *flow* an owner drives
-    rather than about a method call no keypress can produce.
+    Every flow here acts on the row selection itself (DEC-169), so choosing the row is the
+    whole of what an owner does, and the test drives exactly that.
     """
     walk, key = _FLOWS[flow]
     if walk is None:
@@ -280,19 +278,7 @@ async def _issue(app: RemoteAgentsTui, pilot, flow: str) -> asyncio.Task:
     screen = app.screen
     issued = asyncio.create_task(screen.choose(key))
     await pilot.pause()
-    if flow == "remote-control":
-        await _answer_the_modal(pilot, app)
     return issued
-
-
-async def _answer_the_modal(pilot, app: RemoteAgentsTui) -> None:
-    """Move onto the confirm row and answer yes, however many rows down it is."""
-    choices = app.screen.query_one("#choices", OptionList)
-    target = [option.id for option in choices.options].index(app.screen.confirm_key)
-    for _ in range(target):
-        await pilot.press("down")
-    await pilot.press("enter")
-    await pilot.pause()
 
 
 @pytest.mark.parametrize("flow", sorted(_FLOWS))
