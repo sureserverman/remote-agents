@@ -36,6 +36,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.message import Message
+from textual.notifications import SeverityLevel
 from textual.timer import Timer
 from textual.widgets import Footer, Header, Input, OptionList, Static, TextArea
 from textual.widgets.option_list import Option, OptionDoesNotExist
@@ -1151,6 +1152,36 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
     #: have to re-read the sessions. `None` before the first draw.
     _header_counts: Content | str | None = None
 
+    #: The header exactly as this screen last drew it, and whether the status line still shows
+    #: it. Remembered rather than read back from the line: at a narrow width the counts are cut
+    #: with an ellipsis, so the drawn line never starts with the uncut counts (BL-149).
+    _drawn_header: str | None = None
+    _status_is_header: bool = False
+
+    def set_status(
+        self,
+        text: str | Content,
+        *,
+        severity: SeverityLevel = "information",
+        hint: str | None = None,
+    ) -> None:
+        """Every write to the line, and whether it left the header there.
+
+        Any other sentence -- a refusal, a failure's next step -- takes the line from the
+        header. `awaiting` puts back what was there by its text, so a line that reads exactly
+        as the header was drawn is still the header.
+        """
+        plain = text if isinstance(text, str) else text.plain
+        self._status_is_header = self._drawn_header is not None and plain == self._drawn_header
+        super().set_status(text, severity=severity, hint=hint)
+
+    def _show_header(self, counts: Content | str, *, hint: str | None = None) -> None:
+        """Draw the counts and the Remote Control words, and remember that the line holds them."""
+        self._header_counts = counts
+        header = self._header_content(counts)
+        self._drawn_header = header.plain
+        self.set_status(header, hint=hint)
+
     def _limits_are_compact(self, pane: OptionList, rows: tuple[LimitRow, ...], width: int) -> bool:
         """R14: whether this region has fewer rows than the stacked layout needs.
 
@@ -1211,21 +1242,15 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
     def _redraw_header(self) -> None:
         """Put the Remote Control words back beside the count, as read now.
 
-        Only while the status line still says the count: any other sentence on it -- a refusal,
-        a failure's next step -- is not this method's to overwrite.
+        Only while the status line still shows the header this screen drew (`_status_is_header`):
+        any other sentence on it -- a refusal, a failure's next step -- is not this method's to
+        overwrite. Not decided by comparing the line with the counts: a cut header never starts
+        with them.
         """
-        found = self.query("#status")
-        if self._header_counts is None or not found:
+        if self._header_counts is None or not self._status_is_header:
             return
-        shown = found.first(Static).content
-        counts = self._header_counts
-        wanted = counts if isinstance(counts, str) else counts.plain
-        if isinstance(shown, str):
-            current = shown
-        else:
-            current = getattr(shown, "plain", str(shown))
-        if current.startswith(wanted):
-            self.set_status(self._header_content(self._header_counts))
+        if self.query("#status"):
+            self._show_header(self._header_counts)
 
     def on_resize(self, event: events.Resize) -> None:
         """Every pane lays its columns out to a measured width; re-measure all four."""
@@ -1621,14 +1646,12 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         pane.border_title = sessions_title(records)
         if not records:
             pane.add_option(Option(_NO_SESSIONS, id="empty", disabled=True))
-            self._header_counts = _NO_SESSIONS
-            self.set_status(self._header_content(_NO_SESSIONS), hint=DASHBOARD_HINT)
+            self._show_header(_NO_SESSIONS, hint=DASHBOARD_HINT)
             return
         # The status is the counts and the hint is the keymap, both written here because the
         # sessions are what the counts describe and this is the one place they are drawn from
         # (one read, never two).
-        self._header_counts = session_counts_content(records)
-        self.set_status(self._header_content(self._header_counts), hint=DASHBOARD_HINT)
+        self._show_header(session_counts_content(records), hint=DASHBOARD_HINT)
         parts = [self.tui.row_parts(record) for record in records]
         contents = session_contents(parts, row_width(pane) or None)
         for record, content in zip(records, contents, strict=True):

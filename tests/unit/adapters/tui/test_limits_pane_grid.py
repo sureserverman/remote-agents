@@ -545,6 +545,49 @@ async def test_the_header_carries_claude_then_codex_beside_the_count() -> None:
         assert header.index("claude") < header.index("codex")
 
 
+async def test_a_cut_header_still_takes_the_new_remote_control_word_at_once() -> None:
+    """BL-149 item 2: at 40x24 the counts are cut with an ellipsis, and a toggle still moves
+    the header's words before the next sessions poll (red if the redraw still compares the
+    shown text with the uncut counts)."""
+    port = _FakeClaudeDefault(RemoteControlDefault.OFF)
+    app = RemoteAgentsTui(_context(claude_default=port))
+    async with app.run_test(size=(40, 24)) as pilot:
+        await pilot.pause()
+        assert isinstance(app.screen, DashboardScreen)
+        header = _header(app)
+        assert "…" in header and not header.startswith("No sessions are running."), header
+        # The title goes first when the line is short; the provider words stay.
+        assert re.search(r"\bclaude off\b", header), header
+
+        port.value = RemoteControlDefault.ON
+        await app.screen._reload_limits()
+        await pilot.pause()
+
+        assert re.search(r"\bclaude on\b", _header(app)), _header(app)
+
+
+@pytest.mark.parametrize("size", [(40, 24), (100, 30)])
+async def test_a_sentence_on_the_status_line_is_never_overwritten_by_the_words(
+    size: tuple[int, int],
+) -> None:
+    """A refusal or a failure's next step stays until the owner has read it: a fresh Remote
+    Control word redraws the header only while the header is what the line shows."""
+    port = _FakeClaudeDefault(RemoteControlDefault.OFF)
+    app = RemoteAgentsTui(_context(claude_default=port))
+    async with app.run_test(size=size) as pilot:
+        await pilot.pause()
+        screen = app.screen
+        assert isinstance(screen, DashboardScreen)
+        screen.set_status("Refused: nothing to stop.", severity="warning")
+        await pilot.pause()
+
+        port.value = RemoteControlDefault.ON
+        await screen._reload_limits()
+        await pilot.pause()
+
+        assert _header(app).startswith("Refused: nothing to stop."), _header(app)
+
+
 async def test_the_limits_region_carries_no_remote_control_line() -> None:
     """Both lines left the region (R15): nothing in it names Remote Control on either surface."""
     app = RemoteAgentsTui(_context(claude_default=_FakeClaudeDefault(RemoteControlDefault.ON)))
