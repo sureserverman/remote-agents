@@ -1127,13 +1127,15 @@ def limit_rows_lines(
     return _stacked(rows, room, expanded).lines_of()
 
 
-def stacked_height(rows: Sequence[LimitRow], width: int) -> int:
-    """How many lines the stacked layout needs for `rows` at `width`, with every row closed.
+def layout_height(rows: Sequence[LimitRow], width: int) -> int:
+    """How many lines the layout `width` selects needs for `rows`, with every row closed.
 
     What the dashboard's region compares its height against to decide on the compact layout
-    (R14): a region with fewer rows than this cannot show the stacked pane without scrolling.
+    (R14): the wide table where it fits the width, else the stacked rows. A region with fewer
+    rows than this cannot show that layout without scrolling. Compared with the stacked rows
+    alone, a wide and short region went compact though the table fit it (BL-149).
     """
-    return len(_stacked(rows, width, None).lines) if rows else 0
+    return len(limit_rows_lines(rows, width)) if rows else 0
 
 
 def limit_rows_content(

@@ -43,11 +43,11 @@ from textual.widgets.option_list import Option, OptionDoesNotExist
 
 from remote_agents.adapters.tui.model import _BACK, LaunchSelection
 from remote_agents.adapters.tui.rows import (
+    layout_height,
     limit_rows_lines,
     openable,
     session_contents,
     session_counts_content,
-    stacked_height,
 )
 from remote_agents.adapters.tui.screens.base import (
     NEVER_EMPTY,
@@ -1183,7 +1183,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         self.set_status(header, hint=hint)
 
     def _limits_are_compact(self, pane: OptionList, rows: tuple[LimitRow, ...], width: int) -> bool:
-        """R14: whether this region has fewer rows than the stacked layout needs.
+        """R14: whether this region has fewer rows than the layout its width selects needs.
 
         The region's room is what its own CSS caps the pane at (`max-height`, a share of the
         right column), less the pane's border -- not what the pane is drawn at, which
@@ -1199,7 +1199,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         if room.height <= 0:
             return False
         available = int(cap.resolve(room, room)) - pane.gutter.height
-        return available < stacked_height(rows, width)
+        return available < layout_height(rows, width)
 
     def _header_content(self, counts: Content | str) -> Content:
         """R15: the running count, with this machine's Remote Control words beside it.

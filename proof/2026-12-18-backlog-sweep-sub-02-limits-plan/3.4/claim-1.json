@@ -1,0 +1,37 @@
+{
+ "baseline": {
+  "elapsed_s": 6.4,
+  "exit": 0,
+  "tail": "........................................................................ [ 30%]\n........................................................................ [ 61%]\n........................................................................ [ 91%]\n...................                                                      [100%]\n235 passed in 5.58s"
+ },
+ "break_patch": "diff --git a/src/remote_agents/adapters/tui/rows.py b/src/remote_agents/adapters/tui/rows.py\nindex b84067a9..55cb8232 100644\n--- a/src/remote_agents/adapters/tui/rows.py\n+++ b/src/remote_agents/adapters/tui/rows.py\n@@ -1135,7 +1135,7 @@ def layout_height(rows: Sequence[LimitRow], width: int) -> int:\n     rows than this cannot show that layout without scrolling. Compared with the stacked rows\n     alone, a wide and short region went compact though the table fit it (BL-149).\n     \"\"\"\n-    return len(limit_rows_lines(rows, width)) if rows else 0\n+    return len(_stacked(rows, width, None).lines) if rows else 0\n \n \n def limit_rows_content(\n",
+ "build": null,
+ "created": "2026-12-19T01:10:13+00:00",
+ "fingerprint": "ac6d4eaa3b8a4cc637a3efba0ffc3d0756b05b736a5b7295fef506e41855c8ca",
+ "index": 1,
+ "kind": "claim",
+ "named_break": "it goes compact because the stacked rows would not fit",
+ "no_build_reason": "python package; nothing to build",
+ "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-18-backlog-sweep-sub-02-limits-plan.md",
+ "red": {
+  "elapsed_s": 6.4,
+  "exit": 1,
+  "tail": "E        +  where 4 = len(['claude    wk \u2588\u2588\u2588\u2588\u2591\u2503\u2591\u2591 49% 2d \u25bc8', 'codex     wk \u2588\u2588\u2588\u2588\u2588\u2503\u2591\u2591 61% 2d \u25b24', 'opencode  no reading yet', 'cursor-\u2026  no reading yet'])\n\ntests/unit/adapters/tui/test_limits_pane_grid.py:1338: AssertionError\n___________ test_a_wide_short_dashboard_keeps_the_wide_table[size1] ____________\n\nsize = (240, 24)\n\n    @pytest.mark.parametrize(\"size\", [(200, 24), (240, 24), (300, 24)])\n    async def test_a_wide_short_dashboard_keeps_the_wide_table(size: tuple[int, int]) -> None:\n        \"\"\"The region has 9 rows and the wide table needs 8, so the table is drawn (red if it goes\n        compact because the 10 stacked rows would not fit).\"\"\"\n        drawn = await _drawn_at(size)\n    \n>       assert len(drawn) == 8, drawn\nE       AssertionError: ['claude    wk \u2588\u2588\u2588\u2588\u2591\u2503\u2591\u2591 49% 2d \u25bc8', 'codex     wk \u2588\u2588\u2588\u2588\u2588\u2503\u2591\u2591 61% 2d \u25b24', 'opencode  no reading yet', 'cursor-\u2026  no reading yet']\nE       assert 4 == 8\nE        +  where 4 = len(['claude    wk \u2588\u2588\u2588\u2588\u2591\u2503\u2591\u2591 49% 2d \u25bc8', 'codex     wk \u2588\u2588\u2588\u2588\u2588\u2503\u2591\u2591 61% 2d \u25b24', 'opencode  no reading yet', 'cursor-\u2026  no reading yet'])\n\ntests/unit/adapters/tui/test_limits_pane_grid.py:1338: AssertionError\n___________ test_a_wide_short_dashboard_keeps_the_wide_table[size2] ____________\n\nsize = (300, 24)\n\n    @pytest.mark.parametrize(\"size\", [(200, 24), (240, 24), (300, 24)])\n    async def test_a_wide_short_dashboard_keeps_the_wide_table(size: tuple[int, int]) -> None:\n        \"\"\"The region has 9 rows and the wide table needs 8, so the table is drawn (red if it goes\n        compact because the 10 stacked rows would not fit).\"\"\"\n        drawn = await _drawn_at(size)\n    \n>       assert len(drawn) == 8, drawn\nE       AssertionError: ['claude    wk \u2588\u2588\u2588\u2588\u2591\u2503\u2591\u2591 49% 2d \u25bc8', 'codex     wk \u2588\u2588\u2588\u2588\u2588\u2503\u2591\u2591 61% 2d \u25b24', 'opencode  no reading yet', 'cursor-\u2026  no reading yet']\nE       assert 4 == 8\nE        +  where 4 = len(['claude    wk \u2588\u2588\u2588\u2588\u2591\u2503\u2591\u2591 49% 2d \u25bc8', 'codex     wk \u2588\u2588\u2588\u2588\u2588\u2503\u2591\u2591 61% 2d \u25b24', 'opencode  no reading yet', 'cursor-\u2026  no reading yet'])\n\ntests/unit/adapters/tui/test_limits_pane_grid.py:1338: AssertionError\n=========================== short test summary info ============================\nFAILED tests/unit/adapters/tui/test_limits_pane_grid.py::test_a_wide_short_dashboard_keeps_the_wide_table[size0]\nFAILED tests/unit/adapters/tui/test_limits_pane_grid.py::test_a_wide_short_dashboard_keeps_the_wide_table[size1]\nFAILED tests/unit/adapters/tui/test_limits_pane_grid.py::test_a_wide_short_dashboard_keeps_the_wide_table[size2]\n3 failed, 232 passed in 5.57s"
+ },
+ "schema": 2,
+ "shell": "bash",
+ "task": "3.4",
+ "test": "uv run --locked pytest -q tests/unit/adapters/tui/test_limits_pane_grid.py tests/unit/adapters/tui/test_limits_pane_layouts.py tests/unit/adapters/tui/test_limits_pane_narrow.py",
+ "text": "a region where the wide table fits both in width and in height draws the wide table (red if it goes compact because the stacked rows would not fit)",
+ "touched": [
+  "src/remote_agents/adapters/tui/rows.py"
+ ],
+ "touched_blobs": {
+  "src/remote_agents/adapters/tui/rows.py": "b84067a93f7911df492b3092967ffb0b8a130b9c"
+ },
+ "witness_blobs": {
+  "tests/unit/adapters/tui/test_limits_pane_grid.py": "1e674b89c395d1b467297709064e51e10234497c",
+  "tests/unit/adapters/tui/test_limits_pane_layouts.py": "743c62ef10432b5997d1588ca2708de7916fb07a",
+  "tests/unit/adapters/tui/test_limits_pane_narrow.py": "d8e93e752215aef60424a236cb16af2197b005d7"
+ }
+}

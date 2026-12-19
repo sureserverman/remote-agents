@@ -1295,3 +1295,55 @@ def test_a_cursor_row_fills_the_pace_column_from_its_cursor_pool(width: int) -> 
     # the same Cursor row unpaced.
     unpaced = (*_readme_rows(), _cursor_row(29, 2, resets_in="25d"))
     assert [header, claude, codex] == [c.plain for c in limit_rows_content(unpaced, width)][:3]
+
+
+# --- a wide, short region keeps the wide table (BL-149 item 4) ---------------------------------
+
+
+async def _drawn_at(size: tuple[int, int]) -> list[str]:
+    """The dashboard's limits lines for two reading agents, on a host offering all four."""
+    from remote_agents.ports.agent_usage import ResetGrant, ResetInventory
+
+    later = datetime.now(UTC) + timedelta(days=3)
+    inventory = ResetInventory(
+        datetime.now(UTC), "fixture", 1, (ResetGrant("Full reset", 1, later, True),), True
+    )
+
+    def windows(week: float) -> tuple[UsageWindow, ...]:
+        return (UsageWindow("5h", 4.0, resets_at=later), UsageWindow("week", week, resets_at=later))
+
+    async def read() -> tuple[AgentLimits, ...]:
+        return (
+            AgentLimits(ProfileId("claude"), windows(49.0), inventory=inventory),
+            AgentLimits(ProfileId("codex"), windows(61.0), inventory=inventory),
+        )
+
+    agents = tuple(
+        ProfileAvailability(name, True) for name in ("claude", "codex", "opencode", "cursor-agent")
+    )
+    app = RemoteAgentsTui(replace(_context(limits=read), profiles=agents))
+    async with app.run_test(size=size) as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        assert isinstance(app.screen, DashboardScreen)
+        return [text for _id, text in _drawn(app)]
+
+
+@pytest.mark.parametrize("size", [(200, 24), (240, 24), (300, 24)])
+async def test_a_wide_short_dashboard_keeps_the_wide_table(size: tuple[int, int]) -> None:
+    """The region has 9 rows and the wide table needs 8, so the table is drawn (red if it goes
+    compact because the 10 stacked rows would not fit)."""
+    drawn = await _drawn_at(size)
+
+    assert len(drawn) == 8, drawn
+    assert "5h" in drawn[0] and "week" in drawn[0], drawn
+    assert not any(line.startswith("claude    wk ") for line in drawn), drawn
+
+
+async def test_a_region_too_short_for_the_wide_table_still_goes_compact() -> None:
+    """The room is compared with the layout the width selects: wide here, and its 8 rows do not
+    fit a 20-row terminal's region either, so one line per agent."""
+    drawn = await _drawn_at((240, 20))
+
+    assert len(drawn) == 4, drawn
+    assert drawn[0].startswith("claude") and " wk " in drawn[0], drawn
