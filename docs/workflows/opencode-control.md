@@ -433,10 +433,12 @@ failure alert remains unclaimed.
      `~/.local/share/opencode/auth.json` read-only (a regular file, never a link), takes the
      `ollama-cloud` entry's key, and sends it in one bounded, unredirected
      `GET` to `https://ollama.com/api/balance` with `Authorization: Bearer`, at most once a
-     minute (a `429` waits for its `Retry-After`, capped at an hour). The key is read in place,
+     minute in each process that shows limits (a `429` waits for its `Retry-After`, capped at
+     an hour). A store it cannot read is not remembered, so it is opened again at the next
+     reading. The key is read in place,
      held only for that request and never copied, logged or written anywhere. A missing entry,
-     a store that is a link, or a `401` reads `no reading` with sign-in and, before a request,
-     sends nothing; any other fault reads `unreadable`. The legacy answer becomes `5h` and
+     a store that is a link, or a `401` reads `unreadable` with `sign in to opencode`, and the
+     first two send nothing; any other fault, or no answer in 5 seconds, reads `unreadable`. The legacy answer becomes `5h` and
      `week` windows, the monthly answer one `month` window with its period start; each is
      marked `via Ollama API` and is not live. No stop and no lift is inferred from an Ollama
      reading: it is shown, never acted on.

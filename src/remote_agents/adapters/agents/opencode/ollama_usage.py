@@ -256,13 +256,16 @@ class OllamaCloudBalanceReader:
         except (OSError, ValueError):
             raise no_key from None
         try:
+            # Typed on the raw descriptor, which this block alone closes: `fdopen` raises on a
+            # directory and keeps the descriptor, and `fstat` can fail before anything owns it.
             if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-                os.close(descriptor)
                 raise no_key
-            with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
+            with os.fdopen(descriptor, "r", encoding="utf-8", closefd=False) as handle:
                 text = handle.read(_MAX_STORE_BYTES + 1)
         except (OSError, ValueError):
             raise no_key from None
+        finally:
+            os.close(descriptor)
         document = _loads(text) if len(text) <= _MAX_STORE_BYTES else None
         entry = document.get(_ENTRY) if isinstance(document, dict) else None
         key = entry.get("key") if isinstance(entry, dict) else None

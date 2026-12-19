@@ -768,12 +768,12 @@ section is the operator summary.
   `limits.opencode_limits_source` (`off` default; `usage-api` and `ollama-cloud` opt-in) on
   both surfaces; each press moves to the next value, so from `ollama-cloud` one press turns it
   off. `ollama-cloud` shows the Ollama Cloud plan instead of OpenCode's own account (DEC-170):
-  at most once a minute it reads the `ollama-cloud` key OpenCode stores in
-  `~/.local/share/opencode/auth.json`, in place and never copied, and asks
-  `https://ollama.com/api/balance`; `doctor` reports it as `Ollama Cloud (reads the
+  it reads the `ollama-cloud` key OpenCode stores in `~/.local/share/opencode/auth.json`, in
+  place and never copied, and asks `https://ollama.com/api/balance` at most once a minute in
+  each process that shows limits (the service, and each open console, keeps its own minute); `doctor` reports it as `Ollama Cloud (reads the
   ollama-cloud key OpenCode keeps in ~/.local/share/opencode/auth.json and calls ollama.com)`.
-  No reading with sign-in means OpenCode holds no `ollama-cloud` key (run `opencode auth
-  login` for it). To turn it off, press the row until it reads `off`, or set the key to
+  `unreadable` with `sign in to opencode` means OpenCode holds no `ollama-cloud` key, or
+  ollama.com refused it (run `opencode auth login` for Ollama Cloud). To turn it off, press the row until it reads `off`, or set the key to
   `"off"`. Before rolling back below 0.86.0, turn it off or delete the key if it reads
   `ollama-cloud`: older versions refuse that value and the service would not start. Off
   reads no service state and makes zero account requests; the row reads `off in Settings`.

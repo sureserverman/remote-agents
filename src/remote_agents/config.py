@@ -875,7 +875,11 @@ _LIMIT_COMMENTS: dict[str, str] = {
         '# "off", reads nothing. "usage-api" asks the already running OpenCode shared service\n'
         "# for its documented read-only limits route; that service uses its own Console\n"
         "# workspace login to contact opencode.ai. It never starts the service, reads or copies\n"
-        "# that login, or changes provider settings, which is why it is opt-in."
+        '# that login, or changes provider settings. "ollama-cloud" shows your Ollama Cloud\n'
+        "# plan instead: it reads the ollama-cloud key OpenCode keeps in\n"
+        "# ~/.local/share/opencode/auth.json, never copying it, and calls ollama.com at most\n"
+        "# once a minute. Each is a read and a call the service otherwise never makes, which is\n"
+        "# why they are opt-in."
     ),
     "claude_context_window": (
         "# The size of Claude's context window, in tokens. **This is your statement, not a\n"

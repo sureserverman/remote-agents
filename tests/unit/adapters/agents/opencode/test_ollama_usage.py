@@ -627,3 +627,64 @@ def test_a_fault_carries_no_traceback_that_could_reach_the_key(
 
     assert len(seen) == 3
     assert all(fault.__traceback__ is None and fault.__context__ is None for fault in seen)
+
+
+def test_a_store_whose_status_cannot_be_read_closes_its_descriptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red if `fstat` failing leaves the opened store's descriptor open (Stage 2 review S4)."""
+    import fcntl
+
+    opened: list[int] = []
+    real_open = os.open
+
+    def recording_open(path: object, flags: int, *args: object) -> int:
+        descriptor = real_open(path, flags, *args)  # type: ignore[arg-type]
+        opened.append(descriptor)
+        return descriptor
+
+    def failing_fstat(descriptor: int) -> os.stat_result:
+        raise OSError("status unreadable")
+
+    api, opener = reader(tmp_path)
+    monkeypatch.setattr(os, "open", recording_open)
+    monkeypatch.setattr(os, "fstat", failing_fstat)
+
+    answer = api.limits()
+
+    monkeypatch.undo()
+    assert answer == SIGN_IN
+    assert opener.requests == []
+    assert len(opened) == 1
+    with pytest.raises(OSError):
+        fcntl.fcntl(opened[0], fcntl.F_GETFD)
+
+
+def test_a_store_that_is_a_directory_closes_its_descriptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red if a directory at the store's path leaves its descriptor open: `fdopen` raises on
+    one and keeps the descriptor it was given."""
+    import fcntl
+
+    home = tmp_path / "home"
+    (home / ".local" / "share" / "opencode" / "auth.json").mkdir(parents=True)
+    opened: list[int] = []
+    real_open = os.open
+
+    def recording_open(path: object, flags: int, *args: object) -> int:
+        descriptor = real_open(path, flags, *args)  # type: ignore[arg-type]
+        opened.append(descriptor)
+        return descriptor
+
+    api, opener = reader(tmp_path, home=home)
+    monkeypatch.setattr(os, "open", recording_open)
+
+    answer = api.limits()
+
+    monkeypatch.undo()
+    assert answer == SIGN_IN
+    assert opener.requests == []
+    assert len(opened) == 1
+    with pytest.raises(OSError):
+        fcntl.fcntl(opened[0], fcntl.F_GETFD)

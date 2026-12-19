@@ -169,7 +169,7 @@ async def test_the_real_console_settings_draws_and_writes_the_declared_rows(
 
         # OpenCode's row walks three values since 0.86.0 (DEC-170): each press writes the next
         # and redraws its words, and the third press is off again. Under the throwaway HOME
-        # `ollama-cloud` finds no login store, so it reads `no reading` and sends nothing.
+        # `ollama-cloud` finds no login store, so it asks for a sign-in and sends nothing.
         for _ in range(30):
             if _highlighted(await _capture(socket, escapes=True), "OpenCode limits"):
                 break
