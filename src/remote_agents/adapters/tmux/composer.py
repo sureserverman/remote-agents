@@ -355,9 +355,12 @@ def turn_ended(capture: str, descriptor: ProviderDescriptor, title: str = "") ->
             _found(declared.busy, screen)
             or any(re.search(pattern, title) for pattern in declared.busy_title)
         )
+    transcript = screen[: box.start()]
+    for panel in declared.status_panels:
+        transcript = re.sub(panel, "", transcript, flags=re.MULTILINE)
     above = [
         line
-        for line in screen[: box.start()].splitlines()
+        for line in transcript.splitlines()
         if line.strip()
         and len(line) - len(line.lstrip()) < _RIGHT_ALIGNED
         and not any(re.search(band, line) for band in declared.status_bands)

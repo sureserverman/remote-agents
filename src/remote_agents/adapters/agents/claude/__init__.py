@@ -148,6 +148,13 @@ def descriptor(
             # box (`idle_under_plan_band.txt`, `busy_plan_status.txt`): a gear, a plan name,
             # then a progress bar. The bar is what makes it a band and not a transcript line.
             status_bands=(r"^\s*(?:└─\s*)?⚙ \S.*▐[█░]*▌",),
+            # The same band once it has sub-plan rows: Claude boxes it, `├─ ` before a middle
+            # sub-plan and `└─ ` before the last (`idle_named_session.txt`, Claude 2.1.346). Only
+            # a rounded box holding a band row is removed, never a box of answer text.
+            status_panels=(
+                r"^╭─[─✕]*╮\n(?:│[^\n]*\n)*?│ (?:[├└]─ )?⚙ \S[^\n]*▐[█░]*▌[^\n]*\n"
+                r"(?:│[^\n]*\n)*╰─+╯$",
+            ),
             dialogs=(r"^ \S[^\n]*\bEsc to cancel\b", r"^ Do you want to proceed\?"),
             # A long paste folds to `[Pasted text #1]` (`composed_long.txt`).
             folded=(r"\[Pasted text #\d+[^\]]*\]",),

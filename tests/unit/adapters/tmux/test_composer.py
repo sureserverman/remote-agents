@@ -333,6 +333,34 @@ def test_a_named_claude_session_is_read_through_the_name_in_its_top_rule() -> No
     assert classify(shell, _descriptor("claude")) is PaneState.UNKNOWN
 
 
+# --- R8: the planning plugin's boxed plan panel is not transcript ---------------------------------
+
+_NAMED_FOOTER = "\x1b[38;5;246m✻\x1b[39m \x1b[38;5;246mBaked for 35s · done 5:59 PM\x1b[39m"
+_MARKED = datetime(2026, 12, 4, 12, 23, 0, tzinfo=UTC)
+_AFTER_MARK = _MARKED + timedelta(minutes=1)
+
+
+def test_R8_boxed_panel_reads_idle() -> None:
+    """A session whose hook marked a turn reads idle only once the screen shows that turn over:
+    the last transcript line above the input box must be Claude's `✻ … · done` footer. Under the
+    planning plugin's boxed panel (`╭─ ⚙ <plan> ▐██░▌ … ─╯`) that last line was the panel's
+    bottom border, so a predecessor whose turn had ended read busy and seven rollovers failed
+    `predecessor-not-idle` (2026-10-08 to 2026-12-13). The panel is skipped whole; a running
+    turn above it, or an answer with no footer, still reads busy."""
+    claude = _descriptor("claude")
+    assert _NAMED.count(_NAMED_FOOTER) == 1, "the named fixture's footer moved"
+    busy = (_PANES / "claude" / "busy_under_plan_panel.txt").read_text(encoding="utf-8")
+    unended = _NAMED.replace(_NAMED_FOOTER, "● An answer still being written")
+
+    assert classify(_NAMED, claude, turn_started_at=_MARKED, now=_AFTER_MARK) is PaneState.IDLE
+    assert classify(busy, claude, turn_started_at=_MARKED, now=_AFTER_MARK) is PaneState.BUSY
+    assert classify(busy, claude) is PaneState.BUSY
+    assert classify(unended, claude, turn_started_at=_MARKED, now=_AFTER_MARK) is PaneState.BUSY
+    # A rounded box with no band row in it is answer text, read like any other line.
+    unbanded = _NAMED.replace("⚙", "-")
+    assert classify(unbanded, claude, turn_started_at=_MARKED, now=_AFTER_MARK) is PaneState.BUSY
+
+
 def test_a_draft_in_a_truecolour_is_still_a_draft() -> None:
     """`38;2;r;g;b` carries `2`s that are a colour model and a channel, not the dim attribute.
 
