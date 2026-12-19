@@ -98,8 +98,11 @@ qualification remains an independent final gate.
      branch mismatches receive named refusals while the predecessor remains intact.
      A legacy transaction whose ownership cannot be uniquely reconstructed holds.
   4. Persist launch intent, session, folder and permission metadata before starting one
-     successor. A launch whose result was not recorded holds as `successor-unknown`;
-     recovery never creates another pane to guess what happened.
+     successor. A successor whose folder is its project's own registered root starts as a
+     regular session and binds no outside folder, also when it reuses a predecessor's
+     folder: another project's sessions may have bound that root, and a folder two
+     projects share resolves for neither. A launch whose result was not recorded holds
+     as `successor-unknown`; recovery never creates another pane to guess what happened.
   5. Wait on the destination's folder-trust dialog. Send the provider's adoption command
      only after trust and idle checks, with the explicit source-root locator. Acceptance
      must match the frozen ready digest and destination-owned state.

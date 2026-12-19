@@ -420,9 +420,20 @@ class SessionService:
             return _Bound.FAULT
         return _Bound.BOUND if bound else _Bound.REFUSED
 
+    def _own_root(self, project_id: ProjectId, folder: Path) -> bool:
+        """Whether `folder` is the project's own root, where a regular session starts.
+
+        Such a launch writes no outside binding: sessions of another project may have bound
+        the same folder, and a folder two projects share resolves for neither (R1,
+        WF-CONT-003)."""
+        own = None if self._project_paths is None else self._project_paths.get(project_id)
+        return own is not None and os.path.realpath(own) == os.path.realpath(folder)
+
     async def _bind_launch_folder(
         self, session_id: SessionId, project_id: ProjectId, folder: Path
     ) -> _Bound:
+        if self._own_root(project_id, folder):
+            return _Bound.BOUND
         # Reusing a destination worktree must hold its cleanup binding as well as its cwd.
         # Otherwise cleanup could remove it once its previous session ends.
         if self._worktrees is not None:
@@ -475,12 +486,15 @@ class SessionService:
             return _Bound.FAULT
         return _Bound.GONE
 
-    async def _reuse_folder(self, session_id: SessionId, of: SessionId | None) -> _Bound:
+    async def _reuse_folder(
+        self, session_id: SessionId, project_id: ProjectId, of: SessionId | None
+    ) -> _Bound:
         """Bind a new session to the worktree `of` works in, or to the folder outside its
         project `of` is bound to (DEC-131), if it has either.
 
-        `BOUND` when there is nothing to reuse -- no session named, no rows, or `of` is a
-        regular session -- and when the binding was made; otherwise as `_bind_worktree` or
+        `BOUND` when there is nothing to reuse -- no session named, no rows, `of` is a
+        regular session, or its folder is this project's own root (`_own_root`) -- and when
+        the binding was made; otherwise as `_bind_worktree` or
         `_bind_folder`.
         """
         if of is None:
@@ -499,7 +513,7 @@ class SessionService:
             if live_folder(worktree) is None:
                 return _Bound.GONE
             return await self._bind_worktree(session_id, worktree.path)
-        if folder is not None:
+        if folder is not None and not self._own_root(project_id, folder):
             return await self._bind_folder(session_id, folder)
         return _Bound.BOUND
 
@@ -807,7 +821,9 @@ class SessionService:
                 bound = (
                     await self._bind_launch_folder(session_id, command.project_id, command.folder)
                     if command.folder is not None
-                    else await self._reuse_folder(session_id, command.reuse_folder_of)
+                    else await self._reuse_folder(
+                        session_id, command.project_id, command.reuse_folder_of
+                    )
                 )
                 if fresh_origin is not None and bound is _Bound.BOUND:
                     try:

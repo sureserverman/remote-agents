@@ -577,3 +577,100 @@ async def test_R12_a_screen_that_cannot_be_kept_still_ends_the_rollover(
         assert "read busy" in (row.failure_detail or "")
     finally:
         connection.close()
+
+
+def _git_root(path: Path) -> Path:
+    import subprocess
+
+    path.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", "--template=", str(path)], check=True)
+    return path.resolve()
+
+
+class FolderTerminal(FakeTerminal):
+    """Resolves each launch's folder as the tmux runtime does (`runtime.py` `_folder_for`):
+    an unresolvable one refuses before any pane, `folder_unavailable`."""
+
+    def __init__(self, folders) -> None:
+        super().__init__()
+        self.folders = folders
+        self.started: dict[SessionId, Path] = {}
+
+    async def launch(self, session_id, project_id, profile_id, **kw) -> TerminalObservation:
+        try:
+            self.started[session_id] = await self.folders.folder_for(session_id, project_id)
+        except KeyError:
+            return TerminalObservation(
+                session_id, live=False, preserved=False, detail=FOLDER_UNAVAILABLE
+            )
+        return await super().launch(session_id, project_id, profile_id, **kw)
+
+
+async def _own_root_rig(tmp_path: Path):
+    from remote_agents.adapters.sqlite.folder_bindings import SQLiteFolderBindings
+    from remote_agents.adapters.sqlite.worktree_store import SQLiteWorktreeStore
+    from remote_agents.adapters.workflow.roots import acceptable_root
+    from remote_agents.application.session_folders import SessionFolders
+
+    multitor, gui = ProjectId("multitor"), ProjectId("multitor-gui")
+    paths = {
+        multitor: _git_root(tmp_path / "multitor"),
+        gui: _git_root(tmp_path / "multitor-gui"),
+    }
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    store = SQLiteSessionStore(connection)
+    worktrees = SQLiteWorktreeStore(connection)
+    bindings = SQLiteFolderBindings(connection, accept=acceptable_root)
+    terminal = FolderTerminal(SessionFolders(paths, worktrees, bindings))
+    service = SessionService(
+        store, terminal, worktrees=worktrees, folder_bindings=bindings, project_paths=paths
+    )
+    # The live history: a multitor session bound multitor-gui's root as its outside folder,
+    # and a multitor-gui session once bound its own root the same way.
+    earlier = {}
+    for project in (multitor, gui):
+        earlier[project] = (
+            await service.launch(LaunchCommand(project, CLAUDE, f"e-{project}"))
+        ).record
+        assert await bindings.bind(earlier[project].session_id, paths[gui])
+    assert await bindings.for_project(gui) == ()
+    return connection, service, terminal, bindings, paths, gui, earlier[gui]
+
+
+async def test_R1_a_reused_folder_that_is_the_own_root_is_not_rebound(tmp_path: Path) -> None:
+    """A legacy fallback reuses its predecessor's folder: a predecessor once bound to its own
+    project's root, which another project shares, hands its successor a regular launch."""
+    from remote_agents.domain.models import SessionState
+
+    connection, service, terminal, bindings, paths, gui, predecessor = await _own_root_rig(tmp_path)
+    try:
+        outcome = await service.launch(
+            LaunchCommand(
+                gui, CLAUDE, f"rollover:{HANDOFF}", reuse_folder_of=predecessor.session_id
+            )
+        )
+
+        assert outcome.record.state is SessionState.RUNNING, outcome
+        assert terminal.started[outcome.record.session_id] == paths[gui]
+        assert await bindings.folder_for(outcome.record.session_id) is None
+    finally:
+        connection.close()
+
+
+async def test_R1_own_root_bound_by_another_project(tmp_path: Path) -> None:
+    """2026-12-14 07:57: multitor-gui's successor, frozen into multitor-gui's own root, was
+    refused `folder_unavailable` because sessions of multitor had bound that folder too."""
+    from remote_agents.domain.models import SessionState
+
+    connection, service, terminal, bindings, paths, gui, _ = await _own_root_rig(tmp_path)
+    try:
+        # The command the pass builds for a frozen destination in another project's session.
+        outcome = await service.launch(
+            LaunchCommand(gui, CLAUDE, f"rollover:{HANDOFF}", folder=paths[gui])
+        )
+
+        assert outcome.record.state is SessionState.RUNNING, outcome
+        assert terminal.started[outcome.record.session_id] == paths[gui]
+        assert await bindings.folder_for(outcome.record.session_id) is None
+    finally:
+        connection.close()
