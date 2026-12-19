@@ -247,9 +247,10 @@ class ComposerScreen:
     Claude Code draws a plugin's band inside a rounded border once it has several rows: the
     planning plugin's plan panel, `╭─…✕─╮` over `│ ⚙ <plan> ▐██░▌ … │` and its sub-plan rows,
     closed by `╰──╯` (`idle_named_session.txt`). Its border then read as the last line, so a
-    predecessor whose turn had ended was never seen ended (R8: seven `predecessor-not-idle`
-    rollovers, 2026-10-08 to 2026-12-13). A pattern names the box by a band row inside it, so a
-    box with no such row -- an answer's table, a dialog -- is still read."""
+    marked predecessor whose turn had ended was never seen ended (R8: the one shape of the seven
+    `predecessor-not-idle` rollovers this project kept a screen of; the 2026-12-13 one). A
+    pattern names the box by a band row inside it, so a box with no such row -- an answer's
+    table, a dialog -- is still read."""
     interrupt: tuple[str, ...] = ()
     """Keys that end a running turn, sent before a stop's own keys when the pane reads BUSY, for
     an agent whose exit leaves its turn running. Codex 0.158.0 runs turns in a shared app server,

@@ -265,6 +265,7 @@ async def test_R12_not_idle_keeps_screen(tmp_path: Path) -> None:
 # -- R8: the predecessor's own Stop hook after `ready` decides; the screen only vetoes ------
 
 R8_READY = datetime(2026, 12, 4, 12, 23, 16, tzinfo=UTC)
+_CLAUDE_PANES = Path(__file__).resolve().parents[1] / "fixtures" / "panes" / "claude"
 R8_ENDED = datetime(2026, 12, 4, 12, 23, 35, tzinfo=UTC)
 
 
@@ -273,20 +274,23 @@ class HookTerminal(FakeTerminal):
     its Stop hook recorded the turn's end 19 s after `ready`. `state` is what the screen reads
     and `marker` the turn marker a newer prompt leaves; the verdict is the runtime's own rule."""
 
-    def __init__(self, state=None, marker: datetime | None = None) -> None:
+    def __init__(self, state=None, marker: datetime | None = None, screen: str = "") -> None:
         from remote_agents.adapters.tmux.composer import PaneState
 
         super().__init__()
         self.state = PaneState.BUSY if state is None else state
         self.marker = marker
+        self.screen = screen or (_CLAUDE_PANES / "busy.txt").read_text(encoding="utf-8")
 
     async def pane_idle(self, session) -> bool:
         return False
 
     async def pane_idle_after_turn(self, session, turn_ended_at: datetime) -> bool:
+        from remote_agents.adapters.agents.registry import provider_descriptors
         from remote_agents.adapters.tmux.composer import idle_by_agent_word
 
-        return idle_by_agent_word(self.state, turn_ended_at, self.marker)
+        claude = next(d for d in provider_descriptors() if str(d.profile_id) == "claude")
+        return idle_by_agent_word(self.screen, claude, self.state, turn_ended_at, self.marker)
 
 
 async def _r8_case(tmp_path: Path, terminal: HookTerminal, ended: datetime) -> tuple:
@@ -349,6 +353,7 @@ async def test_R8_hook_says_turn_ended(tmp_path: Path) -> None:
     [
         ("a dialog on screen", "DIALOG", None, R8_ENDED),
         ("a typed draft", "COMPOSING", None, R8_ENDED),
+        ("a typed draft under a busy line", "BUSY", None, R8_ENDED),
         ("a newer prompt after the Stop", "BUSY", R8_ENDED + timedelta(seconds=2), R8_ENDED),
         ("a turn end before `ready`", "BUSY", None, R8_READY - timedelta(seconds=30)),
     ],
@@ -358,7 +363,13 @@ async def test_R8_hook_says_turn_ended_but_the_screen_vetoes(
 ) -> None:
     from remote_agents.adapters.tmux.composer import PaneState
 
-    terminal = HookTerminal(PaneState[state], marker)
+    screen = ""
+    if why == "a typed draft under a busy line":
+        lines = (_CLAUDE_PANES / "busy.txt").read_text(encoding="utf-8").split("\n")
+        last = max(i for i, line in enumerate(lines) if line.startswith("❯"))
+        lines[last] = "❯\xa0a draft I typed myself"
+        screen = "\n".join(lines)
+    terminal = HookTerminal(PaneState[state], marker, screen)
     first, then, launched = await _r8_case(tmp_path, terminal, ended)
 
     assert then is RolloverState.HANDOFF_READY, why

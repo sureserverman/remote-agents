@@ -387,7 +387,7 @@ class RolloverPass:
         self._idle_after_turn = idle_after_turn
         #: Each open handoff's `ready`, as its writer stamped it, read with the envelopes at the
         #: start of every pass: the turn that wrote `ready` ends after it (R8).
-        self._ready_at: dict[str, datetime] = {}
+        self._ready_at: dict[str, tuple[SessionId, datetime]] = {}
         self._launch = launch
         self._send = send
         self._graceful_stop = graceful_stop
@@ -504,9 +504,10 @@ class RolloverPass:
         raises: no evidence leaves the screen to decide."""
         if self._turn_ends is None or rollover.handoff_id is None:
             return None
-        since = self._ready_at.get(rollover.handoff_id)
-        if since is None:
+        read = self._ready_at.get(rollover.handoff_id)
+        if read is None or read[0] != rollover.predecessor_session_id:
             return None
+        since = read[1]
         try:
             ended = await self._turn_ends(rollover.predecessor_session_id)
         except Exception:
@@ -654,7 +655,6 @@ class RolloverPass:
                 # Nobody was watching when it was written (see `READY_FRESHNESS`).
                 self._envelopes.discard(root, handoff_id)
                 continue
-            self._ready_at[handoff_id] = ready.timestamp
             predecessor = _session_id(ready.managed_session_id)
             record = None if predecessor is None else seen.sessions.get(predecessor)
             # A `ready` answers only under its session's one root -- reported, worktree or project
@@ -666,6 +666,9 @@ class RolloverPass:
                 or record.state is not SessionState.RUNNING
             ):
                 continue
+            # Only a `ready` that speaks for its session sets when that session's turn must
+            # have ended by: one in another root, or naming another session, sets nothing.
+            self._ready_at[handoff_id] = (record.session_id, ready.timestamp)
             try:
                 target = targets.get(handoff_id) or await self._target_for(ready, record, root)
             except DestinationRefused as error:

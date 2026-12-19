@@ -231,3 +231,41 @@ def test_R8_a_turn_marked_after_the_agent_s_end_is_a_newer_prompt_and_keeps_runn
     )
     assert pane.keys == []
     assert observation.detail == NOT_IDLE
+
+
+def _busy_with_draft(name: str) -> str:
+    """A busy capture with a typed draft in its composer -- the last `❯` line; the first is the
+    transcript's echo of the turn's prompt."""
+    from pathlib import Path as _Path
+
+    fixtures = _Path(__file__).resolve().parents[3] / "fixtures/panes/claude"
+    lines = (fixtures / f"{name}.txt").read_text(encoding="utf-8").split("\n")
+    last = max(i for i, line in enumerate(lines) if line.startswith("❯"))
+    lines[last] = "❯\xa0a draft I typed myself"
+    return "\n".join(lines)
+
+
+@pytest.mark.parametrize("screen", ["busy", "busy_tool", "busy_plan_status"])
+def test_R8_a_draft_under_a_busy_line_is_never_typed_into(screen: str) -> None:
+    """`classify` reads BUSY before it looks at the draft, so a screen with both reads BUSY,
+    the one state the agent's word overrides. The draft still keeps the keys back (DEC-099)."""
+    from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.adapters.tmux.composer import PaneState, classify, composer_draft
+
+    from .test_send_prompt import PromptPane
+
+    capture = _busy_with_draft(screen)
+    claude = next(
+        d for d in provider_descriptors() if d.composer is not None and "❯" in d.composer.composer
+    )
+    assert classify(capture, claude) is PaneState.BUSY, "the draft hides under the busy reading"
+    assert composer_draft(capture, claude) == "a draft I typed myself"
+    pane = PromptPane([capture])
+    terminal = _composed_terminal(pane)
+
+    assert asyncio.run(terminal.pane_idle_after_turn(pane.session_id, _ENDED)) is False
+    observation = asyncio.run(
+        terminal.graceful_stop(pane.session_id, _PROFILE, only_if_idle=True, turn_ended_at=_ENDED)
+    )
+    assert pane.keys == []
+    assert observation.detail == NOT_IDLE

@@ -108,8 +108,9 @@ class GracefulStopCommand:
     rollover's stop (DEC-115). An owner's stop leaves it off: it has to reach a running turn."""
     turn_ended_at: datetime | None = None
     """With `only_if_idle`: when the agent's own Stop hook said its turn ended after `ready`
-    (R8). The screen read busy then decides nothing; a dialog, a draft, an unread screen or a
-    newer turn's marker still keeps the keys back."""
+    (R8). A screen read busy then decides nothing; a dialog, a draft (also under a busy line),
+    an unread screen or a newer turn's marker still keeps the keys back, and a provider whose
+    hook is filed by folder and time (Codex) is judged by its screen alone."""
 
 
 @dataclass(frozen=True, slots=True)

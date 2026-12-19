@@ -344,9 +344,9 @@ def test_R8_boxed_panel_reads_idle() -> None:
     """A session whose hook marked a turn reads idle only once the screen shows that turn over:
     the last transcript line above the input box must be Claude's `✻ … · done` footer. Under the
     planning plugin's boxed panel (`╭─ ⚙ <plan> ▐██░▌ … ─╯`) that last line was the panel's
-    bottom border, so a predecessor whose turn had ended read busy and seven rollovers failed
-    `predecessor-not-idle` (2026-10-08 to 2026-12-13). The panel is skipped whole; a running
-    turn above it, or an answer with no footer, still reads busy."""
+    bottom border, so a marked predecessor whose turn had ended read busy -- the one shape of
+    the seven `predecessor-not-idle` rollovers that left a screen. The panel is skipped whole;
+    a running turn above it, or an answer with no footer, still reads busy."""
     claude = _descriptor("claude")
     assert _NAMED.count(_NAMED_FOOTER) == 1, "the named fixture's footer moved"
     busy = (_PANES / "claude" / "busy_under_plan_panel.txt").read_text(encoding="utf-8")
@@ -359,6 +359,23 @@ def test_R8_boxed_panel_reads_idle() -> None:
     # A rounded box with no band row in it is answer text, read like any other line.
     unbanded = _NAMED.replace("⚙", "-")
     assert classify(unbanded, claude, turn_started_at=_MARKED, now=_AFTER_MARK) is PaneState.BUSY
+
+
+def test_R8_only_a_session_exact_hook_s_word_overrides_a_busy_screen() -> None:
+    """Codex files a hook event by folder and time (`hook_identity`, DEC-126): a subagent's or a
+    hand-started Codex's `completed` lands under the session, so its word is no proof that the
+    session's own turn ended. Claude's hook runs in the pane and names its session exactly."""
+    from remote_agents.adapters.tmux.composer import idle_by_agent_word
+    from remote_agents.ports.provider_descriptor import HookIdentity
+
+    busy = (_PANES / "claude" / "busy.txt").read_text(encoding="utf-8")
+    codex_busy = (_PANES / "codex" / "busy_tool.txt").read_text(encoding="utf-8")
+    claude, codex = _descriptor("claude"), _descriptor("codex")
+    assert codex.activity is not None and codex.activity.identity is HookIdentity.PAYLOAD_THREAD
+    assert classify(codex_busy, codex) is PaneState.BUSY
+
+    assert idle_by_agent_word(busy, claude, PaneState.BUSY, _MARKED, None) is True
+    assert idle_by_agent_word(codex_busy, codex, PaneState.BUSY, _MARKED, None) is False
 
 
 def test_a_draft_in_a_truecolour_is_still_a_draft() -> None:

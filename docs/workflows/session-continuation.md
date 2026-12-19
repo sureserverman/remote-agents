@@ -125,11 +125,16 @@ qualification remains an independent final gate.
      adoption command with a limit stop -- the rollover holds, noted once with the
      reset and shown on the session row; the launch and the adoption wait start
      counting again at the reset, never `adoption-timeout` behind the limit.
-     Every idle check of the predecessor reads the screen first; when it does not read
-     idle, the predecessor's own Stop hook decides: a `completed` it reported at or after
-     its `ready` (that envelope's own time) makes it idle, unless the screen shows a
-     dialog, a typed draft or nothing it recognises, or a turn marker started after that
-     end (a newer prompt). A note rollover, which has no `ready`, is read by its screen.
+     Every idle check of the predecessor reads the screen first; when it reads busy, the
+     predecessor's own Stop hook decides: a `completed` it reported at or after its own
+     `ready` (the envelope's own time, from the root that speaks for it) makes it idle,
+     unless the composer holds a typed draft or a turn marker started after that end (a
+     newer prompt). A dialog or a screen nothing recognises is never idle. Only a hook that
+     names its session exactly counts -- not Codex's, filed by folder and time, where a
+     subagent's `completed` lands under its parent -- and a note rollover, which has no
+     `ready`, is read by its screen. A turn the agent starts by itself leaves no marker, so
+     a predecessor that handed off and then began one is stopped: what is left running after
+     `ready` is a leftover.
   6. A same-root stage successor resumes that run at the actual target task and proves its
      latest saved handoff receipt. A different root keeps independent owned state; never
      copy or reinitialize the predecessor's run to establish destination ownership.

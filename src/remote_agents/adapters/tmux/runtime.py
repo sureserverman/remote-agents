@@ -1168,10 +1168,13 @@ class TmuxTerminal:
             # Judged inside the hold the keys are sent under, so no turn can start between the
             # look and the first key.
             assert descriptor is not None
+            # Read before `_judged`, which may end a marker the screen outlived: a newer
+            # prompt's marker is evidence the agent's word must meet.
+            started = self._turn_started(session_id)
             state = self._judged(session_id, capture, descriptor, title)
             # The agent's own word that its turn ended, after `ready` (R8): the screen then
-            # vetoes only a dialog, a draft or an unread screen, and a newer turn's marker.
-            return idle_by_agent_word(state, turn_ended_at, self._turn_started(session_id))
+            # vetoes a dialog, a draft or an unread screen, and a newer turn's marker.
+            return idle_by_agent_word(capture, descriptor, state, turn_ended_at, started)
 
         # One send, whichever stop: the owner's takes any screen its keys cannot misfire on,
         # the rollover's an idle composer alone.
@@ -1253,6 +1256,10 @@ class TmuxTerminal:
         stop sends anything else: a running turn is not interrupted for it, because the key was
         never measured mid-turn, and a draft or dialog is the owner's. A refusal says which,
         so the owner's next step is plain: wait for the turn, or deal with the screen.
+
+        The agent's word that its turn ended (`turn_ended_at`, R8) is not read here: this stop
+        still needs a composer the screen reads idle. No such profile rolls over today (none
+        names an adopt template), so the rollover's stop never comes this way.
         """
         assert descriptor.composer is not None and descriptor.composer.exit_confirm is not None
         notice = re.compile(descriptor.composer.exit_confirm, re.MULTILINE)
@@ -1494,11 +1501,16 @@ class TmuxTerminal:
 
     async def pane_idle_after_turn(self, session_id: SessionId, turn_ended_at: datetime) -> bool:
         """`pane_idle`, once the agent's own Stop hook said its turn ended (R8): a screen read
-        busy is idle unless a turn marker started after that end. Same look, same doubts: no
-        live pane, no composer, a dialog, a draft or an unread screen is never idle."""
+        busy is idle unless a turn marker started after that end, its composer holds a draft,
+        or the provider's hook does not name its session exactly (`idle_by_agent_word`). Same
+        look, same doubts: no live pane, no composer, a dialog or an unread screen is never
+        idle."""
         looked = await self._look(session_id)
-        return looked is not None and idle_by_agent_word(
-            looked[0], turn_ended_at, self._turn_started(session_id)
+        if looked is None:
+            return False
+        state, capture, descriptor = looked
+        return idle_by_agent_word(
+            capture, descriptor, state, turn_ended_at, self._turn_started(session_id)
         )
 
     def _turn_started(self, session_id: SessionId) -> datetime | None:
@@ -1512,10 +1524,12 @@ class TmuxTerminal:
         looked = await self._look(session_id)
         if looked is None:
             return None
-        state, capture = looked
+        state, capture, _descriptor = looked
         return PaneLook(state.value, screen_excerpt(capture))
 
-    async def _look(self, session_id: SessionId) -> tuple[PaneState, str] | None:
+    async def _look(
+        self, session_id: SessionId
+    ) -> tuple[PaneState, str, ProviderDescriptor] | None:
         """One classified capture of a managed pane, or None for no live pane, no composer to
         read, or a pane that went (or tmux failed) between the listing and the look."""
         observation = await self.inspect(session_id)
@@ -1533,7 +1547,7 @@ class TmuxTerminal:
             None if self._turn_markers is None else self._turn_markers.started_at(str(session_id))
         )
         state = classify(capture, descriptor, title, turn_started_at=started, now=datetime.now(UTC))
-        return state, capture
+        return state, capture, descriptor
 
     async def send_prompt(self, session_id: SessionId, text: str) -> PromptDelivery:
         """Type an owner's message into one managed pane, only if it is sitting idle (DEC-099).

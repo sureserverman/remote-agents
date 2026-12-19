@@ -361,7 +361,8 @@ class TerminalPort(Protocol):
     async def pane_idle_after_turn(self, session_id: SessionId, turn_ended_at: datetime) -> bool:
         """`pane_idle`, once the agent's own Stop hook said its turn ended at `turn_ended_at`:
         a screen read busy is idle unless a newer turn started since (R8). A dialog, a typed
-        draft or a screen nothing recognises is never idle."""
+        draft (also under a busy line) or a screen nothing recognises is never idle, and a
+        provider whose hook is filed by folder and time (Codex) gets no say."""
         ...
 
     async def pane_look(self, session_id: SessionId) -> PaneLook | None:

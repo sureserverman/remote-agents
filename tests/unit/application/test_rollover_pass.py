@@ -1144,7 +1144,7 @@ class RootedEnvelopes(Envelopes):
         ]
 
 
-def _rooted_pass(rig: Rig, worktree_roots, reported_roots=None) -> RolloverPass:
+def _rooted_pass(rig: Rig, worktree_roots, reported_roots=None, **extra) -> RolloverPass:
     return RolloverPass(
         rig.store,
         rig.envelopes,
@@ -1160,6 +1160,7 @@ def _rooted_pass(rig: Rig, worktree_roots, reported_roots=None) -> RolloverPass:
         graceful_stop=rig.graceful_stop,
         now=lambda: rig.clock[0],
         sleep=rig.sleep,
+        **extra,
     )
 
 
@@ -1215,6 +1216,43 @@ async def test_a_session_whose_worktree_is_gone_is_never_rolled_over_from_the_ma
     await _rooted_pass(rooted, worktree_roots).run_once()
 
     assert rooted.store._select("1 = 1", ()) == ()
+    assert rooted.launches == []
+
+
+async def test_R8_a_ready_in_a_root_that_does_not_speak_for_the_session_moves_no_bar(
+    rooted: Rig,
+) -> None:
+    """The same handoff's `ready`, naming the predecessor but sitting in another session's
+    checkout and stamped earlier: it speaks for nobody (DEC-115), so it must not lower the time
+    the predecessor's turn has to have ended by. Only its own `ready` sets that."""
+    in_worktree = SessionId.new()
+    rooted.sessions[in_worktree] = _record(in_worktree)
+    envelopes = rooted.envelopes
+    assert isinstance(envelopes, RootedEnvelopes)
+    envelopes.by_root[ROOT] = [_envelope(HandoffEvent.READY, rooted.predecessor)]
+    envelopes.by_root[WORKTREE_ROOT] = [
+        HandoffEnvelope(
+            HandoffEvent.READY,
+            HANDOFF,
+            str(rooted.predecessor),
+            NOW - timedelta(minutes=4),
+            "/abs/plan.md",
+            None,
+        )
+    ]
+    rooted.turn_ended = NOW - timedelta(minutes=2)
+    rooted.not_idle.add(rooted.predecessor)
+
+    async def worktree_roots():
+        return {in_worktree: WORKTREE_ROOT}
+
+    await _rooted_pass(
+        rooted,
+        worktree_roots,
+        turn_ends=rooted.turn_ends,
+        idle_after_turn=rooted.idle_after_turn,
+    ).run_once()
+
     assert rooted.launches == []
 
 
