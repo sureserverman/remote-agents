@@ -358,7 +358,11 @@ def main(
         print("database restored")
     if arguments.command == "telegram-ui-audit":
         paths = ProductionPaths.for_home(Path.home())
-        secrets = _load_private_telegram_secrets(paths)
+        try:
+            secrets = _load_private_telegram_secrets(paths)
+        except ConfigError as error:
+            print(error, file=sys.stderr)
+            return 1
         result = asyncio.run(audit_owner_metadata(secrets))
         print(json.dumps(result, sort_keys=True) if arguments.json else result)
         return 0 if result["healthy"] else 1

@@ -1668,6 +1668,17 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         self._draw_session_rows(records)
         return records
 
+    async def refresh_contents(self) -> None:
+        """F5 re-reads every region this screen shows: the catalogue, then the sessions, which
+        carry the limits and the feed along on their one cadence (`_reload_sessions_pane`).
+
+        Inherited from the projects list until the Stage 3 demo, so a key the README says
+        "re-reads whatever the screen shows" re-read one region of four, and a new limits
+        reading waited for the next minute.
+        """
+        await super().refresh_contents()
+        await self._reload_sessions_pane()
+
     def _tick_ages(self) -> None:
         """Re-render each region's ages from what it last read; each redraws only on a change."""
         if not self.showing:
