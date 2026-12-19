@@ -50,6 +50,7 @@ from remote_agents.adapters.tui.rows import (
     session_counts_content,
 )
 from remote_agents.adapters.tui.screens.base import (
+    AGE_TICK_SECONDS,
     NEVER_EMPTY,
     ChoiceScreen,
     held_option_id,
@@ -60,7 +61,7 @@ from remote_agents.adapters.tui.screens.base import (
 from remote_agents.adapters.tui.screens.feed import FeedRegion
 from remote_agents.adapters.tui.screens.launch import ProfilesScreen, ProjectsScreen
 from remote_agents.adapters.tui.screens.resume import advance_to_resume_profiles
-from remote_agents.adapters.tui.screens.sessions import sessions_title
+from remote_agents.adapters.tui.screens.sessions import session_ages, sessions_title
 from remote_agents.adapters.tui.theme import status_bar_palette
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_TITLE,
@@ -356,6 +357,24 @@ DASHBOARD_HINT = "enter open · d detail · / filter · o order"
 """The dashboard's muted hint row: the keys that mean something on its resting position."""
 
 
+class _RightColumn(Vertical):
+    """The dashboard's right column, which redraws the limits region when its own size changes.
+
+    The region picks its layout from this column's height (R14, `_limits_are_compact`), and
+    the column can change height with no terminal resize: after one, the status line above it
+    still holds the text it was padded to for the old width, wraps to two rows for a layout
+    pass, and only then settles back to one. Deciding once, on the terminal's resize, kept the
+    answer from that pass, so one size drew two layouts depending on the size before it
+    (Stage 3 demo, m3). The redraw changes the panes inside the column, never the column, so
+    it cannot feed back into another resize.
+    """
+
+    def on_resize(self, event: events.Resize) -> None:
+        screen = self.screen
+        if isinstance(screen, DashboardScreen) and screen.showing:
+            screen._draw_limits()
+
+
 class LimitsRegion:
     """The account-wide limits render, shared by the dashboard and the console's own pane.
 
@@ -381,6 +400,9 @@ class LimitsRegion:
     _remote_control_wanted: tuple[tuple[RemoteControlMark, ...], StatusBarPalette] | None = None
     _remote_control_pending = False
     _remote_control_lock: asyncio.Lock | None = None
+    #: The readings the rows were last built from, so their ages can be re-rendered without a
+    #: read (`_tick_limit_ages`); `None` until a read succeeds.
+    _limit_entries: tuple[AgentLimits, ...] | None = None
 
     def _publish_remote_control(self) -> None:
         """Give the bar the readings this pane draws, in the active theme's colours.
@@ -484,7 +506,8 @@ class LimitsRegion:
                         self._agent_profiles(),
                     )
             else:
-                self._limit_rows = limit_rows(entries, self._agent_profiles())
+                self._limit_entries = tuple(entries)
+                self._limit_rows = limit_rows(self._limit_entries, self._agent_profiles())
                 # Only a read that succeeded dates the figures (R5): a reload that raises
                 # leaves the drawn figures and, with them, the time they were read.
                 self._limits_read_at = _read_clock()
@@ -633,6 +656,21 @@ class LimitsRegion:
     #: A row to put the cursor on at the next draw, when the one it was on has gone (a closed
     #: block's line). Consumed by that draw.
     _limits_cursor: str | None = None
+
+    def _tick_limit_ages(self) -> None:
+        """Rebuild the rows from the readings last read, and redraw them if their words changed.
+
+        An opened row says how long ago it was read (`read 8s ago`), and that age is decided in
+        `limit_rows`: built only at the read, once a minute, it stood still while the reading
+        aged. Nothing is read here, so a reading whose source has since failed keeps ageing on
+        screen, which is what it is doing.
+        """
+        if self._limit_entries is None:
+            return
+        rows = limit_rows(self._limit_entries, self._agent_profiles())
+        if rows != self._limit_rows:
+            self._limit_rows = rows
+            self._draw_limits()
 
     def _draw_limits(self) -> None:
         """Draw the rows last read, as the layouts `rows.limit_rows_lines` lays out.
@@ -1031,6 +1069,7 @@ class LimitsPaneScreen(LimitsRegion, ChoiceScreen):
         self.query_one("#limits-pane", OptionList).focus()
         if self._timer is None:
             self._timer = self.set_interval(self._LIMITS_AUTO_REFRESH, self._auto_reload)
+            self.set_interval(AGE_TICK_SECONDS, self._tick_ages)
 
     async def on_reveal(self) -> None:
         await self._reload_limits()
@@ -1038,6 +1077,10 @@ class LimitsPaneScreen(LimitsRegion, ChoiceScreen):
     async def refresh_contents(self) -> None:
         """Ctrl+R re-reads the providers' files, which is the whole of what this pane shows."""
         await self._reload_limits()
+
+    def _tick_ages(self) -> None:
+        if self.showing:
+            self._tick_limit_ages()
 
     async def _auto_reload(self) -> None:
         """The interval's own call, guarded on still being the screen the owner is looking at.
@@ -1142,6 +1185,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         self._resumed_before = False
         #: The rows last drawn, so a resize re-measures the columns without a store read.
         self._session_records: tuple[SessionRecord, ...] = ()
+        self._session_ages: tuple[str, ...] = ()
 
     def _describe_projects(self, count: int) -> None:
         """Nothing: the dashboard's status is the sessions' counts (`_draw_session_rows`), and
@@ -1280,7 +1324,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
                 with Vertical(id="dashboard-left"):
                     yield Input(placeholder=self.filter_placeholder or "", id="filter")
                     yield OptionList(id="choices", markup=False)
-                with Vertical(id="dashboard-right"):
+                with _RightColumn(id="dashboard-right"):
                     sessions = OptionList(id="sessions-pane", markup=False)
                     # The count and the counts sentence are written in by every draw.
                     sessions.border_title = sessions_title(())
@@ -1495,6 +1539,8 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         # unreached, so the ten-second repaint never started at all and the pane sat frozen at
         # its first snapshot for the life of the process, with no error anywhere.
         self._sessions_timer = self.set_interval(_SESSIONS_AUTO_REFRESH, self._auto_reload_sessions)
+        # The ages the three regions draw keep time between those reads (AGE_TICK_SECONDS).
+        self.set_interval(AGE_TICK_SECONDS, self._tick_ages)
         # And follow the store, which is what the interval above is now a fallback *to*. The
         # dashboard's pane has the same problem the dedicated list had and the same fix: a row
         # another process wrote was invisible until the next tick.
@@ -1622,6 +1668,15 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         self._draw_session_rows(records)
         return records
 
+    def _tick_ages(self) -> None:
+        """Re-render each region's ages from what it last read; each redraws only on a change."""
+        if not self.showing:
+            return
+        if session_ages(self._session_records) != self._session_ages:
+            self._draw_session_rows(self._session_records)
+        self._tick_limit_ages()
+        self.redraw_feed()
+
     def _draw_session_rows(self, records: tuple[SessionRecord, ...]) -> None:
         """Draw the rows alone, without re-reading the other two panes.
 
@@ -1631,6 +1686,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         one-read-at-mount check.
         """
         self._session_records = records
+        self._session_ages = session_ages(records)
         pane = self.query_one("#sessions-pane", OptionList)
         held_id = held_option_id(pane)
         # Measured before the clear, and it is the difference between "the row the owner was

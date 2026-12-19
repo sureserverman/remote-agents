@@ -1300,8 +1300,11 @@ def test_a_cursor_row_fills_the_pace_column_from_its_cursor_pool(width: int) -> 
 # --- a wide, short region keeps the wide table (BL-149 item 4) ---------------------------------
 
 
-async def _drawn_at(size: tuple[int, int]) -> list[str]:
-    """The dashboard's limits lines for two reading agents, on a host offering all four."""
+async def _drawn_at(
+    size: tuple[int, int], *, from_size: tuple[int, int] | None = None
+) -> list[str]:
+    """The dashboard's limits lines for two reading agents, on a host offering all four:
+    launched at `size`, or launched at `from_size` and then resized to `size`."""
     from remote_agents.ports.agent_usage import ResetGrant, ResetInventory
 
     later = datetime.now(UTC) + timedelta(days=3)
@@ -1322,9 +1325,13 @@ async def _drawn_at(size: tuple[int, int]) -> list[str]:
         ProfileAvailability(name, True) for name in ("claude", "codex", "opencode", "cursor-agent")
     )
     app = RemoteAgentsTui(replace(_context(limits=read), profiles=agents))
-    async with app.run_test(size=size) as pilot:
+    async with app.run_test(size=from_size or size) as pilot:
         await pilot.pause()
         await pilot.pause()
+        if from_size is not None:
+            await pilot.resize_terminal(*size)
+            for _ in range(4):
+                await pilot.pause()
         assert isinstance(app.screen, DashboardScreen)
         return [text for _id, text in _drawn(app)]
 
@@ -1347,3 +1354,21 @@ async def test_a_region_too_short_for_the_wide_table_still_goes_compact() -> Non
 
     assert len(drawn) == 4, drawn
     assert drawn[0].startswith("claude") and " wk " in drawn[0], drawn
+
+
+@pytest.mark.parametrize("from_size", [(250, 26), (300, 20), (200, 30)])
+async def test_a_size_draws_one_layout_however_the_terminal_reached_it(
+    from_size: tuple[int, int],
+) -> None:
+    """200x22 draws what a fresh launch at 200x22 draws, whatever size came before (red if a
+    resize from a wider terminal leaves one line per agent where a launch draws the table).
+
+    Found by the Stage 3 demo (m3), and older than BL-149: the status line keeps the text it
+    was padded to for the old width, wraps to two rows for one layout pass, and the region
+    decided its layout from the right column in that pass.
+    """
+    fresh = await _drawn_at((200, 22))
+    resized = await _drawn_at((200, 22), from_size=from_size)
+
+    assert len(fresh) == 8, fresh
+    assert resized == fresh, resized

@@ -29,6 +29,7 @@ from textual.widgets.option_list import Option
 from remote_agents.adapters.tui.context import FEED_LIMIT
 from remote_agents.adapters.tui.rows import MUTED, feed_row_content
 from remote_agents.adapters.tui.screens.base import (
+    AGE_TICK_SECONDS,
     ChoiceScreen,
     held_option_id,
     restore_highlight_by_id,
@@ -829,6 +830,8 @@ class FeedScreen(FeedRegion, ChoiceScreen):
         self.query_one("#feed-pane", OptionList).focus()
         if self._timer is None:
             self._timer = self.set_interval(self._FEED_AUTO_REFRESH, self._auto_reload)
+            # The ages keep time between reads; `redraw_feed` replaces only a changed prompt.
+            self.set_interval(AGE_TICK_SECONDS, self._tick_ages)
 
     async def on_reveal(self) -> None:
         await self._reload_feed()
@@ -844,6 +847,10 @@ class FeedScreen(FeedRegion, ChoiceScreen):
     def on_screen_resume(self) -> None:
         if self._timer is not None:
             self._timer.resume()
+
+    def _tick_ages(self) -> None:
+        if self.showing:
+            self.redraw_feed()
 
     async def _auto_reload(self) -> None:
         if not self.showing or self.tui.busy:

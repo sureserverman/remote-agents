@@ -55,6 +55,7 @@ from remote_agents.adapters.tui.preferences import (
 )
 from remote_agents.adapters.tui.rows import project_row_content
 from remote_agents.adapters.tui.screens.base import (
+    AGE_TICK_SECONDS,
     NEVER_EMPTY,
     ChoiceScreen,
     row_width,
@@ -65,6 +66,7 @@ from remote_agents.application.project_catalog import (
     CatalogProject,
     search_catalogue,
 )
+from remote_agents.application.relative_time import age
 from remote_agents.domain.cli_generation import launch_token
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.domain.profiles import PermissionPreset
@@ -139,6 +141,7 @@ class ProjectsScreen(ChoiceScreen):
         # subclass this one do not each re-order the same snapshot.
         await self.tui.ensure_catalogue_ordered()
         self.render_projects()
+        self.set_interval(AGE_TICK_SECONDS, self._tick_project_ages)
 
     async def on_reveal(self) -> None:
         """Come back to a clean list after a flow, and to the list you left after an excursion.
@@ -229,6 +232,7 @@ class ProjectsScreen(ChoiceScreen):
         )
         self._project_width = row_width(choices) or None
         self._drawn_projects = {project.opaque_id: project for project in projects}
+        self._project_ages = self._drawn_project_ages()
         self._marked_project = None
         self._describe_projects(len(projects))
         self.show_choices(
@@ -247,6 +251,32 @@ class ProjectsScreen(ChoiceScreen):
             self._project_width,
             marked=marked,
         )
+
+    def _drawn_project_ages(self) -> tuple[str, ...]:
+        used = self.tui.project_last_used
+        return tuple(
+            "" if (when := used.get(key)) is None else age(when) for key in self._drawn_projects
+        )
+
+    def _tick_project_ages(self) -> None:
+        """Re-render the drawn rows in place when a last-launch age has moved on; nothing is read.
+
+        A project launched into seconds ago reads `5s ago`, and the list is refilled only when
+        the catalogue is, so without this the age stood still while it grew wrong. In place, as
+        the marker repaint does, so the cursor never moves.
+        """
+        if not (self.showing and self._drawn_projects):
+            return
+        ages = self._drawn_project_ages()
+        if ages == self._project_ages:
+            return
+        self._project_ages = ages
+        choices = self.query_one("#choices", OptionList)
+        for key, project in self._drawn_projects.items():
+            with contextlib.suppress(OptionDoesNotExist):
+                choices.replace_option_prompt(
+                    key, self._project_prompt(project, marked=key == self._marked_project)
+                )
 
     def _repaint_project_marker(self) -> None:
         """Move the `▸` onto the row the cursor is on, in place, as the sessions list does.
@@ -356,6 +386,8 @@ class ProjectsScreen(ChoiceScreen):
         self._drawn_projects: dict[str, CatalogProject] = {}
         self._project_width: int | None = None
         self._marked_project: str | None = None
+        #: The last-launch ages the drawn rows carry (`_tick_project_ages`).
+        self._project_ages: tuple[str, ...] = ()
 
     def on_input_changed(self, event: Input.Changed) -> None:
         """Schedule the re-search, replacing any the previous keystroke scheduled.

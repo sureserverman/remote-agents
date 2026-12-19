@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from types import MappingProxyType
 
 from textual import events
@@ -31,6 +31,7 @@ from remote_agents.adapters.tui.keys import SESSION_STOP_ACTIONS
 from remote_agents.adapters.tui.model import _BACK, label_or_error
 from remote_agents.adapters.tui.rows import session_contents, session_counts_content
 from remote_agents.adapters.tui.screens.base import (
+    AGE_TICK_SECONDS,
     NEVER_EMPTY,
     ChoiceScreen,
     held_option_id,
@@ -57,6 +58,7 @@ from remote_agents.application.pane_reconnect import (
     reconnect_offered,
     reconnect_sentence,
 )
+from remote_agents.application.relative_time import age_short
 from remote_agents.application.session_actions import (
     ACTION_LABELS,
     CLEANUP,
@@ -327,6 +329,11 @@ _REMOTE_CONTROL_WORD = "remote"
 PANE_ACTION_KEYS = tuple(row for row in SESSION_ACTION_KEYS if row[1] not in SESSION_STOP_ACTIONS)
 
 
+def session_ages(records: Iterable[SessionRecord]) -> tuple[str, ...]:
+    """The ages the rows of `records` draw, in order: what a row's age tick compares."""
+    return tuple(age_short(record.created_at) for record in records)
+
+
 def sessions_title(records: Sequence[SessionRecord]) -> Content:
     """The list's border title: `Sessions 4 · ● 2 running · ○ 1 preserved` (the facelift, R11).
 
@@ -465,6 +472,8 @@ class _SessionActionKeys:
     #: has drawn anything. Read-only, so the shared default cannot be mutated into per-instance
     #: state by accident -- `_draw_listing` rebinds the attribute rather than updating it.
     _drawn: Mapping[str, SessionRecord] = MappingProxyType({})
+    #: The ages `_drawn`'s rows were last rendered with (`_tick_session_ages`).
+    _ages_drawn: tuple[str, ...] = ()
 
     def _drawn_record(self, session_value: str) -> SessionRecord | None:
         """The record this screen last *drew* for that row, if it still has one.
@@ -755,6 +764,7 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         # defining one, and `populate` is the hook it leaves for exactly this.
         if self._auto is None:
             self._auto = self.set_interval(_SESSIONS_AUTO_REFRESH, self._auto_reload)
+            self.set_interval(AGE_TICK_SECONDS, self._tick_session_ages)
         self._watch_the_store()
         # Seed the gauges now rather than at the first sixty-second tick. The dashboard already
         # does this in its own `populate`; without it here, the console's sessions pane -- which
@@ -1428,6 +1438,7 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         # the shape that stops being true the first time someone adds a second reader. Found by
         # this change's Tier-1 review.
         self._drawn = {str(record.session_id): record for record in records}
+        self._ages_drawn = session_ages(records)
         choices = self.query_one("#choices", OptionList)
         self.set_pane_title(choices, "Waiting for me" if self.waiting else sessions_title(records))
         if not records:
@@ -1555,6 +1566,21 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         if not (self.showing and self._drawn):
             return
         self.call_after_refresh(self._relay_columns)
+
+    def _tick_session_ages(self) -> None:
+        """Re-render the drawn rows in place when an age in them has moved on; nothing is read.
+
+        In place, as a resize re-lays them, so neither the cursor nor a queued selection moves
+        (DEC-069): the rows are the same rows, only their ages are older.
+        """
+        if not (self.showing and self._drawn):
+            return
+        ages = session_ages(self._drawn.values())
+        if ages == self._ages_drawn:
+            return
+        self._ages_drawn = ages
+        choices = self.query_one("#choices", OptionList)
+        self._replace_prompts(choices, row_width(choices) or None)
 
     def _relay_columns(self) -> None:
         """Re-column the drawn rows for the width the widget actually has, post-layout.

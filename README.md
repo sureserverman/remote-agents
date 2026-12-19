@@ -322,8 +322,9 @@ says `on pace`, `▲ 14 over` or `▼ 7 under`. Where the pane stacks, each agen
 of its own with the same words at its end. A five-hour window has no pace, and neither does a
 stale reading. From 70 cells wide the week bar doubles to sixteen cells. F1 explains the tick.
 The slot says `■ at limit` instead when a window is `full`, and `as of 3h` when the reading is
-stale: that row's bars dim and lose their countdown. At 80×24 the dashboard shows one line per
-agent. The border says when the pane last read, `read 22:36`.
+stale: that row's bars dim and lose their countdown. Where the dashboard's limits region has too
+few rows for the layout its width selects, it shows one line per agent instead. The border says
+when the pane last read, `read 22:36`.
 
 **Enter opens a row.** It shows the week's figures beside an even spend, how old the reading is
 and where it came from (`read  4m ago · via status-line cache`), and each banked reset with its
