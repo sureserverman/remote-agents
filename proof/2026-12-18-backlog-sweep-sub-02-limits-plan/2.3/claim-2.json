@@ -1,22 +1,22 @@
 {
  "baseline": {
-  "elapsed_s": 4.2,
+  "elapsed_s": 4.5,
   "exit": 0,
-  "tail": "........................................................................ [ 75%]\n.......................                                                  [100%]\n95 passed in 3.89s"
+  "tail": "........................................................................ [ 74%]\n.........................                                                [100%]\n97 passed in 4.21s"
  },
  "break_patch": "diff --git a/src/remote_agents/adapters/agents/opencode/ollama_usage.py b/src/remote_agents/adapters/agents/opencode/ollama_usage.py\nindex b5825f20..961d8a58 100644\n--- a/src/remote_agents/adapters/agents/opencode/ollama_usage.py\n+++ b/src/remote_agents/adapters/agents/opencode/ollama_usage.py\n@@ -316,7 +316,7 @@ def _monthly(included: dict, now: object) -> tuple[UsageWindow, ...]:\n     balance = _number(included.get(\"balance_usd\"))\n     allowance = _number(included.get(\"allowance_usd\"))\n     period = included.get(\"period\")\n-    if balance is None or allowance is None or allowance <= 0 or not 0 <= balance <= allowance:\n+    if balance is None or allowance is None or not 0 <= balance:\n         raise _Fault(\"Ollama API: malformed body\")\n     starts_at = _instant(period.get(\"from\")) if isinstance(period, dict) else None\n     resets_at = _instant(period.get(\"until\")) if isinstance(period, dict) else None\n",
  "build": null,
- "created": "2026-12-19T00:16:31+00:00",
- "fingerprint": "ff8527350d71a11d70ae3ef5881f85bea99d28b32e58ed327ca9413a118b36bf",
+ "created": "2026-12-19T00:51:34+00:00",
+ "fingerprint": "add29b5b15979580067d86b76d5b57372608bb03613d24a6fd403156dc4bd20c",
  "index": 2,
  "kind": "claim",
  "named_break": "a zero allowance divides",
  "no_build_reason": "python package; nothing to build",
  "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-18-backlog-sweep-sub-02-limits-plan.md",
  "red": {
-  "elapsed_s": 4.3,
+  "elapsed_s": 4.5,
   "exit": 1,
-  "tail": "E       ZeroDivisionError: division by zero\n\nsrc/remote_agents/adapters/agents/opencode/ollama_usage.py:325: ZeroDivisionError\n_____ test_a_monthly_answer_out_of_its_own_bounds_is_unreadable[included0] _____\n\ntmp_path = PosixPath('/tmp/pytest-of-user/pytest-640/test_a_monthly_answer_out_of_i0')\nincluded = {'balance_usd': 120, 'allowance_usd': 100}\n\n    @pytest.mark.parametrize(\n        \"included\",\n        [\n            {\"balance_usd\": 120, \"allowance_usd\": 100},\n            {\"balance_usd\": -1, \"allowance_usd\": 100},\n            {\"balance_usd\": \"72.5\"},\n            {\"balance_usd\": True},\n            {\"allowance_usd\": float(\"inf\")},\n            {\"period\": {\"from\": \"yesterday\", \"until\": \"2026-10-15T09:30:00Z\"}},\n            {\"period\": {\"from\": \"2026-10-16T00:00:00Z\", \"until\": \"2026-10-15T09:30:00Z\"}},\n        ],\n    )\n    def test_a_monthly_answer_out_of_its_own_bounds_is_unreadable(\n        tmp_path: Path, included: dict[str, object]\n    ) -> None:\n        api, _ = reader(tmp_path, FakeResponse(200, body(\"monthly\", **included)))\n    \n>       assert api.limits() == UNREADABLE\nE       AssertionError: assert AgentLimits(p...ualified=True) == AgentLimits(p...ualified=True)\nE         \nE         Omitting 9 identical items, use -vv to show\nE         Differing attributes:\nE         ['absence']\nE         \nE         Drill down into differing attribute absence:\nE           absence: <LimitsAbsence.NO_READING: 'no_reading'> != <LimitsAbsence.UNREADABLE: 'unreadable'>\n\ntests/unit/adapters/agents/opencode/test_ollama_usage.py:209: AssertionError\n=========================== short test summary info ============================\nFAILED tests/unit/adapters/agents/opencode/test_ollama_usage.py::test_a_zero_allowance_is_unreadable_and_divides_nothing\nFAILED tests/unit/adapters/agents/opencode/test_ollama_usage.py::test_a_monthly_answer_out_of_its_own_bounds_is_unreadable[included0]\n2 failed, 93 passed in 3.99s"
+  "tail": "E       ZeroDivisionError: division by zero\n\nsrc/remote_agents/adapters/agents/opencode/ollama_usage.py:328: ZeroDivisionError\n_____ test_a_monthly_answer_out_of_its_own_bounds_is_unreadable[included0] _____\n\ntmp_path = PosixPath('/tmp/pytest-of-user/pytest-675/test_a_monthly_answer_out_of_i0')\nincluded = {'balance_usd': 120, 'allowance_usd': 100}\n\n    @pytest.mark.parametrize(\n        \"included\",\n        [\n            {\"balance_usd\": 120, \"allowance_usd\": 100},\n            {\"balance_usd\": -1, \"allowance_usd\": 100},\n            {\"balance_usd\": \"72.5\"},\n            {\"balance_usd\": True},\n            {\"allowance_usd\": float(\"inf\")},\n            {\"period\": {\"from\": \"yesterday\", \"until\": \"2026-10-15T09:30:00Z\"}},\n            {\"period\": {\"from\": \"2026-10-16T00:00:00Z\", \"until\": \"2026-10-15T09:30:00Z\"}},\n        ],\n    )\n    def test_a_monthly_answer_out_of_its_own_bounds_is_unreadable(\n        tmp_path: Path, included: dict[str, object]\n    ) -> None:\n        api, _ = reader(tmp_path, FakeResponse(200, body(\"monthly\", **included)))\n    \n>       assert api.limits() == UNREADABLE\nE       AssertionError: assert AgentLimits(p...ualified=True) == AgentLimits(p...ualified=True)\nE         \nE         Omitting 9 identical items, use -vv to show\nE         Differing attributes:\nE         ['absence']\nE         \nE         Drill down into differing attribute absence:\nE           absence: <LimitsAbsence.NO_READING: 'no_reading'> != <LimitsAbsence.UNREADABLE: 'unreadable'>\n\ntests/unit/adapters/agents/opencode/test_ollama_usage.py:209: AssertionError\n=========================== short test summary info ============================\nFAILED tests/unit/adapters/agents/opencode/test_ollama_usage.py::test_a_zero_allowance_is_unreadable_and_divides_nothing\nFAILED tests/unit/adapters/agents/opencode/test_ollama_usage.py::test_a_monthly_answer_out_of_its_own_bounds_is_unreadable[included0]\n2 failed, 95 passed in 4.16s"
  },
  "schema": 2,
  "shell": "bash",
@@ -27,11 +27,11 @@
   "src/remote_agents/adapters/agents/opencode/ollama_usage.py"
  ],
  "touched_blobs": {
-  "src/remote_agents/adapters/agents/opencode/ollama_usage.py": "b5825f202edc98a1dc83054da4c8170b7c6e7c0b"
+  "src/remote_agents/adapters/agents/opencode/ollama_usage.py": "a8e31f89b621ab56c2a2fe5445a0edad4869e2b9"
  },
  "witness_blobs": {
   "tests/architecture/test_a_provider_lives_in_one_package.py": "5673dc6e7dcc3bbe611cce7b00fae123fe1a1894",
   "tests/architecture/test_every_parser_refuses_to_echo.py": "543662413373a5109a04731b51df05c7bfabe69c",
-  "tests/unit/adapters/agents/opencode/test_ollama_usage.py": "fa3e02b25a811f4ac10d943aa6385d262c5d23e2"
+  "tests/unit/adapters/agents/opencode/test_ollama_usage.py": "1b9f65d862d3797f8808b29f74349dd7fd8eba8e"
  }
 }

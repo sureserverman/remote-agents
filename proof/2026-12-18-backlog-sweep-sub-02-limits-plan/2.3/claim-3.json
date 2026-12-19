@@ -1,22 +1,22 @@
 {
  "baseline": {
-  "elapsed_s": 4.1,
+  "elapsed_s": 4.6,
   "exit": 0,
-  "tail": "........................................................................ [ 75%]\n.......................                                                  [100%]\n95 passed in 3.82s"
+  "tail": "........................................................................ [ 74%]\n.........................                                                [100%]\n97 passed in 4.26s"
  },
  "break_patch": "diff --git a/src/remote_agents/adapters/agents/opencode/ollama_usage.py b/src/remote_agents/adapters/agents/opencode/ollama_usage.py\nindex b5825f20..f31b9ea8 100644\n--- a/src/remote_agents/adapters/agents/opencode/ollama_usage.py\n+++ b/src/remote_agents/adapters/agents/opencode/ollama_usage.py\n@@ -247,7 +247,6 @@ class OllamaCloudBalanceReader:\n         no_key = _Fault(\"Ollama API: no stored key\", sign_in=True, asked=False)\n         flags = (\n             os.O_RDONLY\n-            | getattr(os, \"O_NOFOLLOW\", 0)\n             | getattr(os, \"O_NONBLOCK\", 0)\n             | getattr(os, \"O_CLOEXEC\", 0)\n         )\n",
  "build": null,
- "created": "2026-12-19T00:16:40+00:00",
- "fingerprint": "ff8527350d71a11d70ae3ef5881f85bea99d28b32e58ed327ca9413a118b36bf",
+ "created": "2026-12-19T00:51:44+00:00",
+ "fingerprint": "add29b5b15979580067d86b76d5b57372608bb03613d24a6fd403156dc4bd20c",
  "index": 3,
  "kind": "claim",
  "named_break": "the opener is called",
  "no_build_reason": "python package; nothing to build",
  "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-18-backlog-sweep-sub-02-limits-plan.md",
  "red": {
-  "elapsed_s": 4.2,
+  "elapsed_s": 4.7,
   "exit": 1,
-  "tail": "...................................F.................................... [ 75%]\n.......................                                                  [100%]\n=================================== FAILURES ===================================\n_________________ test_a_store_that_is_a_link_is_not_followed __________________\n\ntmp_path = PosixPath('/tmp/pytest-of-user/pytest-642/test_a_store_that_is_a_link_is0')\n\n    def test_a_store_that_is_a_link_is_not_followed(tmp_path: Path) -> None:\n        home = home_with_a_key(tmp_path)\n        store = home / \".local\" / \"share\" / \"opencode\" / \"auth.json\"\n        elsewhere = tmp_path / \"elsewhere.json\"\n        store.rename(elsewhere)\n        store.symlink_to(elsewhere)\n        api, opener = reader(tmp_path, home=home)\n    \n>       assert api.limits() == SIGN_IN\nE       AssertionError: assert AgentLimits(p...ualified=True) == AgentLimits(p...ualified=True)\nE         \nE         Omitting 6 identical items, use -vv to show\nE         Differing attributes:\nE         ['windows', 'observed_at', 'absence', 'note']\nE         \nE         Drill down into differing attribute windows:\nE           windows: (UsageWindow(label='5h', used_percent=25.0, resets_at=datetime.datetime(2026, 10, 1, 7, 0, tzinfo=datetime.timezone.utc), parts=(), starts_at=None), UsageWindow(label='week', used_percent=60.0, resets_at=datetime.datetime(2026, 10, 5, 0, 0, tzinfo=datetime.timezone.utc), parts=(), starts_at=None)) != ()...\nE         \nE         ...Full output truncated (11 lines hidden), use '-vv' to show\n\ntests/unit/adapters/agents/opencode/test_ollama_usage.py:320: AssertionError\n=========================== short test summary info ============================\nFAILED tests/unit/adapters/agents/opencode/test_ollama_usage.py::test_a_store_that_is_a_link_is_not_followed\n1 failed, 94 passed in 3.88s"
+  "tail": "...................................F.................................... [ 74%]\n.........................                                                [100%]\n=================================== FAILURES ===================================\n_________________ test_a_store_that_is_a_link_is_not_followed __________________\n\ntmp_path = PosixPath('/tmp/pytest-of-user/pytest-677/test_a_store_that_is_a_link_is0')\n\n    def test_a_store_that_is_a_link_is_not_followed(tmp_path: Path) -> None:\n        home = home_with_a_key(tmp_path)\n        store = home / \".local\" / \"share\" / \"opencode\" / \"auth.json\"\n        elsewhere = tmp_path / \"elsewhere.json\"\n        store.rename(elsewhere)\n        store.symlink_to(elsewhere)\n        api, opener = reader(tmp_path, home=home)\n    \n>       assert api.limits() == SIGN_IN\nE       AssertionError: assert AgentLimits(p...ualified=True) == AgentLimits(p...ualified=True)\nE         \nE         Omitting 6 identical items, use -vv to show\nE         Differing attributes:\nE         ['windows', 'observed_at', 'absence', 'note']\nE         \nE         Drill down into differing attribute windows:\nE           windows: (UsageWindow(label='5h', used_percent=25.0, resets_at=datetime.datetime(2026, 10, 1, 7, 0, tzinfo=datetime.timezone.utc), parts=(), starts_at=None), UsageWindow(label='week', used_percent=60.0, resets_at=datetime.datetime(2026, 10, 5, 0, 0, tzinfo=datetime.timezone.utc), parts=(), starts_at=None)) != ()...\nE         \nE         ...Full output truncated (11 lines hidden), use '-vv' to show\n\ntests/unit/adapters/agents/opencode/test_ollama_usage.py:320: AssertionError\n=========================== short test summary info ============================\nFAILED tests/unit/adapters/agents/opencode/test_ollama_usage.py::test_a_store_that_is_a_link_is_not_followed\n1 failed, 96 passed in 4.38s"
  },
  "schema": 2,
  "shell": "bash",
@@ -27,11 +27,11 @@
   "src/remote_agents/adapters/agents/opencode/ollama_usage.py"
  ],
  "touched_blobs": {
-  "src/remote_agents/adapters/agents/opencode/ollama_usage.py": "b5825f202edc98a1dc83054da4c8170b7c6e7c0b"
+  "src/remote_agents/adapters/agents/opencode/ollama_usage.py": "a8e31f89b621ab56c2a2fe5445a0edad4869e2b9"
  },
  "witness_blobs": {
   "tests/architecture/test_a_provider_lives_in_one_package.py": "5673dc6e7dcc3bbe611cce7b00fae123fe1a1894",
   "tests/architecture/test_every_parser_refuses_to_echo.py": "543662413373a5109a04731b51df05c7bfabe69c",
-  "tests/unit/adapters/agents/opencode/test_ollama_usage.py": "fa3e02b25a811f4ac10d943aa6385d262c5d23e2"
+  "tests/unit/adapters/agents/opencode/test_ollama_usage.py": "1b9f65d862d3797f8808b29f74349dd7fd8eba8e"
  }
 }
