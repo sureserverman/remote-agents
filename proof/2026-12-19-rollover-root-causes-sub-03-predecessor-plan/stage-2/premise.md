@@ -29,5 +29,6 @@ Verdict: holds
 
 ## Premise 3
 Assumption: the live supervisor holds a predecessor whose last rollover FAILED, and silently drops each later `ready` from it after 5 minutes (relevant to Stage 3, R11; observed while adopting this stage).
-Checked: installed 0.85.1 `rollover_store.py:40` `_HOLDING = (FAILED, STOP_FAILED, WORKFLOW_FINISHED)`, `open_for_ready` returns None when `_held`; `rollover.py` `_pick_up_ready` discards a `ready` older than READY_FRESHNESS. This session's last rollover: h-a2d24e946cfd1514be97 failed `destination-unregistered` 14:46; its `ready` h-195813cd5053c42535d9 (20:20:47) was gone by 20:27 with no rollover row.
+Checked: read the installed 0.85.1 `rollover_store.py` (`_HOLDING`, `open_for_ready`) and `rollover.py` (`_pick_up_ready`); `sqlite3 -readonly sessions.sqlite3` for this session's rollover rows; `ls .claude/handoffs/` after the `ready` for h-195813cd5053c42535d9.
+Result: `rollover_store.py:40` `_HOLDING = (FAILED, STOP_FAILED, WORKFLOW_FINISHED)`, and `open_for_ready` returns None when `_held`; `_pick_up_ready` discards a `ready` older than READY_FRESHNESS. This session's last rollover, h-a2d24e946cfd1514be97, failed `destination-unregistered` at 14:46. Its `ready` h-195813cd5053c42535d9 (20:20:47) was gone by 20:27, with no rollover row.
 Verdict: holds
