@@ -30,6 +30,8 @@ Command run once with the opt-in flags:
 REMOTE_AGENTS_LIVE_ACCEPTANCE=1 RA_OC_READ_METERED_LIMITS=1 .venv/bin/pytest -q tests/live/test_opencode_metered_read.py
 ```
 
+*Superseded by "The metered reading of 2026-12" below, which reached the service.*
+
 Result: **BLOCKED / unqualified** — the existing running shared service had no readable
 state registration record for this reader (`~/.local/state/opencode/service.json` absent), and
 the legacy config password was refused (`401`) by the running service. The probe stopped
@@ -56,8 +58,9 @@ workspace`, and wrote no receipt (it writes one only for a measured sample). Tha
 source in the reader (`OpenCodeAccountLimitsReader._limits_from`): the service record was read,
 the recorded listener confirmed, `/api/info` answered with the recorded pid and version, and
 the documented limits route answered `200` with `data: null`. So the route itself answered,
-and it holds no OpenCode Console or Go account for this service: `opencode auth list` names
-Ollama Cloud, OpenAI and OpenRouter only. Nothing was started, changed, copied or spent.
+and it holds no OpenCode Console or Go account for this service: `opencode auth list`, run
+the same night for the stage's premise check (provider names only), named Ollama Cloud,
+OpenAI and OpenRouter only. Nothing was started, changed, copied or spent.
 
 The metered shape stays unqualified (`METERED_SHAPE_QUALIFIED = False`): a sample needs an
 OpenCode Console or Go login on the service, which is the owner's choice (BL-165).

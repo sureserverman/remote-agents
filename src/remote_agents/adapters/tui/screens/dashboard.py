@@ -1188,7 +1188,8 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         The region's room is what its own CSS caps the pane at (`max-height`, a share of the
         right column), less the pane's border -- not what the pane is drawn at, which
         `_fit_to_content` sets from the very content this decides, so the answer cannot flip
-        between draws. Unknown before the first layout, and then the stacked rows are drawn.
+        between draws. Unknown before the first layout, and then the layout the width selects is
+        drawn.
         The console's own pane never asks: it sizes itself to what it draws.
         """
         cap = pane.styles.max_height

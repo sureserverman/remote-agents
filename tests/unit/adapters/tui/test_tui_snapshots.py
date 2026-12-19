@@ -32,13 +32,12 @@ flake on a machine that is merely configured differently:
 4. **The age column.** `application.relative_time.age()` renders `datetime.now(UTC) -
    created_at`, so every fixture record is stamped five minutes ahead (`_stamped`) and the
    clamp renders a stable `0s ago` (it read `0m ago` until BL-149 put sub-minute ages in
-   seconds, the re-baseline the next sentences foresaw). That stamping is also why the
-   sub-plan-4 humanization — minutes, then hours,
-   then days — moved **no baseline at all**, despite the plan naming it as this
-   decomposition's one deliberate re-baseline: a record stamped now is under a minute old
-   under either rendering, so the pinning that makes these files deterministic is the same
-   thing that makes them blind to the change. A future task that alters how a *young* age
-   renders will move all of them at once.
+   seconds). Records were stamped at the time of the run before then, which is why the
+   sub-plan-4 humanization — minutes, then hours, then days — moved **no baseline at all**,
+   despite the plan naming it as this decomposition's one deliberate re-baseline: a record
+   stamped now was under a minute old under either rendering, so the pinning that made these
+   files deterministic also made them blind to the change. A change to how a *young* age
+   renders moves all of them at once, as BL-149's seconds did.
 
 **One hole in this net remains, disclosed because a green suite here reads as "the surface is
 unchanged" and for that hole it means nothing of the kind.** Part of sub-plan 4's colour-token

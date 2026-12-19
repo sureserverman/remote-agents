@@ -553,7 +553,10 @@ field, and no frontend edit.
 
 **What a new provider's limits switch needs** (BL-164): its `LimitsSourceSpec` in its vertical,
 with a `report` sentence for each value, and its key in `config.py` (the closed set, the default,
-the `AppConfig` field, the schema's key lists and the loader's check of the value). Nothing else: no composition argument, no
+the `AppConfig` field, the schema's key lists and the loader's check of the value), and
+`switch(<vertical>.LIMITS_SOURCE)` passed to its `descriptor()` in the one registry entry every
+provider has (DEC-070; `tests/architecture/test_limits_switches_are_built_from_specs.py` fails
+when a declaring vertical is not given its switch). Nothing else: no composition argument, no
 reader wrapper, no `doctor` line and no frontend edit.
 
 Config keys keep their provider names: they are the operator's file. **The cost**: the Remote Control default and the limits switch stay two capabilities,

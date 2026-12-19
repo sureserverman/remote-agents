@@ -431,10 +431,10 @@ _NO_DATA = "·"
 #: The slot after the bars is headed `vs pace` whenever any row fills it.
 _PACE_HEADING = "vs pace"
 
-#: The narrowest the profile column is squeezed to *to keep the wide layout* is the one-line
-#: summary's floor, `SUMMARY_SHORTEST_NAME`: six cells, `claude`'s length, which leaves `curso…`
-#: and `openc…` told apart. Above the stacked floor on purpose -- there the alternative to a
-#: short name is three lines per agent where there was one.
+# The narrowest the profile column is squeezed to *to keep the wide layout* is the one-line
+# summary's floor, `SUMMARY_SHORTEST_NAME`: six cells, `claude`'s length, which leaves `curso…`
+# and `openc…` told apart. Above the stacked floor on purpose -- there the alternative to a
+# short name is three lines per agent where there was one.
 
 #: The gap between the profile and its first window, and between one window and the next. Two
 #: rather than `_GUTTER`'s one, deliberately: it marks a group boundary against the single
