@@ -134,3 +134,35 @@ def test_a_pane_that_goes_before_its_title_is_read_is_a_stop_never_sent() -> Non
 
     assert observation.detail == UNKNOWN_SESSION and not observation.live
     assert pane.keys == []
+
+
+@pytest.mark.parametrize(
+    ("screen", "state"),
+    [("idle", "idle"), ("busy", "busy"), ("composed", "composing"), ("dialog_approval", "dialog")],
+)
+def test_R12_the_look_names_what_the_idle_look_judged_and_keeps_the_screen_plain(
+    screen: str, state: str
+) -> None:
+    from remote_agents.ports.terminal import PANE_EXCERPT_ROWS
+
+    pane = _claude_pane(screen)
+    terminal = _composed_terminal(pane)
+
+    look = asyncio.run(terminal.pane_look(pane.session_id))
+
+    assert look is not None and look.state == state
+    assert (look.state == "idle") is asyncio.run(terminal.pane_idle(pane.session_id))
+    assert "\x1b" not in look.screen and look.screen.strip()
+    assert len(look.screen.splitlines()) <= PANE_EXCERPT_ROWS
+    assert pane.keys == [], "a look types nothing"
+
+
+def test_R12_a_look_at_a_pane_that_went_away_is_none() -> None:
+    from pathlib import Path
+
+    from .test_send_prompt import PromptPane
+
+    fixtures = Path(__file__).resolve().parents[3] / "fixtures/panes/claude"
+    pane = PromptPane([(fixtures / "idle.txt").read_text()], fail_on="capture-pane")
+
+    assert asyncio.run(_composed_terminal(pane).pane_look(pane.session_id)) is None

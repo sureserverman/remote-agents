@@ -12,9 +12,13 @@ from remote_agents.ports.worktree_store import Worktree, WorktreeStore
 
 
 class DestinationRefused(ValueError):
-    def __init__(self, code: str):
+    """A destination this service will not start a successor in: `code` is the rollover's
+    failure code, `detail` what was seen, kept on the rollover (R12)."""
+
+    def __init__(self, code: str, detail: str | None = None):
         super().__init__(code)
         self.code = code
+        self.detail = detail or code
 
 
 class RolloverDestinations:
@@ -40,23 +44,30 @@ class RolloverDestinations:
                 await self._refresh(root)
                 candidates = await self._candidates(root)
             if not candidates:
-                raise DestinationRefused("destination-unregistered")
+                raise DestinationRefused(
+                    "destination-unregistered", f"no registered project or worktree is {root}"
+                )
             if len(candidates) != 1:
-                raise DestinationRefused("ambiguous-destination")
+                named = ", ".join(sorted(str(project) for project, _ in candidates))
+                raise DestinationRefused(
+                    "ambiguous-destination", f"{root} is registered for {named}"
+                )
             project, worktree = candidates[0]
             if worktree is not None and live_folder(worktree) is None:
-                raise DestinationRefused("destination-root")
+                raise DestinationRefused("destination-root", f"the worktree {root} is gone")
             branch = await self._inspect(root)
             if branch is None:
-                raise DestinationRefused("destination-root")
+                raise DestinationRefused("destination-root", f"{root} is not on a branch")
             if destination.branch and branch != destination.branch:
-                raise DestinationRefused("branch-mismatch")
+                raise DestinationRefused("branch-mismatch", _mismatch(root, branch, destination))
             return ResolvedRolloverDestination(project, replace(destination, branch=branch))
         except (OSError, RuntimeError) as error:
             # Path.resolve raises on unavailable paths on supported Python3.12; newer
             # runtimes may instead return a path the Git inspector refuses. Both are
             # input refusals, so neither may disappear into the pass's retry logger.
-            raise DestinationRefused("destination-root") from error
+            raise DestinationRefused(
+                "destination-root", f"{destination.root} could not be read: {type(error).__name__}"
+            ) from error
 
     async def _candidates(self, root: Path) -> list[tuple[ProjectId, Worktree | None]]:
         candidates: list[tuple[ProjectId, Worktree | None]] = []
@@ -81,13 +92,24 @@ class RolloverDestinations:
         check. It never selects a new project, and it still needs a live branch and project.
         """
         if project not in self._projects:
-            raise DestinationRefused("destination-unregistered")
+            raise DestinationRefused(
+                "destination-unregistered", f"project {project} is no longer registered"
+            )
         try:
             branch = await self._inspect(destination.root)
         except (OSError, RuntimeError) as error:
-            raise DestinationRefused("destination-root") from error
+            raise DestinationRefused(
+                "destination-root", f"{destination.root} could not be read: {type(error).__name__}"
+            ) from error
         if branch is None:
-            raise DestinationRefused("destination-root")
+            raise DestinationRefused("destination-root", f"{destination.root} is not on a branch")
         if destination.branch and destination.branch != branch:
-            raise DestinationRefused("branch-mismatch")
+            raise DestinationRefused(
+                "branch-mismatch", _mismatch(destination.root, branch, destination)
+            )
         return ResolvedRolloverDestination(project, replace(destination, branch=branch))
+
+
+def _mismatch(root: Path, branch: str, destination: HandoffDestination) -> str:
+    """The supervisor's own branch check, worded with both branches (R12)."""
+    return f"supervisor: {root} is on {branch}; the handoff froze {destination.branch}"

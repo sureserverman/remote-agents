@@ -57,6 +57,8 @@ def test_the_bot_composition_wires_the_pass_and_both_surfaces_get_the_book(
         assert isinstance(composition.rollover_pass, RolloverPass)
         # The roots `remote-agents session-id` recorded are read by the pass (DEC-131).
         assert composition.rollover_pass._reported_roots is not None
+        # A not-idle ending keeps the screen it judged (R12): the pass holds the terminal's look.
+        assert composition.rollover_pass._pane_look is not None
         assert isinstance(bot_boundary(composition).backend.rollovers, RolloverBook)
         # The pass types what the verticals declare, and the surfaces offer Rollover now on
         # exactly the profiles it acts for: one map, read from the composition's descriptors.

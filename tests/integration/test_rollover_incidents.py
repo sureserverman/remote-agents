@@ -195,3 +195,193 @@ async def test_R12_a_refused_start_names_its_code_on_its_event_for_launch_and_re
             ], record.session_id
     finally:
         connection.close()
+
+
+# -- a not-idle verdict keeps the screen it judged ----------------------------------------
+
+
+class BusyTerminal(FakeTerminal):
+    """A predecessor whose pane never goes idle, showing a styled screen longer than any
+    reader keeps."""
+
+    SCREEN = "\n".join(
+        f"\x1b[2mrow {n}\x1b[0m \x1b]8;;http://x\x07link\x1b]8;;\x07" for n in range(200)
+    )
+
+    async def pane_idle(self, session) -> bool:
+        return False
+
+    async def pane_look(self, session):
+        from remote_agents.ports.terminal import PaneLook
+
+        return PaneLook("busy", self.SCREEN)
+
+
+async def test_R12_not_idle_keeps_screen(tmp_path: Path) -> None:
+    from remote_agents.application.rollover import NOT_IDLE_PATIENCE
+    from remote_agents.ports.terminal import PANE_EXCERPT_CHARS, PANE_EXCERPT_ROWS
+
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        store = SQLiteSessionStore(connection)
+        rollovers = SQLiteRolloverStore(connection)
+        terminal = BusyTerminal()
+        service = SessionService(store, terminal)
+        predecessor = (await service.launch(LaunchCommand(PROJECT, CLAUDE, "source"))).record
+        envelopes = Envelopes()
+        envelopes.files.append(
+            HandoffEnvelope(
+                HandoffEvent.READY, HANDOFF, str(predecessor.session_id), NOW, "/abs/plan.md", None
+            )
+        )
+        clock = [NOW]
+        rollover_pass = _pass(rollovers, envelopes, service, terminal, clock)
+        await rollover_pass.run_once()
+        clock[0] += NOT_IDLE_PATIENCE
+        await rollover_pass.run_once()
+
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.state is RolloverState.FAILED
+        assert row.failure_code == "predecessor-not-idle"
+        assert row.failure_detail and "busy" in row.failure_detail
+        screens = [
+            e.detail
+            for e in await rollovers.events(row.id)
+            if (e.detail or "").startswith("not-idle screen (busy)")
+        ]
+        assert len(screens) == 1, [e.detail for e in await rollovers.events(row.id)]
+        screen = screens[0].split("\n", 1)[1]
+        assert "\x1b" not in screen and "\x07" not in screen
+        assert screen.splitlines()[-1] == "row 199 link"
+        assert len(screen.splitlines()) <= PANE_EXCERPT_ROWS
+        assert len(screen) <= PANE_EXCERPT_CHARS
+        assert terminal.launched_remote_control == [(CLAUDE, False)], "no successor launched"
+    finally:
+        connection.close()
+
+
+# -- a branch mismatch names who saw it and both branches ----------------------------------
+
+
+class Branches:
+    """The checkout's branch, as `git` would answer it, changed by the test between looks."""
+
+    def __init__(self, *answers: str) -> None:
+        self.answers = list(answers)
+
+    async def __call__(self, root: Path) -> str | None:
+        return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+
+def _pass(rollovers, envelopes, service, terminal, clock, destinations=None) -> RolloverPass:
+    async def sleep(seconds: float) -> None:
+        clock[0] += timedelta(seconds=seconds)
+        await asyncio.sleep(0)
+
+    async def enabled() -> bool:
+        return True
+
+    async def send(session_id: SessionId, text: str) -> PromptDelivery:
+        return PromptDelivery(PromptOutcome.SENT)
+
+    async def told(report) -> None:
+        return None
+
+    async def owner_dialog(session_id: SessionId) -> str | None:
+        return None
+
+    routing = (
+        {}
+        if destinations is None
+        else {
+            "resolve_destination": destinations.resolve,
+            "resolve_legacy_destination": destinations.resolve_legacy,
+        }
+    )
+    return RolloverPass(
+        rollovers,
+        envelopes,
+        adopt_templates={CLAUDE: adopt_templates()[CLAUDE]},
+        sessions=service.list_sessions,
+        handoff_root=lambda project: ROOT if project == PROJECT else None,
+        enabled=enabled,
+        idle=terminal.pane_idle,
+        look=terminal.pane_look,
+        launch=service.launch,
+        send=send,
+        graceful_stop=service.graceful_stop,
+        notify=told,
+        now=lambda: clock[0],
+        sleep=sleep,
+        owner_dialog=owner_dialog,
+        **routing,
+    )
+
+
+class IdleTerminal(FakeTerminal):
+    async def pane_idle(self, session) -> bool:
+        return True
+
+
+async def _branch_case(tmp_path: Path, branches: Branches, *, successor_says: bool):
+    from remote_agents.application.rollover_destinations import RolloverDestinations
+
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    store = SQLiteSessionStore(connection)
+    rollovers = SQLiteRolloverStore(connection)
+    terminal = IdleTerminal()
+    service = SessionService(store, terminal)
+    predecessor = (await service.launch(LaunchCommand(PROJECT, CLAUDE, "source"))).record
+    envelopes = Envelopes()
+    envelopes.files.append(
+        HandoffEnvelope(
+            HandoffEvent.READY, HANDOFF, str(predecessor.session_id), NOW, "/abs/plan.md", None
+        )
+    )
+    destinations = RolloverDestinations({PROJECT: ROOT}, branches)
+    clock = [NOW]
+    rollover_pass = _pass(rollovers, envelopes, service, terminal, clock, destinations)
+    await rollover_pass.run_once()
+    if successor_says:
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.state is RolloverState.ADOPTING, row
+        envelopes.files.append(
+            HandoffEnvelope(
+                HandoffEvent.FAILED,
+                HANDOFF,
+                str(row.successor_session_id),
+                NOW,
+                "/abs/plan.md",
+                "branch-mismatch",
+            )
+        )
+        await rollover_pass.run_once()
+    (row,) = rollovers._select("1 = 1", ())
+    connection.close()
+    return row
+
+
+async def test_R12_branch_mismatch_names_both(tmp_path: Path) -> None:
+    """The supervisor's own check: frozen on `main` when the handoff was read, the checkout
+    is on `feature` when the successor would start."""
+    row = await _branch_case(tmp_path, Branches("main", "feature"), successor_says=False)
+
+    assert row.state is RolloverState.FAILED
+    assert row.failure_code == "branch-mismatch"
+    detail = row.failure_detail or ""
+    assert detail.startswith("supervisor:"), detail
+    assert "main" in detail and "feature" in detail, detail
+
+
+async def test_R12_branch_mismatch_from_the_successor_names_it_and_both_branches(
+    tmp_path: Path,
+) -> None:
+    """The successor's own `failed`: it names the successor, the branch the handoff froze and
+    the branch the supervisor reads now."""
+    row = await _branch_case(tmp_path, Branches("main"), successor_says=True)
+
+    assert row.state is RolloverState.FAILED
+    assert row.failure_code == "branch-mismatch"
+    detail = row.failure_detail or ""
+    assert detail.startswith(f"successor {row.successor_session_id}"), detail
+    assert "froze main" in detail and "on main" in detail, detail

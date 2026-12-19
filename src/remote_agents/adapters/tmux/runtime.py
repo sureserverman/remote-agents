@@ -90,6 +90,7 @@ from remote_agents.ports.terminal import (
     TURN_RUNNING,
     UNKNOWN_SESSION,
     WORKTREE_REMOVED,
+    PaneLook,
     PromptDelivery,
     PromptOutcome,
     PromptReason,
@@ -99,6 +100,7 @@ from remote_agents.ports.terminal import (
     TerminalObservation,
     TerminalTargetMissing,
     TrustAnswer,
+    screen_excerpt,
 )
 from remote_agents.ports.turn_markers import ConversationMarks, StartedMarks, TurnMarkers
 
@@ -1478,23 +1480,36 @@ class TmuxTerminal:
         stale one only under the key lock a send holds). False on any doubt -- no live pane, a
         profile with no composer to read, a screen nothing recognises (UNKNOWN is never idle).
         """
+        looked = await self._look(session_id)
+        return looked is not None and looked[0] is PaneState.IDLE
+
+    async def pane_look(self, session_id: SessionId) -> PaneLook | None:
+        """What `pane_idle` judged, and the screen it judged, unstyled and bounded (R12)."""
+        looked = await self._look(session_id)
+        if looked is None:
+            return None
+        state, capture = looked
+        return PaneLook(state.value, screen_excerpt(capture))
+
+    async def _look(self, session_id: SessionId) -> tuple[PaneState, str] | None:
+        """One classified capture of a managed pane, or None for no live pane, no composer to
+        read, or a pane that went (or tmux failed) between the listing and the look."""
         observation = await self.inspect(session_id)
         if observation is None or not observation.live:
-            return False
+            return None
         descriptor = await self._screens(session_id, observation.profile_id)
         if descriptor is None or descriptor.composer is None:
-            return False
+            return None
         try:
             title = (await self._gateway.pane_title(session_id)).rstrip("\n")
             capture = await self._gateway.capture(session_id, styled=True)
         except (TerminalTargetMissing, RuntimeError):
-            # The pane went between the listing and the look, or tmux failed: not idle.
-            return False
+            return None
         started = (
             None if self._turn_markers is None else self._turn_markers.started_at(str(session_id))
         )
         state = classify(capture, descriptor, title, turn_started_at=started, now=datetime.now(UTC))
-        return state is PaneState.IDLE
+        return state, capture
 
     async def send_prompt(self, session_id: SessionId, text: str) -> PromptDelivery:
         """Type an owner's message into one managed pane, only if it is sitting idle (DEC-099).

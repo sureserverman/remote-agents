@@ -1340,6 +1340,8 @@ def build_rollover_pass(
         ),
         enabled=enabled,
         idle=terminal.pane_idle,
+        # What a not-idle verdict saw is kept on the rollover it fails (R12).
+        look=terminal.pane_look,
         # A successor up on a dialog only the owner may answer is held, not typed (BL-146).
         owner_dialog=terminal.owner_dialog,
         launch=sessions.launch,

@@ -11,6 +11,7 @@ from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.trust import TrustState
 from remote_agents.ports.terminal import (
+    PaneLook,
     PromptDelivery,
     PromptOutcome,
     PromptReason,
@@ -138,6 +139,10 @@ class FakeTerminal:
     async def pane_idle(self, session_id: SessionId) -> bool:
         observation = await self.inspect(session_id)
         return observation is not None and observation.live
+
+    async def pane_look(self, session_id: SessionId) -> PaneLook | None:
+        """As `pane_idle`, a live pane reads idle; its screen is empty, a fake drawing none."""
+        return PaneLook("idle", "") if await self.pane_idle(session_id) else None
 
     async def copy_attach(self, session_id: SessionId) -> str | None:
         """Follow the host, as the real adapter does — a fake that did not would model away
