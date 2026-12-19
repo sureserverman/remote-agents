@@ -648,7 +648,8 @@ class RolloverPass:
             project, destination = resolved.project_id, resolved.destination
         elif self._resolve_destination is not None:
             # A v1 root another registered project owns is that project's, as the legacy
-            # resolver also answers (R1, WF-CONT-003 step 1).
+            # resolver also answers (R1, WF-CONT-003 step 1). Only a composition without the
+            # legacy resolver gets here (tests); there a v1 ready also takes the v2 branch rules.
             resolved = await self._resolve_destination(destination, source_root=root)
             project, destination = resolved.project_id, resolved.destination
         elif ready.version == 2:

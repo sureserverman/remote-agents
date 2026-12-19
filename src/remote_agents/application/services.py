@@ -424,8 +424,8 @@ class SessionService:
         """Whether `folder` is the project's own root, where a regular session starts.
 
         Such a launch writes no outside binding: sessions of another project may have bound
-        the same folder, and a folder two projects share resolves for neither (R1,
-        WF-CONT-003)."""
+        the same folder, and a folder two projects share is neither offered, resumed nor
+        accepted by Fresh (R1, WF-CONT-003)."""
         own = None if self._project_paths is None else self._project_paths.get(project_id)
         return own is not None and os.path.realpath(own) == os.path.realpath(folder)
 
@@ -473,6 +473,9 @@ class SessionService:
         session's project association, including legacy records. Never infer ownership
         from a supplied path or silently bind another project's worktree.
         """
+        if self._own_root(project_id, folder):
+            # A legacy own-root row offered it: the project's root needs no binding (R1).
+            return _Bound.BOUND
         try:
             if self._worktrees is not None:
                 for worktree in await self._worktrees.live_for_project(project_id):
@@ -1051,6 +1054,7 @@ class SessionService:
                 # Refused before any pane existed: the record stays FAILED, but lets go of the
                 # conversation, so the next press is a real attempt rather than this record
                 # handed back (`get_by_resume_source`) for good.
+                await self._release_folder(session_id)
                 await self._store.record_event(
                     session_id,
                     LifecycleEvent.STARTUP_ERROR,
@@ -1086,7 +1090,9 @@ class SessionService:
             if observation.detail in _BEFORE_ANY_PANE:
                 # Refused before a pane existed, as the bind refusal above is: let go of the
                 # conversation, or every later press hands back this record. Not after the
-                # terminal started anything -- a pane may be there to recover.
+                # terminal started anything -- a pane may be there to recover. Its folder
+                # binding goes too, as a refused launch's does (R1).
+                await self._release_folder(session_id)
                 record = await self._store.release_resume_source(session_id)
             return ResumeOutcome(
                 record,

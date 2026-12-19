@@ -130,11 +130,13 @@ class RolloverDestinations:
 
         Before destination metadata existed, a writer could report a different top level
         without registering it. That source is already bound by the pass's per-session root
-        check. A root that is exactly one registered project's root or recorded worktree is
-        that project's (R1, WF-CONT-003 step 1): launched as the predecessor's project it
-        would bind another project's folder, and a folder two projects share resolves for
-        neither. Any other root stays the predecessor's project. Either way it needs a live
-        branch and project.
+        check. A root that is one registered project's root, recorded worktree or listed git
+        worktree (`_candidates`) is that project's (R1, R4, WF-CONT-003 step 1): launched as
+        the predecessor's project it would bind another project's folder, and a folder two
+        projects share is neither offered, resumed nor accepted by Fresh. A root several
+        projects own stays the predecessor's when it is one of them, else refuses
+        `ambiguous-destination`; any other root stays the predecessor's project. Either way it
+        needs a live branch and project.
         """
         if project not in self._projects:
             raise DestinationRefused(
@@ -142,6 +144,10 @@ class RolloverDestinations:
             )
         try:
             owners = await self._candidates(destination.root.resolve())
+            own = [owner for owner in owners if owner[0] == project]
+            if len(owners) > 1 and len(own) == 1:
+                # The predecessor's own project among several keeps it, as before R1.
+                owners = own
             if len(owners) == 1:
                 project, worktree = owners[0]
                 if worktree is not None and live_folder(worktree) is None:

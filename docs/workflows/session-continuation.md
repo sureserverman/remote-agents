@@ -93,9 +93,11 @@ qualification remains an independent final gate.
      execution project. Resolve one registered project or its recorded worktree, else a
      git worktree its repository's own `worktree list` names (a plan's worktree that no
      session made); a `.git` file alone never makes a folder a worktree. A v1
-     root that is exactly one registered project's root or recorded worktree is that
-     project's, also when the predecessor belongs to another; any other v1 root stays
-     the predecessor's project.
+     root that one registered project owns this way (its root, a recorded worktree or
+     a listed git worktree) is that project's, also when the predecessor belongs to
+     another; a root several projects own stays the predecessor's when it is one of
+     them, else refuses `ambiguous-destination`; any other v1 root stays the
+     predecessor's project.
   2. Freeze source/destination roots and project identities, target branch/plan/locator
      and inherited preset before launch. Keep that request channel and target on retry;
      later registry edits or writer reports cannot redirect the transaction.
@@ -110,8 +112,9 @@ qualification remains an independent final gate.
   4. Persist launch intent, session, folder and permission metadata before starting one
      successor. A successor whose folder is its project's own registered root starts as a
      regular session and binds no outside folder, also when it reuses a predecessor's
-     folder: another project's sessions may have bound that root, and a folder two
-     projects share resolves for neither. A launch whose result was not recorded holds
+     folder or resumes there: another project's sessions may have bound that root, and
+     a folder two projects share is neither offered, resumed nor accepted by Fresh. A
+     launch or resume refused before any pane leaves no folder binding. A launch whose result was not recorded holds
      as `successor-unknown`; recovery never creates another pane to guess what happened.
   5. Wait on the destination's folder-trust dialog. Send the provider's adoption command
      only after trust and idle checks, with the explicit source-root locator. Acceptance

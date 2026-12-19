@@ -953,3 +953,134 @@ async def test_R3_new_branch_in_other_root(tmp_path: Path) -> None:
             assert refused.value.code == "branch-mismatch", case
     finally:
         connection.close()
+
+
+async def test_R1_a_fresh_launch_refused_by_its_folder_check_keeps_no_binding(
+    tmp_path: Path,
+) -> None:
+    """A fresh launch binds its source's folder, then confirms it; refused there, the
+    binding it made goes with the refusal."""
+    from remote_agents.domain.models import SessionState
+    from remote_agents.ports.session_store import FreshOrigin
+
+    connection, service, terminal, bindings, paths, gui, _ = await _own_root_rig(tmp_path)
+    try:
+        single = _git_root(tmp_path / "single")
+        source = (await service.launch(LaunchCommand(gui, CLAUDE, "source", folder=single))).record
+        assert source.state is SessionState.RUNNING
+        replacement = SessionId.new()
+        outcome = await service._launch(
+            LaunchCommand(
+                gui,
+                CLAUDE,
+                f"fresh-session:{replacement}",
+                reuse_folder_of=source.session_id,
+                inherit_permissions_of=source.session_id,
+            ),
+            replacement,
+            fresh_origin=FreshOrigin(source.session_id, paths[gui], None),
+        )
+        assert outcome.refusal == FOLDER_UNAVAILABLE
+        assert await bindings.folder_for(replacement) is None
+    finally:
+        connection.close()
+
+
+async def test_R3_the_pass_hands_its_source_root_to_every_resolve(tmp_path: Path) -> None:
+    """Freezing, revalidating and explaining a destination each ask the resolver with the
+    source root, without which an absent branch in another root passes at freeze and fails
+    `branch-mismatch` at revalidation."""
+    from types import SimpleNamespace
+
+    from remote_agents.application.rollover_destinations import DestinationRefused
+    from remote_agents.ports.handoff_envelopes import HandoffDestination
+    from remote_agents.ports.rollover_store import RolloverTarget
+
+    source, other = tmp_path / "source", tmp_path / "other"
+    asked: list[Path | None] = []
+
+    async def resolve(destination, *, source_root=None):
+        asked.append(source_root)
+        raise DestinationRefused("branch-mismatch", "recorded", branch="main")
+
+    async def resolve_legacy(project, destination):
+        raise AssertionError("a v2 destination never takes the legacy resolver")
+
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        service = SessionService(SQLiteSessionStore(connection), FakeTerminal())
+        rollover_pass = _pass(
+            SQLiteRolloverStore(connection),
+            Envelopes(),
+            service,
+            IdleTerminal(),
+            [NOW],
+            destinations=SimpleNamespace(resolve=resolve, resolve_legacy=resolve_legacy),
+        )
+        destination = HandoffDestination(other, "new-branch", "/abs/plan.md", "Task 1.1", None)
+        ready = HandoffEnvelope(
+            HandoffEvent.READY,
+            HANDOFF,
+            "s",
+            NOW,
+            "/abs/plan.md",
+            None,
+            version=2,
+            source_root=source,
+            destination=destination,
+        )
+        target = RolloverTarget(
+            2, PROJECT, destination, "/abs/src.md", (False, None, None), "0" * 64, None
+        )
+
+        with pytest.raises(DestinationRefused):
+            await rollover_pass._target_for(ready, SimpleNamespace(project_id=PROJECT), source)
+        with pytest.raises(DestinationRefused):
+            await rollover_pass._validate_target(SimpleNamespace(target=target, source_root=source))
+        assert await rollover_pass._branch_now(target, source) == "main"
+        assert asked == [source, source, source]
+    finally:
+        connection.close()
+
+
+@pytest.mark.parametrize(
+    ("owners", "root", "expected"),
+    [
+        # Several owners, the predecessor's among them: it keeps its own project.
+        ({"pred": "shared", "other": "shared"}, "shared", "pred"),
+        # Several owners, none the predecessor's: refused.
+        ({"a": "shared", "b": "shared", "pred": "home"}, "shared", "ambiguous-destination"),
+        # A root no project owns stays the predecessor's.
+        ({"pred": "home", "other": "elsewhere"}, "unowned", "pred"),
+        # A git worktree another project's repository lists is that project's (R4).
+        ({"pred": "home", "other": "elsewhere"}, "elsewhere-topic", "other"),
+    ],
+)
+async def test_R1_a_legacy_root_resolves_to_its_owner(
+    tmp_path: Path, owners: dict[str, str], root: str, expected: str
+) -> None:
+    from remote_agents.application.rollover_destinations import (
+        DestinationRefused,
+        RolloverDestinations,
+    )
+    from remote_agents.ports.handoff_envelopes import HandoffDestination
+
+    folders = {name: tmp_path / name for name in {*owners.values(), root}}
+    for folder in folders.values():
+        folder.mkdir(exist_ok=True)
+
+    async def branch(path: Path) -> str:
+        return "main"
+
+    async def repository_of(path: Path) -> Path | None:
+        return folders["elsewhere"] if path == folders.get("elsewhere-topic") else None
+
+    projects = {ProjectId(name): folders[folder] for name, folder in owners.items()}
+    destinations = RolloverDestinations(projects, branch, repository_of=repository_of)
+    destination = HandoffDestination(folders[root], "", "/abs/plan.md", "", None)
+    try:
+        resolved = await destinations.resolve_legacy(ProjectId("pred"), destination)
+    except DestinationRefused as refused:
+        assert refused.code == expected
+    else:
+        assert resolved.project_id == ProjectId(expected)
