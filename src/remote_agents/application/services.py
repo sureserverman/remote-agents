@@ -35,6 +35,7 @@ from remote_agents.application.errors import (
 )
 from remote_agents.application.permission_presets import PermissionChange, SessionPermissions
 from remote_agents.application.reconcile import SessionLocks
+from remote_agents.application.rollover_book import OWNER_FRESH, OWNER_STOPPED
 from remote_agents.application.session_actions import (
     CLEANUP,
     FORCE,
@@ -336,8 +337,13 @@ class SessionService:
         project_paths: Mapping[ProjectId, Path] | None = None,
         after_launch: Callable[[SessionId, ProfileId], Awaitable[object]] | None = None,
         control: Mapping[ProfileId, AgentControl] | None = None,
+        cancel_rollover: Callable[[SessionId, str], Awaitable[bool]] | None = None,
     ) -> None:
         self._store = store
+        # Ends the session's open rollover, naming the owner, before the owner's Stop, Force
+        # stop or Fresh acts (R10, `RolloverBook.cancel_for_owner`). None in a composition
+        # with no rollovers.
+        self._cancel_rollover = cancel_rollover
         # Which profiles' asks can be read and answered over their own server. Absent for every
         # agent that only draws a question in its pane, which is why a surface offers an answer
         # only where this mapping has an entry.
@@ -752,6 +758,8 @@ class SessionService:
                     )
                 return existing
             replacement = SessionId(uuid5(replacement.value, "fresh-session"))
+        # Before the replacement starts: an open rollover would start a second one (R10).
+        await self._owner_cancels_rollover(source.session_id, OWNER_FRESH)
         command = LaunchCommand(
             source.project_id,
             source.profile_id,
@@ -1469,6 +1477,11 @@ class SessionService:
     async def _graceful_stop_locked(self, command: GracefulStopCommand) -> TerminalObservation:
         record = await self._require_session(command.session_id)
         transition(record.state, LifecycleEvent.GRACEFUL_STOP_REQUESTED)
+        if not command.only_if_idle:
+            # The owner's Stop: a rollover the stop would leave without its predecessor ends
+            # first, named as the owner's (R10). The rollover's own stop and Fresh's close set
+            # `only_if_idle`; Fresh cancelled before it launched.
+            await self._owner_cancels_rollover(command.session_id, OWNER_STOPPED)
         await self._store.record_event(command.session_id, LifecycleEvent.GRACEFUL_STOP_REQUESTED)
         if command.only_if_idle:
             observation = await self._terminal.graceful_stop(
@@ -1591,10 +1604,15 @@ class SessionService:
                     "ambiguous, so nothing here identifies what would be killed"
                 )
             transition(record.state, LifecycleEvent.VERIFIED_FORCE_STOP)
+            await self._owner_cancels_rollover(command.session_id, OWNER_STOPPED)
             await self._leave_the_console(command.session_id)
             observation = await self._terminal.force_stop(command.session_id)
             await self._store.record_event(command.session_id, LifecycleEvent.VERIFIED_FORCE_STOP)
             return observation
+
+    async def _owner_cancels_rollover(self, session_id: SessionId, why: str) -> None:
+        if self._cancel_rollover is not None:
+            await self._cancel_rollover(session_id, why)
 
     async def _leave_the_console(self, session_id: SessionId) -> None:
         """Put the projects surface back if this session is the one being displayed.

@@ -847,3 +847,97 @@ async def test_both_surfaces_offer_interrupt_only_for_a_verified_running_turn(
         f"{surface_name} offered Interrupt={not expected} at {state.value} "
         f"with a provider answering {working!r}"
     )
+
+
+# --- R10: an owner's Stop on either surface cancels the open rollover first --------------
+
+
+async def _stopping_service(tmp_path):
+    """A real session service over a real store, its rollover book wired as composition wires
+    it, a launched session, and its "Rollover now" request still open."""
+    from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+    from remote_agents.adapters.tmux.fake import FakeTerminal
+    from remote_agents.application.commands import LaunchCommand
+    from remote_agents.application.services import SessionService
+
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    claude = ProfileId("claude")
+    book = RolloverBook(SQLiteRolloverStore(connection), rollable=frozenset({claude}))
+    service = SessionService(
+        SQLiteSessionStore(connection), FakeTerminal(), cancel_rollover=book.cancel_for_owner
+    )
+    record = (
+        await service.launch(LaunchCommand(ProjectId("r10-parity"), claude, "r10-parity"))
+    ).record
+    assert await book.request(record.session_id, project_id=record.project_id, profile_id=claude)
+    return connection, service, book, record
+
+
+async def _telegram_stop(service, book, record) -> None:
+    from remote_agents.application.project_catalog import CatalogProject
+
+    boundary = build_private_bot(
+        7,
+        11,
+        backend=backend_for(
+            catalogue=(CatalogProject(str(record.project_id), "r10", "tests", "Registered"),),
+            sessions=service,
+            rollovers=book,
+        ),
+    )
+    token = boundary.stops.offer(
+        record.session_id, record.profile_id, record.state, None, "graceful", 7, 11
+    )
+    assert token is not None, "the bot offered no Stop, so nothing was exercised"
+    boundary.callbacks.bind_pending(11, 100)
+    await boundary.sessions._stop_reply("graceful", token, 100)
+
+
+async def _tui_stop(service, book, record) -> None:
+    from remote_agents.adapters.tui.app import RemoteAgentsTui
+    from remote_agents.adapters.tui.context import TuiContext
+    from remote_agents.application.profiles import ProfileAvailability
+
+    app = RemoteAgentsTui(
+        TuiContext(
+            backend=backend_for(
+                sessions=service,
+                rollovers=book,
+                projects=object(),  # type: ignore[arg-type]
+                refresh_catalogue=tuple,
+            ),
+            profiles=(ProfileAvailability("claude", True),),
+            attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
+        )
+    )
+    async with app.run_test() as pilot:
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        rows = app.screen.query_one("#choices", OptionList)
+        assert "graceful" in [option.id for option in rows.options], "no Stop was offered"
+        await app.screen.choose("graceful")
+        for _ in range(20):
+            await pilot.pause()
+
+
+STOP_PRESSES = surface_pairs(telegram=_telegram_stop, tui=_tui_stop)
+
+
+@pytest.mark.parametrize("surface_name,stop", STOP_PRESSES)
+async def test_R10_an_owner_stop_cancels_the_open_rollover_on_both_surfaces(
+    tmp_path, surface_name, stop
+) -> None:
+    connection, service, book, record = await _stopping_service(tmp_path)
+    try:
+        await stop(service, book, record)
+
+        assert _rollover_rows(connection) == ["cancelled"], surface_name
+        (rollover_id,) = [row for (row,) in connection.execute("SELECT rollover_id FROM rollovers")]
+        details = [
+            event.detail for event in await SQLiteRolloverStore(connection).events(rollover_id)
+        ]
+        assert "owner stopped the session" in details, (surface_name, details)
+        (after,) = [s for s in await service.list_sessions() if s.session_id == record.session_id]
+        assert after.state is not SessionState.RUNNING, f"{surface_name}: the stop did not run"
+    finally:
+        connection.close()

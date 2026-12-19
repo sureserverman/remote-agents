@@ -1800,3 +1800,57 @@ async def test_R2_an_accept_written_during_the_branch_read_still_wins(tmp_path: 
         assert row.failure_code is None, (row.failure_code, row.failure_detail)
     finally:
         connection.close()
+
+
+# -- R10: an owner stop races an open rollover ---------------------------------------------
+
+R10_REQUESTED = datetime(2026, 11, 27, 12, 23, 45, tzinfo=UTC)
+R10_STOPPED = R10_REQUESTED + timedelta(seconds=19)
+
+
+async def _owner_stop(service: SessionService, session: SessionId, how: str) -> None:
+    from remote_agents.application.commands import ForceStopCommand
+
+    if how == "Stop":
+        await service.graceful_stop(GracefulStopCommand(session, CLAUDE))
+    else:
+        await service.force_stop(ForceStopCommand(session))
+
+
+@pytest.mark.parametrize("how", ["Stop", "Force stop"])
+async def test_R10_owner_stop_cancels_rollover(tmp_path: Path, how: str) -> None:
+    """2026-11-27 12:23: "Rollover now" at 12:23:45, its request written to the agent at
+    12:23:49, the owner's Stop at 12:24:08, and the pass then failed the rollover
+    `predecessor-gone`. The owner's stop cancels the open rollover first, by name."""
+    from remote_agents.application.rollover_book import RolloverBook
+    from remote_agents.domain.models import SessionState
+
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        store = SQLiteSessionStore(connection)
+        rollovers = SQLiteRolloverStore(connection)
+        clock = [R10_REQUESTED]
+        book = RolloverBook(rollovers, rollable=frozenset({CLAUDE}), now=lambda: clock[0])
+        terminal = IdleTerminal()
+        service = SessionService(store, terminal, cancel_rollover=book.cancel_for_owner)
+        predecessor = (await service.launch(LaunchCommand(PROJECT, CLAUDE, "source"))).record
+        assert await book.request(predecessor.session_id, project_id=PROJECT, profile_id=CLAUDE)
+        rollover_pass = _pass(rollovers, Envelopes(), service, terminal, clock)
+        await rollover_pass.run_once()
+
+        clock[0] = R10_STOPPED
+        await _owner_stop(service, predecessor.session_id, how)
+        clock[0] += timedelta(seconds=12)
+        await rollover_pass.run_once()
+
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.state is RolloverState.CANCELLED, (row.state, row.failure_code)
+        assert row.failure_code is None
+        details = [event.detail for event in await rollovers.events(row.id)]
+        assert "owner stopped the session" in details, details
+        stopped = next(
+            s for s in await service.list_sessions() if s.session_id == predecessor.session_id
+        )
+        assert stopped.state is not SessionState.RUNNING, "the stop still ran"
+    finally:
+        connection.close()

@@ -146,6 +146,10 @@ qualification remains an independent final gate.
      answer: work left running past `ready` is a leftover. A note rollover's stop, and every
      owner's Stop or Fresh, leaves the question to the owner.
      Restart after accepted-state persistence completes that ordering without relaunching.
+  An owner's Stop or Force stop on the predecessor, on either surface, first ends an open
+  rollover that has not started a successor (requested, or `ready` read) as cancelled, its
+  cause "owner stopped the session", and then stops; the pass never fails it
+  `predecessor-gone`. From a starting successor on, the pass owns the rollover.
 - **Postconditions:** At most one successor belongs to the selected destination project,
   folder and inherited preset. Both session surfaces retain source-to-destination lineage
   and a meaningful hold/failure reason. An unsuccessful adoption preserves the predecessor.
@@ -340,6 +344,11 @@ the project — the confirmation names it as gone and offers the verified projec
 instead. The fresh conversation then starts there. A recorded folder that still exists but
 fails the folder check, for example one replaced by a link, is still refused. So is a project
 whose registered folder changed. Resuming the same conversation still refuses a missing folder.
+
+Before the replacement starts, an open rollover of the original that has not started a
+successor yet (requested, or `ready` read) ends as cancelled, its cause "owner started a
+fresh session": it would otherwise start a second successor beside the replacement. One
+whose successor is already starting is left to finish.
 
 A stable replacement identity lets repeated confirmations recover a launch across console
 restarts. The console displays and focuses the replacement and checks for an empty ready

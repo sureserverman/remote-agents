@@ -252,3 +252,67 @@ async def test_a_note_request_is_cancelled_like_any_request(store: SQLiteRollove
     assert await book.offered(record, None) == (CANCEL_ROLLOVER,)
     assert await book.cancel(record.session_id) is True
     assert await book.open_for(record.session_id) is None
+
+
+# --- R10: the owner's Stop, Force stop or Fresh ends an open rollover first ---------------
+
+
+async def _ready(store: SQLiteRolloverStore, session: SessionId):
+    return await store.open_for_ready(
+        session, HANDOFF, project_id=PROJECT, profile_id=CLAUDE, plan=None, at=NOW
+    )
+
+
+@pytest.mark.parametrize("state", [RolloverState.REQUESTED, RolloverState.HANDOFF_READY])
+async def test_R10_an_owner_cancel_ends_a_rollover_no_successor_started_for(
+    store: SQLiteRolloverStore, state: RolloverState
+) -> None:
+    book, session = _book(store), SessionId.new()
+    requested = await book.request(session, project_id=PROJECT, profile_id=CLAUDE)
+    assert requested is not None
+    if state is RolloverState.HANDOFF_READY:
+        await _ready(store, session)
+
+    assert await book.cancel_for_owner(session, "owner stopped the session") is True
+
+    assert (await store.get(requested.id)).state is RolloverState.CANCELLED
+    details = [event.detail for event in await store.events(requested.id)]
+    assert details[-1] == "owner stopped the session"
+
+
+async def test_R10_an_owner_cancel_leaves_a_rollover_whose_successor_is_starting(
+    store: SQLiteRolloverStore,
+) -> None:
+    """A successor may already exist: only the pass ends the rollover from here."""
+    book, session = _book(store), SessionId.new()
+    requested = await book.request(session, project_id=PROJECT, profile_id=CLAUDE)
+    assert requested is not None
+    await _ready(store, session)
+    await store.advance(requested.id, RolloverState.SUCCESSOR_STARTING, at=NOW)
+
+    assert await book.cancel_for_owner(session, "owner stopped the session") is False
+    assert (await store.get(requested.id)).state is RolloverState.SUCCESSOR_STARTING
+
+
+async def test_R10_an_owner_cancel_that_loses_the_race_to_ready_still_cancels(
+    store: SQLiteRolloverStore,
+) -> None:
+    """Read REQUESTED; the pass read `ready` before the write. HANDOFF_READY started no
+    successor, so the owner's stop still ends it."""
+    book, session = _book(store), SessionId.new()
+    requested = await book.request(session, project_id=PROJECT, profile_id=CLAUDE)
+    assert requested is not None
+    real_open_for = book.open_for
+    raced: list[bool] = []
+
+    async def read_then_lose_the_race(session_id: SessionId):
+        seen = await real_open_for(session_id)
+        if not raced:
+            raced.append(True)
+            await _ready(store, session)
+        return seen
+
+    book.open_for = read_then_lose_the_race  # type: ignore[method-assign]
+
+    assert await book.cancel_for_owner(session, "owner stopped the session") is True
+    assert (await store.get(requested.id)).state is RolloverState.CANCELLED
