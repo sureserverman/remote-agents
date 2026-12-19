@@ -1084,3 +1084,121 @@ async def test_R1_a_legacy_root_resolves_to_its_owner(
         assert refused.code == expected
     else:
         assert resolved.project_id == ProjectId(expected)
+
+
+class SwitchTerminal(FakeTerminal):
+    """A predecessor whose pane reads idle or not, as the test sets it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.idle = True
+
+    async def pane_idle(self, session) -> bool:
+        return self.idle
+
+
+async def _adopting(tmp_path: Path, branches: dict[str, str]):
+    """A v1 rollover in the predecessor's own root, through the pass to ADOPTING, with the
+    destination's branch read from `branches`."""
+    from remote_agents.application.rollover_destinations import RolloverDestinations
+
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    store = SQLiteSessionStore(connection)
+    rollovers = SQLiteRolloverStore(connection)
+    terminal = SwitchTerminal()
+    service = SessionService(store, terminal)
+    predecessor = (await service.launch(LaunchCommand(PROJECT, CLAUDE, "source"))).record
+    envelopes = Envelopes()
+    envelopes.files.append(
+        HandoffEnvelope(
+            HandoffEvent.READY, HANDOFF, str(predecessor.session_id), NOW, "/abs/plan.md", None
+        )
+    )
+
+    async def branch(root: Path) -> str:
+        return branches["now"]
+
+    clock = [NOW]
+    rollover_pass = _pass(
+        rollovers,
+        envelopes,
+        service,
+        terminal,
+        clock,
+        destinations=RolloverDestinations({PROJECT: ROOT}, branch),
+    )
+    for _ in range(4):
+        await rollover_pass.run_once()
+        (row,) = rollovers._select("1 = 1", ())
+        if row.state is RolloverState.ADOPTING:
+            break
+    assert row.state is RolloverState.ADOPTING, (row.state, row.failure_code, row.failure_detail)
+    return connection, service, rollovers, envelopes, rollover_pass, predecessor, row, terminal
+
+
+@pytest.mark.parametrize("busy_at_accept", [False, True])
+async def test_R2_branch_switch_after_accept(tmp_path: Path, busy_at_accept: bool) -> None:
+    """2026-11-21: the successor accepted at 11:32:13 and switched to its new branch at
+    11:32:28; the pass re-checked the frozen branch first and failed the rollover
+    `branch-mismatch` at 11:32:34. An accepted handoff stays accepted."""
+    from remote_agents.domain.models import SessionState
+
+    branches = {"now": "main"}
+    (
+        connection,
+        service,
+        rollovers,
+        envelopes,
+        rollover_pass,
+        predecessor,
+        row,
+        terminal,
+    ) = await _adopting(tmp_path, branches)
+    try:
+        envelopes.files.append(
+            HandoffEnvelope(
+                HandoffEvent.ACCEPTED,
+                HANDOFF,
+                str(row.successor_session_id),
+                NOW,
+                "/abs/plan.md",
+                None,
+            )
+        )
+        if busy_at_accept:
+            # The predecessor is mid-turn: the rollover waits in SUCCESSOR_ACCEPTED, and the
+            # switch lands while it waits.
+            terminal.idle = False
+            await rollover_pass.run_once()
+            (row,) = rollovers._select("1 = 1", ())
+            assert row.state is RolloverState.SUCCESSOR_ACCEPTED, row.state
+            terminal.idle = True
+        branches["now"] = "feature-next"
+        seen = []
+        for _ in range(4):
+            await rollover_pass.run_once()
+            (row,) = rollovers._select("1 = 1", ())
+            seen.append(row.state)
+            if row.state in (RolloverState.COMPLETED, RolloverState.FAILED):
+                break
+        assert RolloverState.SUCCESSOR_ACCEPTED in seen or row.state is RolloverState.COMPLETED
+        assert row.failure_code is None, (row.failure_code, row.failure_detail)
+        stopped = next(
+            s for s in await service.list_sessions() if s.session_id == predecessor.session_id
+        )
+        assert stopped.state is not SessionState.RUNNING
+    finally:
+        connection.close()
+
+
+async def test_R2_a_branch_change_before_any_accept_still_fails(tmp_path: Path) -> None:
+    branches = {"now": "main"}
+    connection, _, rollovers, _, rollover_pass, _, _, _ = await _adopting(tmp_path, branches)
+    try:
+        branches["now"] = "feature-next"
+        await rollover_pass.run_once()
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.state is RolloverState.FAILED
+        assert row.failure_code == "branch-mismatch"
+    finally:
+        connection.close()

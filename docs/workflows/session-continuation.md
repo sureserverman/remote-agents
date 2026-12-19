@@ -107,7 +107,9 @@ qualification remains an independent final gate.
      passes when git could create it (a valid name colliding with no `a`/`a/b` ref):
      the successor creates it before it initializes its run, and the frozen branch is
      kept. An existing other branch, a detached HEAD and an absent branch in the
-     source's own root still refuse `branch-mismatch`.
+     source's own root still refuse `branch-mismatch`. Revalidation stops once the
+     successor's `accepted` is read: from then on the destination is its own, and it
+     may switch to a new branch at once.
      A legacy transaction whose ownership cannot be uniquely reconstructed holds.
   4. Persist launch intent, session, folder and permission metadata before starting one
      successor. A successor whose folder is its project's own registered root starts as a

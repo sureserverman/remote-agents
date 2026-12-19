@@ -718,6 +718,19 @@ class RolloverPass:
                 "stale-destination", "the ready's content changed after it was frozen"
             )
 
+    def _accepted(self, rollover: Rollover, seen: _Seen) -> bool:
+        """Whether the successor has accepted this handoff (R2, WF-CONT-003 step 3).
+
+        From then on the destination is its own: it may switch to a new branch at once, so
+        the frozen target is not checked again -- only before acceptance can a changed
+        destination mean the successor would adopt the wrong work."""
+        if rollover.state is _S.SUCCESSOR_ACCEPTED:
+            return True
+        if rollover.state is not _S.ADOPTING:
+            return False
+        envelope = self._adoption(rollover, seen)
+        return envelope is not None and envelope.event is HandoffEvent.ACCEPTED
+
     def _adoption(self, rollover: Rollover, seen: _Seen) -> HandoffEnvelope | None:
         """The successor's own `accepted` or `failed` for this handoff, if it wrote one."""
         root = seen.root_of(rollover)
@@ -788,11 +801,12 @@ class RolloverPass:
                 if not any(e.detail == detail for e in await self._store.events(rollover.id)):
                     await self._store.note(rollover.id, detail, at=self._now())
                 return
-            try:
-                await self._validate_target(rollover)
-            except DestinationRefused as error:
-                await self._fail(rollover, seen, error.code, error.detail)
-                return
+            if not self._accepted(rollover, seen):
+                try:
+                    await self._validate_target(rollover)
+                except DestinationRefused as error:
+                    await self._fail(rollover, seen, error.code, error.detail)
+                    return
         match rollover.state:
             case _S.REQUESTED:
                 await self._signal(rollover, seen)
