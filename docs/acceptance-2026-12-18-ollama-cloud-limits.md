@@ -38,3 +38,23 @@ owner's `auth.json` had the same size and modification time after the run.
 - The monthly-allowance shape was not seen on this account. Its fixture,
   `tests/provider_contract/fixtures/opencode/ollama_balance_monthly.json`, is Ollama's own
   documented example, as is `ollama_balance_legacy.json`.
+
+## The reading through the real reader (Task 2.6)
+
+Run at 2026-12-19T00:32Z, after the reader landed (`b7b7d9ca`) and `ollama-cloud` became
+OpenCode's third value (`8ca04d25`). The same live test now asks
+`OllamaCloudBalanceReader` itself, as the service does, with the owner's real home:
+
+`RA_OLLAMA_RECEIPT=<scratch path> REMOTE_AGENTS_LIVE_ACCEPTANCE=1 RA_OLLAMA_READ_BALANCE=1 uv run --locked pytest -q tests/live/test_ollama_cloud_balance.py`
+
+One request, `1 passed`. The sanitized receipt the test wrote:
+
+| Window | Used | Resets | Starts |
+|---|---|---|---|
+| `5h` | 59.6% | 2026-12-19T01:00:00Z | none |
+| `week` | 60.02% | 2026-12-21T00:00:00Z | none |
+
+Source `Ollama API`, `live: false`, shape legacy. The receipt has no key, `Authorization`
+text, account id or dollar figure (a case-insensitive search for `key`, `bearer`, `token` and
+`authorization` finds nothing). `auth.json` had the same size and modification time after
+the run.

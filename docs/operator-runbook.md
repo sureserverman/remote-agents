@@ -765,7 +765,17 @@ section is the operator summary.
   <value>`, never starts a disabled service, never overrides a foreign listener or unreadable
   state, and never runs `opencode pair --remote --yes` without an owner press for that call.
 - **Opt-in account limits.** Settings **OpenCode limits** toggles
-  `limits.opencode_limits_source` (`off` default, `usage-api` opt-in) on both surfaces. Off
+  `limits.opencode_limits_source` (`off` default; `usage-api` and `ollama-cloud` opt-in) on
+  both surfaces; each press moves to the next value, so from `ollama-cloud` one press turns it
+  off. `ollama-cloud` shows the Ollama Cloud plan instead of OpenCode's own account (DEC-170):
+  at most once a minute it reads the `ollama-cloud` key OpenCode stores in
+  `~/.local/share/opencode/auth.json`, in place and never copied, and asks
+  `https://ollama.com/api/balance`; `doctor` reports it as `Ollama Cloud (reads the
+  ollama-cloud key OpenCode keeps in ~/.local/share/opencode/auth.json and calls ollama.com)`.
+  No reading with sign-in means OpenCode holds no `ollama-cloud` key (run `opencode auth
+  login` for it). To turn it off, press the row until it reads `off`, or set the key to
+  `"off"`. Before rolling back below 0.86.0, turn it off or delete the key if it reads
+  `ollama-cloud`: older versions refuse that value and the service would not start. Off
   reads no service state and makes zero account requests; the row reads `off in Settings`.
   `On` currently reports `unqualified` and still makes zero account requests because no
   authorized measured sample qualifies the shape (`METERED_SHAPE_QUALIFIED = False`). A

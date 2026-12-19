@@ -120,7 +120,7 @@ def test_documented_doctor_install_and_limit_commands_match_the_real_sources() -
     assert DEFAULT_OPENCODE_LIMITS_SOURCE == "off"
     assert "`off`" in docs["workflow"] and "`usage-api`" in docs["workflow"]
     assert "limits.opencode_limits_source" in docs["workflow"]
-    assert "closed set `off` or `usage-api`" in docs["workflow"]
+    assert "closed set `off`, `usage-api` or `ollama-cloud`" in docs["workflow"]
     assert "`limits.opencode_limits_source`" in docs["compatibility"]
     assert OPENCODE_LIMITS_SOURCE_TITLE in docs["runbook"]
     assert OPENCODE_LIMITS_SOURCE_TITLE in docs["workflow"]
@@ -272,3 +272,43 @@ def test_plugin_reinstall_session_handling_and_rollback_are_documented() -> None
     assert "with the older version" in compatibility
     assert "opencode_plugin" in compatibility
     assert "out of date (run remote-agents install-agent-hooks)" in compatibility
+
+
+def _wf_oc_005() -> str:
+    text = _OPENCODE.read_text(encoding="utf-8")
+    start = text.index("## WF-OC-005 — ")
+    end = text.index("\n## WF-", start + 1)
+    return _flat(text[start:end])
+
+
+def test_the_third_value_says_what_it_sends_where_and_what_it_never_does() -> None:
+    """DEC-170: WF-OC-005 names what `ollama-cloud` reads, the one host it calls, that the key
+    is read in place and never copied, and that no stop is inferred from its reading."""
+    from remote_agents.adapters.agents.opencode.ollama_usage import OLLAMA_CLOUD_DESCRIPTION
+
+    workflow = _wf_oc_005()
+
+    assert "`ollama-cloud`" in workflow
+    assert OPENCODE_LIMITS_SOURCE_LABELS["ollama-cloud"] in workflow
+    assert "`~/.local/share/opencode/auth.json`" in workflow
+    assert "`https://ollama.com/api/balance`" in workflow
+    assert "never copied" in workflow
+    assert "at most once a minute" in workflow
+    assert "no stop" in workflow.lower() and "ollama" in workflow.lower()
+    assert "DEC-170" in workflow
+    # The doctor's sentence for the value is the one the vertical declares.
+    assert OLLAMA_CLOUD_DESCRIPTION in _flat(_RUNBOOK.read_text(encoding="utf-8"))
+
+
+def test_the_runbook_names_the_third_value_how_to_turn_it_off_and_the_rollback_step() -> None:
+    """Older versions refuse `ollama-cloud` at `load_config`, so a rollback below 0.86.0 with
+    it set would leave the service unable to start; the runbook says so, as does WF-OC-005."""
+    runbook = _flat(_RUNBOOK.read_text(encoding="utf-8"))
+    workflow = _wf_oc_005()
+    compatibility = _flat(_COMPATIBILITY.read_text(encoding="utf-8"))
+
+    assert "`ollama-cloud`" in runbook
+    assert "turn it off" in runbook.lower()
+    for text in (runbook, workflow, compatibility):
+        assert "below 0.86.0" in text, text[:80]
+        assert "`ollama-cloud`" in text

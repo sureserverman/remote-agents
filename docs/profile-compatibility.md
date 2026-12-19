@@ -442,7 +442,7 @@ pairing. The acceptance records are `docs/acceptance-2026-12-14-opencode-events.
   host check and revocation receipt; the physical phone demo remains separate
   (OD-3).
 - **Opt-in account limits.** `limits.opencode_limits_source` is `off` by default and closed to
-  `off|usage-api`, with a shared Settings row that acts on one press and says
+  `off|usage-api|ollama-cloud`, with a shared Settings row that acts on one press and says
   first what the press sets (DEC-169). Off reads no service state and
   makes no request; on currently reports `unqualified` and still makes no account request
   because `METERED_SHAPE_QUALIFIED = False` — the OD-10 metered sample is blocked/unqualified.
@@ -450,7 +450,9 @@ pairing. The acceptance records are `docs/acceptance-2026-12-14-opencode-events.
   would only ask the already-running shared service's loopback read-only limits route, never
   starting it, copying the Console login or changing provider settings. No OpenCode limit
   screen or terminal stop evidence exists, so no stop/lift is inferred; a simulated lift is
-  regression evidence only. Before rolling back below 0.84.0 finish all managed OpenCode sessions, let the service
+  regression evidence only. `ollama-cloud` reads the Ollama Cloud plan with the key OpenCode
+  stores, from ollama.com, at most once a minute (DEC-170); before rolling back below 0.86.0,
+  turn it off or delete the key, because older versions refuse `ollama-cloud`. Before rolling back below 0.84.0 finish all managed OpenCode sessions, let the service
   publish an empty roster, then stop the service and console. Run
   `remote-agents install-agent-hooks --provider opencode --prepare-downgrade` with 0.84.0.
   Keep the service stopped and delete `opencode_limits_source`
