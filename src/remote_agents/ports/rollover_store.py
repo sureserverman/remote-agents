@@ -85,6 +85,20 @@ def handoff_spent(events: Sequence[RolloverEvent]) -> str | None:
     return None
 
 
+HANDOFF_TAKES = "takes the later handoff: "
+"""Noted on the owner's request when the failed rollover before it held a later `ready`: the one
+`ready` written before the asking that the request still takes (R11)."""
+
+
+def handoff_taken(events: Sequence[RolloverEvent]) -> str | None:
+    """The waiting handoff id an owner's request takes, or None."""
+    for event in events:
+        detail = event.detail or ""
+        if detail.startswith(HANDOFF_TAKES):
+            return detail[len(HANDOFF_TAKES) :]
+    return None
+
+
 def handoff_waits(events: Sequence[RolloverEvent]) -> str | None:
     """The id of the newest later `ready` this attempt's failure holds back, or None."""
     waiting = None

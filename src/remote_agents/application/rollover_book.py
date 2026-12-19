@@ -27,10 +27,12 @@ from remote_agents.domain.models import ProfileId, ProjectId, SessionId, Session
 from remote_agents.domain.rollover import RolloverKind, RolloverState
 from remote_agents.ports.rollover_setting import RolloverSettingPort
 from remote_agents.ports.rollover_store import (
+    HANDOFF_TAKES,
     IllegalRolloverMove,
     Rollover,
     RolloverEvent,
     RolloverStore,
+    handoff_waits,
     retryable,
 )
 
@@ -168,10 +170,22 @@ class RolloverBook:
         self, session_id: SessionId, *, project_id: ProjectId, profile_id: ProfileId
     ) -> Rollover | None:
         """Ask for `session_id` to be rolled over at its workflow's next gate. None when it
-        already has an open rollover: one at a time per session, whoever opened it."""
-        return await self._store.request(
+        already has an open rollover: one at a time per session, whoever opened it.
+
+        When the failed rollover before it holds a later `ready` (R11), the request names that
+        one: it is the only `ready` written before the asking the request takes."""
+        before = await self._store.latest_for(session_id)
+        waiting = (
+            None
+            if before is None or before.state is not RolloverState.FAILED
+            else handoff_waits(await self._store.events(before.id))
+        )
+        requested = await self._store.request(
             session_id, project_id=project_id, profile_id=profile_id, at=self._now()
         )
+        if requested is not None and waiting is not None:
+            await self._store.note(requested.id, HANDOFF_TAKES + waiting, at=self._now())
+        return requested
 
     async def request_note(
         self, session_id: SessionId, *, project_id: ProjectId, profile_id: ProfileId

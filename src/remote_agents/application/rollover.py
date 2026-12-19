@@ -10,10 +10,12 @@ rest of this note is the workflow's. Only sessions of a `rollable` profile -- on
 executor writes envelopes -- take part:
 
 - a `ready` envelope naming a RUNNING rollable session opens a rollover at HANDOFF_READY -- if
-  it is first seen within `READY_FRESHNESS` of being written; an older one is cleared;
+  it is first seen within `READY_FRESHNESS` of being written; an older one is cleared, unless
+  it is kept for the owner (R11: an unanswered handoff its failure holds for Retry rollover, a
+  later one its held session wrote, or one written since the owner's own request);
 - HANDOFF_READY waits for the predecessor's pane to be IDLE, persists SUCCESSOR_STARTING, and
   launches the frozen destination project with the predecessor's profile under the key
-  `rollover:<handoff_id>`
+  `rollover:<handoff_id>` (`rollover:<handoff_id>:retry-<n>` for the owner's n-th retry)
   (DEC-114), recording the successor the moment the launch returns;
 - a RUNNING successor is typed its own provider's adopt template through the guarded send, with the
   schedules' retry policy (DEC-099), and moves to ADOPTING once the send is confirmed (on the
@@ -74,7 +76,10 @@ envelopes are discarded and, unless another rollover of the predecessor is open,
 naming it is withdrawn, so the directory does not fill and a later plan in the same pane does
 not hand off at its first gate. One exception (R11): a FAILED handoff no session answered keeps
 its `ready` for the owner's Retry rollover, the one move out of FAILED, which launches a fresh
-successor for the same id under a new launch key; and a later `ready` of the predecessor that
+successor for the same id under a new launch key -- never after `launch-failed` or
+`successor-unknown`, where a session nobody recorded may run, and never once any session
+answered the id, even late (a retry pressed before the pass read that answer fails before its
+launch, `successor-unknown`); and a later `ready` of the predecessor that
 failure holds waits for the owner's Rollover now instead of expiring.
 
 `request.json` is one file per checkout, so at most one owner's request per checkout is out at
@@ -148,6 +153,7 @@ from remote_agents.ports.rollover_store import (
     RolloverTarget,
     attempts,
     handoff_spent,
+    handoff_taken,
     handoff_waits,
     held_until,
     retryable,
@@ -205,6 +211,8 @@ switched on), so it is cleared instead, which is the manual path it already fell
 PREDECESSOR_NOT_IDLE = "predecessor-not-idle"
 PREDECESSOR_GONE = "predecessor-gone"
 LAUNCH_FAILED = "launch-failed"
+_LAUNCH_UNCERTAIN = frozenset({LAUNCH_FAILED, SUCCESSOR_UNKNOWN})
+"""Failures after which a session may run that nobody recorded: never retried (R11)."""
 SUCCESSOR_UNTRUSTED = "successor-untrusted"
 NOT_TYPED = "not-typed"
 BINDING_FAILED = "binding-failed"
@@ -653,11 +661,15 @@ class RolloverPass:
         }
         targets = {r.handoff_id: r.target for r in opened if r.target is not None}
         groups = _grouped(self._envelopes.events(root))
-        # The owner's own press asked: a `ready` waiting for it is taken whatever its age.
+        # The owner's own press asked: a `ready` written since, or the later handoff the row
+        # told them waits, is taken whatever its age; an older leftover still expires (R11).
+        requests = [
+            r for r in opened if r.state is _S.REQUESTED and r.kind is RolloverKind.WORKFLOW
+        ]
+        notes = await self._store.events_for_each([r.id for r in requests])
         asking = {
-            r.predecessor_session_id
-            for r in opened
-            if r.state is _S.REQUESTED and r.kind is RolloverKind.WORKFLOW
+            r.predecessor_session_id: (r.requested_at, handoff_taken(notes.get(r.id, ())))
+            for r in requests
         }
         kept, waiting = await self._held_handoffs(root, groups, seen)
         for handoff_id, group in groups.items():
@@ -684,9 +696,10 @@ class RolloverPass:
                 else:
                     self._envelopes.discard(root, handoff_id)  # an older one it replaced
                 continue
+            asked = None if predecessor is None else asking.get(predecessor)
             if (
                 handoff_id not in held
-                and predecessor not in asking
+                and (asked is None or (ready.timestamp < asked[0] and handoff_id != asked[1]))
                 and self._now() - ready.timestamp > READY_FRESHNESS
             ):
                 # Nobody was watching when it was written (see `READY_FRESHNESS`).
@@ -1289,6 +1302,18 @@ class RolloverPass:
             # giving up is the reading that cannot launch twice.
             await self._fail(
                 rollover, seen, SUCCESSOR_UNKNOWN, "a successor was recorded before any launch"
+            )
+            return
+        answered = self._answered_before_launch(rollover, seen)
+        if answered is not None:
+            # An owner's retry pressed before the pass read a late answer of the earlier
+            # successor (R11): the id is spent, and a second successor must not start on it.
+            await self._fail(
+                rollover,
+                seen,
+                SUCCESSOR_UNKNOWN,
+                f"an earlier successor answered this handoff ({answered}) before this attempt"
+                " launched",
             )
             return
         if not seen.running(rollover.predecessor_session_id):
@@ -1946,6 +1971,22 @@ class RolloverPass:
         else:
             self._envelopes.clear_request(root, str(rollover.predecessor_session_id))
 
+    def _answered_before_launch(self, rollover: Rollover, seen: _Seen) -> str | None:
+        """The code of an answer a workflow rollover's handoff already has when no successor of
+        this attempt exists: `accepted`, or the `failed` envelope's code."""
+        root = seen.root_of(rollover)
+        if (
+            rollover.kind is not RolloverKind.WORKFLOW
+            or rollover.handoff_id is None
+            or root is None
+        ):
+            return None
+        group = _grouped(self._envelopes.events(root)).get(rollover.handoff_id, {})
+        if HandoffEvent.ACCEPTED in group:
+            return "accepted"
+        failed = group.get(HandoffEvent.FAILED)
+        return None if failed is None else (failed.failure_code or "failed")
+
     async def _kept_for_retry(self, rollover: Rollover, root: Path) -> bool:
         """Whether a FAILED workflow rollover keeps its handoff for the owner's Retry rollover
         (R11), noting which once: kept when no session answered it and its `ready` is still
@@ -1964,6 +2005,10 @@ class RolloverPass:
                     else (answer.failure_code or "failed")
                 )
                 await self._store.note(rollover.id, HANDOFF_SPENT + code, at=self._now())
+            return False
+        if handoff_spent(events) is not None or rollover.failure_code in _LAUNCH_UNCERTAIN:
+            # Spent stays spent (a re-published copy goes like any finished handoff's); and
+            # a launch that may have started a session nobody recorded is never run again.
             return False
         ready = group.get(HandoffEvent.READY)
         if ready is None or handoff_waits(events) is not None:

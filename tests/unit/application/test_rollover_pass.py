@@ -611,6 +611,9 @@ async def test_every_failure_leaves_the_predecessor_unstopped(rig: Rig, case: st
 
     events = await rig.store.events(rollover.id)
     left = {e.event for e in rig.envelopes.files if e.handoff_id == HANDOFF}
+    if rollover.failure_code in ("launch-failed", "successor-unknown"):
+        # A session nobody recorded may run: never offered to run again (review I1).
+        assert not retryable(rollover, events), case
     if retryable(rollover, events):
         # R11: no session answered it, so its `ready` waits for the owner's Retry rollover.
         assert left == {HandoffEvent.READY} and handoff_spent(events) is None, (left, events)

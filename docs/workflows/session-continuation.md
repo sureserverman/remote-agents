@@ -157,10 +157,15 @@ qualification remains an independent final gate.
   kept for a retry"), and a re-published copy of it is left alone. Both surfaces then offer
   **Retry rollover** (switch on, session running, nothing open): the press moves that same
   row back to handoff-ready ("owner retried"), and the pass launches one fresh successor for
-  the same handoff id under the launch key `rollover:<id>:retry-<n>`. A handoff any session
-  answered is spent ("handoff spent: <code>"), offers no retry, and its envelopes go. A later
-  `ready` of a running predecessor that failure holds waits instead of expiring ("a later
-  handoff waits: <id>"), replacing the failed one's; Rollover now starts it at once.
+  the same handoff id under the launch key `rollover:<id>:retry-<n>`. A failure after which a
+  session nobody recorded may run (`launch-failed`, `successor-unknown`) keeps nothing. A
+  handoff any session answered, even after the failure, is spent ("handoff spent: <code>"),
+  offers no retry, and its envelopes go; a retry pressed before the pass read that answer fails
+  before its launch (`successor-unknown`). An earlier attempt's successor is never stopped by a
+  retry. A later `ready` of a running predecessor that failure holds waits instead of expiring
+  ("a later handoff waits: <id>"), replacing the failed one's; Rollover now starts it at once.
+  Rollover now otherwise takes only a `ready` written after it asked: it never runs a kept
+  handoff (that is Retry rollover) or an older leftover.
 - **Postconditions:** At most one successor belongs to the selected destination project,
   folder and inherited preset. Both session surfaces retain source-to-destination lineage
   and a meaningful hold/failure reason. An unsuccessful adoption preserves the predecessor.
