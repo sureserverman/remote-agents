@@ -291,6 +291,42 @@ def _opencode_off_beside_unknown() -> tuple[LimitRow, ...]:
     )
 
 
+def _ollama(*windows: UsageWindow) -> tuple[LimitRow, ...]:
+    """OpenCode's row through its third value (DEC-170): the Ollama Cloud plan, not live."""
+    return limit_rows(
+        (
+            AgentLimits(
+                ProfileId("opencode"),
+                windows,
+                observed_at=datetime.now(UTC),
+                stale_source="Ollama API",
+                live=False,
+            ),
+        ),
+        (ProfileId("opencode"),),
+    )
+
+
+def _opencode_through_ollama_legacy() -> tuple[LimitRow, ...]:
+    """The shape the owner's account answered on 2026-12-19: session and weekly limits."""
+    return _ollama(
+        UsageWindow("5h", 54.51, _in(timedelta(hours=1))),
+        UsageWindow("week", 59.12, _in(timedelta(days=2))),
+    )
+
+
+def _opencode_through_ollama_monthly() -> tuple[LimitRow, ...]:
+    """Ollama's documented monthly allowance: one month, paced over its own period."""
+    return _ollama(
+        UsageWindow(
+            "month",
+            27.5,
+            _in(timedelta(days=10)),
+            starts_at=_in(timedelta(days=-20)),
+        ),
+    )
+
+
 def _plain(markup: str) -> str:
     return unescape(re.sub(r"<[^>]+>", "", markup))
 
@@ -443,6 +479,8 @@ SCENARIOS = {
     "opencode account": _opencode_account,
     "opencode stale": _opencode_stale,
     "opencode off beside other": _opencode_off_beside_unknown,
+    "opencode through ollama, legacy": _opencode_through_ollama_legacy,
+    "opencode through ollama, monthly": _opencode_through_ollama_monthly,
 }
 
 #: The terminal's stacked layout and its one-line layout. The bot has one layout, so the width

@@ -1,0 +1,56 @@
+{
+ "baseline": {
+  "elapsed_s": 94.6,
+  "exit": 0,
+  "tail": "........................................................................ [ 14%]\n........................................................................ [ 28%]\n........................................................................ [ 42%]\n........................................................................ [ 56%]\n........................................................................ [ 70%]\n........................................................................ [ 84%]\n........................................................................ [ 98%]\n......                                                                   [100%]\n510 passed in 92.96s (0:01:32)"
+ },
+ "break_patch": "diff --git a/src/remote_agents/adapters/tui/rows.py b/src/remote_agents/adapters/tui/rows.py\nindex d2aafd89..48a0ca2d 100644\n--- a/src/remote_agents/adapters/tui/rows.py\n+++ b/src/remote_agents/adapters/tui/rows.py\n@@ -819,7 +819,7 @@ def _opened(row: LimitRow, width: int) -> list[_Segments]:\n             part\n             for part in (\n                 f\"{row.read} ago\" if row.read else None,\n-                f\"via {row.borrowed}\" if row.borrowed else None,\n+                None,\n             )\n             if part\n         )\n",
+ "build": null,
+ "created": "2026-12-19T00:25:28+00:00",
+ "fingerprint": "58a5a582cb287449e5fa30c3bd441dda2cf7615a02b43911c96d20e82c4cdec0",
+ "index": 1,
+ "kind": "claim",
+ "named_break": null,
+ "no_build_reason": "python package; nothing to build",
+ "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-18-backlog-sweep-sub-02-limits-plan.md",
+ "red": {
+  "elapsed_s": 98.7,
+  "exit": 1,
+  "tail": "E         Use -v to get more diff\n\ntests/unit/adapters/tui/test_limits_pane_layouts.py:116: AssertionError\n___ test_the_pane_draws_the_golden_text_exactly[tui-wide-73-expanded-cursor] ___\n\nname = 'tui-wide-73-expanded-cursor'\n\n    @pytest.mark.parametrize(\"name\", sorted(CASES))\n    def test_the_pane_draws_the_golden_text_exactly(name: str) -> None:\n        rows, width, how = CASES[name]\n        expected = (GOLDEN / f\"{name}.txt\").read_text(encoding=\"utf-8\").splitlines()\n>       assert _drawn(rows, width, **how) == expected\nE       AssertionError: assert ['           ...n spend', ...] == ['           ...n spend', ...]\nE         \nE         At index 6 diff: '  read    40s ago' != '  read    40s ago \u00b7 via Cursor API'\nE         Use -v to get more diff\n\ntests/unit/adapters/tui/test_limits_pane_layouts.py:116: AssertionError\n=========================== short test summary info ============================\nFAILED tests/frontend_contract/test_limits_parity.py::test_limits_parity_every_fact_is_on_each_surface[readings-38-tui-_tui]\nFAILED tests/frontend_contract/test_limits_parity.py::test_limits_parity_every_fact_is_on_each_surface[readings-120-tui-_tui]\nFAILED tests/frontend_contract/test_limits_parity.py::test_limits_parity_every_fact_is_on_each_surface[stale-38-tui-_tui]\nFAILED tests/frontend_contract/test_limits_parity.py::test_limits_parity_every_fact_is_on_each_surface[stale-120-tui-_tui]\nFAILED tests/frontend_contract/test_limits_parity.py::test_limits_parity_every_fact_is_on_each_surface[pools beside-38-tui-_tui]\nFAILED tests/frontend_contract/test_limits_parity.py::test_limits_parity_every_fact_is_on_each_surface[pools beside-120-tui-_tui]\nFAILED tests/frontend_contract/test_limits_parity.py::test_limits_parity_every_fact_is_on_each_surface[cursor paced-38-tui-_tui]\nFAILED tests/frontend_contract/test_limits_parity.py::test_limits_parity_every_fact_is_on_each_surface[cursor paced-120-tui-_tui]\nFAILED tests/frontend_contract/test_limits_parity.py::test_limits_parity_every_fact_is_on_each_surface[cursor through grok-38-tui-_tui]\nFAILED tests/frontend_contract/test_limits_parity.py::test_limits_parity_every_fact_is_on_each_surface[cursor through grok-120-tui-_tui]\nFAILED tests/frontend_contract/test_limits_parity.py::test_limits_parity_every_fact_is_on_each_surface[opencode account-38-tui-_tui]\nFAILED tests/frontend_contract/test_limits_parity.py::test_limits_parity_every_fact_is_on_each_surface[opencode account-120-tui-_tui]\nFAILED tests/frontend_contract/test_limits_parity.py::test_limits_parity_every_fact_is_on_each_surface[opencode stale-38-tui-_tui]\nFAILED tests/frontend_contract/test_limits_parity.py::test_limits_parity_every_fact_is_on_each_surface[opencode stale-120-tui-_tui]\nFAILED tests/frontend_contract/test_limits_parity.py::test_limits_parity_every_fact_is_on_each_surface[opencode through ollama, legacy-38-tui-_tui]\nFAILED tests/frontend_contract/test_limits_parity.py::test_limits_parity_every_fact_is_on_each_surface[opencode through ollama, legacy-120-tui-_tui]\nFAILED tests/frontend_contract/test_limits_parity.py::test_limits_parity_every_fact_is_on_each_surface[opencode through ollama, monthly-38-tui-_tui]\nFAILED tests/frontend_contract/test_limits_parity.py::test_limits_parity_every_fact_is_on_each_surface[opencode through ollama, monthly-120-tui-_tui]\nFAILED tests/unit/adapters/tui/test_limits_pane_layouts.py::test_the_pane_draws_the_golden_text_exactly[tui-wide-73-expanded-claude]\nFAILED tests/unit/adapters/tui/test_limits_pane_layouts.py::test_the_pane_draws_the_golden_text_exactly[tui-wide-73-expanded-cursor]\n20 failed, 490 passed in 96.89s (0:01:36)"
+ },
+ "schema": 2,
+ "shell": "bash",
+ "task": "2.5",
+ "test": "uv run --locked pytest -q tests/frontend_contract tests/unit/adapters/tui/test_limits_pane_layouts.py tests/unit/adapters/telegram/test_limits_golden.py tests/unit/adapters/tui/test_settings_screen.py tests/e2e/test_telegram_settings_fake_backend.py",
+ "text": "both new scenarios show the same facts on each surface: the used share, the reset, and `via Ollama API` on the opened row and the bot's section",
+ "touched": [
+  "src/remote_agents/adapters/tui/rows.py"
+ ],
+ "touched_blobs": {
+  "src/remote_agents/adapters/tui/rows.py": "d2aafd89a54806d4a8d6b1b3afbdd95455966fd4"
+ },
+ "witness_blobs": {
+  "tests/e2e/test_telegram_settings_fake_backend.py": "fbcca7bd25a235015c8e1b9258702a3b21ec86a7",
+  "tests/frontend_contract/__init__.py": "a6df49e8faad192144d39334ee3ea6c2b810c8bc",
+  "tests/frontend_contract/surfaces.py": "cf0ab15879c20edb1893ba7da911b4fbd1d572f7",
+  "tests/frontend_contract/test_agent_said_surfaces.py": "ac3ffc85db897bb26f1a8477e85a4bcb22d4469f",
+  "tests/frontend_contract/test_agent_server_surfaces.py": "4541cf86d5efa3755ff2bccdfd2b0d2cd54a42f1",
+  "tests/frontend_contract/test_context_mark_surfaces.py": "4d15e49af84668eb76d07f40725525e8b5f7b15e",
+  "tests/frontend_contract/test_form_answer_surfaces.py": "24a17921679c2cd0b3a567db4afe8c266fcfc137",
+  "tests/frontend_contract/test_git_summary_surfaces.py": "ff2eeb3c437c22b04a64614f330a826e5a041fc1",
+  "tests/frontend_contract/test_limits_parity.py": "b0b359742a6c55916ee22707f5c2a25d82c0a6c3",
+  "tests/frontend_contract/test_one_press_acts.py": "ffb464168b557be156c2738424a57cd9e092ac43",
+  "tests/frontend_contract/test_opencode_pairing_surfaces.py": "54958c735c742c853fa33c1e9342abfbb23cd424",
+  "tests/frontend_contract/test_owner_dialog_surfaces.py": "e087ef730c5c102891d9c7f4a5c4267272d607b1",
+  "tests/frontend_contract/test_permission_presets.py": "6c9aa3f3850197454eb7ba689c890e6693c790b7",
+  "tests/frontend_contract/test_provider_settings_surfaces.py": "b3ec9f7b8983d006b415a67907995592e711abf4",
+  "tests/frontend_contract/test_queue_surfaces.py": "1c3a4589e7ddde624d3f462f85ed0f33e57fa9d5",
+  "tests/frontend_contract/test_reconnect_surfaces.py": "6b18701fdc1dfa7f2d2f71840581d12ffd617c8e",
+  "tests/frontend_contract/test_registry_problem_surfaces.py": "33e55909ab5ad34013cf007537ac16e4741a7f22",
+  "tests/frontend_contract/test_schedule_parity.py": "c0970bf86539d279a707402fa3ec4311707dd1db",
+  "tests/frontend_contract/test_surfaces_source.py": "f271a94b8a0a4bc68677aac09c32cab30beea684",
+  "tests/unit/adapters/telegram/test_limits_golden.py": "33713d83ef152caf6881063c2516084bda7c5103",
+  "tests/unit/adapters/tui/test_limits_pane_layouts.py": "743c62ef10432b5997d1588ca2708de7916fb07a",
+  "tests/unit/adapters/tui/test_settings_screen.py": "6275339957462baefe34b4f981407d28433aebee"
+ }
+}

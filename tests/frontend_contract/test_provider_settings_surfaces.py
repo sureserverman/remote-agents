@@ -235,3 +235,36 @@ async def test_a_stored_default_no_frontend_names_gets_its_row_and_its_press(
     assert REMOTE_TITLE in row, f"{surface}: {row!r}"
     assert REMOTE_CONTROL_DEFAULT_LABELS[RemoteControlDefault.OFF] in row, f"{surface}: {row!r}"
     assert stored.writes == [RemoteControlDefault.PROVIDER_DEFAULT], f"{surface}: {stored.writes}"
+
+
+# --- A switch with three values: OpenCode's, since 0.86.0 (DEC-170) ---------------------------
+
+
+def _opencode_spec() -> LimitsSourceSpec:
+    from remote_agents.adapters.agents.opencode.limits_source import LIMITS_SOURCE
+
+    return LIMITS_SOURCE
+
+
+@pytest.mark.parametrize("start", _opencode_spec().cycle)
+@pytest.mark.parametrize(("surface", "drive"), LIMITS, ids=[name for name, _ in LIMITS])
+async def test_opencode_s_three_values_each_move_on_one_press_to_the_next(
+    surface, drive, start: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red if a surface still walks two values: from `usage-api` it would write `off`."""
+    import sys
+
+    from remote_agents.application.provider_settings import next_choice
+
+    spec = _opencode_spec()
+    assert len(spec.cycle) == 3, spec.cycle
+    monkeypatch.setattr(sys.modules[__name__], "SPEC", spec)
+    switch = _Switch(start)
+
+    row, after, before = await drive(switch)
+
+    expected = next_choice(spec.cycle, start)
+    assert spec.labels[start] in row, f"{surface}: {row!r}"
+    assert switch.writes == [expected], f"{surface} wrote {switch.writes} from {start!r}"
+    assert spec.labels[expected] in after, f"{surface}: {after!r}"
+    assert spec.labels[expected] in before or expected == "off", f"{surface}: {before!r}"
