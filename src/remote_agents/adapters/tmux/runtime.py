@@ -1266,7 +1266,10 @@ class TmuxTerminal:
         question = re.compile(exit_tasks.dialog, re.MULTILINE)
 
         def asking(capture: str) -> bool:
-            return question.search(_plain(capture)) is not None
+            # Read as the key lock's styled capture gives it: escapes out, and each row's
+            # trailing padding with them (`stop_sequence/claude_exit_dialog_styled.txt`).
+            rows = (row.rstrip() for row in _plain(capture).split("\n"))
+            return question.search("\n".join(rows)) is not None
 
         try:
             if not asking(await self._gateway.capture(session_id)):

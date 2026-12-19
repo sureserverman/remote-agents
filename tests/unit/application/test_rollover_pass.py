@@ -1865,3 +1865,25 @@ async def test_a_hook_review_drawn_after_the_held_look_holds_instead_of_failing(
     rig._pass._owner_dialog = rig.owner_dialog  # type: ignore[union-attr]
     await rig.run(passes=2)
     assert rig.sends == [(rig.successor, TEMPLATE)]
+
+
+async def test_R10_an_owner_stop_while_the_successor_waits_on_trust_is_named(rig: Rig) -> None:
+    """Too late to cancel: a successor is up, held on its trust dialog. The owner stops the
+    predecessor; the rollover still fails `predecessor-gone`, and the failure names the owner."""
+    from remote_agents.application.rollover_book import RolloverBook
+
+    rig.ready()
+    rig.launched_state = SessionState.UNTRUSTED
+    await rig.run(passes=3)
+    assert (await rig.rollover()).state is RolloverState.SUCCESSOR_STARTING
+
+    book = RolloverBook(rig.store, now=lambda: NOW)
+    assert await book.cancel_for_owner(rig.predecessor, "owner stopped the session") is False
+    rig.sessions[rig.predecessor] = _record(rig.predecessor, SessionState.ENDED)
+    _trust(rig)
+    await rig.run(passes=2)
+
+    rollover = await rig.rollover()
+    assert (rollover.state, rollover.failure_code) == (RolloverState.FAILED, "predecessor-gone")
+    assert "owner stopped the session" in (rollover.failure_detail or ""), rollover.failure_detail
+    assert rig.sends == [], "the template never goes in"

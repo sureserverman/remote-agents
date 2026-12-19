@@ -165,7 +165,7 @@ def descriptor(
             dialogs=(
                 r"^ \S[^\n]*\bEsc to cancel\b",
                 r"^ Do you want to proceed\?",
-                r"^  Background work is running$",
+                r"^  Background work is running\n  The following will stop when you exit:$",
             ),
             # `/exit` with background work running (`dialog_exit_background_task.txt`, 2.1.353,
             # 2026-12-19): Enter on the resting first choice ended the program and its shell.
@@ -173,7 +173,7 @@ def descriptor(
                 dialog=(
                     r"^  Background work is running\n  The following will stop when you exit:\n"
                     r"(?:[^\n]*\n)*?  ❯ 1\. Exit and stop tasks\n    2\. Move to background and"
-                    r" exit\n    3\. Stay\n\n  enter to confirm · esc to cancel$"
+                    r" exit\n    3\. Stay\n+  enter to confirm · esc to cancel$"
                 ),
                 keys=("Enter",),
             ),

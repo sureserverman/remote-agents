@@ -48,10 +48,6 @@ class RolloverReadings:
     continued_as: Mapping[SessionId, SessionId]
 
 
-OWNER_STOPPED = "owner stopped the session"
-"""The cause an owner's Stop or Force stop gives the open rollover it cancels (R10)."""
-OWNER_FRESH = "owner started a fresh session"
-"""The cause Fresh gives the open rollover it cancels before it launches (R10)."""
 _OWNER_CANCELLABLE = (RolloverState.REQUESTED, RolloverState.HANDOFF_READY)
 """Where an owner's stop may end a rollover: before a successor is started. From
 SUCCESSOR_STARTING on a successor may exist, and only the pass ends the rollover."""
@@ -194,10 +190,17 @@ class RolloverBook:
         the state read, so a pass that moved the row in between wins and the row is read
         again: REQUESTED becoming HANDOFF_READY is still cancelled, a successor starting is
         not. Without this, the stop ended the pane under an open rollover, and the pass then
-        failed it `predecessor-gone` (2026-11-27 12:24)."""
-        for _ in range(len(_OWNER_CANCELLABLE)):
+        failed it `predecessor-gone` (2026-11-27 12:24).
+
+        A rollover already past that keeps going, its history noting `why`: from ADOPTING on
+        it completes over a stopped predecessor, and a successor still held on its trust
+        dialog fails `predecessor-gone` naming the owner (`RolloverPass`)."""
+        for _ in range(len(_OWNER_CANCELLABLE) + 1):
             rollover = await self.open_for(session_id)
-            if rollover is None or rollover.state not in _OWNER_CANCELLABLE:
+            if rollover is None:
+                return False
+            if rollover.state not in _OWNER_CANCELLABLE:
+                await self._store.note(rollover.id, why, at=self._now())
                 return False
             try:
                 await self._store.advance(

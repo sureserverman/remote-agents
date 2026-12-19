@@ -1808,13 +1808,21 @@ R10_REQUESTED = datetime(2026, 11, 27, 12, 23, 45, tzinfo=UTC)
 R10_STOPPED = R10_REQUESTED + timedelta(seconds=19)
 
 
-async def _owner_stop(service: SessionService, session: SessionId, how: str) -> None:
-    from remote_agents.application.commands import ForceStopCommand
+async def _owner_stop(service: SessionService, book, session: SessionId, how: str):
+    """The press both surfaces make: the shared dispatch, with the book they hold."""
+    from remote_agents.application.session_actions import FORCE, GRACEFUL
+    from remote_agents.application.stops import execute_stop
 
-    if how == "Stop":
-        await service.graceful_stop(GracefulStopCommand(session, CLAUDE))
-    else:
-        await service.force_stop(ForceStopCommand(session))
+    async def read():
+        return await service._store.get(session)
+
+    return await execute_stop(
+        GRACEFUL if how == "Stop" else FORCE,
+        session,
+        sessions=service,
+        read_record=read,
+        rollovers=book,
+    )
 
 
 @pytest.mark.parametrize("how", ["Stop", "Force stop"])
@@ -1832,14 +1840,15 @@ async def test_R10_owner_stop_cancels_rollover(tmp_path: Path, how: str) -> None
         clock = [R10_REQUESTED]
         book = RolloverBook(rollovers, rollable=frozenset({CLAUDE}), now=lambda: clock[0])
         terminal = IdleTerminal()
-        service = SessionService(store, terminal, cancel_rollover=book.cancel_for_owner)
+        service = SessionService(store, terminal)
         predecessor = (await service.launch(LaunchCommand(PROJECT, CLAUDE, "source"))).record
         assert await book.request(predecessor.session_id, project_id=PROJECT, profile_id=CLAUDE)
         rollover_pass = _pass(rollovers, Envelopes(), service, terminal, clock)
         await rollover_pass.run_once()
 
         clock[0] = R10_STOPPED
-        await _owner_stop(service, predecessor.session_id, how)
+        outcome = await _owner_stop(service, book, predecessor.session_id, how)
+        assert outcome.dispatched and outcome.rollover_cancelled, outcome
         clock[0] += timedelta(seconds=12)
         await rollover_pass.run_once()
 

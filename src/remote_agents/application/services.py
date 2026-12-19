@@ -35,7 +35,6 @@ from remote_agents.application.errors import (
 )
 from remote_agents.application.permission_presets import PermissionChange, SessionPermissions
 from remote_agents.application.reconcile import SessionLocks
-from remote_agents.application.rollover_book import OWNER_FRESH, OWNER_STOPPED
 from remote_agents.application.session_actions import (
     CLEANUP,
     FORCE,
@@ -64,6 +63,7 @@ from remote_agents.domain.models import (
 )
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlDefault, RemoteControlState
+from remote_agents.domain.rollover import OWNER_FRESH
 from remote_agents.domain.state_machine import LifecycleEvent, transition
 from remote_agents.domain.trust import TrustState
 from remote_agents.ports.agent_control import (
@@ -340,9 +340,10 @@ class SessionService:
         cancel_rollover: Callable[[SessionId, str], Awaitable[bool]] | None = None,
     ) -> None:
         self._store = store
-        # Ends the session's open rollover, naming the owner, before the owner's Stop, Force
-        # stop or Fresh acts (R10, `RolloverBook.cancel_for_owner`). None in a composition
-        # with no rollovers.
+        # Ends the session's open rollover, naming the owner, before Fresh launches or finds
+        # its replacement and again before it closes the original (R10,
+        # `RolloverBook.cancel_for_owner`). The owner's Stop and Force stop cancel in
+        # `stops.dispatch_stop`, where the result says so. None with no rollovers.
         self._cancel_rollover = cancel_rollover
         # Which profiles' asks can be read and answered over their own server. Absent for every
         # agent that only draws a question in its pane, which is why a surface offers an answer
@@ -697,6 +698,8 @@ class SessionService:
                 current.session_id
             ):
                 raise ValueError("The replacement needs an idle, empty composer.")
+            # Again at the close: a `ready` read since the replacement started opened one.
+            await self._owner_cancels_rollover(source.session_id, OWNER_FRESH)
             try:
                 observed = await self._graceful_stop_locked(
                     GracefulStopCommand(source.session_id, source.profile_id, only_if_idle=True)
@@ -721,6 +724,9 @@ class SessionService:
         """
         source = await self._require_session(predecessor)
         await self._verify_fresh_source(source)
+        # Before any replacement, new or found again: an open rollover would start a second
+        # successor beside it (R10).
+        await self._owner_cancels_rollover(source.session_id, OWNER_FRESH)
         if await self.fresh_folder(source) != folder:
             raise ValueError("The original working folder has changed.")
         origin = FreshOrigin(predecessor, folder, await self.continuation_permissions(source))
@@ -758,8 +764,6 @@ class SessionService:
                     )
                 return existing
             replacement = SessionId(uuid5(replacement.value, "fresh-session"))
-        # Before the replacement starts: an open rollover would start a second one (R10).
-        await self._owner_cancels_rollover(source.session_id, OWNER_FRESH)
         command = LaunchCommand(
             source.project_id,
             source.profile_id,
@@ -1477,11 +1481,6 @@ class SessionService:
     async def _graceful_stop_locked(self, command: GracefulStopCommand) -> TerminalObservation:
         record = await self._require_session(command.session_id)
         transition(record.state, LifecycleEvent.GRACEFUL_STOP_REQUESTED)
-        if not command.only_if_idle:
-            # The owner's Stop: a rollover the stop would leave without its predecessor ends
-            # first, named as the owner's (R10). The rollover's own stop and Fresh's close set
-            # `only_if_idle`; Fresh cancelled before it launched.
-            await self._owner_cancels_rollover(command.session_id, OWNER_STOPPED)
         await self._store.record_event(command.session_id, LifecycleEvent.GRACEFUL_STOP_REQUESTED)
         if command.only_if_idle:
             observation = await self._terminal.graceful_stop(
@@ -1604,7 +1603,6 @@ class SessionService:
                     "ambiguous, so nothing here identifies what would be killed"
                 )
             transition(record.state, LifecycleEvent.VERIFIED_FORCE_STOP)
-            await self._owner_cancels_rollover(command.session_id, OWNER_STOPPED)
             await self._leave_the_console(command.session_id)
             observation = await self._terminal.force_stop(command.session_id)
             await self._store.record_event(command.session_id, LifecycleEvent.VERIFIED_FORCE_STOP)

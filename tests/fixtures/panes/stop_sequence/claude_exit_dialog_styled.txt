@@ -1,0 +1,50 @@
+
+ [38;5;240m▐[48;5;233m▛███▛█[39m[49m   [1m[38;5;242mClaude Code [0m[38;5;240mv2.1.353[39m
+[38;5;240m▝▜[48;5;233m█████[49m█▀  Opus 5.5 with high effort · Claude Max[39m
+[38;5;240m ▝▝   ▝▝   /tmp/claude-1000/s/089490077836/scratchpad/r9/work · ]8;id=10tkq3z;https://claude.ai/code/session_01QUvLaL6H5RVKBPaQYcJvYs?from=cli\/rc[39m]8;;\
+
+  [38;5;240m⎿  SessionStart:startup says: [vault-context] No vault context for this project yet. Run `/vault-context:link` to scan your vault and surface relevant pages.[39m
+
+[38;5;95m[48;5;235m! [38;5;243m sleep 1801[38;5;242m
+[39m[49m  [38;5;240m⎿  [38;5;242mCommand was manually backgrounded by user with ID: b5nwb2wrd. Output is being written to:[39m
+     [38;5;242m/tmp/claude-1000/-tmp-claude-1000-s-089490077836-scratchpad-r9-work/6b4ecace-98f9-4c1f-8b33-f7f8fe46d966/tasks/b5nwb2wrd.output.[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[38;5;153m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  [1mBackground work is running[0m
+  [38;5;248mThe following will stop when you exit:[39m
+
+  [1mshell [0m[38;5;248m·  sleep 1801[39m
+
+  [38;5;153m❯ [38;5;248m1. [38;5;153mExit and stop tasks[39m
+    [38;5;248m2. [39mMove to background and exit
+    [38;5;248m3. [39mStay
+
+  [38;5;248menter to confirm · esc to cancel[39m

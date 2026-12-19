@@ -863,9 +863,7 @@ async def _stopping_service(tmp_path):
     connection = open_database(tmp_path / "sessions.sqlite3")
     claude = ProfileId("claude")
     book = RolloverBook(SQLiteRolloverStore(connection), rollable=frozenset({claude}))
-    service = SessionService(
-        SQLiteSessionStore(connection), FakeTerminal(), cancel_rollover=book.cancel_for_owner
-    )
+    service = SessionService(SQLiteSessionStore(connection), FakeTerminal())
     record = (
         await service.launch(LaunchCommand(ProjectId("r10-parity"), claude, "r10-parity"))
     ).record
@@ -873,7 +871,7 @@ async def _stopping_service(tmp_path):
     return connection, service, book, record
 
 
-async def _telegram_stop(service, book, record) -> None:
+async def _telegram_stop(service, book, record) -> str:
     from remote_agents.application.project_catalog import CatalogProject
 
     boundary = build_private_bot(
@@ -890,10 +888,13 @@ async def _telegram_stop(service, book, record) -> None:
     )
     assert token is not None, "the bot offered no Stop, so nothing was exercised"
     boundary.callbacks.bind_pending(11, 100)
-    await boundary.sessions._stop_reply("graceful", token, 100)
+    reply = await boundary.sessions._stop_reply("graceful", token, 100)
+    return html.unescape(str(reply["text"]))
 
 
-async def _tui_stop(service, book, record) -> None:
+async def _tui_stop(service, book, record) -> str:
+    from tui_feedback import announcements
+
     from remote_agents.adapters.tui.app import RemoteAgentsTui
     from remote_agents.adapters.tui.context import TuiContext
     from remote_agents.application.profiles import ProfileAvailability
@@ -916,8 +917,13 @@ async def _tui_stop(service, book, record) -> None:
         rows = app.screen.query_one("#choices", OptionList)
         assert "graceful" in [option.id for option in rows.options], "no Stop was offered"
         await app.screen.choose("graceful")
-        for _ in range(20):
+        said: list[str] = []
+        for _ in range(40):
             await pilot.pause()
+            said = announcements(app)
+            if said:
+                break
+    return " ".join(said)
 
 
 STOP_PRESSES = surface_pairs(telegram=_telegram_stop, tui=_tui_stop)
@@ -929,8 +935,11 @@ async def test_R10_an_owner_stop_cancels_the_open_rollover_on_both_surfaces(
 ) -> None:
     connection, service, book, record = await _stopping_service(tmp_path)
     try:
-        await stop(service, book, record)
+        from remote_agents.application.stops import ROLLOVER_CANCELLED
 
+        said = await stop(service, book, record)
+
+        assert ROLLOVER_CANCELLED in said, (surface_name, said)
         assert _rollover_rows(connection) == ["cancelled"], surface_name
         (rollover_id,) = [row for (row,) in connection.execute("SELECT rollover_id FROM rollovers")]
         details = [

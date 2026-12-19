@@ -141,10 +141,12 @@ class ExitTasks:
     """The agent's question at its exit when background work is still running, and the keys that
     answer it by ending that work with the agent (R9).
 
-    Only the rollover's stop of an accepted predecessor answers it: that work was left running
-    past `ready` and is a leftover. An owner's Stop or Fresh leaves the question to the owner.
+    Only a workflow rollover's stop of an accepted predecessor answers it: that work was left
+    running past `ready` and is a leftover. A note rollover's stop, an owner's Stop and Fresh
+    leave the question to the owner, whose work it may be.
     `dialog` (multiline) must match the whole question with the cursor resting on the answer
-    `keys` confirm, so a moved cursor or any other dialog is never answered."""
+    `keys` confirm, so a moved cursor or any other dialog is never answered. It is matched on
+    the unstyled screen with each row's trailing spaces removed."""
 
     dialog: str
     keys: tuple[str, ...]

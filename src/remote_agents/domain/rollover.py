@@ -68,6 +68,11 @@ TRANSITIONS: dict[RolloverState, frozenset[RolloverState]] = {
 """The legal-move matrix. No self-loops; a state absent as a key has no way out."""
 
 
+OWNER_STOPPED = "owner stopped the session"
+"""The cause an owner's Stop or Force stop gives the open rollover it ends (R10)."""
+OWNER_FRESH = "owner pressed Fresh"
+"""The cause Fresh gives the open rollover of the session it replaces (R10)."""
+
 TERMINAL: frozenset[RolloverState] = frozenset(
     state for state in RolloverState if not TRANSITIONS.get(state)
 )

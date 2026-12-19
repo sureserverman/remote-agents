@@ -408,3 +408,28 @@ def test_R9_a_stop_pressed_onto_the_question_types_nothing(stop: dict) -> None:
 
     assert pane.keys == []
     assert not observation.preserved
+
+
+_STYLED = (_FIXTURES.parent / "stop_sequence" / "claude_exit_dialog_styled.txt").read_text(
+    encoding="utf-8"
+)
+
+
+@pytest.mark.parametrize(
+    "screen",
+    [_STYLED, "\n".join(row + "   " for row in _STYLED.split("\n"))],
+    ids=["styled, as the key lock captures it", "styled, padded rows"],
+)
+def test_R9_the_question_is_read_as_the_key_lock_captures_it(screen: str) -> None:
+    """Captured with `capture-pane -p -e` from Claude Code 2.1.353 at the question, 2026-12-19:
+    the cursor row interleaves three colours, which a pattern over the raw text never meets."""
+    pane = _exit_pane(screen)
+
+    observation = asyncio.run(
+        _composed_terminal(pane).graceful_stop(
+            pane.session_id, _PROFILE, only_if_idle=True, answer_exit_tasks=True
+        )
+    )
+
+    assert pane.keys == ["/exit", "Enter", "Enter"]
+    assert observation.preserved

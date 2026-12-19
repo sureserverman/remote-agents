@@ -55,8 +55,14 @@ from remote_agents.application.session_actions import (
     work_left,
 )
 from remote_agents.domain.models import ProfileId, SessionId, SessionRecord
+from remote_agents.domain.rollover import OWNER_STOPPED
 
 MISSING = "missing"
+
+ROLLOVER_CANCELLED = "Its open rollover was cancelled first."
+"""Said by both surfaces after a Stop or Force stop that ended the session's open rollover
+(R10), whatever the stop then did: a refused stop leaves the session running and the rollover
+still gone, and the owner presses Rollover again for another."""
 """The store has no record for this session at all.
 
 It ended and was cleared, or the id is stale."""
@@ -72,6 +78,12 @@ and a stop that guesses which one it meant is the failure DEC-006 exists to prev
 
 UNAVAILABLE = "unavailable"
 """The policy does not offer this action from the state the record is in *now*."""
+
+
+class _OwnerRollovers(Protocol):
+    """`RolloverBook.cancel_for_owner`: the open rollover ends first, naming the owner."""
+
+    async def cancel_for_owner(self, session_id: SessionId, why: str) -> bool: ...
 
 
 class _StopUseCase(Protocol):
@@ -104,6 +116,9 @@ class StopOutcome:
     record: SessionRecord | None = None
     refusal: str | None = None
     failure: StopFailure | None = None
+    rollover_cancelled: bool = False
+    """The session's open rollover was ended before the command went (R10): both surfaces
+    then say `ROLLOVER_CANCELLED`."""
 
     def __bool__(self) -> bool:
         """Refuse to be a bool at all, inherited from the type this one replaces.
@@ -190,7 +205,12 @@ async def resolve_stop(
     return StopResolution(action, record)
 
 
-async def dispatch_stop(resolution: StopResolution, *, sessions: _StopUseCase) -> StopOutcome:
+async def dispatch_stop(
+    resolution: StopResolution,
+    *,
+    sessions: _StopUseCase,
+    rollovers: _OwnerRollovers | None = None,
+) -> StopOutcome:
     """Send exactly one curated command, and report what it did.
 
     **Re-checks the refusal rather than trusting the caller**, and that is the whole hazard of
@@ -214,17 +234,29 @@ async def dispatch_stop(resolution: StopResolution, *, sessions: _StopUseCase) -
     if resolution.refusal is not None or record is None:
         raise ValueError(f"a refused resolution is not dispatchable: {resolution.refusal!r}")
 
+    # A Stop or Force stop ends the session's open rollover first, naming the owner (R10):
+    # otherwise the pass finds its predecessor gone and fails it `predecessor-gone`. Cleanup
+    # acts on a session that already stopped running.
+    cancelled = (
+        rollovers is not None
+        and resolution.action in (GRACEFUL, FORCE)
+        and await rollovers.cancel_for_owner(record.session_id, OWNER_STOPPED)
+    )
     if resolution.action == GRACEFUL:
         observation = await sessions.graceful_stop(
             GracefulStopCommand(record.session_id, record.profile_id)
         )
-        return StopOutcome(True, record, failure=stop_failure(observation))
+        return StopOutcome(
+            True, record, failure=stop_failure(observation), rollover_cancelled=cancelled
+        )
     if resolution.action == CLEANUP:
         left = await sessions.cleanup(CleanupCommand(record.session_id))
         return StopOutcome(True, record, failure=work_left(left))
     if resolution.action == FORCE:
         observation = await sessions.force_stop(ForceStopCommand(record.session_id))
-        return StopOutcome(True, record, failure=force_stop_failure(observation))
+        return StopOutcome(
+            True, record, failure=force_stop_failure(observation), rollover_cancelled=cancelled
+        )
     # Force is its own named branch and an unrecognised action raises, rather than the kill
     # being the trailing `else`. Nothing reaches this today — `resolve_stop`'s re-check admits
     # only the three — but "anything I do not recognise is a kill" is a fail-dangerous default
@@ -243,6 +275,7 @@ async def execute_stop(
     sessions: _StopUseCase,
     read_record: Callable[[], Awaitable[SessionRecord | None]],
     profile_id: ProfileId | None = None,
+    rollovers: _OwnerRollovers | None = None,
 ) -> StopOutcome:
     """Re-read, re-check, dispatch exactly one curated command, and report what it did.
 
@@ -256,4 +289,4 @@ async def execute_stop(
     )
     if resolution.refusal is not None:
         return StopOutcome(False, resolution.record, resolution.refusal)
-    return await dispatch_stop(resolution, sessions=sessions)
+    return await dispatch_stop(resolution, sessions=sessions, rollovers=rollovers)

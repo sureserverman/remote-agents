@@ -107,6 +107,8 @@ from remote_agents.application.session_actions import notifiable
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId, SessionRecord, SessionState
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.rollover import (
+    OWNER_FRESH,
+    OWNER_STOPPED,
     SUCCESSOR_FAILED,
     SUCCESSOR_UNKNOWN,
     TERMINAL,
@@ -1527,11 +1529,15 @@ class RolloverPass:
         # handoff is then stale, and two sessions would work one plan. So the predecessor must
         # still be running and idle -- the launch's own condition -- before the template goes in.
         if not seen.running(rollover.predecessor_session_id):
+            gone = _gone(seen.sessions.get(rollover.predecessor_session_id), "predecessor")
+            # An owner's Stop or Fresh in this window found a successor already started, so it
+            # could only note its cause (`RolloverBook.cancel_for_owner`): the failure names it.
+            owner = next((d for d in details if d in (OWNER_STOPPED, OWNER_FRESH)), None)
             await self._fail(
                 rollover,
                 seen,
                 PREDECESSOR_GONE,
-                _gone(seen.sessions.get(rollover.predecessor_session_id), "predecessor"),
+                gone if owner is None else f"{gone}: {owner} while its successor waited",
             )
             return
         if not await self._looks_idle(rollover):

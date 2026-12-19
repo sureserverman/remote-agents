@@ -112,9 +112,9 @@ class GracefulStopCommand:
     an unread screen or a newer turn's marker still keeps the keys back, and a provider whose
     hook is filed by folder and time (Codex) is judged by its screen alone."""
     answer_exit_tasks: bool = False
-    """The rollover's stop of an accepted predecessor: an exit that asks about background work
-    still running is answered by ending it (R9). Never an owner's Stop or Fresh, whose
-    background work is the owner's."""
+    """A workflow rollover's stop of an accepted predecessor: an exit that asks about background
+    work still running is answered by ending it (R9). Never a note rollover's stop, an owner's
+    Stop or Fresh, whose background work may be the owner's."""
 
 
 @dataclass(frozen=True, slots=True)

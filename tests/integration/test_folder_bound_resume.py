@@ -977,4 +977,24 @@ async def test_R10_fresh_cancels_an_open_rollover_before_its_replacement_starts(
     assert at_launch == [[RolloverState.CANCELLED]], "cancelled before the replacement started"
     (row,) = rollovers._select("1 = 1", ())
     details = [event.detail for event in await rollovers.events(row.id)]
-    assert "owner started a fresh session" in details, details
+    assert "owner pressed Fresh" in details, details
+
+
+async def test_R10_a_second_fresh_that_finds_its_replacement_still_cancels(rig):
+    """Fresh launched, its close failed, a `ready` then opened a rollover of the original, and
+    Fresh is pressed again: it finds the same replacement, and still ends that rollover."""
+    from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
+    from remote_agents.application.rollover_book import RolloverBook
+    from remote_agents.domain.rollover import RolloverState
+
+    rollovers = SQLiteRolloverStore(rig.connection)
+    book = RolloverBook(rollovers, rollable=frozenset({CODEX}))
+    rig.service._cancel_rollover = book.cancel_for_owner
+    source = (await rig.service.launch(LaunchCommand(PROJECT, CODEX, "plan"))).record
+    first = await rig.service.fresh_successor(source.session_id, rig.project)
+    assert await book.request(source.session_id, project_id=PROJECT, profile_id=CODEX)
+
+    again = await rig.service.fresh_successor(source.session_id, rig.project)
+
+    assert again.session_id == first.session_id
+    assert [row.state for row in rollovers._select("1 = 1", ())] == [RolloverState.CANCELLED]

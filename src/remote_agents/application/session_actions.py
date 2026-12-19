@@ -584,8 +584,9 @@ def rollover_actions(
     **Cancel rollover** only while the open rollover is REQUESTED, whatever the switch or the
     session's state: withdrawing a request is harmless, and one asked while the switch was on
     must stay withdrawable after it is turned off. Narrower than the rollover matrix, which also
-    lets HANDOFF_READY reach CANCELLED -- from there a successor may be starting, and only the
-    pass ends the rollover (`RolloverBook.cancel`).
+    lets HANDOFF_READY reach CANCELLED: there the workflow has already answered with its
+    handoff, and the owner's Stop, Force stop or Fresh is what ends that rollover
+    (`RolloverBook.cancel_for_owner`), not this button (`RolloverBook.cancel`).
     """
     if open_state is RolloverState.REQUESTED:
         return (CANCEL_ROLLOVER,)

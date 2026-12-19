@@ -641,7 +641,9 @@ async def test_the_predecessor_stops_only_after_the_successor_finishes_a_turn(
     rig.turn(rig.successor)
     await rig.run()
 
-    assert rig.stops == [GracefulStopCommand(rig.predecessor, CLAUDE, only_if_idle=True)]
+    assert rig.stops == [
+        GracefulStopCommand(rig.predecessor, CLAUDE, only_if_idle=True, answer_exit_tasks=False)
+    ]
     row = await rig.row()
     assert row.state is RolloverState.COMPLETED
     assert await rig.store.continued_as(rig.predecessor) == rig.successor

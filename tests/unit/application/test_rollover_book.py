@@ -292,6 +292,8 @@ async def test_R10_an_owner_cancel_leaves_a_rollover_whose_successor_is_starting
 
     assert await book.cancel_for_owner(session, "owner stopped the session") is False
     assert (await store.get(requested.id)).state is RolloverState.SUCCESSOR_STARTING
+    details = [event.detail for event in await store.events(requested.id)]
+    assert details[-1] == "owner stopped the session", "its history names the owner's stop"
 
 
 async def test_R10_an_owner_cancel_that_loses_the_race_to_ready_still_cancels(
