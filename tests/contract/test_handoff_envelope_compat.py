@@ -180,11 +180,40 @@ def _harness(writer: Writer, tmp_path: Path) -> Harness:
     return harness
 
 
+#: One open task, so the writer's `checkpoint` has a next locator to resolve.
+_PLAN = """# Project Plan: Fixture
+Date: 2026-12-19
+
+## Stage 1: Work
+### Task 1.1: Work
+- **Status:** [ ]
+- **Test:** `true`
+"""
+
+
 def _git_repo(root: Path) -> Path:
     root.mkdir()
     subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=60)
-    (root / "plan.md").write_text("# a plan\n")
+    (root / "plan.md").write_text(_PLAN)
     return root
+
+
+def _checkpoint(harness: Harness, root: Path, handoff_id: str) -> None:
+    """Write the plan's RESUME HERE block with the writer's own `checkpoint`, as a session does
+    before `ready`: the writer refuses to publish a handoff its successor would refuse."""
+    result = harness.run(
+        root,
+        "checkpoint",
+        "--handoff-id",
+        handoff_id,
+        "--plan",
+        str(root / "plan.md"),
+        "--next",
+        "Task 1.1",
+        "--reason",
+        "contract fixture",
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
 
 
 @pytest.fixture
@@ -202,6 +231,7 @@ def _written(harness: Harness, root: Path) -> dict[str, tuple[str, str]]:
     """Run every writer subcommand once; return {kind: (handoff id, file name)}."""
     ready_id, failed_id = _new_id(harness, root), _new_id(harness, root)
     plan = str(root / "plan.md")
+    _checkpoint(harness, root, ready_id)
     for argv in (
         ("ready", "--handoff-id", ready_id, "--plan", plan),
         ("accept", "--handoff-id", ready_id, "--plan", plan),
@@ -407,6 +437,7 @@ def test_staged_planning_reported_root_reaches_the_command_with_nothing_appended
     link_b.symlink_to(repo_b)
     plan = str(repo_b / "plan.md")
     ready_id, failed_id = (_new_id(staged_harness, repo_b) for _ in range(2))
+    _checkpoint(staged_harness, repo_b, ready_id)
     assert FileHandoffEnvelopes().write_request(repo_b, SESSION) is True
 
     for argv in (
@@ -439,6 +470,7 @@ def test_staged_planning_reported_root_is_recorded_by_the_real_verb(
     folder_a = _git_repo(tmp_path / "a")
     repo_b = _git_repo(tmp_path / "b")
     handoff = _new_id(staged_harness, repo_b)
+    _checkpoint(staged_harness, repo_b, handoff)
 
     result = staged_harness.run(
         repo_b,
