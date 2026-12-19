@@ -169,9 +169,12 @@ qualification remains an independent final gate.
 - **Invariants:** No prose-based destination guessing, raw launch arguments, daemon-starter
   fallback, force stop or automatic trust approval. Uncertainty never authorizes a second launch;
   only the owner's Retry rollover relaunches a handoff, and only one no session answered.
-- **Last verified:** 2026-10-29 against RA `902f2a9a` and writer `0f8af59`:
-  16 composed source cases and the wrong-project mutation (six expected failures).
-  Native five-project/identity/adoption/restart qualification remains open.
+- **Last verified:** 2026-12-19 against RA `eaf8f366` (branch `rollover-root-causes`, Sub-plan 3
+  `2026-12-19-rollover-root-causes-sub-03-predecessor-plan.md`): steps 5 and 7 and the owner-stop
+  and retry paragraphs, by `tests/integration/test_rollover_incidents.py` (R8, R9, R10, R11)
+  and `tests/contract/test_session_actions_parity.py` (both surfaces). Earlier: 2026-10-29
+  against RA `902f2a9a` and writer `0f8af59`, 16 composed source cases and the wrong-project
+  mutation. Native five-project/identity/adoption/restart qualification remains open.
 
 ## WF-CONT-004 — Resume in the surviving recorded folder
 
@@ -357,10 +360,11 @@ instead. The fresh conversation then starts there. A recorded folder that still 
 fails the folder check, for example one replaced by a link, is still refused. So is a project
 whose registered folder changed. Resuming the same conversation still refuses a missing folder.
 
-Before the replacement starts, an open rollover of the original that has not started a
-successor yet (requested, or `ready` read) ends as cancelled, its cause "owner started a
-fresh session": it would otherwise start a second successor beside the replacement. One
-whose successor is already starting is left to finish.
+Before the replacement starts or is found again, an open rollover of the original that has
+not started a successor yet (requested, or `ready` read) ends as cancelled, its cause "owner
+pressed Fresh": it would otherwise start a second successor beside the replacement. The same
+check runs again just before the original is closed, for a `ready` read since. One whose
+successor is already starting is left to finish, with the cause noted on its history.
 
 A stable replacement identity lets repeated confirmations recover a launch across console
 restarts. The console displays and focuses the replacement and checks for an empty ready
@@ -380,3 +384,9 @@ and reports that it already closed. The desktop keeps its current focus.
 Coverage lives in `tests/e2e/test_telegram_fake_backend.py`,
 `tests/integration/test_folder_bound_resume.py` and
 `tests/unit/adapters/tui/test_function_keys.py`.
+
+- **Last verified:** 2026-12-19 against RA `eaf8f366` (branch `rollover-root-causes`, Sub-plan 3
+  `2026-12-19-rollover-root-causes-sub-03-predecessor-plan.md`, Stage 2 gate): the cancel before
+  the replacement, and again before the close, by
+  `test_R10_fresh_cancels_an_open_rollover_before_its_replacement_starts` and
+  `test_R10_a_second_fresh_that_finds_its_replacement_still_cancels`.
