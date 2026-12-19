@@ -44,8 +44,11 @@ from remote_agents.application.session_views import (
     LimitWindow,
     countdown,
     is_pooled,
-    pace_cell,
     percent_gauge,
+    short_label,
+    summary_fit,
+    summary_label,
+    summary_mark,
     summary_window,
 )
 from remote_agents.ports.terminal_text import encodable_text
@@ -56,24 +59,15 @@ TITLE = "Limits"
 #: Every `<code>` line, in the sessions block and on `/limits`, keeps to it.
 WIDTH = 34
 
-#: A paced kind as a phone line writes it, in two characters: the pace words need the room.
-_WINDOW_LABELS = {"week": "wk", "day": "1d"}
-
 #: The cells of every bar this surface draws (no doubled week bar: the tick is not drawn).
 _CELLS = 8
 
-#: The sessions block's window label for a pooled row's cell: Cursor's `mo`nth.
-_POOLED_LABEL = "mo"
-
 _RESET_GLYPH = "↻ "
-
-#: The longest agent name a summary line keeps, and the shortest it is squeezed to.
-_NAME_MAX = 8
-_NAME_FLOOR = 6
 
 
 def _label(kind: str) -> str:
-    return _WINDOW_LABELS.get(kind, kind)
+    """A paced kind as a phone line writes it, in two characters: the pace words need the room."""
+    return short_label(kind)
 
 
 def _cell_label(window: LimitWindow) -> str:
@@ -99,23 +93,6 @@ def _cut(text: str, width: int) -> str:
 
 
 # --- the sessions block: one line per agent ------------------------------------------------
-def _summary_mark(row: LimitRow, shown: LimitWindow) -> str:
-    """`■` for a spent window, else the short pace (`▲8`) of the window on the line, if any.
-
-    Pace is said only about the window the line shows (`pace_cell`), and never for a stale
-    reading, whose pace `limit_rows` has already dropped.
-    """
-    if row.stale_for is not None:
-        return ""
-    if shown.percent >= 100:
-        return "■"
-    paced = pace_cell(row)
-    if paced is None or paced is not shown or paced.pace_delta is None:
-        return ""
-    delta = paced.pace_delta
-    return "=" if delta == 0 else f"▲{delta}" if delta > 0 else f"▼{-delta}"
-
-
 def _summary_lines(rows: Sequence[LimitRow]) -> list[str]:
     """One line per agent, in row order, each at most `WIDTH` characters.
 
@@ -129,27 +106,19 @@ def _summary_lines(rows: Sequence[LimitRow]) -> list[str]:
         if (window := summary_window(row)) is not None
     }
     live = [index for index, row in enumerate(rows) if index in shown and row.stale_for is None]
-    marks = {index: _summary_mark(rows[index], shown[index]) for index in live}
+    marks = {index: summary_mark(rows[index], shown[index]) or "" for index in live}
     resets = {index: countdown(rows[index], shown[index]) or "" for index in live}
     mark_w = max([0, *(len(mark) for mark in marks.values())])
     reset_w = max([0, *(len(text) for text in resets.values())])
     pct_w = max([0, *(len(_percent(shown[index])) for index in live)])
     longest = max([0, *(len(row.profile) for row in rows)])
-    name_w = min(_NAME_MAX, longest)
-    with_reset = 1 + len(_RESET_GLYPH) + reset_w if reset_w else 0
-
-    def fixed() -> int:
-        return 2 + 3 + _CELLS + 1 + pct_w + (1 + mark_w if mark_w else 0)
-
-    show_reset = bool(reset_w)
-    show_label = True
-    if name_w + fixed() + with_reset > WIDTH:
-        name_w = max(_NAME_FLOOR, min(name_w, WIDTH - fixed() - with_reset))
-    if name_w + fixed() + with_reset > WIDTH:
-        show_reset = False
-        name_w = max(_NAME_FLOOR, min(_NAME_MAX, WIDTH - fixed(), longest))
-    if name_w + fixed() > WIDTH:
-        show_label = False
+    fit = summary_fit(
+        longest=longest,
+        fixed=2 + 3 + _CELLS + 1 + pct_w + (1 + mark_w if mark_w else 0),
+        reset=1 + len(_RESET_GLYPH) + reset_w if reset_w else 0,
+        width=WIDTH,
+    )
+    name_w, show_reset, show_label = fit.name_width, fit.show_reset, fit.show_label
     lines = []
     for index, row in enumerate(rows):
         name = row.profile if len(row.profile) <= name_w else row.profile[: name_w - 1] + "…"
@@ -158,7 +127,7 @@ def _summary_lines(rows: Sequence[LimitRow]) -> list[str]:
         if window is None:
             lines.append(_cut(name + (row.absence or ""), WIDTH).rstrip())
             continue
-        label = _POOLED_LABEL if is_pooled(row) else _label(window.label)
+        label = summary_label(row, window)
         if row.stale_for is not None:
             line = f"{name}{label} {_percent(window)} as of {row.stale_for}"
             lines.append(_cut(line, WIDTH).rstrip())
