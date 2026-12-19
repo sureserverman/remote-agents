@@ -447,3 +447,37 @@ def _note_kind():
     from remote_agents.domain.rollover import RolloverKind
 
     return RolloverKind.NOTE
+
+
+@pytest.mark.parametrize("late", ["spent", "waits", "never kept"])
+async def test_R11_the_store_re_reads_the_attempt_notes_in_its_own_write(
+    store: SQLiteRolloverStore, late: str
+) -> None:
+    """Review S2: the console is another process. A note the pass writes between the press's
+    check and the store's write still refuses the retry; one from before the last retry does
+    not count."""
+    from remote_agents.ports.rollover_store import HANDOFF_KEPT, HANDOFF_SPENT, HANDOFF_WAITS
+
+    session = SessionId.new()
+    notes = {"never kept": ("restart: give up",)}.get(late, (HANDOFF_KEPT,))
+    failed = await _failed(store, session, *notes)
+    if late == "spent":
+        await store.note(failed.id, HANDOFF_SPENT + "accepted", at=NOW)
+    elif late == "waits":
+        await store.note(failed.id, HANDOFF_WAITS + "h-feedfacefeedfacefeed", at=NOW)
+    assert await store.retry(failed.id, at=NOW) is None, "red if the store retries anyway"
+    assert (await store.get(failed.id)).state is RolloverState.FAILED
+
+
+async def test_R11_a_second_retry_reads_only_its_own_attempt(store: SQLiteRolloverStore) -> None:
+    from remote_agents.ports.rollover_store import HANDOFF_KEPT
+
+    session = SessionId.new()
+    failed = await _failed(store, session)
+    assert await store.retry(failed.id, at=NOW) is not None
+    await store.advance(
+        failed.id, RolloverState.FAILED, at=NOW, failure_code="predecessor-not-idle"
+    )
+    assert await store.retry(failed.id, at=NOW) is None, "the first attempt's kept note is old"
+    await store.note(failed.id, HANDOFF_KEPT, at=NOW)
+    assert await store.retry(failed.id, at=NOW) is not None

@@ -801,9 +801,12 @@ class RolloverPass:
         `ready`, now stale, goes (R11)."""
         if handoff_waits(await self._store.events(failed.id)) == handoff_id:
             return
-        if failed.handoff_id is not None:
-            self._envelopes.discard(root, failed.handoff_id)
+        # The note first: from then on no Retry rollover can reopen the row (the store re-reads
+        # the attempt's notes), so the `ready` goes only if no retry reopened it before.
         await self._store.note(failed.id, HANDOFF_WAITS + handoff_id, at=self._now())
+        now = await self._store.get(failed.id)
+        if failed.handoff_id is not None and now is not None and now.state is _S.FAILED:
+            self._envelopes.discard(root, failed.handoff_id)
 
     async def _target_for(
         self, ready: HandoffEnvelope, record: SessionRecord, root: Path
