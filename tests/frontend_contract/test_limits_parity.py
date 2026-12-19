@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from html import unescape
 
@@ -37,7 +38,7 @@ import pytest
 from surfaces import surface_pairs
 
 from remote_agents.adapters.telegram.limits_block import limits_block, limits_pages
-from remote_agents.adapters.tui.rows import limit_rows_content, openable
+from remote_agents.adapters.tui.rows import limit_rows_content, limit_rows_lines, openable
 from remote_agents.application.session_views import (
     LimitRow,
     LimitWindow,
@@ -363,6 +364,48 @@ def _tui(rows: tuple[LimitRow, ...], width: int) -> str:
     return "\n".join(content.plain for contents in renders for content in contents)
 
 
+def _owner(text: str, profiles: list[str]) -> str | None:
+    """The agent a terminal line starts with: its whole name, or the name cut with `…`."""
+    for profile in sorted(profiles, key=len, reverse=True):
+        if re.match(rf"{re.escape(profile)}(?: |$)", text):
+            return profile
+        cut = re.match(r"(\S+)…", text)
+        if cut and profile.startswith(cut.group(1)):
+            return profile
+    return None
+
+
+def _tui_groups(rows: tuple[LimitRow, ...], width: int) -> dict[str, str]:
+    """Each agent's own lines in the terminal render, keyed by profile, as `_telegram_groups`
+    keys the bot's sections -- the pane closed, then once with each row it can open opened.
+
+    A line that starts with an agent's name (whole, or cut with `…`) starts its section; an
+    opened row's block lines are that row's; any other line belongs to the section above it,
+    except the wide table's column headers, which are indented past the name column and name
+    no agent.
+    """
+    profiles = [row.profile for row in rows]
+    groups: dict[str, list[str]] = {profile: [] for profile in profiles}
+    renders = [limit_rows_lines(rows, width)] + [
+        limit_rows_lines(rows, width, expanded=row.profile) for row in rows if openable(row)
+    ]
+    for lines in renders:
+        current: str | None = None
+        for line in lines:
+            text = line.content.plain
+            if line.block is not None:
+                groups[line.block].append(text)
+                continue
+            owner = line.profile or _owner(text, profiles)
+            if owner is not None:
+                current = owner
+            elif text.startswith("    "):
+                continue
+            if current is not None:
+                groups[current].append(text)
+    return {profile: "\n".join(lines) for profile, lines in groups.items()}
+
+
 SURFACES = surface_pairs(telegram=_telegram, tui=_tui)
 
 
@@ -438,20 +481,27 @@ def _facts(rows: tuple[LimitRow, ...]) -> Iterator[tuple[str, str, dict[str, str
             )
 
 
-def _missing(rows: tuple[LimitRow, ...], surface: str, text: str) -> list[str]:
-    """Every fact `surface` does not show, named by its agent."""
+def _missing(
+    rows: tuple[LimitRow, ...],
+    surface: str,
+    width: int,
+    drawn: tuple[LimitRow, ...] | None = None,
+) -> list[str]:
+    """Every fact of `rows` that `surface` does not show, named by its agent.
+
+    `drawn` is what the surface is given to draw, `rows` by default; a test of this test draws
+    something else and asks whether the difference is caught.
+    """
+    drawn = rows if drawn is None else drawn
     if surface != "telegram":
-        absent = [
-            f"{row.profile}: its row"
-            for row in rows
-            if re.search(rf"(?m)^{re.escape(row.profile[:5])}", text) is None
-        ]
+        sections = _tui_groups(drawn, width)
+        absent = [f"{row.profile}: its row" for row in rows if not sections.get(row.profile)]
         return absent + [
             f"{profile}: {name}"
             for profile, name, patterns in _facts(rows)
-            if re.search(patterns[surface], text) is None
+            if re.search(patterns[surface], sections.get(profile, "")) is None
         ]
-    groups = _telegram_groups(rows)
+    groups = _telegram_groups(drawn)
     absent = [f"{row.profile}: its row" for row in rows if row.profile not in groups]
     profiles = [row.profile for row in rows]
     extra = [f"{name}: a row nothing asked for" for name in groups if name not in profiles]
@@ -497,7 +547,7 @@ def test_limits_parity_every_fact_is_on_each_surface(
     rows = SCENARIOS[scenario]()
     text = render(rows, width)
 
-    missing = _missing(rows, surface, text)
+    missing = _missing(rows, surface, width)
 
     assert not missing, f"{surface} does not show:\n  " + "\n  ".join(missing) + f"\n\n{text}"
 
@@ -556,6 +606,28 @@ def test_limits_parity_a_fact_on_one_agent_does_not_stand_in_for_another() -> No
             current.append(_plain(line))
     assert "via" not in "\n".join(groups["cursor-agent"])
     assert "via status-line cache" in "\n".join(groups["claude"])
+
+
+def test_limits_parity_the_terminal_does_not_let_one_agent_s_fact_stand_in_for_another() -> None:
+    """The terminal's half is agent-scoped too: a source drawn only on another agent's lines
+    is reported missing (red if the terminal half still searches the whole render)."""
+    rows = _readings()
+    assert [row.borrowed for row in rows if row.profile == "cursor-agent"] == ["Cursor API"]
+    swapped = tuple(
+        replace(row, borrowed="Cursor API")
+        if row.profile == "claude"
+        else replace(row, borrowed=None)
+        if row.profile == "cursor-agent"
+        else row
+        for row in rows
+    )
+
+    for width in WIDTHS:
+        assert "via Cursor API" in _tui(swapped, width), width
+        missing = _missing(rows, "tui", width, drawn=swapped)
+        assert "cursor-agent: via Cursor API" in missing, (width, missing)
+        assert "claude: via status-line cache" in missing, (width, missing)
+    assert not _missing(rows, "tui", 38) and not _missing(rows, "tui", 120)
 
 
 @pytest.mark.parametrize("surface, render", SURFACES)

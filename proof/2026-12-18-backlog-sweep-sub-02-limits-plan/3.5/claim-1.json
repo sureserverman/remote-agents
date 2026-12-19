@@ -1,0 +1,11 @@
+{
+ "created": "2026-12-19T01:12:40+00:00",
+ "fingerprint": "a791d845c324d577b44a963a5c93d52e88447dd355dffe57e94876d5c06658a5",
+ "index": 1,
+ "kind": "claim-deviation",
+ "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-18-backlog-sweep-sub-02-limits-plan.md",
+ "schema": 2,
+ "task": "3.5",
+ "text": "on the terminal, a fact drawn only on another agent's lines is reported missing (red if the terminal half still searches the whole render)",
+ "why": "The claim is about the parity test itself: Task 3.5 changes only tests/frontend_contract/test_limits_parity.py, so the only break is in that test file, which prove-claim refuses. Run by hand on the staged tree instead (2026-12-19): with the terminal half of _missing put back on the whole-render search (patch b35-1), 'uv run --locked pytest -q tests/frontend_contract/test_limits_parity.py' gave 1 failed, 162 passed -- test_limits_parity_the_terminal_does_not_let_one_agent_s_fact_stand_in_for_another; restored, 163 passed."
+}
