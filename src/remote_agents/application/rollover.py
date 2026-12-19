@@ -645,13 +645,10 @@ class RolloverPass:
             resolved = await self._resolve_legacy_destination(project, destination)
             project, destination = resolved.project_id, resolved.destination
         elif self._resolve_destination is not None:
+            # A v1 root another registered project owns is that project's, as the legacy
+            # resolver also answers (R1, WF-CONT-003 step 1).
             resolved = await self._resolve_destination(destination)
             project, destination = resolved.project_id, resolved.destination
-            if ready.version == 1 and project != record.project_id:
-                raise DestinationRefused(
-                    "legacy-destination-unbound",
-                    f"a v1 ready resolved to project {project}, not {record.project_id}",
-                )
         elif ready.version == 2:
             raise DestinationRefused(
                 "destination-routing-unavailable",

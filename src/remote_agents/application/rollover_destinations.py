@@ -89,17 +89,33 @@ class RolloverDestinations:
         project: ProjectId,
         destination: HandoffDestination,
     ) -> ResolvedRolloverDestination:
-        """V1 continues in its validated source channel under the predecessor's project.
+        """V1 continues in its validated source channel, under the project that root is.
 
         Before destination metadata existed, a writer could report a different top level
         without registering it. That source is already bound by the pass's per-session root
-        check. It never selects a new project, and it still needs a live branch and project.
+        check. A root that is exactly one registered project's root or recorded worktree is
+        that project's (R1, WF-CONT-003 step 1): launched as the predecessor's project it
+        would bind another project's folder, and a folder two projects share resolves for
+        neither. Any other root stays the predecessor's project. Either way it needs a live
+        branch and project.
         """
         if project not in self._projects:
             raise DestinationRefused(
                 "destination-unregistered", f"project {project} is no longer registered"
             )
         try:
+            owners = await self._candidates(destination.root.resolve())
+            if len(owners) == 1:
+                project, worktree = owners[0]
+                if worktree is not None and live_folder(worktree) is None:
+                    raise DestinationRefused(
+                        "destination-root", f"the worktree {destination.root} is gone"
+                    )
+            elif len(owners) > 1:
+                named = ", ".join(sorted(str(owner) for owner, _ in owners))
+                raise DestinationRefused(
+                    "ambiguous-destination", f"{destination.root} is registered for {named}"
+                )
             branch = await self._inspect(destination.root)
         except (OSError, RuntimeError) as error:
             raise DestinationRefused(

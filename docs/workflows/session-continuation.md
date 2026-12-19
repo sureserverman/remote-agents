@@ -90,7 +90,10 @@ qualification remains an independent final gate.
 - **Steps:**
   1. Read v1 or negotiated v2. For v2, validate source identity and explicit destination
      root, branch, plan and task locator. External records directories do not select the
-     execution project. Resolve one registered project or its recorded worktree.
+     execution project. Resolve one registered project or its recorded worktree. A v1
+     root that is exactly one registered project's root or recorded worktree is that
+     project's, also when the predecessor belongs to another; any other v1 root stays
+     the predecessor's project.
   2. Freeze source/destination roots and project identities, target branch/plan/locator
      and inherited preset before launch. Keep that request channel and target on retry;
      later registry edits or writer reports cannot redirect the transaction.

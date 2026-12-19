@@ -275,7 +275,9 @@ class Branches:
         return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
 
 
-def _pass(rollovers, envelopes, service, terminal, clock, destinations=None) -> RolloverPass:
+def _pass(
+    rollovers, envelopes, service, terminal, clock, destinations=None, reported=None
+) -> RolloverPass:
     async def sleep(seconds: float) -> None:
         clock[0] += timedelta(seconds=seconds)
         await asyncio.sleep(0)
@@ -316,6 +318,7 @@ def _pass(rollovers, envelopes, service, terminal, clock, destinations=None) -> 
         now=lambda: clock[0],
         sleep=sleep,
         owner_dialog=owner_dialog,
+        reported_roots=reported,
         **routing,
     )
 
@@ -672,5 +675,64 @@ async def test_R1_own_root_bound_by_another_project(tmp_path: Path) -> None:
         assert outcome.record.state is SessionState.RUNNING, outcome
         assert terminal.started[outcome.record.session_id] == paths[gui]
         assert await bindings.folder_for(outcome.record.session_id) is None
+    finally:
+        connection.close()
+
+
+async def test_R1_legacy_root_of_other_project(tmp_path: Path) -> None:
+    """2026-11-05 07:35: a multitor-gui session wrote a v1 `ready` from multitor's root. The
+    successor launched as multitor-gui bound to multitor's folder, which sessions of both
+    projects had bound, and was refused `folder_unavailable`. It launches as multitor."""
+    from remote_agents.application.rollover_destinations import RolloverDestinations
+    from remote_agents.domain.models import SessionState
+
+    connection, service, terminal, bindings, paths, gui, _ = await _own_root_rig(tmp_path)
+    multitor = ProjectId("multitor")
+    try:
+        # Multitor's root, too, was bound by sessions of both projects.
+        for project in (multitor, gui):
+            earlier = (await service.launch(LaunchCommand(project, CLAUDE, f"m-{project}"))).record
+            assert await bindings.bind(earlier.session_id, paths[multitor])
+        predecessor = (await service.launch(LaunchCommand(gui, CLAUDE, "source"))).record
+        rollovers = SQLiteRolloverStore(connection)
+        envelopes = Envelopes()
+        envelopes.files.append(
+            HandoffEnvelope(
+                HandoffEvent.READY,
+                HANDOFF,
+                str(predecessor.session_id),
+                NOW,
+                "/abs/multitor-gui/plans/sub-01-core-plan.md",
+                None,
+            )
+        )
+
+        async def branch(root: Path) -> str:
+            return "multitor-manages-app-proxies"
+
+        async def reported() -> dict[SessionId, Path]:
+            return {predecessor.session_id: paths[multitor]}
+
+        rollover_pass = _pass(
+            rollovers,
+            envelopes,
+            service,
+            terminal,
+            [NOW],
+            destinations=RolloverDestinations(paths, branch),
+            reported=reported,
+        )
+        await rollover_pass.run_once()
+
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.failure_code is None, (row.failure_code, row.failure_detail)
+        assert row.target is not None and row.target.project_id == multitor
+        successor = next(
+            s for s in await service.list_sessions() if s.session_id == row.successor_session_id
+        )
+        assert successor.project_id == multitor
+        assert successor.state is SessionState.RUNNING
+        assert terminal.started[successor.session_id] == paths[multitor]
+        assert await bindings.folder_for(successor.session_id) is None
     finally:
         connection.close()
