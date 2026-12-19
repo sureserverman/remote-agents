@@ -1134,7 +1134,7 @@ def test_opencode_limits_source_defaults_to_off(tmp_path: Path) -> None:
     assert _read_opencode_source(path) == "off"
 
 
-@pytest.mark.parametrize("value", ["off", "usage-api"])
+@pytest.mark.parametrize("value", ["off", "usage-api", "ollama-cloud"])
 def test_opencode_limits_source_loads_each_legal_value(tmp_path: Path, value: str) -> None:
 
     path = write_config(tmp_path, example(tmp_path) + f'opencode_limits_source = "{value}"\n')
@@ -1143,7 +1143,10 @@ def test_opencode_limits_source_loads_each_legal_value(tmp_path: Path, value: st
     assert _read_opencode_source(path) == value
 
 
-@pytest.mark.parametrize("value", ['"api"', '"Usage-Api"', '"status-line"', '""', "1", "true"])
+@pytest.mark.parametrize(
+    "value",
+    ['"api"', '"Usage-Api"', '"status-line"', '""', "1", "true", '"ollama"', '"Ollama-Cloud"'],
+)
 def test_opencode_limits_source_refuses_anything_else_by_name(tmp_path: Path, value: str) -> None:
 
     path = write_config(tmp_path, example(tmp_path) + f"opencode_limits_source = {value}\n")
@@ -1153,14 +1156,14 @@ def test_opencode_limits_source_refuses_anything_else_by_name(tmp_path: Path, va
 
     message = str(refusal.value)
     assert "limits.opencode_limits_source" in message
-    assert '"off"' in message and '"usage-api"' in message
+    assert '"off"' in message and '"usage-api"' in message and '"ollama-cloud"' in message
     assert _read_opencode_source(path) == "off"
 
 
 def test_opencode_limits_source_is_exposed_as_a_closed_set() -> None:
     from remote_agents.config import DEFAULT_OPENCODE_LIMITS_SOURCE, OPENCODE_LIMITS_SOURCES
 
-    assert OPENCODE_LIMITS_SOURCES == ("off", "usage-api")
+    assert OPENCODE_LIMITS_SOURCES == ("off", "usage-api", "ollama-cloud")
     assert DEFAULT_OPENCODE_LIMITS_SOURCE == "off"
 
 

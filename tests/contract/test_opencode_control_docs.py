@@ -116,7 +116,7 @@ def test_documented_doctor_install_and_limit_commands_match_the_real_sources() -
     assert "not ours" in docs["runbook"] or _OPENCODE_PLUGIN_LINES["not_ours"] in docs["runbook"]
     assert "not ours" in docs["workflow"] or _OPENCODE_PLUGIN_LINES["not_ours"] in docs["workflow"]
 
-    assert OPENCODE_LIMITS_SOURCES == ("off", "usage-api")
+    assert OPENCODE_LIMITS_SOURCES == ("off", "usage-api", "ollama-cloud")
     assert DEFAULT_OPENCODE_LIMITS_SOURCE == "off"
     assert "`off`" in docs["workflow"] and "`usage-api`" in docs["workflow"]
     assert "limits.opencode_limits_source" in docs["workflow"]

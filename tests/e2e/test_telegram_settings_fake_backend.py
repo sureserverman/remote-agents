@@ -497,7 +497,12 @@ async def test_every_settings_row_mints_the_action_it_minted_before() -> None:
     turned_on, _switches, _ = _declared_bot(cursor="usage-api", opencode="usage-api")
     on = _minted(turned_on, await turned_on.settings.limits())
     assert ("settings.cursor_limits.set", "off") in on
-    assert ("settings.opencode_limits.set", "off") in on
+    # OpenCode's third value since 0.86.0 (DEC-170): the same action, the next value.
+    assert ("settings.opencode_limits.set", "ollama-cloud") in on
+
+    third, _switches, _ = _declared_bot(opencode="ollama-cloud")
+    last = _minted(third, await third.settings.limits())
+    assert ("settings.opencode_limits.set", "off") in last
 
 
 async def test_a_token_minted_by_the_old_code_still_does_what_it_did() -> None:

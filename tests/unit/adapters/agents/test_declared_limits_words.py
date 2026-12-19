@@ -46,15 +46,17 @@ _V0842 = {
             "usage-api": (
                 "on (reads the OpenCode service, which calls opencode.ai; unqualified, so withheld)"
             ),
+            # Added in 0.86.0 (DEC-170, BL-168): OpenCode's third value.
+            "ollama-cloud": "Ollama Cloud (reads the Ollama key OpenCode stores, calls ollama.com)",
         },
-        "cycle": ("off", "usage-api"),
+        "cycle": ("off", "usage-api", "ollama-cloud"),
         "config": ("opencode_limits_source", "off"),
     },
 }
 
-#: The value every `[limits]` switch uses for "read an account and call out" -- the config's
-#: closed sets document it so (`config.CLAUDE_LIMITS_SOURCES` and its siblings).
-_OUTBOUND = "usage-api"
+#: The values a `[limits]` switch uses for "read an account and call out" -- the config's
+#: closed sets document them so (`config.CLAUDE_LIMITS_SOURCES` and its siblings).
+_OUTBOUND = frozenset({"usage-api", "ollama-cloud"})
 
 
 def _declared() -> dict[str, object]:
@@ -110,10 +112,16 @@ def test_the_claude_api_label_says_what_it_costs() -> None:
 
 
 @pytest.mark.parametrize("profile", list(_V0842))
-def test_one_press_reaches_the_other_value_and_a_second_returns(profile: str) -> None:
-    first, second = _declared()[profile].cycle
-    assert next_choice(_declared()[profile].cycle, first) == second
-    assert next_choice(_declared()[profile].cycle, second) == first
+def test_each_press_reaches_the_next_value_and_the_last_returns_to_the_first(
+    profile: str,
+) -> None:
+    cycle = _declared()[profile].cycle
+    for here, there in zip(cycle, (*cycle[1:], cycle[0]), strict=True):
+        assert next_choice(cycle, here) == there
+
+
+def test_the_press_after_ollama_cloud_is_off() -> None:
+    assert next_choice(_declared()["opencode"].cycle, "ollama-cloud") == "off"
 
 
 @pytest.mark.parametrize("profile", list(_V0842))
@@ -135,7 +143,7 @@ def test_a_value_that_reads_a_login_or_calls_out_says_so_in_its_label(profile: s
 
     for value in spec.cycle:
         label = spec.labels[value]
-        if value == _OUTBOUND:
+        if value in _OUTBOUND:
             assert "reads" in label, f"{spec.title} {value!r} names no read: {label!r}"
             assert "calls" in label, f"{spec.title} {value!r} names no call: {label!r}"
         else:
@@ -145,4 +153,4 @@ def test_a_value_that_reads_a_login_or_calls_out_says_so_in_its_label(profile: s
 def test_cursor_s_on_label_names_the_grok_step() -> None:
     """DEC-160 as amended by DEC-169: once the Cursor login is unusable, the service runs
     Grok's own `usage` command, and the label says so before the press."""
-    assert "Grok" in _declared()["cursor-agent"].labels[_OUTBOUND]
+    assert "Grok" in _declared()["cursor-agent"].labels["usage-api"]

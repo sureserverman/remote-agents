@@ -89,14 +89,16 @@ module, `adapters.agents.cursor.usage_api`, and nowhere else in the code.
 DEFAULT_CURSOR_LIMITS_SOURCE = "off"
 """Opt-in means off until the owner says otherwise, and a file that says nothing said nothing."""
 
-OPENCODE_LIMITS_SOURCES = ("off", "usage-api")
-"""Whether OpenCode's account-wide plan limits are read at all; a closed set, never free text.
+OPENCODE_LIMITS_SOURCES = ("off", "usage-api", "ollama-cloud")
+"""Which account OpenCode's limits row reads, if any; a closed set, never free text.
 
 `off` reads nothing. `usage-api` lets the service ask the running OpenCode shared service's
 read-only limits route for the OpenCode Go allowance and Console budgets. The route lives in
 `adapters.agents.opencode.usage` and `usage` never starts the service or reads its provider
-login; it uses the service's own existing login and local password. That is an outbound
-credential-mediated read and is opt-in (DEC-061/087/110).
+login; it uses the service's own existing login and local password. `ollama-cloud` reads the
+Ollama Cloud key OpenCode stores and asks Ollama for the plan's balance
+(`adapters.agents.opencode.ollama_usage`, DEC-170). Both are outbound credential-mediated
+reads and opt-in (DEC-061/087/110); the row shows one account at a time.
 """
 
 DEFAULT_OPENCODE_LIMITS_SOURCE = "off"

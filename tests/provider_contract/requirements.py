@@ -128,7 +128,10 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "confirm_resume": (UNSUPPORTED, "resumes its catalogued id; the registry declares None"),
         "action_required_title": (UNSUPPORTED, "its hooks see every ask; draws no approval title"),
         "screen_check": (SUPPORTED, "reaches its composer with no login; 1.19.3, 2026-12-06"),
-        "limits_source": (SUPPORTED, "off or usage API, `limits.opencode_limits_source`"),
+        "limits_source": (
+            SUPPORTED,
+            "off, usage API or Ollama Cloud, `limits.opencode_limits_source`",
+        ),
         "remote_control_default": (UNSUPPORTED, "no stored default; the registry declares None"),
     },
     "cursor-agent": {

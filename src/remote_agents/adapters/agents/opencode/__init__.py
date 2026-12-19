@@ -7,6 +7,7 @@ from pathlib import Path
 
 from remote_agents.adapters.agents.opencode.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.opencode.limits_source import LIMITS_SOURCE
+from remote_agents.adapters.agents.opencode.ollama_usage import OllamaCloudBalanceReader
 from remote_agents.adapters.agents.opencode.sessions import (
     OpenCodeCliRunner,
     OpenCodeSessionCatalogue,
@@ -96,7 +97,7 @@ def _runtime() -> ProviderRuntime:
 def _usage(
     limits_switch: Callable[[], str] | None, home: Path | None
 ) -> OpenCodeUsageReader | OpenCodeLimitsSource:
-    """The local reader alone, or the owner's opt-in account reader in front of it."""
+    """The local reader alone, or the owner's opt-in account readers in front of it."""
     constant = OpenCodeUsageReader()
     if limits_switch is None:
         return constant
@@ -104,6 +105,7 @@ def _usage(
         limits_switch,
         OpenCodeAccountLimitsReader(home=home),
         constant,
+        ollama=OllamaCloudBalanceReader(home=home),
     )
 
 
