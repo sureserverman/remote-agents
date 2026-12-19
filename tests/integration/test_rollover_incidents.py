@@ -1863,3 +1863,221 @@ async def test_R10_owner_stop_cancels_rollover(tmp_path: Path, how: str) -> None
         assert stopped.state is not SessionState.RUNNING, "the stop still ran"
     finally:
         connection.close()
+
+
+R11_READY = datetime(2026, 12, 13, 17, 32, 3, tzinfo=UTC)
+R11_REPUBLISHED = datetime(2026, 12, 13, 17, 59, 11, tzinfo=UTC)
+
+
+class _SwitchOn:
+    async def read(self) -> bool:
+        return True
+
+    async def write(self, value: bool) -> None:
+        return None
+
+
+async def _r11_rig(tmp_path: Path):
+    """A v1 rollover from the predecessor's own root, as 2026-12-13 17:32: `ready` at 17:32:03,
+    a predecessor whose pane never reads idle, and the owner's book both surfaces press."""
+    from remote_agents.application.rollover_book import RolloverBook
+    from remote_agents.application.rollover_destinations import RolloverDestinations
+
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    store = SQLiteSessionStore(connection)
+    rollovers = SQLiteRolloverStore(connection)
+    terminal = SwitchTerminal()
+    terminal.idle = False
+    service = SessionService(store, terminal)
+    predecessor = (await service.launch(LaunchCommand(PROJECT, CLAUDE, "source"))).record
+    envelopes = Envelopes()
+    ready = HandoffEnvelope(
+        HandoffEvent.READY, HANDOFF, str(predecessor.session_id), R11_READY, "/abs/plan.md", None
+    )
+    envelopes.files.append(ready)
+
+    async def branch(root: Path) -> str:
+        return "main"
+
+    clock = [R11_READY]
+    rollover_pass = _pass(
+        rollovers,
+        envelopes,
+        service,
+        terminal,
+        clock,
+        destinations=RolloverDestinations({PROJECT: ROOT}, branch),
+    )
+    book = RolloverBook(rollovers, rollable=frozenset({CLAUDE}), now=lambda: clock[0])
+    return (
+        connection,
+        service,
+        rollovers,
+        envelopes,
+        rollover_pass,
+        predecessor,
+        terminal,
+        book,
+        clock,
+        ready,
+    )
+
+
+async def _passes_until(rollover_pass, rollovers, clock, states, *, step=timedelta(minutes=1)):
+    for _ in range(60):
+        await rollover_pass.run_once()
+        rows = rollovers._select("1 = 1", ())
+        if rows and rows[-1].state in states:
+            return rows[-1]
+        clock[0] += step
+    raise AssertionError(f"never reached {states}: {rows}")
+
+
+async def test_R11_retry_unspent_handoff(tmp_path: Path) -> None:
+    """2026-12-13 17:32: no successor ever started, so nobody answered the handoff. Its `ready`
+    survives the failure and a re-publish of it, and one press runs it again for the same id."""
+    from remote_agents.application.session_actions import RETRY_ROLLOVER, rollover_outcome
+
+    (
+        _c,
+        service,
+        rollovers,
+        envelopes,
+        rollover_pass,
+        predecessor,
+        terminal,
+        book,
+        clock,
+        ready,
+    ) = await _r11_rig(tmp_path)
+    failed = await _passes_until(rollover_pass, rollovers, clock, {RolloverState.FAILED})
+    assert (failed.failure_code, failed.successor_session_id) == ("predecessor-not-idle", None)
+    assert ready in envelopes.files, "an unspent handoff's ready survives its failure"
+
+    # 17:59:11: the owner re-published the same file; the service deleted it within 15 s.
+    clock[0] = R11_REPUBLISHED
+    envelopes.files = [ready]
+    for _ in range(3):
+        await rollover_pass.run_once()
+        clock[0] += timedelta(seconds=5)
+    assert ready in envelopes.files, "a re-published unspent ready is never deleted"
+    assert [r.state for r in rollovers._select("1 = 1", ())] == [RolloverState.FAILED]
+
+    record = await service._store.get(predecessor.session_id)
+    assert RETRY_ROLLOVER in await book.offered(record, _SwitchOn())
+    said = await book.press(RETRY_ROLLOVER, record, _SwitchOn())
+    assert said == rollover_outcome(RETRY_ROLLOVER, done=True)
+
+    terminal.idle = True
+    row = await _passes_until(rollover_pass, rollovers, clock, {RolloverState.ADOPTING})
+    assert row.handoff_id == HANDOFF and row.id == failed.id
+    successors = [
+        s for s in await service.list_sessions() if s.session_id != predecessor.session_id
+    ]
+    assert [s.session_id for s in successors] == [row.successor_session_id], "one successor"
+    done = await _accepted(rollovers, envelopes, rollover_pass, row)
+    assert done.state is RolloverState.COMPLETED, (done.state, done.failure_code)
+
+
+@pytest.mark.parametrize("outcome", ["accepted", "failed"])
+async def test_R11_a_spent_handoff_offers_no_retry_and_says_so(
+    tmp_path: Path, outcome: str
+) -> None:
+    """The writer allows one outcome per id, so a handoff any session answered is spent: no
+    retry, its envelopes go as before, and the row names the code."""
+    from remote_agents.application.session_actions import RETRY_ROLLOVER
+    from remote_agents.application.session_views import rollover_marks, rollover_note
+
+    (
+        _c,
+        service,
+        rollovers,
+        envelopes,
+        rollover_pass,
+        predecessor,
+        terminal,
+        book,
+        clock,
+        ready,
+    ) = await _r11_rig(tmp_path)
+    terminal.idle = True
+    row = await _passes_until(rollover_pass, rollovers, clock, {RolloverState.ADOPTING})
+    if outcome == "failed":
+        envelopes.files.append(
+            HandoffEnvelope(
+                HandoffEvent.FAILED,
+                HANDOFF,
+                str(row.successor_session_id),
+                clock[0],
+                "/abs/plan.md",
+                "plan-missing",
+            )
+        )
+        code = "plan-missing"
+    else:
+        # Another session took the id first: this rollover times out, and the id is spent.
+        envelopes.files.append(
+            HandoffEnvelope(
+                HandoffEvent.ACCEPTED, HANDOFF, "elsewhere", clock[0], "/abs/plan.md", None
+            )
+        )
+        code = "accepted"
+    failed = await _passes_until(
+        rollover_pass, rollovers, clock, {RolloverState.FAILED}, step=timedelta(minutes=5)
+    )
+
+    record = await service._store.get(predecessor.session_id)
+    assert RETRY_ROLLOVER not in await book.offered(record, _SwitchOn()), "red if it is offered"
+    assert not [e for e in envelopes.files if e.handoff_id == HANDOFF], "spent envelopes go"
+    marks = await rollover_marks(book, [record])
+    note = rollover_note(marks[str(record.session_id)]) or ""
+    assert f"handoff spent: {code}" in note, (failed.failure_code, note)
+
+
+async def test_R11_a_later_handoff_of_a_held_session_waits_for_the_owner(tmp_path: Path) -> None:
+    """The session a failed rollover holds writes a later `ready` (this session, 2026-12-19
+    20:20:47). It used to vanish after 5 minutes; it now waits, the row says so, and Rollover
+    now starts it at once."""
+    from remote_agents.application.session_actions import RETRY_ROLLOVER, ROLLOVER
+    from remote_agents.application.session_views import rollover_marks, rollover_note
+
+    (
+        _c,
+        service,
+        rollovers,
+        envelopes,
+        rollover_pass,
+        predecessor,
+        terminal,
+        book,
+        clock,
+        ready,
+    ) = await _r11_rig(tmp_path)
+    failed = await _passes_until(rollover_pass, rollovers, clock, {RolloverState.FAILED})
+    later = HandoffEnvelope(
+        HandoffEvent.READY,
+        "h-feedfacefeedfacefeed",
+        str(predecessor.session_id),
+        clock[0] + timedelta(minutes=1),
+        "/abs/plan.md",
+        None,
+    )
+    clock[0] += timedelta(minutes=1)
+    envelopes.files.append(later)
+    for _ in range(4):
+        await rollover_pass.run_once()
+        clock[0] += timedelta(minutes=5)
+
+    assert later in envelopes.files, "a held session's later ready waits for the owner"
+    assert ready not in envelopes.files, "the older handoff it supersedes goes"
+    assert [r.state for r in rollovers._select("1 = 1", ())] == [RolloverState.FAILED]
+    record = await service._store.get(predecessor.session_id)
+    offered = await book.offered(record, _SwitchOn())
+    assert RETRY_ROLLOVER not in offered and ROLLOVER in offered, offered
+    note = rollover_note((await rollover_marks(book, [record]))[str(record.session_id)]) or ""
+    assert "a later handoff waits" in note, note
+
+    await book.press(ROLLOVER, record, _SwitchOn())
+    terminal.idle = True
+    row = await _passes_until(rollover_pass, rollovers, clock, {RolloverState.ADOPTING})
+    assert row.handoff_id == later.handoff_id and row.id != failed.id

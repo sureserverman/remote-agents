@@ -74,6 +74,7 @@ from remote_agents.application.session_actions import (
     NOTE_ROLLOVER,
     RECONNECT_LABEL,
     REMOTE_CONTROL_LABELS,
+    RETRY_ROLLOVER,
     ROLLOVER,
     ROLLOVER_ACTION_LABELS,
     InterruptOutcome,
@@ -300,13 +301,14 @@ _ROLLOVER_CALLBACKS: dict[str, str] = {
     ROLLOVER: "session.rollover",
     NOTE_ROLLOVER: "session.rollover.note",
     CANCEL_ROLLOVER: "session.rollover.cancel",
+    RETRY_ROLLOVER: "session.rollover.retry",
 }
 """The press each shared rollover action rides on (DEC-046). Under `session.` so the marker
 stays on the sessions tab, as every other press about one session does."""
 
 _ROLLOVER_OF_CALLBACK = {callback: action for action, callback in _ROLLOVER_CALLBACKS.items()}
 
-_ROLLOVER_MUTATIONS = frozenset({ROLLOVER, NOTE_ROLLOVER})
+_ROLLOVER_MUTATIONS = frozenset({ROLLOVER, NOTE_ROLLOVER, RETRY_ROLLOVER})
 """The rollover presses claimed once: each writes a request that later types, launches and
 stops sessions unattended. A cancel is not, for `session.unqueue`'s reason."""
 

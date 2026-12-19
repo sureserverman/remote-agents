@@ -318,3 +318,132 @@ async def test_R10_an_owner_cancel_that_loses_the_race_to_ready_still_cancels(
 
     assert await book.cancel_for_owner(session, "owner stopped the session") is True
     assert (await store.get(requested.id)).state is RolloverState.CANCELLED
+
+
+# R11: Retry rollover runs a failed rollover again from a handoff no session answered ------
+
+
+class _Switch:
+    def __init__(self, on: bool = True) -> None:
+        self.on = on
+
+    async def read(self) -> bool:
+        return self.on
+
+    async def write(self, value: bool) -> None:
+        self.on = value
+
+
+async def _failed(store: SQLiteRolloverStore, session: SessionId, *notes: str):
+    from remote_agents.ports.rollover_store import HANDOFF_KEPT
+
+    opened = await store.open_for_ready(
+        session, HANDOFF, project_id=PROJECT, profile_id=CLAUDE, plan=None, at=NOW
+    )
+    assert opened is not None
+    failed = await store.advance(
+        opened.id, RolloverState.FAILED, at=NOW, failure_code="predecessor-not-idle"
+    )
+    for note in notes or (HANDOFF_KEPT,):
+        await store.note(failed.id, note, at=NOW)
+    return failed
+
+
+def _running(session: SessionId):
+    from remote_agents.domain.models import SessionDisplayIdentity, SessionRecord, SessionState
+
+    return SessionRecord(
+        session,
+        PROJECT,
+        CLAUDE,
+        SessionDisplayIdentity("remote-agents", "claude", "regular", 1),
+        SessionState.RUNNING,
+        NOW,
+    )
+
+
+async def test_R11_a_kept_handoff_is_retried_once_back_to_handoff_ready(
+    store: SQLiteRolloverStore,
+) -> None:
+    from remote_agents.application.session_actions import RETRY_ROLLOVER, rollover_outcome
+    from remote_agents.ports.rollover_store import OWNER_RETRIED, attempts
+
+    book = RolloverBook(store, rollable=frozenset({CLAUDE}), now=lambda: NOW)
+    session = SessionId.new()
+    failed = await _failed(store, session)
+    record = _running(session)
+
+    assert (await book.offered(record, _Switch()))[0] == RETRY_ROLLOVER
+    assert await book.press(RETRY_ROLLOVER, record, _Switch()) == rollover_outcome(
+        RETRY_ROLLOVER, done=True
+    )
+    again = await store.get(failed.id)
+    assert (again.state, again.failure_code, again.successor_session_id) == (
+        RolloverState.HANDOFF_READY,
+        None,
+        None,
+    )
+    events = await store.events(failed.id)
+    assert events[-1].detail == OWNER_RETRIED and attempts(events) == 1
+    assert RETRY_ROLLOVER not in await book.offered(record, _Switch()), "it is open now"
+    assert await book.press(RETRY_ROLLOVER, record, _Switch()) == rollover_outcome(
+        RETRY_ROLLOVER, done=False
+    )
+
+
+@pytest.mark.parametrize(
+    "why",
+    ["spent", "waits", "not kept", "switch off", "stopped", "another open"],
+)
+async def test_R11_retry_is_neither_offered_nor_run_when_it_must_not_be(
+    store: SQLiteRolloverStore, why: str
+) -> None:
+    from dataclasses import replace
+
+    from remote_agents.application.session_actions import RETRY_ROLLOVER, rollover_outcome
+    from remote_agents.domain.models import SessionState
+    from remote_agents.ports.rollover_store import HANDOFF_KEPT, HANDOFF_SPENT, HANDOFF_WAITS
+
+    book = RolloverBook(store, rollable=frozenset({CLAUDE}), now=lambda: NOW)
+    session = SessionId.new()
+    notes = {
+        "spent": (HANDOFF_KEPT, HANDOFF_SPENT + "accepted"),
+        "waits": (HANDOFF_KEPT, HANDOFF_WAITS + "h-feedfacefeedfacefeed"),
+        "not kept": ("restart: give up",),
+    }.get(why, (HANDOFF_KEPT,))
+    failed = await _failed(store, session, *notes)
+    record = _running(session)
+    switch = _Switch(on=why != "switch off")
+    if why == "stopped":
+        record = replace(record, state=SessionState.PRESERVED)
+    if why == "another open":
+        assert await book.request(session, project_id=PROJECT, profile_id=CLAUDE)
+
+    assert RETRY_ROLLOVER not in await book.offered(record, switch)
+    said = await book.press(RETRY_ROLLOVER, record, switch)
+    assert said == rollover_outcome(RETRY_ROLLOVER, done=False)
+    assert (await store.get(failed.id)).state is RolloverState.FAILED
+
+
+async def test_R11_the_store_retries_only_a_failed_workflow_rollover(
+    store: SQLiteRolloverStore,
+) -> None:
+    session = SessionId.new()
+    opened = await store.open_for_ready(
+        session, HANDOFF, project_id=PROJECT, profile_id=CLAUDE, plan=None, at=NOW
+    )
+    assert opened is not None
+    assert await store.retry(opened.id, at=NOW) is None, "an open one is not retried"
+    note = await store.request(
+        SessionId.new(), project_id=PROJECT, profile_id=CLAUDE, at=NOW, kind=_note_kind()
+    )
+    assert note is not None
+    await store.advance(note.id, RolloverState.FAILED, at=NOW, failure_code="note-unwritten")
+    assert await store.retry(note.id, at=NOW) is None, "a note rollover is not retried"
+    assert await store.retry("no-such-rollover", at=NOW) is None
+
+
+def _note_kind():
+    from remote_agents.domain.rollover import RolloverKind
+
+    return RolloverKind.NOTE

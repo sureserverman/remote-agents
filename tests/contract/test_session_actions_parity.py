@@ -647,6 +647,7 @@ async def _telegram_press(record, book, switch_on, action: str) -> tuple[str, li
         ROLLOVER: "session.rollover",
         NOTE_ROLLOVER: "session.rollover.note",
         CANCEL_ROLLOVER: "session.rollover.cancel",
+        "retry-rollover": "session.rollover.retry",
     }[action]
     token = (
         tokens[0] if tokens else boundary._callback(callback, str(record.session_id), mutation=True)
@@ -948,5 +949,70 @@ async def test_R10_an_owner_stop_cancels_the_open_rollover_on_both_surfaces(
         assert "owner stopped the session" in details, (surface_name, details)
         (after,) = [s for s in await service.list_sessions() if s.session_id == record.session_id]
         assert after.state is not SessionState.RUNNING, f"{surface_name}: the stop did not run"
+    finally:
+        connection.close()
+
+
+# R11: Retry rollover on both surfaces -----------------------------------------------------
+
+
+async def _failed_book(tmp_path, record: SessionRecord, *notes: str):
+    from remote_agents.ports.rollover_store import HANDOFF_KEPT
+
+    book, connection = await _book_with(tmp_path, record, None)
+    store = book._store
+    opened = await store.open_for_ready(
+        record.session_id,
+        _HANDOFF,
+        project_id=record.project_id,
+        profile_id=record.profile_id,
+        plan=None,
+        at=datetime.now(UTC),
+    )
+    failed = await store.advance(
+        opened.id,
+        RolloverState.FAILED,
+        at=datetime.now(UTC),
+        failure_code="predecessor-not-idle",
+    )
+    for note in (HANDOFF_KEPT, *notes):
+        await store.note(failed.id, note, at=datetime.now(UTC))
+    return book, connection
+
+
+@pytest.mark.parametrize("surface_name,render", ROLLOVER_SURFACES)
+@pytest.mark.parametrize("spent", [None, "accepted", "plan-missing"])
+async def test_R11_both_surfaces_offer_retry_only_for_an_unspent_handoff(
+    tmp_path, surface_name, render, spent
+) -> None:
+    from remote_agents.application.session_actions import RETRY_ROLLOVER
+    from remote_agents.ports.rollover_store import HANDOFF_SPENT
+
+    record = _rollover_record(SessionState.RUNNING, "claude")
+    notes = () if spent is None else (HANDOFF_SPENT + spent,)
+    book, connection = await _failed_book(tmp_path, record, *notes)
+    try:
+        rendered = await render(record, book, True)
+    finally:
+        connection.close()
+    if spent is None:
+        assert rendered == {RETRY_ROLLOVER, ROLLOVER, NOTE_ROLLOVER}, surface_name
+    else:
+        assert RETRY_ROLLOVER not in rendered, f"{surface_name} offered a spent handoff ({spent})"
+
+
+@pytest.mark.parametrize("surface_name,press", PRESS_SURFACES)
+async def test_R11_retry_reopens_the_one_failed_rollover_and_stops_nothing(
+    tmp_path, surface_name, press
+) -> None:
+    from remote_agents.application.session_actions import RETRY_ROLLOVER
+
+    record = _rollover_record(SessionState.RUNNING, "claude")
+    book, connection = await _failed_book(tmp_path, record)
+    try:
+        said, acted = await press(record, book, True, RETRY_ROLLOVER)
+        assert _rollover_rows(connection) == ["handoff_ready"], surface_name
+        assert acted == [], f"{surface_name} acted on the session: {acted}"
+        assert rollover_outcome(RETRY_ROLLOVER, done=True) in said, (surface_name, said)
     finally:
         connection.close()

@@ -61,7 +61,10 @@ from remote_agents.ports.rollover_store import (
     TRUSTED_WAITING,
     Rollover,
     RolloverEvent,
+    handoff_spent,
+    handoff_waits,
     held_until,
+    retryable,
 )
 from remote_agents.ports.schedules import Once, Repeat, Schedule, When
 
@@ -314,6 +317,18 @@ def _rollover_failure_reason(code: str, detail: str | None = None) -> str:
     return f"{words} ({detail})"
 
 
+def _handoff_left(rollover: Rollover, events: Sequence[RolloverEvent]) -> str | None:
+    """What a failed workflow rollover left of its handoff, and the press that uses it (R11)."""
+    spent = handoff_spent(events)
+    if spent is not None:
+        return f"handoff spent: {spent}"
+    if handoff_waits(events) is not None:
+        return "a later handoff waits · Rollover now starts it"
+    if retryable(rollover, events):
+        return "handoff kept · Retry rollover runs it again"
+    return None
+
+
 _ROLLOVER_FAILURE_WORDS = {
     "successor-untrusted": "folder trust timed out",
     "successor-failed": "successor exited before acceptance",
@@ -417,6 +432,11 @@ async def rollover_marks(
                 holds[key] = "rollover held · original destination needs owner resolution"
             if state in {RolloverState.FAILED, RolloverState.STOP_FAILED} and latest.failure_code:
                 failures[key] = _rollover_failure_reason(latest.failure_code, latest.failure_detail)
+            left = (
+                _handoff_left(latest, history(latest.id)) if state is RolloverState.FAILED else None
+            )
+            if left is not None:
+                failures[key] = " · ".join(filter(None, (failures.get(key), left)))
         if (
             state is RolloverState.REQUESTED
             and latest is not None

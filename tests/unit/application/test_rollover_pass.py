@@ -196,7 +196,8 @@ class Rig:
 
     async def launch(self, command: LaunchCommand) -> object:
         self.launches.append(command)
-        persisted = self._persisted(handoff_id=command.idempotency_key.removeprefix("rollover:"))
+        key = command.idempotency_key.removeprefix("rollover:").split(":retry-")[0]
+        persisted = self._persisted(handoff_id=key)
         if persisted is None or persisted.state is not RolloverState.SUCCESSOR_STARTING:
             self.out_of_order.append("launch")
         if self.launch_error is not None:
@@ -606,7 +607,15 @@ async def test_every_failure_leaves_the_predecessor_unstopped(rig: Rig, case: st
     assert all(session != rig.predecessor for session, _ in rig.sends), "nothing typed into it"
     assert rig.sessions[rig.predecessor].state in (SessionState.RUNNING, SessionState.PRESERVED)
     assert len(rig.launches) <= 1
-    assert HANDOFF not in {e.handoff_id for e in rig.envelopes.files}
+    from remote_agents.ports.rollover_store import handoff_spent, retryable
+
+    events = await rig.store.events(rollover.id)
+    left = {e.event for e in rig.envelopes.files if e.handoff_id == HANDOFF}
+    if retryable(rollover, events):
+        # R11: no session answered it, so its `ready` waits for the owner's Retry rollover.
+        assert left == {HandoffEvent.READY} and handoff_spent(events) is None, (left, events)
+    else:
+        assert left == set(), "a spent or vanished handoff leaves nothing"
 
 
 async def test_a_stop_that_does_not_verify_is_stop_failed_with_its_cause(rig: Rig) -> None:
@@ -1887,3 +1896,25 @@ async def test_R10_an_owner_stop_while_the_successor_waits_on_trust_is_named(rig
     assert (rollover.state, rollover.failure_code) == (RolloverState.FAILED, "predecessor-gone")
     assert "owner stopped the session" in (rollover.failure_detail or ""), rollover.failure_detail
     assert rig.sends == [], "the template never goes in"
+
+
+async def test_R11_a_retry_launches_under_a_key_of_its_own(rig: Rig) -> None:
+    """The first attempt launched a successor that never answered: its key is claimed for good
+    (DEC-114), so the owner's retry launches under `:retry-1`, and the pass types its new one."""
+    rig.ready()
+    await _adoption_timeout(rig)
+    await rig.run(passes=2)
+    failed = await rig.rollover()
+    assert (failed.state, failed.failure_code) == (RolloverState.FAILED, "adoption-timeout")
+
+    assert await rig.store.retry(failed.id, at=NOW) is not None
+    await rig.run(passes=2)
+
+    assert [c.idempotency_key for c in rig.launches] == [
+        f"rollover:{HANDOFF}",
+        f"rollover:{HANDOFF}:retry-1",
+    ]
+    again = await rig.rollover()
+    assert again.state is RolloverState.ADOPTING and again.successor_session_id is not None
+    assert again.successor_session_id != failed.successor_session_id
+    assert rig.out_of_order == []

@@ -148,15 +148,27 @@ qualification remains an independent final gate.
      Restart after accepted-state persistence completes that ordering without relaunching.
   An owner's Stop or Force stop on the predecessor, on either surface, first ends an open
   rollover that has not started a successor (requested, or `ready` read) as cancelled, its
-  cause "owner stopped the session", and then stops; the pass never fails it
-  `predecessor-gone`. From a starting successor on, the pass owns the rollover.
+  cause "owner stopped the session", and both surfaces say so beside the stop's own result;
+  Fresh does the same ("owner pressed Fresh") before it launches or finds its replacement and
+  again before it closes the original. From a starting successor on, the pass owns the
+  rollover and the cause is only noted: it completes over the stopped predecessor, or, while
+  its successor still waits on folder trust, fails `predecessor-gone` naming the owner.
+  A failed rollover whose handoff no session answered keeps its `ready` (history "handoff
+  kept for a retry"), and a re-published copy of it is left alone. Both surfaces then offer
+  **Retry rollover** (switch on, session running, nothing open): the press moves that same
+  row back to handoff-ready ("owner retried"), and the pass launches one fresh successor for
+  the same handoff id under the launch key `rollover:<id>:retry-<n>`. A handoff any session
+  answered is spent ("handoff spent: <code>"), offers no retry, and its envelopes go. A later
+  `ready` of a running predecessor that failure holds waits instead of expiring ("a later
+  handoff waits: <id>"), replacing the failed one's; Rollover now starts it at once.
 - **Postconditions:** At most one successor belongs to the selected destination project,
   folder and inherited preset. Both session surfaces retain source-to-destination lineage
   and a meaningful hold/failure reason. An unsuccessful adoption preserves the predecessor.
 - **Side effects:** Additive routing/session metadata, one owned pane, bounded handoff
   files and accepted-before-stop lifecycle events.
 - **Invariants:** No prose-based destination guessing, raw launch arguments, daemon-starter
-  fallback, force stop or automatic trust approval. Uncertainty never authorizes a second launch.
+  fallback, force stop or automatic trust approval. Uncertainty never authorizes a second launch;
+  only the owner's Retry rollover relaunches a handoff, and only one no session answered.
 - **Last verified:** 2026-10-29 against RA `902f2a9a` and writer `0f8af59`:
   16 composed source cases and the wrong-project mutation (six expected failures).
   Native five-project/identity/adoption/restart qualification remains open.

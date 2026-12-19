@@ -23,6 +23,7 @@ from remote_agents.domain.rollover import (
     is_legal,
 )
 from remote_agents.ports.rollover_store import (
+    OWNER_RETRIED,
     REQUEST_WRITTEN,
     TRUST_HOLD,
     IllegalRolloverMove,
@@ -39,7 +40,8 @@ _COLUMNS = (
 _OPEN = "state NOT IN ({})".format(", ".join(f"'{state.value}'" for state in sorted(TERMINAL)))
 _HOLDING = (RolloverState.FAILED, RolloverState.STOP_FAILED, RolloverState.WORKFLOW_FINISHED)
 """A failed or finished workflow opens no more from a `ready` until the owner asks. A
-leftover ready cannot launch after workflow completion; failures retain DEC-115's hold."""
+leftover ready cannot launch after workflow completion; failures retain DEC-115's hold. The
+owner asks with Rollover now, or with Retry rollover (`retry`, R11) for a kept handoff."""
 _REQUEST_WRITTEN = REQUEST_WRITTEN
 
 
@@ -332,6 +334,46 @@ class SQLiteRolloverStore:
             params,
         ).fetchone()
         return None if row is None else _rollover(row)
+
+    async def retry(self, rollover_id: str, *, at: datetime) -> Rollover | None:
+        current = await self.get(rollover_id)
+        if (
+            current is None
+            or current.state is not RolloverState.FAILED
+            or current.kind is not RolloverKind.WORKFLOW
+            or current.handoff_id is None
+        ):
+            return None
+        stamp = _stored(at)
+        try:
+            with self._connection:
+                # The one move out of FAILED, made only by the owner's press: past `is_legal`,
+                # which keeps FAILED terminal for the pass. The predecessor's one open rollover
+                # (`rollovers_one_open`) refuses it while another is open.
+                cursor = self._connection.execute(
+                    "UPDATE rollovers SET state = ?, updated_at = ?, successor_session_id = NULL,"
+                    " failure_code = NULL, failure_detail = NULL"
+                    " WHERE rollover_id = ? AND state = ?",
+                    (
+                        RolloverState.HANDOFF_READY.value,
+                        stamp,
+                        rollover_id,
+                        RolloverState.FAILED.value,
+                    ),
+                )
+                if cursor.rowcount != 1:
+                    return None
+                self._append(
+                    rollover_id,
+                    RolloverState.FAILED,
+                    RolloverState.HANDOFF_READY,
+                    None,
+                    OWNER_RETRIED,
+                    stamp,
+                )
+        except sqlite3.IntegrityError:
+            return None
+        return await self.get(rollover_id)
 
     def _own(self, row: Rollover, predecessor: SessionId, project_id: ProjectId) -> Rollover | None:
         """The row for a handoff id, only when it is this predecessor's in this project: an id

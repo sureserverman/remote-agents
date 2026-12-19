@@ -17,6 +17,7 @@ from remote_agents.application.session_actions import (
     CANCEL_ROLLOVER,
     NOTE_ROLLOVER,
     NOTE_ROLLOVER_UNAVAILABLE,
+    RETRY_ROLLOVER,
     ROLLOVER,
     ROLLOVER_UNAVAILABLE,
     rollover_actions,
@@ -30,6 +31,7 @@ from remote_agents.ports.rollover_store import (
     Rollover,
     RolloverEvent,
     RolloverStore,
+    retryable,
 )
 
 
@@ -93,7 +95,15 @@ class RolloverBook:
             switch_on=await _switch_on(switch),
             open_state=None if rollover is None else rollover.state,
             note_rollable=self._note_rollable,
+            retryable=rollover is None and await self._retryable(record.session_id) is not None,
         )
+
+    async def _retryable(self, session_id: SessionId) -> Rollover | None:
+        """`session_id`'s failed rollover the owner may run again from its own handoff (R11)."""
+        latest = await self._store.latest_for(session_id)
+        if latest is None or not retryable(latest, await self._store.events(latest.id)):
+            return None
+        return latest
 
     async def press(
         self, action: str, record: SessionRecord, switch: RolloverSettingPort | None
@@ -136,6 +146,22 @@ class RolloverBook:
             return rollover_outcome(NOTE_ROLLOVER, done=asked is not None)
         if action == CANCEL_ROLLOVER:
             return rollover_outcome(CANCEL_ROLLOVER, done=await self.cancel(record.session_id))
+        if action == RETRY_ROLLOVER:
+            # Re-checked at the press (DEC-007): a button drawn before the switch went off, the
+            # session stopped, or its handoff was answered or replaced, runs nothing.
+            failed = await self._retryable(record.session_id)
+            if RETRY_ROLLOVER not in rollover_actions(
+                record.state,
+                record.profile_id,
+                self._rollable,
+                switch_on=await _switch_on(switch),
+                open_state=None,
+                retryable=failed is not None,
+            ):
+                return rollover_outcome(RETRY_ROLLOVER, done=False)
+            assert failed is not None
+            retried = await self._store.retry(failed.id, at=self._now())
+            return rollover_outcome(RETRY_ROLLOVER, done=retried is not None)
         raise ValueError(f"not a rollover action: {action!r}")
 
     async def request(
