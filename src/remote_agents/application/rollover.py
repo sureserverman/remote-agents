@@ -1727,6 +1727,10 @@ class RolloverPass:
                             predecessor.profile_id,
                             only_if_idle=True,
                             turn_ended_at=await self._turn_ended_after_ready(rollover),
+                            # A workflow's successor accepted the handoff: work the predecessor
+                            # left running is a leftover (R9). A note rollover's predecessor may
+                            # run what the owner started, so its question stays the owner's.
+                            answer_exit_tasks=rollover.kind is RolloverKind.WORKFLOW,
                         )
                     )
                 except Exception as error:

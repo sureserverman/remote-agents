@@ -269,3 +269,142 @@ def test_R8_a_draft_under_a_busy_line_is_never_typed_into(screen: str) -> None:
     )
     assert pane.keys == []
     assert observation.detail == NOT_IDLE
+
+
+# -- R9: `/exit` with background work raises Claude's exit dialog ----------------------------
+
+_FIXTURES = Path(__file__).resolve().parents[3] / "fixtures/panes/claude"
+#: Captured from Claude Code 2.1.353 on a private tmux socket, 2026-12-19: `! sleep 1800`
+#: backgrounded with Ctrl+B twice, then `/exit` Enter. Enter on its first choice ended the
+#: program and the shell (Sub-plan 3 Stage 2 premise 1).
+_EXIT_DIALOG = (_FIXTURES / "dialog_exit_background_task.txt").read_text(encoding="utf-8")
+
+
+def _exit_pane(after_exit: str):
+    """A Claude pane that reads idle until `/exit Enter` lands, then shows `after_exit`, and
+    exits once a third key is sent onto it -- as the real one did on "Exit and stop tasks"."""
+    from .test_send_prompt import PromptPane
+
+    idle = (_FIXTURES / "idle.txt").read_text(encoding="utf-8")
+
+    class Pane(PromptPane):
+        def _line(self) -> str:
+            self._dead = len(self.keys) >= 3
+            return super()._line()
+
+        async def run(self, *argv: str) -> str:
+            if "capture-pane" in argv:
+                self.calls.append(argv)
+                return after_exit if self.keys[:2] == ["/exit", "Enter"] else idle
+            return await super().run(*argv)
+
+    return Pane([idle])
+
+
+def test_R9_the_rollover_s_stop_answers_the_exit_dialog_with_exit_and_stop_tasks() -> None:
+    pane = _exit_pane(_EXIT_DIALOG)
+
+    observation = asyncio.run(
+        _composed_terminal(pane).graceful_stop(
+            pane.session_id, _PROFILE, only_if_idle=True, answer_exit_tasks=True
+        )
+    )
+
+    assert pane.keys == ["/exit", "Enter", "Enter"], "Enter on its first choice, once"
+    assert observation.preserved
+
+
+@pytest.mark.parametrize(
+    "stop",
+    [{}, {"only_if_idle": True}],
+    ids=["the owner's Stop", "the owner's Fresh"],
+)
+def test_R9_an_owner_s_stop_leaves_the_exit_dialog_to_the_owner(stop: dict) -> None:
+    from remote_agents.ports.terminal import GRACEFUL_TIMEOUT
+
+    pane = _exit_pane(_EXIT_DIALOG)
+
+    observation = asyncio.run(
+        _composed_terminal(pane).graceful_stop(pane.session_id, _PROFILE, **stop)
+    )
+
+    assert pane.keys == ["/exit", "Enter"], "the owner's background work is the owner's"
+    assert not observation.preserved
+    assert observation.detail == GRACEFUL_TIMEOUT
+
+
+def _cursor_on_stay() -> str:
+    return _EXIT_DIALOG.replace("❯ 1. Exit and stop tasks", "  1. Exit and stop tasks").replace(
+        "    3. Stay", "  ❯ 3. Stay"
+    )
+
+
+@pytest.mark.parametrize(
+    "screen",
+    ["dialog_approval", "dialog_trust", "dialog_after_pasted_y", "cursor on Stay", "no cursor"],
+)
+def test_R9_no_other_dialog_is_answered(screen: str) -> None:
+    moved = {
+        "cursor on Stay": _cursor_on_stay,
+        # Mid-redraw, no row marked: which choice an Enter takes is unknown.
+        "no cursor": lambda: _EXIT_DIALOG.replace(
+            "❯ 1. Exit and stop tasks", "  1. Exit and stop tasks"
+        ),
+    }
+    after = (
+        moved[screen]()
+        if screen in moved
+        else (_FIXTURES / f"{screen}.txt").read_text(encoding="utf-8")
+    )
+    pane = _exit_pane(after)
+
+    observation = asyncio.run(
+        _composed_terminal(pane).graceful_stop(
+            pane.session_id, _PROFILE, only_if_idle=True, answer_exit_tasks=True
+        )
+    )
+
+    assert pane.keys == ["/exit", "Enter"], screen
+    assert not observation.preserved
+
+
+def test_R9_a_question_gone_by_the_time_the_lock_is_held_gets_no_key() -> None:
+    """The owner, attached, answered "Stay" between the look and the lock: the composer is
+    back, and the stop's Enter must not land on it."""
+    from .test_send_prompt import PromptPane
+
+    idle = (_FIXTURES / "idle.txt").read_text(encoding="utf-8")
+
+    class Pane(PromptPane):
+        looks = 0
+
+        async def run(self, *argv: str) -> str:
+            if "capture-pane" in argv and self.keys[:2] == ["/exit", "Enter"]:
+                self.calls.append(argv)
+                Pane.looks += 1
+                return _EXIT_DIALOG if Pane.looks == 1 else idle
+            return await super().run(*argv)
+
+    pane = Pane([idle])
+
+    asyncio.run(
+        _composed_terminal(pane).graceful_stop(
+            pane.session_id, _PROFILE, only_if_idle=True, answer_exit_tasks=True
+        )
+    )
+
+    assert pane.keys == ["/exit", "Enter"]
+
+
+@pytest.mark.parametrize("stop", [{}, {"only_if_idle": True}], ids=["Stop", "Fresh"])
+def test_R9_a_stop_pressed_onto_the_question_types_nothing(stop: dict) -> None:
+    """The question already up (the owner typed `/exit` themselves): it is a dialog, so no
+    stop's `Enter` confirms "Exit and stop tasks" for the owner (DEC-099)."""
+    pane = _claude_pane("dialog_exit_background_task")
+
+    observation = asyncio.run(
+        _composed_terminal(pane).graceful_stop(pane.session_id, _PROFILE, **stop)
+    )
+
+    assert pane.keys == []
+    assert not observation.preserved

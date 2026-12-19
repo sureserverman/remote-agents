@@ -137,6 +137,20 @@ one from column 1 above and below its composer). Anchored as `HORIZONTAL_RULE` i
 
 
 @dataclass(frozen=True, slots=True)
+class ExitTasks:
+    """The agent's question at its exit when background work is still running, and the keys that
+    answer it by ending that work with the agent (R9).
+
+    Only the rollover's stop of an accepted predecessor answers it: that work was left running
+    past `ready` and is a leftover. An owner's Stop or Fresh leaves the question to the owner.
+    `dialog` (multiline) must match the whole question with the cursor resting on the answer
+    `keys` confirm, so a moved cursor or any other dialog is never answered."""
+
+    dialog: str
+    keys: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ComposerScreen:
     """How one agent draws its composer, busy state and dialogs, so a capture can be classified.
 
@@ -262,6 +276,9 @@ class ComposerScreen:
     onto a screen showing this. Grok Build's `Ctrl+D` twice: the first draws
     `Ctrl+d:press again to quit` for under a second (measured 2026-12-07). None for an agent whose
     exit is a command it submits."""
+    exit_tasks: ExitTasks | None = None
+    """The question its exit asks while background work runs, and its answer (`ExitTasks`).
+    None for an agent not measured asking one."""
 
 
 @dataclass(frozen=True, slots=True)

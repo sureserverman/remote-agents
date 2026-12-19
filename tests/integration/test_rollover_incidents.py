@@ -7,6 +7,7 @@ through the real session store and service and reads back what the owner would r
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -17,11 +18,11 @@ from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.tmux.fake import FakeTerminal
-from remote_agents.application.commands import LaunchCommand
+from remote_agents.application.commands import GracefulStopCommand, LaunchCommand
 from remote_agents.application.rollover import RolloverPass
 from remote_agents.application.services import SessionService
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
-from remote_agents.domain.rollover import RolloverState
+from remote_agents.domain.rollover import TERMINAL, RolloverState
 from remote_agents.ports.handoff_envelopes import HandoffEnvelope, HandoffEvent
 from remote_agents.ports.terminal import (
     FOLDER_UNAVAILABLE,
@@ -1221,7 +1222,7 @@ class SwitchTerminal(FakeTerminal):
         return self.idle
 
 
-async def _adopting(tmp_path: Path, branches: dict[str, str]):
+async def _adopting(tmp_path: Path, branches: dict[str, str], terminal=None):
     """A v1 rollover in the predecessor's own root, through the pass to ADOPTING, with the
     destination's branch read from `branches`."""
     from remote_agents.application.rollover_destinations import RolloverDestinations
@@ -1229,7 +1230,7 @@ async def _adopting(tmp_path: Path, branches: dict[str, str]):
     connection = open_database(tmp_path / "sessions.sqlite3")
     store = SQLiteSessionStore(connection)
     rollovers = SQLiteRolloverStore(connection)
-    terminal = SwitchTerminal()
+    terminal = SwitchTerminal() if terminal is None else terminal
     service = SessionService(store, terminal)
     predecessor = (await service.launch(LaunchCommand(PROJECT, CLAUDE, "source"))).record
     envelopes = Envelopes()
@@ -1311,6 +1312,78 @@ async def test_R2_branch_switch_after_accept(tmp_path: Path, busy_at_accept: boo
             s for s in await service.list_sessions() if s.session_id == predecessor.session_id
         )
         assert stopped.state is not SessionState.RUNNING
+    finally:
+        connection.close()
+
+
+class ExitDialogTerminal(SwitchTerminal):
+    """A predecessor that left background work running: its `/exit` raises Claude's exit
+    dialog, and only a stop that answers it ("Exit and stop tasks") ends the pane. Any other
+    stop times out on the dialog, as the 2026-10/11 `graceful_timeout` rollovers did (R9)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.answers: list[bool] = []
+
+    async def graceful_stop(self, session_id, profile_id, **stop):
+        from remote_agents.ports.terminal import GRACEFUL_TIMEOUT, TerminalObservation
+
+        self.answers.append(stop.get("answer_exit_tasks", False))
+        if not self.answers[-1]:
+            return TerminalObservation(
+                session_id, live=True, preserved=False, detail=GRACEFUL_TIMEOUT
+            )
+        return await super().graceful_stop(session_id, profile_id, **stop)
+
+
+async def _accepted(rollovers, envelopes, rollover_pass, row):
+    envelopes.files.append(
+        HandoffEnvelope(
+            HandoffEvent.ACCEPTED, HANDOFF, str(row.successor_session_id), NOW, "/abs/plan.md", None
+        )
+    )
+    for _ in range(4):
+        await rollover_pass.run_once()
+        (row,) = rollovers._select("1 = 1", ())
+        if row.state in TERMINAL:
+            break
+    return row
+
+
+async def test_R9_exit_dialog_answered(tmp_path: Path) -> None:
+    """The handoff procedure lets leftover background work run under a `running:` line, so the
+    accepted predecessor's `/exit` raises "Background work is running" and the stop, never
+    answering it, timed out (`graceful_timeout`, R9). The rollover's own stop answers it."""
+    from remote_agents.domain.models import SessionState
+
+    terminal = ExitDialogTerminal()
+    connection, service, rollovers, envelopes, rollover_pass, predecessor, row, _ = await _adopting(
+        tmp_path, {"now": "main"}, terminal
+    )
+    try:
+        row = await _accepted(rollovers, envelopes, rollover_pass, row)
+
+        assert terminal.answers == [True], "the rollover's stop, and it answers the dialog"
+        assert row.state is RolloverState.COMPLETED, (row.state, row.failure_code)
+        stopped = next(
+            s for s in await service.list_sessions() if s.session_id == predecessor.session_id
+        )
+        assert stopped.state is not SessionState.RUNNING
+    finally:
+        connection.close()
+
+
+async def test_R9_an_owner_stop_does_not_answer_the_exit_dialog(tmp_path: Path) -> None:
+    """The owner's own Stop leaves background work to the owner: no answer is asked for."""
+    terminal = ExitDialogTerminal()
+    connection, service, _, _, _, predecessor, _, _ = await _adopting(
+        tmp_path, {"now": "main"}, terminal
+    )
+    try:
+        with contextlib.suppress(Exception):
+            await service.graceful_stop(GracefulStopCommand(predecessor.session_id, CLAUDE))
+
+        assert terminal.answers == [False]
     finally:
         connection.close()
 

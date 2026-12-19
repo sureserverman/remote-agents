@@ -73,7 +73,7 @@ from remote_agents.ports.agent_server import AgentServerAddress, AgentServers, S
 from remote_agents.ports.hook_review import HookAnswer, HookReview
 from remote_agents.ports.private_directory import open_private_directory
 from remote_agents.ports.prompt_rules import pre_paste_refusal, prompt_text, text_refusal
-from remote_agents.ports.provider_descriptor import ProviderDescriptor, TrustDialog
+from remote_agents.ports.provider_descriptor import ExitTasks, ProviderDescriptor, TrustDialog
 from remote_agents.ports.terminal import (
     AGENT_ASKING,
     COMPOSER_HOLDS_TEXT,
@@ -140,6 +140,9 @@ _REMOTE_CONTROL_REFUSAL_FOR: dict[PaneState, RemoteControlRefusal] = {
 # to think. Shorter than every remote-control wait above because nothing is being started --
 # a keypress is being acknowledged.
 _TRUST_ANSWER_WAIT_SECONDS = 1
+_EXIT_TASKS_LOOK_SECONDS = 0.25
+"""How often a rollover's stop looks for the exit's background-work question (R9) while it
+waits for the pane to end: a capture each time, so not on every 10 ms poll."""
 # How long a declined agent is given to exit on its own before its pane is killed. Longer than
 # the answer wait above because this one is waiting for a *process* to finish, not for a pump
 # to repaint -- an agent told "no" runs its own shutdown. Bounded because the owner asked for
@@ -1059,8 +1062,14 @@ class TmuxTerminal:
         *,
         only_if_idle: bool = False,
         turn_ended_at: datetime | None = None,
+        answer_exit_tasks: bool = False,
     ) -> TerminalObservation:
         """Send a known profile sequence only after rechecking current trusted ownership.
+
+        **`answer_exit_tasks` is the rollover's stop of an accepted predecessor (R9)**: when
+        the exit asks what to do with background work still running (`ExitTasks`), the keys
+        that end it go once, under the key lock, onto a screen still showing that exact
+        question. Any other screen, and every owner's stop, is left as it is.
 
         **`only_if_idle` is the rollover's stop (DEC-115)**: the keys go only onto an idle
         composer, judged under the key lock they are sent under, and a running turn is never
@@ -1231,13 +1240,44 @@ class TmuxTerminal:
                 preserved=False,
                 detail=AGENT_ASKING if asking else COMPOSER_HOLDS_TEXT,
             )
-        deadline = asyncio.get_running_loop().time() + self._startup_timeout
-        while asyncio.get_running_loop().time() < deadline:
+        exit_tasks = (
+            descriptor.composer.exit_tasks
+            if answer_exit_tasks and descriptor is not None and descriptor.composer is not None
+            else None
+        )
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._startup_timeout
+        look_at = loop.time()
+        while loop.time() < deadline:
             observation = await self.inspect(session_id)
             if observation is not None and observation.preserved:
                 return observation
+            if exit_tasks is not None and loop.time() >= look_at:
+                look_at = loop.time() + _EXIT_TASKS_LOOK_SECONDS
+                if await self._answered_exit_tasks(session_id, exit_tasks):
+                    exit_tasks = None
             await asyncio.sleep(0.01)
         return TerminalObservation(session_id, live=True, preserved=False, detail=GRACEFUL_TIMEOUT)
+
+    async def _answered_exit_tasks(self, session_id: SessionId, exit_tasks: ExitTasks) -> bool:
+        """Answer the exit's background-work question if the screen shows it (R9): True once
+        the keys went, False while it is not (yet) drawn. The question is matched again under
+        the key lock the answer is sent under, so a screen that changed in between gets none."""
+        question = re.compile(exit_tasks.dialog, re.MULTILINE)
+
+        def asking(capture: str) -> bool:
+            return question.search(_plain(capture)) is not None
+
+        try:
+            if not asking(await self._gateway.capture(session_id)):
+                return False
+            refused = await self._gateway.send_keys_when(
+                session_id, exit_tasks.keys, asking, between=asking
+            )
+        except (TerminalTargetMissing, RuntimeError, KeysInterrupted, KeysBusy):
+            # The pane went, or the keys could not go: the wait reads which.
+            return False
+        return refused is None
 
     async def _confirmed_exit(
         self,

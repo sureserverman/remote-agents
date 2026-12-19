@@ -140,7 +140,11 @@ qualification remains an independent final gate.
      copy or reinitialize the predecessor's run to establish destination ownership.
   7. Stop the predecessor gracefully only after acceptance and another idle check, read
      as in step 5; the Stop hook's end rides the stop, so the stop's own look under its
-     key lock judges by the same rule.
+     key lock judges by the same rule. When `/exit` then asks what to do with background
+     work still running (Claude's "Background work is running"), this stop answers "Exit and
+     stop tasks", once, under the key lock, onto that exact question with the cursor on that
+     answer: work left running past `ready` is a leftover. A note rollover's stop, and every
+     owner's Stop or Fresh, leaves the question to the owner.
      Restart after accepted-state persistence completes that ordering without relaunching.
 - **Postconditions:** At most one successor belongs to the selected destination project,
   folder and inherited preset. Both session surfaces retain source-to-destination lineage

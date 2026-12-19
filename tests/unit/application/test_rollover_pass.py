@@ -335,7 +335,13 @@ async def test_R8_a_predecessor_whose_hook_ended_its_turn_after_ready_is_stopped
     await rig.run()
 
     assert rig.stops == [
-        GracefulStopCommand(rig.predecessor, CLAUDE, only_if_idle=True, turn_ended_at=ended)
+        GracefulStopCommand(
+            rig.predecessor,
+            CLAUDE,
+            only_if_idle=True,
+            turn_ended_at=ended,
+            answer_exit_tasks=True,
+        )
     ]
     assert (await rig.rollover()).state is RolloverState.COMPLETED
 
@@ -361,7 +367,9 @@ async def test_the_whole_rollover_stops_the_predecessor_only_after_its_successor
     rig.accepted_by(rig.successor)
     await rig.run()
 
-    assert rig.stops == [GracefulStopCommand(rig.predecessor, CLAUDE, only_if_idle=True)]
+    assert rig.stops == [
+        GracefulStopCommand(rig.predecessor, CLAUDE, only_if_idle=True, answer_exit_tasks=True)
+    ]
     rollover = await rig.rollover()
     assert rollover.state is RolloverState.COMPLETED
     assert rollover.successor_session_id == rig.successor
@@ -1452,7 +1460,9 @@ async def test_a_trust_held_successor_is_typed_once_only_after_it_is_trusted(rig
     await rig.run()
 
     assert (await rig.rollover()).state is RolloverState.COMPLETED
-    assert rig.stops == [GracefulStopCommand(rig.predecessor, CLAUDE, only_if_idle=True)]
+    assert rig.stops == [
+        GracefulStopCommand(rig.predecessor, CLAUDE, only_if_idle=True, answer_exit_tasks=True)
+    ]
     assert len(rig.sends) == 1
 
 

@@ -230,6 +230,7 @@ class FakeTerminal:
         *,
         only_if_idle: bool = False,
         turn_ended_at: datetime | None = None,
+        answer_exit_tasks: bool = False,
     ) -> TerminalObservation:
         """End the fake process while retaining its inspectable session.
 

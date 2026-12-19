@@ -1476,6 +1476,7 @@ class SessionService:
                 command.profile_id,
                 only_if_idle=True,
                 turn_ended_at=command.turn_ended_at,
+                answer_exit_tasks=command.answer_exit_tasks,
             )
         else:
             observation = await self._terminal.graceful_stop(command.session_id, command.profile_id)
