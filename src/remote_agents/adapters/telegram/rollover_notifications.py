@@ -141,6 +141,9 @@ def rollover_message(report: RolloverReport, *, project_name: str) -> str:
     code = rollover.failure_code or ""
     if rollover.state is RolloverState.STOP_FAILED:
         why = _WHY_STOP.get(code, escape(code) or "the stop was not confirmed")
+        if rollover.failure_detail:
+            # What the pass saw, stored with the ending (R12).
+            why = f"{why} ({escape(rollover.failure_detail)})"
         kept = "" if code in _STOP_MAY_HAVE_LANDED else "; predecessor preserved"
         return (
             f"Rollover stop failed: {session} — {why}{kept}. Its successor has taken over: "
@@ -150,7 +153,9 @@ def rollover_message(report: RolloverReport, *, project_name: str) -> str:
     asking = rollover.kind is RolloverKind.NOTE and rollover.successor_session_id is None
     words = _WHY_NOTE.get(code) if asking else None
     why = words or _WHY.get(code, escape(code) or "it did not complete")
-    if (code in ("not-typed", "permissions-failed") or words) and rollover.failure_detail:
+    if rollover.failure_detail and code != "successor-untrusted":
+        # What the pass saw, stored with the ending (R12): the code's words say what kind of
+        # failure, the detail which one.
         why = f"{why} ({escape(rollover.failure_detail)})"
     if code == "successor-untrusted" and rollover.failure_detail:
         # Held on a dialog only the owner may answer, which the detail names (BL-146).

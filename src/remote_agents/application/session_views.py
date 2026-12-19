@@ -305,23 +305,28 @@ def _rollover_failure_reason(code: str, detail: str | None = None) -> str:
     if code == "successor-untrusted" and detail:
         # It waited on a dialog only the owner may answer, which `detail` names (BL-146).
         return f"waiting on {detail} timed out"
-    return {
-        "successor-untrusted": "folder trust timed out",
-        "successor-failed": "successor exited before acceptance",
-        "adoption-timeout": "successor did not accept in time",
-        "predecessor-not-idle": "predecessor stayed busy",
-        "branch-mismatch": "destination branch changed",
-        "destination-unregistered": "destination project is not registered",
-        "ambiguous-destination": "destination matches several registrations",
-        "destination-root": "destination checkout is unavailable",
-        "stale-destination": "handoff or destination changed",
-        "id-mismatch": "handoff identity did not match",
-        "request-unanswered": "workflow did not answer the request in time",
-        "request-lost": "workflow request is no longer present",
-        "note-unwritten": "no handoff note was written in time",
-        "note-refused": "the handoff note was not a plain file",
-        "request-stale": "the press or its note went stale before it was acted on",
-    }.get(code, code.replace("-", " "))
+    words = _ROLLOVER_FAILURE_WORDS.get(code, code.replace("-", " "))
+    # What the pass saw, stored with the ending (R12).
+    return f"{words} ({detail})" if detail else words
+
+
+_ROLLOVER_FAILURE_WORDS = {
+    "successor-untrusted": "folder trust timed out",
+    "successor-failed": "successor exited before acceptance",
+    "adoption-timeout": "successor did not accept in time",
+    "predecessor-not-idle": "predecessor stayed busy",
+    "branch-mismatch": "destination branch changed",
+    "destination-unregistered": "destination project is not registered",
+    "ambiguous-destination": "destination matches several registrations",
+    "destination-root": "destination checkout is unavailable",
+    "stale-destination": "handoff or destination changed",
+    "id-mismatch": "handoff identity did not match",
+    "request-unanswered": "workflow did not answer the request in time",
+    "request-lost": "workflow request is no longer present",
+    "note-unwritten": "no handoff note was written in time",
+    "note-refused": "the handoff note was not a plain file",
+    "request-stale": "the press or its note went stale before it was acted on",
+}
 
 
 class _RolloverReadings(Protocol):

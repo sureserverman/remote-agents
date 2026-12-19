@@ -10,6 +10,8 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 from remote_agents.adapters.agents.registry import adopt_templates
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
@@ -385,3 +387,72 @@ async def test_R12_branch_mismatch_from_the_successor_names_it_and_both_branches
     detail = row.failure_detail or ""
     assert detail.startswith(f"successor {row.successor_session_id}"), detail
     assert "froze main" in detail and "on main" in detail, detail
+
+
+# -- the owner reads the cause where the failure is told -----------------------------------
+
+
+def _ended(state: RolloverState, code: str, detail: str):
+    from remote_agents.application.rollover import RolloverReport
+    from remote_agents.domain.models import SessionDisplayIdentity, SessionRecord, SessionState
+    from remote_agents.ports.rollover_store import Rollover
+
+    predecessor = SessionRecord(
+        SessionId.new(),
+        PROJECT,
+        CLAUDE,
+        SessionDisplayIdentity("remote-agents", "claude", "regular", 3, None),
+        SessionState.RUNNING,
+        NOW,
+    )
+    row = Rollover(
+        id="r1",
+        handoff_id=HANDOFF,
+        predecessor_session_id=predecessor.session_id,
+        successor_session_id=None,
+        project_id=PROJECT,
+        profile_id=CLAUDE,
+        reason="workflow",
+        plan=None,
+        state=state,
+        failure_code=code,
+        failure_detail=detail,
+        requested_at=NOW,
+        updated_at=NOW,
+    )
+    return RolloverReport(row, predecessor, None)
+
+
+_TOLD = [
+    (RolloverState.FAILED, "successor-failed", FOLDER_UNAVAILABLE),
+    (
+        RolloverState.FAILED,
+        "branch-mismatch",
+        "supervisor: /work/remote-agents is on feat/x; the handoff froze main",
+    ),
+    (
+        RolloverState.FAILED,
+        "predecessor-not-idle",
+        "the predecessor was not idle for 10 min before the launch; its pane read busy",
+    ),
+    (
+        RolloverState.STOP_FAILED,
+        "predecessor-not-idle",
+        "the predecessor was not idle when its stop was judged; its pane read dialog",
+    ),
+]
+
+
+@pytest.mark.parametrize(("state", "code", "detail"), _TOLD)
+def test_R12_the_bot_and_the_console_name_the_stored_cause(
+    state: RolloverState, code: str, detail: str
+) -> None:
+    from html import escape
+
+    from remote_agents.adapters.telegram.rollover_notifications import rollover_message
+    from remote_agents.application.session_views import _rollover_failure_reason
+
+    report = _ended(state, code, detail)
+
+    assert escape(detail) in rollover_message(report, project_name="remote-agents")
+    assert detail in _rollover_failure_reason(code, detail)
