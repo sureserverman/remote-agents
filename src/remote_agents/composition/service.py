@@ -63,7 +63,10 @@ from remote_agents.adapters.tmux.screen_check import (
     TmuxScreenChecker,
     installed_agents,
 )
-from remote_agents.adapters.workflow.destinations import destination_branch
+from remote_agents.adapters.workflow.destinations import (
+    destination_branch,
+    destination_repository,
+)
 from remote_agents.adapters.workflow.handoff_envelopes import FileHandoffEnvelopes
 from remote_agents.adapters.workflow.handoff_notes import FileHandoffNotes
 from remote_agents.adapters.workflow.roots import acceptable_root, handoff_root
@@ -1356,9 +1359,10 @@ def build_rollover_pass(
             destination_branch,
             worktrees,
             refresh=None if gap is None else gap.read_for,
+            repository_of=destination_repository,
         ).resolve,
         resolve_legacy_destination=RolloverDestinations(
-            project_paths, destination_branch, worktrees
+            project_paths, destination_branch, worktrees, repository_of=destination_repository
         ).resolve_legacy,
         # The composition's one session store where it hands it over; a second over the same
         # connection otherwise, which holds nothing but that connection.

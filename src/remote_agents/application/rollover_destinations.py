@@ -31,11 +31,14 @@ class RolloverDestinations:
         worktrees: WorktreeStore | None = None,
         *,
         refresh: Callable[[Path], Awaitable[None]] | None = None,
+        repository_of: Callable[[Path], Awaitable[Path | None]] | None = None,
     ) -> None:
         self._projects = projects
         self._inspect = inspect_branch
         self._worktrees = worktrees
         self._refresh = refresh
+        #: The main checkout a root is a git worktree of (R4); None in a composition without git.
+        self._repository_of = repository_of
 
     async def resolve(self, destination: HandoffDestination) -> ResolvedRolloverDestination:
         try:
@@ -82,6 +85,16 @@ class RolloverDestinations:
                 for worktree in await self._worktrees.live_for_project(project):
                     if worktree.path.resolve() == root:
                         candidates.append((project, worktree))
+        if not candidates and self._repository_of is not None:
+            # A plan's own git worktree of a registered repository, which no session made and
+            # so no worktree row records (R4): it belongs to the project that repository is.
+            repository = await self._repository_of(root)
+            if repository is not None:
+                candidates.extend(
+                    (project, None)
+                    for project, registered in tuple(self._projects.items())
+                    if registered.resolve() == repository
+                )
         return candidates
 
     async def resolve_legacy(

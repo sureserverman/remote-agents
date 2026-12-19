@@ -815,3 +815,77 @@ async def test_R1_launch_reads_its_own_binding(tmp_path: Path) -> None:
             await service.fresh_folder(outcome.record)
     finally:
         connection.close()
+
+
+def _committed_repo(path: Path) -> Path:
+    import subprocess
+
+    root = _git_root(path)
+    env = {
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+        "PATH": "/usr/bin:/bin",
+    }
+    subprocess.run(
+        ["git", "-C", str(root), "commit", "-q", "--allow-empty", "-m", "base"],
+        check=True,
+        env=env,
+    )
+    return root
+
+
+async def test_R4_plan_worktree_destination(tmp_path: Path) -> None:
+    """2026-12-19: a handoff into `<registered repo>/.claude/worktrees/<topic>` failed
+    `destination-unregistered`: git lists that worktree, the `worktrees` table does not."""
+    import subprocess
+
+    from remote_agents.adapters.sqlite.worktree_store import SQLiteWorktreeStore
+    from remote_agents.adapters.workflow.destinations import (
+        destination_branch,
+        destination_repository,
+    )
+    from remote_agents.application.rollover_destinations import (
+        DestinationRefused,
+        RolloverDestinations,
+    )
+    from remote_agents.ports.handoff_envelopes import HandoffDestination
+
+    project = ProjectId("remote-agents")
+    repo = _committed_repo(tmp_path / "remote-agents")
+    topic = repo / ".claude/worktrees/rollover-root-causes"
+    subprocess.run(
+        ["git", "-C", str(repo), "worktree", "add", "-q", "-b", "rollover-root-causes", str(topic)],
+        check=True,
+    )
+    stray = _committed_repo(tmp_path / "stray")
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        destinations = RolloverDestinations(
+            {project: repo},
+            destination_branch,
+            SQLiteWorktreeStore(connection),
+            repository_of=destination_repository,
+        )
+
+        def destination(root: Path) -> HandoffDestination:
+            return HandoffDestination(
+                root, "rollover-root-causes", "/abs/plan.md", "Task 2.1", None
+            )
+
+        resolved = await destinations.resolve(destination(topic.resolve()))
+        assert resolved.project_id == project
+        assert resolved.destination.root == topic.resolve()
+        assert resolved.destination.branch == "rollover-root-causes"
+
+        # A folder whose `.git` file points into the repository, but which git does not list.
+        forged = tmp_path / "forged"
+        forged.mkdir()
+        (forged / ".git").write_text((topic / ".git").read_text())
+        for root in (stray, forged.resolve()):
+            with pytest.raises(DestinationRefused) as refused:
+                await destinations.resolve(destination(root))
+            assert refused.value.code == "destination-unregistered", root
+    finally:
+        connection.close()
