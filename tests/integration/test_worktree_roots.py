@@ -37,7 +37,11 @@ def _roots(connection: sqlite3.Connection, project: Path, folders=None):
             list_sessions=None, launch=None, graceful_stop=None, continuation_permissions=None
         ),
         terminal=types.SimpleNamespace(
-            pane_idle=None, pane_look=None, send_prompt=None, owner_dialog=None
+            pane_idle=None,
+            pane_idle_after_turn=None,
+            pane_look=None,
+            send_prompt=None,
+            owner_dialog=None,
         ),
         enabled=None,
         project_paths={_PROJECT: project},

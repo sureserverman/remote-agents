@@ -125,10 +125,17 @@ qualification remains an independent final gate.
      adoption command with a limit stop -- the rollover holds, noted once with the
      reset and shown on the session row; the launch and the adoption wait start
      counting again at the reset, never `adoption-timeout` behind the limit.
+     Every idle check of the predecessor reads the screen first; when it does not read
+     idle, the predecessor's own Stop hook decides: a `completed` it reported at or after
+     its `ready` (that envelope's own time) makes it idle, unless the screen shows a
+     dialog, a typed draft or nothing it recognises, or a turn marker started after that
+     end (a newer prompt). A note rollover, which has no `ready`, is read by its screen.
   6. A same-root stage successor resumes that run at the actual target task and proves its
      latest saved handoff receipt. A different root keeps independent owned state; never
      copy or reinitialize the predecessor's run to establish destination ownership.
-  7. Stop the predecessor gracefully only after acceptance and another idle check.
+  7. Stop the predecessor gracefully only after acceptance and another idle check, read
+     as in step 5; the Stop hook's end rides the stop, so the stop's own look under its
+     key lock judges by the same rule.
      Restart after accepted-state persistence completes that ordering without relaunching.
 - **Postconditions:** At most one successor belongs to the selected destination project,
   folder and inherited preset. Both session surfaces retain source-to-destination lineage

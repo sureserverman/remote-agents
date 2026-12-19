@@ -262,6 +262,109 @@ async def test_R12_not_idle_keeps_screen(tmp_path: Path) -> None:
         connection.close()
 
 
+# -- R8: the predecessor's own Stop hook after `ready` decides; the screen only vetoes ------
+
+R8_READY = datetime(2026, 12, 4, 12, 23, 16, tzinfo=UTC)
+R8_ENDED = datetime(2026, 12, 4, 12, 23, 35, tzinfo=UTC)
+
+
+class HookTerminal(FakeTerminal):
+    """The predecessor of 2026-12-04 12:23: its screen never read idle, whatever it drew, while
+    its Stop hook recorded the turn's end 19 s after `ready`. `state` is what the screen reads
+    and `marker` the turn marker a newer prompt leaves; the verdict is the runtime's own rule."""
+
+    def __init__(self, state=None, marker: datetime | None = None) -> None:
+        from remote_agents.adapters.tmux.composer import PaneState
+
+        super().__init__()
+        self.state = PaneState.BUSY if state is None else state
+        self.marker = marker
+
+    async def pane_idle(self, session) -> bool:
+        return False
+
+    async def pane_idle_after_turn(self, session, turn_ended_at: datetime) -> bool:
+        from remote_agents.adapters.tmux.composer import idle_by_agent_word
+
+        return idle_by_agent_word(self.state, turn_ended_at, self.marker)
+
+
+async def _r8_case(tmp_path: Path, terminal: HookTerminal, ended: datetime) -> tuple:
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        store = SQLiteSessionStore(connection)
+        rollovers = SQLiteRolloverStore(connection)
+        service = SessionService(store, terminal)
+        predecessor = (await service.launch(LaunchCommand(PROJECT, CLAUDE, "source"))).record
+        envelopes = Envelopes()
+        envelopes.files.append(
+            HandoffEnvelope(
+                HandoffEvent.READY,
+                HANDOFF,
+                str(predecessor.session_id),
+                R8_READY,
+                "/abs/plan.md",
+                None,
+            )
+        )
+        clock = [R8_READY]
+
+        async def turn_ends(session_id: SessionId) -> datetime | None:
+            # The hook's row exists only once its moment has come.
+            return ended if clock[0] >= ended else None
+
+        rollover_pass = _pass(
+            rollovers,
+            envelopes,
+            service,
+            terminal,
+            clock,
+            turn_ends=turn_ends,
+            idle_after_turn=terminal.pane_idle_after_turn,
+        )
+        await rollover_pass.run_once()
+        (first,) = rollovers._select("1 = 1", ())
+        clock[0] = R8_ENDED + timedelta(seconds=5)
+        await rollover_pass.run_once()
+        (row,) = rollovers._select("1 = 1", ())
+        return first.state, row.state, list(terminal.launched_remote_control)
+    finally:
+        connection.close()
+
+
+async def test_R8_hook_says_turn_ended(tmp_path: Path) -> None:
+    """2026-12-04 12:23: `ready` at 12:23:16, the Stop hook's `completed` at 12:23:35, and a
+    screen that read not idle until the rollover failed `predecessor-not-idle` ten minutes later.
+    The hook's word after `ready` decides: the successor is launched on the next pass."""
+    first, then, launched = await _r8_case(tmp_path, HookTerminal(), R8_ENDED)
+
+    assert first is RolloverState.HANDOFF_READY, "the turn was still running at `ready`"
+    assert then is not RolloverState.HANDOFF_READY
+    assert then is not RolloverState.FAILED
+    assert len(launched) == 2, "the successor launched beside its predecessor"
+
+
+@pytest.mark.parametrize(
+    ("why", "state", "marker", "ended"),
+    [
+        ("a dialog on screen", "DIALOG", None, R8_ENDED),
+        ("a typed draft", "COMPOSING", None, R8_ENDED),
+        ("a newer prompt after the Stop", "BUSY", R8_ENDED + timedelta(seconds=2), R8_ENDED),
+        ("a turn end before `ready`", "BUSY", None, R8_READY - timedelta(seconds=30)),
+    ],
+)
+async def test_R8_hook_says_turn_ended_but_the_screen_vetoes(
+    tmp_path: Path, why: str, state: str, marker: datetime | None, ended: datetime
+) -> None:
+    from remote_agents.adapters.tmux.composer import PaneState
+
+    terminal = HookTerminal(PaneState[state], marker)
+    first, then, launched = await _r8_case(tmp_path, terminal, ended)
+
+    assert then is RolloverState.HANDOFF_READY, why
+    assert len(launched) == 1, f"no successor: {why}"
+
+
 # -- a branch mismatch names who saw it and both branches ----------------------------------
 
 

@@ -168,7 +168,11 @@ async def test_the_rollover_pass_itself_closes_the_gap(tmp_path: Path) -> None:
                 continuation_permissions=None,
             ),
             terminal=SimpleNamespace(
-                pane_idle=None, pane_look=None, send_prompt=None, owner_dialog=None
+                pane_idle=None,
+                pane_idle_after_turn=None,
+                pane_look=None,
+                send_prompt=None,
+                owner_dialog=None,
             ),
             enabled=enabled,
             project_paths=catalogue.paths,
@@ -276,7 +280,11 @@ async def test_with_the_switch_off_the_pass_reads_nothing(tmp_path: Path) -> Non
                 continuation_permissions=None,
             ),
             terminal=SimpleNamespace(
-                pane_idle=None, pane_look=None, send_prompt=None, owner_dialog=None
+                pane_idle=None,
+                pane_idle_after_turn=None,
+                pane_look=None,
+                send_prompt=None,
+                owner_dialog=None,
             ),
             enabled=disabled,
             project_paths=catalogue.paths,

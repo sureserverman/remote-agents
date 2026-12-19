@@ -1349,6 +1349,9 @@ def build_rollover_pass(
         ),
         enabled=enabled,
         idle=terminal.pane_idle,
+        # The predecessor's own Stop hook after `ready` decides over a busy-reading screen (R8).
+        turn_ends=_turn_ends(SQLiteActivityStore(connection)),
+        idle_after_turn=terminal.pane_idle_after_turn,
         # What a not-idle verdict saw is kept on the rollover it fails (R12).
         look=terminal.pane_look,
         limit_reset=limit_reset,
@@ -1390,6 +1393,17 @@ def _finished_turn(
         return await activity.finished_turn_since(str(session_id), since)
 
     return finished
+
+
+def _turn_ends(
+    activity: SQLiteActivityStore,
+) -> Callable[[SessionId], Awaitable[datetime | None]]:
+    """When the session's agent last reported a finished turn, keyed as the pass keys (R8)."""
+
+    async def ended(session_id: SessionId) -> datetime | None:
+        return await activity.newest_finished_turn(str(session_id))
+
+    return ended
 
 
 def reported_roots_reader(

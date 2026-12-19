@@ -22,6 +22,7 @@ from remote_agents.adapters.tmux.composer import (
     composer_draft,
     dialog_on_screen,
     enter_refusal,
+    idle_by_agent_word,
     in_shell_mode,
     marker_is_young,
     owner_dialog,
@@ -1052,7 +1053,12 @@ class TmuxTerminal:
             return None
 
     async def graceful_stop(
-        self, session_id: SessionId, profile_id: ProfileId, *, only_if_idle: bool = False
+        self,
+        session_id: SessionId,
+        profile_id: ProfileId,
+        *,
+        only_if_idle: bool = False,
+        turn_ended_at: datetime | None = None,
     ) -> TerminalObservation:
         """Send a known profile sequence only after rechecking current trusted ownership.
 
@@ -1162,7 +1168,10 @@ class TmuxTerminal:
             # Judged inside the hold the keys are sent under, so no turn can start between the
             # look and the first key.
             assert descriptor is not None
-            return self._judged(session_id, capture, descriptor, title) is PaneState.IDLE
+            state = self._judged(session_id, capture, descriptor, title)
+            # The agent's own word that its turn ended, after `ready` (R8): the screen then
+            # vetoes only a dialog, a draft or an unread screen, and a newer turn's marker.
+            return idle_by_agent_word(state, turn_ended_at, self._turn_started(session_id))
 
         # One send, whichever stop: the owner's takes any screen its keys cannot misfire on,
         # the rollover's an idle composer alone.
@@ -1482,6 +1491,21 @@ class TmuxTerminal:
         """
         looked = await self._look(session_id)
         return looked is not None and looked[0] is PaneState.IDLE
+
+    async def pane_idle_after_turn(self, session_id: SessionId, turn_ended_at: datetime) -> bool:
+        """`pane_idle`, once the agent's own Stop hook said its turn ended (R8): a screen read
+        busy is idle unless a turn marker started after that end. Same look, same doubts: no
+        live pane, no composer, a dialog, a draft or an unread screen is never idle."""
+        looked = await self._look(session_id)
+        return looked is not None and idle_by_agent_word(
+            looked[0], turn_ended_at, self._turn_started(session_id)
+        )
+
+    def _turn_started(self, session_id: SessionId) -> datetime | None:
+        """When the session's running turn started, as its hook marked it; None without one."""
+        return (
+            None if self._turn_markers is None else self._turn_markers.started_at(str(session_id))
+        )
 
     async def pane_look(self, session_id: SessionId) -> PaneLook | None:
         """What `pane_idle` judged, and the screen it judged, unstyled and bounded (R12)."""

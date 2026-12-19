@@ -140,6 +140,10 @@ class FakeTerminal:
         observation = await self.inspect(session_id)
         return observation is not None and observation.live
 
+    async def pane_idle_after_turn(self, session_id: SessionId, turn_ended_at: datetime) -> bool:
+        del turn_ended_at
+        return await self.pane_idle(session_id)
+
     async def pane_look(self, session_id: SessionId) -> PaneLook | None:
         """As `pane_idle`, a live pane reads idle; its screen is empty, a fake drawing none."""
         return PaneLook("idle", "") if await self.pane_idle(session_id) else None
@@ -220,7 +224,12 @@ class FakeTerminal:
         return TerminalObservation(session_id, live=False, preserved=False)
 
     async def graceful_stop(
-        self, session_id: SessionId, profile_id: ProfileId, *, only_if_idle: bool = False
+        self,
+        session_id: SessionId,
+        profile_id: ProfileId,
+        *,
+        only_if_idle: bool = False,
+        turn_ended_at: datetime | None = None,
     ) -> TerminalObservation:
         """End the fake process while retaining its inspectable session.
 
@@ -240,7 +249,7 @@ class FakeTerminal:
 
         This is the same reasoning `launch` records for recording them in the first place.
         """
-        del profile_id, only_if_idle
+        del profile_id, only_if_idle, turn_ended_at
         previous = self._observations.get(session_id)
         observation = TerminalObservation(
             session_id,

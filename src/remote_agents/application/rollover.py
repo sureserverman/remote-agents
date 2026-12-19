@@ -316,6 +316,11 @@ class RolloverPass:
         reported_roots: Callable[[], Awaitable[Mapping[SessionId, Path]]] | None = None,
         enabled: Callable[[], Awaitable[bool]],
         idle: Callable[[SessionId], Awaitable[bool]],
+        #: The newest time the session's agent itself reported a finished turn (its Stop hook's
+        #: `completed`), and the screen's verdict once it has (R8). Both or neither: without
+        #: them the screen alone decides, as it did before.
+        turn_ends: Callable[[SessionId], Awaitable[datetime | None]] | None = None,
+        idle_after_turn: Callable[[SessionId, datetime], Awaitable[bool]] | None = None,
         launch: Callable[[LaunchCommand], Awaitable[object]],
         send: Callable[[SessionId, str], Awaitable[PromptDelivery]],
         ready: Callable[[SessionId, ProfileId], Awaitable[Readiness]] | None = None,
@@ -378,6 +383,11 @@ class RolloverPass:
         self._reported_roots = reported_roots
         self._enabled = enabled
         self._idle = idle
+        self._turn_ends = turn_ends
+        self._idle_after_turn = idle_after_turn
+        #: Each open handoff's `ready`, as its writer stamped it, read with the envelopes at the
+        #: start of every pass: the turn that wrote `ready` ends after it (R8).
+        self._ready_at: dict[str, datetime] = {}
         self._launch = launch
         self._send = send
         self._graceful_stop = graceful_stop
@@ -425,6 +435,7 @@ class RolloverPass:
                 for r in await self._store.open_rollovers()
                 if r.source_root is not None
             ]
+            self._ready_at.clear()
             for root in dict.fromkeys([*seen.roots.values(), *frozen_roots]):
                 try:
                     for pending in await self._store.open_rollovers():
@@ -465,14 +476,43 @@ class RolloverPass:
                 )
         await self._withdraw_stale_requests(seen)
 
-    async def _looks_idle(self, session_id: SessionId) -> bool:
-        """The idle look, with a look that raised read as not idle: the step then waits, and
-        its patience runs, rather than failing every pass on the same fault."""
+    async def _looks_idle(self, rollover: Rollover) -> bool:
+        """The one idle look at a rollover's predecessor, with a look that raised read as not
+        idle: the step then waits, and its patience runs, rather than failing every pass on the
+        same fault.
+
+        The screen first; when it does not read idle, the predecessor's own Stop hook after
+        `ready` decides, and the screen only vetoes (R8, `idle_by_agent_word`)."""
+        session_id = rollover.predecessor_session_id
         try:
-            return await self._idle(session_id)
+            if await self._idle(session_id):
+                return True
+            ended = await self._turn_ended_after_ready(rollover)
+            return (
+                ended is not None
+                and self._idle_after_turn is not None
+                and await self._idle_after_turn(session_id, ended)
+            )
         except Exception:
             _LOG.exception("could not look at %s; read as not idle", session_id)
             return False
+
+    async def _turn_ended_after_ready(self, rollover: Rollover) -> datetime | None:
+        """When the predecessor's agent reported its turn finished, if that was at or after its
+        `ready` -- the turn that wrote `ready` ends after it. None for no hook, no `ready` read
+        this pass (a note rollover has none), or a finished turn older than `ready`. Never
+        raises: no evidence leaves the screen to decide."""
+        if self._turn_ends is None or rollover.handoff_id is None:
+            return None
+        since = self._ready_at.get(rollover.handoff_id)
+        if since is None:
+            return None
+        try:
+            ended = await self._turn_ends(rollover.predecessor_session_id)
+        except Exception:
+            _LOG.exception("could not read %s's turn ends", rollover.predecessor_session_id)
+            return None
+        return ended if ended is not None and ended >= since else None
 
     async def _not_idle(self, rollover: Rollover, waited: str) -> str:
         """The detail of a `predecessor-not-idle` ending: what one last look saw, its screen
@@ -614,6 +654,7 @@ class RolloverPass:
                 # Nobody was watching when it was written (see `READY_FRESHNESS`).
                 self._envelopes.discard(root, handoff_id)
                 continue
+            self._ready_at[handoff_id] = ready.timestamp
             predecessor = _session_id(ready.managed_session_id)
             record = None if predecessor is None else seen.sessions.get(predecessor)
             # A `ready` answers only under its session's one root -- reported, worktree or project
@@ -944,7 +985,7 @@ class RolloverPass:
             await self._type_note_request(rollover, seen, root)
             return
         reading = self._notes.read(root, rollover.id)
-        idle = await self._looks_idle(rollover.predecessor_session_id)
+        idle = await self._looks_idle(rollover)
         if self._now() - asked_at < NOTE_PATIENCE:
             if reading is NoteReading.WRITTEN and idle:
                 await self._store.advance(
@@ -976,7 +1017,7 @@ class RolloverPass:
 
     async def _type_note_request(self, rollover: Rollover, seen: _Seen, root: Path) -> None:
         assert self._notes is not None  # checked by the caller
-        idle = await self._looks_idle(rollover.predecessor_session_id)
+        idle = await self._looks_idle(rollover)
         if self._now() - rollover.requested_at >= NOT_IDLE_PATIENCE:
             # The press is the consent for a request typed soon after it. One older than its
             # patience -- the service down or wedged meanwhile -- is never typed, even onto an
@@ -1165,7 +1206,7 @@ class RolloverPass:
             return
         if await self._limit_held(rollover, None):
             return
-        if not await self._looks_idle(rollover.predecessor_session_id):
+        if not await self._looks_idle(rollover):
             if self._now() - await self._waited_from(rollover) >= NOT_IDLE_PATIENCE:
                 await self._fail(
                     rollover,
@@ -1277,7 +1318,7 @@ class RolloverPass:
             return
         # The launch and a binding's wait can last a minute, and two sessions must not work one
         # plan. Every provider, so a turn begun since the check before the launch is not raced.
-        if not await self._looks_idle(rollover.predecessor_session_id):
+        if not await self._looks_idle(rollover):
             await self._fail(
                 starting,
                 seen,
@@ -1490,7 +1531,7 @@ class RolloverPass:
                 _gone(seen.sessions.get(rollover.predecessor_session_id), "predecessor"),
             )
             return
-        if not await self._looks_idle(rollover.predecessor_session_id):
+        if not await self._looks_idle(rollover):
             # Its own clock, started now: the trust may have come late in its patience, and a
             # session busy at that moment is owed the launch's wait for idle, not none.
             waiting_since = details.get(TRUSTED_WAITING)
@@ -1653,9 +1694,7 @@ class RolloverPass:
             return
         # Anything but a running, idle pane waits, and not forever: an ORPHANED or still-starting
         # predecessor is handed to the owner as a failed stop rather than left holding the row.
-        if predecessor.state is not SessionState.RUNNING or not await self._looks_idle(
-            rollover.predecessor_session_id
-        ):
+        if predecessor.state is not SessionState.RUNNING or not await self._looks_idle(rollover):
             if self._now() - rollover.updated_at >= NOT_IDLE_PATIENCE:
                 stopping = await self._store.advance(
                     rollover.id, _S.PREDECESSOR_STOPPING, at=self._now()
@@ -1684,6 +1723,7 @@ class RolloverPass:
                             rollover.predecessor_session_id,
                             predecessor.profile_id,
                             only_if_idle=True,
+                            turn_ended_at=await self._turn_ended_after_ready(rollover),
                         )
                     )
                 except Exception as error:

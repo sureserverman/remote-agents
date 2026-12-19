@@ -289,6 +289,25 @@ def classify(
     return PaneState.COMPOSING if draft else PaneState.IDLE
 
 
+def idle_by_agent_word(
+    state: PaneState, turn_ended_at: datetime | None, turn_started_at: datetime | None
+) -> bool:
+    """Whether a pane is idle for the rollover's look and stop, once the agent's own Stop hook
+    said its turn ended at `turn_ended_at` (R8). IDLE stays IDLE.
+
+    The hook decides over a screen that reads BUSY: seven `predecessor-not-idle` rollovers read
+    an ended turn busy through patterns over a screen that keeps changing, while the hook said it
+    ended seconds after `ready`. The screen still vetoes what keys must never go into -- a dialog
+    (DEC-099), a typed draft, a screen nothing recognises -- and a turn marker started after the
+    hook's end is a newer prompt, whose turn is running.
+    """
+    if state is PaneState.IDLE:
+        return True
+    if turn_ended_at is None or state is not PaneState.BUSY:
+        return False
+    return turn_started_at is None or turn_started_at <= turn_ended_at
+
+
 def marker_is_young(turn_started_at: datetime, now: datetime | None = None) -> bool:
     """Whether a turn marker is still inside `TURN_GRACE_SECONDS`, when the hook outranks the
     screen.

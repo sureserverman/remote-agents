@@ -131,6 +131,8 @@ class Rig:
     sessions: dict[SessionId, SessionRecord] = field(default_factory=dict)
     switch: bool = True
     not_idle: set[SessionId] = field(default_factory=set)
+    turn_ended: datetime | None = None
+    """When the agent's own Stop hook last reported a finished turn (R8); None for none."""
     launches: list[LaunchCommand] = field(default_factory=list)
     launch_error: Exception | None = None
     launched_state: SessionState = SessionState.RUNNING
@@ -184,6 +186,13 @@ class Rig:
         if session_id == self.idle_error or self.idle_raises:
             raise OSError("tmux went away")
         return session_id not in self.not_idle
+
+    async def turn_ends(self, session_id: SessionId) -> datetime | None:
+        return self.turn_ended if session_id == self.predecessor else None
+
+    async def idle_after_turn(self, session_id: SessionId, turn_ended_at: datetime) -> bool:
+        # The screen reads busy and vetoes nothing: the hook's word decides.
+        return True
 
     async def launch(self, command: LaunchCommand) -> object:
         self.launches.append(command)
@@ -252,6 +261,8 @@ class Rig:
             handoff_root=lambda project: ROOT if project == PROJECT else None,
             enabled=self.enabled,
             idle=self.idle,
+            turn_ends=self.turn_ends,
+            idle_after_turn=self.idle_after_turn,
             launch=self.launch,
             send=self.send,
             graceful_stop=self.graceful_stop,
@@ -307,6 +318,37 @@ async def test_one_ready_across_five_passes_launches_exactly_once(rig: Rig) -> N
     assert command.guard_wait == UNATTENDED_LAUNCH_WAIT_SECONDS
     assert (await rig.rollover()).state is RolloverState.ADOPTING
     assert rig.stops == []
+
+
+async def test_R8_a_predecessor_whose_hook_ended_its_turn_after_ready_is_stopped(
+    rig: Rig,
+) -> None:
+    """Its screen never reads idle. The Stop hook's end after `ready` lets the successor launch
+    and rides the stop, so the stop's own look under its key lock decides by it too."""
+    rig.ready()
+    ended = NOW + timedelta(seconds=19)
+    rig.turn_ended = ended
+    rig.not_idle.add(rig.predecessor)
+    rig.later(timedelta(seconds=30))
+    await rig.run()
+    rig.accepted_by(rig.successor)
+    await rig.run()
+
+    assert rig.stops == [
+        GracefulStopCommand(rig.predecessor, CLAUDE, only_if_idle=True, turn_ended_at=ended)
+    ]
+    assert (await rig.rollover()).state is RolloverState.COMPLETED
+
+
+async def test_R8_a_turn_end_older_than_ready_decides_nothing(rig: Rig) -> None:
+    rig.ready()
+    rig.turn_ended = NOW - timedelta(seconds=30)
+    rig.not_idle.add(rig.predecessor)
+    rig.later(timedelta(seconds=30))
+    await rig.run()
+
+    assert rig.launches == []
+    assert (await rig.rollover()).state is RolloverState.HANDOFF_READY
 
 
 async def test_the_whole_rollover_stops_the_predecessor_only_after_its_successor_accepts(

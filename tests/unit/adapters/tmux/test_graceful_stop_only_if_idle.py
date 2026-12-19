@@ -5,6 +5,8 @@ with nothing typed, so a turn that started after the rollover looked is left run
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -173,3 +175,59 @@ def test_R12_a_look_at_a_pane_that_went_away_is_none() -> None:
     pane = PromptPane([(fixtures / "idle.txt").read_text()], fail_on="capture-pane")
 
     assert asyncio.run(_composed_terminal(pane).pane_look(pane.session_id)) is None
+
+
+# -- R8: the agent's own word that its turn ended, after `ready` ---------------------------------
+
+_ENDED = datetime(2026, 12, 4, 12, 23, 35, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    "screen", ["busy", "busy_tool", "busy_plan_status", "busy_under_plan_panel"]
+)
+def test_R8_a_turn_the_agent_said_ended_gets_the_exit_keys_over_a_busy_screen(screen: str) -> None:
+    """The screen reads busy, and has read an ended turn busy seven times; the Stop hook's end
+    after `ready` decides, judged under the same key lock as before."""
+    pane = _claude_pane(screen)
+    terminal = _composed_terminal(pane)
+
+    assert asyncio.run(terminal.pane_idle_after_turn(pane.session_id, _ENDED)) is True
+    assert pane.keys == [], "a look types nothing"
+    asyncio.run(
+        terminal.graceful_stop(pane.session_id, _PROFILE, only_if_idle=True, turn_ended_at=_ENDED)
+    )
+    assert pane.keys == ["/exit", "Enter"]
+
+
+@pytest.mark.parametrize("screen", ["composed", "composed_shell_mode", "dialog_approval"])
+def test_R8_the_agent_s_word_never_types_into_a_draft_a_dialog_or_an_unread_screen(
+    screen: str,
+) -> None:
+    pane = _claude_pane(screen)
+    terminal = _composed_terminal(pane)
+
+    assert asyncio.run(terminal.pane_idle_after_turn(pane.session_id, _ENDED)) is False
+    observation = asyncio.run(
+        terminal.graceful_stop(pane.session_id, _PROFILE, only_if_idle=True, turn_ended_at=_ENDED)
+    )
+    assert pane.keys == []
+    assert observation.detail == NOT_IDLE
+
+
+def test_R8_a_turn_marked_after_the_agent_s_end_is_a_newer_prompt_and_keeps_running(
+    tmp_path: Path,
+) -> None:
+    from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
+
+    markers = FileTurnMarkers(tmp_path)
+    pane = _claude_pane("busy")
+    markers.start(str(pane.session_id))
+    terminal = _composed_terminal(pane, turn_markers=markers)
+    ended = datetime.now(UTC) - timedelta(minutes=1)
+
+    assert asyncio.run(terminal.pane_idle_after_turn(pane.session_id, ended)) is False
+    observation = asyncio.run(
+        terminal.graceful_stop(pane.session_id, _PROFILE, only_if_idle=True, turn_ended_at=ended)
+    )
+    assert pane.keys == []
+    assert observation.detail == NOT_IDLE

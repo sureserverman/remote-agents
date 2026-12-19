@@ -358,6 +358,12 @@ class TerminalPort(Protocol):
     async def answer_trust(self, session_id: SessionId) -> TrustAnswer: ...
     async def decline_trust(self, session_id: SessionId) -> TerminalObservation: ...
     async def pane_idle(self, session_id: SessionId) -> bool: ...
+    async def pane_idle_after_turn(self, session_id: SessionId, turn_ended_at: datetime) -> bool:
+        """`pane_idle`, once the agent's own Stop hook said its turn ended at `turn_ended_at`:
+        a screen read busy is idle unless a newer turn started since (R8). A dialog, a typed
+        draft or a screen nothing recognises is never idle."""
+        ...
+
     async def pane_look(self, session_id: SessionId) -> PaneLook | None:
         """What `pane_idle` judged, with the screen it judged; None when there was no live pane
         or no composer to read."""
@@ -374,7 +380,12 @@ class TerminalPort(Protocol):
         self, session_id: SessionId, profile_id: ProfileId
     ) -> TerminalObservation: ...
     async def graceful_stop(
-        self, session_id: SessionId, profile_id: ProfileId, *, only_if_idle: bool = False
+        self,
+        session_id: SessionId,
+        profile_id: ProfileId,
+        *,
+        only_if_idle: bool = False,
+        turn_ended_at: datetime | None = None,
     ) -> TerminalObservation: ...
     async def cleanup(self, session_id: SessionId) -> str: ...
     async def force_stop(self, session_id: SessionId) -> TerminalObservation: ...

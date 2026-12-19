@@ -1472,7 +1472,10 @@ class SessionService:
         await self._store.record_event(command.session_id, LifecycleEvent.GRACEFUL_STOP_REQUESTED)
         if command.only_if_idle:
             observation = await self._terminal.graceful_stop(
-                command.session_id, command.profile_id, only_if_idle=True
+                command.session_id,
+                command.profile_id,
+                only_if_idle=True,
+                turn_ended_at=command.turn_ended_at,
             )
         else:
             observation = await self._terminal.graceful_stop(command.session_id, command.profile_id)
