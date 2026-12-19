@@ -61,7 +61,6 @@ from pathlib import Path
 
 from remote_agents.ports.handoff_envelopes import (
     DESTINATION_FAILURE_CODES,
-    FAILURE_CODES,
     HandoffDestination,
     HandoffEnvelope,
     HandoffEvent,
@@ -412,7 +411,8 @@ def _parsed(
     # A string first: `in` a frozenset hashes its operand, and a JSON list does not hash.
     if event is HandoffEvent.FAILED and not (
         isinstance(failure_code, str)
-        and failure_code in (FAILURE_CODES if version == 1 else DESTINATION_FAILURE_CODES)
+        # Either version: the writer publishes the same closed set at both (R6, 2026-12-10).
+        and failure_code in DESTINATION_FAILURE_CODES
     ):
         return None
     if event is HandoffEvent.FINISHED:

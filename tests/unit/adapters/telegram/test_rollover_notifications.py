@@ -26,7 +26,7 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.rollover import RolloverState
-from remote_agents.ports.handoff_envelopes import FAILURE_CODES
+from remote_agents.ports.handoff_envelopes import DESTINATION_FAILURE_CODES
 from remote_agents.ports.rollover_store import Rollover
 
 NOW = datetime(2026, 10, 5, 9, 0, tzinfo=UTC)
@@ -76,7 +76,7 @@ def _pass_failure_codes() -> set[str]:
         and _CODE.fullmatch(node.value.value)
     }
     domain = {domain_rollover.SUCCESSOR_UNKNOWN, domain_rollover.SUCCESSOR_FAILED}
-    return (own | domain | set(FAILURE_CODES)) - {"stop-unconfirmed"}
+    return (own | domain | set(DESTINATION_FAILURE_CODES)) - {"stop-unconfirmed"}
 
 
 #: Every code a STOP_FAILED row can carry: the pass's own two and every stop cause the services

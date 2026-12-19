@@ -1131,6 +1131,11 @@ closes out instead, so cancel the pending rollover then.
   **`plan-missing`** — the successor refused the handoff and wrote its own `failed`: the wrong
   handoff, no handoff found, another directory, the checkout on another branch, or the plan not
   found. It is left open. Fix what it names, stop it, then ask again.
+- **Any other refusal the planning writer publishes** -- `state-ownership`,
+  `run-not-runnable`, `locator-mismatch`, `pending-subplan` and the rest of its closed set --
+  ends the rollover at once, in words, at either envelope version; the successor is left open
+  as above. On 2026-12-10 a refused `accept` wrote nothing and the rollover waited out its
+  30 minutes instead.
 - **`not-rollable`** — the session's agent writes no envelopes. Only `claude` and `codex`
   sessions roll over.
 - **`no-handoff-root`** — the project is in no git checkout and the session's writer never

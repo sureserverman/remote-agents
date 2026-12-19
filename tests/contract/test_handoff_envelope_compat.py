@@ -494,3 +494,41 @@ def test_staged_planning_reported_root_is_recorded_by_the_real_verb(
     assert ready.managed_session_id == session
     roots = FileReportedRoots(activity, accept=acceptable_root)
     assert roots.latest(session) == Path(os.path.realpath(repo_b))
+
+
+def _published_codes(harness: Harness, root: Path) -> list[str]:
+    """Every `--code` the writer's own `fail` offers, read off its refusal of a code it has
+    not: the list is the writer's, never one restated here."""
+    result = harness.run(root, "fail", "--handoff-id", _new_id(harness, root), "--code", "?")
+    assert result.returncode == 2, (result.stdout, result.stderr)
+    _, _, offered = result.stderr.partition("choose from ")
+    codes = [c.strip(" '\"\n") for c in offered.partition(")")[0].split(",")]
+    return [c for c in codes if c]
+
+
+def test_R6_every_refusal_code_the_writer_publishes_reads_back(
+    staged_harness: Harness, repo: Path
+) -> None:
+    """The reader takes every `failure_code` the writer can publish, at the version it
+    publishes: a code dropped here leaves the supervisor waiting out its adoption bound."""
+    from remote_agents.ports.handoff_envelopes import DESTINATION_FAILURE_CODES
+
+    codes = _published_codes(staged_harness, repo)
+    assert "state-ownership" in codes and "branch-mismatch" in codes, codes
+    assert set(codes) <= DESTINATION_FAILURE_CODES, set(codes) - DESTINATION_FAILURE_CODES
+    plan = str(repo / "plan.md")
+    unread = []
+    for code in codes:
+        handoff_id = _new_id(staged_harness, repo)
+        result = staged_harness.run(
+            repo, "fail", "--handoff-id", handoff_id, "--code", code, "--plan", plan
+        )
+        assert result.returncode == 0, (code, result.stdout, result.stderr)
+        read = [
+            e
+            for e in FileHandoffEnvelopes().events(repo)
+            if e.event is HandoffEvent.FAILED and e.handoff_id == handoff_id
+        ]
+        if [e.failure_code for e in read] != [code]:
+            unread.append(code)
+    assert unread == [], f"the reader drops these published codes: {unread}"

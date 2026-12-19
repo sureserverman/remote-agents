@@ -1426,3 +1426,66 @@ async def test_R7_a_restart_after_the_reset_does_not_time_the_adoption_out(
         assert restarts == [f"restart: {RecoveryAction.WAIT.value}"], restarts
     finally:
         connection.close()
+
+
+def _real_failed(tmp_path: Path, session: str, code: str, plan: str):
+    """The `failed` envelope the staged-planning writer publishes for `code`, as this side's
+    file reader reads it back -- None when the reader rejects the file."""
+    import os
+    import shlex
+    import subprocess
+    import sys
+
+    from remote_agents.adapters.workflow.handoff_envelopes import FileHandoffEnvelopes
+
+    checkout = os.environ.get("RA_STAGED_PLANNING", "")
+    if not checkout:
+        pytest.skip("RA_STAGED_PLANNING is unset: no checkout to run the writer")
+    script = (
+        Path(checkout)
+        / "plugins/claude/planning/skills/executing-plans/scripts/handoff-envelope.py"
+    )
+    root = tmp_path / "writer-root"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=60)
+    stub = tmp_path / "id-stub"
+    stub.write_text(f"#!/bin/sh\nprintf '%s\\n' {shlex.quote(session)}\n")
+    stub.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k != "PLANNING_HANDOFF_ROOT"}
+    env["PLANNING_SUPERVISOR_ID_CMD"] = shlex.join([str(stub), "session-id"])
+    result = subprocess.run(
+        [sys.executable, str(script), "fail", "--root", str(root), "--handoff-id", HANDOFF]
+        + ["--code", code, "--plan", plan],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=root,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert (root / ".claude" / "handoffs" / f"{HANDOFF}.failed.json").is_file()
+    return next(
+        (e for e in FileHandoffEnvelopes().events(root) if e.event is HandoffEvent.FAILED), None
+    )
+
+
+async def test_R6_refused_accept_fails_at_once(tmp_path: Path) -> None:
+    """2026-12-10 12:33: the successor's `accept` was refused `state-ownership`; the writer
+    now publishes that refusal, and the rollover ends on it within one pass, not 30 minutes
+    later as `adoption-timeout`."""
+    connection, _, rollovers, envelopes, rollover_pass, predecessor, row, _ = await _adopting(
+        tmp_path, {"now": "main"}
+    )
+    try:
+        failed = _real_failed(
+            tmp_path, str(row.successor_session_id), "state-ownership", "/abs/plan.md"
+        )
+        assert failed is not None, "the reader rejected the writer's state-ownership envelope"
+        envelopes.files.append(failed)
+        await rollover_pass.run_once()
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.state is RolloverState.FAILED
+        assert row.failure_code == "state-ownership", (row.failure_code, row.failure_detail)
+    finally:
+        connection.close()
