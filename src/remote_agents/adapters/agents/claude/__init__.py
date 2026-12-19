@@ -173,7 +173,7 @@ def descriptor(
                 dialog=(
                     r"^  Background work is running\n  The following will stop when you exit:\n"
                     r"(?:[^\n]*\n)*?  ❯ 1\. Exit and stop tasks\n    2\. Move to background and"
-                    r" exit\n    3\. Stay\n+  enter to confirm · esc to cancel$"
+                    r" exit\n    3\. Stay\n\n  enter to confirm · esc to cancel$"
                 ),
                 keys=("Enter",),
             ),
