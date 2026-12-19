@@ -30,8 +30,9 @@ flake on a machine that is merely configured differently:
 3. **Colour output.** Rich honours `NO_COLOR` when `export_screenshot` builds its console, so
    that variable alone also fails all 30.
 4. **The age column.** `application.relative_time.age()` renders `datetime.now(UTC) -
-   created_at`, so every fixture record is stamped at capture time to render a stable
-   `0m ago`. That stamping is also why the sub-plan-4 humanization — minutes, then hours,
+   created_at`, so every fixture record is stamped five minutes ahead (`_stamped`) and the
+   clamp renders a stable `0s ago` (it read `0m ago` until BL-149 put sub-minute ages in
+   seconds, the re-baseline the next sentences foresaw). That stamping is also why the sub-plan-4 humanization — minutes, then hours,
    then days — moved **no baseline at all**, despite the plan naming it as this
    decomposition's one deliberate re-baseline: a record stamped now is under a minute old
    under either rendering, so the pinning that makes these files deterministic is the same
@@ -274,11 +275,21 @@ async def settle(app, pilot, *, tries: int = 20) -> None:
             return
 
 
+def _stamped() -> datetime:
+    """A fixture's moment: five minutes ahead, so `age()` clamps it to `0s ago` on every run.
+
+    Ages under a minute read in seconds (BL-149), so a record stamped exactly now would read
+    `1s ago` on a render that lands a second late; a moment ahead of the clock reads as new
+    (the clamp in `relative_time`) for as long as a capture can take.
+    """
+    return datetime.now(UTC) + timedelta(minutes=5)
+
+
 def _record(
     state: SessionState = SessionState.RUNNING,
     orphan_provenance: OrphanProvenance | None = None,
 ) -> SessionRecord:
-    """A session stamped now, so `age()` renders a stable `0m ago` in the baseline.
+    """A session stamped by `_stamped()`, so `age()` renders a stable `0s ago` in the baseline.
 
     **The slug is the project's `opaque_id`, because that is what the store actually holds.**
     It read `"existing"` -- the catalogue's *name* -- until Stage 1, which made the naming
@@ -293,7 +304,7 @@ def _record(
         ProfileId("claude"),
         SessionDisplayIdentity("opaque-existing", "claude", "regular", 1),
         state,
-        datetime.now(UTC),
+        _stamped(),
         orphan_provenance=orphan_provenance,
     )
 
@@ -310,7 +321,7 @@ def _summary() -> ConversationSummary:
         ProfileId("claude"),
         ProjectId("opaque-existing"),
         ConversationState.RESUMABLE,
-        datetime.now(UTC),
+        _stamped(),
         description="a saved conversation",
     )
 
@@ -426,8 +437,8 @@ class _Conversations:
         )
 
 
-#: What the feed panes draw. Stamped `now` for the same reason `_record` is: `age()` renders
-#: "0m ago" and the SVG stays byte-stable across runs.
+#: What the feed panes draw. Stamped by `_stamped()` for the same reason `_record` is: `age()`
+#: renders "0s ago" and the SVG stays byte-stable across runs.
 #:
 #: Wired at all because it was not, and that made the FEED and DASHBOARD baselines blind to
 #: the whole of the feed's render -- they could only ever capture the empty state, so a row
@@ -546,21 +557,21 @@ def _activities() -> tuple[AgentActivity, ...]:
             str(_SESSION_ID),
             ActivityKind.NEEDS_ANSWER,
             "May I push the branch and open a pull request against main?",
-            datetime.now(UTC),
+            _stamped(),
             ActivityConfidence.REPORTED,
         ),
         AgentActivity(
             str(_SESSION_ID),
             ActivityKind.COMPLETED,
             "Baseline landed and the plan is amended with the real number. " * 6,
-            datetime.now(UTC),
+            _stamped(),
             ActivityConfidence.REPORTED,
         ),
         AgentActivity(
             "deadbeef-0000-0000-0000-000000000000",
             ActivityKind.NEEDS_ANSWER,
             None,
-            datetime.now(UTC),
+            _stamped(),
             ActivityConfidence.INFERRED,
         ),
     )

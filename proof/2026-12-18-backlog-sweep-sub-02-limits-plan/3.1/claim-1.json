@@ -1,0 +1,40 @@
+{
+ "baseline": {
+  "elapsed_s": 44.1,
+  "exit": 0,
+  "tail": "........................................................................ [ 15%]\n........................................................................ [ 31%]\n........................................................................ [ 46%]\n........................................................................ [ 62%]\n........................................................................ [ 78%]\n........................................................................ [ 93%]\n.............................                                            [100%]\n461 passed in 41.78s"
+ },
+ "break_patch": "diff --git a/src/remote_agents/application/relative_time.py b/src/remote_agents/application/relative_time.py\nindex 8cc5f0a3..349e1b6a 100644\n--- a/src/remote_agents/application/relative_time.py\n+++ b/src/remote_agents/application/relative_time.py\n@@ -46,7 +46,7 @@ def age_short(created_at: datetime) -> str:\n     operation. So the span is rendered once, here, and `age` is what adds the word.\n     \"\"\"\n     elapsed = max(0, int((datetime.now(UTC) - created_at).total_seconds()))\n-    return f\"{elapsed}s\" if elapsed < _MINUTE else _span(elapsed)\n+    return _span(elapsed)\n \n \n def span(seconds: int) -> str:\n",
+ "build": null,
+ "created": "2026-12-19T00:59:47+00:00",
+ "fingerprint": "2f4972dc54521074e6e32e0df063f6e9853013e18dc4065ea65b8e9724c15b04",
+ "index": 1,
+ "kind": "claim",
+ "named_break": null,
+ "no_build_reason": "python package; nothing to build",
+ "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-18-backlog-sweep-sub-02-limits-plan.md",
+ "red": {
+  "elapsed_s": 43.7,
+  "exit": 1,
+  "tail": "            path.parent.mkdir(parents=True, exist_ok=True)\n            path.write_text(svg, encoding=\"utf-8\")\n            return\n        if not path.exists():\n            raise AssertionError(\n                f\"no baseline for {name!r}. Generate it with \"\n                f\"REMOTE_AGENTS_SNAPSHOT_UPDATE=1 and review the SVG before committing.\"\n            )\n        if normalize(path.read_text(encoding=\"utf-8\")) != svg:\n>           raise AssertionError(\n                f\"{name} no longer renders as its baseline. If the change is intended, \"\n                f\"regenerate with REMOTE_AGENTS_SNAPSHOT_UPDATE=1 and review the diff.\"\n            )\nE           AssertionError: FEED_EXPANDED no longer renders as its baseline. If the change is intended, regenerate with REMOTE_AGENTS_SNAPSHOT_UPDATE=1 and review the diff.\n\ntests/unit/adapters/tui/test_tui_snapshots.py:808: AssertionError\n=========================== short test summary info ============================\nFAILED tests/unit/adapters/tui/test_age_rendering.py::test_each_span_renders_in_its_own_unit[elapsed0-0s ago]\nFAILED tests/unit/adapters/tui/test_age_rendering.py::test_each_span_renders_in_its_own_unit[elapsed1-40s ago]\nFAILED tests/unit/adapters/tui/test_age_rendering.py::test_each_span_renders_in_its_own_unit[elapsed2-59s ago]\nFAILED tests/unit/adapters/tui/test_age_rendering.py::test_a_record_stamped_in_the_future_reads_as_new_rather_than_negative\nFAILED tests/unit/adapters/tui/test_age_rendering.py::test_an_age_under_a_minute_reads_in_seconds[0-0s]\nFAILED tests/unit/adapters/tui/test_age_rendering.py::test_an_age_under_a_minute_reads_in_seconds[1-1s]\nFAILED tests/unit/adapters/tui/test_age_rendering.py::test_an_age_under_a_minute_reads_in_seconds[40-40s]\nFAILED tests/unit/adapters/tui/test_age_rendering.py::test_an_age_under_a_minute_reads_in_seconds[59-59s]\nFAILED tests/unit/adapters/tui/test_tui_snapshots.py::test_every_wizard_position_matches_its_baseline[DASHBOARD]\nFAILED tests/unit/adapters/tui/test_tui_snapshots.py::test_every_wizard_position_matches_its_baseline[SESSIONS_PANE]\nFAILED tests/unit/adapters/tui/test_tui_snapshots.py::test_every_wizard_position_matches_its_baseline[FEED]\nFAILED tests/unit/adapters/tui/test_tui_snapshots.py::test_every_wizard_position_matches_its_baseline[SESSIONS]\nFAILED tests/unit/adapters/tui/test_tui_snapshots.py::test_every_wizard_position_matches_its_baseline[RESUME_CONVERSATIONS]\nFAILED tests/unit/adapters/tui/test_tui_snapshots.py::test_the_dashboard_matches_its_baseline_in_both_themes[DASHBOARD_relay-night_80x24]\nFAILED tests/unit/adapters/tui/test_tui_snapshots.py::test_the_dashboard_matches_its_baseline_in_both_themes[DASHBOARD_relay-night_100x30]\nFAILED tests/unit/adapters/tui/test_tui_snapshots.py::test_the_dashboard_matches_its_baseline_in_both_themes[DASHBOARD_relay-night_120x40]\nFAILED tests/unit/adapters/tui/test_tui_snapshots.py::test_the_dashboard_matches_its_baseline_in_both_themes[DASHBOARD_relay-night_200x50]\nFAILED tests/unit/adapters/tui/test_tui_snapshots.py::test_the_dashboard_matches_its_baseline_in_both_themes[DASHBOARD_relay-day_80x24]\nFAILED tests/unit/adapters/tui/test_tui_snapshots.py::test_the_dashboard_matches_its_baseline_in_both_themes[DASHBOARD_relay-day_100x30]\nFAILED tests/unit/adapters/tui/test_tui_snapshots.py::test_the_dashboard_matches_its_baseline_in_both_themes[DASHBOARD_relay-day_120x40]\nFAILED tests/unit/adapters/tui/test_tui_snapshots.py::test_the_dashboard_matches_its_baseline_in_both_themes[DASHBOARD_relay-day_200x50]\nFAILED tests/unit/adapters/tui/test_tui_snapshots.py::test_every_named_state_matches_its_baseline[FEED_EXPANDED]\n22 failed, 439 passed in 41.66s"
+ },
+ "schema": 2,
+ "shell": "bash",
+ "task": "3.1",
+ "test": "uv run --locked pytest -q tests/unit/adapters/tui/test_age_rendering.py tests/unit/application/test_session_views.py tests/unit/adapters/tui/test_limits_pane_layouts.py tests/unit/adapters/telegram/test_limits_golden.py tests/unit/adapters/tui/test_tui_snapshots.py tests/unit/adapters/tui/test_feed_pane.py",
+ "text": "0 to 59 seconds render `0s` to `59s`",
+ "touched": [
+  "src/remote_agents/application/relative_time.py"
+ ],
+ "touched_blobs": {
+  "src/remote_agents/application/relative_time.py": "8cc5f0a3c16fdf341df1041c4d2ba6329d20a4eb"
+ },
+ "witness_blobs": {
+  "tests/unit/adapters/telegram/test_limits_golden.py": "33713d83ef152caf6881063c2516084bda7c5103",
+  "tests/unit/adapters/tui/test_age_rendering.py": "7a0568eeb5a3c31963ea1e2cbdba5f2b309c5de6",
+  "tests/unit/adapters/tui/test_feed_pane.py": "986b5c92bf4d1ab3c2f75d53803b299356b21082",
+  "tests/unit/adapters/tui/test_limits_pane_layouts.py": "743c62ef10432b5997d1588ca2708de7916fb07a",
+  "tests/unit/adapters/tui/test_tui_snapshots.py": "6986912f4fead67636c07845dccb751476fd9d6a",
+  "tests/unit/application/test_session_views.py": "05f994f94cfc08aaa831d1433c477cc3e94446a2"
+ }
+}

@@ -1,0 +1,40 @@
+{
+ "baseline": {
+  "elapsed_s": 43.2,
+  "exit": 0,
+  "tail": "........................................................................ [ 15%]\n........................................................................ [ 31%]\n........................................................................ [ 46%]\n........................................................................ [ 62%]\n........................................................................ [ 78%]\n........................................................................ [ 93%]\n.............................                                            [100%]\n461 passed in 40.77s"
+ },
+ "break_patch": "diff --git a/src/remote_agents/application/relative_time.py b/src/remote_agents/application/relative_time.py\nindex 8cc5f0a3..65c06a10 100644\n--- a/src/remote_agents/application/relative_time.py\n+++ b/src/remote_agents/application/relative_time.py\n@@ -60,6 +60,8 @@ def span(seconds: int) -> str:\n \n def _span(seconds: int) -> str:\n     \"\"\"One unit, never two -- see the module docstring for why `5h 12m` is refused.\"\"\"\n+    if seconds < _MINUTE:\n+        return f\"{seconds}s\"\n     if seconds < _HOUR:\n         return f\"{seconds // _MINUTE}m\"\n     if seconds < _DAY:\n",
+ "build": null,
+ "created": "2026-12-19T01:01:14+00:00",
+ "fingerprint": "2f4972dc54521074e6e32e0df063f6e9853013e18dc4065ea65b8e9724c15b04",
+ "index": 3,
+ "kind": "claim",
+ "named_break": "the countdown changes",
+ "no_build_reason": "python package; nothing to build",
+ "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-18-backlog-sweep-sub-02-limits-plan.md",
+ "red": {
+  "elapsed_s": 43.4,
+  "exit": 1,
+  "tail": "tests/unit/adapters/tui/test_age_rendering.py:71: AssertionError\n_____________ test_a_span_that_is_not_an_age_keeps_minutes[59-0m] ______________\n\nseconds = 59, expected = '0m'\n\n    @pytest.mark.parametrize((\"seconds\", \"expected\"), [(0, \"0m\"), (40, \"0m\"), (59, \"0m\"), (60, \"1m\")])\n    def test_a_span_that_is_not_an_age_keeps_minutes(seconds: int, expected: str) -> None:\n        \"\"\"A countdown is not an age: `span(40)` stays `0m` (red if the countdown changes).\"\"\"\n>       assert span(seconds) == expected\nE       AssertionError: assert '59s' == '0m'\nE         \nE         - 0m\nE         + 59s\n\ntests/unit/adapters/tui/test_age_rendering.py:71: AssertionError\n___ test_a_window_that_has_already_reset_reads_as_zero_rather_than_negative ____\n\n    def test_a_window_that_has_already_reset_reads_as_zero_rather_than_negative() -> None:\n        \"\"\"Carried over from the session line this block replaced, because the clamp still matters.\n    \n        `until` refuses a negative remainder: a clock the reader cannot see disagreeing by a second\n        should read `0m`, not `-1m`, which looks like a broken session rather than a slow clock.\n        \"\"\"\n        (line,) = limit_lines((_account(\"codex\", UsageWindow(\"5h\", 0.0, resets_at=datetime.now(UTC))),))\n    \n>       assert line == \"codex: 5h 0% (resets in 0m)\"\nE       AssertionError: assert 'codex: 5h 0% (resets in 0s)' == 'codex: 5h 0% (resets in 0m)'\nE         \nE         - codex: 5h 0% (resets in 0m)\nE         ?                          ^\nE         + codex: 5h 0% (resets in 0s)\nE         ?                          ^\n\ntests/unit/application/test_session_views.py:1027: AssertionError\n=========================== short test summary info ============================\nFAILED tests/unit/adapters/tui/test_age_rendering.py::test_a_span_that_is_not_an_age_keeps_minutes[0-0m]\nFAILED tests/unit/adapters/tui/test_age_rendering.py::test_a_span_that_is_not_an_age_keeps_minutes[40-0m]\nFAILED tests/unit/adapters/tui/test_age_rendering.py::test_a_span_that_is_not_an_age_keeps_minutes[59-0m]\nFAILED tests/unit/application/test_session_views.py::test_a_window_that_has_already_reset_reads_as_zero_rather_than_negative\n4 failed, 457 passed in 41.25s"
+ },
+ "schema": 2,
+ "shell": "bash",
+ "task": "3.1",
+ "test": "uv run --locked pytest -q tests/unit/adapters/tui/test_age_rendering.py tests/unit/application/test_session_views.py tests/unit/adapters/tui/test_limits_pane_layouts.py tests/unit/adapters/telegram/test_limits_golden.py tests/unit/adapters/tui/test_tui_snapshots.py tests/unit/adapters/tui/test_feed_pane.py",
+ "text": "`span(40)` still renders `0m` (red if the countdown changes)",
+ "touched": [
+  "src/remote_agents/application/relative_time.py"
+ ],
+ "touched_blobs": {
+  "src/remote_agents/application/relative_time.py": "8cc5f0a3c16fdf341df1041c4d2ba6329d20a4eb"
+ },
+ "witness_blobs": {
+  "tests/unit/adapters/telegram/test_limits_golden.py": "33713d83ef152caf6881063c2516084bda7c5103",
+  "tests/unit/adapters/tui/test_age_rendering.py": "7a0568eeb5a3c31963ea1e2cbdba5f2b309c5de6",
+  "tests/unit/adapters/tui/test_feed_pane.py": "986b5c92bf4d1ab3c2f75d53803b299356b21082",
+  "tests/unit/adapters/tui/test_limits_pane_layouts.py": "743c62ef10432b5997d1588ca2708de7916fb07a",
+  "tests/unit/adapters/tui/test_tui_snapshots.py": "6986912f4fead67636c07845dccb751476fd9d6a",
+  "tests/unit/application/test_session_views.py": "05f994f94cfc08aaa831d1433c477cc3e94446a2"
+ }
+}

@@ -1525,7 +1525,7 @@ async def test_the_scrollbar_does_not_move_or_clip_a_row(surface, size) -> None:
     assert not few_scrolls and many_scrolls, "the fixture must show the scrollbar only once"
     assert len(few) == len(many) == 3, (few, many)
     for line in many:
-        assert re.search(r"\d+m\s*\S?\s*$", line), f"the age was clipped: {line!r}"
+        assert re.search(r"\d+[sm]\s*\S?\s*$", line), f"the age was clipped: {line!r}"
     strip = str.maketrans("", "", "▁▂▃▄▅▆▇█▌▐▎▊")
     assert [line.translate(strip).rstrip() for line in few] == [
         line.translate(strip).rstrip() for line in many
