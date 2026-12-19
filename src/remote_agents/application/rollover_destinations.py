@@ -15,10 +15,12 @@ class DestinationRefused(ValueError):
     """A destination this service will not start a successor in: `code` is the rollover's
     failure code, `detail` what was seen, kept on the rollover (R12)."""
 
-    def __init__(self, code: str, detail: str | None = None):
+    def __init__(self, code: str, detail: str | None = None, *, branch: str | None = None):
         super().__init__(code)
         self.code = code
         self.detail = detail or code
+        #: The branch the checkout is on, for a `branch-mismatch`.
+        self.branch = branch
 
 
 class RolloverDestinations:
@@ -59,7 +61,9 @@ class RolloverDestinations:
             if branch is None:
                 raise DestinationRefused("destination-root", f"{root} is not on a branch")
             if destination.branch and branch != destination.branch:
-                raise DestinationRefused("branch-mismatch", _mismatch(root, branch, destination))
+                raise DestinationRefused(
+                    "branch-mismatch", _mismatch(root, branch, destination), branch=branch
+                )
             return ResolvedRolloverDestination(project, replace(destination, branch=branch))
         except (OSError, RuntimeError) as error:
             # Path.resolve raises on unavailable paths on supported Python3.12; newer
@@ -105,7 +109,7 @@ class RolloverDestinations:
             raise DestinationRefused("destination-root", f"{destination.root} is not on a branch")
         if destination.branch and destination.branch != branch:
             raise DestinationRefused(
-                "branch-mismatch", _mismatch(destination.root, branch, destination)
+                "branch-mismatch", _mismatch(destination.root, branch, destination), branch=branch
             )
         return ResolvedRolloverDestination(project, replace(destination, branch=branch))
 

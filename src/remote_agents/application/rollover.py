@@ -127,6 +127,7 @@ from remote_agents.ports.rollover_store import (
     OWNER_HOLD,
     REQUEST_WRITTEN,
     TRUST_HOLD,
+    TRUST_UNANSWERED,
     TRUSTED_WAITING,
     IllegalRolloverMove,
     ResolvedRolloverDestination,
@@ -465,12 +466,20 @@ class RolloverPass:
                 _LOG.exception("could not look at %s", rollover.predecessor_session_id)
         if look is None:
             return f"the predecessor was not idle {waited}; no screen could be read"
-        await self._store.note(
-            rollover.id,
-            f"{NOT_IDLE_SCREEN} ({look.state})\n{screen_excerpt(look.screen)}",
-            at=self._now(),
-        )
-        return f"the predecessor was not idle {waited}; its pane read {look.state}"
+        try:
+            # Only while the rollover is where the caller read it: an owner's cancel since is
+            # left alone, as the record-before-act notes are.
+            await self._store.note(
+                rollover.id,
+                f"{NOT_IDLE_SCREEN} ({look.state})\n{screen_excerpt(look.screen)}",
+                at=self._now(),
+                expected_state=rollover.state,
+            )
+        except Exception:
+            _LOG.exception("could not keep the screen of %s", rollover.predecessor_session_id)
+        # The look is a second one, after the verdict: a pane idle by now says so.
+        now = "reads idle now" if look.state == "idle" else f"read {look.state}"
+        return f"the predecessor was not idle {waited}; its pane {now}"
 
     async def _successor_refusal(self, rollover: Rollover, envelope: HandoffEnvelope) -> str:
         """The detail of the successor's own `failed`: whose it is, and for a branch mismatch
@@ -480,8 +489,11 @@ class RolloverPass:
         target = rollover.target
         if code != "branch-mismatch" or target is None:
             return said
-        return f"{said}; the handoff froze {target.destination.branch or '(none)'}, " + (
-            f"the checkout is on {await self._branch_now(target)}"
+        # Its envelope carries no branch, so the one it saw is not known here.
+        return (
+            f"{said} (its own branch is not carried); the handoff froze "
+            f"{target.destination.branch or '(none)'}, the supervisor reads "
+            f"{await self._branch_now(target)}"
         )
 
     async def _branch_now(self, target: RolloverTarget) -> str:
@@ -497,7 +509,7 @@ class RolloverPass:
             else:
                 return "unknown (no branch reader)"
         except DestinationRefused as error:
-            return error.detail
+            return error.branch or f"no branch ({error.code})"
         except Exception as error:
             return f"unreadable ({type(error).__name__})"
         return resolved.destination.branch or "(none)"
@@ -918,7 +930,9 @@ class RolloverPass:
             REQUEST_STALE: f"the note was first read after {_span(NOTE_PATIENCE)}",
         }.get(code)
         if detail is None:
-            detail = await self._not_idle(rollover, f"after its note, for {_span(NOTE_PATIENCE)}")
+            detail = await self._not_idle(
+                rollover, f"when last looked at, {_span(NOTE_PATIENCE)} after its note was asked"
+            )
         await self._fail(rollover, seen, code, detail)
 
     async def _type_note_request(self, rollover: Rollover, seen: _Seen, root: Path) -> None:
@@ -940,7 +954,9 @@ class RolloverPass:
                     rollover,
                     seen,
                     PREDECESSOR_NOT_IDLE,
-                    await self._not_idle(rollover, f"for {_span(NOT_IDLE_PATIENCE)} of the press"),
+                    await self._not_idle(
+                        rollover, f"when last looked at, {_span(NOT_IDLE_PATIENCE)} after the press"
+                    ),
                 )
             return
         if not idle:
@@ -1115,7 +1131,9 @@ class RolloverPass:
                     seen,
                     PREDECESSOR_NOT_IDLE,
                     await self._not_idle(
-                        rollover, f"for {_span(NOT_IDLE_PATIENCE)} before the launch"
+                        rollover,
+                        f"when last looked at, {_span(NOT_IDLE_PATIENCE)}"
+                        " after the handoff was read",
                     ),
                 )
             return
@@ -1223,7 +1241,7 @@ class RolloverPass:
                 starting,
                 seen,
                 PREDECESSOR_NOT_IDLE,
-                await self._not_idle(starting, "once its successor was up"),
+                await self._not_idle(starting, "when looked at once its successor was up"),
             )
             return
         # Looked at again just before the keys: a dialog drawn after the launch's look, behind
@@ -1395,8 +1413,7 @@ class RolloverPass:
                     rollover,
                     seen,
                     SUCCESSOR_UNTRUSTED,
-                    waits
-                    or f"its folder-trust question went unanswered for {_span(TRUST_PATIENCE)}",
+                    waits or TRUST_UNANSWERED,
                 )
             return
         if not seen.up(rollover.successor_session_id):
@@ -1570,7 +1587,8 @@ class RolloverPass:
                 )
                 detail = (
                     await self._not_idle(
-                        stopping, f"for {_span(NOT_IDLE_PATIENCE)} after the accept"
+                        stopping,
+                        f"when last looked at, {_span(NOT_IDLE_PATIENCE)} after the accept",
                     )
                     if predecessor.state is SessionState.RUNNING
                     else f"the predecessor is {predecessor.state.value}, not running"

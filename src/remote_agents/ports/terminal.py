@@ -263,7 +263,11 @@ class PromptReason(StrEnum):
 PANE_EXCERPT_ROWS = 40
 PANE_EXCERPT_CHARS = 4000
 _SCREEN_ESCAPE = re.compile(
-    r"\x1b\[[0-9;:?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[\x00-\x08\x0b-\x1f\x7f]"
+    r"\x1b\[[0-?]*[ -/]*[@-~]"  # CSI, any parameters and final
+    r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"  # OSC, BEL- or ST-terminated
+    r"|\x1b[()*+-./][ -~]"  # charset designation
+    r"|\x1b[ -~]?"  # any other escape, and a lone ESC
+    r"|[\x00-\x08\x0b-\x1f\x7f-\x9f]"  # C0 and C1 controls but tab and newline
 )
 
 

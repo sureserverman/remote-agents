@@ -46,6 +46,7 @@ from remote_agents.application.rollover import (
 )
 from remote_agents.domain.rollover import RolloverKind, RolloverState
 from remote_agents.ports.expiring_notices import ExpiringNoticeStore
+from remote_agents.ports.rollover_store import TRUST_UNANSWERED
 
 _LOG = logging.getLogger(__name__)
 
@@ -130,6 +131,18 @@ _PREDECESSOR_NOT_KEPT = frozenset({"predecessor-gone"})
 _STOP_MAY_HAVE_LANDED = frozenset({"stop-unconfirmed", "unknown_session"})
 
 
+def _adds(detail: str | None, code: str) -> bool:
+    """Whether a stored detail says more than its code's words: one naming only the code (a
+    stop refused `graceful_timeout`) does not."""
+    return bool(detail) and code not in (detail or "")
+
+
+def _dialog(detail: str | None) -> bool:
+    """Whether a `successor-untrusted` detail names a dialog only the owner may answer, rather
+    than folder trust left unanswered (BL-146)."""
+    return bool(detail) and detail != TRUST_UNANSWERED
+
+
 def rollover_message(report: RolloverReport, *, project_name: str) -> str:
     """The sentence for one ended rollover, or nothing for an end the policy does not tell."""
     rollover = report.rollover
@@ -141,9 +154,9 @@ def rollover_message(report: RolloverReport, *, project_name: str) -> str:
     code = rollover.failure_code or ""
     if rollover.state is RolloverState.STOP_FAILED:
         why = _WHY_STOP.get(code, escape(code) or "the stop was not confirmed")
-        if rollover.failure_detail:
+        if _adds(rollover.failure_detail, code):
             # What the pass saw, stored with the ending (R12).
-            why = f"{why} ({escape(rollover.failure_detail)})"
+            why = f"{why} ({escape(rollover.failure_detail or '')})"
         kept = "" if code in _STOP_MAY_HAVE_LANDED else "; predecessor preserved"
         return (
             f"Rollover stop failed: {session} — {why}{kept}. Its successor has taken over: "
@@ -153,11 +166,11 @@ def rollover_message(report: RolloverReport, *, project_name: str) -> str:
     asking = rollover.kind is RolloverKind.NOTE and rollover.successor_session_id is None
     words = _WHY_NOTE.get(code) if asking else None
     why = words or _WHY.get(code, escape(code) or "it did not complete")
-    if rollover.failure_detail and code != "successor-untrusted":
+    if code != "successor-untrusted" and _adds(rollover.failure_detail, code):
         # What the pass saw, stored with the ending (R12): the code's words say what kind of
         # failure, the detail which one.
         why = f"{why} ({escape(rollover.failure_detail)})"
-    if code == "successor-untrusted" and rollover.failure_detail:
+    if code == "successor-untrusted" and _dialog(rollover.failure_detail):
         # Held on a dialog only the owner may answer, which the detail names (BL-146).
         # The rollover has ended, so answering resumes nothing; say what is left to do, in the
         # runbook's words (Stage 3 gate).

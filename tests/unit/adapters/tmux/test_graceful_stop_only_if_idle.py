@@ -143,9 +143,16 @@ def test_a_pane_that_goes_before_its_title_is_read_is_a_stop_never_sent() -> Non
 def test_R12_the_look_names_what_the_idle_look_judged_and_keeps_the_screen_plain(
     screen: str, state: str
 ) -> None:
+    from pathlib import Path
+
     from remote_agents.ports.terminal import PANE_EXCERPT_ROWS
 
-    pane = _claude_pane(screen)
+    from .test_send_prompt import PromptPane
+
+    fixtures = Path(__file__).resolve().parents[3] / "fixtures/panes/claude"
+    plain = (fixtures / f"{screen}.txt").read_text(encoding="utf-8")
+    # A styled capture, as `capture-pane -e` gives: a reset closing every row.
+    pane = PromptPane(["\n".join(f"{row}\x1b[0m" for row in plain.splitlines())])
     terminal = _composed_terminal(pane)
 
     look = asyncio.run(terminal.pane_look(pane.session_id))

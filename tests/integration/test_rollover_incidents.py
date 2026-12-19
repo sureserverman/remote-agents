@@ -386,7 +386,8 @@ async def test_R12_branch_mismatch_from_the_successor_names_it_and_both_branches
     assert row.failure_code == "branch-mismatch"
     detail = row.failure_detail or ""
     assert detail.startswith(f"successor {row.successor_session_id}"), detail
-    assert "froze main" in detail and "on main" in detail, detail
+    assert "its own branch is not carried" in detail, detail
+    assert "froze main" in detail and "supervisor reads main" in detail, detail
 
 
 # -- the owner reads the cause where the failure is told -----------------------------------
@@ -456,3 +457,123 @@ def test_R12_the_bot_and_the_console_name_the_stored_cause(
 
     assert escape(detail) in rollover_message(report, project_name="remote-agents")
     assert detail in _rollover_failure_reason(code, detail)
+
+
+@pytest.mark.parametrize(
+    ("state", "code", "detail", "bot", "console"),
+    [
+        # Folder trust left unanswered: told as a trust timeout, never as a dialog's name.
+        (
+            RolloverState.FAILED,
+            "successor-untrusted",
+            "TRUST",
+            "was not trusted within",
+            "folder trust timed out",
+        ),
+        # A detail naming only its code adds nothing to the code's words.
+        (
+            RolloverState.STOP_FAILED,
+            "graceful_timeout",
+            "the stop was refused: graceful_timeout",
+            "it did not exit in time",
+            "graceful_timeout",
+        ),
+    ],
+)
+def test_R12_a_detail_that_adds_nothing_is_not_repeated(
+    state: RolloverState, code: str, detail: str, bot: str, console: str
+) -> None:
+    from remote_agents.adapters.telegram.rollover_notifications import rollover_message
+    from remote_agents.application.session_views import _rollover_failure_reason
+    from remote_agents.ports.rollover_store import TRUST_UNANSWERED
+
+    stored = TRUST_UNANSWERED if detail == "TRUST" else detail
+    message = rollover_message(_ended(state, code, stored), project_name="remote-agents")
+    reason = _rollover_failure_reason(code, stored)
+
+    assert bot in message and stored not in message, message
+    assert reason == console, reason
+
+
+def test_R12_the_pass_stores_the_trust_detail_the_notices_read() -> None:
+    """The pass's own source writes `TRUST_UNANSWERED` for a plain trust timeout: the detail
+    the notices tell apart from a dialog's name is the one it stores."""
+    import inspect
+
+    from remote_agents.application import rollover
+
+    source = inspect.getsource(rollover.RolloverPass)
+    assert "SUCCESSOR_UNTRUSTED,\n                    waits or TRUST_UNANSWERED" in source
+
+
+@pytest.mark.parametrize(
+    ("raw", "kept"),
+    [
+        ("a\x1b[>4;2mb", "ab"),
+        ("a\x1b[1 qb", "ab"),
+        ("a\x1b(0b\x1b(Bc", "abc"),
+        ("a\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\b", "alinkb"),
+        ("a\x9bb\x85c", "abc"),
+        ("a\x1b", "a"),
+        ("tab\tkept", "tab\tkept"),
+    ],
+)
+def test_R12_the_excerpt_keeps_no_control_sequence(raw: str, kept: str) -> None:
+    from remote_agents.ports.terminal import screen_excerpt
+
+    assert screen_excerpt(raw) == kept
+
+
+def test_R12_the_excerpt_keeps_the_last_rows_within_its_bounds() -> None:
+    from remote_agents.ports.terminal import (
+        PANE_EXCERPT_CHARS,
+        PANE_EXCERPT_ROWS,
+        screen_excerpt,
+    )
+
+    wide = "\n".join(f"{n:03d}" + "x" * 300 for n in range(60)) + "\n\n   \n"
+    excerpt = screen_excerpt(wide)
+
+    assert len(excerpt) == PANE_EXCERPT_CHARS
+    assert excerpt.endswith("059" + "x" * 300)
+    assert len(screen_excerpt("\n".join(map(str, range(90)))).splitlines()) == PANE_EXCERPT_ROWS
+
+
+async def test_R12_a_screen_that_cannot_be_kept_still_ends_the_rollover(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from remote_agents.application.rollover import NOT_IDLE_PATIENCE
+
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        store = SQLiteSessionStore(connection)
+        rollovers = SQLiteRolloverStore(connection)
+        real_note = rollovers.note
+
+        async def note(rollover_id, detail, **kw):
+            if detail.startswith("not-idle screen"):
+                raise OSError("disk full")
+            return await real_note(rollover_id, detail, **kw)
+
+        monkeypatch.setattr(rollovers, "note", note)
+        terminal = BusyTerminal()
+        service = SessionService(store, terminal)
+        predecessor = (await service.launch(LaunchCommand(PROJECT, CLAUDE, "source"))).record
+        envelopes = Envelopes()
+        envelopes.files.append(
+            HandoffEnvelope(
+                HandoffEvent.READY, HANDOFF, str(predecessor.session_id), NOW, "/abs/plan.md", None
+            )
+        )
+        clock = [NOW]
+        rollover_pass = _pass(rollovers, envelopes, service, terminal, clock)
+        await rollover_pass.run_once()
+        clock[0] += NOT_IDLE_PATIENCE
+        await rollover_pass.run_once()
+
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.state is RolloverState.FAILED
+        assert row.failure_code == "predecessor-not-idle"
+        assert "read busy" in (row.failure_detail or "")
+    finally:
+        connection.close()

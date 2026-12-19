@@ -57,6 +57,7 @@ from remote_agents.ports.rollover_store import (
     OWNER_HOLD,
     REQUEST_WRITTEN,
     TRUST_HOLD,
+    TRUST_UNANSWERED,
     TRUSTED_WAITING,
     Rollover,
     RolloverEvent,
@@ -302,12 +303,14 @@ def rollover_note(mark: RolloverMark) -> str | None:
 
 
 def _rollover_failure_reason(code: str, detail: str | None = None) -> str:
-    if code == "successor-untrusted" and detail:
+    if code == "successor-untrusted" and detail and detail != TRUST_UNANSWERED:
         # It waited on a dialog only the owner may answer, which `detail` names (BL-146).
         return f"waiting on {detail} timed out"
     words = _ROLLOVER_FAILURE_WORDS.get(code, code.replace("-", " "))
-    # What the pass saw, stored with the ending (R12).
-    return f"{words} ({detail})" if detail else words
+    # What the pass saw, stored with the ending (R12), unless it names only the code.
+    if not detail or code in detail or code == "successor-untrusted":
+        return words
+    return f"{words} ({detail})"
 
 
 _ROLLOVER_FAILURE_WORDS = {
