@@ -84,6 +84,21 @@ def test_a_value_outside_the_spec_s_cycle_reads_as_its_default(tmp_path: Path) -
         assert limits_switch_from_config(path)(spec)() == spec.default
 
 
+@pytest.mark.parametrize("spec", _declared_specs(), ids=lambda spec: spec.config_key)
+def test_every_declared_key_is_a_field_the_loader_fills(spec: LimitsSourceSpec) -> None:
+    """`doctor` reads each switch off the loaded config by its key, falling back to the
+    default; a spec whose `AppConfig` field was forgotten would be reported at its default
+    whatever the owner set. The key's closed set is the spec's cycle, so the loader and the
+    Settings row agree on which values exist."""
+    from dataclasses import fields
+
+    from remote_agents.config import AppConfig
+
+    by_name = {field.name: field for field in fields(AppConfig)}
+    assert spec.config_key in by_name
+    assert by_name[spec.config_key].default == spec.default
+
+
 def _offences(tree: ast.AST) -> list[str]:
     found: list[str] = []
     for node in ast.walk(tree):
@@ -93,6 +108,9 @@ def _offences(tree: ast.AST) -> list[str]:
             found.append(f"name {node.id}")
         elif isinstance(node, ast.alias) and _WRAPPER.match(node.asname or node.name):
             found.append(f"import {node.name}")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if _WRAPPER.match(node.value) or node.value.endswith("_limits_switch"):
+                found.append(f"string {node.value!r}")
     return found
 
 
