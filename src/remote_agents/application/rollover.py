@@ -122,6 +122,7 @@ from remote_agents.ports.handoff_envelopes import (
 )
 from remote_agents.ports.handoff_notes import HandoffNotes, NoteReading
 from remote_agents.ports.rollover_store import (
+    LIMIT_HOLD,
     NOTE_ASKED,
     NOTE_FIRST_TYPED,
     OWNER_HOLD,
@@ -328,10 +329,15 @@ class RolloverPass:
         finished_turn: Callable[[SessionId, datetime], Awaitable[bool]] | None = None,
         owner_dialog: Callable[[SessionId], Awaitable[str | None]] | None = None,
         look: Callable[[SessionId], Awaitable[PaneLook | None]] | None = None,
+        limit_reset: Callable[[ProfileId, SessionId | None], Awaitable[datetime | None]]
+        | None = None,
     ) -> None:
         #: The name of a dialog only the owner may answer on a pane, or None (BL-146): a look,
         #: never an act. None here reads no pane, and holds only for folder trust.
         self._owner_dialog = owner_dialog
+        #: When a spent usage limit lifts, for a profile or, given a session, for that session
+        #: too; None when nothing is spent (R7). A read, never an act; None never holds.
+        self._limit_reset = limit_reset
         #: What a not-idle verdict saw, kept on the rollover it fails (R12). A look, never an
         #: act; None keeps no screen and words the failure without one.
         self._pane_look = look
@@ -529,7 +535,7 @@ class RolloverPass:
                 has_successor_id=rollover.successor_session_id is not None,
                 successor_alive=seen.up(rollover.successor_session_id),
                 timed_out=rollover.state is _S.ADOPTING
-                and self._now() - rollover.updated_at >= ADOPTION_PATIENCE,
+                and self._now() - await self._waited_from(rollover) >= ADOPTION_PATIENCE,
                 trust_held=rollover.state is _S.SUCCESSOR_STARTING
                 and (
                     seen.untrusted(rollover.successor_session_id)
@@ -1140,8 +1146,10 @@ class RolloverPass:
                 _gone(seen.sessions.get(rollover.predecessor_session_id), "predecessor"),
             )
             return
+        if await self._limit_held(rollover, None):
+            return
         if not await self._looks_idle(rollover.predecessor_session_id):
-            if self._now() - rollover.updated_at >= NOT_IDLE_PATIENCE:
+            if self._now() - await self._waited_from(rollover) >= NOT_IDLE_PATIENCE:
                 await self._fail(
                     rollover,
                     seen,
@@ -1508,6 +1516,41 @@ class RolloverPass:
             return None
         return names if isinstance(names, str) and names.strip() else None
 
+    async def _limit_held(self, rollover: Rollover, session_id: SessionId | None) -> bool:
+        """Hold while the profile's usage limit is spent -- or, given the successor, while it
+        is (R7: on 2026-11-22 a successor answered its adopt command with a limit stop and the
+        rollover timed out behind it). Noted once per reset instant, never acted on."""
+        if self._limit_reset is None:
+            return False
+        try:
+            until = await self._limit_reset(rollover.profile_id, session_id)
+        except Exception:
+            _LOG.debug("reading the limit for %s failed", rollover.id, exc_info=True)
+            return False
+        if until is None or until <= self._now():
+            return False
+        detail = f"{LIMIT_HOLD}{until.isoformat()}"
+        if not any(e.detail == detail for e in await self._store.events(rollover.id)):
+            await self._store.note(
+                rollover.id, detail, at=self._now(), expected_state=rollover.state
+            )
+        return True
+
+    async def _waited_from(self, rollover: Rollover) -> datetime:
+        """Where this state's patience starts: its last move, or the latest reset a limit hold
+        waited for, whichever is later -- time spent behind a spent limit is not a wait."""
+        start = rollover.updated_at
+        for event in await self._store.events(rollover.id):
+            detail = event.detail or ""
+            if detail.startswith(LIMIT_HOLD):
+                try:
+                    reset = datetime.fromisoformat(detail[len(LIMIT_HOLD) :])
+                except ValueError:
+                    continue
+                if reset > start and event.created_at >= rollover.updated_at:
+                    start = reset
+        return start
+
     async def _trust_hold(self, rollover: Rollover) -> datetime | None:
         """When this rollover's successor was held on its trust dialog, or None if it never was."""
         for event in await self._store.events(rollover.id):
@@ -1529,7 +1572,9 @@ class RolloverPass:
             )
         elif not seen.up(rollover.successor_session_id):
             await self._fail(rollover, seen, SUCCESSOR_FAILED, _successor_gone(rollover, seen))
-        elif self._now() - rollover.updated_at >= ADOPTION_PATIENCE:
+        elif await self._limit_held(rollover, rollover.successor_session_id):
+            return
+        elif self._now() - await self._waited_from(rollover) >= ADOPTION_PATIENCE:
             await self._fail(
                 rollover,
                 seen,
@@ -1569,7 +1614,9 @@ class RolloverPass:
             await self._stop_predecessor(accepted, seen)
         elif not seen.up(successor):
             await self._fail(rollover, seen, SUCCESSOR_FAILED, _successor_gone(rollover, seen))
-        elif self._now() - rollover.updated_at >= ADOPTION_PATIENCE:
+        elif await self._limit_held(rollover, successor):
+            return
+        elif self._now() - await self._waited_from(rollover) >= ADOPTION_PATIENCE:
             await self._fail(
                 rollover,
                 seen,

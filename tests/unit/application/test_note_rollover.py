@@ -534,6 +534,11 @@ class SuccessorRig(NoteRig):
 
     launched_state: SessionState = SessionState.RUNNING
     turns: dict[SessionId, list[datetime]] = field(default_factory=dict)
+    spent: dict[SessionId, datetime] = field(default_factory=dict)
+
+    async def limit_reset(self, profile_id: ProfileId, session_id: SessionId | None):
+        until = self.spent.get(session_id) if session_id is not None else None
+        return until if until is not None and until > self.clock[0] else None
 
     async def launch(self, command: LaunchCommand) -> object:
         self.launches.append(command)
@@ -568,6 +573,7 @@ class SuccessorRig(NoteRig):
             note_rollable=frozenset({CLAUDE, CODEX}),
             notes=FileHandoffNotes(),
             finished_turn=self.finished_turn,
+            limit_reset=self.limit_reset,
             sessions=self.list_sessions,
             handoff_root=lambda project: self.root if project == PROJECT else None,
             enabled=self.enabled,
@@ -891,3 +897,31 @@ async def test_a_note_found_only_after_its_patience_is_not_acted_on(rig: NoteRig
     row = await rig.row()
     assert row.state is RolloverState.FAILED and row.failure_code == "request-stale"
     assert not rig.note_folder(asked).exists()
+
+
+async def test_R7_a_note_successor_stopped_at_its_limit_waits_for_the_reset(
+    successor_rig: SuccessorRig,
+) -> None:
+    """A note successor that hit its usage limit on the first message holds: its turn wait
+    starts again at the reset, never ending `adoption-timeout` behind the limit."""
+    from datetime import timedelta
+
+    rig = successor_rig
+    await rig.to_handoff_ready()
+    await rig.run()
+    assert (await rig.row()).state is RolloverState.ADOPTING
+    typed = rig.clock[0]
+    rig.spent[rig.successor] = typed + timedelta(hours=5)
+
+    rig.clock[0] = typed + ADOPTION_PATIENCE + timedelta(minutes=1)
+    await rig.run()
+    assert (await rig.row()).state is RolloverState.ADOPTING
+
+    rig.clock[0] = rig.spent[rig.successor] + ADOPTION_PATIENCE - timedelta(minutes=1)
+    await rig.run()
+    assert (await rig.row()).state is RolloverState.ADOPTING
+
+    rig.clock[0] = rig.spent[rig.successor] + ADOPTION_PATIENCE + timedelta(minutes=1)
+    await rig.run()
+    row = await rig.row()
+    assert row.state is RolloverState.FAILED and row.failure_code == "adoption-timeout"

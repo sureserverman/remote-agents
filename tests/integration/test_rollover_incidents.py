@@ -276,7 +276,7 @@ class Branches:
 
 
 def _pass(
-    rollovers, envelopes, service, terminal, clock, destinations=None, reported=None
+    rollovers, envelopes, service, terminal, clock, destinations=None, reported=None, limit=None
 ) -> RolloverPass:
     async def sleep(seconds: float) -> None:
         clock[0] += timedelta(seconds=seconds)
@@ -319,6 +319,7 @@ def _pass(
         sleep=sleep,
         owner_dialog=owner_dialog,
         reported_roots=reported,
+        limit_reset=limit,
         **routing,
     )
 
@@ -1200,5 +1201,228 @@ async def test_R2_a_branch_change_before_any_accept_still_fails(tmp_path: Path) 
         (row,) = rollovers._select("1 = 1", ())
         assert row.state is RolloverState.FAILED
         assert row.failure_code == "branch-mismatch"
+    finally:
+        connection.close()
+
+
+def _limited(until: dict[str, datetime | None], clock: list[datetime], *, session=None):
+    """A limit reading: spent until `until["at"]` for the profile (or, given `session`, only
+    for that session), read against the pass's clock."""
+
+    async def limit(profile_id: ProfileId, session_id: SessionId | None) -> datetime | None:
+        at = until["at"]
+        if at is None or clock[0] >= at:
+            return None
+        if session is not None and session_id != session():
+            return None
+        return at
+
+    return limit
+
+
+async def _ready_pass(tmp_path: Path, clock: list[datetime], limit):
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    store = SQLiteSessionStore(connection)
+    rollovers = SQLiteRolloverStore(connection)
+    terminal = SwitchTerminal()
+    service = SessionService(store, terminal)
+    predecessor = (await service.launch(LaunchCommand(PROJECT, CLAUDE, "source"))).record
+    envelopes = Envelopes()
+    envelopes.files.append(
+        HandoffEnvelope(
+            HandoffEvent.READY, HANDOFF, str(predecessor.session_id), NOW, "/abs/plan.md", None
+        )
+    )
+
+    def again() -> RolloverPass:
+        return _pass(rollovers, envelopes, service, terminal, clock, limit=limit)
+
+    return connection, rollovers, again(), terminal, again
+
+
+async def _hold_notes(rollovers, row) -> list[str]:
+    from remote_agents.ports.rollover_store import LIMIT_HOLD
+
+    return [
+        event.detail
+        for event in await rollovers.events(row.id)
+        if (event.detail or "").startswith(LIMIT_HOLD)
+    ]
+
+
+async def test_R7_limit_holds_launch(tmp_path: Path) -> None:
+    """A handoff made with the profile's limit spent waits in HANDOFF_READY with one note
+    naming the reset, launches after it, and its adoption wait starts at the typing."""
+    from remote_agents.application.rollover import ADOPTION_PATIENCE
+
+    clock = [NOW]
+    until = {"at": NOW + timedelta(hours=2)}
+    connection, rollovers, rollover_pass, terminal, again = await _ready_pass(
+        tmp_path, clock, _limited(until, clock)
+    )
+    try:
+        for _ in range(3):
+            await rollover_pass.run_once()
+            clock[0] += timedelta(minutes=20)
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.state is RolloverState.HANDOFF_READY, (row.state, row.failure_code)
+        notes = await _hold_notes(rollovers, row)
+        assert len(notes) == 1 and until["at"].isoformat() in notes[0], notes
+
+        clock[0] = until["at"] + timedelta(minutes=1)
+        for _ in range(4):
+            await rollover_pass.run_once()
+            (row,) = rollovers._select("1 = 1", ())
+            if row.state is RolloverState.ADOPTING:
+                break
+        assert row.state is RolloverState.ADOPTING, (row.state, row.failure_code)
+        assert row.updated_at >= until["at"]
+        clock[0] = row.updated_at + ADOPTION_PATIENCE - timedelta(minutes=1)
+        await rollover_pass.run_once()
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.state is RolloverState.ADOPTING
+    finally:
+        connection.close()
+
+
+async def test_R7_limit_reply_on_successor(tmp_path: Path) -> None:
+    """2026-11-22 18:32: the successor answered "You've hit your 5-hour limit" to the adopt
+    command and the rollover ended `adoption-timeout` at 19:02. It holds instead, and its
+    adoption wait starts again at the reset."""
+    from remote_agents.application.rollover import ADOPTION_PATIENCE
+
+    clock = [NOW]
+    until: dict[str, datetime | None] = {"at": None}
+    holder: dict[str, SessionId | None] = {"successor": None}
+    limit = _limited(until, clock, session=lambda: holder["successor"])
+    connection, rollovers, rollover_pass, terminal, again = await _ready_pass(
+        tmp_path, clock, limit
+    )
+    try:
+        for _ in range(4):
+            await rollover_pass.run_once()
+            (row,) = rollovers._select("1 = 1", ())
+            if row.state is RolloverState.ADOPTING:
+                break
+        assert row.state is RolloverState.ADOPTING
+        holder["successor"] = row.successor_session_id
+        typed = row.updated_at
+        until["at"] = typed + timedelta(hours=5)
+
+        clock[0] = typed + ADOPTION_PATIENCE + timedelta(minutes=1)
+        await rollover_pass.run_once()
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.state is RolloverState.ADOPTING, (row.state, row.failure_code)
+        assert len(await _hold_notes(rollovers, row)) == 1
+
+        clock[0] = until["at"] + ADOPTION_PATIENCE - timedelta(minutes=1)
+        await rollover_pass.run_once()
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.state is RolloverState.ADOPTING, (row.state, row.failure_code)
+
+        clock[0] = until["at"] + ADOPTION_PATIENCE + timedelta(minutes=1)
+        await rollover_pass.run_once()
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.failure_code == "adoption-timeout"
+    finally:
+        connection.close()
+
+
+async def test_R7_the_session_row_names_the_reset(tmp_path: Path) -> None:
+    from remote_agents.application.session_views import (
+        expiry_label,
+        rollover_marks,
+        rollover_note,
+    )
+    from remote_agents.domain.models import SessionState
+
+    clock = [NOW]
+    until = {"at": NOW + timedelta(hours=2)}
+    connection, rollovers, rollover_pass, terminal, again = await _ready_pass(
+        tmp_path, clock, _limited(until, clock)
+    )
+    try:
+        await rollover_pass.run_once()
+        store = SQLiteSessionStore(connection)
+        records = list(await store.list([SessionState.RUNNING]))
+        from remote_agents.application.rollover_book import RolloverBook
+
+        marks = await rollover_marks(RolloverBook(rollovers), records, now=clock[0])
+        (mark,) = marks.values()
+        note = rollover_note(mark)
+        assert note is not None
+        assert f"rollover waits for the limit reset at {expiry_label(until['at'], True)}" in note
+        after = await rollover_marks(
+            RolloverBook(rollovers), records, now=until["at"] + timedelta(minutes=1)
+        )
+        assert "limit reset" not in (rollover_note(next(iter(after.values()))) or "")
+    finally:
+        connection.close()
+
+
+async def test_R7_a_busy_predecessor_gets_its_full_wait_after_the_reset(tmp_path: Path) -> None:
+    """The not-idle wait before launch counts from the reset a hold waited for, not from the
+    handoff: two hours behind a limit are not two hours of a busy predecessor."""
+    from remote_agents.application.rollover import NOT_IDLE_PATIENCE
+
+    clock = [NOW]
+    until = {"at": NOW + timedelta(hours=2)}
+    connection, rollovers, rollover_pass, terminal, again = await _ready_pass(
+        tmp_path, clock, _limited(until, clock)
+    )
+    try:
+        await rollover_pass.run_once()
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.state is RolloverState.HANDOFF_READY
+        terminal.idle = False
+        clock[0] = until["at"] + NOT_IDLE_PATIENCE - timedelta(minutes=1)
+        await rollover_pass.run_once()
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.state is RolloverState.HANDOFF_READY, (row.state, row.failure_code)
+        clock[0] = until["at"] + NOT_IDLE_PATIENCE + timedelta(minutes=1)
+        await rollover_pass.run_once()
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.failure_code == "predecessor-not-idle"
+    finally:
+        connection.close()
+
+
+async def test_R7_a_restart_after_the_reset_does_not_time_the_adoption_out(
+    tmp_path: Path,
+) -> None:
+    """A pass that starts after a held reset reads the restart table with the same clock: the
+    adoption wait runs from the reset, so a restart inside it is no timeout."""
+    from remote_agents.application.rollover import ADOPTION_PATIENCE
+
+    clock = [NOW]
+    until: dict[str, datetime | None] = {"at": None}
+    holder: dict[str, SessionId | None] = {"successor": None}
+    limit = _limited(until, clock, session=lambda: holder["successor"])
+    connection, rollovers, rollover_pass, terminal, again = await _ready_pass(
+        tmp_path, clock, limit
+    )
+    try:
+        for _ in range(4):
+            await rollover_pass.run_once()
+            (row,) = rollovers._select("1 = 1", ())
+            if row.state is RolloverState.ADOPTING:
+                break
+        holder["successor"] = row.successor_session_id
+        until["at"] = row.updated_at + timedelta(hours=5)
+        clock[0] = row.updated_at + ADOPTION_PATIENCE + timedelta(minutes=1)
+        await rollover_pass.run_once()
+
+        clock[0] = until["at"] + ADOPTION_PATIENCE - timedelta(minutes=1)
+        await again().run_once()
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.state is RolloverState.ADOPTING, (row.state, row.failure_code)
+        from remote_agents.domain.rollover import RecoveryAction
+
+        restarts = [
+            e.detail
+            for e in await rollovers.events(row.id)
+            if (e.detail or "").startswith("restart:")
+        ]
+        assert restarts == [f"restart: {RecoveryAction.WAIT.value}"], restarts
     finally:
         connection.close()

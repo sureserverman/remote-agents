@@ -120,7 +120,11 @@ qualification remains an independent final gate.
      as `successor-unknown`; recovery never creates another pane to guess what happened.
   5. Wait on the destination's folder-trust dialog. Send the provider's adoption command
      only after trust and idle checks, with the explicit source-root locator. Acceptance
-     must match the frozen ready digest and destination-owned state.
+     must match the frozen ready digest and destination-owned state. While the
+     profile's usage limit is spent -- or the successor's own, when it answers the
+     adoption command with a limit stop -- the rollover holds, noted once with the
+     reset and shown on the session row; the launch and the adoption wait start
+     counting again at the reset, never `adoption-timeout` behind the limit.
   6. A same-root stage successor resumes that run at the actual target task and proves its
      latest saved handoff receipt. A different root keeps independent owned state; never
      copy or reinitialize the predecessor's run to establish destination ownership.

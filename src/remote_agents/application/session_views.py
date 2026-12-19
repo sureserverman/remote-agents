@@ -52,6 +52,7 @@ from remote_agents.ports.agent_usage import (
 )
 from remote_agents.ports.git_checkout import GitSummary
 from remote_agents.ports.rollover_store import (
+    LIMIT_HOLD,
     NOTE_ASKED,
     NOTE_FIRST_TYPED,
     OWNER_HOLD,
@@ -272,6 +273,19 @@ _IDLE_WAIT_NOTE = "starting successor · waiting for this session to be idle"
 """SUCCESSOR_STARTING, trusted: the template goes in once this session's pane is idle."""
 
 
+def _limit_reset(events: Sequence[RolloverEvent], now: datetime) -> datetime | None:
+    """The reset the newest limit hold waits for, while it is still ahead; else None."""
+    for event in reversed(events):
+        detail = event.detail or ""
+        if detail.startswith(LIMIT_HOLD):
+            try:
+                reset = datetime.fromisoformat(detail[len(LIMIT_HOLD) :])
+            except ValueError:
+                return None
+            return reset if reset > now else None
+    return None
+
+
 def rollover_note(mark: RolloverMark) -> str | None:
     """`state line[ · continued from #N][ · continued as #N]`, or None for nothing to say."""
     pieces = []
@@ -362,6 +376,7 @@ async def rollover_marks(
     *,
     sessions: object | None = None,
     catalogue: Iterable[CatalogProject] = (),
+    now: datetime | None = None,
 ) -> dict[str, RolloverMark]:
     """Each record's rollover mark, keyed by session id as a string; only rows with one.
 
@@ -433,6 +448,10 @@ async def rollover_marks(
             details = [event.detail or "" for event in history(latest.id)]
             if any(d.startswith("waiting:") for d in details) and REQUEST_WRITTEN not in details:
                 waiting.add(str(record.session_id))
+        if state in {RolloverState.HANDOFF_READY, RolloverState.ADOPTING} and latest is not None:
+            if (reset := _limit_reset(history(latest.id), now or datetime.now(UTC))) is not None:
+                # Held on a spent usage limit (R7): said with the instant it lifts.
+                holds[key] = f"rollover waits for the limit reset at {expiry_label(reset, True)}"
         if state is RolloverState.SUCCESSOR_STARTING and latest is not None:
             details = {event.detail for event in history(latest.id)}
             owner = sorted(d for d in details if d and d.startswith(OWNER_HOLD))
