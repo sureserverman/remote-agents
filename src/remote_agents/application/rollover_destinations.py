@@ -32,6 +32,7 @@ class RolloverDestinations:
         *,
         refresh: Callable[[Path], Awaitable[None]] | None = None,
         repository_of: Callable[[Path], Awaitable[Path | None]] | None = None,
+        branch_creatable: Callable[[Path, str], Awaitable[bool]] | None = None,
     ) -> None:
         self._projects = projects
         self._inspect = inspect_branch
@@ -39,8 +40,12 @@ class RolloverDestinations:
         self._refresh = refresh
         #: The main checkout a root is a git worktree of (R4); None in a composition without git.
         self._repository_of = repository_of
+        #: Whether a branch could still be created in a root (R3); None refuses every absent one.
+        self._branch_creatable = branch_creatable
 
-    async def resolve(self, destination: HandoffDestination) -> ResolvedRolloverDestination:
+    async def resolve(
+        self, destination: HandoffDestination, *, source_root: Path | None = None
+    ) -> ResolvedRolloverDestination:
         try:
             root = destination.root
             candidates = await self._candidates(root)
@@ -61,9 +66,18 @@ class RolloverDestinations:
             if worktree is not None and live_folder(worktree) is None:
                 raise DestinationRefused("destination-root", f"the worktree {root} is gone")
             branch = await self._inspect(root)
-            if branch is None:
+            if branch == "" and destination.branch:
+                raise DestinationRefused(
+                    "branch-mismatch",
+                    f"supervisor: {root} is on no branch; the handoff froze {destination.branch}",
+                )
+            if not branch:
                 raise DestinationRefused("destination-root", f"{root} is not on a branch")
             if destination.branch and branch != destination.branch:
+                if await self._new_branch(root, destination.branch, source_root):
+                    # The successor creates it before it initializes its run (WF-CONT-003
+                    # step 3); the frozen branch is kept, not the one checked out now.
+                    return ResolvedRolloverDestination(project, destination)
                 raise DestinationRefused(
                     "branch-mismatch", _mismatch(root, branch, destination), branch=branch
                 )
@@ -75,6 +89,16 @@ class RolloverDestinations:
             raise DestinationRefused(
                 "destination-root", f"{destination.root} could not be read: {type(error).__name__}"
             ) from error
+
+    async def _new_branch(self, root: Path, branch: str, source_root: Path | None) -> bool:
+        """Whether an absent `branch` passes in `root` (R3, BL-161): only in another root than
+        the source's, and only where git could create it. In the source's own root its
+        successor resumes the run owned on the current branch, so that stays a mismatch."""
+        if source_root is None or self._branch_creatable is None:
+            return False
+        if source_root.resolve() == root:
+            return False
+        return await self._branch_creatable(root, branch)
 
     async def _candidates(self, root: Path) -> list[tuple[ProjectId, Worktree | None]]:
         candidates: list[tuple[ProjectId, Worktree | None]] = []
@@ -134,7 +158,7 @@ class RolloverDestinations:
             raise DestinationRefused(
                 "destination-root", f"{destination.root} could not be read: {type(error).__name__}"
             ) from error
-        if branch is None:
+        if not branch:
             raise DestinationRefused("destination-root", f"{destination.root} is not on a branch")
         if destination.branch and destination.branch != branch:
             raise DestinationRefused(

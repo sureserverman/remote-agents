@@ -8,6 +8,8 @@ from remote_agents.adapters.workflow.roots import acceptable_root
 
 
 async def destination_branch(root: Path) -> str | None:
+    """The branch checked out at `root`; `""` for a detached HEAD there (R3); None when
+    `root` is no readable git top level this user owns."""
     return await asyncio.to_thread(_branch, root)
 
 
@@ -33,9 +35,12 @@ def _branch(root: Path) -> str | None:
         return None
     lines = result.stdout.splitlines()
     ref = branch.stdout.strip()
-    if result.returncode != 0 or branch.returncode != 0 or len(lines) != 1:
+    if result.returncode != 0 or len(lines) != 1 or Path(lines[0]).resolve() != root:
         return None
-    if Path(lines[0]).resolve() != root or not ref.startswith("refs/heads/"):
+    # `symbolic-ref -q` exits 1, silent, on a detached HEAD; anything else is unreadable.
+    if branch.returncode == 1 and not ref:
+        return ""
+    if branch.returncode != 0 or not ref.startswith("refs/heads/"):
         return None
     return ref.removeprefix("refs/heads/")
 
@@ -82,3 +87,44 @@ def _repository(root: Path) -> Path | None:
         if line.startswith("worktree ")
     ]
     return main if root in names[1:] else None
+
+
+async def destination_branch_creatable(root: Path, branch: str) -> bool:
+    """Whether `root` has no local `branch` yet and git could create it there (R3).
+
+    The writer's own rule (staged-planning `handoff_destination.git_identity`, allow_absent):
+    a name `check-ref-format --branch` keeps as it is, no `refs/heads/<branch>`, and no ref
+    it would collide with (`a/b` beside `a`, `a` beside `a/b`); a sibling `a/c` is none."""
+    return await asyncio.to_thread(_creatable, root, branch)
+
+
+def _creatable(root: Path, branch: str) -> bool:
+    if acceptable_root(str(root)) != root or not branch:
+        return False
+
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", "-C", str(root), *args],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+
+    def absent(ref: str) -> bool:
+        found = git("rev-parse", "--verify", "--quiet", ref)
+        return found.returncode == 1 and not found.stdout.strip()
+
+    try:
+        named = git("check-ref-format", "--branch", branch)
+        if named.returncode != 0 or named.stdout.strip() != branch:
+            return False
+        if not absent(f"refs/heads/{branch}"):
+            return False
+        below = git("for-each-ref", "--format=%(refname)", f"refs/heads/{branch}/")
+        if below.returncode != 0 or below.stdout.strip():
+            return False
+        parts = branch.split("/")
+        return all(absent("refs/heads/" + "/".join(parts[:i])) for i in range(1, len(parts)))
+    except (OSError, subprocess.TimeoutExpired):
+        return False

@@ -889,3 +889,67 @@ async def test_R4_plan_worktree_destination(tmp_path: Path) -> None:
             assert refused.value.code == "destination-unregistered", root
     finally:
         connection.close()
+
+
+async def test_R3_new_branch_in_other_root(tmp_path: Path) -> None:
+    """2026-12-16 10:23: a handoff from staged-planning into another repository named a
+    branch that did not exist there yet and failed `branch-mismatch` in 4 ms. The protocol
+    lets it pass: the successor creates the branch before it initializes its run."""
+    import subprocess
+
+    from remote_agents.adapters.sqlite.worktree_store import SQLiteWorktreeStore
+    from remote_agents.adapters.workflow.destinations import (
+        destination_branch,
+        destination_branch_creatable,
+        destination_repository,
+    )
+    from remote_agents.application.rollover_destinations import (
+        DestinationRefused,
+        RolloverDestinations,
+    )
+    from remote_agents.ports.handoff_envelopes import HandoffDestination
+
+    source = _committed_repo(tmp_path / "staged-planning")
+    other = _committed_repo(tmp_path / "remote-agents")
+    for repo in (source, other):
+        subprocess.run(["git", "-C", str(repo), "branch", "-q", "-M", "main"], check=True)
+    subprocess.run(["git", "-C", str(other), "branch", "-q", "existing"], check=True)
+    subprocess.run(["git", "-C", str(other), "branch", "-q", "nested/leaf"], check=True)
+    projects = {ProjectId("staged-planning"): source, ProjectId("remote-agents"): other}
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        destinations = RolloverDestinations(
+            projects,
+            destination_branch,
+            SQLiteWorktreeStore(connection),
+            repository_of=destination_repository,
+            branch_creatable=destination_branch_creatable,
+        )
+
+        async def resolve(root: Path, branch: str):
+            return await destinations.resolve(
+                HandoffDestination(root, branch, "/abs/plan.md", "Task 1.1", None),
+                source_root=source,
+            )
+
+        resolved = await resolve(other, "opencode2-grok")
+        assert resolved.project_id == ProjectId("remote-agents")
+        assert resolved.destination.branch == "opencode2-grok"
+
+        refused_cases = {
+            "an existing other branch": (other, "existing"),
+            "a name beside an existing ref": (other, "nested"),
+            "an invalid name": (other, "bad..name"),
+            "the same root": (source, "opencode2-grok"),
+        }
+        refused_cases["a detached HEAD"] = (other, "opencode2-grok")
+        for case, (root, branch) in refused_cases.items():
+            if case != "a detached HEAD":
+                subprocess.run(["git", "-C", str(other), "checkout", "-q", "main"], check=True)
+            else:
+                subprocess.run(["git", "-C", str(other), "checkout", "-q", "--detach"], check=True)
+            with pytest.raises(DestinationRefused) as refused:
+                await resolve(root, branch)
+            assert refused.value.code == "branch-mismatch", case
+    finally:
+        connection.close()

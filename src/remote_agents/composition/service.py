@@ -65,6 +65,7 @@ from remote_agents.adapters.tmux.screen_check import (
 )
 from remote_agents.adapters.workflow.destinations import (
     destination_branch,
+    destination_branch_creatable,
     destination_repository,
 )
 from remote_agents.adapters.workflow.handoff_envelopes import FileHandoffEnvelopes
@@ -1360,6 +1361,7 @@ def build_rollover_pass(
             worktrees,
             refresh=None if gap is None else gap.read_for,
             repository_of=destination_repository,
+            branch_creatable=destination_branch_creatable,
         ).resolve,
         resolve_legacy_destination=RolloverDestinations(
             project_paths, destination_branch, worktrees, repository_of=destination_repository

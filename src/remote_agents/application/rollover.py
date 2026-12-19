@@ -493,10 +493,10 @@ class RolloverPass:
         return (
             f"{said} (its own branch is not carried); the handoff froze "
             f"{target.destination.branch or '(none)'}, the supervisor reads "
-            f"{await self._branch_now(target)}"
+            f"{await self._branch_now(target, rollover.source_root)}"
         )
 
-    async def _branch_now(self, target: RolloverTarget) -> str:
+    async def _branch_now(self, target: RolloverTarget, source_root: Path | None) -> str:
         """The destination's branch as the supervisor reads it now, by the resolver
         `_validate_target` uses, or why it cannot be read."""
         try:
@@ -505,7 +505,9 @@ class RolloverPass:
                     target.project_id, target.destination
                 )
             elif self._resolve_destination is not None:
-                resolved = await self._resolve_destination(target.destination)
+                resolved = await self._resolve_destination(
+                    target.destination, source_root=source_root
+                )
             else:
                 return "unknown (no branch reader)"
         except DestinationRefused as error:
@@ -647,7 +649,7 @@ class RolloverPass:
         elif self._resolve_destination is not None:
             # A v1 root another registered project owns is that project's, as the legacy
             # resolver also answers (R1, WF-CONT-003 step 1).
-            resolved = await self._resolve_destination(destination)
+            resolved = await self._resolve_destination(destination, source_root=root)
             project, destination = resolved.project_id, resolved.destination
         elif ready.version == 2:
             raise DestinationRefused(
@@ -679,7 +681,9 @@ class RolloverPass:
             resolved = (
                 await self._resolve_legacy_destination(target.project_id, target.destination)
                 if target.version == 1 and self._resolve_legacy_destination is not None
-                else await self._resolve_destination(target.destination)
+                else await self._resolve_destination(
+                    target.destination, source_root=rollover.source_root
+                )
             )
             if (
                 resolved.project_id != target.project_id

@@ -101,6 +101,11 @@ qualification remains an independent final gate.
      later registry edits or writer reports cannot redirect the transaction.
   3. Revalidate the frozen target. Removed, changed, unregistered or ambiguous roots and
      branch mismatches receive named refusals while the predecessor remains intact.
+     In another root than the source's, a frozen branch with no local ref there yet
+     passes when git could create it (a valid name colliding with no `a`/`a/b` ref):
+     the successor creates it before it initializes its run, and the frozen branch is
+     kept. An existing other branch, a detached HEAD and an absent branch in the
+     source's own root still refuse `branch-mismatch`.
      A legacy transaction whose ownership cannot be uniquely reconstructed holds.
   4. Persist launch intent, session, folder and permission metadata before starting one
      successor. A successor whose folder is its project's own registered root starts as a
