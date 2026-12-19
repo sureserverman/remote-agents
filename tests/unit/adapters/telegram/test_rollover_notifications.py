@@ -119,9 +119,12 @@ def test_a_predecessor_that_was_gone_is_not_said_to_be_preserved() -> None:
 
 
 @pytest.mark.parametrize(
-    "code", ["not-typed", "successor-untrusted", "adoption-timeout", "branch-mismatch"]
+    "code",
+    ["not-typed", "successor-untrusted", "adoption-timeout", "branch-mismatch"]
+    + sorted(DESTINATION_FAILURE_CODES),
 )
 def test_a_failure_that_left_the_successor_open_says_so(code: str) -> None:
+    """Every code a successor's own `failed` can carry ends with that successor running (R6)."""
     text = rollover_message(
         _report(RolloverState.FAILED, code, successor=_record(4)), project_name="remote-agents"
     )

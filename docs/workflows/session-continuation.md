@@ -294,7 +294,8 @@ qualification remains an independent final gate.
   the pass first acted on after its patience: it was not running, or the session went idle
   only then), `note-unwritten` (no note within
   10 minutes of the asking), `note-refused` (something at the note's name that is not a note),
-  `not-typed`, `adoption-timeout` (no finished turn within 30 minutes). Each failure sends one
+  `not-typed`, `adoption-timeout` (no finished turn within 30 minutes, not counting time a
+  spent usage limit held it). Each failure sends one
   notice and keeps the old session running.
 - **Side effects:** One `rollovers` row and its history; the note's folder, removed at every
   terminal state and again on each later pass while the session runs (only its own names: a

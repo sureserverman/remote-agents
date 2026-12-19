@@ -42,9 +42,11 @@ code it is recorded under:
   still waited on a dialog only the owner may answer (its name is the failure detail)
 - `FAILED: successor-failed` -- the successor failed to start, or its pane went away
 - `FAILED: not-typed` -- the template could not be typed, or its send was not confirmed
-- `FAILED: adoption-timeout` -- no `accepted` within `ADOPTION_PATIENCE`
-- `FAILED: id-mismatch`, `FAILED: no-ready`, `FAILED: cwd-mismatch`,
-  `FAILED: branch-mismatch`, `FAILED: plan-missing` -- the successor's own `failed` envelope
+- `FAILED: adoption-timeout` -- no `accepted` within `ADOPTION_PATIENCE`, not counting the
+  time a spent usage limit held it
+- `FAILED: <any code of DESTINATION_FAILURE_CODES>` -- the successor's own `failed` envelope:
+  the writer's whole closed set, at either version (R6); `branch-mismatch` is also this
+  pass's own, from revalidating the frozen destination
 - `FAILED: not-rollable` -- the owner asked for a session whose agent writes no envelopes
 - `FAILED: no-handoff-root` -- the owner asked for a session with no root: its project is in no
   checkout and its writer reported none
@@ -115,6 +117,7 @@ from remote_agents.domain.rollover import (
     recovery_action,
 )
 from remote_agents.ports.handoff_envelopes import (
+    DESTINATION_FAILURE_CODES,
     HandoffDestination,
     HandoffEnvelope,
     HandoffEnvelopes,
@@ -135,6 +138,7 @@ from remote_agents.ports.rollover_store import (
     Rollover,
     RolloverStore,
     RolloverTarget,
+    held_until,
 )
 from remote_agents.ports.terminal import (
     NOT_IDLE,
@@ -150,13 +154,18 @@ _LOG = logging.getLogger(__name__)
 _S = RolloverState
 
 NOT_IDLE_PATIENCE = timedelta(minutes=10)
-"""How long a predecessor may stay not-IDLE at a step that needs it idle before it is given up."""
+"""How long a predecessor may stay not-IDLE at a step that needs it idle before it is given up.
+Before the launch, counted from the later of the handoff and a limit hold's reset (R7)."""
+
+LIMIT_READ_TIMEOUT_SECONDS = 12.0
+"""How long one limit read may take before the pass goes on without it (R7)."""
 
 NOT_IDLE_SCREEN = "not-idle screen"
 """The head of the history row a `predecessor-not-idle` ending keeps its last look in (R12)."""
 
 ADOPTION_PATIENCE = timedelta(minutes=30)
-"""How long a typed successor has to write `accepted`, counted from entering ADOPTING."""
+"""How long a typed successor has to write `accepted`, counted from entering ADOPTING or, when
+a spent usage limit held it, from that limit's reset (R7): time behind a limit is no wait."""
 
 TRUST_PATIENCE = timedelta(hours=2)
 """How long a successor may wait on its folder-trust dialog, counted from the hold (DEC-125).
@@ -331,6 +340,7 @@ class RolloverPass:
         look: Callable[[SessionId], Awaitable[PaneLook | None]] | None = None,
         limit_reset: Callable[[ProfileId, SessionId | None], Awaitable[datetime | None]]
         | None = None,
+        limit_read_timeout: float = LIMIT_READ_TIMEOUT_SECONDS,
     ) -> None:
         #: The name of a dialog only the owner may answer on a pane, or None (BL-146): a look,
         #: never an act. None here reads no pane, and holds only for folder trust.
@@ -338,6 +348,9 @@ class RolloverPass:
         #: When a spent usage limit lifts, for a profile or, given a session, for that session
         #: too; None when nothing is spent (R7). A read, never an act; None never holds.
         self._limit_reset = limit_reset
+        #: A limits read can wedge (Codex's holds an app-server child): bounded like every
+        #: other caller's, and a read past it holds nothing.
+        self._limit_read_timeout = limit_read_timeout
         #: What a not-idle verdict saw, kept on the rollover it fails (R12). A look, never an
         #: act; None keeps no screen and words the failure without one.
         self._pane_look = look
@@ -724,18 +737,19 @@ class RolloverPass:
                 "stale-destination", "the ready's content changed after it was frozen"
             )
 
-    def _accepted(self, rollover: Rollover, seen: _Seen) -> bool:
-        """Whether the successor has accepted this handoff (R2, WF-CONT-003 step 3).
+    def _answered(self, rollover: Rollover, seen: _Seen) -> bool:
+        """Whether the successor has answered this handoff, `accepted` or `failed` (R2,
+        WF-CONT-003 step 3).
 
-        From then on the destination is its own: it may switch to a new branch at once, so
-        the frozen target is not checked again -- only before acceptance can a changed
-        destination mean the successor would adopt the wrong work."""
+        From an `accepted` on the destination is its own: it may switch to a new branch at
+        once, so the frozen target is not checked again -- only before acceptance can a
+        changed destination mean the successor would adopt the wrong work. A `failed` ends
+        the rollover with the successor's own code, never one a re-check would put over it."""
         if rollover.state is _S.SUCCESSOR_ACCEPTED:
             return True
         if rollover.state is not _S.ADOPTING:
             return False
-        envelope = self._adoption(rollover, seen)
-        return envelope is not None and envelope.event is HandoffEvent.ACCEPTED
+        return self._adoption(rollover, seen) is not None
 
     def _adoption(self, rollover: Rollover, seen: _Seen) -> HandoffEnvelope | None:
         """The successor's own `accepted` or `failed` for this handoff, if it wrote one."""
@@ -807,12 +821,15 @@ class RolloverPass:
                 if not any(e.detail == detail for e in await self._store.events(rollover.id)):
                     await self._store.note(rollover.id, detail, at=self._now())
                 return
-            if not self._accepted(rollover, seen):
+            if not self._answered(rollover, seen):
                 try:
                     await self._validate_target(rollover)
                 except DestinationRefused as error:
-                    await self._fail(rollover, seen, error.code, error.detail)
-                    return
+                    # The successor may answer and switch branch between the envelope read and
+                    # the git read: an answer read now still wins over the refusal.
+                    if not self._answered(rollover, seen):
+                        await self._fail(rollover, seen, error.code, error.detail)
+                        return
         match rollover.state:
             case _S.REQUESTED:
                 await self._signal(rollover, seen)
@@ -1523,9 +1540,13 @@ class RolloverPass:
         if self._limit_reset is None:
             return False
         try:
-            until = await self._limit_reset(rollover.profile_id, session_id)
+            until = await asyncio.wait_for(
+                self._limit_reset(rollover.profile_id, session_id), self._limit_read_timeout
+            )
         except Exception:
-            _LOG.debug("reading the limit for %s failed", rollover.id, exc_info=True)
+            # A timeout included. Not a hold: the rollover goes on as it would with no reader,
+            # said loudly, so a broken reader does not pass for "nothing is spent".
+            _LOG.warning("reading the limit for rollover %s failed", rollover.id, exc_info=True)
             return False
         if until is None or until <= self._now():
             return False
@@ -1539,17 +1560,8 @@ class RolloverPass:
     async def _waited_from(self, rollover: Rollover) -> datetime:
         """Where this state's patience starts: its last move, or the latest reset a limit hold
         waited for, whichever is later -- time spent behind a spent limit is not a wait."""
-        start = rollover.updated_at
-        for event in await self._store.events(rollover.id):
-            detail = event.detail or ""
-            if detail.startswith(LIMIT_HOLD):
-                try:
-                    reset = datetime.fromisoformat(detail[len(LIMIT_HOLD) :])
-                except ValueError:
-                    continue
-                if reset > start and event.created_at >= rollover.updated_at:
-                    start = reset
-        return start
+        reset = held_until(await self._store.events(rollover.id))
+        return rollover.updated_at if reset is None else max(rollover.updated_at, reset)
 
     async def _trust_hold(self, rollover: Rollover) -> datetime | None:
         """When this rollover's successor was held on its trust dialog, or None if it never was."""
@@ -1866,8 +1878,10 @@ def _request_id(rollover: Rollover) -> str:
     return "h-" + rollover.id[:20]
 
 
-#: FAILED codes that end with the launched successor still open, so the owner may want it gone.
-SUCCESSOR_LEFT_OPEN = frozenset(
+#: FAILED codes that end with the launched successor still open, so the owner may want it gone:
+#: every code a successor's own `failed` envelope can carry (R6), and the pass's own after a
+#: launch.
+SUCCESSOR_LEFT_OPEN = DESTINATION_FAILURE_CODES | frozenset(
     {
         "not-typed",
         "binding-failed",

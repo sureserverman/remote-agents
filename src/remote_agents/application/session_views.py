@@ -52,7 +52,6 @@ from remote_agents.ports.agent_usage import (
 )
 from remote_agents.ports.git_checkout import GitSummary
 from remote_agents.ports.rollover_store import (
-    LIMIT_HOLD,
     NOTE_ASKED,
     NOTE_FIRST_TYPED,
     OWNER_HOLD,
@@ -62,6 +61,7 @@ from remote_agents.ports.rollover_store import (
     TRUSTED_WAITING,
     Rollover,
     RolloverEvent,
+    held_until,
 )
 from remote_agents.ports.schedules import Once, Repeat, Schedule, When
 
@@ -273,19 +273,6 @@ _IDLE_WAIT_NOTE = "starting successor · waiting for this session to be idle"
 """SUCCESSOR_STARTING, trusted: the template goes in once this session's pane is idle."""
 
 
-def _limit_reset(events: Sequence[RolloverEvent], now: datetime) -> datetime | None:
-    """The reset the newest limit hold waits for, while it is still ahead; else None."""
-    for event in reversed(events):
-        detail = event.detail or ""
-        if detail.startswith(LIMIT_HOLD):
-            try:
-                reset = datetime.fromisoformat(detail[len(LIMIT_HOLD) :])
-            except ValueError:
-                return None
-            return reset if reset > now else None
-    return None
-
-
 def rollover_note(mark: RolloverMark) -> str | None:
     """`state line[ · continued from #N][ · continued as #N]`, or None for nothing to say."""
     pieces = []
@@ -449,7 +436,8 @@ async def rollover_marks(
             if any(d.startswith("waiting:") for d in details) and REQUEST_WRITTEN not in details:
                 waiting.add(str(record.session_id))
         if state in {RolloverState.HANDOFF_READY, RolloverState.ADOPTING} and latest is not None:
-            if (reset := _limit_reset(history(latest.id), now or datetime.now(UTC))) is not None:
+            reset = held_until(history(latest.id))
+            if reset is not None and reset > (now or datetime.now(UTC)):
                 # Held on a spent usage limit (R7): said with the instant it lifts.
                 holds[key] = f"rollover waits for the limit reset at {expiry_label(reset, True)}"
         if state is RolloverState.SUCCESSOR_STARTING and latest is not None:

@@ -912,7 +912,7 @@ it and ask for it but never act.
   true or false`). Each pass reads the file afresh, so a flip needs no restart, and an edit that
   breaks the value while running reads as off until it is fixed. With it off, no workflow rollover is opened, launched,
   typed or stopped, and an open one waits where it stands. Its patience counts from its last
-  move, so one left waiting long may end `adoption-timeout` or `predecessor-not-idle` when the
+  move (or from the reset a spent usage limit held it for), so one left waiting long may end `adoption-timeout` or `predecessor-not-idle` when the
   switch comes back on. **A rollover with a note is not governed by the switch**: it runs only
   on your own press, and it runs whatever the switch says
   ([Rollover with a note](#rollover-with-a-note)). Rolling back to 0.58.0 or earlier needs the table deleted first; see
@@ -1061,7 +1061,8 @@ Its own failure codes (the old session is kept running in every one, and one not
 - **`note-refused`** — what the session left at the note's name is not a note (a link, a
   directory, an empty file, over 32 KiB, another user's). Remove it and press again.
 - **`not-typed`** — the request, or the fresh session's first message, was not confirmed typed.
-- **`adoption-timeout`** — the fresh session did not finish a turn within 30 minutes. It is left
+- **`adoption-timeout`** — the fresh session did not finish a turn within 30 minutes, not
+  counting time its spent usage limit held the rollover. It is left
   open: look at its pane, and stop whichever session you do not want.
 
 ### Failure codes and what to do next
@@ -1123,7 +1124,9 @@ closes out instead, so cancel the pending rollover then.
   left open; for any other cause it may hold the half-typed command. Stop it, then ask
   again. A successor you trusted that then shows a second question (a permission or MCP
   prompt) ends here at once rather than waiting again.
-- **`adoption-timeout`** — no `accepted` within 30 minutes. The successor is left open. Its
+- **`adoption-timeout`** — no `accepted` within 30 minutes, not counting time a spent usage
+  limit held the rollover (the session row then says it waits for the limit reset). The
+  successor is left open. Its
   envelopes are cleared, so look at its pane: if it says it adopted the handoff and is working
   the plan, it took the work over late -- stop the old session yourself; otherwise stop the
   successor.

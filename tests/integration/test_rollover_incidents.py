@@ -276,7 +276,15 @@ class Branches:
 
 
 def _pass(
-    rollovers, envelopes, service, terminal, clock, destinations=None, reported=None, limit=None
+    rollovers,
+    envelopes,
+    service,
+    terminal,
+    clock,
+    destinations=None,
+    reported=None,
+    limit=None,
+    **extra,
 ) -> RolloverPass:
     async def sleep(seconds: float) -> None:
         clock[0] += timedelta(seconds=seconds)
@@ -321,6 +329,7 @@ def _pass(
         reported_roots=reported,
         limit_reset=limit,
         **routing,
+        **extra,
     )
 
 
@@ -1220,7 +1229,7 @@ def _limited(until: dict[str, datetime | None], clock: list[datetime], *, sessio
     return limit
 
 
-async def _ready_pass(tmp_path: Path, clock: list[datetime], limit):
+async def _ready_pass(tmp_path: Path, clock: list[datetime], limit, **extra):
     connection = open_database(tmp_path / "sessions.sqlite3")
     store = SQLiteSessionStore(connection)
     rollovers = SQLiteRolloverStore(connection)
@@ -1235,7 +1244,7 @@ async def _ready_pass(tmp_path: Path, clock: list[datetime], limit):
     )
 
     def again() -> RolloverPass:
-        return _pass(rollovers, envelopes, service, terminal, clock, limit=limit)
+        return _pass(rollovers, envelopes, service, terminal, clock, limit=limit, **extra)
 
     return connection, rollovers, again(), terminal, again
 
@@ -1487,5 +1496,120 @@ async def test_R6_refused_accept_fails_at_once(tmp_path: Path) -> None:
         (row,) = rollovers._select("1 = 1", ())
         assert row.state is RolloverState.FAILED
         assert row.failure_code == "state-ownership", (row.failure_code, row.failure_detail)
+    finally:
+        connection.close()
+
+
+@pytest.mark.parametrize("broken", ["hangs", "raises"])
+async def test_R7_a_limit_read_that_hangs_or_raises_holds_nothing(
+    tmp_path: Path, broken: str
+) -> None:
+    """A wedged or failing limits read is bounded: the pass goes on and launches as it would
+    with no reader, never blocked behind it."""
+
+    async def limit(profile_id, session_id):
+        if broken == "hangs":
+            await asyncio.Event().wait()
+        raise RuntimeError("limits read failed")
+
+    clock = [NOW]
+    connection, rollovers, rollover_pass, _, _ = await _ready_pass(
+        tmp_path, clock, limit, limit_read_timeout=0.05
+    )
+    try:
+        for _ in range(4):
+            await asyncio.wait_for(rollover_pass.run_once(), 5)
+            (row,) = rollovers._select("1 = 1", ())
+            if row.state is RolloverState.ADOPTING:
+                break
+        assert row.state is RolloverState.ADOPTING, (row.state, row.failure_code)
+        assert await _hold_notes(rollovers, row) == []
+    finally:
+        connection.close()
+
+
+async def test_R7_a_hold_the_rollover_moved_past_leaves_the_row(tmp_path: Path) -> None:
+    """A hold noted in HANDOFF_READY whose reading went quiet before its reset: the launch
+    goes ahead, and the adopting row no longer says it waits for the limit."""
+    from remote_agents.application.rollover_book import RolloverBook
+    from remote_agents.application.session_views import rollover_marks, rollover_note
+    from remote_agents.domain.models import SessionState
+
+    clock = [NOW]
+    until: dict[str, datetime | None] = {"at": NOW + timedelta(hours=2)}
+    connection, rollovers, rollover_pass, _, _ = await _ready_pass(
+        tmp_path, clock, _limited(until, clock)
+    )
+    try:
+        await rollover_pass.run_once()
+        until["at"] = None
+        for _ in range(4):
+            await rollover_pass.run_once()
+            (row,) = rollovers._select("1 = 1", ())
+            if row.state is RolloverState.ADOPTING:
+                break
+        assert row.state is RolloverState.ADOPTING
+        records = list(await SQLiteSessionStore(connection).list([SessionState.RUNNING]))
+        marks = await rollover_marks(RolloverBook(rollovers), records, now=clock[0])
+        notes = [rollover_note(mark) or "" for mark in marks.values()]
+        assert not any("limit reset" in note for note in notes), notes
+    finally:
+        connection.close()
+
+
+async def test_R2_a_refusal_keeps_its_code_over_a_changed_branch(tmp_path: Path) -> None:
+    """A successor that refused and then left the branch: the rollover ends with its own
+    code, not a `branch-mismatch` a re-check would put over it."""
+    branches = {"now": "main"}
+    connection, _, rollovers, envelopes, rollover_pass, _, row, _ = await _adopting(
+        tmp_path, branches
+    )
+    try:
+        envelopes.files.append(
+            HandoffEnvelope(
+                HandoffEvent.FAILED,
+                HANDOFF,
+                str(row.successor_session_id),
+                NOW,
+                "/abs/plan.md",
+                "state-ownership",
+            )
+        )
+        branches["now"] = "feature-next"
+        await rollover_pass.run_once()
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.state is RolloverState.FAILED
+        assert row.failure_code == "state-ownership", row.failure_code
+    finally:
+        connection.close()
+
+
+async def test_R2_an_accept_written_during_the_branch_read_still_wins(tmp_path: Path) -> None:
+    """The successor accepts and switches branch between the pass's envelope read and its
+    git read: the accept read after the refusal still counts."""
+
+    class Racing(dict):
+        """Reads `main` until armed; armed, the read itself lands the successor's accept."""
+
+        land = None
+
+        def __getitem__(self, key):
+            if self.land is None:
+                return "main"
+            self.land()
+            return "feature-next"
+
+    branches = Racing()
+    connection, _, rollovers, envelopes, rollover_pass, _, row, _ = await _adopting(
+        tmp_path, branches
+    )
+    try:
+        successor = str(row.successor_session_id)
+        branches.land = lambda: envelopes.files.append(
+            HandoffEnvelope(HandoffEvent.ACCEPTED, HANDOFF, successor, NOW, "/abs/plan.md", None)
+        )
+        await rollover_pass.run_once()
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.failure_code is None, (row.failure_code, row.failure_detail)
     finally:
         connection.close()

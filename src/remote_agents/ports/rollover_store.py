@@ -33,6 +33,25 @@ detail on that code names the dialog only the owner may answer (BL-146)."""
 LIMIT_HOLD = "waiting: usage limit resets at "
 """A rollover held on a spent usage limit (R7), followed by the reset's ISO instant."""
 
+
+def held_until(events: Sequence[RolloverEvent]) -> datetime | None:
+    """The reset the newest limit hold of the current state named, or None.
+
+    `events` in history order. Only a hold noted after the state's last move counts: one
+    noted before it held a state the rollover has left. Order, never timestamps, decides,
+    since a move and a note can share an instant."""
+    for event in reversed(events):
+        if event.from_state is not event.to_state:
+            return None
+        detail = event.detail or ""
+        if detail.startswith(LIMIT_HOLD):
+            try:
+                return datetime.fromisoformat(detail[len(LIMIT_HOLD) :])
+            except ValueError:
+                return None
+    return None
+
+
 TRUST_HOLD = "trust-hold: successor on its folder-trust dialog"
 """The history detail that holds a rollover for its successor's folder trust (DEC-125). Its
 presence is the durable fact that nothing was typed at the launch, the one case a later pass may
