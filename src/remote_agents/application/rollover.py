@@ -1068,7 +1068,10 @@ class RolloverPass:
             # `_found_starting` takes it from here.
             return
         if record.state not in _UP:
-            await self._fail(starting, seen, SUCCESSOR_FAILED, record.state.value)
+            # The launch's own refusal code when it started no pane (R12); otherwise the
+            # state it landed in.
+            detail = getattr(outcome, "refusal", None) or record.state.value
+            await self._fail(starting, seen, SUCCESSOR_FAILED, detail)
             return
         # Before the template: its adoption asks `session-id`, which refuses an unbound thread,
         # and its work must not start on permissions the launch did not ask for.

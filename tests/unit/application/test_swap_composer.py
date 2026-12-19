@@ -402,7 +402,9 @@ class _StopStore:
     async def get(self, session_id: SessionId) -> SessionRecord | None:
         return self.record if session_id == self.record.session_id else None
 
-    async def record_event(self, session_id: SessionId, event: LifecycleEvent) -> SessionRecord:
+    async def record_event(
+        self, session_id: SessionId, event: LifecycleEvent, *, error_code: str | None = None
+    ) -> SessionRecord:
         self.events.append(event)
         return self.record
 

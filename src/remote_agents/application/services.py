@@ -225,6 +225,10 @@ class LaunchOutcome:
     """The selected folder was refused before any pane was started."""
     server_hold: ServerHold | None = None
     """As `ResumeOutcome.server_hold`."""
+    refusal: str | None = None
+    """The code a launch was refused with before any pane started (`folder_unavailable`,
+    `worktree_removed`, `worktree_failed`, `invalid_intent`, `server_unavailable`), also stored
+    as its STARTUP_ERROR event's `error_code`; None when a pane was started (R12)."""
 
 
 #: The states a fresh capture of the pane can still change the answer for, and **only** those.
@@ -241,6 +245,19 @@ class LaunchOutcome:
 #: later retired, and caught at a gate by a strict double in
 #: `tests/integration/sqlite/test_session_rename.py`.)
 _READINESS_REREAD = frozenset({SessionState.FAILED, SessionState.UNTRUSTED})
+
+
+#: A worktree launch whose worktree git could not make (BL-116): the code its event and
+#: outcome carry, git's own reason staying on `LaunchOutcome.worktree_failed`.
+WORKTREE_FAILED = "worktree_failed"
+
+
+def _refusal_of(observation: TerminalObservation) -> str | None:
+    """The terminal's refusal code, when it started no pane; None otherwise. Only the known
+    codes, so nothing a capture said reaches the event row."""
+    if observation.live or observation.detail not in _BEFORE_ANY_PANE:
+        return None
+    return observation.detail
 
 
 def _event_for_launch(observation: TerminalObservation) -> LifecycleEvent:
@@ -781,10 +798,11 @@ class SessionService:
                     if failed is not None:
                         return LaunchOutcome(
                             await self._store.record_event(
-                                session_id, LifecycleEvent.STARTUP_ERROR
+                                session_id, LifecycleEvent.STARTUP_ERROR, error_code=WORKTREE_FAILED
                             ),
                             False,
                             worktree_failed=failed,
+                            refusal=WORKTREE_FAILED,
                         )
                 bound = (
                     await self._bind_launch_folder(session_id, command.project_id, command.folder)
@@ -799,11 +817,16 @@ class SessionService:
                     if confirmed_folder != fresh_origin.folder:
                         bound = _Bound.REFUSED
                 if bound is not _Bound.BOUND:
+                    # A folder read that failed refuses as the runtime's own unreadable folder does.
+                    refusal = WORKTREE_REMOVED if bound is _Bound.GONE else FOLDER_UNAVAILABLE
                     return LaunchOutcome(
-                        await self._store.record_event(session_id, LifecycleEvent.STARTUP_ERROR),
+                        await self._store.record_event(
+                            session_id, LifecycleEvent.STARTUP_ERROR, error_code=refusal
+                        ),
                         False,
                         worktree_removed=bound is _Bound.GONE,
                         folder_unavailable=bound is _Bound.REFUSED,
+                        refusal=refusal,
                     )
                 remote_control = await self._remote_control_at_launch(command.profile_id)
                 await self.announce_sessions()
@@ -840,12 +863,19 @@ class SessionService:
                     else:
                         if left:
                             _LOG.warning("refused launch %s left behind: %s", session_id, left)
+                refusal = _refusal_of(observation)
+                event = _event_for_launch(observation)
                 return LaunchOutcome(
-                    await self._store.record_event(session_id, _event_for_launch(observation)),
+                    await (
+                        self._store.record_event(session_id, event, error_code=refusal)
+                        if refusal is not None
+                        else self._store.record_event(session_id, event)
+                    ),
                     remote_control,
                     worktree_removed=observation.detail == WORKTREE_REMOVED,
                     folder_unavailable=observation.detail == FOLDER_UNAVAILABLE,
                     server_hold=observation.server_hold,
+                    refusal=refusal,
                 )
 
     async def announce_sessions(self) -> None:
@@ -982,7 +1012,11 @@ class SessionService:
                 # Refused before any pane existed: the record stays FAILED, but lets go of the
                 # conversation, so the next press is a real attempt rather than this record
                 # handed back (`get_by_resume_source`) for good.
-                await self._store.record_event(session_id, LifecycleEvent.STARTUP_ERROR)
+                await self._store.record_event(
+                    session_id,
+                    LifecycleEvent.STARTUP_ERROR,
+                    error_code=WORKTREE_REMOVED if bound is _Bound.GONE else FOLDER_UNAVAILABLE,
+                )
                 return ResumeOutcome(
                     await self._store.release_resume_source(session_id),
                     created=True,
@@ -1003,7 +1037,13 @@ class SessionService:
                     await self._after_launch(session_id, command.profile_id)
                 except Exception:
                     _LOG.exception("could not read what %s runs", session_id)
-            record = await self._store.record_event(session_id, _event_for_launch(observation))
+            refusal = _refusal_of(observation)
+            event = _event_for_launch(observation)
+            record = await (
+                self._store.record_event(session_id, event, error_code=refusal)
+                if refusal is not None
+                else self._store.record_event(session_id, event)
+            )
             if observation.detail in _BEFORE_ANY_PANE:
                 # Refused before a pane existed, as the bind refusal above is: let go of the
                 # conversation, or every later press hands back this record. Not after the

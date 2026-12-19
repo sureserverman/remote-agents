@@ -62,7 +62,9 @@ class FakeStore:
     async def list(self, states: Collection[SessionState] | None = None) -> Sequence[SessionRecord]:
         return tuple(self.records.values())
 
-    async def record_event(self, session_id: SessionId, event: LifecycleEvent) -> SessionRecord:
+    async def record_event(
+        self, session_id: SessionId, event: LifecycleEvent, *, error_code: str | None = None
+    ) -> SessionRecord:
         self.events.append(event)
         # `replace` rather than a positional rebuild — see the twin in test_reconcile.py: the
         # old shape dropped every field after created_at, so a fake could lose what the real
