@@ -28,6 +28,13 @@ class FolderBindings(Protocol):
         """The session's bound folder, or None when it has none."""
         ...
 
+    async def release(self, session_id: SessionId) -> None:
+        """Remove the session's binding, if it has one.
+
+        Only a launch that ended before any pane releases it: a row left by a session that
+        never ran would count its project among the folder's owners (R1)."""
+        ...
+
     async def bound_folders(self) -> dict[SessionId, Path]:
         """Every binding, in one read."""
         ...

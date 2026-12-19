@@ -736,3 +736,82 @@ async def test_R1_legacy_root_of_other_project(tmp_path: Path) -> None:
         assert await bindings.folder_for(successor.session_id) is None
     finally:
         connection.close()
+
+
+async def test_R1_refused_launch_leaves_no_binding(tmp_path: Path) -> None:
+    """2026-11-30: the 20:33 successor (another project) was refused in ssh-man's worktree
+    folder and kept its binding row, so the folder had two projects and the 23:02 successor
+    of ssh-man's own sessions was refused too. A refused launch now leaves no row."""
+    from remote_agents.adapters.sqlite.folder_bindings import SQLiteFolderBindings
+    from remote_agents.adapters.sqlite.worktree_store import SQLiteWorktreeStore
+    from remote_agents.adapters.workflow.roots import acceptable_root
+    from remote_agents.application.session_folders import SessionFolders
+    from remote_agents.domain.models import SessionState
+
+    ssh_man, macos = ProjectId("ssh-man"), ProjectId("ssh-man-macos")
+    paths = {ssh_man: _git_root(tmp_path / "ssh-man"), macos: _git_root(tmp_path / "macos")}
+    parity = _git_root(tmp_path / "ssh-man-macos-parity")
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        bindings = SQLiteFolderBindings(connection, accept=acceptable_root)
+        worktrees = SQLiteWorktreeStore(connection)
+        terminal = FolderTerminal(SessionFolders(paths, worktrees, bindings))
+        service = SessionService(
+            SQLiteSessionStore(connection),
+            terminal,
+            worktrees=worktrees,
+            folder_bindings=bindings,
+            project_paths=paths,
+        )
+        # 2026-11-29: three ssh-man sessions worked in the parity folder.
+        for n in range(3):
+            assert (
+                await service.launch(LaunchCommand(ssh_man, CLAUDE, f"e-{n}", folder=parity))
+            ).record.state is SessionState.RUNNING
+        before = await bindings.bound_folders()
+
+        refusing = terminal.launch
+
+        async def refuse(session_id, project_id, profile_id, **kw):
+            return TerminalObservation(
+                session_id, live=False, preserved=False, detail=FOLDER_UNAVAILABLE
+            )
+
+        terminal.launch = refuse
+        refused = await service.launch(
+            LaunchCommand(macos, CLAUDE, "rollover:20:33", folder=parity)
+        )
+        terminal.launch = refusing
+
+        assert refused.refusal == FOLDER_UNAVAILABLE
+        assert await bindings.bound_folders() == before
+        late = await service.launch(LaunchCommand(ssh_man, CLAUDE, "rollover:23:02", folder=parity))
+        assert late.record.state is SessionState.RUNNING, late
+        assert terminal.started[late.record.session_id] == parity
+    finally:
+        connection.close()
+
+
+async def test_R1_launch_reads_its_own_binding(tmp_path: Path) -> None:
+    """A just-written binding of a folder two projects share is where its own session
+    starts; offering and Fresh keep the one-project rule (DEC-168)."""
+    from remote_agents.domain.models import SessionState
+
+    connection, service, terminal, bindings, paths, gui, _ = await _own_root_rig(tmp_path)
+    multitor = ProjectId("multitor")
+    try:
+        shared = _git_root(tmp_path / "shared")
+        for project in (multitor, gui):
+            earlier = (await service.launch(LaunchCommand(project, CLAUDE, f"s-{project}"))).record
+            assert await bindings.bind(earlier.session_id, shared)
+
+        outcome = await service.launch(LaunchCommand(gui, CLAUDE, "rollover:x", folder=shared))
+
+        assert outcome.record.state is SessionState.RUNNING, outcome
+        assert terminal.started[outcome.record.session_id] == shared
+        assert await terminal.folders.folder_for(outcome.record.session_id, gui) == shared
+        assert shared not in await terminal.folders.worktree_folders(gui)
+        with pytest.raises(ValueError):
+            await service.fresh_folder(outcome.record)
+    finally:
+        connection.close()

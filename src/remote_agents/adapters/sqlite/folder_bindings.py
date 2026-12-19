@@ -43,6 +43,12 @@ class SQLiteFolderBindings:
         ).fetchone()
         return None if row is None else Path(row[0])
 
+    async def release(self, session_id: SessionId) -> None:
+        with self._connection:
+            self._connection.execute(
+                "DELETE FROM session_folders WHERE session_id = ?", (str(session_id),)
+            )
+
     async def bound_folders(self) -> dict[SessionId, Path]:
         bound: dict[SessionId, Path] = {}
         for session, folder in self._connection.execute(

@@ -429,6 +429,16 @@ class SessionService:
         own = None if self._project_paths is None else self._project_paths.get(project_id)
         return own is not None and os.path.realpath(own) == os.path.realpath(folder)
 
+    async def _release_folder(self, session_id: SessionId) -> None:
+        """Drop the outside binding of a launch that ended before any pane (R1). Never raises:
+        a row left behind costs a later launch into that folder, never this refusal."""
+        if self._folder_bindings is None:
+            return
+        try:
+            await self._folder_bindings.release(session_id)
+        except Exception:
+            _LOG.exception("the folder binding of refused launch %s was not released", session_id)
+
     async def _bind_launch_folder(
         self, session_id: SessionId, project_id: ProjectId, folder: Path
     ) -> _Bound:
@@ -590,6 +600,14 @@ class SessionService:
             self._project_paths, self._worktrees, self._folder_bindings
         ).folder_for(source.session_id, source.project_id)
         if folder is None or not folder.is_dir():
+            raise ValueError("The original working folder is unavailable.")
+        # A folder another project's sessions also bound is still refused (DEC-168): the
+        # session works there, but a fresh conversation is not offered in it.
+        if (
+            self._folder_bindings is not None
+            and await self._folder_bindings.folder_for(source.session_id) == folder
+            and folder not in await self._folder_bindings.for_project(source.project_id)
+        ):
             raise ValueError("The original working folder is unavailable.")
         return folder.resolve(strict=True)
 
@@ -833,6 +851,8 @@ class SessionService:
                     if confirmed_folder != fresh_origin.folder:
                         bound = _Bound.REFUSED
                 if bound is not _Bound.BOUND:
+                    # A binding a fresh launch made before its folder check refused it goes too.
+                    await self._release_folder(session_id)
                     # A folder read that failed refuses as the runtime's own unreadable folder does.
                     refusal = WORKTREE_REMOVED if bound is _Bound.GONE else FOLDER_UNAVAILABLE
                     return LaunchOutcome(
@@ -879,6 +899,9 @@ class SessionService:
                     else:
                         if left:
                             _LOG.warning("refused launch %s left behind: %s", session_id, left)
+                if observation.detail in _BEFORE_ANY_PANE and not observation.live:
+                    # Nothing ran in its folder, so the binding goes with the refusal (R1).
+                    await self._release_folder(session_id)
                 refusal = _refusal_of(observation)
                 event = _event_for_launch(observation)
                 return LaunchOutcome(
