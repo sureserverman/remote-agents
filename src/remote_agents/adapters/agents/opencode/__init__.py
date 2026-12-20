@@ -177,7 +177,9 @@ def descriptor(
         # footer row and squeezes `esc interrupt` out of it. So the box may have any rows under
         # it once OpenCode's own footer row (`ctrl+p commands`) comes first: rows below that
         # are a plugin's -- but never another box's bottom, so a box quoted in the transcript
-        # above cannot match in place of the one in use. And busy is also the footer's left
+        # above cannot match in place of the one in use; the short tail takes no box's bottom
+        # either, so a box quoted just above a compact composer is not read in its place
+        # (BL-166). And busy is also the footer's left
         # slot holding the spinner (`■`/`⬝` frames, or `[⋯]` with animations off): OpenCode
         # draws it there only while a turn runs, and the working folder there otherwise (its
         # `prompt.footer.status` slot). Only those frames were measured: under a footer plugin,
@@ -186,7 +188,8 @@ def descriptor(
             composer=(
                 r"^(?P<draft>(?:[ \t]*┃[^\n]*\n)*?)[ \t]*┃[ \t]+\S+ · [^\n]*\n"
                 r"[ \t]*╹▀+[^\n]*"
-                r"(?:(?:\n[^\n]*){0,4}|\n[^\n]*ctrl\+p commands[^\n]*(?:\n(?![ \t]*╹▀)[^\n]*)*)\Z"
+                r"(?:(?:\n(?![ \t]*╹▀)[^\n]*){0,4}"
+                r"|\n[^\n]*ctrl\+p commands[^\n]*(?:\n(?![ \t]*╹▀)[^\n]*)*)\Z"
             ),
             placeholders=(r'Ask anything… ".*"',),
             busy=(

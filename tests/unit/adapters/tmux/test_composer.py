@@ -707,6 +707,36 @@ def test_opencode_rows_under_the_box_are_not_ignored_without_its_footer_row() ->
     assert classify(unanchored, _descriptor("opencode")) is not PaneState.IDLE
 
 
+def test_opencode_reads_the_real_draft_under_a_box_quoted_just_above_it() -> None:
+    """BL-166 (3): the short tail reaches the screen's end within four rows, so a box quoted
+    right above a compact composer used to match first and hand back the quoted draft."""
+    screen = (_PANES / "opencode" / "composed_quoted_box_near.txt").read_text(encoding="utf-8")
+
+    assert composer_draft(screen, _descriptor("opencode")) == "real draft under the quote"
+
+
+@pytest.mark.parametrize("gap", [0, 1, 2, 3])
+def test_opencode_a_box_quoted_within_four_rows_above_an_empty_composer_is_not_read(
+    gap: int,
+) -> None:
+    """One to four rows between a quoted box and an empty compact composer: the screen is the
+    real box's, so it reads IDLE with no draft, never the quoted box's COMPOSING."""
+    rows = [
+        "  some transcript line",
+        "     ┃  quoted draft text",
+        "     ┃  Build · Quoted Model",
+        "     ╹▀▀▀▀▀▀▀▀▀▀▀▀",
+        *[""] * gap,
+        "  ┃  Build · Real Model",
+        "  ╹▀▀▀▀▀▀▀▀▀▀▀▀",
+        "   /work  tab agents  ctrl+p commands",
+    ]
+    screen = "\n".join(rows)
+
+    assert composer_draft(screen, _descriptor("opencode")) != "quoted draft text"
+    assert classify(screen, _descriptor("opencode")) is not PaneState.COMPOSING
+
+
 def test_opencode_box_quoted_in_the_transcript_is_not_the_composer_in_use() -> None:
     """A box and footer row quoted above (an agent printing a capture) must not match in place
     of the real box: that one holds a typed draft, so the screen is COMPOSING, never IDLE."""
