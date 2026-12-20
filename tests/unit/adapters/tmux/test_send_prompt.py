@@ -21,6 +21,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from cursor_generation import legacy_cursor
 
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.tmux.gateway import TmuxGateway
@@ -124,6 +125,7 @@ def _terminal(pane: PromptPane) -> TmuxTerminal:
         startup_timeout=1.0,
         composers=composers,
         waits=_WAITS,
+        generation_of=legacy_cursor,
     )
 
 
@@ -149,6 +151,32 @@ def test_an_idle_pane_gets_the_text_through_a_buffer_then_one_enter() -> None:
     assert load[-3:] == ("-b", buffer, "-")
     assert {"-d", "-p", "-r"} <= set(paste) and buffer in paste
     assert pane.keys == ["Enter"], "exactly one key, and it is Enter"
+
+
+def test_a_one_program_pane_is_typed_into_with_no_lookup() -> None:
+    """BL-151 leaves only a profile running several programs unverified without a lookup:
+    a Claude pane on a terminal composed with none still gets its prompt."""
+    pane = PromptPane(
+        [_screen("claude", "idle"), _screen("claude", "composed"), _screen("claude", "busy")]
+    )
+    composers = {
+        str(descriptor.profile_id): descriptor
+        for descriptor in provider_descriptors()
+        if descriptor.composer is not None
+    }
+    terminal = TmuxTerminal(
+        TmuxGateway("remote-agents-test-prompt", pane),
+        {},
+        {},
+        startup_timeout=1.0,
+        composers=composers,
+        waits=_WAITS,
+    )
+
+    delivery = asyncio.run(terminal.send_prompt(pane.session_id, _DRAFTED))
+
+    assert delivery.outcome is PromptOutcome.SENT
+    assert pane.keys == ["Enter"]
 
 
 def test_every_capture_the_relay_judges_by_keeps_its_styling() -> None:

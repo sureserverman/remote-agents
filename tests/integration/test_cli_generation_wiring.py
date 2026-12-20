@@ -254,6 +254,30 @@ def test_every_production_runtime_reads_each_pane_by_its_verified_program() -> N
     assert all("generation_of" in keywords for _name, keywords in calls), calls
 
 
+def test_every_terminal_constructed_under_src_is_handed_a_lookup() -> None:
+    """BL-151: a `TmuxTerminal(` built anywhere in `src` without `generation_of` would leave
+    every `cursor-agent` pane unverified; this reads each construction, not only
+    `_local_runtime`'s three callers."""
+    import ast
+    from pathlib import Path
+
+    import remote_agents
+
+    source = Path(remote_agents.__file__).parent
+    constructions = []
+    for path in sorted(source.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Call)
+                and getattr(node.func, "id", getattr(node.func, "attr", None)) == "TmuxTerminal"
+            ):
+                keywords = {keyword.arg for keyword in node.keywords}
+                constructions.append((str(path.relative_to(source)), node.lineno, keywords))
+
+    assert constructions, "the sweep found no TmuxTerminal construction; refusing to pass"
+    assert all("generation_of" in keywords for *_where, keywords in constructions), constructions
+
+
 def test_a_trust_question_names_the_program_that_asks() -> None:
     """The owner answers a dialog from this text, so it says Cursor or Grok (pass B, I3)."""
     from remote_agents.application.session_views import rendered_with_generation

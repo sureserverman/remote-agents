@@ -170,8 +170,8 @@ def _local_runtime(
 
     `generation_of` is which program each `cursor-agent` pane was verified to run (Stage 2):
     the terminal types into a pane only with that program's controls. Every production
-    caller passes the store's lookup; None leaves every pane read as legacy Cursor, which
-    only a test without a database may want.
+    caller passes the store's lookup. None leaves a pane of a profile that runs several
+    programs unverified, so it gets no key (BL-151); a one-program profile reads as before.
     """
     # Which programs each profile's alias may run (BL-154), from the same descriptor set, and
     # declared for the views and launch lists that render a record and are handed nothing else.

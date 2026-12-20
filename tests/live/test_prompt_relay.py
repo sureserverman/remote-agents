@@ -46,7 +46,7 @@ from agent_panes import (
     open_to_composer,
 )
 from codex_home import retire_codex_home, short_codex_home
-from cursor_generation import RUNS_GROK, cursor_agent_runs_grok
+from cursor_generation import RUNS_GROK, cursor_agent_runs_grok, legacy_cursor
 from native_isolation import codex_command, owner_codex_login
 from owner_channels import recording_channels
 
@@ -289,6 +289,7 @@ def _terminal(socket: str, locks: Path, *, spool: Path | None = None) -> TmuxTer
         composers=profile_composers(),
         waits=TerminalWaits(prompt_settle=1.0, prompt_bound=45.0),
         turn_markers=None if spool is None else FileTurnMarkers(spool),
+        generation_of=legacy_cursor,
     )
 
 

@@ -20,6 +20,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from cursor_generation import legacy_cursor
 
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import LaunchProfile, TmuxTerminal
@@ -402,6 +403,7 @@ def _cursor_terminal(pane) -> TmuxTerminal:
         },
         startup_timeout=0.05,
         composers=profile_composers(),
+        generation_of=legacy_cursor,
     )
 
 

@@ -383,3 +383,40 @@ def test_the_grok_screen_check_stays_off() -> None:
     """DEC-155: the periodic check is model-free and advisory. Cursor's stays None (OD-1)."""
     (cursor,) = [d for d in provider_descriptors() if str(d.profile_id) == "cursor-agent"]
     assert cursor.screen_check is None
+
+
+def _terminal_without_lookup(pane: PromptPane, profiles=None) -> TmuxTerminal:
+    """A terminal composed with no `generation_of` at all, as a caller that forgot it would."""
+    profile = LaunchProfile(
+        "/usr/bin/cursor-agent",
+        ("/usr/bin/cursor-agent",),
+        {},
+        "Cursor",
+        graceful_keys=("/quit", "Enter", "Enter"),
+    )
+    return TmuxTerminal(
+        TmuxGateway("remote-agents-test-grok-controls", pane),
+        {},
+        {_PROFILE: profile} if profiles is None else profiles,
+        startup_timeout=0.05,
+        composers=profile_composers(),
+        trust_dialogs=profile_trust_dialogs(),
+        waits=_WAITS,
+    )
+
+
+@pytest.mark.parametrize("name", ["signed_in_idle_100.txt", "current_idle_100.txt"])
+def test_with_no_lookup_a_two_program_pane_gets_no_key(name) -> None:
+    """BL-151: no lookup used to read every pane as legacy Cursor, so a Grok pane got `/quit`."""
+    pane = _pane(name)
+    terminal = _terminal_without_lookup(pane)
+
+    stop = asyncio.run(terminal.graceful_stop(pane.session_id, _PROFILE))
+    prompt = asyncio.run(terminal.send_prompt(pane.session_id, "hello"))
+    trust = asyncio.run(terminal.answer_trust(pane.session_id))
+
+    assert pane.typed == []
+    assert stop.detail == GENERATION_UNVERIFIED and stop.live
+    assert prompt.outcome is PromptOutcome.REFUSED
+    assert prompt.reason is PromptReason.GENERATION_UNVERIFIED
+    assert trust.pressed is False

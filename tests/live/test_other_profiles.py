@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from cursor_generation import RUNS_GROK, cursor_agent_runs_grok
+from cursor_generation import RUNS_GROK, cursor_agent_runs_grok, legacy_cursor
 
 from remote_agents.adapters.agents.registry import profile_trust_dialogs
 from remote_agents.adapters.tmux.gateway import TmuxGateway
@@ -71,6 +71,7 @@ async def test_other_profile_live_lifecycle(
         {definition.profile_id: profile},
         startup_timeout=15,
         trust_dialogs=profile_trust_dialogs(),
+        generation_of=legacy_cursor,
     )
     try:
         launched = await terminal.launch(session_id, project_id, definition.profile_id)

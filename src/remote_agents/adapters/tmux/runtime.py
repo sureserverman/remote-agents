@@ -962,9 +962,15 @@ class TmuxTerminal:
         )
 
     async def _controls_key(self, session_id: SessionId, profile_id: ProfileId) -> str | None:
-        """The controls this pane is typed into with, or None for none (`controls_key`)."""
-        if not self._programs.runs_several(profile_id) or self._generation_of is None:
+        """The controls this pane is typed into with, or None for none (`controls_key`).
+
+        A profile that runs several programs, on a terminal composed with no lookup, is None:
+        nothing says which program the pane runs, so it is unverified (BL-151), not legacy.
+        """
+        if not self._programs.runs_several(profile_id):
             return str(profile_id)
+        if self._generation_of is None:
+            return None
         try:
             generation = await self._generation_of(session_id)
         except Exception:

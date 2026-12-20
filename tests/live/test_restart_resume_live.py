@@ -276,8 +276,8 @@ class _Process:
             self.projects.paths,
             descriptors,
             folder_for=SessionFolders(self.projects.paths, None).folder_for,
-            # Production wires which program each cursor-agent pane runs; None reads every
-            # pane with its profile's own controls, which is all Claude and Codex need.
+            # Production wires which program each cursor-agent pane runs; None leaves a
+            # cursor-agent pane unverified (BL-151). Claude and Codex, all this drives, need none.
             generation_of=generation_of,
         )
         self.terminal = self.runtime.terminal

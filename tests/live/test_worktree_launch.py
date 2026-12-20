@@ -23,7 +23,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from cursor_generation import RUNS_GROK, cursor_agent_runs_grok
+from cursor_generation import RUNS_GROK, cursor_agent_runs_grok, legacy_cursor
 
 from remote_agents.adapters.agents.registry import profile_trust_dialogs
 from remote_agents.adapters.tmux.gateway import TmuxGateway
@@ -137,6 +137,7 @@ async def test_a_worktree_launch_inherits_or_asks_for_trust_as_measured(
             startup_timeout=30,
             trust_dialogs=profile_trust_dialogs(),
             folder_for=folder_for,
+            generation_of=legacy_cursor,
         )
         launched = await terminal.launch(session_id, project_id, definition.profile_id)
         screen = await gateway.capture(session_id)
