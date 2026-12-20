@@ -17,6 +17,7 @@ from remote_agents.adapters.agents.registry import (
     profile_pairing,
     profile_servers,
     profile_trust_dialogs,
+    program_table,
     provider_descriptors,
 )
 from remote_agents.adapters.agents.turn_markers import (
@@ -44,6 +45,7 @@ from remote_agents.composition.backend import (
     worktree_parts,
 )
 from remote_agents.composition.limits_source import limits_switch_from_config
+from remote_agents.domain.cli_generation import declare_programs
 from remote_agents.domain.models import ProfileId, SessionId
 from remote_agents.domain.profiles import ProfileCompatibility, closed_profiles
 from remote_agents.ports.agent_server import AgentServers
@@ -171,6 +173,10 @@ def _local_runtime(
     caller passes the store's lookup; None leaves every pane read as legacy Cursor, which
     only a test without a database may want.
     """
+    # Which programs each profile's alias may run (BL-154), from the same descriptor set, and
+    # declared for the views and launch lists that render a record and are handed nothing else.
+    programs = program_table(descriptors)
+    declare_programs(programs)
     definitions = closed_profiles()
     compatibility = probe_profiles(
         definitions,
@@ -260,6 +266,7 @@ def _local_runtime(
         # Where each pane starts: the session's worktree when it has one (BL-116).
         folder_for=folder_for,
         generation_of=generation_of,
+        programs=programs,
     )
     pairing = profile_pairing(
         executables,

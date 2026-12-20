@@ -90,7 +90,6 @@ from remote_agents.adapters.agents.codex.account_limits import CodexAccountLimit
 from remote_agents.adapters.agents.codex.hooks import PROVIDER as _CODEX
 from remote_agents.adapters.agents.codex.launch_lock import CodexLaunchLock
 from remote_agents.adapters.agents.cursor.generation import read_process_generation
-from remote_agents.adapters.agents.cursor.grok_screens import grok_screens
 from remote_agents.adapters.agents.cursor.hooks import GROK_PROVIDER
 from remote_agents.adapters.agents.cursor.hooks import PROVIDER as _CURSOR
 from remote_agents.adapters.agents.cursor.usage import CursorUsageReader
@@ -124,7 +123,7 @@ from remote_agents.adapters.agents.opencode.plugin import (
     rendered_by_this_build,
 )
 from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
-from remote_agents.domain.cli_generation import GENERATIONAL_PROFILES, CliGeneration, controls_key
+from remote_agents.domain.cli_generation import ProgramTable
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.domain.profiles import closed_profiles
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
@@ -638,12 +637,46 @@ def profile_composers(
 def _generation_screens(
     built: tuple[ProviderDescriptor, ...],
 ) -> dict[str, ProviderDescriptor]:
-    """The other program a profile's alias may run, keyed like the terminal's controls
-    (`domain.cli_generation.controls_key`): Grok Build, under `cursor-agent@grok`."""
-    cursor = next((d for d in built if str(d.profile_id) in GENERATIONAL_PROFILES), None)
-    if cursor is None:
-        return {}
-    return {controls_key(cursor.profile_id, CliGeneration.GROK) or "": grok_screens(cursor)}
+    """Every other program a profile's alias may run, keyed like the terminal's controls
+    (`ProgramTable.controls_key`): `<profile>@<program>`, read off each vertical's `programs`
+    declaration (BL-154) -- Grok Build, today, under `cursor-agent@grok`."""
+    return {
+        f"{descriptor.profile_id}@{program.name}": program.screens
+        for descriptor in built
+        if descriptor.programs is not None
+        for program in descriptor.programs.others
+    }
+
+
+def program_table(descriptors: tuple[ProviderDescriptor, ...] | None = None) -> ProgramTable:
+    """Which programs each profile's alias may run, folded from the verticals' `programs`
+    declarations (BL-154), for the binder, the terminal and the views. A profile that declares
+    none runs one program and is absent."""
+    built = provider_descriptors() if descriptors is None else descriptors
+    declared = [(str(d.profile_id), d.programs) for d in built if d.programs is not None]
+    return ProgramTable(
+        own={profile: programs.own for profile, programs in declared},
+        others={
+            profile: tuple(program.name for program in programs.others)
+            for profile, programs in declared
+        },
+        launches={profile: programs.launches for profile, programs in declared},
+    )
+
+
+def program_hook_names(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> tuple[str, ...]:
+    """The hook name of every declared other program that has one (`agent-event --provider`):
+    a program whose hook is no profile descriptor's, since the profile keeps its own program's."""
+    built = provider_descriptors() if descriptors is None else descriptors
+    return tuple(
+        program.hook
+        for descriptor in built
+        if descriptor.programs is not None
+        for program in descriptor.programs.others
+        if program.hook is not None
+    )
 
 
 def agent_daemons(

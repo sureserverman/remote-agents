@@ -22,6 +22,10 @@ from pathlib import Path
 
 from remote_agents.domain.cli_generation import CliGeneration
 
+#: The two programs the `cursor-agent` alias may run, as stored and as shown (BL-154).
+CURSOR = CliGeneration("cursor")
+GROK = CliGeneration("grok")
+
 _LEGACY_ENTRY = re.compile(r"/cursor-agent/versions/\d{4}\.\d{2}\.\d{2}-[0-9a-f]+/index\.js\Z")
 _GROK_VERSION = re.compile(r"grok \d+\.\d+\.\d+(?: \(|$)")
 _PROBE_SECONDS = 5.0
@@ -39,7 +43,7 @@ def read_process_generation(
     except OSError:
         return None
     if any(_LEGACY_ENTRY.search(_text(argument)) for argument in arguments[1:]):
-        return CliGeneration.CURSOR
+        return CURSOR
     try:
         result = subprocess.run(  # noqa: S603 -- the pane's own executable, fixed argv
             (str(process / "exe"), "--version"),
@@ -56,7 +60,7 @@ def read_process_generation(
         return None
     lines = result.stdout.decode("utf-8", "replace").splitlines()
     if result.returncode == 0 and lines and _GROK_VERSION.match(lines[0].strip()):
-        return CliGeneration.GROK
+        return GROK
     return None
 
 

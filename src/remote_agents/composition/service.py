@@ -32,6 +32,7 @@ from remote_agents.adapters.agents.registry import (
     profiles_that_roll_over_with_a_note,
     profiles_watched_by_title,
     profiles_with_finished_events,
+    program_table,
     provider_descriptors,
 )
 from remote_agents.adapters.agents.reported_roots import FileReportedRoots
@@ -2075,7 +2076,7 @@ def compose_service(
             confirm_ready=terminal.confirm_ready,
             locks=locks,
             # A live `cursor-agent` pane with no generation yet is read after a restart.
-            after_pass=generation_binder(connection, terminal).recover,
+            after_pass=generation_binder(connection, terminal, program_table(descriptors)).recover,
         ),
         # The profiles whose licence declares a pane-title watch beside the hook (DEC-063).
         CodexApprovalWatcher(

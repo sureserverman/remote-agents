@@ -276,10 +276,10 @@ class SessionRecord:
             )
         ):
             raise ValueError("resume source ID must be a bounded visible token")
-        # A verified `cursor-agent` pane is shown as the program it runs (`grok`), on every
-        # surface that prints the identity. Only the stored default token is replaced: a
+        # A verified pane of a profile with several programs is shown as the program it runs, on
+        # every surface that prints the identity. Only the stored default token is replaced: a
         # renamed row already carries the program's.
-        token = agent_token(str(self.profile_id), self.cli_generation)
+        token = agent_token(self.cli_generation)
         if token is not None and self.display.agent_label == str(self.profile_id):
             object.__setattr__(self, "display", replace(self.display, agent_label=token))
 

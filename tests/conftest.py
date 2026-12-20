@@ -216,3 +216,14 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 def _no_operator_grok_home(monkeypatch):
     """`GROK_HOME` moves the Grok hook path out of a test's home; a developer shell may set it."""
     monkeypatch.delenv("GROK_HOME", raising=False)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _declared_programs():
+    """Declare the production program table (BL-154), as each composition root does before a
+    surface draws: the views and launch lists read it, and a test of them is handed nothing
+    else. A test that needs another table passes one where the code takes it."""
+    from remote_agents.adapters.agents.registry import program_table
+    from remote_agents.domain.cli_generation import declare_programs
+
+    declare_programs(program_table())

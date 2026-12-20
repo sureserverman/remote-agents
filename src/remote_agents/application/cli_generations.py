@@ -1,4 +1,5 @@
-"""Bind each `cursor-agent` session to the CLI generation its live pane runs (Stage 2, ARCH-04).
+"""Bind each session of a profile whose alias runs several programs to the program its live
+pane runs (Stage 2, ARCH-04). Which profiles those are is the program table's answer (BL-154).
 
 Two moments read a pane: right after a launch brings it up, and on every reconciliation pass
 for a live session with no binding yet -- a row older than migration 29, or a launch the
@@ -24,9 +25,9 @@ from collections.abc import Awaitable, Callable, Iterable
 from typing import Protocol
 
 from remote_agents.domain.cli_generation import (
-    GENERATIONAL_PROFILES,
     CliGeneration,
     GenerationSource,
+    ProgramTable,
 )
 from remote_agents.domain.models import ProfileId, SessionId
 from remote_agents.ports.terminal import TerminalObservation
@@ -51,10 +52,14 @@ class GenerationBinder:
         live_process_id: Callable[[SessionId], Awaitable[int | None]],
         read_generation: Callable[[int], CliGeneration | None],
         *,
+        programs: ProgramTable,
         now: Callable[[], float] = time.monotonic,
         retry_after: float = 300.0,
     ) -> None:
         self._generations = generations
+        # Which profiles are read at all, and which readings are believed: a reading no
+        # program of the profile declares is not bound (BL-154).
+        self._programs = programs
         self._live_process_id = live_process_id
         self._read = read_generation
         self._now = now
@@ -76,7 +81,7 @@ class GenerationBinder:
         for observation in observations:
             if not observation.live or observation.profile_id is None:
                 continue
-            if str(observation.profile_id) not in GENERATIONAL_PROFILES:
+            if not self._programs.runs_several(observation.profile_id):
                 continue
             try:
                 if await self._generations.generation_of(observation.session_id) is not None:
@@ -91,7 +96,7 @@ class GenerationBinder:
     async def _bind(
         self, session_id: SessionId, profile_id: ProfileId, source: GenerationSource
     ) -> CliGeneration | None:
-        if str(profile_id) not in GENERATIONAL_PROFILES:
+        if not self._programs.runs_several(profile_id):
             return None
         try:
             pid = await self._live_process_id(session_id)
@@ -109,7 +114,7 @@ class GenerationBinder:
             # the probe ran was not this pane's program when the answer came back.
             if await self._live_process_id(session_id) != pid:
                 return None
-            if generation is None:
+            if not self._programs.knows(profile_id, generation):
                 self._unverified[session_id] = (pid, self._now())
                 return None
             bound = await self._generations.bind(session_id, generation, source)

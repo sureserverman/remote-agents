@@ -57,6 +57,8 @@ from live.test_restart_resume_live import (
     _Process,
     _until_gone,
 )
+from remote_agents.adapters.agents.cursor.generation import CURSOR as CURSOR_PROGRAM
+from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.agents.registry import (
     install_agent_hooks,
     profile_resume_checks,
@@ -89,7 +91,6 @@ from remote_agents.composition.service import (
     build_restart_resume,
 )
 from remote_agents.config import TelegramSecrets, load_config, read_resume_interrupted
-from remote_agents.domain.cli_generation import CliGeneration
 from remote_agents.domain.models import ProfileId, SessionId, SessionState
 from remote_agents.domain.trust import TrustState
 from remote_agents.ports.agent_activity import ActivityKind
@@ -520,7 +521,7 @@ async def test_the_switch_keeps_legacy_working_and_drives_grok_end_to_end(
         recorded = await generations.generation_of(legacy)
         rows.check(
             ROWS[1],
-            recorded is CliGeneration.CURSOR and contradiction is None,
+            recorded == CURSOR_PROGRAM and contradiction is None,
             contradiction or recorded,
         )
         sent = await _submit(first, legacy, _SHORT)
@@ -538,7 +539,7 @@ async def test_the_switch_keeps_legacy_working_and_drives_grok_end_to_end(
         recorded = await generations.generation_of(grok)
         rows.check(
             ROWS[4],
-            recorded is CliGeneration.GROK and contradiction is None,
+            recorded == GROK_PROGRAM and contradiction is None,
             contradiction or recorded,
         )
         legacy_record = await first.store.get(legacy)
@@ -547,7 +548,7 @@ async def test_the_switch_keeps_legacy_working_and_drives_grok_end_to_end(
             ROWS[5],
             legacy_record is not None
             and legacy_record.state is SessionState.RUNNING
-            and legacy_generation is CliGeneration.CURSOR,
+            and legacy_generation == CURSOR_PROGRAM,
             (legacy_record, legacy_generation),
         )
 
@@ -650,8 +651,7 @@ async def test_the_switch_keeps_legacy_working_and_drives_grok_end_to_end(
         rows.check(
             ROWS[12],
             await _completions(third, fresh, 1)
-            and await SQLiteCliGenerations(connections[4]).generation_of(fresh)
-            is CliGeneration.CURSOR,
+            and await SQLiteCliGenerations(connections[4]).generation_of(fresh) == CURSOR_PROGRAM,
             await _drain_diagnosis(third, "no legacy completion after the rollback"),
         )
     finally:

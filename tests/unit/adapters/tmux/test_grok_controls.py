@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+from remote_agents.adapters.agents.cursor.generation import CURSOR as CURSOR_PROGRAM
+from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.agents.registry import (
     profile_composers,
     profile_trust_dialogs,
@@ -227,7 +229,7 @@ def _pane(*names: str) -> PromptPane:
 def test_a_grok_stop_is_two_ctrl_d_from_verified_idle_after_the_notice() -> None:
     pane = _pane("signed_in_idle_100.txt", "exit_confirm_100.txt", "exit_confirm_100.txt")
 
-    asyncio.run(_terminal(pane, CliGeneration.GROK).graceful_stop(pane.session_id, _PROFILE))
+    asyncio.run(_terminal(pane, GROK_PROGRAM).graceful_stop(pane.session_id, _PROFILE))
 
     assert pane.keys == ["C-d", "C-d"]
 
@@ -244,7 +246,7 @@ def test_a_grok_composer_with_a_status_line_below_it_reads_as_idle() -> None:
 def test_a_grok_stop_under_a_status_line_sends_ctrl_d() -> None:
     pane = _pane("signed_in_idle_status_line.txt", "exit_confirm_100.txt", "exit_confirm_100.txt")
 
-    asyncio.run(_terminal(pane, CliGeneration.GROK).graceful_stop(pane.session_id, _PROFILE))
+    asyncio.run(_terminal(pane, GROK_PROGRAM).graceful_stop(pane.session_id, _PROFILE))
 
     assert pane.keys == ["C-d", "C-d"]
 
@@ -252,7 +254,7 @@ def test_a_grok_stop_under_a_status_line_sends_ctrl_d() -> None:
 def test_a_grok_stop_without_the_notice_sends_no_second_key() -> None:
     pane = _pane("signed_in_idle_100.txt", "signed_in_idle_100.txt")
 
-    asyncio.run(_terminal(pane, CliGeneration.GROK).graceful_stop(pane.session_id, _PROFILE))
+    asyncio.run(_terminal(pane, GROK_PROGRAM).graceful_stop(pane.session_id, _PROFILE))
 
     assert pane.keys == ["C-d"]
 
@@ -273,7 +275,7 @@ def test_a_grok_pane_that_is_not_idle_gets_no_stop_key(name, detail) -> None:
     pane = _pane(name)
 
     observation = asyncio.run(
-        _terminal(pane, CliGeneration.GROK).graceful_stop(pane.session_id, _PROFILE)
+        _terminal(pane, GROK_PROGRAM).graceful_stop(pane.session_id, _PROFILE)
     )
 
     assert pane.keys == []
@@ -285,7 +287,7 @@ def test_a_grok_pane_that_is_not_idle_gets_no_stop_key(name, detail) -> None:
 def test_a_legacy_pane_still_stops_with_its_own_keys() -> None:
     pane = _pane("current_idle_100.txt")
 
-    asyncio.run(_terminal(pane, CliGeneration.CURSOR).graceful_stop(pane.session_id, _PROFILE))
+    asyncio.run(_terminal(pane, CURSOR_PROGRAM).graceful_stop(pane.session_id, _PROFILE))
 
     assert pane.keys == ["/quit", "Enter", "Enter"]
 
@@ -315,7 +317,7 @@ def test_a_bound_program_without_declared_screens_gets_no_stop_key() -> None:
     composers = {k: v for k, v in profile_composers().items() if k != _GROK}
 
     stop = asyncio.run(
-        _terminal(pane, CliGeneration.GROK, composers).graceful_stop(pane.session_id, _PROFILE)
+        _terminal(pane, GROK_PROGRAM, composers).graceful_stop(pane.session_id, _PROFILE)
     )
 
     assert pane.keys == []
@@ -325,9 +327,9 @@ def test_a_bound_program_without_declared_screens_gets_no_stop_key() -> None:
 @pytest.mark.parametrize(
     ("generation", "name"),
     [
-        (CliGeneration.CURSOR, "signed_in_idle_100.txt"),
-        (CliGeneration.CURSOR, "signed_in_idle_50.txt"),
-        (CliGeneration.GROK, "current_idle_100.txt"),
+        (CURSOR_PROGRAM, "signed_in_idle_100.txt"),
+        (CURSOR_PROGRAM, "signed_in_idle_50.txt"),
+        (GROK_PROGRAM, "current_idle_100.txt"),
     ],
 )
 def test_a_stop_onto_the_other_programs_screen_types_nothing(generation, name) -> None:
@@ -343,7 +345,7 @@ def test_a_stop_onto_the_other_programs_screen_types_nothing(generation, name) -
 def test_a_grok_trust_answer_presses_y_onto_its_own_dialog_only() -> None:
     pane = _pane("trust_100.txt", "trust_100.txt", "trust_100.txt", "signed_in_idle_100.txt")
 
-    answer = asyncio.run(_terminal(pane, CliGeneration.GROK).answer_trust(pane.session_id))
+    answer = asyncio.run(_terminal(pane, GROK_PROGRAM).answer_trust(pane.session_id))
 
     assert pane.keys == ["y"]
     assert answer.pressed
@@ -353,7 +355,7 @@ def test_a_legacy_trust_answer_is_never_typed_onto_a_grok_dialog() -> None:
     """A pane recorded as Cursor that shows Grok's dialog is not answered with Cursor's keys."""
     pane = _pane("trust_100.txt")
 
-    answer = asyncio.run(_terminal(pane, CliGeneration.CURSOR).answer_trust(pane.session_id))
+    answer = asyncio.run(_terminal(pane, CURSOR_PROGRAM).answer_trust(pane.session_id))
 
     assert pane.keys == []
     assert answer.pressed is False
@@ -362,7 +364,7 @@ def test_a_legacy_trust_answer_is_never_typed_onto_a_grok_dialog() -> None:
 def test_a_screen_that_changes_after_the_look_refuses_the_prompt() -> None:
     """Idle when looked at, busy at the guarded look under the key lock: nothing is pasted."""
     pane = _pane("signed_in_idle_100.txt", "signed_in_busy_100.txt")
-    terminal = _terminal(pane, CliGeneration.GROK)
+    terminal = _terminal(pane, GROK_PROGRAM)
 
     assert asyncio.run(terminal.pane_idle(pane.session_id)) is True
     delivery = asyncio.run(terminal.send_prompt(pane.session_id, "hello"))

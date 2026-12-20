@@ -11,6 +11,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
+from remote_agents.adapters.agents.cursor.generation import CURSOR as CURSOR_PROGRAM
+from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.tmux.profiles import build_launch_profile
@@ -159,14 +161,14 @@ def _record(profile: str, generation: CliGeneration | None) -> SessionRecord:
 
 def test_both_surfaces_name_the_generation_of_a_cursor_agent_session() -> None:
     # Named for the program the pane runs, not the profile id (owner's ruling, 2026-12-11).
-    assert session_identity(_record("cursor-agent", CliGeneration.GROK)) == "editor · grok"
-    assert session_identity(_record("cursor-agent", CliGeneration.CURSOR)) == "editor · cursor"
+    assert session_identity(_record("cursor-agent", GROK_PROGRAM)) == "editor · grok"
+    assert session_identity(_record("cursor-agent", CURSOR_PROGRAM)) == "editor · cursor"
     assert session_identity(_record("cursor-agent", None)) == ("editor · cursor-agent (unverified)")
-    assert session_row(_record("cursor-agent", CliGeneration.GROK)).startswith(
+    assert session_row(_record("cursor-agent", GROK_PROGRAM)).startswith(
         "editor · grok · regular · #1 · "
     )
     # Every message that prints the whole identity (confirmations, launch notices) too.
-    assert _record("cursor-agent", CliGeneration.GROK).display.rendered == (
+    assert _record("cursor-agent", GROK_PROGRAM).display.rendered == (
         "editor · grok · regular · #1"
     )
 
@@ -179,7 +181,7 @@ def test_only_a_live_session_is_called_unverified() -> None:
     for state in (SessionState.ENDED, SessionState.FAILED, SessionState.PRESERVED):
         ended = replace(_record("cursor-agent", None), state=state)
         assert session_identity(ended) == "editor · cursor-agent", state
-    grok = replace(_record("cursor-agent", CliGeneration.GROK), state=SessionState.ENDED)
+    grok = replace(_record("cursor-agent", GROK_PROGRAM), state=SessionState.ENDED)
     assert session_identity(grok) == "editor · grok"
     for state in (SessionState.STARTING, SessionState.UNTRUSTED, SessionState.STOP_REQUESTED):
         live = replace(_record("cursor-agent", None), state=state)
@@ -256,7 +258,7 @@ def test_a_trust_question_names_the_program_that_asks() -> None:
     """The owner answers a dialog from this text, so it says Cursor or Grok (pass B, I3)."""
     from remote_agents.application.session_views import rendered_with_generation
 
-    record = _record("cursor-agent", CliGeneration.GROK)
+    record = _record("cursor-agent", GROK_PROGRAM)
     assert rendered_with_generation(record).startswith("editor · grok")
     assert (
         rendered_with_generation(_record("claude", None))

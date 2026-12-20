@@ -1,4 +1,4 @@
-"""Which program a `cursor-agent` session actually runs: legacy Cursor, or Grok Build.
+"""Which program a session of a profile whose alias runs several actually runs.
 
 The vendor's channel switch (`cursor-agent update --channel grok`) repoints the `cursor-agent`
 alias, so one profile id now names two programs with different screens and controls. A pane
@@ -13,14 +13,16 @@ other (Stage 2's risk), so it is shown as such and left for manual attach.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from enum import StrEnum
+from types import MappingProxyType
+from typing import NewType
 
-
-class CliGeneration(StrEnum):
-    """The program a pane was verified to run. The values are the stored wire strings."""
-
-    CURSOR = "cursor"
-    GROK = "grok"
+#: The program a pane was verified to run, as stored (`session_cli_generations.generation`) and
+#: as shown in place of the profile id. Its values are declared by the profile's vertical
+#: (`ProviderDescriptor.programs`, BL-154), never named here.
+CliGeneration = NewType("CliGeneration", str)
 
 
 class GenerationSource(StrEnum):
@@ -30,64 +32,110 @@ class GenerationSource(StrEnum):
     RECOVERED = "recovered"
 
 
-#: The profiles whose alias the channel switch can repoint. Only these are ever read. Plain
-#: strings, because `domain.models` carries this module's type and cannot be imported here.
-GENERATIONAL_PROFILES = frozenset({"cursor-agent"})
-
-GENERATION_LABELS = {CliGeneration.CURSOR: "Cursor", CliGeneration.GROK: "Grok"}
 UNVERIFIED_LABEL = "unverified"
 
-#: The agent token a session's identity shows for the program its pane was verified to run,
-#: in place of the `cursor-agent` profile id (owner's ruling, 2026-12-11: name it Grok). Display
-#: only: the profile id and every stored key stay `cursor-agent`.
-GENERATION_AGENT_TOKENS = {CliGeneration.CURSOR: "cursor", CliGeneration.GROK: "grok"}
 
-#: What a launch list calls a profile whose alias the switch repointed: the program a new
-#: launch runs today. A launched pane is still read and named per session.
-PROFILE_LAUNCH_TOKENS = {"cursor-agent": "grok"}
+def _frozen(mapping: Mapping) -> Mapping:
+    return MappingProxyType(dict(mapping))
 
 
-def agent_token(profile_id: str, generation: CliGeneration | None) -> str | None:
-    """The agent token a verified `cursor-agent` session shows, or None to keep the stored one."""
-    if str(profile_id) not in GENERATIONAL_PROFILES or generation is None:
-        return None
-    return GENERATION_AGENT_TOKENS[generation]
+@dataclass(frozen=True, slots=True)
+class ProgramTable:
+    """Which programs each profile's alias may run, folded from the verticals' declarations.
+
+    Built by `adapters.agents.registry.program_table` and handed down by composition, like
+    `generation_of`. A profile absent from it runs one program: its own declarations, keyed by
+    its id. A profile present runs its own program (`own`, keyed by its id) and each of
+    `others`, keyed `<profile>@<program>`. Plain strings, because `domain.models` carries
+    `CliGeneration` and cannot import the ports layer.
+    """
+
+    own: Mapping[str, str] = field(default_factory=dict)
+    others: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    launches: Mapping[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in ("own", "others", "launches"):
+            object.__setattr__(self, name, _frozen(getattr(self, name)))
+
+    def names(self) -> frozenset[str]:
+        """Every program any profile declares: the readings a store may believe."""
+        return frozenset(
+            {*self.own.values(), *(name for names in self.others.values() for name in names)}
+        )
+
+    def runs_several(self, profile_id: str) -> bool:
+        """Whether the profile's alias may run more than one program."""
+        return str(profile_id) in self.own
+
+    def knows(self, profile_id: str, generation: str | None) -> bool:
+        """Whether `generation` is a program the profile declares."""
+        profile = str(profile_id)
+        return generation is not None and (
+            generation == self.own.get(profile) or generation in self.others.get(profile, ())
+        )
+
+    def controls_key(self, profile_id: str, generation: str | None) -> str | None:
+        """Which declared controls a pane is read and typed into with, or None for none at all.
+
+        A profile with one program is its own key. A profile with several is keyed by what its
+        pane was verified to run: its own program keeps the profile's key, another reads
+        `<profile>@<program>`, and an unverified pane, or one read as a program the profile
+        does not declare, has no key, so nothing is typed into it.
+        """
+        profile = str(profile_id)
+        if not self.runs_several(profile):
+            return profile
+        if not self.knows(profile, generation):
+            return None
+        if generation == self.own[profile]:
+            return profile
+        return f"{profile}@{generation}"
+
+    def controls_keys(self, profile_id: str) -> tuple[str, ...]:
+        """Every key a profile's panes may be read with -- for a look at a pane whose program is
+        not known yet, such as a launch that has not been bound. Reading only, never typing."""
+        profile = str(profile_id)
+        return (profile, *(f"{profile}@{name}" for name in self.others.get(profile, ())))
+
+    def generation_label(self, profile_id: str, generation: str | None) -> str | None:
+        """What both surfaces append to the agent's name, or None when nothing is: a profile
+        with one program, or a verified one, whose identity already names its program."""
+        if not self.runs_several(profile_id) or generation is not None:
+            return None
+        return UNVERIFIED_LABEL
+
+    def launch_token(self, profile_id: str) -> str:
+        """What a launch list shows for a profile: its id, or the program its alias runs now."""
+        return self.launches.get(str(profile_id), str(profile_id))
 
 
-def launch_token(profile_id: str) -> str:
-    """What a launch list shows for a profile: its id, or the program its alias now runs."""
-    return PROFILE_LAUNCH_TOKENS.get(str(profile_id), str(profile_id))
+_DECLARED: list[ProgramTable] = [ProgramTable()]
+
+
+def declare_programs(table: ProgramTable) -> None:
+    """Record the process's program table, for the readers that render a record and are
+    handed nothing else: the session views and the launch lists. Each composition root
+    declares the registry's table once, before any surface draws."""
+    _DECLARED[0] = table
+
+
+def declared_programs() -> ProgramTable:
+    """The table a composition declared; empty, every profile one program, until one does."""
+    return _DECLARED[0]
+
+
+def agent_token(generation: CliGeneration | None) -> str | None:
+    """The agent token a verified pane shows in place of its profile id: the program's name.
+    None keeps the stored one. Only a profile with several programs is ever bound."""
+    return None if generation is None else str(generation)
 
 
 def generation_label(profile_id: str, generation: CliGeneration | None) -> str | None:
-    """What both surfaces append to the agent's name, or None when nothing is: a profile with
-    one program, or a verified one, whose identity already names its program (`agent_token`)."""
-    if str(profile_id) not in GENERATIONAL_PROFILES or generation is not None:
-        return None
-    return UNVERIFIED_LABEL
+    """`ProgramTable.generation_label`, over the declared table."""
+    return declared_programs().generation_label(profile_id, generation)
 
 
-def controls_key(profile_id: str, generation: CliGeneration | None) -> str | None:
-    """Which declared controls a pane is read and typed into with, or None for none at all.
-
-    A profile with one program is its own key. `cursor-agent` is keyed by what its pane was
-    verified to run: legacy Cursor keeps the profile's key, Grok Build reads `cursor-agent@grok`,
-    and an unverified pane has no key, so nothing is typed into it.
-    """
-    if str(profile_id) not in GENERATIONAL_PROFILES:
-        return str(profile_id)
-    if generation is None:
-        return None
-    if generation is CliGeneration.CURSOR:
-        return str(profile_id)
-    return f"{profile_id}@{generation.value}"
-
-
-def controls_keys(profile_id: str) -> tuple[str, ...]:
-    """Every key a profile's panes may be read with -- for a look at a pane whose program is not
-    known yet, such as a launch that has not been bound. Reading only, never typing."""
-    if str(profile_id) not in GENERATIONAL_PROFILES:
-        return (str(profile_id),)
-    return tuple(
-        key for generation in CliGeneration if (key := controls_key(profile_id, generation))
-    )
+def launch_token(profile_id: str) -> str:
+    """`ProgramTable.launch_token`, over the declared table."""
+    return declared_programs().launch_token(profile_id)

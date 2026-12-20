@@ -82,7 +82,11 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # 30 -> 29 on 2026-12-20: opencode's `adopt_template` became SUPPORTED once staged-planning
     # shipped its handoff writer (rollover-root-causes Sub-plan 5 Task 1.1, DEC-SP-039), so one
     # declared skip became a driven contract test.
-    assert expected_skips() == 29, (
+    # 29 -> 32 on 2026-12-20: `programs` joined the descriptor (backlog-sweep Sub-plan 3 Task 1.1,
+    # BL-154). Only cursor-agent declares it; claude, codex and opencode declare it UNSUPPORTED,
+    # and `test_program_contracts.py` drives it through `drive_or_skip`, so they add three
+    # SKIPPED tests.
+    assert expected_skips() == 32, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

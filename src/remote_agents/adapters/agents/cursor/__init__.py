@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
+from remote_agents.adapters.agents.cursor.generation import CURSOR, GROK
 from remote_agents.adapters.agents.cursor.grok_conversations import GrokConversations
+from remote_agents.adapters.agents.cursor.grok_screens import grok_screens
 from remote_agents.adapters.agents.cursor.grok_usage import GrokUsageReader
 from remote_agents.adapters.agents.cursor.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.cursor.limit_screen import LIMIT_SCREEN
@@ -19,6 +22,8 @@ from remote_agents.ports.provider_descriptor import (
     BLOCK_BAND,
     HORIZONTAL_RULE,
     ComposerScreen,
+    DeclaredProgram,
+    ProfilePrograms,
     ProviderDescriptor,
     TrustDialog,
 )
@@ -77,7 +82,7 @@ def descriptor(
     Cursor CLI's login lives under, both handed down by the composition root (DEC-046).
     """
     conversations = GrokConversations(home)
-    return ProviderDescriptor(
+    cursor = ProviderDescriptor(
         ProfileId("cursor-agent"),
         glyph="🔶",
         name="Grok",
@@ -157,4 +162,16 @@ def descriptor(
         # console's prefix-F2 forward reaches a cursor-agent pane; legacy Cursor binds no
         # function key, so it costs that program nothing it had.
         reserved_keys=frozenset({"F2"}),
+    )
+    # The vendor's channel switch repoints this alias at Grok Build, so one profile id names two
+    # programs (BL-154). The fields above are legacy Cursor's; Grok's are declared here, and
+    # shared code reads both through the registry's program table, never by this name.
+    return replace(
+        cursor,
+        programs=ProfilePrograms(
+            own=CURSOR,
+            own_label="Cursor",
+            others=(DeclaredProgram(GROK, "Grok", grok_screens(cursor), hook="grok"),),
+            launches=GROK,
+        ),
     )

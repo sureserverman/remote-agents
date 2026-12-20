@@ -19,6 +19,7 @@ from uuid import uuid4
 
 import pytest
 
+from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.agents.registry import profile_composers, profile_trust_dialogs
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner, LaunchProfile, TmuxTerminal
@@ -76,7 +77,7 @@ class Rig:
         )
 
         async def generation_of(_session_id: SessionId) -> CliGeneration:
-            return CliGeneration.GROK
+            return GROK_PROGRAM
 
         self.terminal = TmuxTerminal(
             TmuxGateway(self.socket, AsyncTmuxRunner(), intent_directory=tmp_path / "intents"),

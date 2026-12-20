@@ -638,6 +638,37 @@ class RemoteControlDefaultSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class DeclaredProgram:
+    """A program a profile's alias may run besides the one its own fields describe (BL-154).
+
+    `name` is the reading stored for a pane verified to run it and the agent token shown for
+    that pane; its controls are keyed `<profile>@<name>`. `screens` is the profile's descriptor
+    as such a pane is read and typed into. `hook` is the name its activity hook is installed
+    under (`remote-agents agent-event --provider`), or None for a program with no hook.
+    """
+
+    name: str
+    label: str
+    screens: ProviderDescriptor
+    hook: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ProfilePrograms:
+    """Every program one profile's alias may run, as its vertical declares them (BL-154).
+
+    `own` names the program the profile's own fields describe, read under the profile's id;
+    `others` are the rest. `launches` names the program a new launch runs today, which a
+    launch list shows in place of the profile id.
+    """
+
+    own: str
+    own_label: str
+    others: tuple[DeclaredProgram, ...]
+    launches: str
+
+
+@dataclass(frozen=True, slots=True)
 class ProviderDescriptor:
     """One provider's declared capability set, keyed by its profile.
 
@@ -797,6 +828,15 @@ class ProviderDescriptor:
     remote_control_default: RemoteControlDefaultSpec | None = None
     """The stored Remote Control default this provider's settings file keeps, or None for a
     provider that keeps none (Claude's alone today)."""
+
+    programs: ProfilePrograms | None = None
+    """The programs this profile's alias may run, when it may run more than one (BL-154), or
+    None for a profile that runs one: the program its own fields describe.
+
+    `cursor-agent` declares legacy Cursor as its own program and Grok Build as the other, since
+    the vendor's channel switch repoints the alias. Shared code reads the declaration only
+    through the registry's `program_table` and `profile_composers`, never by profile name.
+    """
 
     reserved_keys: frozenset[str] = frozenset()
     """The tmux key names this provider's own agent binds, which a console must pass through.

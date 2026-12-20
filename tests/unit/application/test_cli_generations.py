@@ -11,6 +11,9 @@ from datetime import UTC, datetime
 
 import pytest
 
+from remote_agents.adapters.agents.cursor.generation import CURSOR as CURSOR_PROGRAM
+from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
+from remote_agents.adapters.agents.registry import program_table
 from remote_agents.adapters.sqlite.cli_generations import SQLiteCliGenerations
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
@@ -49,7 +52,9 @@ def parts(tmp_path):
     store = SQLiteSessionStore(connection)
     generations = SQLiteCliGenerations(connection)
     host = _Host()
-    binder = GenerationBinder(generations, host.live_process_id, host.read)
+    binder = GenerationBinder(
+        generations, host.live_process_id, host.read, programs=program_table()
+    )
     return store, generations, host, binder
 
 
@@ -76,10 +81,10 @@ async def test_a_launch_binds_what_the_pane_runs(parts) -> None:
     store, generations, host, binder = parts
     session_id = await _saved(store)
     host.pids[session_id] = 100
-    host.programs[100] = CliGeneration.GROK
+    host.programs[100] = GROK_PROGRAM
 
-    assert await binder.bind_launched(session_id, ProfileId("cursor-agent")) is CliGeneration.GROK
-    assert await generations.generation_of(session_id) is CliGeneration.GROK
+    assert await binder.bind_launched(session_id, ProfileId("cursor-agent")) == GROK_PROGRAM
+    assert await generations.generation_of(session_id) == GROK_PROGRAM
 
 
 async def test_mixed_panes_keep_their_own_generation_across_a_restart(parts, tmp_path) -> None:
@@ -87,7 +92,7 @@ async def test_mixed_panes_keep_their_own_generation_across_a_restart(parts, tmp
     store, generations, host, binder = parts
     legacy, grok = await _saved(store), await _saved(store)
     host.pids |= {legacy: 100, grok: 200}
-    host.programs |= {100: CliGeneration.CURSOR, 200: CliGeneration.GROK}
+    host.programs |= {100: CURSOR_PROGRAM, 200: GROK_PROGRAM}
     await binder.bind_launched(legacy, ProfileId("cursor-agent"))
     # The alias now points at Grok; the legacy pane's process is unchanged.
     await binder.bind_launched(grok, ProfileId("cursor-agent"))
@@ -96,6 +101,7 @@ async def test_mixed_panes_keep_their_own_generation_across_a_restart(parts, tmp
         SQLiteCliGenerations(open_database(tmp_path / "sessions.sqlite3")),
         host.live_process_id,
         host.read,
+        programs=program_table(),
     )
     host.reads.clear()
     await restarted.recover((_live(legacy), _live(grok)))
@@ -103,19 +109,19 @@ async def test_mixed_panes_keep_their_own_generation_across_a_restart(parts, tmp
     assert host.reads == [], "a bound session is never read again"
     records = {r.session_id: r for r in await store.list()}
     assert records[legacy].profile_id == records[grok].profile_id == ProfileId("cursor-agent")
-    assert records[legacy].cli_generation is CliGeneration.CURSOR
-    assert records[grok].cli_generation is CliGeneration.GROK
+    assert records[legacy].cli_generation == CURSOR_PROGRAM
+    assert records[grok].cli_generation == GROK_PROGRAM
 
 
 async def test_recovery_binds_an_old_row_from_its_live_pane(parts) -> None:
     store, generations, host, binder = parts
     old = await _saved(store)
     host.pids[old] = 300
-    host.programs[300] = CliGeneration.CURSOR
+    host.programs[300] = CURSOR_PROGRAM
 
     await binder.recover((_live(old),))
 
-    assert await generations.generation_of(old) is CliGeneration.CURSOR
+    assert await generations.generation_of(old) == CURSOR_PROGRAM
 
 
 async def test_an_ambiguous_pane_stays_unverified_and_is_not_read_twice(parts) -> None:
@@ -135,7 +141,7 @@ async def test_a_dead_or_missing_pane_is_not_read(parts) -> None:
     store, generations, host, binder = parts
     gone, dead = await _saved(store), await _saved(store)
     host.pids[dead] = 500
-    host.programs[500] = CliGeneration.GROK
+    host.programs[500] = GROK_PROGRAM
 
     await binder.recover((_live(gone), TerminalObservation(dead, False, True)))
 
@@ -153,9 +159,11 @@ async def test_a_pid_that_changed_during_the_read_is_not_bound(parts) -> None:
 
     def read_then_replace(pid: int) -> CliGeneration | None:
         host.pids[session_id] = 601
-        return original(pid) or CliGeneration.GROK
+        return original(pid) or GROK_PROGRAM
 
-    binder = GenerationBinder(generations, host.live_process_id, read_then_replace)
+    binder = GenerationBinder(
+        generations, host.live_process_id, read_then_replace, programs=program_table()
+    )
 
     assert await binder.bind_launched(session_id, ProfileId("cursor-agent")) is None
     assert await generations.generation_of(session_id) is None
@@ -176,7 +184,7 @@ async def test_a_session_the_store_does_not_know_is_not_bound(parts) -> None:
     _store, generations, host, binder = parts
     stranger = SessionId.new()
     host.pids[stranger] = 800
-    host.programs[800] = CliGeneration.GROK
+    host.programs[800] = GROK_PROGRAM
 
     await binder.recover((_live(stranger),))
 
@@ -191,7 +199,7 @@ async def test_a_failing_reader_costs_the_binding_never_the_pass(parts) -> None:
     def broken(pid: int) -> CliGeneration | None:
         raise OSError("proc unreadable")
 
-    binder = GenerationBinder(generations, host.live_process_id, broken)
+    binder = GenerationBinder(generations, host.live_process_id, broken, programs=program_table())
 
     await binder.recover((_live(session_id),))
     assert await binder.bind_launched(session_id, ProfileId("cursor-agent")) is None
@@ -204,7 +212,12 @@ async def test_an_unverified_pane_is_read_again_once_the_retry_time_has_passed(p
     store, generations, host, _binder = parts
     clock = [1000.0]
     binder = GenerationBinder(
-        generations, host.live_process_id, host.read, now=lambda: clock[0], retry_after=300.0
+        generations,
+        host.live_process_id,
+        host.read,
+        programs=program_table(),
+        now=lambda: clock[0],
+        retry_after=300.0,
     )
     pane = await _saved(store)
     host.pids[pane] = 500
@@ -215,9 +228,9 @@ async def test_an_unverified_pane_is_read_again_once_the_retry_time_has_passed(p
     await binder.recover((_live(pane),))
     assert host.reads == [500]
 
-    host.programs[500] = CliGeneration.CURSOR
+    host.programs[500] = CURSOR_PROGRAM
     clock[0] += 2.0
     await binder.recover((_live(pane),))
 
     assert host.reads == [500, 500]
-    assert await generations.generation_of(pane) is CliGeneration.CURSOR
+    assert await generations.generation_of(pane) == CURSOR_PROGRAM

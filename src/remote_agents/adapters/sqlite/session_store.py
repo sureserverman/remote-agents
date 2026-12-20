@@ -411,7 +411,7 @@ class SQLiteSessionStore:
         # The record shows a verified `cursor-agent` pane's program (`grok`); the row keeps the
         # profile id, so what is stored never depends on a reading (v0.81.1 release review).
         agent_label = current.display.agent_label
-        if agent_label == agent_token(str(current.profile_id), current.cli_generation):
+        if agent_label == agent_token(current.cli_generation):
             agent_label = str(current.profile_id)
         display = SessionDisplayIdentity(
             current.display.project_slug,

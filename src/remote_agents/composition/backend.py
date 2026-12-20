@@ -25,6 +25,7 @@ from remote_agents.adapters.agents.registry import (
     profiles_named_by_payload,
     profiles_that_roll_over,
     profiles_that_roll_over_with_a_note,
+    program_table,
     provider_descriptors,
     read_cli_generation,
     remote_control_defaults,
@@ -221,14 +222,18 @@ def _binding_requester(
     return request
 
 
-def generation_binder(connection, terminal) -> GenerationBinder:
-    """Bind `cursor-agent` sessions to the program their live pane runs (Stage 2).
+def generation_binder(connection, terminal, programs) -> GenerationBinder:
+    """Bind each session of a profile that runs several programs to the program its live pane
+    runs (Stage 2), by the verticals' declarations (`programs`, BL-154).
 
     One per composition that launches or reconciles. Each keeps its own memory of which panes
     read as unverified; the binding itself is in the shared domain store.
     """
     return GenerationBinder(
-        SQLiteCliGenerations(connection), terminal.live_process_id, read_cli_generation
+        SQLiteCliGenerations(connection),
+        terminal.live_process_id,
+        read_cli_generation,
+        programs=programs,
     )
 
 
@@ -680,7 +685,9 @@ def compose_backend(
             remote_control_defaults=dict(stored_defaults),
             daemon_guards=dict.fromkeys(daemon_profiles, daemon_guard),
             before_pane=hook_roster.publish,
-            after_launch=generation_binder(connection, runtime.terminal).bind_launched,
+            after_launch=generation_binder(
+                connection, runtime.terminal, program_table(descriptors)
+            ).bind_launched,
             # The same servers the launch used, so an answer reaches the session's own server
             # and a second owner never trusts a second record.
             control=controls,

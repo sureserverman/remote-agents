@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 
-from remote_agents.domain.cli_generation import CliGeneration, GenerationSource
+from remote_agents.domain.cli_generation import CliGeneration, GenerationSource, declared_programs
 from remote_agents.domain.models import SessionId
 
 _LOG = logging.getLogger(__name__)
@@ -32,7 +32,7 @@ class SQLiteCliGenerations:
                 " SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE session_id = ?)",
                 (
                     str(session_id),
-                    CliGeneration(generation).value,
+                    str(generation),
                     GenerationSource(source).value,
                     str(session_id),
                 ),
@@ -55,8 +55,7 @@ def generation_from_row(value: str | None) -> CliGeneration | None:
     """
     if value is None:
         return None
-    try:
-        return CliGeneration(value)
-    except ValueError:
+    if value not in declared_programs().names():
         _LOG.warning("a session has a cli generation this build does not know")
         return None
+    return CliGeneration(value)
