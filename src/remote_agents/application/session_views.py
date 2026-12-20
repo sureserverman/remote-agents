@@ -1002,6 +1002,8 @@ class LimitPart:
 
     label: str
     percent: int
+    title: str | None = None
+    """`UsagePart.title`: what a line of its own calls the pool, or None for `label`."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1036,10 +1038,6 @@ class LimitWindow:
     """
 
 
-_PART_LABELS = {"cursor": "Cursor"}
-"""A pool's name as both surfaces write it: the provider is a proper noun, the rest are words."""
-
-
 FIXED_LIMIT_WINDOWS = ("5h", "week")
 """The window kinds every row with a reading draws, in this order, whatever it published
 (DEC-100). A rule both surfaces follow, so it is spelled once; how a kind is labelled and laid
@@ -1072,7 +1070,7 @@ def _placed(windows: tuple[LimitWindow, ...]) -> tuple[LimitWindow, ...]:
             window.resets_in,
             expected,
             None if expected is None else part.percent - expected,
-            name=_PART_LABELS.get(part.label, part.label),
+            name=part.title or part.label,
         )
         for column, part in zip(columns, window.parts, strict=False)
     )
@@ -1512,7 +1510,7 @@ def limit_rows(
                             None if window.resets_at is None else until(window.resets_at),
                             *_pace(window, percent, live=stale_for is None),
                             parts=tuple(
-                                LimitPart(part.label, whole_percent(part.used_percent))
+                                LimitPart(part.label, whole_percent(part.used_percent), part.title)
                                 for part in window.parts
                             ),
                         )

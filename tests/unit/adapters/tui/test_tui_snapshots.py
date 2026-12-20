@@ -1226,7 +1226,7 @@ def _cursor_pools_reader():
                     "month",
                     100.0,
                     resets_at=datetime.now(UTC) + timedelta(days=4, hours=1),
-                    parts=(UsagePart("cursor", 100.0), UsagePart("other", 50.0)),
+                    parts=(UsagePart("cursor", 100.0, "Cursor"), UsagePart("other", 50.0)),
                 ),
             ),
             stale_source="Cursor API",

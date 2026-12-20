@@ -100,8 +100,12 @@ USAGE_API_DESCRIPTION = (
 
 _WINDOW_LABEL = "month"
 
-#: Cursor's pool keys and the labels this project renders them under.
-_PARTS: tuple[tuple[str, str], ...] = (("autoPercentUsed", "cursor"), ("apiPercentUsed", "other"))
+#: Cursor's pool keys, the labels this project renders them under, and the title a line of its
+#: own gives the pool: Cursor's own models are a proper noun, every other model is a word.
+_PARTS: tuple[tuple[str, str, str | None], ...] = (
+    ("autoPercentUsed", "cursor", "Cursor"),
+    ("apiPercentUsed", "other", None),
+)
 
 
 class _Fault(Exception):
@@ -266,8 +270,8 @@ class CursorUsageApiReader:
             raise _Fault("Cursor API: malformed body")
         total = _percent(plan.get("totalPercentUsed"))
         parts = tuple(
-            UsagePart(label, percent)
-            for key, label in _PARTS
+            UsagePart(label, percent, title)
+            for key, label, title in _PARTS
             for percent in (_percent(plan.get(key)),)
             if percent is not None
         )

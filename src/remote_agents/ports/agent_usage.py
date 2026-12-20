@@ -99,6 +99,10 @@ class UsagePart:
 
     label: str
     used_percent: float
+    title: str | None = None
+    """How a line labelled on its own names this pool, when the provider's word for it is a
+    proper noun (Cursor's own models are "Cursor"); None writes `label`. Declared by the
+    provider's reader, so no shared module keeps a table of provider names (DEC-122)."""
 
     def __post_init__(self) -> None:
         if not self.label or self.label != self.label.strip():

@@ -3057,7 +3057,7 @@ async def _four_agents_at_their_widest() -> tuple[AgentLimits, ...]:
                     "month",
                     100.0,
                     soon,
-                    parts=(UsagePart("cursor", 100.0), UsagePart("other", 100.0)),
+                    parts=(UsagePart("cursor", 100.0, "Cursor"), UsagePart("other", 100.0)),
                 ),
             ),
             stale_source="Cursor API",

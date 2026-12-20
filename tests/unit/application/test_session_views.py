@@ -1207,7 +1207,7 @@ def _cursor_month(resets: datetime | None = None) -> UsageWindow:
         "month",
         70.4,
         resets_at=resets,
-        parts=(UsagePart("cursor", 61.6), UsagePart("other", 18.4)),
+        parts=(UsagePart("cursor", 61.6, "Cursor"), UsagePart("other", 18.4)),
     )
 
 
@@ -1241,7 +1241,7 @@ def _cycle(cursor: float, other: float, *, left: timedelta, length: timedelta) -
         "month",
         14.0,
         resets_at=resets,
-        parts=(UsagePart("cursor", cursor), UsagePart("other", other)),
+        parts=(UsagePart("cursor", cursor, "Cursor"), UsagePart("other", other)),
         starts_at=resets - length,
     )
 
@@ -1374,7 +1374,11 @@ def test_a_third_pool_follows_the_fixed_columns_under_its_own_name() -> None:
     window = UsageWindow(
         "month",
         50.0,
-        parts=(UsagePart("cursor", 10.0), UsagePart("other", 20.0), UsagePart("max", 30.0)),
+        parts=(
+            UsagePart("cursor", 10.0, "Cursor"),
+            UsagePart("other", 20.0),
+            UsagePart("max", 30.0),
+        ),
     )
     (row,) = limit_rows((_account("cursor-agent", window),))
 

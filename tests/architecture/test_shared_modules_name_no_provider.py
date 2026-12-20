@@ -16,9 +16,16 @@ The shapes, read from the AST so prose that *discusses* a provider is never a fi
   its argument is one;
 - a `case` pattern matching a name.
 
-Not caught, and said so rather than implied: a name bound to a module constant and compared
-through it, and a method call taking a name (`.startswith("codex")`). A sweep of `src` on
-2026-10-10 found neither shape; a reader adding one is the reviewer's to catch.
+- a module-level constant holding exactly one name -- a set, frozenset, tuple or list member,
+  or a dict key, seen through one wrapping call -- since that is how a module says "this
+  profile is special" and is then compared *through*: `GENERATIONAL_PROFILES =
+  frozenset({"cursor-agent"})` and `PROFILE_LAUNCH_TOKENS = {"cursor-agent": "grok"}` were
+  (BL-154). A declared program's name (`ProviderDescriptor.programs`) is a name too.
+
+Not caught, and said so rather than implied: a name bound to a module constant *inside a
+function* or on a class and compared through it, a constant built by an expression this
+sweep does not unwrap, and a method call taking a name (`.startswith("codex")`). A table of
+several names keyed by profile is not a one-name constant and is not caught: see below.
 
 Not a lookup keyed by name. `adapters/tmux/profiles.py` and `domain/profiles.py` key their
 curated tables by profile, and DEC-070 kept those tables where they are; this rule is about
@@ -45,7 +52,21 @@ _VERTICALS = ("claude", "codex", "opencode", "cursor")
 #: profile (BL-119); `tests/unit/test_config.py::test_mark_at_profiles_are_the_closed_profiles`
 #: holds it equal to `closed_profiles()`. It decides nothing by a name: it is the set a key is
 #: checked against.
-_ALLOWED = frozenset({("agent_event.py", "HOOK_PROVIDERS"), ("config.py", "MARK_AT_PROFILES")})
+#: `_TOP_LEVEL_KEYS` and `_OPTIONAL_TOP_LEVEL_KEYS` are the config file's section names, and
+#: `[codex]` is one: a key `load_config` checks the file against, not a provider decision.
+_ALLOWED = frozenset(
+    {
+        ("agent_event.py", "HOOK_PROVIDERS"),
+        ("config.py", "MARK_AT_PROFILES"),
+        ("config.py", "_TOP_LEVEL_KEYS"),
+        ("config.py", "_OPTIONAL_TOP_LEVEL_KEYS"),
+    }
+)
+
+#: The two modules whose dicts keyed by profile are DEC-070's curated tables (ARCH-02): one
+#: such table with a single row is a row, not a one-name constant. A set or list there is still
+#: one, and so is a dict anywhere else.
+_CURATED_TABLES = frozenset({"adapters/tmux/profiles.py", "domain/profiles.py"})
 
 #: Module, function: the four places that ask "is this claude?" for Remote Control, which is a
 #: pane action only Claude has and which DEC-070 did not move into the vertical. The same four
@@ -70,6 +91,12 @@ def _provider_names() -> frozenset[str]:
         names.add(str(descriptor.profile_id))
         if isinstance(descriptor.hooks, str):
             names.add(descriptor.hooks)
+        if descriptor.programs is not None:
+            names.add(descriptor.programs.own)
+            for program in descriptor.programs.others:
+                names.add(program.name)
+                if program.hook is not None:
+                    names.add(program.hook)
     return frozenset(names)
 
 
@@ -109,6 +136,15 @@ def provider_name_branches(source: pathlib.Path, names: frozenset[str]) -> list[
             return [hit for hit in map(named, node.elts) if hit]
         return []
 
+    def held(node: ast.AST | None) -> list[str]:
+        """The names a module constant's value holds: a collection's members, or a dict's keys,
+        seen through one wrapping call (`frozenset({...})`, `MappingProxyType({...})`)."""
+        if isinstance(node, ast.Call) and len(node.args) == 1 and not node.keywords:
+            node = node.args[0]
+        if isinstance(node, ast.Dict):
+            return [hit for hit in map(named, node.keys) if hit]
+        return collected(node) if node is not None else []
+
     modules = [
         path
         for path in sorted(source.rglob("*.py"))
@@ -121,6 +157,18 @@ def provider_name_branches(source: pathlib.Path, names: frozenset[str]) -> list[
         relative = str(path.relative_to(source))
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         allowed = _allowed_nodes(relative, tree)
+        for statement in tree.body:
+            if id(statement) in allowed or not isinstance(statement, (ast.Assign, ast.AnnAssign)):
+                continue
+            targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+            if relative in _CURATED_TABLES and isinstance(statement.value, ast.Dict):
+                continue
+            hits = held(statement.value)
+            if len(hits) == 1:
+                target = ", ".join(t.id for t in targets if isinstance(t, ast.Name))
+                offenders.append(
+                    f"{relative}:{statement.lineno}: holds one name {hits} in {target}"
+                )
         for node in ast.walk(tree):
             if id(node) in allowed:
                 continue
@@ -151,10 +199,16 @@ def test_the_names_cover_every_hook_name_and_profile_id() -> None:
 
 def test_the_allowed_tuple_is_still_there_to_allow() -> None:
     """An allow-list entry whose assignment is gone allows nothing and should go with it."""
-    tree = ast.parse((_SOURCE / "agent_event.py").read_text(encoding="utf-8"))
-    assert _allowed_nodes("agent_event.py", tree), "HOOK_PROVIDERS is no longer assigned there"
-    config = ast.parse((_SOURCE / "config.py").read_text(encoding="utf-8"))
-    assert _allowed_nodes("config.py", config), "MARK_AT_PROFILES is no longer assigned there"
+    for relative, name in _ALLOWED:
+        tree = ast.parse((_SOURCE / relative).read_text(encoding="utf-8"))
+        assigned = {
+            target.id
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.Assign, ast.AnnAssign))
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+            if isinstance(target, ast.Name)
+        }
+        assert name in assigned, f"{name} is no longer assigned in {relative}"
 
 
 def test_a_comparison_in_a_shared_module_is_reported(tmp_path: pathlib.Path) -> None:
@@ -220,3 +274,52 @@ def test_a_vertical_may_name_itself_and_prose_is_never_a_finding(tmp_path: pathl
     shared.write_text('"""Unlike codex, claude never..."""\nNAME = "codex"\n', encoding="utf-8")
 
     assert provider_name_branches(tmp_path / "remote_agents", _provider_names()) == []
+
+
+def test_a_module_constant_naming_one_provider_or_program_is_reported(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A one-name constant is how a shared module says "this profile is special" without a
+    comparison in sight: `GENERATIONAL_PROFILES = frozenset({"cursor-agent"})` and
+    `PROFILE_LAUNCH_TOKENS = {"cursor-agent": "grok"}` were compared through, which the
+    comparison rule cannot see (BL-154). A declared program's name counts as a name."""
+    module = tmp_path / "remote_agents" / "domain" / "constants.py"
+    module.parent.mkdir(parents=True)
+    module.write_text(
+        'ONE = frozenset({"cursor-agent"})\n'
+        'TOKENS = {"cursor-agent": "grok"}\n'
+        'PROGRAMS = ("grok",)\n'
+        'LISTED: list[str] = ["codex"]\n'
+        'WRAPPED = MappingProxyType({"claude": 1})\n'
+        'TABLE = {"claude": 1, "codex": 2}\n'
+        'OTHER = ("not-a-provider",)\n'
+        "def f():\n"
+        '    local = ("codex",)\n',
+        encoding="utf-8",
+    )
+
+    offenders = provider_name_branches(tmp_path / "remote_agents", _provider_names())
+
+    assert offenders == [
+        "domain/constants.py:1: holds one name ['cursor-agent'] in ONE",
+        "domain/constants.py:2: holds one name ['cursor-agent'] in TOKENS",
+        "domain/constants.py:3: holds one name ['grok'] in PROGRAMS",
+        "domain/constants.py:4: holds one name ['codex'] in LISTED",
+        "domain/constants.py:5: holds one name ['claude'] in WRAPPED",
+    ]
+
+
+def test_the_names_cover_every_declared_program() -> None:
+    """Grok Build is no profile and no profile's hook, but `cursor-agent` declares it."""
+    assert {"grok", "cursor"} <= _provider_names()
+
+
+def test_the_sweep_fails_when_it_parsed_no_file(tmp_path: pathlib.Path) -> None:
+    empty = tmp_path / "remote_agents"
+    empty.mkdir()
+    try:
+        provider_name_branches(empty, _provider_names())
+    except AssertionError as error:
+        assert "found no modules" in str(error)
+    else:
+        raise AssertionError("a sweep over no file passed")

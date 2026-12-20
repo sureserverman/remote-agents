@@ -50,7 +50,7 @@ MONTH = UsageWindow(
     "month",
     40.0,
     CYCLE_END,
-    (UsagePart("cursor", 62.0), UsagePart("other", 18.5)),
+    (UsagePart("cursor", 62.0, "Cursor"), UsagePart("other", 18.5)),
     starts_at=CYCLE_START,
 )
 
@@ -741,7 +741,7 @@ def test_the_reader_has_no_async_limits_and_no_read() -> None:
 
 
 def test_a_usage_part_refuses_a_percent_outside_0_to_100_and_an_untrimmed_label() -> None:
-    assert UsagePart("cursor", 0.0).used_percent == 0.0
+    assert UsagePart("cursor", 0.0, "Cursor").used_percent == 0.0
     for label, percent in (("cursor", 100.5), ("cursor", -0.1), (" cursor", 5.0), ("", 5.0)):
         with pytest.raises(ValueError):
             UsagePart(label, percent)

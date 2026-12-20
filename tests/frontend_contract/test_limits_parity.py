@@ -94,7 +94,7 @@ def _readings() -> tuple[LimitRow, ...]:
                         "month",
                         97.0,
                         _in(timedelta(days=12)),
-                        parts=(UsagePart("cursor", 62.0), UsagePart("other", 18.0)),
+                        parts=(UsagePart("cursor", 62.0, "Cursor"), UsagePart("other", 18.0)),
                     ),
                 ),
                 stale_source="Cursor API",
@@ -114,7 +114,7 @@ def _month(percent: float, cursor: float, other: float) -> UsageWindow:
         "month",
         percent,
         _in(timedelta(days=12)),
-        parts=(UsagePart("cursor", cursor), UsagePart("other", other)),
+        parts=(UsagePart("cursor", cursor, "Cursor"), UsagePart("other", other)),
     )
 
 
@@ -170,7 +170,7 @@ def _cursor_paced() -> tuple[LimitRow, ...]:
                     "month",
                     14.0,
                     resets,
-                    parts=(UsagePart("cursor", 29.0), UsagePart("other", 2.0)),
+                    parts=(UsagePart("cursor", 29.0, "Cursor"), UsagePart("other", 2.0)),
                     starts_at=resets - timedelta(days=30),
                 )
             ),
