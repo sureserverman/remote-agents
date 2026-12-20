@@ -172,6 +172,44 @@ def test_a_signed_out_grok_is_the_owners_to_answer(name) -> None:
     assert owner_dialog(_capture(name), profile_composers()[_GROK]) is not None
 
 
+#: What the hourly screen check sees in its throwaway home: `throwaway_home/`, captured
+#: 2026-12-20 on Grok 2.0.15 at the check's own 120 columns, with the checker's own launch
+#: line (`_agent_argv`). The signed-out notice holds the keys: the check presses Esc to reach
+#: it, and only that dialog may stand in for idle (Task 2.2).
+_THROWAWAY_HOME = {
+    "sign_in.txt": PaneState.DIALOG,
+    "signed_out_idle.txt": PaneState.DIALOG,
+    "signed_out_draft.txt": PaneState.COMPOSING,
+}
+
+
+@pytest.mark.parametrize(("name", "state"), sorted(_THROWAWAY_HOME.items()))
+def test_the_throwaway_home_screens_read_as_recorded(name, state) -> None:
+    assert classify(_capture(f"throwaway_home/{name}"), profile_composers()[_GROK]) is state
+
+
+def test_the_signed_out_idle_screen_is_the_signed_out_notice() -> None:
+    dialog = owner_dialog(
+        _capture("throwaway_home/signed_out_idle.txt"), profile_composers()[_GROK]
+    )
+    assert dialog is not None and dialog.names == "a signed-out Grok Build"
+
+
+@pytest.mark.parametrize("name", sorted(_THROWAWAY_HOME))
+def test_a_throwaway_home_capture_holds_nothing_of_this_host(name) -> None:
+    import getpass
+    import re
+    import socket
+
+    capture = _capture(f"throwaway_home/{name}")
+    assert socket.gethostname() not in capture
+    assert getpass.getuser() not in capture
+    assert str(Path.home()) not in capture
+    assert not re.search(r"/(home|Users|tmp)/", capture), "a path outside the throwaway home"
+    assert not re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", capture), "an account email"
+    assert not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", capture)
+
+
 # --- trust --------------------------------------------------------------------------------
 
 
