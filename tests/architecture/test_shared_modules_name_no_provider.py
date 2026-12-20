@@ -54,19 +54,23 @@ _VERTICALS = ("claude", "codex", "opencode", "cursor")
 #: checked against.
 #: `_TOP_LEVEL_KEYS` and `_OPTIONAL_TOP_LEVEL_KEYS` are the config file's section names, and
 #: `[codex]` is one: a key `load_config` checks the file against, not a provider decision.
+#: The three `adapters/tmux/profiles.py` entries are rows of DEC-070's curated launch tables
+#: (ARCH-02), keyed by profile like `_READINESS_MARKERS` beside them, and each has one row
+#: today: OpenCode's private session, Claude's pre-trust line, Codex's handshake marker.
+#: Allowed by name, so a new one-row table there is a finding and is moved or listed here
+#: with its reason -- as Grok's banner and launch variable were moved into the cursor
+#: vertical's `programs` declaration (BL-154).
 _ALLOWED = frozenset(
     {
         ("agent_event.py", "HOOK_PROVIDERS"),
         ("config.py", "MARK_AT_PROFILES"),
         ("config.py", "_TOP_LEVEL_KEYS"),
         ("config.py", "_OPTIONAL_TOP_LEVEL_KEYS"),
+        ("adapters/tmux/profiles.py", "_PRIVATE_SESSIONS"),
+        ("adapters/tmux/profiles.py", "_PRE_TRUST_SCREENS"),
+        ("adapters/tmux/profiles.py", "_HANDSHAKE_MARKERS"),
     }
 )
-
-#: The two modules whose dicts keyed by profile are DEC-070's curated tables (ARCH-02): one
-#: such table with a single row is a row, not a one-name constant. A set or list there is still
-#: one, and so is a dict anywhere else.
-_CURATED_TABLES = frozenset({"adapters/tmux/profiles.py", "domain/profiles.py"})
 
 #: Module, function: the four places that ask "is this claude?" for Remote Control, which is a
 #: pane action only Claude has and which DEC-070 did not move into the vertical. The same four
@@ -161,8 +165,6 @@ def provider_name_branches(source: pathlib.Path, names: frozenset[str]) -> list[
             if id(statement) in allowed or not isinstance(statement, (ast.Assign, ast.AnnAssign)):
                 continue
             targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
-            if relative in _CURATED_TABLES and isinstance(statement.value, ast.Dict):
-                continue
             hits = held(statement.value)
             if len(hits) == 1:
                 target = ", ".join(t.id for t in targets if isinstance(t, ast.Name))

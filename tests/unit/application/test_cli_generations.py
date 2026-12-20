@@ -7,6 +7,7 @@ stays unbound, so it reads as unverified on both surfaces and is left for manual
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 from datetime import UTC, datetime
@@ -342,3 +343,76 @@ async def test_one_probe_that_raises_does_not_stop_the_others(tmp_path) -> None:
 
     assert await generations.generation_of(panes[0]) is None
     assert [await generations.generation_of(pane) for pane in panes[1:]] == [GROK_PROGRAM] * 4
+
+
+async def test_a_cut_off_read_keeps_its_slot_into_the_next_pass(tmp_path) -> None:
+    """A read the bound cut off still runs its thread; the next pass must not start a fifth."""
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    store, generations = SQLiteSessionStore(connection), SQLiteCliGenerations(connection)
+    host = _SlowHost()
+    host.release = threading.Event()
+    binder = GenerationBinder(
+        generations, host.live_process_id, host.read, programs=program_table(), recover_bound=0.3
+    )
+    first = await _unbound_panes(store, host, 4)
+    try:
+        await binder.recover([_live(pane) for pane in first])
+        assert host.running == 4
+        later = []
+        for index in range(4):
+            pane = await _saved(store)
+            host.pids[pane] = 3000 + index
+            host.programs[3000 + index] = GROK_PROGRAM
+            later.append(pane)
+        await binder.recover([_live(pane) for pane in later])
+        assert host.most == 4, "a second pass read while four cut-off reads still ran"
+    finally:
+        host.release.set()
+    host.release = None
+    for _ in range(50):
+        if host.running == 0:
+            break
+        await asyncio.sleep(0.02)
+    await binder.recover([_live(pane) for pane in first + later])
+    assert [await generations.generation_of(pane) for pane in first + later] == [GROK_PROGRAM] * 8
+
+
+async def test_cancelling_the_pass_cancels_every_probe_it_started(tmp_path) -> None:
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    store, generations = SQLiteSessionStore(connection), SQLiteCliGenerations(connection)
+    host = _SlowHost()
+    host.release = threading.Event()
+    binder = GenerationBinder(
+        generations, host.live_process_id, host.read, programs=program_table()
+    )
+    panes = await _unbound_panes(store, host, 6)
+    before = asyncio.all_tasks()
+    try:
+        running = asyncio.create_task(binder.recover([_live(pane) for pane in panes]))
+        for _ in range(50):
+            if host.running == 4:
+                break
+            await asyncio.sleep(0.02)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+        assert asyncio.all_tasks() - before - {asyncio.current_task()} == set()
+    finally:
+        host.release.set()
+    assert [await generations.generation_of(pane) for pane in panes] == [None] * 6
+
+
+async def test_a_row_the_sessions_profile_does_not_declare_reads_unverified(tmp_path) -> None:
+    """A `grok` row on a Claude session is a hand edit: it is not that session's program."""
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    store, generations = SQLiteSessionStore(connection), SQLiteCliGenerations(connection)
+    claude = await _saved(store, "claude")
+    connection.execute(
+        "INSERT INTO session_cli_generations(session_id, generation, source) VALUES (?, ?, ?)",
+        (str(claude), "grok", "launch"),
+    )
+
+    assert await generations.generation_of(claude) is None
+    record = await store.get(claude)
+    assert record.cli_generation is None
+    assert record.display.agent_label == "claude"

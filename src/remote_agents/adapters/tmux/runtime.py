@@ -400,12 +400,15 @@ class TmuxTerminal:
     ) -> None:
         # Which profiles' aliases may run more than one program, and the controls key of each
         # (BL-154): the verticals' declarations, folded by the registry and handed down like
-        # `composers`. None reads the table the composition declared.
+        # `composers`. None reads the table a composition root declared, and raises if none has
+        # (`ProgramsUndeclared`): an empty table would type the profile's own keys into a pane
+        # of its other program (BL-151).
         self._programs = declared_programs() if programs is None else programs
-        # Which program a `cursor-agent` pane was verified to run (Stage 2): its controls are
-        # looked up by it (`domain.cli_generation.controls_key`), and an unverified pane gets
-        # none. None only where nothing is bound -- every pane then reads as it did before the
-        # channel switch existed. Both production compositions pass one.
+        # Which program a pane of a profile that runs several was verified to run (Stage 2):
+        # its controls are looked up by it (`ProgramTable.controls_key`), and an unverified
+        # pane gets none. None leaves every such pane unverified (BL-151); a one-program
+        # profile reads with its own controls either way. Every production composition passes
+        # one.
         self._generation_of = generation_of
         # Which profiles can be asked the folder-trust question, and the dialog to read each
         # one with. **Injected, not imported**: this is an adapter, the answer is a provider

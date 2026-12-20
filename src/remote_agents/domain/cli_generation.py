@@ -53,10 +53,19 @@ class ProgramTable:
     own: Mapping[str, str] = field(default_factory=dict)
     others: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     launches: Mapping[str, str] = field(default_factory=dict)
+    #: What a profile's launch adds to its environment because of a program its alias may run.
+    environments: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    #: Banners an other program draws where the profile's own draws its readiness marker.
+    banners: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        for name in ("own", "others", "launches"):
+        for name in ("own", "others", "launches", "banners"):
             object.__setattr__(self, name, _frozen(getattr(self, name)))
+        object.__setattr__(
+            self,
+            "environments",
+            _frozen({key: _frozen(value) for key, value in self.environments.items()}),
+        )
 
     def names(self) -> frozenset[str]:
         """Every program any profile declares: the readings a store may believe."""
@@ -109,20 +118,37 @@ class ProgramTable:
         """What a launch list shows for a profile: its id, or the program its alias runs now."""
         return self.launches.get(str(profile_id), str(profile_id))
 
+    def launch_environment(self, profile_id: str) -> Mapping[str, str]:
+        """The fixed variables a launch of the profile adds for the programs it may run."""
+        return self.environments.get(str(profile_id), _frozen({}))
 
-_DECLARED: list[ProgramTable] = [ProgramTable()]
+    def other_banners(self, profile_id: str) -> tuple[str, ...]:
+        """The readiness banners the profile's other programs draw."""
+        return self.banners.get(str(profile_id), ())
+
+
+class ProgramsUndeclared(RuntimeError):
+    """A reader asked for the program table before any composition root declared it."""
+
+
+_DECLARED: list[ProgramTable | None] = [None]
 
 
 def declare_programs(table: ProgramTable) -> None:
-    """Record the process's program table, for the readers that render a record and are
-    handed nothing else: the session views and the launch lists. Each composition root
-    declares the registry's table once, before any surface draws."""
+    """Record the process's program table, for the readers that are handed nothing else: the
+    session views, the launch lists, the session store and a terminal composed without one.
+    Every composition root declares the registry's table before any of them reads."""
     _DECLARED[0] = table
 
 
 def declared_programs() -> ProgramTable:
-    """The table a composition declared; empty, every profile one program, until one does."""
-    return _DECLARED[0]
+    """The table a composition declared. Raises until one has: an empty table would read every
+    profile as one program, and a two-program pane would be typed into with the profile's own
+    keys (BL-151). A missing declaration fails loudly instead."""
+    table = _DECLARED[0]
+    if table is None:
+        raise ProgramsUndeclared("no composition root has declared the program table")
+    return table
 
 
 def agent_token(generation: CliGeneration | None) -> str | None:

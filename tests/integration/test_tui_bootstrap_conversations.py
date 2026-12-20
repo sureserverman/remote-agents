@@ -386,6 +386,9 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         # OpenCode's machine-wide pairing: a second host subject beside the toggle that refuses
         # two owners, and a declared field for the same reason (2026-12-13 parity plan).
         "host_pairing",
+        # Why the project registry could not be read, if it could not: both surfaces say so on
+        # their project lists rather than show an empty one (backlog-sweep, beb6a56e).
+        "registry_error",
     }
 
     assert set(TuiContext.__dataclass_fields__) == surface

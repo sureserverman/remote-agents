@@ -74,8 +74,11 @@ class GenerationBinder:
         # How many panes one reconciliation pass reads at once, and how long the whole pass
         # may spend reading (BL-153): eight unbound panes after a restart used to cost eight
         # probe bounds, in turn, inside the pass.
-        self._probes = probes
         self._recover_bound = recover_bound
+        # The probe slots, held from before a pane is read until its reader *thread* returns,
+        # not until the task awaiting it does: a probe cut off by the bound keeps running its
+        # thread (up to the reader's own bound), and the next pass must not start a fifth.
+        self._slots = asyncio.Semaphore(probes)
 
     async def bind_launched(
         self, session_id: SessionId, profile_id: ProfileId
@@ -86,9 +89,11 @@ class GenerationBinder:
     async def recover(self, observations: Iterable[TerminalObservation]) -> None:
         """Called with every reconciliation pass's observations.
 
-        The unbound panes are read together, at most `probes` at once, and the whole pass
-        returns within `recover_bound`. A pane the bound cuts off is not marked read, so the
-        next pass reads it; one probe that fails costs only its own binding.
+        The unbound panes are read together, at most `probes` reads at once -- counted until
+        each read's thread returns, so a read the bound cut off still holds its slot in the
+        next pass -- and the whole pass returns within `recover_bound`. A pane the bound cuts
+        off is not marked read, so the next pass reads it; one probe that fails costs only its
+        own binding. Cancelling the pass cancels every probe it started.
         """
         unbound = []
         for observation in observations:
@@ -105,18 +110,33 @@ class GenerationBinder:
             unbound.append((observation.session_id, observation.profile_id))
         if not unbound:
             return
-        gate = asyncio.Semaphore(self._probes)
 
         async def probe(session_id: SessionId, profile_id: ProfileId) -> None:
-            async with gate:
-                await self._bind(session_id, profile_id, GenerationSource.RECOVERED)
+            await self._slots.acquire()
+            handed: list[asyncio.Future] = []
+            try:
+                await self._bind(
+                    session_id, profile_id, GenerationSource.RECOVERED, on_read=handed.append
+                )
+            finally:
+                if handed:
+                    # The thread now owns the slot and gives it back when it returns.
+                    handed[0].add_done_callback(lambda _read: self._slots.release())
+                else:
+                    self._slots.release()
 
         tasks = [asyncio.create_task(probe(*pane)) for pane in unbound]
-        _done, cut_off = await asyncio.wait(tasks, timeout=self._recover_bound)
-        for task in cut_off:
-            task.cancel()
+        cut_off: set[asyncio.Task] = set(tasks)
+        try:
+            _done, cut_off = await asyncio.wait(tasks, timeout=self._recover_bound)
+        finally:
+            # On the bound, and when the pass itself is cancelled (a shutdown): no probe
+            # outlives `recover` to write to a store its owner may be closing.
+            for task in cut_off:
+                task.cancel()
+            if cut_off:
+                await asyncio.gather(*cut_off, return_exceptions=True)
         if cut_off:
-            await asyncio.gather(*cut_off, return_exceptions=True)
             _LOG.warning(
                 "%d of %d unbound panes were not read within %.0fs; the next pass reads them",
                 len(cut_off),
@@ -125,7 +145,12 @@ class GenerationBinder:
             )
 
     async def _bind(
-        self, session_id: SessionId, profile_id: ProfileId, source: GenerationSource
+        self,
+        session_id: SessionId,
+        profile_id: ProfileId,
+        source: GenerationSource,
+        *,
+        on_read: Callable[[asyncio.Future], object] | None = None,
     ) -> CliGeneration | None:
         if not self._programs.runs_several(profile_id):
             return None
@@ -140,7 +165,12 @@ class GenerationBinder:
                 and self._now() - previous[1] < self._retry_after
             ):
                 return None
-            generation = await asyncio.to_thread(self._read, pid)
+            read = asyncio.get_running_loop().run_in_executor(None, self._read, pid)
+            if on_read is not None:
+                on_read(read)
+            # Shielded: a cancelled probe stops waiting, and the read's own future still ends
+            # only when its thread returns, which is when `recover` gives its slot back.
+            generation = await asyncio.shield(read)
             # The pane must still run the process that was read: a PID that changed while
             # the probe ran was not this pane's program when the answer came back.
             if await self._live_process_id(session_id) != pid:

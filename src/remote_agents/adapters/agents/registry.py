@@ -661,6 +661,13 @@ def program_table(descriptors: tuple[ProviderDescriptor, ...] | None = None) -> 
             for profile, programs in declared
         },
         launches={profile: programs.launches for profile, programs in declared},
+        environments={
+            profile: programs.environment for profile, programs in declared if programs.environment
+        },
+        banners={
+            profile: tuple(banner for program in programs.others for banner in program.banners)
+            for profile, programs in declared
+        },
     )
 
 

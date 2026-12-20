@@ -25,6 +25,7 @@ from remote_agents.adapters.agents.registry import (
     opencode_plugin_state,
     prepare_hook_downgrade,
     profiles_bound_by_thread,
+    program_table,
     remove_agent_hooks,
 )
 from remote_agents.adapters.agents.thread_binding import FileThreadBindings
@@ -51,6 +52,7 @@ from remote_agents.adapters.tmux.profiles import (
 )
 from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner
 from remote_agents.adapters.tui import PANE_NAMES
+from remote_agents.domain.cli_generation import declare_programs
 
 if TYPE_CHECKING:
     # Annotations only. The terminal's own modules are imported inside the functions that
@@ -125,6 +127,9 @@ def main(
     ),
 ) -> int:
     """Run the current composition-root command-line interface."""
+    # Every command below may read a session row or compose a terminal, and both read the
+    # declared program table, which fails loudly until a root declares it (BL-151).
+    declare_programs(program_table())
     parser = NonEchoingArgumentParser(
         prog="remote-agents",
         description="Private Telegram control plane for local agent sessions.",

@@ -221,3 +221,27 @@ def test_an_empty_table_is_one_program_everywhere() -> None:
     table = ProgramTable()
     assert not table.runs_several(_CURSOR)
     assert table.controls_keys(_CURSOR) == ("cursor-agent",)
+
+
+def test_grok_s_launch_facts_are_declared_here_and_read_from_the_table() -> None:
+    """Stage 1's goal: a provider author finds everything about the second program in
+    `adapters/agents/cursor/`. Grok's readiness banner and its launch variable used to sit in
+    `adapters/tmux/profiles.py` (Stage 1 review, I4)."""
+    import ast
+    from pathlib import Path
+
+    import remote_agents.adapters.tmux.profiles as tmux_profiles
+
+    table = program_table()
+
+    assert dict(table.launch_environment("cursor-agent")) == {"GROK_CLAUDE_HOOKS_ENABLED": "0"}
+    assert table.other_banners("cursor-agent") == ("Grok Build",)
+    assert dict(table.launch_environment("claude")) == {}
+    assert table.other_banners("claude") == ()
+    tree = ast.parse(Path(tmux_profiles.__file__).read_text(encoding="utf-8"))
+    literals = {
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    }
+    assert not {"Grok Build", "GROK_CLAUDE_HOOKS_ENABLED"} & literals

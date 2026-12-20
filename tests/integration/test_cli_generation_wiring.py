@@ -11,6 +11,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from remote_agents.adapters.agents.cursor.generation import CURSOR as CURSOR_PROGRAM
 from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.sqlite.database import open_database
@@ -275,7 +277,53 @@ def test_every_terminal_constructed_under_src_is_handed_a_lookup() -> None:
                 constructions.append((str(path.relative_to(source)), node.lineno, keywords))
 
     assert constructions, "the sweep found no TmuxTerminal construction; refusing to pass"
-    assert all("generation_of" in keywords for *_where, keywords in constructions), constructions
+    assert all({"generation_of", "programs"} <= keywords for *_where, keywords in constructions), (
+        constructions
+    )
+    for path in sorted(source.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Call)
+                and getattr(node.func, "id", getattr(node.func, "attr", None)) == "TmuxTerminal"
+            ):
+                literal_none = [
+                    keyword.arg
+                    for keyword in node.keywords
+                    if keyword.arg in {"generation_of", "programs"}
+                    and isinstance(keyword.value, ast.Constant)
+                    and keyword.value.value is None
+                ]
+                assert not literal_none, (path, node.lineno, literal_none)
+
+
+def test_with_no_declared_table_a_terminal_and_a_stored_reading_refuse(monkeypatch) -> None:
+    """BL-151's other door: a table nobody declared read every profile as one program, so a
+    terminal composed before the declaration typed Cursor's keys into Grok. It raises now."""
+    from remote_agents.adapters.sqlite.cli_generations import generation_from_row
+    from remote_agents.adapters.tmux.gateway import TmuxGateway
+    from remote_agents.adapters.tmux.runtime import TmuxTerminal
+    from remote_agents.domain import cli_generation
+
+    monkeypatch.setattr(cli_generation, "_DECLARED", [None])
+
+    with pytest.raises(cli_generation.ProgramsUndeclared):
+        TmuxTerminal(
+            TmuxGateway("remote-agents-test-undeclared", object()), {}, {}, startup_timeout=1.0
+        )
+    with pytest.raises(cli_generation.ProgramsUndeclared):
+        generation_from_row("grok", "cursor-agent")
+
+
+def test_the_command_line_root_declares_the_table_before_any_command(monkeypatch) -> None:
+    from remote_agents import bootstrap
+    from remote_agents.domain import cli_generation
+
+    monkeypatch.setattr(cli_generation, "_DECLARED", [None])
+
+    with pytest.raises(SystemExit):
+        bootstrap.main(["--help"])
+
+    assert cli_generation.declared_programs().runs_several("cursor-agent")
 
 
 def test_a_trust_question_names_the_program_that_asks() -> None:

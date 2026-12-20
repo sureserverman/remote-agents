@@ -171,7 +171,17 @@ def descriptor(
         programs=ProfilePrograms(
             own=CURSOR,
             own_label="Cursor",
-            others=(DeclaredProgram(GROK, "Grok", grok_screens(cursor), hook="grok"),),
+            others=(
+                # Grok draws `Grok Build` where Cursor drew `Cursor`
+                # (`tests/fixtures/grok_migration/`, 2026-12-07).
+                DeclaredProgram(
+                    GROK, "Grok", grok_screens(cursor), hook="grok", banners=("Grok Build",)
+                ),
+            ),
             launches=GROK,
+            # Grok Build also runs Claude- and Codex-format hooks; this switch was measured to
+            # stop it running the Claude ones (grok-build-migration Stage 1 handoff). Legacy
+            # Cursor ignores it.
+            environment={"GROK_CLAUDE_HOOKS_ENABLED": "0"},
         ),
     )

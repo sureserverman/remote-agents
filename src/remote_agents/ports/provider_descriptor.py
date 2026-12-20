@@ -645,12 +645,15 @@ class DeclaredProgram:
     that pane; its controls are keyed `<profile>@<name>`. `screens` is the profile's descriptor
     as such a pane is read and typed into. `hook` is the name its activity hook is installed
     under (`remote-agents agent-event --provider`), or None for a program with no hook.
+    `banners` are what it draws where the profile's own program draws its readiness marker,
+    so a launch that comes up as it still counts as started.
     """
 
     name: str
     label: str
     screens: ProviderDescriptor
     hook: str | None = None
+    banners: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -659,13 +662,15 @@ class ProfilePrograms:
 
     `own` names the program the profile's own fields describe, read under the profile's id;
     `others` are the rest. `launches` names the program a new launch runs today, which a
-    launch list shows in place of the profile id.
+    launch list shows in place of the profile id. `environment` is what every launch of the
+    profile adds because of a program it may run, never read from anywhere.
     """
 
     own: str
     own_label: str
     others: tuple[DeclaredProgram, ...]
     launches: str
+    environment: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

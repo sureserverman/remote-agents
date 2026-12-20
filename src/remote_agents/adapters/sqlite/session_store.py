@@ -583,7 +583,7 @@ def _record_from_row(
         row[8],
         _provenance_from_row(row[9]),
         _remote_control_from_row(row[10]),
-        cli_generation=generation_from_row(row[11]),
+        cli_generation=generation_from_row(row[11], row[2]),
     )
 
 
