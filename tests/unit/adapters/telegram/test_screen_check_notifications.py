@@ -125,3 +125,57 @@ async def test_after_a_restart_a_sent_alert_is_not_repeated_and_a_lost_one_is_se
 
     await restarted.resolve("codex")
     assert all(not text.startswith("⚠ Codex") for text in (m.text for m in chat.content_messages))
+
+
+# -- an unreadable notice store sends nothing; a resolve is idempotent (Task 4.2) ----------
+
+
+def _store_that_can_fail():
+    from remote_agents.adapters.telegram.expiring_notices import InMemoryExpiringNoticeStore
+
+    class Store(InMemoryExpiringNoticeStore):
+        failing = True
+
+        async def standing(self, kind):
+            if self.failing:
+                raise OSError("the notice store could not be read")
+            return await super().standing(kind)
+
+    return Store()
+
+
+async def test_an_unreadable_notice_store_sends_nothing_that_pass_and_once_after() -> None:
+    from remote_agents.adapters.telegram.screen_check_notifications import ScreenCheckNotifier
+
+    chat, built = _rig()
+    store = _store_that_can_fail()
+    notifier = ScreenCheckNotifier(view=built._view, notices=store)
+    notifier.attach(chat.bot)
+
+    await notifier.notify(_alert())
+    assert chat.content_messages == [], "sent with nothing known about what was already sent"
+
+    store.failing = False
+    await notifier.notify(_alert())
+    await notifier.notify(_alert())
+    assert len(chat.content_messages) == 1
+
+
+async def test_resolving_twice_removes_the_notice_once_and_sends_nothing() -> None:
+    from remote_agents.adapters.telegram.expiring_notices import InMemoryExpiringNoticeStore
+    from remote_agents.adapters.telegram.screen_check_notifications import ScreenCheckNotifier
+
+    chat, built = _rig()
+    store = InMemoryExpiringNoticeStore()
+    first = ScreenCheckNotifier(view=built._view, notices=store)
+    first.attach(chat.bot)
+    await first.notify(_alert())
+    assert len(chat.content_messages) == 1
+
+    restarted = ScreenCheckNotifier(view=built._view, notices=store)
+    restarted.attach(chat.bot)
+    await restarted.resolve("codex")
+    await restarted.resolve("codex")
+
+    assert chat.content_messages == []
+    assert await store.standing("screen-check") == ()

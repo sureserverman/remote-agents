@@ -437,3 +437,25 @@ async def test_a_check_stopped_with_the_service_is_run_again_at_the_next_start()
 
     assert len(checker.calls) == 2
     assert rig.ledger.records["codex"].outcome is ScreenCheckOutcome.PASS
+
+
+async def test_a_recorded_pass_for_the_current_versions_resolves_its_notice_each_pass() -> None:
+    """A restart between the passing check and its notice's removal loses the in-memory
+    resolution; the recorded PASS is read again, and nothing is started for it."""
+    checker = Checker({})
+    rig = Rig(checker, {"codex": "1"})
+    rig.ledger.write(
+        ScreenCheckRecord(
+            profile="codex",
+            agent_version="1",
+            remote_agents_version=rig.own,
+            outcome=ScreenCheckOutcome.PASS,
+            checked_at=NOW,
+        )
+    )
+
+    await rig.run()
+    await rig.run()
+
+    assert checker.calls == []
+    assert rig.resolved == ["codex", "codex"]

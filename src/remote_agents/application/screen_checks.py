@@ -180,6 +180,11 @@ class ScreenCheckPass:
                 # before it was sent is sent now.
                 captures = None if last.captures is None else Path(last.captures)
                 await self._notify(self._alert(descriptor, agent, captures, last.step))
+            elif last.outcome is ScreenCheckOutcome.PASS:
+                # Resolved again each pass, for the same reason: a restart between the passing
+                # check and its notice's removal would otherwise leave the notice standing. A
+                # notice already gone is not touched twice.
+                await self._resolve(profile)
             return
         result = await asyncio.to_thread(
             self._checker.check, descriptor, agent.executable, agent.version
