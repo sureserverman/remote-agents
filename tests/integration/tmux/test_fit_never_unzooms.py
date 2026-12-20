@@ -119,6 +119,10 @@ async def test_a_terminal_resize_while_folded_leaves_the_console_folded(tmp_path
             await asyncio.sleep(0.05)
         await asyncio.sleep(0.3)
 
+        # The resize itself, or a window never resized would pass the fold check below.
+        assert await _read(runner, socket, left, "#{window_width}") == "100", (
+            "the window never reached its new width"
+        )
         assert await _read(runner, socket, left, "#{window_zoomed_flag}") == "1", (
             "a terminal resize unzoomed the folded console"
         )
