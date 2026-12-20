@@ -154,6 +154,13 @@ patience. A row reads it to say the rollover waits for the note rather than for 
 session."""
 
 
+NOTE_FOLDER = "note folder: "
+"""The history detail's prefix a note rollover records once, before its own folder is made,
+followed by the folder it is made in (DEC-147 as amended 2026-12-20): every later step reads
+it back, so the request, the read, the successor's message and the cleanup name one folder even
+if where the session works changes meanwhile."""
+
+
 NOTE_FIRST_TYPED = "first message typed"
 """The history detail a note rollover records *before* typing its successor's first message
 (BL-119). Its time is the line a finished turn must cross to count as the successor's adoption:

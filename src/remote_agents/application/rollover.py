@@ -143,6 +143,7 @@ from remote_agents.ports.rollover_store import (
     LIMIT_HOLD,
     NOTE_ASKED,
     NOTE_FIRST_TYPED,
+    NOTE_FOLDER,
     OWNER_HOLD,
     REQUEST_WRITTEN,
     TRUST_HOLD,
@@ -151,6 +152,7 @@ from remote_agents.ports.rollover_store import (
     IllegalRolloverMove,
     ResolvedRolloverDestination,
     Rollover,
+    RolloverEvent,
     RolloverStore,
     RolloverTarget,
     attempts,
@@ -1116,15 +1118,14 @@ class RolloverPass:
             return
         if rollover.source_root is None:
             rollover = await self._store.freeze(rollover.id, root, None, at=self._now())
-        asked_at = next(
-            (e.created_at for e in await self._store.events(rollover.id) if e.detail == NOTE_ASKED),
-            None,
-        )
+        events = await self._store.events(rollover.id)
+        asked_at = next((e.created_at for e in events if e.detail == NOTE_ASKED), None)
+        recorded = _recorded_note_folder(events)
         if asked_at is None:
-            await self._type_note_request(rollover, seen, await self._note_base(rollover, root))
+            base = recorded or await self._working_base(rollover, root)
+            await self._type_note_request(rollover, seen, base, recorded=recorded is not None)
             return
-        base = await self._note_base(rollover, root)
-        reading = self._notes.read(base, rollover.id)
+        reading = self._notes.read(recorded or root, rollover.id)
         idle = await self._looks_idle(rollover)
         if self._now() - asked_at < NOTE_PATIENCE:
             if reading is NoteReading.WRITTEN and idle:
@@ -1155,13 +1156,12 @@ class RolloverPass:
             )
         await self._fail(rollover, seen, code, detail)
 
-    async def _note_base(self, rollover: Rollover, root: Path) -> Path:
-        """The folder a note rollover's own folder is made in: where the predecessor works
-        (DEC-147 as amended), when that lies inside `root`, the checkout it rolls over from --
-        a project registered below its repository's top keeps its note there, the one place
-        Codex's sandbox writes. Anything else -- no answer, a raise, a folder outside `root` or
-        a link out of it -- is `root`, as before. Read the same way at every step, so the
-        request, the read, the successor's message and the cleanup name one folder."""
+    async def _working_base(self, rollover: Rollover, root: Path) -> Path:
+        """Where a note rollover's own folder is to be made, asked before it is recorded: where
+        the predecessor works (DEC-147 as amended), when that lies inside `root`, the checkout
+        it rolls over from -- a project registered below its repository's top keeps its note
+        there, the one place Codex's sandbox writes. Anything else -- no answer, any raise, a
+        folder outside `root` or a link out of it, or `root` itself -- is `root`, as before."""
         if self._working_folder is None:
             return root
         try:
@@ -1171,14 +1171,22 @@ class RolloverPass:
             if folder is None:
                 return root
             resolved, top = folder.resolve(strict=True), root.resolve(strict=True)
-        except (OSError, KeyError, RuntimeError):
+        except Exception:
+            # Best effort: the checkout's top is where the note went before this lookup existed.
             _LOG.exception("could not read where %s works", rollover.predecessor_session_id)
             return root
-        if resolved != top and top not in resolved.parents:
+        if top not in resolved.parents:
             return root
         return resolved
 
-    async def _type_note_request(self, rollover: Rollover, seen: _Seen, root: Path) -> None:
+    async def _note_base(self, rollover: Rollover, root: Path) -> Path:
+        """The folder recorded for a note rollover's own folder, else `root`: a rollover that
+        never got as far as recording one made nothing anywhere else."""
+        return _recorded_note_folder(await self._store.events(rollover.id)) or root
+
+    async def _type_note_request(
+        self, rollover: Rollover, seen: _Seen, root: Path, *, recorded: bool
+    ) -> None:
         assert self._notes is not None  # checked by the caller
         idle = await self._looks_idle(rollover)
         if self._now() - rollover.requested_at >= NOT_IDLE_PATIENCE:
@@ -1210,6 +1218,13 @@ class RolloverPass:
             # control character or a backtick into the typed request is never typed.
             await self._fail(rollover, seen, NO_HANDOFF_ROOT, "the note's path cannot be typed")
             return
+        if not recorded:
+            # Recorded before anything is made, as the asking is before the keys (DEC-004): every
+            # later step reads this folder back, never asks again. A cancel that landed since
+            # refuses it in the store's own statement, so nothing is made.
+            await self._store.note(
+                rollover.id, f"{NOTE_FOLDER}{root}", at=self._now(), expected_state=_S.REQUESTED
+            )
         if not self._notes.prepare(root, rollover.id):
             await self._fail(rollover, seen, NO_HANDOFF_ROOT, "the note's folder")
             return
@@ -2125,6 +2140,18 @@ bounded as well as its characters."""
 _PLAIN_PATH_CHARACTERS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-+@~"
 )
+
+
+def _recorded_note_folder(events: Sequence[RolloverEvent]) -> Path | None:
+    """The folder a note rollover recorded for its own folder, or None before it recorded one."""
+    return next(
+        (
+            Path(e.detail[len(NOTE_FOLDER) :])
+            for e in events
+            if (e.detail or "").startswith(NOTE_FOLDER)
+        ),
+        None,
+    )
 
 
 def _typable(text: str) -> bool:
