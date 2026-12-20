@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -26,10 +27,12 @@ from remote_agents.adapters.agents.registry import (
 )
 from remote_agents.adapters.tmux.composer import (
     PaneState,
+    _screen,
     classify,
     composer_draft,
     enter_refusal,
     owner_dialog,
+    unstyled,
 )
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import LaunchProfile, TerminalWaits, TmuxTerminal
@@ -479,3 +482,71 @@ def test_with_no_lookup_a_two_program_pane_gets_no_key(name) -> None:
     assert prompt.outcome is PromptOutcome.REFUSED
     assert prompt.reason is PromptReason.GENERATION_UNVERIFIED
     assert trust.pressed is False
+
+
+# --- The adopt line, a `/` command with arguments (backlog-sweep Task 3.2). Measured on Grok
+# 2.0.25: a bracketed paste, as the guarded send types, opens no command menu and leaves the
+# draft as pasted; typed key by key, Grok's fuzzy menu replaces the draft with its highlighted
+# entry (`/p` became `/personas`), so `Enter` there would run that entry.
+
+_ADOPT = "/planning:executing-plans --adopt-handoff h-0123456789abcdef0123"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["adopt_line_pasted_160.txt", "adopt_line_pasted_100.txt", "adopt_line_pasted_50.txt"],
+)
+def test_the_pasted_adopt_line_is_submitted_as_typed(name) -> None:
+    descriptor = profile_composers()[_GROK]
+    capture = _capture(name)
+
+    assert classify(capture, descriptor) is PaneState.COMPOSING
+    assert enter_refusal(capture, descriptor, _ADOPT) is None
+
+
+@pytest.mark.parametrize(
+    ("name", "draft", "first"),
+    [
+        ("command_menu_open_120.txt", "/", "/memory"),
+        ("command_menu_fuzzy_120.txt", "/personas", "/personas"),
+    ],
+)
+def test_an_open_command_menu_is_read_as_the_entry_enter_would_run(name, draft, first) -> None:
+    """The menu's highlighted entry is what `Enter` runs. A lone `/` is offered `/memory`, so
+    it is refused; the fuzzy menu wrote its entry into the draft, so the two agree."""
+    descriptor = profile_composers()[_GROK]
+    capture = _capture(name)
+
+    menu = re.search(descriptor.composer.command_menu, _screen(capture, descriptor.composer), re.M)
+    assert menu is not None and menu.group("first") == first
+    assert composer_draft(capture, descriptor) == draft
+    expected = None if draft == first else PromptReason.MENU
+    assert enter_refusal(capture, descriptor, draft) is expected
+    assert enter_refusal(capture, descriptor, _ADOPT) is not None
+
+
+def test_a_pasted_bare_command_is_never_submitted_without_a_readable_menu() -> None:
+    """With no arguments the menu rule holds: no menu was read, so `Enter` is not pressed."""
+    descriptor = profile_composers()[_GROK]
+    capture = _capture("command_pasted_bare_160.txt")
+
+    assert enter_refusal(capture, descriptor, "/planning:exec") is PromptReason.MENU
+
+
+def test_no_grok_screen_without_a_menu_reads_as_one() -> None:
+    """Swept over every recorded Grok screen: only the two with the menu open read a menu, and
+    every screen with a composer and no menu reads menu-free above its box."""
+    descriptor = profile_composers()[_GROK]
+    folder = Path(__file__).resolve().parents[3] / "fixtures" / "grok_migration"
+    names = sorted(p.name for p in folder.glob("*.txt") if not p.name.startswith("legacy_"))
+    menus = {"command_menu_open_120.txt", "command_menu_fuzzy_120.txt"}
+    for name in names:
+        capture = (folder / name).read_text(encoding="utf-8")
+        screen = _screen(capture, descriptor.composer)
+        read = re.search(descriptor.composer.command_menu, screen, re.M) is not None
+        absent = re.search(descriptor.composer.menu_absent, unstyled(capture)) is not None
+        assert read is (name in menus), name
+        if name in menus:
+            assert not absent, name
+        elif re.search(r"^  │ ❯", capture, re.M):
+            assert absent, name

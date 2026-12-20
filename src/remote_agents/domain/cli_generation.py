@@ -157,6 +157,11 @@ def agent_token(generation: CliGeneration | None) -> str | None:
     return None if generation is None else str(generation)
 
 
+def controls_key(profile_id: str, generation: CliGeneration | None) -> str | None:
+    """`ProgramTable.controls_key`, over the declared table."""
+    return declared_programs().controls_key(profile_id, generation)
+
+
 def generation_label(profile_id: str, generation: CliGeneration | None) -> str | None:
     """`ProgramTable.generation_label`, over the declared table."""
     return declared_programs().generation_label(profile_id, generation)

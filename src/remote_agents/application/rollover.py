@@ -112,6 +112,7 @@ from remote_agents.application.prompt_delivery import DeliveryVerdict, delivery_
 from remote_agents.application.rollover_destinations import DestinationRefused
 from remote_agents.application.schedules import RETRY_SECONDS, STARTUP_RETRIES
 from remote_agents.application.session_actions import notifiable
+from remote_agents.domain.cli_generation import controls_key
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId, SessionRecord, SessionState
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.rollover import (
@@ -329,7 +330,7 @@ class RolloverPass:
         store: RolloverStore,
         envelopes: HandoffEnvelopes,
         *,
-        adopt_templates: Mapping[ProfileId, str],
+        adopt_templates: Mapping[ProfileId, str] | Mapping[ProfileId | str, str],
         sessions: Callable[[], Awaitable[Sequence[SessionRecord]]],
         handoff_root: Callable[[ProjectId], Path | None],
         worktree_roots: Callable[[], Awaitable[Mapping[SessionId, Path | None]]] | None = None,
@@ -385,11 +386,14 @@ class RolloverPass:
         self._continuation_permissions = continuation_permissions
         self._store = store
         self._envelopes = envelopes
-        #: The only text a rollover types: the successor's own provider's template, declared
-        #: in its vertical (DEC-122). An envelope supplies the id, which the reader has already
-        #: held to `^h-[0-9a-f]{20}$`; it never supplies text. Its keys are the rollable set.
-        self._templates = dict(adopt_templates)
-        self._rollable = frozenset(self._templates)
+        #: The only text a rollover types: the template of the program the successor's pane
+        #: runs, declared in its vertical (DEC-122). An envelope supplies the id, which the
+        #: reader has already held to `^h-[0-9a-f]{20}$`; it never supplies text. Keyed as a
+        #: pane's controls are (`ProgramTable.controls_key`): its keys are the rollable set.
+        #: Held by the key's string, since a profile's key is its `ProfileId` and another
+        #: program's is the string `<profile>@<program>`.
+        self._declared = dict(adopt_templates)
+        self._templates = {str(key): text for key, text in self._declared.items()}
         self._ready = ready
         self._sessions = sessions
         self._handoff_root = handoff_root
@@ -433,9 +437,20 @@ class RolloverPass:
         self._notes_recovered = False
 
     @property
-    def adopt_templates(self) -> Mapping[ProfileId, str]:
-        """What this pass types per profile; its keys are the profiles it rolls over."""
-        return dict(self._templates)
+    def adopt_templates(self) -> Mapping[ProfileId | str, str]:
+        """What this pass types per program; its keys are the programs it rolls over."""
+        return dict(self._declared)
+
+    def _template_of(self, record: SessionRecord) -> str | None:
+        """The adopt template of the program `record`'s pane runs, or None. A profile whose
+        alias runs several programs is keyed by the program its pane was read to run, so an
+        unverified pane has no key, and the profile alone never decides (BL-154)."""
+        key = controls_key(record.profile_id, record.cli_generation)
+        return None if key is None else self._templates.get(key)
+
+    def _rolls(self, record: SessionRecord) -> bool:
+        """Whether `record`'s session rolls over by its handoff: its program has a template."""
+        return self._template_of(record) is not None
 
     async def run_once(self) -> None:
         """Walk every rollover one step, each from what is persisted now.
@@ -628,9 +643,7 @@ class RolloverPass:
         roots: dict[SessionId, Path] = {}
         defaults: dict[SessionId, Path] = {}
         for record in sessions.values():
-            if record.profile_id not in self._rollable and record.profile_id not in (
-                self._note_rollable
-            ):
+            if not self._rolls(record) and record.profile_id not in self._note_rollable:
                 continue
             if record.session_id in bound:
                 root = bound[record.session_id]
@@ -711,7 +724,7 @@ class RolloverPass:
             if (
                 record is None
                 or channels.get(record.session_id, seen.roots.get(record.session_id)) != root
-                or record.profile_id not in self._rollable
+                or not self._rolls(record)
                 or record.state is not SessionState.RUNNING
             ):
                 continue
@@ -768,7 +781,7 @@ class RolloverPass:
             if (
                 record is not None
                 and record.state is SessionState.RUNNING
-                and record.profile_id in self._rollable
+                and self._rolls(record)
                 and seen.roots.get(record.session_id) == root
             ):
                 predecessors.append(record.session_id)
@@ -1002,10 +1015,14 @@ class RolloverPass:
         if predecessor is None or predecessor.state is not SessionState.RUNNING:
             await self._fail(rollover, seen, PREDECESSOR_GONE, _gone(predecessor, "predecessor"))
             return
-        if predecessor.profile_id not in self._rollable:
-            await self._fail(
-                rollover, seen, NOT_ROLLABLE, f"{predecessor.profile_id} has no adopt template"
+        if not self._rolls(predecessor):
+            key = controls_key(predecessor.profile_id, predecessor.cli_generation)
+            detail = (
+                f"{predecessor.profile_id}'s program is not verified"
+                if key is None
+                else f"{key} has no adopt template"
             )
+            await self._fail(rollover, seen, NOT_ROLLABLE, detail)
             return
         root = seen.root_of(rollover)
         if root is None:
@@ -1484,7 +1501,6 @@ class RolloverPass:
         assert rollover.handoff_id is not None  # a workflow's successor starts from a `ready`
         return await self._type_template(
             successor,
-            rollover.profile_id,
             rollover.handoff_id,
             source_root=rollover.source_root
             if rollover.target and rollover.target.version == 2
@@ -1511,14 +1527,17 @@ class RolloverPass:
     async def _type_template(
         self,
         session_id: SessionId,
-        profile_id: ProfileId,
         handoff_id: str,
         *,
         source_root: Path | None = None,
     ) -> str | None:
         """None once the template landed, else why it was not typed. Never typed twice: a send
-        that may have typed is given up (DEC-099), as the schedules' first prompt is."""
-        template = self._templates.get(profile_id)
+        that may have typed is given up (DEC-099), as the schedules' first prompt is.
+
+        The template is the successor's own program's, read off its record as its launch
+        bound it: a successor not read as a program with a template is typed nothing."""
+        record = next((r for r in await self._sessions() if r.session_id == session_id), None)
+        template = None if record is None else self._template_of(record)
         if template is None:
             return NO_TEMPLATE
         text = template.format(handoff_id=handoff_id)
@@ -2031,8 +2050,7 @@ class RolloverPass:
         open_for = {r.predecessor_session_id for r in await self._store.open_rollovers()}
         for record in seen.sessions.values():
             if record.session_id in open_for or (
-                record.profile_id not in self._rollable
-                and record.profile_id not in self._note_rollable
+                not self._rolls(record) and record.profile_id not in self._note_rollable
             ):
                 continue
             try:

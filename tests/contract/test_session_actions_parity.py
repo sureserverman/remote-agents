@@ -1027,3 +1027,31 @@ async def test_R11_retry_reopens_the_one_failed_rollover_and_stops_nothing(
         assert rollover_outcome(RETRY_ROLLOVER, done=True) in said, (surface_name, said)
     finally:
         connection.close()
+
+
+# Task 3.2 (backlog-sweep): both surfaces offer Rollover now on a cursor-agent session by the
+# program its pane runs, read through the one book, so the two can never disagree about it.
+
+
+@pytest.mark.parametrize("surface_name,render", ROLLOVER_SURFACES)
+@pytest.mark.parametrize(
+    ("program", "offered"),
+    [("grok", {ROLLOVER}), ("cursor", set()), (None, set())],
+    ids=["grok", "legacy-cursor", "unverified"],
+)
+async def test_both_surfaces_offer_rollover_now_on_cursor_agent_by_its_program(
+    tmp_path, surface_name, render, program, offered
+) -> None:
+    from remote_agents.adapters.agents.registry import profiles_that_roll_over
+    from remote_agents.domain.cli_generation import CliGeneration
+
+    record = replace(
+        _rollover_record(SessionState.RUNNING, "cursor-agent"),
+        cli_generation=None if program is None else CliGeneration(program),
+    )
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    book = RolloverBook(SQLiteRolloverStore(connection), rollable=profiles_that_roll_over())
+    try:
+        assert await render(record, book, True) == offered, surface_name
+    finally:
+        connection.close()

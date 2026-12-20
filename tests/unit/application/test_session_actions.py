@@ -665,3 +665,38 @@ def test_a_lost_pane_whose_turn_may_continue_says_both_and_claims_no_closed_pane
     assert "no pane" in said and "list-panes -a" in said
     assert "may still be working" in said and "Check the project" in said
     assert "closed" not in said
+
+
+# A profile whose alias runs several programs (BL-154) is offered Rollover now by the program
+# its pane was read to run, never by its profile alone (backlog-sweep Task 3.2).
+
+_PROGRAMS_ROLLABLE = frozenset({ProfileId("claude"), "cursor-agent@grok"})
+
+
+@pytest.mark.parametrize(
+    ("program", "offered"),
+    [("grok", (ROLLOVER,)), ("cursor", ()), (None, ())],
+    ids=["grok", "legacy-cursor", "unverified"],
+)
+def test_rollover_now_on_cursor_agent_follows_the_program_its_pane_runs(program, offered) -> None:
+    from remote_agents.domain.cli_generation import CliGeneration
+
+    actions = rollover_actions(
+        SessionState.RUNNING,
+        ProfileId("cursor-agent"),
+        _PROGRAMS_ROLLABLE,
+        switch_on=True,
+        open_state=None,
+        program=None if program is None else CliGeneration(program),
+    )
+    assert actions == offered
+
+
+def test_a_single_program_profile_is_offered_by_its_id_whatever_the_program_field() -> None:
+    assert rollover_actions(
+        SessionState.RUNNING,
+        ProfileId("claude"),
+        _PROGRAMS_ROLLABLE,
+        switch_on=True,
+        open_state=None,
+    ) == (ROLLOVER,)

@@ -154,8 +154,8 @@ def descriptor(
         # Measured 2026-09-28 (`docs/acceptance-2026-09-28-limit-screens.md`); read off the pane
         # by the limit-screen watch, because this agent reports no limit event of its own.
         limit_screen=LIMIT_SCREEN,
-        # No handoff writer is ported to Cursor (engineering-skills DEC-045), so nothing could
-        # adopt a handoff: its sessions never roll over (BL-123).
+        # Legacy Cursor runs no planning host that writes handoff envelopes, so it adopts
+        # none. A pane read as Grok rolls over with Grok's line (`grok_screens`, BL-123).
         adopt_template=None,
         # Never measured writing a handoff note where asked (BL-119), so not offered.
         note_rollover=False,

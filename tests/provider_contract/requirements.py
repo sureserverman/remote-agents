@@ -156,7 +156,8 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "limit_screen": (SUPPORTED, "limit screen captured on 2026.09.28, 2026-09-28"),
         "adopt_template": (
             UNSUPPORTED,
-            "no handoff writer ported to cursor (BL-123); the registry declares None",
+            "legacy Cursor writes no handoff; a pane read as Grok rolls over with Grok's own "
+            "line, declared on its program (backlog-sweep Task 3.2)",
         ),
         "thread_permissions": (UNSUPPORTED, "no permission presets; the registry declares None"),
         "daemon": (UNSUPPORTED, "turns run in the pane; the registry declares None"),

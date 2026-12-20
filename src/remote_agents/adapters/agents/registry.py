@@ -909,22 +909,31 @@ def profile_reported_kinds(
 
 def adopt_templates(
     descriptors: tuple[ProviderDescriptor, ...] | None = None,
-) -> dict[ProfileId, str]:
-    """Each rollable profile's adopt template (DEC-115, DEC-122): what the rollover pass types
-    into a successor of that profile. A profile whose vertical declares none is absent."""
-    return {
-        descriptor.profile_id: descriptor.adopt_template
-        for descriptor in (provider_descriptors() if descriptors is None else descriptors)
-        if descriptor.adopt_template is not None
-    }
+) -> dict[ProfileId | str, str]:
+    """Each rollable program's adopt template (DEC-115, DEC-122): what the rollover pass types
+    into a successor running it. Keyed as a pane's controls are (`ProgramTable.controls_key`):
+    a profile's own program by the profile id, another program its alias may run by the string
+    `<profile>@<program>` (BL-154), which is no profile id. A reader compares keys as strings
+    (`str(ProfileId)` is its value). A program whose vertical declares none is absent."""
+    templates: dict[ProfileId | str, str] = {}
+    for descriptor in provider_descriptors() if descriptors is None else descriptors:
+        if descriptor.adopt_template is not None:
+            templates[descriptor.profile_id] = descriptor.adopt_template
+        for program in () if descriptor.programs is None else descriptor.programs.others:
+            if program.screens.adopt_template is not None:
+                key = f"{descriptor.profile_id}@{program.name}"
+                templates[key] = program.screens.adopt_template
+    return templates
 
 
 def profiles_that_roll_over(
     descriptors: tuple[ProviderDescriptor, ...] | None = None,
-) -> frozenset[ProfileId]:
-    """The profiles whose sessions may be rolled over (DEC-115): those whose vertical declares
-    an adopt template, because its agent runs a ported plan executor that writes handoff
-    envelopes. Derived from the templates, so the two can never disagree.
+) -> frozenset[ProfileId | str]:
+    """The programs whose sessions may be rolled over (DEC-115), keyed as `adopt_templates`:
+    those whose vertical declares an adopt template, because the program runs a ported plan
+    executor that writes handoff envelopes. Derived from the templates, so the two can never
+    disagree. A session is in it by the program its pane was read to run, never by its profile
+    alone: an unverified pane of a profile with several programs has no key and is never in it.
     """
     return frozenset(adopt_templates(descriptors))
 

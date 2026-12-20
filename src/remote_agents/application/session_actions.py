@@ -56,6 +56,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
+from remote_agents.domain.cli_generation import CliGeneration, controls_key
 from remote_agents.domain.models import OrphanProvenance, ProfileId, SessionRecord, SessionState
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.rollover import RolloverState
@@ -596,12 +597,13 @@ _ROLLOVER_OUTCOMES: dict[tuple[str, bool], str] = {
 def rollover_actions(
     state: SessionState,
     profile_id: ProfileId,
-    rollable: Collection[ProfileId],
+    rollable: Collection[ProfileId | str],
     *,
     switch_on: bool,
     open_state: RolloverState | None,
     note_rollable: Collection[ProfileId] = (),
     retryable: bool = False,
+    program: CliGeneration | None = None,
 ) -> tuple[str, ...]:
     """The rollover actions a surface offers on one session: Rollover now and Rollover with a
     note, Cancel, or none.
@@ -612,10 +614,14 @@ def rollover_actions(
     Their answer also needs two things no record carries -- the auto-rollover switch and the
     session's open rollover -- so folding them in would widen a deliberately pinned signature.
 
-    **Rollover now** on a RUNNING session of a `rollable` profile (the composition's
+    **Rollover now** on a RUNNING session of a `rollable` program (the composition's
     `profiles_that_roll_over`, handed in so this module names no provider), with the switch on
-    and no rollover open. Pressing it writes a REQUESTED row and nothing else; the pass in
-    `serve` acts on it at the workflow's own gate (brief §32).
+    and no rollover open. A session is matched by the program its pane was read to run
+    (`program`, keyed as `controls_key` keys it): a profile whose alias runs several programs is
+    offered it only on a pane verified to run one with an adopt template, never by its profile
+    alone, and an unverified pane, shown as such on both surfaces, is offered none (BL-154).
+    Pressing it writes a REQUESTED row and nothing else; the pass in `serve` acts on it at the
+    workflow's own gate (brief §32).
 
     **Rollover with a note** on a RUNNING session of a `note_rollable` profile (those whose
     vertical declares `note_rollover`) with no rollover open, **whatever the switch**: the press
@@ -639,9 +645,11 @@ def rollover_actions(
     if open_state is not None or state is not SessionState.RUNNING:
         return ()
     offered: list[str] = []
-    if switch_on and profile_id in rollable and retryable:
+    key = controls_key(str(profile_id), program)
+    rolls = key is not None and key in {str(rollable_key) for rollable_key in rollable}
+    if switch_on and rolls and retryable:
         offered.append(RETRY_ROLLOVER)
-    if switch_on and profile_id in rollable:
+    if switch_on and rolls:
         offered.append(ROLLOVER)
     if profile_id in note_rollable:
         offered.append(NOTE_ROLLOVER)
