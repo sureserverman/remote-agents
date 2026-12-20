@@ -21,6 +21,7 @@ from remote_agents.adapters.tmux.composer import (
     PaneState,
     classify,
     composer_draft,
+    enter_refusal,
     in_shell_mode,
     shell_line_refusal,
     turn_ended,
@@ -34,6 +35,11 @@ _PROFILE = {"claude": "claude", "codex": "codex", "opencode": "opencode", "curso
 #: Captures whose composer is buried under a command menu drawn below it. They are not idle, and
 #: the classifier cannot read a draft out of them either, so UNKNOWN is the honest answer.
 _MENU_OVER_COMPOSER = {"codex/composed_slash", "cursor/composed_space_slash"}
+
+#: OpenCode draws its slash menu as a boxed overlay above the composer, like its other overlays,
+#: so it reads as a dialog (BL-166). Before, this capture read COMPOSING with the whole menu taken
+#: as its draft, and `Enter` was already refused (`draft_not_seen`).
+_MENU_AS_DIALOG = {"opencode/composed_slash"}
 
 #: Shell mode (`!`) is not the prompt composer -- anything submitted there runs as a command --
 #: so its composer is deliberately not matched and the screen reads UNKNOWN (Stage 2 gate).
@@ -66,6 +72,8 @@ def _captures() -> list[tuple[str, str]]:
 def _expected(agent: str, name: str) -> PaneState:
     if f"{agent}/{name}" in _MENU_OVER_COMPOSER | _SHELL_MODE:
         return PaneState.UNKNOWN
+    if f"{agent}/{name}" in _MENU_AS_DIALOG:
+        return PaneState.DIALOG
     for prefix, state in (
         ("idle", PaneState.IDLE),
         ("busy", PaneState.BUSY),
@@ -750,3 +758,34 @@ def test_opencode_box_quoted_in_the_transcript_is_not_the_composer_in_use() -> N
     composed = "\n".join(lines[:4] + quoted + lines[4:box] + drafted)
 
     assert classify(composed, _descriptor("opencode")) is PaneState.COMPOSING
+
+
+_OVERLAYS = sorted((_PANES / "opencode").glob("dialog_overlay_*.txt"))
+
+
+def test_opencode_s_overlays_are_recorded_with_and_without_a_footer_plugin() -> None:
+    """BL-166 (2): the ctrl+p palette, the model and agent pickers and the slash menu, each
+    captured from real OpenCode 2.6.4 started --standalone in a throwaway home, plain and under
+    the planning footer plugin."""
+    names = {path.stem for path in _OVERLAYS}
+    for what in ("palette", "model_picker", "agent_picker", "slash_menu"):
+        assert {f"dialog_overlay_{what}", f"dialog_overlay_{what}_footer"} <= names, what
+
+
+@pytest.mark.parametrize("path", _OVERLAYS, ids=lambda path: path.stem)
+def test_an_opencode_overlay_over_the_composer_is_a_dialog_and_enter_is_refused(path) -> None:
+    """An overlay drawn over the box leaves the box and footer row visible; it must never read
+    IDLE or COMPOSING, or a relayed message is typed into the menu."""
+    screen = path.read_text(encoding="utf-8")
+    descriptor = _descriptor("opencode")
+
+    assert classify(screen, descriptor) is PaneState.DIALOG
+    assert enter_refusal(screen, descriptor, "hello") is not None
+
+
+@pytest.mark.parametrize("path", _OVERLAYS, ids=lambda path: path.stem)
+def test_an_opencode_overlay_capture_holds_no_owner_detail(path) -> None:
+    screen = path.read_text(encoding="utf-8")
+
+    for leak in ("/home/", "/tmp/", "ra-occ", "@", "/Users/"):
+        assert leak not in screen, leak

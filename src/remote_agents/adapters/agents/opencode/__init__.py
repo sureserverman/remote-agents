@@ -199,6 +199,13 @@ def descriptor(
             dialogs=(
                 r"△ Permission required",
                 r"Allow once +(?:Allow always|Always allow) +Reject",
+                # The overlays it draws over the box (measured 2026-12-20 on 2.6.4,
+                # `dialog_overlay_*.txt`): the ctrl+p palette and the model and agent pickers
+                # open on a title row closed by `esc` at its right; the slash menu is a boxed
+                # list of `/command  description` rows. Each leaves the box and its footer row
+                # in view, so read alone the screen would pass for IDLE or COMPOSING (BL-166).
+                r"^[ \t]+\S[^\n]*\S[ \t]{3,}esc[ \t]*$",
+                r"^[ \t]*┃ /[a-z][\w-]* +\S[^\n]*┃[ \t]*$",
             ),
             draft_line=r"^[ \t]*┃",
             # A bracketed paste past about 150 characters is drawn folded (measured 2026-12-20 on

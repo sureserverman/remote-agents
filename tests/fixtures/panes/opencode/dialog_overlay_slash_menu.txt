@@ -1,0 +1,36 @@
+
+
+
+
+
+
+
+
+
+                       ┃ /agents       Switch agent                                              ┃
+                       ┃ /automation   create an automation, or list, update, pause, resume and  ┃
+                       ┃ /btw          One-shot answer from the session's context without adding ┃
+                       ┃ /cd           Change working directory                                  ┃
+                       ┃ /clear        Clear session                                             ┃
+                       ┃ /connect      Connect an integration                                    ┃
+                       ┃ /debug        View debug info                                           ┃
+                       ┃ /diff         Open diff viewer                                          ┃
+                       ┃ /editor       Open editor                                               ┃
+                       ┃ /exit         Exit the app                                              ┃
+                       ┃
+                       ┃  /
+                       ┃
+                       ┃  Build · Big Pickle OpenCode
+                       ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                       /workspace:main         shift+tab agents  ctrl+p commands
+
+
+
+
+
+
+
+
+
+                                                                                                                 2.6.4
+

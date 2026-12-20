@@ -1,0 +1,36 @@
+
+
+
+
+
+
+
+
+
+
+                                  Search agents                                    esc
+
+                              ┃ ▪ build The default agent. Executes tools based on con
+                                  plan Read-only agent for exploring the codebase and
+
+                                         ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀
+
+                                                /update to install v2.6.6
+
+                       ┃
+                       ┃  Ask anything… "Fix a TODO in the codebase"
+                       ┃
+                       ┃  Build · Big Pickle OpenCode
+                       ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                       /workspace:main         shift+tab agents  ctrl+p commands
+
+
+
+
+
+
+
+
+
+                                                                                                                 2.6.4
+
