@@ -924,20 +924,22 @@ it and ask for it but never act.
   outside 50-99, a non-integer or an unknown profile is refused when `serve` or the terminal
   starts, naming `rollover.mark_at` and the range. A profile left out, or a session whose
   context limit is unknown, is never marked. It is not a Settings row.
-- **What starts one.** Only `claude` and `codex` sessions take part: each runs a planning plugin
-  that writes handoff envelopes. On both that is staged-planning's planning plugin, which stamps
+- **What starts one.** Only `claude`, `codex` and `opencode` sessions take part: each runs a
+  planning plugin that writes handoff envelopes. On all three that is staged-planning's planning
+  plugin, which stamps
   `planning-handoff` and learns who it is by running `PLANNING_SUPERVISOR_ID_CMD`. Envelopes
   under the older `remote-agents-handoff` id, from the retired coder-plugins and
   engineering-skills copies, are not read since 0.67.1.
-  Which agents roll over is each one's own declaration (its adopt command); OpenCode and Cursor
-  declare none. A `ready` envelope from a running one, under `.claude/handoffs/` at the
+  Which agents roll over is each one's own declaration (its adopt command); Cursor declares
+  none. OpenCode's is plain text (`run the executing-plans skill with --adopt-handoff <id>`): its
+  composer has no command menu, so a `/` command would be refused. A `ready` envelope from a running one, under `.claude/handoffs/` at the
   session's handoff root (staged-planning's planning plugin, 1.0.0 or later), opens a rollover -- if it is
   seen within five minutes of being written. One written while the switch was off or `serve` was
   down is cleared, never acted on: the plugin has already told you to resume by hand. So does the
   owner's **Rollover now**: the button on the bot's session screen, or `l` on the terminal's
   sessions list. It writes `request.json` for the workflow, which hands off at its next gate.
   The press says *Rollover asked for — it happens at the workflow's next handoff.* It is offered
-  on a running `claude` or `codex` session with the switch on and no rollover open.
+  on a running `claude`, `codex` or `opencode` session with the switch on and no rollover open.
   **Cancel rollover**
   withdraws a request while it is still only requested, on either surface (in the terminal it is
   a row of the session's detail). Once the workflow has answered, only the pass ends the

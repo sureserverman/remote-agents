@@ -66,6 +66,7 @@ def test_the_bot_composition_wires_the_pass_and_both_surfaces_get_the_book(
         assert set(composition.rollover_pass.adopt_templates) == {
             ProfileId("claude"),
             ProfileId("codex"),
+            ProfileId("opencode"),
         }
         assert bot_boundary(composition).backend.rollovers.rollable == frozenset(
             composition.rollover_pass.adopt_templates

@@ -427,10 +427,45 @@ async def test_rollover_types_a_claude_successor_the_slash_form_beside_codex(
     assert rig.sends == [(rig.successor, TEMPLATE)]
 
 
+OPENCODE = ProfileId("opencode")
+
+
+def test_opencode_rolls_over() -> None:
+    """OpenCode's staged-planning host carries the handoff writer (staged-planning Sub-plan 4,
+    DEC-SP-039), so its vertical declares an adopt template and it joins the rollable set."""
+    from remote_agents.adapters.agents.registry import profiles_that_roll_over
+
+    assert OPENCODE in profiles_that_roll_over(), "red while OpenCode declares no adopt template"
+
+
+async def test_opencode_adopt_template_passes_guarded_send(tmp_path: Path) -> None:
+    """OpenCode's composer has no command menu, so its guarded send refuses text starting with
+    `/` (DEC-099): the template names the skill in plain text, and the cross-root suffix
+    `_type_template` appends keeps it a text the send accepts."""
+    from remote_agents.adapters.agents.opencode import descriptor as opencode_descriptor
+    from remote_agents.ports.prompt_rules import pre_paste_refusal
+
+    template = adopt_templates().get(OPENCODE)
+    assert template == "run the executing-plans skill with --adopt-handoff {handoff_id}"
+    rig = Rig(SQLiteRolloverStore(open_database(tmp_path / "sessions.sqlite3")))
+    rig._pass = _templated_pass(rig, {OPENCODE: template})
+    source = Path("/work/other root")
+    successor = SessionId("0191f2c2-0000-7000-8000-00000000c0de")
+    assert await rig._pass._type_template(successor, OPENCODE, HANDOFF, source_root=source) is None
+    ((_, text),) = rig.sends
+    assert text == (
+        f"run the executing-plans skill with --adopt-handoff {HANDOFF}"
+        " --handoff-root '/work/other root'"
+    )
+    assert not text.startswith("/"), "OpenCode's send refuses a `/` text as a menu command"
+    assert pre_paste_refusal(text, opencode_descriptor().composer) is None
+
+
 async def test_rollover_leaves_a_profile_with_no_adopt_template_alone(tmp_path: Path) -> None:
     rig = Rig(SQLiteRolloverStore(open_database(tmp_path / "sessions.sqlite3")))
-    rig.sessions[rig.predecessor] = _record(rig.predecessor, profile=ProfileId("opencode"))
-    rig._pass = _templated_pass(rig, TEMPLATES)
+    # Cursor declares no adopt template; OpenCode does since staged-planning ported the writer.
+    rig.sessions[rig.predecessor] = _record(rig.predecessor, profile=ProfileId("cursor"))
+    rig._pass = _templated_pass(rig, adopt_templates())
     rig.ready()
 
     await rig.run(passes=3)

@@ -82,7 +82,7 @@ qualification remains an independent final gate.
 
 - **Entry:** `RolloverPass.run_once`, composed by `build_rollover_pass`; an owner's
   **Rollover now** request or a supported writer's ready envelope.
-- **Preconditions:** A running managed Claude/Codex predecessor, an enabled rollover
+- **Preconditions:** A running managed Claude/Codex/OpenCode predecessor, an enabled rollover
   setting, and a supported `planning-handoff` envelope. A Codex writer needs an exact
   independently recorded conversation binding; folder/time guesses, hook marks alone,
   reported roots and a shared daemon's inherited starter identity cannot establish it.

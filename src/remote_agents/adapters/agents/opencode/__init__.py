@@ -199,9 +199,10 @@ def descriptor(
             # None measured yet; declared so a rule added around the box changes no reading.
             decorations=(HORIZONTAL_RULE,),
         ),
-        # No handoff writer is ported to OpenCode (engineering-skills DEC-045), so nothing
-        # could adopt a handoff: its sessions never roll over (BL-123).
-        adopt_template=None,
+        # staged-planning ships the handoff writer on OpenCode (DEC-SP-039). The composer has
+        # no command menu, so the guarded send refuses a text starting with `/` (DEC-099), and
+        # OpenCode starts a skill named in plain text: the template names it in plain text.
+        adopt_template="run the executing-plans skill with --adopt-handoff {handoff_id}",
         # Never measured writing a handoff note where asked (BL-119), so not offered.
         note_rollover=False,
         # Measured 2026-12-06 on 1.19.3: it reaches its composer with no login at all. Its
