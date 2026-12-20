@@ -34,6 +34,7 @@ import ctypes
 import json
 import logging
 import os
+import platform
 import re
 import secrets
 import select
@@ -97,9 +98,13 @@ _TMUX_CONF = "set -g remain-on-exit on\nset -g status off\n"
 _SERVERS = "servers"
 #: The run folder's owner: the pid and start time of the process running the check.
 _OWNER = "owner"
-#: Linux's `pidfd_open` and `pidfd_send_signal`: the same numbers on every architecture but alpha.
-#: A Python built without `os.pidfd_open` (uv's 3.14) reaches them through `syscall`.
+#: The run folder's agents, one `<pid> <start time>` line each, read by the sweep to kill one
+#: a killed service left running.
+_AGENTS = "agents"
+#: Linux's `pidfd_open` and `pidfd_send_signal` on x86-64 and arm64 (MIPS, for one, offsets its
+#: numbers). A Python built without `os.pidfd_open` (uv's 3.14) reaches them through `syscall`.
 _SYS_PIDFD_OPEN, _SYS_PIDFD_SEND_SIGNAL = 434, 424
+_PIDFD_MACHINES = frozenset({"x86_64", "amd64", "aarch64", "arm64"})
 _SAFE_VERSION = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -142,6 +147,8 @@ class TmuxScreenChecker:
         self._key_seconds = key_seconds
         self._platform = platform
         self._cancelled = threading.Event()
+        #: The run folders of checks this checker is running: never swept.
+        self._running_runs: set[Path] = set()
 
     def cancel(self) -> None:
         """Stop a running check at its next poll, and refuse later ones. Called from the event
@@ -163,6 +170,7 @@ class TmuxScreenChecker:
         self._root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._sweep()
         run = Path(tempfile.mkdtemp(prefix="run-", dir=self._root))
+        self._running_runs.add(run)
         servers: list[_Server] = []
         try:
             _write_owner(run, os.getpid())
@@ -194,14 +202,17 @@ class TmuxScreenChecker:
             self._forget_kept(descriptor)
             return ScreenCheckResult(ScreenCheckOutcome.PASS)
         finally:
-            for server in servers:
-                server.remove()
-            shutil.rmtree(run, ignore_errors=True)
+            try:
+                for server in servers:
+                    server.remove()
+            finally:
+                shutil.rmtree(run, ignore_errors=True)
+                self._running_runs.discard(run)
 
     def _start(self, run: Path, servers: list[_Server], argv: list[str], project: Path) -> _Server:
         """A fresh server for each start: reusing a name straight after the old server was told
         to stop races its exit (`server exited unexpectedly`)."""
-        server = _Server(self._tmux, f"{_SERVER_PREFIX}{secrets.token_hex(4)}", run)
+        server = _Server(self._tmux, f"{_SERVER_PREFIX}{secrets.token_hex(4)}", run, record=True)
         servers.append(server)
         with (run / _SERVERS).open("a", encoding="utf-8") as listed:
             listed.write(server.name + "\n")
@@ -356,11 +367,14 @@ class TmuxScreenChecker:
 
         A service stopped harder than its stop budget never reaches a check's `finally`. Only
         run folders under this root are swept, and only the servers they list, so a second
-        checker on another root (a test beside the service) is never touched, and a folder
-        whose recorded owner still runs is a check in progress, never a leftover."""
+        checker on another root (a test beside the service) is never touched. A folder of a
+        check this checker is running is never swept, nor one whose recorded owner is another
+        process still running; one this process left behind is. An agent a killed check left
+        running is killed if its recorded start time still matches."""
         for run in self._root.glob("run-*"):
-            if _owner_runs(run):
+            if run in self._running_runs or _owner_runs_elsewhere(run):
                 continue
+            _kill_recorded_agents(run)
             listed = run / _SERVERS
             names = listed.read_text(encoding="utf-8").split() if listed.is_file() else []
             for name in names:
@@ -373,9 +387,10 @@ class TmuxScreenChecker:
 class _Server:
     """A tmux server of the check's own, configured by nothing but `_TMUX_CONF`."""
 
-    def __init__(self, tmux: str, name: str, run: Path) -> None:
+    def __init__(self, tmux: str, name: str, run: Path, *, record: bool = False) -> None:
         self._tmux = tmux
         self.name = name
+        self._run = run if record else None
         self._conf = run / "tmux.conf"
         self._agent: _AgentHandle | None = None
         # The client never inherits the caller's tmux: a `TMUX` variable would point it at the
@@ -409,7 +424,12 @@ class _Server:
         try:
             pid = int(self.tmux("display-message", "-p", "#{pane_pid}").strip())
         except ValueError:
+            _LOG.warning(
+                "the screen-check server %s named no agent pid; it cannot be killed", self.name
+            )
             return
+        if self._run is not None:
+            _record_agent(self._run, pid)
         agent = _AgentHandle.open(pid)
         if agent is None:
             return
@@ -485,8 +505,9 @@ class _AgentHandle:
 
     def exited_within(self, seconds: float) -> bool:
         if self._fd is not None:
-            readable, _, _ = select.select([self._fd], [], [], seconds)
-            return bool(readable)
+            poller = select.poll()
+            poller.register(self._fd, select.POLLIN)
+            return bool(poller.poll(seconds * 1000))
         deadline = time.monotonic() + seconds
         while _started(self.pid) == self._started:
             if time.monotonic() >= deadline:
@@ -521,6 +542,8 @@ def _pidfd_open(pid: int) -> int | None:
             return opener(pid)
         except OSError:
             return None
+    if platform.machine().lower() not in _PIDFD_MACHINES:
+        return None
     fd = ctypes.CDLL(None, use_errno=True).syscall(
         _SYS_PIDFD_OPEN, ctypes.c_int(pid), ctypes.c_uint(0)
     )
@@ -550,7 +573,8 @@ def _started(pid: int) -> str | None:
     has exited (a zombie included)."""
     if sys.platform.startswith("linux"):
         try:
-            fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
+            stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+            fields = stat.rsplit(")", 1)[1].split()
         except (OSError, IndexError):
             return None
         # After the command come field 3 (the state) onwards; field 22 is the start time.
@@ -572,15 +596,43 @@ def _write_owner(run: Path, pid: int) -> None:
     (run / _OWNER).write_text(json.dumps({"pid": pid, "started": _started(pid)}), encoding="utf-8")
 
 
-def _owner_runs(run: Path) -> bool:
-    """Whether the process `run` names as its owner still runs; a folder naming none (left by
-    an older version) has no owner."""
+def _owner_runs_elsewhere(run: Path) -> bool:
+    """Whether `run` names as its owner another process that still runs. A folder naming none
+    (left by an older version), or naming this process, is a leftover."""
     try:
         owner = json.loads((run / _OWNER).read_text(encoding="utf-8"))
         pid, started = int(owner["pid"]), owner["started"]
     except (OSError, ValueError, KeyError, TypeError):
         return False
-    return started is not None and _started(pid) == started
+    return pid != os.getpid() and started is not None and _started(pid) == started
+
+
+def _record_agent(run: Path, pid: int) -> None:
+    started = _started(pid)
+    if started is not None:
+        with (run / _AGENTS).open("a", encoding="utf-8") as agents:
+            agents.write(f"{pid} {started}\n")
+
+
+def _kill_recorded_agents(run: Path) -> None:
+    """SIGKILL each agent `run` recorded whose start time still matches: a number since given
+    to another process is never signalled."""
+    try:
+        lines = (run / _AGENTS).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return
+    for line in lines:
+        pid_text, _, started = line.partition(" ")
+        try:
+            pid = int(pid_text)
+        except ValueError:
+            continue
+        if started and _started(pid) == started:
+            _LOG.warning("killing the screen-check agent %d a stopped check left running", pid)
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
 
 def _fill(text: str, home: Path, project: Path) -> str:

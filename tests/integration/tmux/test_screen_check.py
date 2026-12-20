@@ -469,3 +469,83 @@ def test_a_run_folder_names_the_process_that_owns_it(tmp_path, prefix) -> None:
         assert _check(tmp_path, "readable").outcome is ScreenCheckOutcome.PASS
     assert seen and seen[0]["pid"] == os.getpid()
     assert seen[0]["started"] == screen_check._started(os.getpid())
+
+
+def test_a_folder_this_process_left_behind_is_swept_by_its_next_check(tmp_path, prefix) -> None:
+    """A run folder whose removal failed names this very process as its owner; the next check
+    still sweeps it, because no check of this checker is running."""
+    left = tmp_path / "run-mine"
+    left.mkdir()
+    screen_check._write_owner(left, os.getpid())
+
+    assert _check(tmp_path, "readable").outcome is ScreenCheckOutcome.PASS
+
+    assert not left.exists()
+
+
+def test_a_deaf_agent_a_killed_service_left_is_killed_by_the_sweep(tmp_path, prefix) -> None:
+    left = tmp_path / "run-killed"
+    left.mkdir()
+    deaf = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import signal,time; signal.signal(signal.SIGHUP, signal.SIG_IGN); time.sleep(300)",
+        ]
+    )
+    stranger = subprocess.Popen(["sleep", "300"])
+    try:
+        screen_check._record_agent(left, deaf.pid)
+        # A number recorded for a process that has since gone, now another's: never signalled.
+        (left / "agents").open("a").write(f"{stranger.pid} not-its-start-time\n")
+
+        assert _check(tmp_path, "readable").outcome is ScreenCheckOutcome.PASS
+
+        assert deaf.wait(timeout=5) is not None
+        assert stranger.poll() is None, "a process whose start time differs was signalled"
+        assert not left.exists()
+    finally:
+        for process in (deaf, stranger):
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+
+
+def test_a_stat_line_that_is_not_utf_8_does_not_break_the_sweep(tmp_path, monkeypatch) -> None:
+    real = Path.read_text
+
+    def read_text(self, *args, **kwargs):
+        if self.name == "stat" and self.parent.parent == Path("/proc"):
+            if kwargs.get("errors") != "replace":
+                raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    if not sys.platform.startswith("linux"):
+        pytest.skip("reads /proc")
+    assert screen_check._started(os.getpid()) is not None
+
+
+def test_a_check_running_on_the_same_checker_is_not_swept_by_another(tmp_path, prefix) -> None:
+    checker = _checker(tmp_path, idle_seconds=60.0)
+    results = []
+    worker = threading.Thread(
+        target=lambda: results.append(
+            checker.check(_descriptor("unknown"), Path(sys.executable), "1.0")
+        )
+    )
+    worker.start()
+    try:
+        deadline = time.monotonic() + 10
+        while not _sockets(prefix) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        (running,) = list(tmp_path.glob("run-*"))
+
+        assert checker.check(_descriptor("readable"), Path(sys.executable), "1.0").outcome is (
+            ScreenCheckOutcome.PASS
+        )
+
+        assert running.is_dir(), "a check in progress on this checker was swept"
+    finally:
+        checker.cancel()
+        worker.join(timeout=15)

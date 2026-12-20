@@ -835,8 +835,9 @@ start and is refused (Claude shows a 401 notice); the owner's logins are never r
 their sockets and the run folder are removed at the end. An agent that ignores the hangup is
 killed 3 s later, through a handle opened while it was the check's pane, so a process that has
 since been given its number is never signalled. Each run folder names the process that owns it
-(`owner`); before the next check, a folder whose owner is gone is removed with the servers it
-lists, and one whose owner still runs is left alone. A check that fails is run once more at once
+(`owner`) and each agent it started (`agents`: pid and start time); before the next check, a
+folder whose check is not running is removed with the servers it lists, and an agent it recorded
+is killed if its start time still matches. A folder another running process owns is left alone. A check that fails is run once more at once
 before it counts, so a slow start is not news. Codex's startup update check is off in its
 throwaway home: an outdated Codex would otherwise open on "Update available" and read FAIL.
 
