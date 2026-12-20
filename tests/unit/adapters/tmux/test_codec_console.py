@@ -833,7 +833,7 @@ def test_the_layout_hooks_reapply_the_layout_on_attach_and_on_resize() -> None:
 
     # Guarded: on a folded (zoomed) console the layout would unzoom it, so it is skipped there.
     command = (
-        'if-shell -F "#{?window_zoomed_flag,,1}" "'
+        'if-shell -F -t ra-console: "#{?window_zoomed_flag,,1}" "'
         "set-window-option -t ra-console: main-pane-width 60% ; "
         "select-layout -t ra-console: main-vertical ; "
         'resize-pane -t %5 -y 31%"'
@@ -1028,3 +1028,12 @@ def test_unbinding_validates_the_key_as_binding_does() -> None:
     for unsafe in ("", "a b", "F1;", "$(x)", "#{pane_id}", "C-"):
         with pytest.raises(ValueError):
             console_unbinding_args(ConsoleKeyTable.ROOT, unsafe)
+
+
+def test_every_layout_hook_reads_the_console_s_own_zoom_flag() -> None:
+    """Untargeted, `if-shell -F` reads the format against tmux's current window, which for a
+    hook need not be the console's: another session's zoomed window would skip the layout."""
+    from remote_agents.adapters.tmux.codec import console_layout_hook_args
+
+    for hook in console_layout_hook_args(60, (("%5", 31), ("%6", 12))):
+        assert hook[-1].startswith('if-shell -F -t ra-console: "'), hook
