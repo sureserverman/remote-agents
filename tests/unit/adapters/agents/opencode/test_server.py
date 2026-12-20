@@ -947,3 +947,53 @@ def test_a_private_servers_address_names_the_run_it_belongs_to() -> None:
     assert address(7, 1.0).instance
     assert address(7, 1.0) == address(7, 1.0)
     assert address(7, 1.0).instance != address(7, 2.0).instance != address(8, 2.0).instance
+
+
+def _launched_through_a_shim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, created: float, owner: str
+) -> tuple[OpenCodeServer, World]:
+    """A server whose executable is a shell shim that `exec`s OpenCode: read at spawn it is the
+    shell, and by the time the server answers it is OpenCode under the same pid. Measured live
+    2026-12-20 (rollover-root-causes Sub-plan 5 Task 2.1): the record said `/usr/bin/dash`, the
+    answering process was `.../bin/opencode.exe`, and the successor failed `server_unavailable`."""
+    server, world = _server(tmp_path)
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+    spawn = server.spawn
+
+    async def through_a_shim(argv, folder, environment, log_path):  # noqa: ANN001
+        process = await spawn(argv, folder, environment, log_path)
+        world.processes[_PID] = ProcessIdentity(_PID, 100.0, "/usr/bin/dash", _OWNER)
+        return process
+
+    probe = server.probe
+
+    async def answered_after_exec(port, password):  # noqa: ANN001
+        world.processes[_PID] = ProcessIdentity(_PID, created, "/usr/bin/opencode", owner)
+        return await probe(port, password)
+
+    server.spawn, server.probe = through_a_shim, answered_after_exec
+    return server, world
+
+
+def test_a_launcher_that_execs_opencode_is_still_the_server_it_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, _world = _launched_through_a_shim(tmp_path, monkeypatch, created=100.0, owner=_OWNER)
+    session = SessionId.new()
+
+    address = asyncio.run(server.ensure(session, tmp_path))
+
+    assert address is not None, "same pid, creation time and owner: the process it started"
+    document = json.loads(server._path(session).read_text(encoding="utf-8"))
+    assert document["executable"] == "/usr/bin/opencode"
+
+
+@pytest.mark.parametrize(
+    ("created", "owner"), [(101.0, _OWNER), (100.0, "stranger")], ids=["recycled", "foreign"]
+)
+def test_an_answering_process_with_another_start_or_owner_is_not_adopted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, created: float, owner: str
+) -> None:
+    server, _world = _launched_through_a_shim(tmp_path, monkeypatch, created=created, owner=owner)
+
+    assert asyncio.run(server.ensure(SessionId.new(), tmp_path)) is None

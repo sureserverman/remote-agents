@@ -1637,6 +1637,7 @@ class TmuxTerminal:
                 may_paste=may_paste,
                 may_enter=lambda capture: enter_refusal(capture, descriptor, text) is None,
                 settle=self._waits.prompt_settle,
+                submitted=lambda capture: composer_draft(capture, descriptor) == "",
             )
         except TerminalTargetMissing:
             return PromptDelivery(PromptOutcome.REFUSED, PromptReason.NOT_RUNNING)

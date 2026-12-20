@@ -34,7 +34,7 @@ import stat
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Collection, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from pathlib import Path
 
@@ -480,6 +480,26 @@ class OpenCodeServer:
             return False
         recorded = ProcessIdentity(record.pid, record.start_time, record.executable, record.owner)
         return recorded.matches(current)
+
+    def _settled(self, record: ServerRecord) -> ServerRecord:
+        """The record with the executable the answering process runs now.
+
+        A launcher that `exec`s OpenCode -- a shell shim, as a version manager installs -- is
+        read at spawn as the shell, and is OpenCode once it answers. `exec` keeps the pid and the
+        creation time, so those and the owner must still match; only the executable is taken
+        from the process that answered. Measured 2026-12-20: a record naming `/usr/bin/dash`
+        refused its own server, and the rollover's successor failed `server_unavailable`.
+        """
+        current = self._identity(record.pid)
+        if (
+            current is None
+            or record.start_time is None
+            or record.owner is None
+            or current.created != record.start_time
+            or current.owner != record.owner
+        ):
+            return record
+        return replace(record, executable=current.executable)
 
     def _forget(self, session_id: SessionId) -> None:
         with contextlib.suppress(OSError):
@@ -946,6 +966,11 @@ class OpenCodeServer:
                 if process.returncode is not None:
                     return None
                 if await self._answers(record):
+                    settled = self._settled(record)
+                    if settled != record:
+                        record = settled
+                        if not self._write(session_id, record):
+                            return None
                     if not self._still_ours(record) or not record.matches_folder(folder):
                         return None
                     if record.conversation and not FileConversationOwners(self._activity).record(
