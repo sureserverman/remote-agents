@@ -371,10 +371,13 @@ qualification remains an independent final gate.
   pane that is not idle. Each sentence is typed at most once, across restarts. "Cancel
   rollover" before the request is typed means nothing is typed. The old session is never
   stopped before its successor's finished turn.
-- **Last verified:** 2026-11-20 on branch `backlog-sweep` (Sub-plan 5 Task 2.6): unit tests of
-  the pass and the note folder, the whole flow on real tmux with fake agents, and one live
-  rollover each on Claude Code 2.1.329 (`auto` mode) and Codex 0.171.0, the fresh session
-  stating the fact the old one was told.
+- **Last verified:** 2026-12-20 on branch `backlog-sweep` (backlog-sweep Sub-plan 4 Stage 2,
+  Task 2.2): step 2's note folder below the repository's top, by unit tests of the pass and
+  `tests/e2e/test_note_rollover.py` on real tmux with fake agents; no live rollover was run
+  for this change. Was: 2026-11-20 (Sub-plan 5 Task 2.6): unit tests of the pass and the note
+  folder, the whole flow on real tmux with fake agents, and one live rollover each on Claude
+  Code 2.1.329 (`auto` mode) and Codex 0.171.0, the fresh session stating the fact the old one
+  was told.
 
 ## WF-CONT-008 — Fresh session in the same working folder
 
