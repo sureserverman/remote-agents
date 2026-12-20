@@ -101,3 +101,92 @@ def test_a_shell_check_is_declared_only_where_a_shell_pattern_is(profile) -> Non
     (descriptor,) = [d for d in provider_descriptors() if str(d.profile_id) == profile]
     assert descriptor.screen_check.shell_mode
     assert descriptor.composer is not None and descriptor.composer.shell is not None
+
+
+# --- opening keys and the dialog that stands in for idle (BL-155) ---------------------------
+
+
+def _every_screen_check() -> list[tuple[str, object]]:
+    """Each profile's own descriptor and each other program its vertical declares (BL-154)."""
+    screens = []
+    for descriptor in provider_descriptors():
+        screens.append((str(descriptor.profile_id), descriptor))
+        if descriptor.programs is not None:
+            screens.extend(
+                (f"{descriptor.profile_id}@{program.name}", program.screens)
+                for program in descriptor.programs.others
+            )
+    return [(key, screens) for key, screens in screens if screens.screen_check is not None]
+
+
+#: The tmux keys an opening may press: none submits a line (`Enter`, `C-m`, `C-j` and their
+#: other spellings are left out). The check types a draft and never sends it.
+_OPENING_KEYS = {"Escape", "Tab", "BTab", "Up", "Down", "Left", "Right", "Space"}
+
+
+@pytest.mark.parametrize(("key", "screens"), _every_screen_check())
+def test_no_opening_key_submits(key, screens) -> None:
+    assert set(screens.screen_check.opening_keys) <= _OPENING_KEYS, key
+
+
+@pytest.mark.parametrize(("key", "screens"), _every_screen_check())
+def test_a_dialog_standing_in_for_idle_is_one_the_screens_leave_to_the_owner(key, screens):
+    recipe = screens.screen_check
+    if recipe.idle_dialog is None:
+        return
+    assert recipe.opening_keys, f"{key}: an idle dialog with no opening keys"
+    assert recipe.idle_dialog in screens.composer.owner_dialogs, key
+
+
+def test_the_three_measured_agents_open_on_their_composer_as_before() -> None:
+    declared = {str(d.profile_id): d.screen_check for d in provider_descriptors()}
+    for profile in ("codex", "claude", "opencode"):
+        assert declared[profile].opening_keys == (), profile
+        assert declared[profile].idle_dialog is None, profile
+
+
+def test_grok_presses_esc_past_its_sign_in_screen_to_the_signed_out_composer() -> None:
+    (grok,) = [screens for key, screens in _every_screen_check() if key == "cursor-agent@grok"]
+    recipe = grok.screen_check
+    assert recipe.opening_keys == ("Escape",)
+    assert recipe.idle_dialog is not None and recipe.idle_dialog.names == "a signed-out Grok Build"
+    assert not recipe.shell_mode
+
+
+def test_grok_s_recipe_reads_its_recorded_throwaway_home_screens() -> None:
+    """Task 2.1's captures, read the way the check's steps read them."""
+    from remote_agents.adapters.tmux.composer import owner_dialog
+    from remote_agents.adapters.tmux.screen_check import reads_idle
+
+    (grok,) = [screens for key, screens in _every_screen_check() if key == "cursor-agent@grok"]
+    recipe = grok.screen_check
+    folder = Path(__file__).resolve().parents[1] / "fixtures" / "grok_migration" / "throwaway_home"
+    sign_in = (folder / "sign_in.txt").read_text(encoding="utf-8")
+    idle = (folder / "signed_out_idle.txt").read_text(encoding="utf-8")
+    assert owner_dialog(sign_in, grok) not in (None, recipe.idle_dialog)
+    assert not reads_idle(sign_in, "", grok, recipe)
+    assert reads_idle(idle, "", grok, recipe)
+
+
+#: What Grok draws that is not idle, each added to the signed-out idle capture below its notice.
+_NOT_IDLE_WITH_THE_NOTICE = {
+    "exit notice": "  Ctrl+d:press again to quit",
+    "busy spinner": "  ⠋ Thinking  [stop]",
+    "busy hint": "  Ctrl+c:cancel",
+    "plan card": "  a approve | s request changes",
+    "trust question": "  Grok Build may run commands in this folder",
+    "permission card": " 1/3:select",
+}
+
+
+@pytest.mark.parametrize("extra", sorted(_NOT_IDLE_WITH_THE_NOTICE.values()))
+def test_the_signed_out_notice_stands_in_for_idle_only_when_nothing_else_is_drawn(extra) -> None:
+    """The notice may stand in for idle; any other dialog or a running turn still refuses."""
+    from remote_agents.adapters.tmux.screen_check import reads_idle
+
+    (grok,) = [screens for key, screens in _every_screen_check() if key == "cursor-agent@grok"]
+    folder = Path(__file__).resolve().parents[1] / "fixtures" / "grok_migration" / "throwaway_home"
+    lines = (folder / "signed_out_idle.txt").read_text(encoding="utf-8").split("\n")
+    at = next(i for i, line in enumerate(lines) if "Signed out:" in line) + 1
+    capture = "\n".join([*lines[:at], extra, *lines[at:]])
+    assert not reads_idle(capture, "", grok, grok.screen_check)

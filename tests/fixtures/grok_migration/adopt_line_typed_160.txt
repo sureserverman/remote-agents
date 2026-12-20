@@ -1,0 +1,48 @@
+
+  rollover-fixture /t/ra-g31-fUhe/repo                                                                                                  0 / 256k │ [Dashboard]
+
+     Hooks loaded with 1 error. See /hooks or grok inspect.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯ /planning:executing-plans --adopt-handoff h-4bf3cb8c34bf89617560                                                                                       │
+  ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Grok 4.7 (high) · always-approve ─╯
+  ⚙ rollover-fixture ▐██████████░░░░░░░░░░▌ 1/2 (50%) · S1/2 ⏸ HANDOFF rule requested: owner asked for a rollover
+  Enter:send  │  Alt+Enter:newline  │  Shift+Tab:mode  │  Ctrl+x:shortcuts                                                                           [unified]
+

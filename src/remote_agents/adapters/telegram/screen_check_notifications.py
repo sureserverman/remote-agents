@@ -82,8 +82,10 @@ class ScreenCheckNotifier:
         try:
             standing = await self._store.standing(KIND)
         except Exception:
-            _LOG.warning("the screen-check notices could not be read; holding the alert")
-            standing = ()
+            # Nothing is known about what was already sent, so nothing is sent: the pass offers
+            # a standing failure again next hour, and is told once the store reads.
+            _LOG.warning("the screen-check notices could not be read; nothing sent this pass")
+            return
         if any(notice.subject == subject for notice in standing):
             return
         for notice in standing:

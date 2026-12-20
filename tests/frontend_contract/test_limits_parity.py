@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from html import unescape
 
@@ -37,7 +38,7 @@ import pytest
 from surfaces import surface_pairs
 
 from remote_agents.adapters.telegram.limits_block import limits_block, limits_pages
-from remote_agents.adapters.tui.rows import limit_rows_content, openable
+from remote_agents.adapters.tui.rows import limit_rows_content, limit_rows_lines, openable
 from remote_agents.application.session_views import (
     LimitRow,
     LimitWindow,
@@ -93,7 +94,7 @@ def _readings() -> tuple[LimitRow, ...]:
                         "month",
                         97.0,
                         _in(timedelta(days=12)),
-                        parts=(UsagePart("cursor", 62.0), UsagePart("other", 18.0)),
+                        parts=(UsagePart("cursor", 62.0, "Cursor"), UsagePart("other", 18.0)),
                     ),
                 ),
                 stale_source="Cursor API",
@@ -113,7 +114,7 @@ def _month(percent: float, cursor: float, other: float) -> UsageWindow:
         "month",
         percent,
         _in(timedelta(days=12)),
-        parts=(UsagePart("cursor", cursor), UsagePart("other", other)),
+        parts=(UsagePart("cursor", cursor, "Cursor"), UsagePart("other", other)),
     )
 
 
@@ -169,7 +170,7 @@ def _cursor_paced() -> tuple[LimitRow, ...]:
                     "month",
                     14.0,
                     resets,
-                    parts=(UsagePart("cursor", 29.0), UsagePart("other", 2.0)),
+                    parts=(UsagePart("cursor", 29.0, "Cursor"), UsagePart("other", 2.0)),
                     starts_at=resets - timedelta(days=30),
                 )
             ),
@@ -291,6 +292,42 @@ def _opencode_off_beside_unknown() -> tuple[LimitRow, ...]:
     )
 
 
+def _ollama(*windows: UsageWindow) -> tuple[LimitRow, ...]:
+    """OpenCode's row through its third value (DEC-170): the Ollama Cloud plan, not live."""
+    return limit_rows(
+        (
+            AgentLimits(
+                ProfileId("opencode"),
+                windows,
+                observed_at=datetime.now(UTC),
+                stale_source="Ollama API",
+                live=False,
+            ),
+        ),
+        (ProfileId("opencode"),),
+    )
+
+
+def _opencode_through_ollama_legacy() -> tuple[LimitRow, ...]:
+    """The shape the owner's account answered on 2026-12-19: session and weekly limits."""
+    return _ollama(
+        UsageWindow("5h", 54.51, _in(timedelta(hours=1))),
+        UsageWindow("week", 59.12, _in(timedelta(days=2))),
+    )
+
+
+def _opencode_through_ollama_monthly() -> tuple[LimitRow, ...]:
+    """Ollama's documented monthly allowance: one month, paced over its own period."""
+    return _ollama(
+        UsageWindow(
+            "month",
+            27.5,
+            _in(timedelta(days=10)),
+            starts_at=_in(timedelta(days=-20)),
+        ),
+    )
+
+
 def _plain(markup: str) -> str:
     return unescape(re.sub(r"<[^>]+>", "", markup))
 
@@ -325,6 +362,48 @@ def _tui(rows: tuple[LimitRow, ...], width: int) -> str:
         limit_rows_content(rows, width, expanded=row.profile) for row in rows if openable(row)
     ]
     return "\n".join(content.plain for contents in renders for content in contents)
+
+
+def _owner(text: str, profiles: list[str]) -> str | None:
+    """The agent a terminal line starts with: its whole name, or the name cut with `…`."""
+    for profile in sorted(profiles, key=len, reverse=True):
+        if re.match(rf"{re.escape(profile)}(?: |$)", text):
+            return profile
+        cut = re.match(r"(\S+)…", text)
+        if cut and profile.startswith(cut.group(1)):
+            return profile
+    return None
+
+
+def _tui_groups(rows: tuple[LimitRow, ...], width: int) -> dict[str, str]:
+    """Each agent's own lines in the terminal render, keyed by profile, as `_telegram_groups`
+    keys the bot's sections -- the pane closed, then once with each row it can open opened.
+
+    A line that starts with an agent's name (whole, or cut with `…`) starts its section; an
+    opened row's block lines are that row's; any other line belongs to the section above it,
+    except the wide table's column headers, which are indented past the name column and name
+    no agent.
+    """
+    profiles = [row.profile for row in rows]
+    groups: dict[str, list[str]] = {profile: [] for profile in profiles}
+    renders = [limit_rows_lines(rows, width)] + [
+        limit_rows_lines(rows, width, expanded=row.profile) for row in rows if openable(row)
+    ]
+    for lines in renders:
+        current: str | None = None
+        for line in lines:
+            text = line.content.plain
+            if line.block is not None:
+                groups[line.block].append(text)
+                continue
+            owner = line.profile or _owner(text, profiles)
+            if owner is not None:
+                current = owner
+            elif text.startswith("    "):
+                continue
+            if current is not None:
+                groups[current].append(text)
+    return {profile: "\n".join(lines) for profile, lines in groups.items()}
 
 
 SURFACES = surface_pairs(telegram=_telegram, tui=_tui)
@@ -402,20 +481,27 @@ def _facts(rows: tuple[LimitRow, ...]) -> Iterator[tuple[str, str, dict[str, str
             )
 
 
-def _missing(rows: tuple[LimitRow, ...], surface: str, text: str) -> list[str]:
-    """Every fact `surface` does not show, named by its agent."""
+def _missing(
+    rows: tuple[LimitRow, ...],
+    surface: str,
+    width: int,
+    drawn: tuple[LimitRow, ...] | None = None,
+) -> list[str]:
+    """Every fact of `rows` that `surface` does not show, named by its agent.
+
+    `drawn` is what the surface is given to draw, `rows` by default; a test of this test draws
+    something else and asks whether the difference is caught.
+    """
+    drawn = rows if drawn is None else drawn
     if surface != "telegram":
-        absent = [
-            f"{row.profile}: its row"
-            for row in rows
-            if re.search(rf"(?m)^{re.escape(row.profile[:5])}", text) is None
-        ]
+        sections = _tui_groups(drawn, width)
+        absent = [f"{row.profile}: its row" for row in rows if not sections.get(row.profile)]
         return absent + [
             f"{profile}: {name}"
             for profile, name, patterns in _facts(rows)
-            if re.search(patterns[surface], text) is None
+            if re.search(patterns[surface], sections.get(profile, "")) is None
         ]
-    groups = _telegram_groups(rows)
+    groups = _telegram_groups(drawn)
     absent = [f"{row.profile}: its row" for row in rows if row.profile not in groups]
     profiles = [row.profile for row in rows]
     extra = [f"{name}: a row nothing asked for" for name in groups if name not in profiles]
@@ -443,6 +529,8 @@ SCENARIOS = {
     "opencode account": _opencode_account,
     "opencode stale": _opencode_stale,
     "opencode off beside other": _opencode_off_beside_unknown,
+    "opencode through ollama, legacy": _opencode_through_ollama_legacy,
+    "opencode through ollama, monthly": _opencode_through_ollama_monthly,
 }
 
 #: The terminal's stacked layout and its one-line layout. The bot has one layout, so the width
@@ -459,7 +547,7 @@ def test_limits_parity_every_fact_is_on_each_surface(
     rows = SCENARIOS[scenario]()
     text = render(rows, width)
 
-    missing = _missing(rows, surface, text)
+    missing = _missing(rows, surface, width)
 
     assert not missing, f"{surface} does not show:\n  " + "\n  ".join(missing) + f"\n\n{text}"
 
@@ -518,6 +606,28 @@ def test_limits_parity_a_fact_on_one_agent_does_not_stand_in_for_another() -> No
             current.append(_plain(line))
     assert "via" not in "\n".join(groups["cursor-agent"])
     assert "via status-line cache" in "\n".join(groups["claude"])
+
+
+def test_limits_parity_the_terminal_does_not_let_one_agent_s_fact_stand_in_for_another() -> None:
+    """The terminal's half is agent-scoped too: a source drawn only on another agent's lines
+    is reported missing (red if the terminal half still searches the whole render)."""
+    rows = _readings()
+    assert [row.borrowed for row in rows if row.profile == "cursor-agent"] == ["Cursor API"]
+    swapped = tuple(
+        replace(row, borrowed="Cursor API")
+        if row.profile == "claude"
+        else replace(row, borrowed=None)
+        if row.profile == "cursor-agent"
+        else row
+        for row in rows
+    )
+
+    for width in WIDTHS:
+        assert "via Cursor API" in _tui(swapped, width), width
+        missing = _missing(rows, "tui", width, drawn=swapped)
+        assert "cursor-agent: via Cursor API" in missing, (width, missing)
+        assert "claude: via status-line cache" in missing, (width, missing)
+    assert not _missing(rows, "tui", 38) and not _missing(rows, "tui", 120)
 
 
 @pytest.mark.parametrize("surface, render", SURFACES)

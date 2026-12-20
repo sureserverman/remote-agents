@@ -1,0 +1,36 @@
+
+
+
+
+
+
+
+
+                       ┃ /agents             Switch agent                                        ┃
+                       ┃ /automation         create an automation, or list, update, pause, resum ┃
+                       ┃ /backlog            Deferred-work register (backlog.md in the records h ┃
+                       ┃ /btw                One-shot answer from the session's context without  ┃
+                       ┃ /cd                 Change working directory                            ┃
+                       ┃ /clear              Clear session                                       ┃
+                       ┃ /connect            Connect an integration                              ┃
+                       ┃ /debug              View debug info                                     ┃
+                       ┃ /decisions          Decision register (decisions.md in the records home ┃
+                       ┃ /diff               Open diff viewer                                    ┃
+                       ┃
+                       ┃  /
+                       ┃
+                       ┃  Build · Big Pickle OpenCode
+                       ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                         ⚙ 2026-12-20-fixture                    shift+tab agents  ctrl+p commands
+                         ▐░░░░░░░░░░░░░░░░░░░░▌ 0/1 (0%) · S1/1
+                         ▶ T1.1 First
+
+
+
+
+
+
+
+
+                                                                                                                 2.6.4
+

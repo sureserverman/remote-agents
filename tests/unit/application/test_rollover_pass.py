@@ -4,7 +4,7 @@ only after that successor accepts -- every failure on the way leaves it running.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -23,12 +23,16 @@ from remote_agents.application.reconcile import SessionLocks
 from remote_agents.application.rollover import (
     ADOPTION_PATIENCE,
     NOT_IDLE_PATIENCE,
+    NOT_ROLLABLE,
+    NOT_TYPED,
+    PROGRAM_UNREAD,
     READY_FRESHNESS,
     TRUST_HOLD,
     TRUST_PATIENCE,
     TRUSTED_WAITING,
     RolloverPass,
 )
+from remote_agents.domain.cli_generation import CliGeneration
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -150,12 +154,19 @@ class Rig:
     clock: list[datetime] = field(default_factory=lambda: [NOW])
     out_of_order: list[str] = field(default_factory=list)
     idle_raises: bool = False
+    server: dict[SessionId, bool | None | Exception] = field(default_factory=dict)
+    """What a provider's own control answers to "is a turn running" (BL-166): absent is a
+    provider with no control, the answer it gives as at v0.85.1."""
     reports: list = field(default_factory=list)
     locks: SessionLocks | None = None
     owner_dialogs: dict[SessionId, str] = field(default_factory=dict)
     """Panes up on a dialog only the owner may answer, by its name (BL-146)."""
     launched_owner_dialog: str | None = None
     """The dialog a launched successor comes up on, if any."""
+    templates: dict = field(default_factory=lambda: {CLAUDE: TEMPLATES[CLAUDE]})
+    """The adopt templates the pass is handed, keyed as the registry keys them."""
+    launched_generation: object = None
+    """The program a launched successor is bound to, as the launch's binder reads its pane."""
     _pass: RolloverPass | None = None
     """Each action taken before the state licensing it was persisted; must stay empty."""
 
@@ -190,6 +201,12 @@ class Rig:
     async def turn_ends(self, session_id: SessionId) -> datetime | None:
         return self.turn_ended if session_id == self.predecessor else None
 
+    async def turn_running(self, session_id: SessionId) -> bool | None:
+        answer = self.server.get(session_id, False)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
     async def idle_after_turn(self, session_id: SessionId, turn_ended_at: datetime) -> bool:
         # The screen reads busy and vetoes nothing: the hook's word decides.
         return True
@@ -205,6 +222,8 @@ class Rig:
         if self.launch_answers_nothing:
             return object()
         record = _record(SessionId.new(), self.launched_state, profile=command.profile_id)
+        if self.launched_generation is not None:
+            record = replace(record, cli_generation=self.launched_generation)
         self.sessions[record.session_id] = record
         if self.launched_owner_dialog is not None:
             self.owner_dialogs[record.session_id] = self.launched_owner_dialog
@@ -257,13 +276,14 @@ class Rig:
         return RolloverPass(
             self.store,
             self.envelopes,
-            adopt_templates={CLAUDE: TEMPLATES[CLAUDE]},
+            adopt_templates=self.templates,
             sessions=self.list_sessions,
             handoff_root=lambda project: ROOT if project == PROJECT else None,
             enabled=self.enabled,
             idle=self.idle,
             turn_ends=self.turn_ends,
             idle_after_turn=self.idle_after_turn,
+            turn_running=self.turn_running,
             launch=self.launch,
             send=self.send,
             graceful_stop=self.graceful_stop,
@@ -451,7 +471,9 @@ async def test_opencode_adopt_template_passes_guarded_send(tmp_path: Path) -> No
     rig._pass = _templated_pass(rig, {OPENCODE: template})
     source = Path("/work/other root")
     successor = SessionId("0191f2c2-0000-7000-8000-00000000c0de")
-    assert await rig._pass._type_template(successor, OPENCODE, HANDOFF, source_root=source) is None
+    # The template is read off the successor's own record, as its launch left it.
+    rig.sessions[successor] = _record(successor, profile=OPENCODE)
+    assert await rig._pass._type_template(successor, HANDOFF, source_root=source) is None
     ((_, text),) = rig.sends
     assert text == (
         f"run the executing-plans skill with --adopt-handoff {HANDOFF}"
@@ -1956,3 +1978,159 @@ async def test_R11_a_retry_launches_under_a_key_of_its_own(rig: Rig) -> None:
     assert again.state is RolloverState.ADOPTING and again.successor_session_id is not None
     assert again.successor_session_id != failed.successor_session_id
     assert rig.out_of_order == []
+
+
+# --- Task 3.2: a profile whose alias runs several programs rolls over by the program its pane
+# runs, never by the profile alone (BL-123, BL-154). The templates are the registry's own.
+
+CURSOR = ProfileId("cursor-agent")
+GROK = CliGeneration("grok")
+CURSOR_PROGRAM = CliGeneration("cursor")
+
+
+def _program_rig(rig: Rig, predecessor, successor=None) -> Rig:
+    """The rig with the registry's templates and a cursor-agent predecessor bound to `predecessor`
+    (None: unverified); a launched successor is bound to `successor`."""
+    rig.templates = dict(adopt_templates())
+    rig.sessions[rig.predecessor] = replace(
+        _record(rig.predecessor, profile=CURSOR), cli_generation=predecessor
+    )
+    rig.launched_generation = successor
+    return rig
+
+
+async def test_a_session_running_grok_rolls_over_typed_grok_s_own_line(rig: Rig) -> None:
+    _program_rig(rig, GROK, GROK).ready()
+
+    await rig.run(passes=3)
+
+    (command,) = rig.launches
+    assert command.profile_id == CURSOR
+    assert rig.sends == [
+        (rig.successor, adopt_templates()["cursor-agent@grok"].format(handoff_id=HANDOFF))
+    ]
+    assert (await rig.rollover()).state is RolloverState.ADOPTING
+
+
+@pytest.mark.parametrize("program", [CURSOR_PROGRAM, None], ids=["legacy-cursor", "unverified"])
+async def test_a_session_not_running_grok_never_rolls_over(rig: Rig, program) -> None:
+    """The profile alone decides nothing: legacy Cursor writes no handoff, and an unverified
+    pane is typed nothing at all."""
+    _program_rig(rig, program, GROK).ready()
+
+    await rig.run(passes=3)
+
+    assert rig.launches == [] and rig.sends == []
+    assert not rig.store._select("1 = 1", ())
+
+
+@pytest.mark.parametrize("program", [CURSOR_PROGRAM, None], ids=["legacy-cursor", "unverified"])
+async def test_a_successor_that_does_not_run_grok_is_typed_nothing(rig: Rig, program) -> None:
+    """A Grok predecessor's successor must itself be read as Grok before its line is typed."""
+    _program_rig(rig, GROK, program).ready()
+
+    await rig.run(passes=3)
+
+    assert rig.sends == []
+    failed = await rig.rollover()
+    assert failed.state is RolloverState.FAILED
+    assert rig.sessions[rig.predecessor].state is SessionState.RUNNING
+
+
+async def test_an_unverified_successor_fails_naming_its_unread_program(rig: Rig) -> None:
+    """The successor's detail says why it was typed nothing, as the predecessor's does."""
+    _program_rig(rig, GROK, None).ready()
+
+    await rig.run(passes=3)
+
+    failed = await rig.rollover()
+    assert rig.sends == []
+    assert failed.state is RolloverState.FAILED
+    assert failed.failure_code == NOT_TYPED
+    assert "not verified" in (failed.failure_detail or "")
+
+
+async def test_a_successor_read_that_fails_ends_the_typing_with_its_reason(rig: Rig) -> None:
+    """The list read just before the keys raises: nothing is typed, and the rollover fails now
+    rather than being advanced untyped to wait out the adoption bound."""
+    _program_rig(rig, GROK, GROK).ready()
+    listing = rig.list_sessions
+    armed = [False]
+
+    async def failing_once() -> tuple:
+        if armed[0]:
+            armed[0] = False
+            raise OSError("disk I/O error")
+        return await listing()
+
+    rig.list_sessions = failing_once  # type: ignore[method-assign]
+    launch = rig.launch
+
+    async def arming_launch(command):
+        launched = await launch(command)
+        armed[0] = True
+        return launched
+
+    rig.launch = arming_launch  # type: ignore[method-assign]
+
+    await rig.run(passes=3)
+
+    failed = await rig.rollover()
+    assert rig.sends == []
+    assert failed.state is RolloverState.FAILED
+    assert failed.failure_code == NOT_TYPED
+    assert failed.failure_detail == PROGRAM_UNREAD
+
+
+async def test_an_owner_request_on_an_unverified_session_fails_not_rollable(rig: Rig) -> None:
+    """A press that got through (an older surface, a race) is refused by the pass, by name."""
+    _program_rig(rig, None)
+    await rig.store.request(rig.predecessor, project_id=PROJECT, profile_id=CURSOR, at=NOW)
+
+    await rig.run()
+
+    failed = await rig.rollover()
+    assert failed.state is RolloverState.FAILED
+    assert failed.failure_code == NOT_ROLLABLE
+    assert "not verified" in (failed.failure_detail or "")
+    assert rig.envelopes.requests == []
+
+
+async def test_a_predecessor_whose_server_says_a_turn_runs_is_not_idle_whatever_its_screen(
+    rig: Rig,
+) -> None:
+    """BL-166 (1): the screen reads idle, the provider's own control says a turn runs. The
+    rollover launches nothing and waits, as for any predecessor that is not idle."""
+    rig.ready()
+    rig.server[rig.predecessor] = True
+
+    await rig.run(passes=3)
+
+    assert rig.launches == [] and rig.sends == [] and rig.stops == []
+    assert (await rig.rollover()).state is RolloverState.HANDOFF_READY
+
+
+async def test_a_server_running_answer_also_outweighs_the_stop_hook(rig: Rig) -> None:
+    """The hook ended the turn after `ready`, but the server says one runs now: a later turn
+    started, so the predecessor is not idle (DEC-174's hook decides over the screen only)."""
+    rig.ready()
+    rig.turn_ended = NOW + timedelta(seconds=19)
+    rig.not_idle.add(rig.predecessor)
+    rig.server[rig.predecessor] = True
+    rig.later(timedelta(seconds=30))
+
+    await rig.run(passes=2)
+
+    assert rig.launches == [] and rig.stops == []
+
+
+@pytest.mark.parametrize("answer", [None, False, OSError("the server went away")])
+async def test_a_server_with_no_running_answer_leaves_the_screen_to_decide(
+    rig: Rig, answer
+) -> None:
+    rig.ready()
+    rig.server[rig.predecessor] = answer
+
+    await rig.run(passes=3)
+
+    assert len(rig.launches) == 1

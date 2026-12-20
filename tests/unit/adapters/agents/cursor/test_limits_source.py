@@ -174,7 +174,8 @@ def test_cursor_limits_source_follows_the_config_file_through_the_descriptor(
 ) -> None:
     """The composition's wiring, end to end: the real config reader, the real one writer."""
     from remote_agents.adapters.agents.cursor import usage_api
-    from remote_agents.config import read_cursor_limits_source, write_limits_key
+    from remote_agents.composition.limits_source import limits_switch_from_config
+    from remote_agents.config import write_limits_key
 
     # Patched before the descriptor is built: the reader binds `_open` when it is constructed.
     # Its clock is pinned too, as in `router()`: the fixture's billing cycle ends on a fixed
@@ -186,7 +187,7 @@ def test_cursor_limits_source_follows_the_config_file_through_the_descriptor(
     config = tmp_path / "config.toml"
     config.write_text("[limits]\nmax_label_length = 40\n", encoding="utf-8")
     usage = cursor.descriptor(
-        limits_switch=partial(read_cursor_limits_source, config),
+        limits_switch=limits_switch_from_config(config)(cursor.LIMITS_SOURCE),
         home=home_with_a_login(tmp_path),
     ).usage
 
@@ -204,11 +205,13 @@ def test_cursor_limits_source_follows_the_config_file_through_the_descriptor(
 
 def test_cursor_limits_source_is_not_switched_on_by_claudes_switch_in_the_registry() -> None:
     """Both switches use the literal `usage-api`; each reaches only its own vertical."""
+    from remote_agents.adapters.agents import claude
     from remote_agents.adapters.agents.registry import provider_descriptors
 
-    descriptors = provider_descriptors(
-        claude_limits_switch=lambda: "usage-api", cursor_limits_switch=lambda: "off"
-    )
+    def switch_for(spec: object) -> object:
+        return (lambda: "usage-api") if spec is claude.LIMITS_SOURCE else (lambda: "off")
+
+    descriptors = provider_descriptors(limits_switch_for=switch_for)  # type: ignore[arg-type]
     usage = {str(d.profile_id): d.usage for d in descriptors}["cursor-agent"]
 
     assert isinstance(usage, CursorLimitsSource)
@@ -271,8 +274,11 @@ def test_cursor_limits_source_each_composition_root_hands_cursor_its_own_switch(
     with pytest.raises(_Captured):
         _compose(root, config, paths)
 
-    cursor_switch = captured["cursor_limits_switch"]
-    assert captured["claude_limits_switch"]() == "usage-api"  # type: ignore[operator]
+    from remote_agents.adapters.agents import claude
+
+    switch_for = captured["limits_switch_for"]
+    cursor_switch = switch_for(cursor.LIMITS_SOURCE)  # type: ignore[operator]
+    assert switch_for(claude.LIMITS_SOURCE)() == "usage-api"  # type: ignore[operator]
     assert cursor_switch() == "off", "Claude's switch does not switch Cursor's read on"  # type: ignore[operator]
     assert captured["cursor_home"] == paths.home
 

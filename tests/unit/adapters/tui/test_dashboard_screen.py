@@ -1469,3 +1469,46 @@ async def test_a_framed_pane_s_highlight_spans_the_whole_pane_width(pane: str) -
     assert first_style.bgcolor == last_style.bgcolor, (first_style, last_style)
     assert first_style.bgcolor.triplet.hex.upper() != body.hex.upper(), "no highlight at the edge"
     assert "".join(text for text, _ in cells).startswith(" ▸"), cells[:3]
+
+
+async def test_refresh_on_the_dashboard_re_reads_all_three_regions() -> None:
+    """F5 on the dashboard reads the sessions, the limits and the feed again, not only the
+    catalogue (red if a new limits reading waits for the next minute's refresh).
+
+    Found by the Stage 3 demo: the dashboard inherited the projects list's refresh, so the
+    README's "re-reads whatever the screen shows" held for one of its four regions.
+    """
+    reads = {"limits": 0, "feed": 0}
+
+    async def limits():
+        reads["limits"] += 1
+        return ()
+
+    async def feed():
+        reads["feed"] += 1
+        return ()
+
+    launcher = _Launcher((_record(),))
+    listed = 0
+    original = launcher.list_sessions
+
+    async def counted():
+        nonlocal listed
+        listed += 1
+        return await original()
+
+    launcher.list_sessions = counted  # type: ignore[method-assign]
+    context = _context(feed=feed, limits=limits)
+    app = RemoteAgentsTui(replace(context, backend=replace(context.backend, sessions=launcher)))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        before = (dict(reads), listed)
+
+        await pilot.press("f5")
+        await pilot.pause()
+        await pilot.pause()
+
+    assert reads["limits"] > before[0]["limits"], (before, reads)
+    assert reads["feed"] > before[0]["feed"], (before, reads)
+    assert listed > before[1], (before, listed)

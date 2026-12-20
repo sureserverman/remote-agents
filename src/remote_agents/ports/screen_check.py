@@ -18,12 +18,21 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from remote_agents.ports.provider_descriptor import ProviderDescriptor
+    from remote_agents.ports.provider_descriptor import OwnerDialog, ProviderDescriptor
 
 _NOTHING: Mapping[str, str] = MappingProxyType({})
 
 NO_RECIPE = "needs a login"
 """What a descriptor declaring no `ScreenCheck` means, in the owner's words."""
+
+NOT_ON_THIS_PLATFORM = "measured on Linux only"
+"""Why a host other than Linux is not checked (DEC-155, BL-150)."""
+
+NO_COMPOSER = "declares no composer"
+"""Why a descriptor with a recipe but no composer screen is not checked."""
+
+STOPPED = "stopped with the service"
+"""Why a check stopped with the service learned nothing; the next start checks again."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +56,13 @@ class ScreenCheck:
     """Arguments after the agent's executable."""
     shell_mode: bool = False
     """Whether to check shell mode too: `!` and a pasted line read back as a shell command."""
+    opening_keys: tuple[str, ...] = ()
+    """tmux key names pressed once, after the agent draws an opening screen only the owner may
+    answer and before the idle step: Grok Build's `Escape` leaves its sign-in screen signed out.
+    Never a key that submits a line; the check never sends one."""
+    idle_dialog: OwnerDialog | None = None
+    """The one owner dialog that may stand in for idle, and only over an empty composer: Grok
+    Build's signed-out notice. Any other dialog still fails the idle step."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +71,9 @@ class InstalledAgent:
 
     executable: Path
     version: str
+    version_line: str = ""
+    """The whole first line `--version` printed, which tells apart the programs one alias may
+    run (BL-155); `version` is only its number."""
 
 
 class ScreenCheckOutcome(Enum):
@@ -106,6 +125,8 @@ class ScreenCheckRecord:
     reason: str | None = None
     step: str | None = None
     captures: str | None = None
+    agent_name: str | None = None
+    """The program checked, where the profile's alias may run more than one (BL-155)."""
 
 
 class ScreenCheckLedger(Protocol):

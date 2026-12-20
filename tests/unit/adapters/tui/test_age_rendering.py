@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from remote_agents.application.relative_time import age
+from remote_agents.application.relative_time import age, age_short, span
 
 _NOW = datetime.now(UTC)
 
@@ -20,8 +20,10 @@ _NOW = datetime.now(UTC)
 @pytest.mark.parametrize(
     ("elapsed", "expected"),
     [
-        (timedelta(0), "0m ago"),
-        (timedelta(seconds=59), "0m ago"),
+        (timedelta(0), "0s ago"),
+        (timedelta(seconds=40), "40s ago"),
+        (timedelta(seconds=59), "59s ago"),
+        (timedelta(seconds=60), "1m ago"),
         (timedelta(minutes=5), "5m ago"),
         (timedelta(minutes=59), "59m ago"),
         (timedelta(hours=1), "1h ago"),
@@ -50,8 +52,23 @@ def test_the_units_do_not_compose() -> None:
 
 
 def test_a_record_stamped_in_the_future_reads_as_new_rather_than_negative() -> None:
-    """Two hosts, two clocks. `-3m ago` reads as a broken session; `0m ago` as a new one."""
-    assert age(datetime.now(UTC) + timedelta(minutes=3)) == "0m ago"
+    """Two hosts, two clocks. `-3m ago` reads as a broken session; `0s ago` as a new one."""
+    assert age(datetime.now(UTC) + timedelta(minutes=3)) == "0s ago"
+    assert age_short(datetime.now(UTC) + timedelta(minutes=3)) == "0s"
+
+
+@pytest.mark.parametrize(
+    ("seconds", "expected"), [(0, "0s"), (1, "1s"), (40, "40s"), (59, "59s"), (60, "1m")]
+)
+def test_an_age_under_a_minute_reads_in_seconds(seconds: int, expected: str) -> None:
+    """BL-149 item 1: an opened row read seconds ago says `read 40s ago`, not `0m ago`."""
+    assert age_short(datetime.now(UTC) - timedelta(seconds=seconds)) == expected
+
+
+@pytest.mark.parametrize(("seconds", "expected"), [(0, "0m"), (40, "0m"), (59, "0m"), (60, "1m")])
+def test_a_span_that_is_not_an_age_keeps_minutes(seconds: int, expected: str) -> None:
+    """A countdown is not an age: `span(40)` stays `0m` (red if the countdown changes)."""
+    assert span(seconds) == expected
 
 
 def test_both_surfaces_render_an_age_through_the_same_function() -> None:

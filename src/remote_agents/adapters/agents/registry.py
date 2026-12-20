@@ -86,18 +86,13 @@ from types import MappingProxyType
 from remote_agents.adapters.agents import claude, codex, cursor, opencode
 from remote_agents.adapters.agents.claude.hooks import PROVIDER as _CLAUDE
 from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
-from remote_agents.adapters.agents.claude.usage_api import USAGE_API_DESCRIPTION
 from remote_agents.adapters.agents.codex.account_limits import CodexAccountLimitsReader
 from remote_agents.adapters.agents.codex.hooks import PROVIDER as _CODEX
 from remote_agents.adapters.agents.codex.launch_lock import CodexLaunchLock
 from remote_agents.adapters.agents.cursor.generation import read_process_generation
-from remote_agents.adapters.agents.cursor.grok_screens import grok_screens
 from remote_agents.adapters.agents.cursor.hooks import GROK_PROVIDER
 from remote_agents.adapters.agents.cursor.hooks import PROVIDER as _CURSOR
 from remote_agents.adapters.agents.cursor.usage import CursorUsageReader
-from remote_agents.adapters.agents.cursor.usage_api import (
-    USAGE_API_DESCRIPTION as _CURSOR_USAGE_API_DESCRIPTION,
-)
 from remote_agents.adapters.agents.hook_settings import (
     HookInstallError,
     _foreign_status_line_note,
@@ -127,11 +122,8 @@ from remote_agents.adapters.agents.opencode.plugin import (
     PLUGIN_MARKER,
     rendered_by_this_build,
 )
-from remote_agents.adapters.agents.opencode.usage import (
-    USAGE_API_DESCRIPTION as _OPENCODE_USAGE_API_DESCRIPTION,
-)
 from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
-from remote_agents.domain.cli_generation import GENERATIONAL_PROFILES, CliGeneration, controls_key
+from remote_agents.domain.cli_generation import ProgramTable
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.domain.profiles import closed_profiles
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
@@ -149,6 +141,7 @@ from remote_agents.ports.provider_descriptor import (
     AgentDaemon,
     HookIdentity,
     HookLicence,
+    LimitsSourceSpec,
     ProviderDescriptor,
     RuntimeContext,
     TrustDialog,
@@ -350,11 +343,9 @@ def provider_descriptors(
     claude_context_window_stated: bool = False,
     claude_limits_path: Path | None = None,
     claude_context_directory: Path | None = None,
-    claude_limits_switch: Callable[[], str] | None = None,
+    limits_switch_for: Callable[[LimitsSourceSpec], Callable[[], str]] | None = None,
     claude_home: Path | None = None,
-    cursor_limits_switch: Callable[[], str] | None = None,
     cursor_home: Path | None = None,
-    opencode_limits_switch: Callable[[], str] | None = None,
     opencode_home: Path | None = None,
 ) -> tuple[ProviderDescriptor, ...]:
     """One descriptor per provider, in stable UI order, each built by its own vertical.
@@ -362,26 +353,33 @@ def provider_descriptors(
     The keyword arguments thread the host's facts through to each builder: the one
     owner-configurable capability (DEC-061 — the ceiling reaches the reader only when the
     owner stated it), where the status-line hop records the plan's windows and each managed
-    session's own context figure, the switch that
-    names Claude's limits source and the home its credential file lives under -- all of which
-    only the composition root knows (DEC-046). Cursor's and OpenCode's pairs are the same
-    shape for their own opt-in account reads.
+    session's own context figure, and the home each provider's credential file lives under --
+    all of which only the composition root knows (DEC-046).
+
+    `limits_switch_for` builds each limits switch from the spec its vertical declares
+    (ARCH-10, BL-164): composition hands one factory over its config file, and the registry
+    asks it for every declared spec. A fifth provider's switch costs its spec and its
+    `config.py` key, and no argument here.
     """
+
+    def switch(spec: LimitsSourceSpec) -> Callable[[], str] | None:
+        return None if limits_switch_for is None else limits_switch_for(spec)
+
     return (
         claude.descriptor(
             context_window=claude_context_window,
             context_window_stated=claude_context_window_stated,
             limits_path=claude_limits_path,
             context_directory=claude_context_directory,
-            limits_switch=claude_limits_switch,
+            limits_switch=switch(claude.LIMITS_SOURCE),
             home=claude_home,
         ),
         codex.descriptor(),
         opencode.descriptor(
-            limits_switch=opencode_limits_switch,
+            limits_switch=switch(opencode.LIMITS_SOURCE),
             home=opencode_home,
         ),
-        cursor.descriptor(limits_switch=cursor_limits_switch, home=cursor_home),
+        cursor.descriptor(limits_switch=switch(cursor.LIMITS_SOURCE), home=cursor_home),
     )
 
 
@@ -639,12 +637,53 @@ def profile_composers(
 def _generation_screens(
     built: tuple[ProviderDescriptor, ...],
 ) -> dict[str, ProviderDescriptor]:
-    """The other program a profile's alias may run, keyed like the terminal's controls
-    (`domain.cli_generation.controls_key`): Grok Build, under `cursor-agent@grok`."""
-    cursor = next((d for d in built if str(d.profile_id) in GENERATIONAL_PROFILES), None)
-    if cursor is None:
-        return {}
-    return {controls_key(cursor.profile_id, CliGeneration.GROK) or "": grok_screens(cursor)}
+    """Every other program a profile's alias may run, keyed like the terminal's controls
+    (`ProgramTable.controls_key`): `<profile>@<program>`, read off each vertical's `programs`
+    declaration (BL-154) -- Grok Build, today, under `cursor-agent@grok`."""
+    return {
+        f"{descriptor.profile_id}@{program.name}": program.screens
+        for descriptor in built
+        if descriptor.programs is not None
+        for program in descriptor.programs.others
+    }
+
+
+def program_table(descriptors: tuple[ProviderDescriptor, ...] | None = None) -> ProgramTable:
+    """Which programs each profile's alias may run, folded from the verticals' `programs`
+    declarations (BL-154), for the binder, the terminal and the views. A profile that declares
+    none runs one program and is absent."""
+    built = provider_descriptors() if descriptors is None else descriptors
+    declared = [(str(d.profile_id), d.programs) for d in built if d.programs is not None]
+    return ProgramTable(
+        own={profile: programs.own for profile, programs in declared},
+        others={
+            profile: tuple(program.name for program in programs.others)
+            for profile, programs in declared
+        },
+        launches={profile: programs.launches for profile, programs in declared},
+        environments={
+            profile: programs.environment for profile, programs in declared if programs.environment
+        },
+        banners={
+            profile: tuple(banner for program in programs.others for banner in program.banners)
+            for profile, programs in declared
+        },
+    )
+
+
+def program_hook_names(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> tuple[str, ...]:
+    """The hook name of every declared other program that has one (`agent-event --provider`):
+    a program whose hook is no profile descriptor's, since the profile keeps its own program's."""
+    built = provider_descriptors() if descriptors is None else descriptors
+    return tuple(
+        program.hook
+        for descriptor in built
+        if descriptor.programs is not None
+        for program in descriptor.programs.others
+        if program.hook is not None
+    )
 
 
 def agent_daemons(
@@ -870,22 +909,31 @@ def profile_reported_kinds(
 
 def adopt_templates(
     descriptors: tuple[ProviderDescriptor, ...] | None = None,
-) -> dict[ProfileId, str]:
-    """Each rollable profile's adopt template (DEC-115, DEC-122): what the rollover pass types
-    into a successor of that profile. A profile whose vertical declares none is absent."""
-    return {
-        descriptor.profile_id: descriptor.adopt_template
-        for descriptor in (provider_descriptors() if descriptors is None else descriptors)
-        if descriptor.adopt_template is not None
-    }
+) -> dict[ProfileId | str, str]:
+    """Each rollable program's adopt template (DEC-115, DEC-122): what the rollover pass types
+    into a successor running it. Keyed as a pane's controls are (`ProgramTable.controls_key`):
+    a profile's own program by the profile id, another program its alias may run by the string
+    `<profile>@<program>` (BL-154), which is no profile id. A reader compares keys as strings
+    (`str(ProfileId)` is its value). A program whose vertical declares none is absent."""
+    templates: dict[ProfileId | str, str] = {}
+    for descriptor in provider_descriptors() if descriptors is None else descriptors:
+        if descriptor.adopt_template is not None:
+            templates[descriptor.profile_id] = descriptor.adopt_template
+        for program in () if descriptor.programs is None else descriptor.programs.others:
+            if program.screens.adopt_template is not None:
+                key = f"{descriptor.profile_id}@{program.name}"
+                templates[key] = program.screens.adopt_template
+    return templates
 
 
 def profiles_that_roll_over(
     descriptors: tuple[ProviderDescriptor, ...] | None = None,
-) -> frozenset[ProfileId]:
-    """The profiles whose sessions may be rolled over (DEC-115): those whose vertical declares
-    an adopt template, because its agent runs a ported plan executor that writes handoff
-    envelopes. Derived from the templates, so the two can never disagree.
+) -> frozenset[ProfileId | str]:
+    """The programs whose sessions may be rolled over (DEC-115), keyed as `adopt_templates`:
+    those whose vertical declares an adopt template, because the program runs a ported plan
+    executor that writes handoff envelopes. Derived from the templates, so the two can never
+    disagree. A session is in it by the program its pane was read to run, never by its profile
+    alone: an unverified pane of a profile with several programs has no key and is never in it.
     """
     return frozenset(adopt_templates(descriptors))
 
@@ -1108,15 +1156,6 @@ def remote_control_defaults(
         if descriptor.remote_control_default is not None
     }
 
-
-#: How `doctor` names the usage-API source, in the API module's own words. Re-exported here
-#: because only the registry may import a provider's package (ARCH-04); the root reads it
-#: off this module as it reads everything else provider-shaped.
-CLAUDE_USAGE_API_DESCRIPTION = USAGE_API_DESCRIPTION
-OPENCODE_USAGE_API_DESCRIPTION = _OPENCODE_USAGE_API_DESCRIPTION
-
-#: The same for Cursor's opt-in source, in its own API module's words.
-CURSOR_USAGE_API_DESCRIPTION = _CURSOR_USAGE_API_DESCRIPTION
 
 #: Which program a live `cursor-agent` pane runs, legacy Cursor or Grok Build, read off its
 #: process (Stage 2). Re-exported for the composition root for the same reason (ARCH-04).

@@ -9,6 +9,7 @@ this user's, not a link, 1 byte to 32 KiB, and the agent is idle again. With no 
 from __future__ import annotations
 
 import os
+import sqlite3
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -30,7 +31,9 @@ from remote_agents.application.rollover import (
     NOTE_REQUEST,
     NOTE_UNWRITTEN,
     PREDECESSOR_NOT_IDLE,
+    STALE_NOTE_DETAIL,
     RolloverPass,
+    _typable,
 )
 from remote_agents.domain.models import (
     ProfileId,
@@ -85,6 +88,8 @@ class NoteRig:
     clock: list[datetime] = field(default_factory=lambda: [NOW])
     profile: ProfileId = CLAUDE
     label: str | None = None
+    working: Path | Exception | None = None
+    """Where the predecessor works (`SessionFolders.folder_for`); None as for no answer."""
     _pass: RolloverPass | None = None
 
     def __post_init__(self) -> None:
@@ -95,6 +100,11 @@ class NoteRig:
 
     async def enabled(self) -> bool:
         return self.switch
+
+    async def working_folder(self, session_id: SessionId, project_id: ProjectId) -> Path | None:
+        if isinstance(self.working, Exception):
+            raise self.working
+        return self.working if session_id == self.predecessor else None
 
     async def idle(self, session_id: SessionId) -> bool:
         return session_id not in self.not_idle
@@ -132,6 +142,7 @@ class NoteRig:
             notes=FileHandoffNotes(),
             sessions=self.list_sessions,
             handoff_root=lambda project: self.root if project == PROJECT else None,
+            working_folder=self.working_folder,
             enabled=self.enabled,
             idle=self.idle,
             launch=self.launch,
@@ -160,16 +171,16 @@ class NoteRig:
         (row,) = self.store._select("1 = 1", ())
         return row
 
-    def note_folder(self, rollover: Rollover) -> Path:
+    def note_folder(self, rollover: Rollover, base: Path | None = None) -> Path:
         """The rollover's own folder (OD-13): outside `.claude/`, which Claude asks before
         writing into (OD-12), and inside the session's folder, which Codex's sandbox writes."""
-        return self.root / f".remote-agents-note-{rollover.id}"
+        return (base or self.root) / f".remote-agents-note-{rollover.id}"
 
-    def note_path(self, rollover: Rollover) -> Path:
-        return self.note_folder(rollover) / "note.md"
+    def note_path(self, rollover: Rollover, base: Path | None = None) -> Path:
+        return self.note_folder(rollover, base) / "note.md"
 
-    def expected_request(self, rollover: Rollover) -> str:
-        return NOTE_REQUEST.format(path=self.note_path(rollover))
+    def expected_request(self, rollover: Rollover, base: Path | None = None) -> str:
+        return NOTE_REQUEST.format(path=self.note_path(rollover, base))
 
 
 @pytest.fixture
@@ -493,7 +504,32 @@ async def test_a_cancelled_note_rollover_of_a_note_only_profile_loses_its_note(
     assert not rig.note_folder(asked).exists()
 
 
-@pytest.mark.parametrize("name", ["tv`set", "tv\x1bset", "tv\nset"])
+_UNSAFE = [
+    "tv set",
+    "tv'set",
+    'tv"set',
+    "tv$set",
+    "tv\\set",
+    "tv;set",
+    "tv&set",
+    "tv|set",
+    "tv<set",
+    "tv>set",
+    "tv(set",
+    "tv)set",
+    "tv[set",
+    "tv]set",
+    "tv{set",
+    "tv}set",
+    "tv`set",
+    "tv\nset",
+    "tv\x1bset",
+    "tv\x7fset",
+    "tv\tset",
+]
+
+
+@pytest.mark.parametrize("name", _UNSAFE)
 async def test_a_root_whose_name_cannot_be_typed_safely_is_refused(
     tmp_path: Path, name: str
 ) -> None:
@@ -576,6 +612,7 @@ class SuccessorRig(NoteRig):
             limit_reset=self.limit_reset,
             sessions=self.list_sessions,
             handoff_root=lambda project: self.root if project == PROJECT else None,
+            working_folder=self.working_folder,
             enabled=self.enabled,
             idle=self.idle,
             launch=self.launch,
@@ -927,3 +964,229 @@ async def test_R7_a_note_successor_stopped_at_its_limit_waits_for_the_reset(
     await rig.run()
     row = await rig.row()
     assert row.state is RolloverState.FAILED and row.failure_code == "adoption-timeout"
+
+
+# -- the note's folder is where the session works (DEC-147 amended) ------------------------
+
+
+def _subfolder(rig: NoteRig) -> Path:
+    folder = rig.root / "apps" / "web"
+    folder.mkdir(parents=True)
+    rig.working = folder
+    return folder
+
+
+async def test_a_session_below_its_repository_s_top_gets_its_note_folder_there(
+    rig: NoteRig,
+) -> None:
+    """A project registered at a subfolder: Codex's sandbox writes only there, so a note
+    folder at the repository's top could never be written."""
+    folder = _subfolder(rig)
+    asked = await rig.press()
+
+    await rig.run()
+
+    assert rig.sends == [(rig.predecessor, rig.expected_request(asked, folder))]
+    made = rig.note_folder(asked, folder)
+    assert made.is_dir() and (made / ".gitignore").read_text() == "*\n"
+    assert made.stat().st_mode & 0o777 == 0o700
+    assert not rig.note_folder(asked).exists(), "nothing is made at the repository's top"
+
+
+async def test_a_note_in_the_working_folder_is_read_there(rig: NoteRig) -> None:
+    folder = _subfolder(rig)
+    asked = await rig.press()
+    await rig.run()
+    _write(rig.note_path(asked, folder), b"# Handoff\nDoing X; next Y.\n")
+
+    await rig.run()
+
+    assert (await rig.row()).state is RolloverState.HANDOFF_READY
+
+
+async def test_a_note_in_the_working_folder_is_removed_there_when_the_rollover_ends(
+    rig: NoteRig,
+) -> None:
+    folder = _subfolder(rig)
+    asked = await rig.press()
+    await rig.run()
+    _write(rig.note_path(asked, folder), b"half a note\n")
+    rig.not_idle.add(rig.predecessor)
+    rig.later(NOTE_PATIENCE)
+
+    await rig.run()
+
+    assert (await rig.row()).state is RolloverState.FAILED
+    assert not rig.note_folder(asked, folder).exists()
+
+
+@pytest.mark.parametrize(
+    "working",
+    [
+        "root",
+        None,
+        OSError("the folder lookup failed"),
+        KeyError("saved folder unavailable"),
+        RuntimeError("symlink loop"),
+        ValueError("embedded null byte"),
+        sqlite3.OperationalError("database is locked"),
+    ],
+)
+async def test_a_session_working_at_the_top_or_unknown_keeps_the_top(rig: NoteRig, working) -> None:
+    """A worktree session's folder is its own top; no recorded folder falls back to it."""
+    rig.working = rig.root if working == "root" else working
+    asked = await rig.press()
+
+    await rig.run()
+
+    assert rig.sends == [(rig.predecessor, rig.expected_request(asked))]
+
+
+async def test_a_working_folder_outside_the_root_is_not_used(rig: NoteRig, tmp_path: Path) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    rig.working = elsewhere
+    asked = await rig.press()
+
+    await rig.run()
+
+    assert rig.sends == [(rig.predecessor, rig.expected_request(asked))]
+    assert not rig.note_folder(asked, elsewhere).exists()
+
+
+async def test_a_working_folder_that_is_a_link_out_of_the_root_is_not_used(
+    rig: NoteRig, tmp_path: Path
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    link = rig.root / "linked"
+    link.symlink_to(elsewhere)
+    rig.working = link
+    asked = await rig.press()
+
+    await rig.run()
+
+    assert rig.sends == [(rig.predecessor, rig.expected_request(asked))]
+    assert not (elsewhere / f".remote-agents-note-{asked.id}").exists()
+
+
+async def test_the_successor_is_typed_the_note_in_the_working_folder(
+    successor_rig: SuccessorRig,
+) -> None:
+    rig = successor_rig
+    folder = _subfolder(rig)
+    asked = await rig.press()
+    await rig.run()
+    _write(rig.note_path(asked, folder), b"# Handoff\nDoing X; next Y.\n")
+    await rig.run()
+
+    await rig.run()
+
+    assert rig.sends[-1] == (
+        rig.successor,
+        NOTE_FIRST_MESSAGE.format(path=rig.note_path(asked, folder)),
+    )
+
+
+# -- only a plainly named folder is typed (Task 2.3) ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/home/owner/tv-set/.remote-agents-note-x/note.md",
+        "/srv/a_b/c.d/e+f/g@h/~i/0123",
+        "/home/owner/café/Привет/日本",
+        "/" + "a" * 511,
+    ],
+)
+def test_a_plain_path_is_typable(path: str) -> None:
+    assert _typable(path)
+
+
+@pytest.mark.parametrize("name", _UNSAFE)
+def test_a_path_holding_a_shell_or_control_character_is_not_typable(name: str) -> None:
+    assert not _typable(f"/home/owner/{name}/note.md")
+
+
+def test_a_path_past_512_characters_is_not_typable() -> None:
+    assert not _typable("/" + "a" * 512)
+
+
+async def test_only_a_note_found_too_late_is_told_by_the_stale_note_words(rig: NoteRig) -> None:
+    """The notice tells the two stale cases apart by the detail the pass stores: a note found
+    past its patience starts with `STALE_NOTE_DETAIL`; a press too old to type does not."""
+    asked = await rig.press()
+    await rig.run()
+    _write(rig.note_path(asked), b"# Handoff\nDoing X.\n")
+    rig.later(NOTE_PATIENCE)
+    await rig.run()
+
+    assert (await rig.row()).failure_detail.startswith(STALE_NOTE_DETAIL)
+
+
+async def test_a_press_too_old_to_type_is_not_told_as_a_stale_note(tmp_path: Path) -> None:
+    root = tmp_path / "tv-set"
+    root.mkdir()
+    rig = NoteRig(SQLiteRolloverStore(open_database(tmp_path / "sessions.sqlite3")), root)
+    await rig.press()
+    rig.later(NOT_IDLE_PATIENCE)
+    await rig.run()
+
+    row = await rig.row()
+    assert row.failure_code == "request-stale"
+    assert not (row.failure_detail or "").startswith(STALE_NOTE_DETAIL)
+
+
+@pytest.mark.parametrize("later", [None, OSError("the folder lookup failed"), "root"])
+async def test_the_folder_recorded_at_the_request_holds_for_every_later_step(
+    successor_rig: SuccessorRig, later
+) -> None:
+    """Where the session works may change, or stop answering, once its note was asked for: the
+    note is still read, named to the successor and cleaned where it was asked to be written."""
+    rig = successor_rig
+    folder = _subfolder(rig)
+    asked = await rig.press()
+    await rig.run()
+    assert rig.sends == [(rig.predecessor, rig.expected_request(asked, folder))]
+    rig.working = rig.root if later == "root" else later
+    _write(rig.note_path(asked, folder), b"# Handoff\nDoing X; next Y.\n")
+
+    await rig.run()
+    assert (await rig.row()).state is RolloverState.HANDOFF_READY
+    await rig.run()
+
+    assert rig.sends[-1] == (
+        rig.successor,
+        NOTE_FIRST_MESSAGE.format(path=rig.note_path(asked, folder)),
+    )
+    assert not rig.note_folder(asked).exists()
+
+
+async def test_a_note_folder_left_after_the_lookup_changed_is_still_cleaned(rig: NoteRig) -> None:
+    folder = _subfolder(rig)
+    asked = await rig.press()
+    await rig.run()
+    _write(rig.note_path(asked, folder), b"half a note\n")
+    rig.working = OSError("the folder lookup failed")
+    rig.not_idle.add(rig.predecessor)
+    rig.later(NOTE_PATIENCE)
+
+    await rig.run()
+
+    assert (await rig.row()).state is RolloverState.FAILED
+    assert not rig.note_folder(asked, folder).exists()
+
+
+async def test_the_note_folder_is_recorded_once_before_it_is_made(rig: NoteRig) -> None:
+    from remote_agents.ports.rollover_store import NOTE_ASKED, NOTE_FOLDER
+
+    folder = _subfolder(rig)
+    asked = await rig.press()
+
+    await rig.run(passes=3)
+
+    details = [e.detail for e in await rig.store.events(asked.id)]
+    recorded = [d for d in details if (d or "").startswith(NOTE_FOLDER)]
+    assert recorded == [f"{NOTE_FOLDER}{folder.resolve()}"]
+    assert details.index(recorded[0]) < details.index(NOTE_ASKED)

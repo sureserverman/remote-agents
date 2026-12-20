@@ -1354,6 +1354,11 @@ class ConsoleComposer:
                 await self._console.zoom_console_pane(pane_id, wanted=False)
                 await self._console.write_console_option(PANES_HIDDEN_OPTION, "")
                 await self._slide(pane_id, width, _projects_width(window))
+                # The column's rows, as a resize hook would have set them: the hooks skip a
+                # folded console, so a terminal resized meanwhile left the rows as tmux rescaled
+                # them (BL-148). The limits pane re-fits its own height on the resize this makes.
+                # As the hooks do on every resize, rows the owner dragged by hand go back too.
+                await self._normalize()
         except ConsoleBusy:
             _LOG.debug("another writer holds the console; this unfold is dropped")
         except Exception:

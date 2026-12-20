@@ -438,3 +438,80 @@ def test_a_pane_that_cannot_be_checked_keeps_the_message_waiting(world, waiting)
 
     assert (result.outcome, result.reason) == (RelayOutcome.QUEUED, PromptReason.DIALOG)
     assert world.relay.pending(session) is not None
+
+
+class _ScreenTerminal(FakeTerminal):
+    """A terminal whose screen reads idle or not, as the test says."""
+
+    def __init__(self, idle: bool) -> None:
+        super().__init__()
+        self.idle = idle
+
+    async def pane_idle(self, session_id):
+        return self.idle
+
+
+def _server_world(world, answer, *, screen_idle: bool = True) -> PromptRelay:
+    async def turn_running(session_id):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    world.terminal = _ScreenTerminal(screen_idle)
+    return PromptRelay(
+        world.terminal,
+        world.queue,
+        world.sessions,
+        queues_for=lambda profile: str(profile) in _QUEUES,
+        turn_running=turn_running,
+    )
+
+
+def test_a_message_is_not_typed_while_the_server_says_a_turn_runs(world) -> None:
+    """BL-166 (1): the screen reads idle, the provider's control says a turn runs. Nothing is
+    typed; the message is queued for the turn's "finished", as for a busy screen."""
+    session = world.session()
+    relay = _server_world(world, True)
+
+    result = asyncio.run(relay.submit(session, "hello"))
+
+    assert world.terminal.prompts == []
+    assert (result.outcome, result.reason) == (RelayOutcome.QUEUED, PromptReason.BUSY)
+
+
+def test_a_screen_that_does_not_read_idle_keeps_its_own_refusal(world) -> None:
+    """A server says "running" while an answer is pending too: the screen's DIALOG is the more
+    specific word, and it is the one the owner is told."""
+    session = world.session()
+    relay = _server_world(world, True, screen_idle=False)
+    world.terminal.prompt_deliveries.append(
+        PromptDelivery(PromptOutcome.REFUSED, PromptReason.DIALOG)
+    )
+
+    result = asyncio.run(relay.submit(session, "hello"))
+
+    assert result.reason is PromptReason.DIALOG
+
+
+def test_a_queued_message_is_not_released_while_the_server_says_a_turn_runs(world) -> None:
+    session = world.session()
+    world.queue.queue(str(session), "waiting")
+    relay = _server_world(world, True)
+
+    result = asyncio.run(relay.retry(session))
+
+    assert world.terminal.prompts == []
+    assert result.outcome is RelayOutcome.QUEUED
+    assert world.relay.pending(session).text == "waiting"
+
+
+@pytest.mark.parametrize("answer", [None, False, OSError("the server went away")])
+def test_the_screen_decides_when_the_server_has_no_running_answer(world, answer) -> None:
+    session = world.session()
+    relay = _server_world(world, answer)
+    world.terminal.prompt_deliveries.append(_SENT)
+
+    result = asyncio.run(relay.submit(session, "hello"))
+
+    assert world.terminal.prompts == [(session, "hello")]
+    assert result.outcome is RelayOutcome.SENT

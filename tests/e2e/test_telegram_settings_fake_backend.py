@@ -170,12 +170,13 @@ async def test_three_presses_of_the_claude_row_walk_the_cycle_and_come_home() ->
 
 
 async def test_the_codex_row_hands_the_owner_to_the_host_screen_it_already_had() -> None:
-    """Two presses after the row, because the host screen confirms before it acts.
+    """One press after the row: the host screen's direction acts on its press (DEC-169), and
+    its caution is on the screen before it.
 
-    Nothing here is new behaviour: the row is a door, and what is behind it is the shipped
-    `/remote` screen with its own directions and its own caution (DEC-071 keeps the two
-    vocabularies apart). What this pins is that the door opens onto that screen rather than
-    onto a second toggle minted for Settings.
+    The row is a door, and what is behind it is the shipped `/remote` screen with its own
+    directions and its own caution (DEC-071 keeps the two vocabularies apart). What this pins
+    is that the door opens onto that screen rather than onto a second toggle minted for
+    Settings.
     """
     claude = FakeClaudeDefault(RemoteControlDefault.ON)
     codex = FakeHostRemoteControl(HostConnection.DISABLED)
@@ -188,8 +189,8 @@ async def test_the_codex_row_hands_the_owner_to_the_host_screen_it_already_had()
     codex_row = _row(chat.messages[anchor], HOST_REMOTE_CONTROL_TITLE)
     await boundary.callback(chat.press(codex_row), None)
     assert ON in _labels(chat.messages[anchor]), _labels(chat.messages[anchor])
-    await boundary.callback(chat.press(_button(chat.messages[anchor], ON)), None)
-    assert codex.calls.count("set_state:active") == 0, "the direction press asks first"
+    assert "daemon restarts" in chat.messages[anchor].text, "the caution precedes the press"
+    assert codex.calls.count("set_state:active") == 0, "opening the screen acts on nothing"
     await boundary.callback(chat.press(_button(chat.messages[anchor], ON)), None)
 
     assert codex.connection is HostConnection.CONNECTED
@@ -480,20 +481,28 @@ async def test_each_declared_limits_switch_is_one_row_with_its_vertical_s_words(
 async def test_every_settings_row_mints_the_action_it_minted_before() -> None:
     """The strings v0.84.2 minted, read off its source (Stage 3 premise 2). A token is
     answered by its action string, so a row minting another one leaves every Settings message
-    already on the owner's phone with a button that answers "no longer available"."""
+    already on the owner's phone with a button that answers "no longer available". Since
+    DEC-169 a row that is off mints the write to on where it minted its question; the
+    question's `ask` string is still answered (the next test), and no row mints it now."""
     boundary, _switches, _ = _declared_bot()
     limits = _minted(boundary, await boundary.settings.limits())
     remote = _minted(boundary, await boundary.settings.remote())
 
     assert ("settings.limits_source", "claude") in limits
-    assert ("settings.cursor_limits.ask", "cursor") in limits
-    assert ("settings.opencode_limits.ask", "opencode") in limits
+    assert ("settings.cursor_limits.set", "usage-api") in limits
+    assert ("settings.opencode_limits.set", "usage-api") in limits
+    assert not [action for action, _ in limits if action.endswith(".ask")], limits
     assert ("settings.claude", "claude") in remote
 
     turned_on, _switches, _ = _declared_bot(cursor="usage-api", opencode="usage-api")
     on = _minted(turned_on, await turned_on.settings.limits())
     assert ("settings.cursor_limits.set", "off") in on
-    assert ("settings.opencode_limits.set", "off") in on
+    # OpenCode's third value since 0.86.0 (DEC-170): the same action, the next value.
+    assert ("settings.opencode_limits.set", "ollama-cloud") in on
+
+    third, _switches, _ = _declared_bot(opencode="ollama-cloud")
+    last = _minted(third, await third.settings.limits())
+    assert ("settings.opencode_limits.set", "off") in last
 
 
 async def test_a_token_minted_by_the_old_code_still_does_what_it_did() -> None:
@@ -515,7 +524,10 @@ async def test_a_token_minted_by_the_old_code_still_does_what_it_did() -> None:
 
     for name, title in (("cursor", "Cursor limits"), ("opencode", "OpenCode limits")):
         asked = await press(f"settings.{name}_limits.ask", name)
-        assert "<b>" in asked["text"] and switches[name].writes == [], asked["text"]
+        # The question is gone (DEC-169): the old button shows the group and writes nothing.
+        shown = [b.text for row in asked["reply_markup"].inline_keyboard for b in row]
+        assert any(title in label for label in shown), shown
+        assert switches[name].writes == [], name
         await press(f"settings.{name}_limits.set", "usage-api")
         assert switches[name].writes == ["usage-api"], name
         landed = await press(f"settings.{name}_limits.set", "off")
@@ -536,17 +548,19 @@ async def test_one_handler_serves_every_limits_row_told_apart_by_its_profile() -
     assert switches["claude"].writes == [] and switches["opencode"].writes == []
 
 
-async def test_cursor_and_opencode_still_ask_before_turning_on() -> None:
+async def test_cursor_and_opencode_turn_on_with_one_press() -> None:
+    """No switch asks first (DEC-169): the drawn row's press writes usage-api, once."""
     from remote_agents.adapters.agents.registry import provider_descriptors
 
     boundary, switches, _ = _declared_bot()
     specs = {str(d.profile_id): d.limits_source for d in provider_descriptors()}
-    for name, profile in (("cursor", "cursor-agent"), ("opencode", "opencode")):
+    for number, (name, profile) in enumerate(
+        (("cursor", "cursor-agent"), ("opencode", "opencode")), start=1
+    ):
         spec = specs[profile]
         screen = await boundary.settings.limits()
         token = _drawn_row(screen, spec.title)
+        boundary.callbacks.bind_pending(11, number)
         state = boundary.callbacks.reread(token, owner_id=7, chat_id=11)
-        asked = await boundary._reply_for(state.action, state.entity_id, token=token, message_id=0)
-        question = spec.confirm_question.partition("\n")[0]
-        assert question in asked["text"], asked["text"]
-        assert switches[name].writes == []
+        await boundary._reply_for(state.action, state.entity_id, token=token, message_id=number)
+        assert switches[name].writes == ["usage-api"], name

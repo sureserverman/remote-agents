@@ -55,10 +55,9 @@ from remote_agents.adapters.tmux.trust import (
     trust_cursor_on,
 )
 from remote_agents.domain.cli_generation import (
-    GENERATIONAL_PROFILES,
     CliGeneration,
-    controls_key,
-    controls_keys,
+    ProgramTable,
+    declared_programs,
 )
 from remote_agents.domain.conversations import ProviderConversationId
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
@@ -397,11 +396,19 @@ class TmuxTerminal:
         clock: Callable[[], float] = time.monotonic,
         folder_for: SessionFolderLookup | None = None,
         generation_of: Callable[[SessionId], Awaitable[CliGeneration | None]] | None = None,
+        programs: ProgramTable | None = None,
     ) -> None:
-        # Which program a `cursor-agent` pane was verified to run (Stage 2): its controls are
-        # looked up by it (`domain.cli_generation.controls_key`), and an unverified pane gets
-        # none. None only where nothing is bound -- every pane then reads as it did before the
-        # channel switch existed. Both production compositions pass one.
+        # Which profiles' aliases may run more than one program, and the controls key of each
+        # (BL-154): the verticals' declarations, folded by the registry and handed down like
+        # `composers`. None reads the table a composition root declared, and raises if none has
+        # (`ProgramsUndeclared`): an empty table would type the profile's own keys into a pane
+        # of its other program (BL-151).
+        self._programs = declared_programs() if programs is None else programs
+        # Which program a pane of a profile that runs several was verified to run (Stage 2):
+        # its controls are looked up by it (`ProgramTable.controls_key`), and an unverified
+        # pane gets none. None leaves every such pane unverified (BL-151); a one-program
+        # profile reads with its own controls either way. Every production composition passes
+        # one.
         self._generation_of = generation_of
         # Which profiles can be asked the folder-trust question, and the dialog to read each
         # one with. **Injected, not imported**: this is an adapter, the answer is a provider
@@ -937,7 +944,7 @@ class TmuxTerminal:
         return any(
             (descriptor := self._composers.get(key)) is not None
             and owner_dialog(capture, descriptor) is not None
-            for key in controls_keys(profile_id)
+            for key in self._programs.controls_keys(profile_id)
         )
 
     def _shows_other_program(self, profile_id: ProfileId, key: str, capture: str) -> bool:
@@ -953,20 +960,26 @@ class TmuxTerminal:
             (descriptor := self._composers.get(other)) is not None
             and descriptor.composer is not None
             and classify(capture, descriptor) is not PaneState.UNKNOWN
-            for other in controls_keys(profile_id)
+            for other in self._programs.controls_keys(profile_id)
             if other != key
         )
 
     async def _controls_key(self, session_id: SessionId, profile_id: ProfileId) -> str | None:
-        """The controls this pane is typed into with, or None for none (`controls_key`)."""
-        if str(profile_id) not in GENERATIONAL_PROFILES or self._generation_of is None:
+        """The controls this pane is typed into with, or None for none (`controls_key`).
+
+        A profile that runs several programs, on a terminal composed with no lookup, is None:
+        nothing says which program the pane runs, so it is unverified (BL-151), not legacy.
+        """
+        if not self._programs.runs_several(profile_id):
             return str(profile_id)
+        if self._generation_of is None:
+            return None
         try:
             generation = await self._generation_of(session_id)
         except Exception:
             _LOG.exception("could not read which program %s runs", session_id)
             return None
-        return controls_key(profile_id, generation)
+        return self._programs.controls_key(profile_id, generation)
 
     async def _screens(
         self, session_id: SessionId, profile_id: ProfileId | None
@@ -1029,7 +1042,7 @@ class TmuxTerminal:
             classify_trust_capture(capture, dialog) is TrustState.AWAITING
             # Each program the profile may run: a look, never a licence to type. The keys go
             # only with the pane's own verified dialog (`_dialog`).
-            for key in controls_keys(profile_id)
+            for key in self._programs.controls_keys(profile_id)
             if (dialog := self._trust_dialogs.get(key)) is not None
         )
 
@@ -1301,8 +1314,9 @@ class TmuxTerminal:
         so the owner's next step is plain: wait for the turn, or deal with the screen.
 
         The agent's word that its turn ended (`turn_ended_at`, R8) is not read here: this stop
-        still needs a composer the screen reads idle. No such profile rolls over today (none
-        names an adopt template), so the rollover's stop never comes this way.
+        still needs a composer the screen reads idle. A Grok predecessor's rollover stop comes
+        this way (backlog-sweep Task 3.2 gave Grok an adopt line): it waits for the screen to
+        read idle, and a busy one is refused `not_idle` like any other.
         """
         assert descriptor.composer is not None and descriptor.composer.exit_confirm is not None
         notice = re.compile(descriptor.composer.exit_confirm, re.MULTILINE)
@@ -2076,8 +2090,8 @@ class TmuxTerminal:
         """Report what this pane says about Remote Control, without typing at it.
 
         The same capture-and-classify `remote_control` performs before it acts, with the keys
-        left out -- which is what lets one button ask the owner "Remote Control is on. Turn it
-        off?" instead of offering a pair and letting half of it be a no-op.
+        left out -- which is what lets one button flip the pane the way it was read, instead of
+        offering a pair and letting half of it be a no-op.
 
         **The guard is duplicated from `remote_control` rather than shared, deliberately.**
         Both methods refuse anything that is not a live exact managed Claude pane, but they

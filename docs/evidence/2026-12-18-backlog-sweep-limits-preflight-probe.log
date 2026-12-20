@@ -1,0 +1,42 @@
+# Sub-plan 2 (Limits) Preflight probe output, 2026-12-18
+# plan: /mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-18-backlog-sweep-sub-02-limits-plan.md
+# baseline run at 6fe48ac1; the quick probes re-run at the Stage 1 gate, 30284821
+
+$ git branch --show-current; git log --oneline -1 -- tests/architecture/test_only_a_stop_is_confirmed.py
+backlog-sweep
+16d288fc Stage 3 Task 3.2: nothing but a force stop is left to ask
+
+$ command -v uv tmux && uv run --locked ruff --version
+/home/user/.local/bin/uv
+/usr/bin/tmux
+ruff 0.15.22
+
+$ uv lock --check && .venv/bin/python -c "import remote_agents; print(remote_agents.__file__)"
+Resolved 67 packages in 1ms
+/home/user/dev/infra/remote-agents/.claude/worktrees/backlog-sweep/src/remote_agents/__init__.py
+
+$ python3 -I -c "...print(sorted(d['ollama-cloud']))"   # field names only
+['key', 'type']
+
+$ free -g   # swap full, so -n 3
+               total        used        free      shared  buff/cache   available
+Mem:              30          26           0           0           4           4
+Swap:              7           7           0
+
+$ owner-decision.py match --at preflight (applies lines, as printed at Preflight; re-run at the gate it refuses: the run state is past preflight)
+applies OD-2  (2026-12-18-backlog-sweep-master-plan.md:119)
+applies OD-24  (2026-12-18-backlog-sweep-master-plan.md:141)
+
+$ gate selector probe: pytest --collect-only -q
+tests/integration/test_limits_source_setting.py: 42 tests collected in 0.04s
+tests/frontend_contract/test_provider_settings_surfaces.py: 6 tests collected in 0.41s
+tests/integration/test_composition_lifecycle.py: 48 tests collected in 0.10s
+tests/frontend_contract/test_limits_parity.py: 140 tests collected in 0.13s
+tests/live/test_provider_settings_live.py: 1 test collected in 0.02s
+tests/unit/adapters/agents/opencode/test_ollama_usage.py: created by Task 2.3
+
+$ baseline: stage-scope command at -n 3, alone on the host (6fe48ac1)
+8462 passed, 53 skipped, 23 warnings in 334.67s (0:05:34)
+exit=0 secs=336 head=6fe48ac1
+
+review-scope: standard; dispatch roster 0 of 15 tasks; Review: skip annotations at 6fe48ac1 — 0 tasks

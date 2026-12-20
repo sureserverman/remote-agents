@@ -28,6 +28,7 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
+from remote_agents.ports.agent_control import guarded_send
 from remote_agents.ports.agent_server import ServerHold
 from remote_agents.ports.schedules import Once, Repeat, Schedule
 from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptReason
@@ -68,6 +69,13 @@ class Rig:
     clock: list[datetime] = field(default_factory=list)
     ready: object | None = None
     """What the pass waits on before it types, when a test hands one in."""
+    server: object = False
+    """What the new session's provider control answers to "is a turn running" (BL-166)."""
+
+    async def turn_running(self, session_id: SessionId) -> bool | None:
+        if isinstance(self.server, Exception):
+            raise self.server
+        return self.server  # type: ignore[return-value]
 
     async def launch(self, command: LaunchCommand):
         self.launches.append(command)
@@ -106,7 +114,8 @@ class Rig:
         return SchedulePass(
             store,
             launch=self.launch,
-            send=self.send,
+            # As the composition wires it (BL-166): the provider's word on a running turn.
+            send=guarded_send(self.send, self.turn_running),
             ready=self.ready,
             limit_stopped=self.limit_stopped,
             working=self.is_working,
@@ -730,4 +739,24 @@ async def test_an_unbound_session_owed_no_permissions_is_still_typed_its_prompt(
     (report,) = await _run(store, rig, FIRE)
 
     assert report.outcome is FireOutcome.STARTED
+    assert len(rig.sends) == 1
+
+
+async def test_a_first_prompt_is_not_typed_while_the_server_says_a_turn_runs() -> None:
+    """BL-166 (1): the screen would take the prompt, the provider's control says a turn runs.
+    Nothing is typed; the prompt waits like a booting agent's and is then given up."""
+    store, rig = MemoryScheduleStore(_schedule()), Rig(server=True)
+
+    (report,) = await _run(store, rig, FIRE + timedelta(seconds=20))
+
+    assert rig.sends == []
+    assert report.reason == "not_ready"
+
+
+@pytest.mark.parametrize("answer", [None, OSError("the server went away")])
+async def test_a_first_prompt_is_typed_when_the_server_cannot_say(answer) -> None:
+    store, rig = MemoryScheduleStore(_schedule()), Rig(server=answer)
+
+    await _run(store, rig, FIRE + timedelta(seconds=20))
+
     assert len(rig.sends) == 1

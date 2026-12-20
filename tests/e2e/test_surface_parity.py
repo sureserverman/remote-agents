@@ -34,7 +34,6 @@ from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens.confirm import (
     HostPairingCodeModal,
-    HostRemoteControlConfirmModal,
 )
 from remote_agents.adapters.tui.screens.dashboard import HOST_REMOTE_CONTROL_KEY
 from remote_agents.application.commands import (
@@ -315,13 +314,10 @@ async def _probe_force(app, launcher, pilot) -> None:
 async def _probe_remote_control(app, launcher, pilot) -> None:
     await _open_detail(app, launcher, pilot)
     # One row, named for its subject rather than for a direction: the terminal reads the pane
-    # in the confirmation and resolves the direction there, exactly as the bot does.
-    asking = asyncio.create_task(_choose(app, pilot, "remote-control"))
-    await pilot.pause()
-    await _settle_position(app, pilot, "REMOTE_CONTROL_MODAL")
-    await pilot.press("down")
-    await pilot.press("enter")
-    await asyncio.wait_for(asking, timeout=5)
+    # at the press and resolves the direction there, exactly as the bot does. One press acts
+    # (DEC-169), so the probe selects and does not answer anything.
+    await _choose(app, pilot, "remote-control")
+    await _settle_position(app, pilot, "SESSION_DETAIL")
     assert any(isinstance(item, RemoteControlCommand) for item in launcher.issued)
 
 
@@ -347,7 +343,8 @@ async def _probe_resume(app, launcher, pilot) -> None:
 
 
 async def _probe_host_remote_control(app, launcher, pilot) -> None:
-    """The host toggle: the reading is drawn, and the real key reaches a confirmation.
+    """The host toggle: the reading is drawn, the real key opens its row, and one press on the
+    row acts once (DEC-169).
 
     Driven from the dashboard rather than a session detail, because its subject is the
     machine -- there is no row to open first, which is the structural difference from
@@ -357,7 +354,8 @@ async def _probe_host_remote_control(app, launcher, pilot) -> None:
     `host_directions_offered(a status it built itself)`, which is the "ask the surface what it
     would do" shape this file exists to avoid: deleting the binding, or stopping
     `action_host_remote_control` from posting, left it green. This one goes through the
-    binding to a real modal, which is what "losing one names itself in the failure" means.
+    binding to the daemon's own command, which is what "losing one names itself in the
+    failure" means.
     """
     del launcher
     await pilot.pause()
@@ -366,30 +364,38 @@ async def _probe_host_remote_control(app, launcher, pilot) -> None:
     header = status(app)
     assert re.search(r"codex \S", header), header
 
-    pressing = asyncio.create_task(pilot.press(HOST_REMOTE_CONTROL_KEY))
-    dismissing = None
+    connection = _HOST_CONTROL.connection
+    before = [call for call in _HOST_CONTROL.calls if call.startswith("set_state")]
+    from remote_agents.adapters.tui.screens.settings import SettingsScreen
+
+    await asyncio.wait_for(pilot.press(HOST_REMOTE_CONTROL_KEY), timeout=10)
     try:
         for _ in range(200):
             await pilot.pause()
-            if isinstance(app.screen, HostRemoteControlConfirmModal):
+            if isinstance(app.screen, SettingsScreen):
                 break
-        assert isinstance(app.screen, HostRemoteControlConfirmModal), (
-            "the host toggle key reached no confirmation"
+        assert isinstance(app.screen, SettingsScreen), "the key did not open its row"
+        await app.workers.wait_for_complete()
+        assert not [c for c in _HOST_CONTROL.calls if c.startswith("set_state")][len(before) :], (
+            "the key acted before its row was shown"
         )
-        dismissing = asyncio.create_task(pilot.press("escape"))
+        pressing = asyncio.create_task(pilot.press("enter"))
         for _ in range(200):
             await pilot.pause()
-            if not isinstance(app.screen, HostRemoteControlConfirmModal):
+            if len([c for c in _HOST_CONTROL.calls if c.startswith("set_state")]) > len(before):
                 break
-        await asyncio.wait_for(asyncio.gather(pressing, dismissing), timeout=10)
+        await asyncio.wait_for(pressing, timeout=10)
+        acted = [c for c in _HOST_CONTROL.calls if c.startswith("set_state")][len(before) :]
+        assert len(acted) == 1, f"the host row's press acted {len(acted)} times, not once"
     finally:
-        for task in (pressing, dismissing):
-            if task is not None:
-                task.cancel()
-        await asyncio.gather(
-            *(task for task in (pressing, dismissing) if task is not None),
-            return_exceptions=True,
-        )
+        # The press changed the shared fake's machine; the probes after this one read it.
+        _HOST_CONTROL.connection = connection
+        if isinstance(app.screen, SettingsScreen):
+            await pilot.press("escape")
+            for _ in range(200):
+                await pilot.pause()
+                if not isinstance(app.screen, SettingsScreen):
+                    break
 
 
 async def _probe_host_pairing(app, launcher, pilot) -> None:
@@ -474,20 +480,24 @@ def test_the_parity_claim_names_every_capability_the_plan_enumerated() -> None:
     assert set(CAPABILITIES) == expected
 
 
-async def test_fresh_confirmation_names_the_same_source_folder_and_permissions(tmp_path):
+async def test_fresh_result_names_the_same_source_folder_and_permissions(tmp_path):
+    """Fresh acts on its press (DEC-169); both surfaces' results carry the same facts."""
     from dataclasses import replace
     from unittest.mock import AsyncMock
 
     from fake_telegram import FakeChat
     from test_telegram_fake_backend import _button
+    from tui_feedback import announcements
 
     from remote_agents.adapters.telegram.service import build_private_bot
+    from remote_agents.application.session_folders import FreshTarget
     from remote_agents.domain.profiles import PermissionPreset
     from remote_agents.ports.terminal import TerminalObservation
 
     base, sessions = _app()
     source = sessions.record
-    sessions.fresh_folder = AsyncMock(return_value=tmp_path)
+    sessions.fresh_target = AsyncMock(return_value=FreshTarget(tmp_path))
+    sessions.fresh_successor = AsyncMock(side_effect=ValueError("stopped for the test"))
     sessions.continuation_permissions = AsyncMock(return_value=PermissionPreset.ASK)
     sessions.inspect = AsyncMock(
         return_value=TerminalObservation(
@@ -505,17 +515,20 @@ async def test_fresh_confirmation_names_the_same_source_folder_and_permissions(t
             console_present_overlay=AsyncMock(return_value=source.session_id),
         )
     )
+    app.replace_with_fresh = AsyncMock()
     async with app.run_test() as pilot:
         await pilot.press("f6")
-        await _settle_position(app, pilot, "FRESH_SESSION_CONFIRM")
-        local = app.screen._question
-        await pilot.press("escape")
-        await pilot.pause()
+        for _ in range(20):
+            await pilot.pause()
+            if app.replace_with_fresh.await_count:
+                break
+        local = " ".join(announcements(app))
+    app.replace_with_fresh.assert_awaited_once()
     bot = build_private_bot(7, 11, backend=base.services.backend)
     chat = FakeChat()
     await bot.sessions_command(chat.message_update("/sessions"), None)
     anchor = bot.view.anchor()
-    for label in ("existing · Claude · regular · #1", "Fresh session…"):
+    for label in ("existing · Claude · regular · #1", "Fresh session"):
         await bot.callback(chat.press(_button(chat.messages[anchor], label)), None)
     for value in ("#1", str(tmp_path), "claude", "ask"):
         assert value in local.lower() and value in chat.messages[anchor].text.lower()

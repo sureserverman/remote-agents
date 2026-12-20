@@ -545,6 +545,49 @@ async def test_the_header_carries_claude_then_codex_beside_the_count() -> None:
         assert header.index("claude") < header.index("codex")
 
 
+async def test_a_cut_header_still_takes_the_new_remote_control_word_at_once() -> None:
+    """BL-149 item 2: at 40x24 the counts are cut with an ellipsis, and a toggle still moves
+    the header's words before the next sessions poll (red if the redraw still compares the
+    shown text with the uncut counts)."""
+    port = _FakeClaudeDefault(RemoteControlDefault.OFF)
+    app = RemoteAgentsTui(_context(claude_default=port))
+    async with app.run_test(size=(40, 24)) as pilot:
+        await pilot.pause()
+        assert isinstance(app.screen, DashboardScreen)
+        header = _header(app)
+        assert "…" in header and not header.startswith("No sessions are running."), header
+        # The title goes first when the line is short; the provider words stay.
+        assert re.search(r"\bclaude off\b", header), header
+
+        port.value = RemoteControlDefault.ON
+        await app.screen._reload_limits()
+        await pilot.pause()
+
+        assert re.search(r"\bclaude on\b", _header(app)), _header(app)
+
+
+@pytest.mark.parametrize("size", [(40, 24), (100, 30)])
+async def test_a_sentence_on_the_status_line_is_never_overwritten_by_the_words(
+    size: tuple[int, int],
+) -> None:
+    """A refusal or a failure's next step stays until the owner has read it: a fresh Remote
+    Control word redraws the header only while the header is what the line shows."""
+    port = _FakeClaudeDefault(RemoteControlDefault.OFF)
+    app = RemoteAgentsTui(_context(claude_default=port))
+    async with app.run_test(size=size) as pilot:
+        await pilot.pause()
+        screen = app.screen
+        assert isinstance(screen, DashboardScreen)
+        screen.set_status("Refused: nothing to stop.", severity="warning")
+        await pilot.pause()
+
+        port.value = RemoteControlDefault.ON
+        await screen._reload_limits()
+        await pilot.pause()
+
+        assert _header(app).startswith("Refused: nothing to stop."), _header(app)
+
+
 async def test_the_limits_region_carries_no_remote_control_line() -> None:
     """Both lines left the region (R15): nothing in it names Remote Control on either surface."""
     app = RemoteAgentsTui(_context(claude_default=_FakeClaudeDefault(RemoteControlDefault.ON)))
@@ -1252,3 +1295,80 @@ def test_a_cursor_row_fills_the_pace_column_from_its_cursor_pool(width: int) -> 
     # the same Cursor row unpaced.
     unpaced = (*_readme_rows(), _cursor_row(29, 2, resets_in="25d"))
     assert [header, claude, codex] == [c.plain for c in limit_rows_content(unpaced, width)][:3]
+
+
+# --- a wide, short region keeps the wide table (BL-149 item 4) ---------------------------------
+
+
+async def _drawn_at(
+    size: tuple[int, int], *, from_size: tuple[int, int] | None = None
+) -> list[str]:
+    """The dashboard's limits lines for two reading agents, on a host offering all four:
+    launched at `size`, or launched at `from_size` and then resized to `size`."""
+    from remote_agents.ports.agent_usage import ResetGrant, ResetInventory
+
+    later = datetime.now(UTC) + timedelta(days=3)
+    inventory = ResetInventory(
+        datetime.now(UTC), "fixture", 1, (ResetGrant("Full reset", 1, later, True),), True
+    )
+
+    def windows(week: float) -> tuple[UsageWindow, ...]:
+        return (UsageWindow("5h", 4.0, resets_at=later), UsageWindow("week", week, resets_at=later))
+
+    async def read() -> tuple[AgentLimits, ...]:
+        return (
+            AgentLimits(ProfileId("claude"), windows(49.0), inventory=inventory),
+            AgentLimits(ProfileId("codex"), windows(61.0), inventory=inventory),
+        )
+
+    agents = tuple(
+        ProfileAvailability(name, True) for name in ("claude", "codex", "opencode", "cursor-agent")
+    )
+    app = RemoteAgentsTui(replace(_context(limits=read), profiles=agents))
+    async with app.run_test(size=from_size or size) as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        if from_size is not None:
+            await pilot.resize_terminal(*size)
+            for _ in range(4):
+                await pilot.pause()
+        assert isinstance(app.screen, DashboardScreen)
+        return [text for _id, text in _drawn(app)]
+
+
+@pytest.mark.parametrize("size", [(200, 24), (240, 24), (300, 24)])
+async def test_a_wide_short_dashboard_keeps_the_wide_table(size: tuple[int, int]) -> None:
+    """The region has 9 rows and the wide table needs 8, so the table is drawn (red if it goes
+    compact because the 10 stacked rows would not fit)."""
+    drawn = await _drawn_at(size)
+
+    assert len(drawn) == 8, drawn
+    assert "5h" in drawn[0] and "week" in drawn[0], drawn
+    assert not any(line.startswith("claude    wk ") for line in drawn), drawn
+
+
+async def test_a_region_too_short_for_the_wide_table_still_goes_compact() -> None:
+    """The room is compared with the layout the width selects: wide here, and its 8 rows do not
+    fit a 20-row terminal's region either, so one line per agent."""
+    drawn = await _drawn_at((240, 20))
+
+    assert len(drawn) == 4, drawn
+    assert drawn[0].startswith("claude") and " wk " in drawn[0], drawn
+
+
+@pytest.mark.parametrize("from_size", [(250, 26), (300, 20), (200, 30)])
+async def test_a_size_draws_one_layout_however_the_terminal_reached_it(
+    from_size: tuple[int, int],
+) -> None:
+    """200x22 draws what a fresh launch at 200x22 draws, whatever size came before (red if a
+    resize from a wider terminal leaves one line per agent where a launch draws the table).
+
+    Found by the Stage 3 demo (m3), and older than BL-149: the status line keeps the text it
+    was padded to for the old width, wraps to two rows for one layout pass, and the region
+    decided its layout from the right column in that pass.
+    """
+    fresh = await _drawn_at((200, 22))
+    resized = await _drawn_at((200, 22), from_size=from_size)
+
+    assert len(fresh) == 8, fresh
+    assert resized == fresh, resized

@@ -38,6 +38,7 @@ def _record(project: str) -> SimpleNamespace:
         project_id=ProjectId(project),
         profile_id=ProfileId("claude"),
         state=SessionState.RUNNING,
+        cli_generation=None,
     )
 
 
@@ -166,6 +167,7 @@ async def test_the_rollover_pass_itself_closes_the_gap(tmp_path: Path) -> None:
                 launch=None,
                 graceful_stop=None,
                 continuation_permissions=None,
+                working=None,
             ),
             terminal=SimpleNamespace(
                 pane_idle=None,
@@ -278,6 +280,7 @@ async def test_with_the_switch_off_the_pass_reads_nothing(tmp_path: Path) -> Non
                 launch=None,
                 graceful_stop=None,
                 continuation_permissions=None,
+                working=None,
             ),
             terminal=SimpleNamespace(
                 pane_idle=None,

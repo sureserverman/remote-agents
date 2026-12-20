@@ -333,7 +333,7 @@ def test_the_production_descriptor_forwards_forget_except_through_the_limits_swi
     descriptors = provider_descriptors(
         claude_limits_path=tmp_path / "absent-limits.json",
         claude_context_directory=directory,
-        claude_limits_switch=lambda: "status-line",
+        limits_switch_for=lambda spec: lambda: spec.default,
         claude_home=tmp_path,
     )
 
@@ -363,7 +363,7 @@ def test_the_production_descriptor_reads_the_record_through_the_limits_switch(
     descriptors = provider_descriptors(
         claude_limits_path=tmp_path / "absent-limits.json",
         claude_context_directory=directory,
-        claude_limits_switch=lambda: "status-line",
+        limits_switch_for=lambda spec: lambda: spec.default,
         claude_home=tmp_path,
     )
     query = UsageQuery(ProfileId("claude"), workspace, LAUNCHED_AT, None, session_id=SESSION)

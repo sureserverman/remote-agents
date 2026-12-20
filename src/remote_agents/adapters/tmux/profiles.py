@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from remote_agents.adapters.tmux.runtime import LaunchProfile
+from remote_agents.domain.cli_generation import declared_programs
 from remote_agents.domain.conversations import ProviderConversationId
 from remote_agents.domain.models import ProfileId, SessionId
 from remote_agents.domain.profiles import (
@@ -86,18 +87,9 @@ _READINESS_MARKERS = {
     "opencode": "Ask anything",
     "cursor-agent": "Cursor",
 }
-#: Banners that prove the same start for a profile naming two programs. The `cursor-agent`
-#: alias runs Grok Build once the vendor's channel switch repoints it, and Grok draws
-#: `Grok Build` where Cursor drew `Cursor` (`tests/fixtures/grok_migration/`, 2026-12-07).
-_OTHER_READINESS_MARKERS = {
-    "cursor-agent": ("Grok Build",),
-}
-#: Fixed variables a profile's own launch adds, never read from anywhere. Grok Build also
-#: runs Claude- and Codex-format hooks, and this switch was measured to stop it running the
-#: Claude ones (Stage 1 handoff). Legacy Cursor ignores it.
-_PROFILE_ENVIRONMENT = {
-    "cursor-agent": {"GROK_CLAUDE_HOOKS_ENABLED": "0"},
-}
+#: The banners another program draws where a profile's own draws its readiness marker, and the
+#: fixed variables a profile's launch adds for the programs it may run, are declared by the
+#: profile's vertical (`ProfilePrograms`, BL-154) and read from the declared program table.
 #: The one readiness blocker: claude's *pre-trust* line, spelled here as a readiness fact.
 #:
 #: A readiness blocker is a string whose presence alone **answers** the launch: an agent that
@@ -275,7 +267,7 @@ def build_launch_profile(
         str(executable),
         argv,
         _with_session_identity(
-            environment | _PROFILE_ENVIRONMENT.get(str(definition.profile_id), {}),
+            environment | dict(declared_programs().launch_environment(definition.profile_id)),
             session_id,
             shared=_on_shared_server(definition.profile_id, version, server),
         ),
@@ -284,7 +276,7 @@ def build_launch_profile(
         _PRE_TRUST_SCREENS.get(str(definition.profile_id), ()),
         _TRUST_SETTLE_SECONDS.get(str(definition.profile_id), 0.0),
         _HANDSHAKE_MARKERS.get(str(definition.profile_id)),
-        _OTHER_READINESS_MARKERS.get(str(definition.profile_id), ()),
+        declared_programs().other_banners(definition.profile_id),
     )
 
 
@@ -440,7 +432,7 @@ def build_resume_profile(
         str(executable),
         argv,
         _with_session_identity(
-            environment | _PROFILE_ENVIRONMENT.get(str(definition.profile_id), {}),
+            environment | dict(declared_programs().launch_environment(definition.profile_id)),
             session_id,
             shared=_on_shared_server(definition.profile_id, version, server),
         ),

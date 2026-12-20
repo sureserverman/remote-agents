@@ -1,5 +1,5 @@
-"""Opt-in live proof: "Rollover now" hands a real plan to a fresh session, on Claude, Codex and
-OpenCode.
+"""Opt-in live proof: "Rollover now" hands a real plan to a fresh session, on Claude, Codex,
+OpenCode and Grok.
 
 The master plan's gate runs this on a real host:
 
@@ -91,6 +91,14 @@ The login is copied, one provider's entry, into that home and deleted afterwards
 (OD-2). The service's settings keep OpenCode's shared
 service off, so each session runs on a private server that carries its identity (DEC-163).
 
+**The Grok case** (`-k grok`) launches the `cursor-agent` profile through a wrapper that runs Grok
+Build in a throwaway home: the checkout's Grok planning package (5.1.0 or later) installed there
+with `--trust`, the owner's Grok login bound read-only over an empty placeholder (DEC-145), its
+stat compared after. It is confined as the OpenCode case is, so the program reader still sees
+Grok's own process. The predecessor is read as Grok before anything is typed, its folder-trust
+question is answered by the service's own answer, the successor is typed Grok's adopt line, and
+the old session stops by Grok's own keys (backlog-sweep Sub-plan 3 Task 3.4, master OD-21).
+
 **The binding cases** (`-k "each_preset or mangled"`) spend no model turn. They launch through the
 service under each permission preset, with the whole operator home under `~/.cache`, because the
 real activity directory is outside `/tmp` and Codex treats the two differently.
@@ -120,7 +128,6 @@ from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
-from functools import partial
 from pathlib import Path
 from uuid import uuid4
 
@@ -146,6 +153,7 @@ from remote_agents.adapters.agents import codex as codex_provider
 from remote_agents.adapters.agents.codex import descriptor as codex_descriptor
 from remote_agents.adapters.agents.codex.sessions import CodexAppServerClient
 from remote_agents.adapters.agents.codex.thread_settings import CodexThreadPermissions
+from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.agents.protocols import JsonRpcProcess
 from remote_agents.adapters.agents.registry import (
     adopt_templates,
@@ -159,6 +167,7 @@ from remote_agents.adapters.agents.turn_markers import (
     FileStartedMarks,
     FileTurnMarkers,
 )
+from remote_agents.adapters.sqlite.cli_generations import SQLiteCliGenerations
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.folder_bindings import SQLiteFolderBindings
 from remote_agents.adapters.sqlite.interrupted_resumes import SQLiteInterruptedResumes
@@ -193,6 +202,7 @@ from remote_agents.composition.backend import (
     compose_backend,
     worktree_parts,
 )
+from remote_agents.composition.limits_source import limits_switch_from_config
 from remote_agents.composition.service import (
     _ROLLOVER_POLL_SECONDS,
     _THREAD_BINDING_POLL_SECONDS,
@@ -210,9 +220,8 @@ from remote_agents.composition.tui import _local_runtime, _resolve_profile_execu
 from remote_agents.config import (
     TelegramSecrets,
     load_config,
-    read_claude_limits_source,
-    read_cursor_limits_source,
 )
+from remote_agents.domain.cli_generation import CliGeneration, controls_key
 from remote_agents.domain.conversations import (
     ConversationReference,
     ConversationState,
@@ -869,20 +878,206 @@ async def test_opencode_rollover_live(
                             shutil.rmtree(made, ignore_errors=True)
 
 
+#: The staged-planning release whose Grok host writes envelopes with `checkpoint` and accepts a
+#: same-folder handoff (backlog-sweep master OD-27).
+_GROK_PLANNING_AT_LEAST = (5, 1, 0)
+#: Where the inner run's private Grok home sits under the confined root, and its login in it.
+_GROK_HOME = "grok-home"
+_GROK_LOGIN = f"{_GROK_HOME}/.grok/auth.json"
+
+
+def _owner_grok_login() -> Path:
+    return Path.home() / ".grok" / "auth.json"
+
+
+def _grok_prerequisites(config: pytest.Config) -> tuple[Path, Path]:
+    """The real `grok` 2.x and the Grok planning plugin of `RA_STAGED_PLANNING`, or a failure
+    naming the gap."""
+    if not _opted_in(config):
+        pytest.skip("BLOCKED: native acceptance was not requested")
+    for needed in ("tmux", "git", "bwrap"):
+        if shutil.which(needed) is None:
+            _blocked(f"executable_missing: {needed}")
+    found = shutil.which("grok")
+    if found is None:
+        _blocked("executable_missing: grok")
+    grok = Path(found).resolve()
+    with tempfile.TemporaryDirectory(prefix="ra-grv-") as scratch:
+        version = subprocess.run(
+            [str(grok), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+            env={**os.environ, "HOME": scratch},
+        ).stdout.strip()
+    if not version.startswith("grok 2."):
+        _blocked(f"Grok Build 2.x is needed, not {version!r}")
+    login = _owner_grok_login()
+    if not login.is_file() or login.stat().st_size == 0:
+        _blocked("Grok is not logged in (no ~/.grok/auth.json)")
+    checkout = os.environ.get("RA_STAGED_PLANNING")
+    plugin = Path(checkout or "") / "plugins" / "grok" / "planning"
+    manifest = plugin / ".grok-plugin" / "plugin.json"
+    writer = plugin / "skills" / "executing-plans" / "scripts" / "handoff-envelope.py"
+    if not checkout or not manifest.is_file() or not writer.is_file():
+        _blocked("RA_STAGED_PLANNING must name a checkout with the Grok planning plugin")
+    version = str(json.loads(manifest.read_text(encoding="utf-8")).get("version", "0"))
+    parts = tuple(int(piece) for piece in version.split(".")[:3] if piece.isdigit())
+    if parts < _GROK_PLANNING_AT_LEAST:
+        _blocked(f"the Grok planning plugin at {plugin} is {version}; the rollover needs 5.1.0+")
+    return grok, plugin.resolve()
+
+
+def _isolated_grok_home(
+    root: Path, repo: Path, grok: Path, plugin: Path, grok_home: Path
+) -> ProductionPaths:
+    """`_isolated_home` for Grok: `cursor-agent` runs the real Grok Build with `grok_home` as
+    its HOME, holding the planning plugin under test and the owner's login, bound read-only
+    there by `_run_confined`.
+
+    The wrapper `exec`s Grok, so the pane's process is Grok itself and the service's own
+    reader binds it as Grok. `--always-approve` stands in for the owner's preset, as in Task
+    3.1's measurement, so no permission card stops the plan. Claude Code's hooks stay off,
+    as the owner's Grok runs them."""
+    activity = ProductionPaths.for_home(root).activity_directory
+    paths = _isolated_home(
+        root,
+        repo,
+        {
+            "cursor-agent": f"export HOME={shlex.quote(str(grok_home))}\n"
+            "export PLANNING_SUPERVISOR_ID_CMD="
+            f'"$PLANNING_SUPERVISOR_ID_CMD --activity-dir {shlex.quote(str(activity))}"\n'
+            f'export PATH={shlex.quote(str(root / ".local" / "bin"))}:"$PATH"\n'
+            f'GROK_CLAUDE_HOOKS_ENABLED=0 exec {shlex.quote(str(grok))} --always-approve "$@"',
+            "remote-agents": f'exec {shlex.quote(sys.executable)} -m remote_agents "$@"',
+        },
+    )
+    # The plugin under test, trusted in this throwaway home only: a local install asks for it.
+    installed = subprocess.run(
+        [str(grok), "plugin", "install", str(plugin), "--trust"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+        env={**os.environ, "HOME": str(grok_home)},
+        cwd=grok_home,
+    )
+    assert installed.returncode == 0, installed.stdout + installed.stderr
+    # The planning skills' portfolio files under the wrapper's HOME, as the OpenCode case writes.
+    vault = repo.parent / "vault"
+    (vault / "Portfolio").mkdir(parents=True)
+    (grok_home / ".claude").mkdir(parents=True, exist_ok=True)
+    (grok_home / ".claude" / "portfolio-config.yaml").write_text(
+        f"version: 1\nvault_dir: {json.dumps(str(vault))}\n", encoding="utf-8"
+    )
+    (grok_home / ".claude" / "projects-registry.yaml").write_text(
+        "version: 1\nprojects: []\n", encoding="utf-8"
+    )
+    return paths
+
+
+@pytest.mark.live_acceptance
+async def test_grok_rollover_live(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BL-123 for Grok: the same drive, on a real Grok Build behind `cursor-agent` (backlog-sweep
+    Sub-plan 3 Task 3.4; real Grok turns on the owner's login, master OD-21). Confined as the
+    OpenCode case is, with the owner's Grok login bound read-only into a private Grok home
+    (DEC-145) and its stat compared after."""
+    grok, plugin = _grok_prerequisites(request.config)
+    login = _owner_grok_login()
+    if os.environ.get(_CONFINED) != "1":
+        login_before = _stat(login)
+        _run_confined(request, logins=((login, _GROK_LOGIN),), agent="Grok")
+        assert _stat(login) == login_before, (
+            "the owner's Grok login changed during the run, by this run or the owner's own Grok"
+        )
+        return
+    _assert_confined()
+    scratch = os.environ["TMPDIR"]
+    grok_home = Path(os.environ[_CONFINED_ROOT]) / _GROK_HOME
+    assert (grok_home / ".grok" / "auth.json").stat().st_size > 0, "the login was not bound"
+    tmux_directory: Path | None = None
+    repo_parent: Path | None = None
+    home: Path | None = None
+    connection = None
+    periodic: list[asyncio.Task] = []
+    owners_before = _owner_fingerprint()
+    try:
+        tmux_directory = Path(tempfile.mkdtemp(prefix="ra-roll-", dir=scratch))
+        monkeypatch.setenv("TMUX_TMPDIR", str(tmux_directory))
+        socket = tmux_directory / f"tmux-{os.getuid()}" / "remote-agents"
+        repo_parent = Path(tempfile.mkdtemp(prefix="ra-rgk-", dir=scratch))
+        repo = _fixture_repository(repo_parent)
+        home = tmp_path / "home"
+        home.mkdir(mode=0o700)
+        paths = _isolated_grok_home(home, repo, grok, plugin, grok_home)
+        config = load_config(paths.config_path)
+        connection = open_database(paths.database_path, migrations=MIGRATIONS)
+        harness = _compose(config, connection, paths)
+        await _drive(
+            harness,
+            repo,
+            periodic,
+            ProfileId("cursor-agent"),
+            "/planning:executing-plans",
+            socket,
+            program=GROK_PROGRAM,
+            trust_successor=True,
+        )
+        assert _owner_fingerprint() == owners_before, (
+            "the run changed the owner's project registry, Portfolio roll-ups or root reports"
+        )
+    finally:
+        try:
+            for task in periodic:
+                task.cancel()
+            await asyncio.gather(*periodic, return_exceptions=True)
+            if tmux_directory is not None:
+                _kill_server(tmux_directory / f"tmux-{os.getuid()}" / "remote-agents")
+            if connection is not None:
+                connection.close()
+        finally:
+            try:
+                left = [] if home is None else _stop_processes_under(grok_home)
+                assert not left, f"processes of the Grok home outlived the run: {left}"
+            finally:
+                for made in (repo_parent, tmux_directory):
+                    if made is not None:
+                        shutil.rmtree(made, ignore_errors=True)
+
+
 #: Set in the inner run of `test_opencode_rollover_live`, which `_run_confined` starts.
 _CONFINED = "RA_OPENCODE_LIVE_CONFINED"
+#: The inner run's writable root, where `_run_confined` put the login placeholders.
+_CONFINED_ROOT = "RA_LIVE_CONFINED_ROOT"
 
 
-def _run_confined(request: pytest.FixtureRequest) -> None:
+def _run_confined(
+    request: pytest.FixtureRequest,
+    *,
+    logins: tuple[tuple[Path, str], ...] = (),
+    agent: str = "OpenCode",
+) -> None:
     """Run this test again inside bwrap: the host read-only, only a private scratch root
     writable, and no PID namespace, so the supervisor's own `opencode serve` is the process it
     launched and answers with that pid. A model in this run can write nothing of the owner's,
-    as in the Claude and Codex cases. What the inner run leaves is stopped here, by its root."""
+    as in the Claude and Codex cases. What the inner run leaves is stopped here, by its root.
+
+    `logins` are the owner's login files, each bound read-only over an empty placeholder at a
+    path under the root (DEC-145); the inner run finds the root as `_CONFINED_ROOT`."""
     bwrap = shutil.which("bwrap")
     if bwrap is None:
-        _blocked("read-only confinement of the OpenCode run requires Linux bwrap")
+        _blocked(f"read-only confinement of the {agent} run requires Linux bwrap")
     root = Path(tempfile.mkdtemp(prefix="ra-ocl-", dir="/tmp")).resolve()
     (root / "tmp").mkdir(mode=0o700)
+    binds: list[str] = []
+    for source, relative in logins:
+        placeholder = root / relative
+        placeholder.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        placeholder.touch(mode=0o600)
+        binds += ["--ro-bind", str(source), str(placeholder)]
     command = [
         bwrap,
         "--ro-bind",
@@ -895,9 +1090,13 @@ def _run_confined(request: pytest.FixtureRequest) -> None:
         "--bind",
         str(root),
         str(root),
+        *binds,
         "--setenv",
         "TMPDIR",
         str(root / "tmp"),
+        "--setenv",
+        _CONFINED_ROOT,
+        str(root),
         "--setenv",
         _CONFINED,
         "1",
@@ -914,28 +1113,77 @@ def _run_confined(request: pytest.FixtureRequest) -> None:
         "no:cacheprovider",
         "--basetemp",
         str(root / "pytest"),
+        # A hang prints every thread's stack into the kept log instead of waiting out the cap.
+        "-o",
+        "faulthandler_timeout=1500",
         "-m",
         "live_acceptance",
         request.node.nodeid,
     ]
+    # Kept outside the root, which is removed below: a run cut off by the timeout still says
+    # what it printed, and what every pane of its tmux server last showed. Removed on a pass;
+    # a failure keeps it (0600, named in the failure), and it holds pane output, so delete it
+    # once read.
+    descriptor, name = tempfile.mkstemp(prefix="ra-confined-", suffix=".log", dir="/tmp")
+    os.close(descriptor)
+    log = Path(name)
     try:
-        run = subprocess.run(
-            command,
-            cwd=request.config.rootpath,
-            capture_output=True,
-            text=True,
-            timeout=1500,
-            check=False,
-        )
+        with log.open("w", encoding="utf-8") as out:
+            try:
+                completed = subprocess.run(
+                    command,
+                    cwd=request.config.rootpath,
+                    stdout=out,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    timeout=2400,
+                    check=False,
+                )
+                returncode = completed.returncode
+            except subprocess.TimeoutExpired:
+                returncode = None
+                for socket in root.glob("tmp/*/tmux-*/remote-agents"):
+                    panes = subprocess.run(
+                        ["tmux", "-S", str(socket), "list-panes", "-a", "-F", "#{pane_id}"],
+                        capture_output=True,
+                        text=True,
+                        timeout=_GIT_SECONDS,
+                        check=False,
+                    ).stdout.split()
+                    for pane in panes:
+                        shown = subprocess.run(
+                            ["tmux", "-S", str(socket), "capture-pane", "-p", "-t", pane],
+                            capture_output=True,
+                            text=True,
+                            timeout=_GIT_SECONDS,
+                            check=False,
+                        ).stdout
+                        out.write(f"\n--- pane {pane} at the timeout ---\n{shown}")
+        output = log.read_text(encoding="utf-8", errors="replace")
     finally:
         for socket in root.glob("tmp/*/tmux-*/remote-agents"):
             _kill_server(socket)
         left = _stop_processes_under(root, prefix=True)
         shutil.rmtree(root, ignore_errors=True)
     assert not left, f"processes of the confined run outlived it: {left}"
-    assert run.returncode == 0, (
-        "the confined OpenCode run failed:\n" + run.stdout[-12000:] + run.stderr[-4000:]
+    assert returncode is not None, (
+        f"the confined {agent} run did not finish in 40 minutes (log {log}):\n" + output[-8000:]
     )
+    # The failure itself first: the inner run's captured logs, printed after it, can fill any
+    # tail with one loop's repeated line.
+    failure = output
+    if "\n_" in failure:
+        failure = failure[failure.index("\n_") :]
+    for marker in ("- Captured stdout", "- Captured stderr", "- Captured log"):
+        if marker in failure:
+            failure = failure[: failure.index(marker)]
+    assert returncode == 0, (
+        f"the confined {agent} run failed (log {log}):\n"
+        + failure[:16000]
+        + "\n...\n"
+        + output[-3000:]
+    )
+    log.unlink()
 
 
 def _assert_confined() -> None:
@@ -946,7 +1194,7 @@ def _assert_confined() -> None:
         return
     os.close(made[0])
     os.unlink(made[1])
-    pytest.fail("the OpenCode run is not confined: the owner's home is writable", pytrace=False)
+    pytest.fail("the live run is not confined: the owner's home is writable", pytrace=False)
 
 
 def _kill_server(socket: Path) -> None:
@@ -1027,9 +1275,8 @@ def _compose(
         ),
         claude_context_window_stated=config.claude_context_window_stated,
         claude_limits_path=paths.claude_limits_path,
-        claude_limits_switch=partial(read_claude_limits_source, config.path or paths.config_path),
+        limits_switch_for=limits_switch_from_config(config.path or paths.config_path),
         claude_home=paths.home,
-        cursor_limits_switch=partial(read_cursor_limits_source, config.path or paths.config_path),
         cursor_home=paths.home,
     )
     if apply_presets_in is not None:
@@ -1056,6 +1303,9 @@ def _compose(
         projects.paths,
         descriptors,
         folder_for=SessionFolders(projects.paths, worktrees.store, worktrees.folders).folder_for,
+        # As `compose_backend` wires it: without it a pane of a profile that runs several
+        # programs reads as unverified, and is given no keys at all (BL-151).
+        generation_of=SQLiteCliGenerations(connection).generation_of,
     )
     store = SQLiteSessionStore(connection)
     locks = SessionLocks()
@@ -1125,13 +1375,20 @@ async def _drive(
     socket: Path,
     *,
     permissions: PermissionPreset | None = None,
+    program: CliGeneration | None = None,
+    trust_successor: bool = False,
 ) -> None:
     """Rollover now on a `profile` session executing the fixture plan through `executor`, the
     plugin's own spelling of its executing-plans skill on that agent. `socket` is this run's
-    tmux server."""
+    tmux server.
+
+    `program` is the program the profile's alias must be read to run, for one that runs several
+    (Grok behind `cursor-agent`): the rollover is keyed by it, and the predecessor must be bound
+    to it before Rollover now is pressed. With `trust_successor`, a successor the pass holds on
+    its folder-trust question is answered as the owner's trust button answers it."""
     backend = harness.backend
     sessions = backend.sessions
-    assert profile in profiles_that_roll_over()
+    assert controls_key(str(profile), program) in {str(key) for key in profiles_that_roll_over()}
     project_id = next((pid for pid, path in harness.projects.paths.items() if path == repo), None)
     assert project_id is not None, f"the fixture repository is not in the catalogue: {repo}"
     root = handoff_root(repo)
@@ -1165,6 +1422,16 @@ async def _drive(
     if launched.record.state is SessionState.UNTRUSTED:
         await _answer_trust(harness, predecessor)
     record = await _until_running(harness, predecessor)
+    if program is not None:
+        # Bound by the service's own reader of the pane's process, at launch or on a
+        # reconciliation pass: until then the pane is unverified and nothing rolls it over.
+        started = time.monotonic()
+        while record.cli_generation != program:
+            assert time.monotonic() - started < _STARTUP_SECONDS, await _diagnosis(
+                harness, repo, predecessor, f"the predecessor was never read to run {program}"
+            )
+            await asyncio.sleep(_POLL_SECONDS)
+            record = next(r for r in await sessions.list_sessions() if r.session_id == predecessor)
     # Before the plan's first turn: the pass cannot type into a turn, and the handoff in that turn
     # would refuse.
     assert await harness.binder.wait_bound(predecessor, profile), await _diagnosis(
@@ -1201,6 +1468,13 @@ async def _drive(
         rollover = await backend.rollovers.latest_for(predecessor)
         if rollover is not None and rollover.state in TERMINAL:
             break
+        if trust_successor and rollover is not None and rollover.successor_session_id:
+            # The same re-read the surfaces' lists make: a trust question drawn after the
+            # launch reports the pane up is learned only there.
+            successor = rollover.successor_session_id
+            for item in await sessions.refresh_readiness():
+                if item.session_id == successor and item.state is SessionState.UNTRUSTED:
+                    await _answer_trust(harness, successor)
         await asyncio.sleep(_POLL_SECONDS)
 
     # 1. A COMPLETED rollover row.
@@ -1299,6 +1573,11 @@ async def _until_running(harness: _Harness, session_id: SessionId):
         assert time.monotonic() - started < _STARTUP_SECONDS, await _diagnosis(
             harness, None, session_id, f"the predecessor is {record.state}, not running"
         )
+        if record.state is SessionState.UNTRUSTED:
+            # Grok draws its trust question after the launch reports the pane up, so it is
+            # learned here, on the re-read; answered as the owner's button answers it.
+            await _answer_trust(harness, session_id)
+            continue
         await asyncio.sleep(_POLL_SECONDS)
 
 

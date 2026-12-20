@@ -7,6 +7,32 @@ import pytest
 from remote_agents.config import ConfigError, load_config, load_secrets
 
 
+def _read_cursor_source(path: Path) -> str:
+    """Cursor's switch as a limits reader sees it: `read_limits_choice` with its closed set."""
+    from remote_agents.config import (
+        CURSOR_LIMITS_SOURCES,
+        DEFAULT_CURSOR_LIMITS_SOURCE,
+        read_limits_choice,
+    )
+
+    return read_limits_choice(
+        path, "cursor_limits_source", CURSOR_LIMITS_SOURCES, DEFAULT_CURSOR_LIMITS_SOURCE
+    )
+
+
+def _read_opencode_source(path: Path) -> str:
+    """OpenCode's switch as a limits reader sees it: `read_limits_choice` with its closed set."""
+    from remote_agents.config import (
+        DEFAULT_OPENCODE_LIMITS_SOURCE,
+        OPENCODE_LIMITS_SOURCES,
+        read_limits_choice,
+    )
+
+    return read_limits_choice(
+        path, "opencode_limits_source", OPENCODE_LIMITS_SOURCES, DEFAULT_OPENCODE_LIMITS_SOURCE
+    )
+
+
 def write_config(tmp_path: Path, body: str) -> Path:
     path = tmp_path / "config.toml"
     path.write_text(body, encoding="utf-8")
@@ -565,6 +591,21 @@ def test_write_limits_key_preserves_the_mode_when_flipping_claude_limits_source(
     assert [child.name for child in tmp_path.iterdir() if child.name.endswith(".tmp")] == []
 
 
+def test_write_limits_key_refuses_a_read_only_config(tmp_path: Path) -> None:
+    """The write replaces the file through its folder, so it must honour the file's own mark."""
+    from remote_agents.config import write_limits_key
+
+    path = write_config(tmp_path, limits_source_body(tmp_path))
+    path.chmod(0o444)
+    before = path.read_bytes()
+
+    with pytest.raises(ConfigError, match="read-only"):
+        write_limits_key(path, "claude_limits_source", "usage-api")
+
+    assert path.read_bytes() == before
+    assert [child.name for child in tmp_path.iterdir() if child.name.endswith(".tmp")] == []
+
+
 def test_write_limits_key_refuses_a_claude_limits_source_outside_the_set(tmp_path: Path) -> None:
     from remote_agents.config import write_limits_key
 
@@ -955,28 +996,25 @@ def test_write_limits_key_sets_early_reset_notice_and_changes_no_other_byte(
 
 def test_cursor_limits_source_defaults_to_off(tmp_path: Path) -> None:
     """Absent means the old boundary: no credential read, no outbound call (DEC-061/087)."""
-    from remote_agents.config import read_cursor_limits_source
 
     path = write_config(tmp_path, example(tmp_path))
 
     assert load_config(path).cursor_limits_source == "off"
-    assert read_cursor_limits_source(path) == "off"
+    assert _read_cursor_source(path) == "off"
 
 
 @pytest.mark.parametrize("value", ["off", "usage-api"])
 def test_cursor_limits_source_loads_each_legal_value(tmp_path: Path, value: str) -> None:
-    from remote_agents.config import read_cursor_limits_source
 
     path = write_config(tmp_path, example(tmp_path) + f'cursor_limits_source = "{value}"\n')
 
     assert load_config(path).cursor_limits_source == value
-    assert read_cursor_limits_source(path) == value
+    assert _read_cursor_source(path) == value
 
 
 @pytest.mark.parametrize("value", ['"api"', '"Usage-Api"', '"status-line"', '""', "1", "true"])
 def test_cursor_limits_source_refuses_anything_else_by_name(tmp_path: Path, value: str) -> None:
     """The loader refuses a value outside the set; the fresh reader answers off instead."""
-    from remote_agents.config import read_cursor_limits_source
 
     path = write_config(tmp_path, example(tmp_path) + f"cursor_limits_source = {value}\n")
 
@@ -986,7 +1024,7 @@ def test_cursor_limits_source_refuses_anything_else_by_name(tmp_path: Path, valu
     message = str(refusal.value)
     assert "limits.cursor_limits_source" in message
     assert '"off"' in message and '"usage-api"' in message
-    assert read_cursor_limits_source(path) == "off"
+    assert _read_cursor_source(path) == "off"
 
 
 def test_cursor_limits_source_is_exposed_as_a_closed_set() -> None:
@@ -998,12 +1036,11 @@ def test_cursor_limits_source_is_exposed_as_a_closed_set() -> None:
 
 def test_cursor_limits_source_reads_off_from_a_file_it_cannot_read(tmp_path: Path) -> None:
     """Total, and failing toward no call: a broken file never starts a credential read."""
-    from remote_agents.config import read_cursor_limits_source
 
-    assert read_cursor_limits_source(tmp_path / "absent.toml") == "off"
-    assert read_cursor_limits_source(write_config(tmp_path, "not toml [[[")) == "off"
+    assert _read_cursor_source(tmp_path / "absent.toml") == "off"
+    assert _read_cursor_source(write_config(tmp_path, "not toml [[[")) == "off"
     no_table = write_config(tmp_path, 'limits = "usage-api"\n')
-    assert read_cursor_limits_source(no_table) == "off"
+    assert _read_cursor_source(no_table) == "off"
 
 
 def test_cursor_limits_source_absent_from_a_deployed_file_is_not_drift(tmp_path: Path) -> None:
@@ -1019,7 +1056,7 @@ def test_cursor_limits_source_absent_from_a_deployed_file_is_not_drift(tmp_path:
 def test_write_limits_key_flips_cursor_limits_source_and_changes_no_other_byte(
     tmp_path: Path,
 ) -> None:
-    from remote_agents.config import read_cursor_limits_source, write_limits_key
+    from remote_agents.config import write_limits_key
 
     path = write_config(tmp_path, limits_source_body(tmp_path))
     before = path.read_text(encoding="utf-8")
@@ -1028,7 +1065,7 @@ def test_write_limits_key_flips_cursor_limits_source_and_changes_no_other_byte(
     on = path.read_text(encoding="utf-8")
     assert 'cursor_limits_source = "usage-api"' in on
     assert load_config(path).cursor_limits_source == "usage-api"
-    assert read_cursor_limits_source(path) == "usage-api"
+    assert _read_cursor_source(path) == "usage-api"
     assert everything_but(on, "cursor_limits_source") == everything_but(
         before, "cursor_limits_source"
     )
@@ -1038,7 +1075,7 @@ def test_write_limits_key_flips_cursor_limits_source_and_changes_no_other_byte(
     off = path.read_text(encoding="utf-8")
     assert 'cursor_limits_source = "off"' in off
     assert off.count("cursor_limits_source =") == 1
-    assert read_cursor_limits_source(path) == "off"
+    assert _read_cursor_source(path) == "off"
 
 
 @pytest.mark.parametrize("value", ["api", "status-line", "", True, 1])
@@ -1090,27 +1127,27 @@ def test_the_selector_literal_for_cursor_limits_source_is_in_the_closed_set() ->
 
 
 def test_opencode_limits_source_defaults_to_off(tmp_path: Path) -> None:
-    from remote_agents.config import read_opencode_limits_source
 
     path = write_config(tmp_path, example(tmp_path))
 
     assert load_config(path).opencode_limits_source == "off"
-    assert read_opencode_limits_source(path) == "off"
+    assert _read_opencode_source(path) == "off"
 
 
-@pytest.mark.parametrize("value", ["off", "usage-api"])
+@pytest.mark.parametrize("value", ["off", "usage-api", "ollama-cloud"])
 def test_opencode_limits_source_loads_each_legal_value(tmp_path: Path, value: str) -> None:
-    from remote_agents.config import read_opencode_limits_source
 
     path = write_config(tmp_path, example(tmp_path) + f'opencode_limits_source = "{value}"\n')
 
     assert load_config(path).opencode_limits_source == value
-    assert read_opencode_limits_source(path) == value
+    assert _read_opencode_source(path) == value
 
 
-@pytest.mark.parametrize("value", ['"api"', '"Usage-Api"', '"status-line"', '""', "1", "true"])
+@pytest.mark.parametrize(
+    "value",
+    ['"api"', '"Usage-Api"', '"status-line"', '""', "1", "true", '"ollama"', '"Ollama-Cloud"'],
+)
 def test_opencode_limits_source_refuses_anything_else_by_name(tmp_path: Path, value: str) -> None:
-    from remote_agents.config import read_opencode_limits_source
 
     path = write_config(tmp_path, example(tmp_path) + f"opencode_limits_source = {value}\n")
 
@@ -1119,21 +1156,21 @@ def test_opencode_limits_source_refuses_anything_else_by_name(tmp_path: Path, va
 
     message = str(refusal.value)
     assert "limits.opencode_limits_source" in message
-    assert '"off"' in message and '"usage-api"' in message
-    assert read_opencode_limits_source(path) == "off"
+    assert '"off"' in message and '"usage-api"' in message and '"ollama-cloud"' in message
+    assert _read_opencode_source(path) == "off"
 
 
 def test_opencode_limits_source_is_exposed_as_a_closed_set() -> None:
     from remote_agents.config import DEFAULT_OPENCODE_LIMITS_SOURCE, OPENCODE_LIMITS_SOURCES
 
-    assert OPENCODE_LIMITS_SOURCES == ("off", "usage-api")
+    assert OPENCODE_LIMITS_SOURCES == ("off", "usage-api", "ollama-cloud")
     assert DEFAULT_OPENCODE_LIMITS_SOURCE == "off"
 
 
 def test_write_limits_key_flips_opencode_limits_source_and_refuses_other_values(
     tmp_path: Path,
 ) -> None:
-    from remote_agents.config import read_opencode_limits_source, write_limits_key
+    from remote_agents.config import write_limits_key
 
     path = write_config(tmp_path, limits_source_body(tmp_path))
     before = path.read_text(encoding="utf-8")
@@ -1141,14 +1178,14 @@ def test_write_limits_key_flips_opencode_limits_source_and_refuses_other_values(
     on = path.read_text(encoding="utf-8")
     assert 'opencode_limits_source = "usage-api"' in on
     assert load_config(path).opencode_limits_source == "usage-api"
-    assert read_opencode_limits_source(path) == "usage-api"
+    assert _read_opencode_source(path) == "usage-api"
     assert everything_but(on, "opencode_limits_source") == everything_but(
         before, "opencode_limits_source"
     )
     with pytest.raises(ConfigError, match="limits.opencode_limits_source"):
         write_limits_key(path, "opencode_limits_source", "api")  # type: ignore[arg-type]
     write_limits_key(path, "opencode_limits_source", "off")
-    assert read_opencode_limits_source(path) == "off"
+    assert _read_opencode_source(path) == "off"
 
 
 def test_the_selector_literal_for_opencode_limits_source_is_in_the_closed_set() -> None:

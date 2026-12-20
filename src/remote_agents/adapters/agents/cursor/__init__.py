@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
+from remote_agents.adapters.agents.cursor.generation import (
+    CURSOR,
+    CURSOR_VERSION_LINE,
+    GROK,
+    GROK_VERSION_LINE,
+)
 from remote_agents.adapters.agents.cursor.grok_conversations import GrokConversations
+from remote_agents.adapters.agents.cursor.grok_screens import grok_screens
 from remote_agents.adapters.agents.cursor.grok_usage import GrokUsageReader
 from remote_agents.adapters.agents.cursor.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.cursor.limit_screen import LIMIT_SCREEN
@@ -19,6 +27,8 @@ from remote_agents.ports.provider_descriptor import (
     BLOCK_BAND,
     HORIZONTAL_RULE,
     ComposerScreen,
+    DeclaredProgram,
+    ProfilePrograms,
     ProviderDescriptor,
     TrustDialog,
 )
@@ -77,7 +87,7 @@ def descriptor(
     Cursor CLI's login lives under, both handed down by the composition root (DEC-046).
     """
     conversations = GrokConversations(home)
-    return ProviderDescriptor(
+    cursor = ProviderDescriptor(
         ProfileId("cursor-agent"),
         glyph="🔶",
         name="Grok",
@@ -144,8 +154,8 @@ def descriptor(
         # Measured 2026-09-28 (`docs/acceptance-2026-09-28-limit-screens.md`); read off the pane
         # by the limit-screen watch, because this agent reports no limit event of its own.
         limit_screen=LIMIT_SCREEN,
-        # No handoff writer is ported to Cursor (engineering-skills DEC-045), so nothing could
-        # adopt a handoff: its sessions never roll over (BL-123).
+        # Legacy Cursor runs no planning host that writes handoff envelopes, so it adopts
+        # none. A pane read as Grok rolls over with Grok's line (`grok_screens`, BL-123).
         adopt_template=None,
         # Never measured writing a handoff note where asked (BL-119), so not offered.
         note_rollover=False,
@@ -157,4 +167,33 @@ def descriptor(
         # console's prefix-F2 forward reaches a cursor-agent pane; legacy Cursor binds no
         # function key, so it costs that program nothing it had.
         reserved_keys=frozenset({"F2"}),
+    )
+    # The vendor's channel switch repoints this alias at Grok Build, so one profile id names two
+    # programs (BL-154). The fields above are legacy Cursor's; Grok's are declared here, and
+    # shared code reads both through the registry's program table, never by this name.
+    return replace(
+        cursor,
+        programs=ProfilePrograms(
+            own=CURSOR,
+            own_label="Cursor",
+            others=(
+                # Grok draws `Grok Build` where Cursor drew `Cursor`
+                # (`tests/fixtures/grok_migration/`, 2026-12-07).
+                DeclaredProgram(
+                    GROK,
+                    "Grok",
+                    grok_screens(cursor),
+                    hook="grok",
+                    banners=("Grok Build",),
+                    version_line=GROK_VERSION_LINE,
+                ),
+            ),
+            launches=GROK,
+            # Grok Build also runs Claude- and Codex-format hooks; this switch was measured to
+            # stop it running the Claude ones (grok-build-migration Stage 1 handoff). Legacy
+            # Cursor ignores it.
+            environment={"GROK_CLAUDE_HOOKS_ENABLED": "0"},
+            # The screen check tells the two apart by their `--version` lines (BL-155).
+            own_version_line=CURSOR_VERSION_LINE,
+        ),
     )

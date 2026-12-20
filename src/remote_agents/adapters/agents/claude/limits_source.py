@@ -23,6 +23,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Protocol
 
+from remote_agents.adapters.agents.claude.usage_api import USAGE_API_DESCRIPTION
 from remote_agents.domain.models import ProfileId
 from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, UsageQuery
 from remote_agents.ports.provider_descriptor import LimitsSourceSpec
@@ -48,6 +49,7 @@ LIMITS_SOURCE = LimitsSourceSpec(
     cycle=("status-line", USAGE_API),
     config_key="claude_limits_source",
     default="status-line",
+    report={"status-line": "status line", USAGE_API: USAGE_API_DESCRIPTION},
 )
 
 

@@ -41,3 +41,8 @@ def hook_licence(hook_name: str) -> HookLicence | None:
     """The licence the named hook's vertical declares, or None for any other name."""
     module = _LICENSING_MODULES.get(hook_name)
     return None if module is None else import_module(module).HOOK_LICENCE
+
+
+#: Every hook name a licence is declared for: the four profiles' own, and each other program's
+#: (`ProviderDescriptor.programs`). What `remote-agents agent-event --provider` accepts.
+HOOK_NAMES = tuple(_LICENSING_MODULES)

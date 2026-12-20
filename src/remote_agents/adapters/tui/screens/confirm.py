@@ -1,7 +1,11 @@
-"""The destructive confirmations, as modals that must be answered before anything else.
+"""The one destructive confirmation, and the choosers, as modals that must be answered first.
 
-Stage 2 gave these two positions a `Screen` each so `Step` could be deleted. That was the
-mechanical half. This is the half DEC-007 actually asks for: a `ModalScreen[bool]`, awaited
+Since 2026-12-18 (DEC-169) only a force stop asks before it acts. The other modals here are
+choosers -- which direction, which pairing action -- and notices; the row chosen in one acts
+with no further question.
+
+An earlier change gave the confirmations a `Screen` each so `Step` could be deleted. That was
+the mechanical half. This is the half DEC-007 actually asks for: a `ModalScreen[bool]`, awaited
 through `push_screen_wait`, which is what makes an unanswered confirmation impossible to walk
 away from.
 
@@ -91,16 +95,14 @@ was one. Which pump a call arrives on is a property of its dynamic context, not 
 site, so no static check of call sites can decide it. The sweep still earns its place for
 workers, timers and app-level bindings; DEC-068 records the gap it leaves.
 
-**Both confirmations are modals now, and the Remote Control one changed shape twice to get
-here.** It used to be a three-row screen — Cancel, Enable, Disable — which is a *chooser*, not
-a confirmation: the direction was still undecided when the question was asked. Moving the
-choice to the session detail is what made it answerable with a `bool`.
+**The pane's Remote Control confirmation was a modal too, until DEC-169 removed it, after
+it changed shape twice.** It used to be a three-row screen — Cancel, Enable, Disable — which
+is a *chooser*, not a confirmation: the direction was still undecided when the question was
+asked. Moving the choice to the session detail is what made it answerable with a `bool`.
 
-The detail no longer chooses either, as of 2026-09-11. It offers one direction-free row, and
-this modal resolves the direction from a fresh read of the pane taken between the press and
-the question — see `RemoteControlConfirmModal` below. That is still one direction per
-question, so the `bool` shape is untouched; what moved is *where* the one direction comes
-from, and it is the same place the bot gets it (`telegram/service.py`, `_detail_reply`).
+The detail no longer chooses either, as of 2026-09-11. It offers one direction-free row. Since
+2026-12-18 (DEC-169) that row acts on its press: the direction is resolved from a fresh read of
+the pane taken at the press, the same place the bot gets it, and the result names it.
 """
 
 from __future__ import annotations
@@ -110,13 +112,14 @@ from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
 from remote_agents.adapters.tui.model import _CANCEL
 from remote_agents.application.host_remote_control import (
+    HOST_DIRECTION_CAUTIONS,
     HOST_REMOTE_CONTROL_LABELS,
     HOST_REMOTE_CONTROL_TITLE,
     OPENCODE_PAIRING_GRANT_NOTE,
@@ -127,20 +130,18 @@ from remote_agents.application.host_remote_control import (
     OPENCODE_PAIRING_STATE_NOTES,
     OPENCODE_PAIRING_TITLE,
     PairingAction,
-    opencode_pairing_confirm_label,
+    PairingProposal,
+    opencode_pairing_action_label,
     opencode_pairing_line,
+    opencode_pairing_offer_text,
     pairing_link_is_local,
 )
-from remote_agents.application.pane_reconnect import RECONNECT_WARNING
 from remote_agents.application.session_actions import (
-    RECONNECT_LABEL,
     explain_state,
-    remote_control_target,
 )
 from remote_agents.domain.models import SessionRecord
 from remote_agents.domain.remote_control import PairingCode, RemoteControlState
 from remote_agents.ports.host_pairing import PairingLink, PairingReading
-from remote_agents.ports.provider_descriptor import LimitsSourceSpec
 
 
 class ConfirmScreen(ModalScreen[bool]):
@@ -307,13 +308,6 @@ class ConfirmScreen(ModalScreen[bool]):
         self._answer(False)
 
 
-class FreshSessionConfirmModal(ConfirmScreen):
-    position = "FRESH_SESSION_CONFIRM"
-    question = "Replace this session with a fresh prompt?"
-    confirm_key = "fresh-confirm"
-    confirm_label = "Open fresh session"
-
-
 class ForceConfirmModal(ConfirmScreen):
     """Ask a second time before killing a running agent.
 
@@ -343,159 +337,6 @@ class ForceConfirmModal(ConfirmScreen):
         )
 
 
-class RemoteControlConfirmModal(ConfirmScreen):
-    """Ask before changing a live pane's control mode, with Cancel as the resting row.
-
-    **This modal is where the toggle stops being a toggle**, which is a change from how it
-    worked until 2026-09-11. The direction used to be chosen on the session detail -- one row
-    per direction, picked from the record's last observation -- and carried here already
-    decided. That observation is as old as the last toggle, so a pane the owner had since
-    changed from inside Claude could be offered a row that confidently named the wrong way.
-
-    The detail offers one row now. `confirm_remote_control` reads the pane between the press
-    and the question, and this modal is built from that reading: it says what was found and
-    proposes the one direction that follows. The bot does the identical thing from the same
-    shared resolver (`remote_control_target`), so the two surfaces cannot answer the same
-    reading differently -- while each still words it in its own voice (DEC-007, DEC-043).
-
-    It is still the same `ModalScreen[bool]` as the force confirm: what changed is where the
-    direction comes from, not how many answers this question has.
-    """
-
-    position = "REMOTE_CONTROL_MODAL"
-    question = "Change Remote Control for this session?"
-    confirm_key = "remote-control-confirm"
-    confirm_label = "Yes, change it"
-
-    @classmethod
-    def for_change(
-        cls, record: SessionRecord, observed: RemoteControlState
-    ) -> RemoteControlConfirmModal:
-        """The question the reading implies, named in the prompt and on the confirm row.
-
-        Naming the direction on the row as well as in the prompt is deliberate: the row is
-        what the owner reads while the cursor is next to it, and a generic "Yes" would leave
-        the two directions indistinguishable at the moment of the decision.
-
-        The prompt states the reading first and the proposal second, so an owner who
-        disagrees with what was found can cancel on the strength of the sentence rather than
-        having to notice which way the button points. An unreadable pane says so, and is
-        offered *on* -- the direction that was always safe from UNKNOWN (DEC-003).
-        """
-        desired = remote_control_target(observed)
-        # "Turn it on", not "Turn on": the phrase is interpolated into a question and onto the
-        # confirm row, and splitting the object out of it produced "Turn on it?" and "Yes, turn
-        # on it". Caught by the committed baseline rather than by an assertion -- which is the
-        # whole argument for keeping pictures of every position.
-        action = "Turn it on" if desired is RemoteControlState.ACTIVE else "Turn it off"
-        found = {
-            RemoteControlState.ACTIVE: "Remote Control is on for",
-            RemoteControlState.INACTIVE: "Remote Control is off for",
-            RemoteControlState.UNKNOWN: "Remote Control could not be read for",
-        }[observed]
-        effect = (
-            "Turning it on lets this session be driven remotely."
-            if desired is RemoteControlState.ACTIVE
-            else "Turning it off returns it to local control only."
-        )
-        return cls(
-            f"{found} {record.display.rendered}. {action}?\n{effect}",
-            confirm_label=f"Yes, {action.casefold()}",
-        )
-
-
-class HostRemoteControlConfirmModal(ConfirmScreen):
-    """Ask before changing **this machine's** host Remote Control, not a pane's.
-
-    The sibling above confirms a direction for one live Claude pane. This confirms a
-    direction for the host: there is no session in the question, because there is no session
-    in the subject. That is why it is a separate class rather than the same one with an
-    optional record — a record that is sometimes meaningful is a field every reader has to
-    ask about, which is the same argument `HostRemoteControlCommand` makes for itself.
-
-    **The title is the application's, and so is each direction's word.** `HOST_REMOTE_CONTROL_TITLE`
-    names the provider on purpose: an owner who already knows the Claude pane toggle would
-    otherwise read a bare title as that one and act on the wrong machine-versus-pane
-    assumption. `HOST_REMOTE_CONTROL_LABELS` **was** the pane toggle's table by identity until
-    2026-09-11 and is now its own; restating either here would still recreate the drift
-    DEC-007 ended, which is why this reads from the table rather than spelling a word.
-
-    **Deliberately not in `ALL_CONFIRMS`.** Every arrangement in
-    `tests/unit/adapters/tui/test_confirm_modals.py` is keyed by a session-detail row and a
-    policy read against a `SessionRecord`, and this modal has neither, so registering it
-    would mean inventing an arrangement that describes nothing. The one guarantee that sweep
-    exists to hold — the abort resting under the cursor — is inherited from `ConfirmScreen`
-    by construction and asserted directly in
-    `tests/unit/adapters/tui/test_tui_host_remote_control.py`.
-    """
-
-    position = "HOST_REMOTE_CONTROL_MODAL"
-    question = f"Change {HOST_REMOTE_CONTROL_TITLE} for this machine?"
-    confirm_key = "host-remote-control-confirm"
-    confirm_label = "Yes, change it"
-
-    @classmethod
-    def for_direction(cls, desired: RemoteControlState) -> HostRemoteControlConfirmModal:
-        """The question for one direction, named in both the prompt and the confirm row.
-
-        Naming it on the row as well as in the prompt is `for_change`'s reasoning applied to
-        a wider blast radius: the row is what the owner reads while the cursor is next to it,
-        and this one does not change what a single agent can be driven from — it changes
-        whether the phone can reach *every* Codex session on this host.
-        """
-        label = HOST_REMOTE_CONTROL_LABELS[desired]
-        effect = (
-            # What turning it on costs the sessions already running, in the one place an owner
-            # is guaranteed to read it. This was the launch-order rule, until codex-cli 0.162.1
-            # was measured starting the daemon on every launch and restarting it on every
-            # toggle (BL-037). Says what the bot's confirmation says (DEC-007).
-            "The Codex daemon restarts, so Codex sessions already running reconnect but "
-            "lose the conversation they are in. Restart one your phone cannot reach after."
-            if desired is RemoteControlState.ACTIVE
-            # Third wording, and the first one measured rather than reasoned. It said
-            # "sessions already running keep going" (false), then "may be disconnected when
-            # it restarts" (overstated). Running the drill on a standalone install settled
-            # it: the daemon IS replaced, the attached pane is NOT killed -- same pid, live
-            # prompt -- but it comes back reporting "This conversation is unavailable", and
-            # that is durable. The cost is the conversation, not the session. DEC-071.
-            else (
-                "This machine stops answering the phone. The daemon restarts, so an "
-                "attached codex session loses the conversation it is in; the pane itself "
-                "survives."
-            )
-        )
-        return cls(
-            f"{HOST_REMOTE_CONTROL_TITLE}: {label}?\n"
-            "This applies to the whole machine, not to one session.\n"
-            f"{effect}",
-            confirm_label=f"Yes, {label.casefold()}",
-        )
-
-
-class LimitsConfirmModal(ConfirmScreen):
-    """Ask before this service starts reading an account for a provider's limits.
-
-    The one Settings question that is not about Remote Control. Turning such a switch on is
-    one press back, so it is not asked because it cannot be undone. It is asked because the
-    read uses a credential or service this project does not own, and the owner ruled each such
-    switch opt-in. The question and the confirm label are the vertical's (`LimitsSourceSpec`,
-    ARCH-10), and the bot asks with the same two; one modal serves every switch that declares
-    a question.
-
-    **Not in `ALL_CONFIRMS`**, for `HostRemoteControlConfirmModal`'s reason: that registry's
-    arrangements are keyed by a session-detail row, and this question has no session. The
-    abort resting under the cursor is inherited from `ConfirmScreen` and asserted in
-    `tests/unit/adapters/tui/test_settings_screen.py`.
-    """
-
-    position = "LIMITS_MODAL"
-    confirm_key = "limits-confirm"
-
-    @classmethod
-    def for_spec(cls, spec: LimitsSourceSpec) -> LimitsConfirmModal:
-        return cls(spec.confirm_question or "", spec.confirm_label or "")
-
-
 class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):
     """Ask *which* direction, where the policy declines to say which way the host is set.
 
@@ -506,13 +347,12 @@ class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):
     (DEC-007), not because the terminal wanted another screen. The parity contract is what
     found the gap: the terminal used to decline here, and declining is a smaller set.
 
-    It chooses; it does not act. The direction it returns goes on to the ordinary
-    confirmation, which is what keeps "the toggle is confirmed" true on both surfaces
-    however many directions were open -- the same two steps the bot takes.
+    The chosen row acts, with no further question (DEC-169): each direction's row is
+    preceded by what it costs (`HOST_DIRECTION_CAUTIONS`), so the warning is read before the
+    press, as on the bot's host screen, whose direction buttons act the same way.
 
     **Not in `ALL_CONFIRMS`, and no `position`.** That registry is swept for a resting row
-    that mutates, and nothing here mutates: this screen returns a choice and the confirmation
-    after it is what stands in front of the change.
+    that mutates; this screen's resting row is Cancel, and its caller issues the change.
     """
 
     position = ""
@@ -539,8 +379,13 @@ class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):
         # matter most here. The note on `ConfirmScreen.compose` says so in those words.
         with Vertical(id="dialog"):
             explained = self._explanation or "This machine's setting could not be read."
+            cautions = "\n".join(
+                f"{HOST_REMOTE_CONTROL_LABELS[direction]}: {HOST_DIRECTION_CAUTIONS[direction]}"
+                for direction in self._directions
+            )
             yield Static(
-                f"{HOST_REMOTE_CONTROL_TITLE}\n{explained}\nChoose the direction to assert.",
+                f"{HOST_REMOTE_CONTROL_TITLE}\n{explained}\n{cautions}\n"
+                "Choose the direction to assert; it changes at once.",
                 id="status",
                 markup=False,
             )
@@ -567,66 +412,56 @@ class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):
         self.dismiss(None)
 
 
-class ReconnectConfirmModal(ConfirmScreen):
-    """Ask before a stuck pane is closed, because an unsent draft in it is lost.
-
-    **Not in `ALL_CONFIRMS`**: that registry's arrangements ask a policy over the record whether
-    the row may be offered, and this row depends on what the pane and its server say now.
-    """
-
-    position = ""
-    question = f"Reconnect this session?\n{RECONNECT_WARNING}"
-    confirm_key = "reconnect-confirm"
-    confirm_label = RECONNECT_LABEL
-
-    @classmethod
-    def for_record(cls, record: SessionRecord) -> ReconnectConfirmModal:
-        return cls(f"Reconnect {record.display.rendered}?\n{RECONNECT_WARNING}")
-
-
-class OpenCodePairingConfirmModal(ConfirmScreen):
-    """One guarded OpenCode pairing transition, with Cancel resting under the cursor.
-
-    Deliberately separate from `ALL_CONFIRMS`: every entry there is arranged by a session
-    detail row and a record policy, and this subject is the machine. It inherits the modal
-    and abort-first guarantees from `ConfirmScreen`, and is not baselined because its
-    question comes from the shared application text for each transition.
-    """
-
-    position = ""
-    confirm_key = "opencode-pairing-confirm"
-
-    def __init__(self, question: str, confirm_label: str) -> None:
-        super().__init__(question, confirm_label)
-
-
 class OpenCodePairingActionModal(ModalScreen[PairingAction | None]):
-    """Choose one OpenCode host-pairing action; the guarded ones confirm separately after."""
+    """Choose one OpenCode host-pairing action; the chosen row acts (DEC-169).
+
+    No confirmation follows the choice, so this list is the warning: above the rows it names
+    what each action's press does, and the sessions and working turns it interrupts, from
+    the proposals `HostPairingService.offered` drew (`opencode_pairing_offer_text`, the same
+    entry the bot lists, DEC-091). Cancel rests under the cursor, as everywhere in this file.
+    """
 
     position = ""
     abort_label = "Cancel"
 
     BINDINGS = [Binding("escape", "dismiss_action", "Cancel", show=False)]
 
-    def __init__(self, reading: PairingReading, actions: tuple[PairingAction, ...]) -> None:
+    #: The rows size first and the text takes what is left, scrolling. Six consequences run to
+    #: about forty lines at 80 columns, and drawn whole above the rows they pushed every row
+    #: off a 24-row terminal, Cancel included.
+    DEFAULT_CSS = """
+    OpenCodePairingActionModal #dialog { height: 100%; }
+    OpenCodePairingActionModal #status-scroll { height: 1fr; }
+    OpenCodePairingActionModal #status { height: auto; padding: 0 0 1 0; }
+    OpenCodePairingActionModal #choices { height: auto; max-height: 10; }
+    """
+
+    #: The rows take the keys, not the scrolling text above them: it comes first and can take
+    #: focus, and then Down and Enter scrolled the text and chose nothing.
+    AUTO_FOCUS = "#choices"
+
+    def __init__(self, reading: PairingReading, proposals: tuple[PairingProposal, ...]) -> None:
         super().__init__()
         self._reading = reading
-        self._actions = actions
+        self._proposals = proposals
 
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog"):
-            yield Static(
-                f"{opencode_pairing_line(self._reading)}\n"
-                f"{OPENCODE_PAIRING_STATE_NOTES[self._reading.state]}\n"
-                f"{OPENCODE_PAIRING_SCOPE}\n"
-                f"{OPENCODE_PAIRING_LOCAL_ONLY_NOTE}\n"
-                f"{OPENCODE_PAIRING_GRANT_NOTE}\nChoose an action.",
-                id="status",
-                markup=False,
-            )
+            with VerticalScroll(id="status-scroll"):
+                yield Static(
+                    f"{opencode_pairing_line(self._reading)}\n"
+                    f"{OPENCODE_PAIRING_STATE_NOTES[self._reading.state]}\n"
+                    f"{OPENCODE_PAIRING_SCOPE}\n"
+                    f"{OPENCODE_PAIRING_LOCAL_ONLY_NOTE}\n"
+                    f"{OPENCODE_PAIRING_GRANT_NOTE}\n"
+                    + "".join(f"{opencode_pairing_offer_text(p)}\n" for p in self._proposals)
+                    + "Choose an action; it runs at once.",
+                    id="status",
+                    markup=False,
+                )
             options = [Option(self.abort_label, id=_CANCEL)] + [
-                Option(opencode_pairing_confirm_label(action), id=action.value)
-                for action in self._actions
+                Option(opencode_pairing_action_label(p.action), id=p.action.value)
+                for p in self._proposals
             ]
             yield OptionList(*options, id="choices", markup=False)
 
@@ -874,8 +709,8 @@ class HostPairingCodeModal(ModalScreen[None]):
 
 #: Every confirm the surface can put in front of a destructive action. The stage gate sweeps
 #: it for a resting row that mutates, and `tests/unit/adapters/tui/test_confirm_modals.py`
-#: parametrizes over it — so a third destructive confirm added later without these
-#: guarantees fails here rather than shipping.
+#: parametrizes over it — so a second destructive confirm added later without these
+#: guarantees fails here rather than shipping. Since DEC-169 only a force stop belongs here.
 #:
 #: **Not every confirmation in the surface, and the name invites that reading.** What belongs
 #: here is a confirmation standing in front of something *destructive*. The resume flow used to
@@ -886,4 +721,4 @@ class HostPairingCodeModal(ModalScreen[None]):
 #: that are not here — graceful and cleanup — are absent for the same rule, recorded in the
 #: Stage 3 handoff: neither surface confirms them, and confirming on one side only would break
 #: the parity DEC-007's first mitigation exists to hold.
-ALL_CONFIRMS = (ForceConfirmModal, FreshSessionConfirmModal, RemoteControlConfirmModal)
+ALL_CONFIRMS = (ForceConfirmModal,)

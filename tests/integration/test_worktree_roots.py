@@ -34,7 +34,11 @@ def _roots(connection: sqlite3.Connection, project: Path, folders=None):
     rollover = build_rollover_pass(
         connection=connection,
         sessions=types.SimpleNamespace(
-            list_sessions=None, launch=None, graceful_stop=None, continuation_permissions=None
+            list_sessions=None,
+            launch=None,
+            graceful_stop=None,
+            continuation_permissions=None,
+            working=None,
         ),
         terminal=types.SimpleNamespace(
             pane_idle=None,

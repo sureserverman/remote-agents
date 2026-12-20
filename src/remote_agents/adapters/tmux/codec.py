@@ -1630,7 +1630,10 @@ def console_layout_hook_args(
     # measured 2026-11-20), so a terminal resize or an attach while folded used to undo the
     # fold behind a record still saying folded; the unfold slides to the window's proportions
     # itself. `if-shell -F` tests a format and runs no shell, and the layout holds no `"`.
-    command = f'if-shell -F "{_UNZOOMED}" "{layout}"'
+    # Read against the console: untargeted, the format is read against tmux's current window,
+    # which for a hook can be another session's, so a zoomed one there skipped the layout
+    # (measured on 3.4, 2026-12-20).
+    command = f'if-shell -F -t {console_target()} "{_UNZOOMED}" "{layout}"'
     # `window-resized`, not `client-resized`: measured on 3.4, the client hook runs before the
     # window takes the client's new size, and the proportional rescale after it wins (69/30 at
     # 100 columns where the layout says 59/40). The window hook runs once the size is final.

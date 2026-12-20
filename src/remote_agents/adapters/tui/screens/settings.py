@@ -87,11 +87,6 @@ from remote_agents.adapters.tui.preferences import (
     read_theme,
 )
 from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
-from remote_agents.adapters.tui.screens.confirm import (
-    HostRemoteControlConfirmModal,
-    LimitsConfirmModal,
-    OpenCodePairingConfirmModal,
-)
 
 # From the dashboard rather than re-spelled here, and the direction of the import is what keeps
 # it honest: the dashboard draws the Codex *reading* on its limits pane, so that module owns the
@@ -104,6 +99,7 @@ from remote_agents.adapters.tui.screens.confirm import (
 from remote_agents.adapters.tui.screens.dashboard import (
     _HOST_AMBIGUOUS_REMEDY,
     _HOST_CONNECTION_EXPLANATIONS,
+    HOST_SETTINGS_ROW,
     host_remote_control_line,
 )
 from remote_agents.application.backend import Backend
@@ -113,23 +109,25 @@ from remote_agents.application.early_reset_setting import (
     next_early_reset_notice,
 )
 from remote_agents.application.host_remote_control import (
+    HOST_DIRECTION_CAUTIONS,
+    HOST_REMOTE_CONTROL_LABELS,
     OPENCODE_PAIRING_SCOPE,
     OPENCODE_PAIRING_STATE_NOTES,
     OPENCODE_PAIRING_TITLE,
     PairingAction,
+    PairingFailure,
     host_remote_control_directions,
-    opencode_pairing_actions,
-    opencode_pairing_confirm_label,
-    opencode_pairing_confirm_text,
     opencode_pairing_line,
+    opencode_pairing_refusal_text,
     opencode_pairing_result_text,
+    opencode_pairing_state_key,
 )
 from remote_agents.application.permission_presets import PERMISSION_TITLE, permission_label
 from remote_agents.application.provider_settings import (
     LimitsSourceSetting,
     RemoteControlDefaultSetting,
-    needs_confirmation,
     next_choice,
+    press_label,
 )
 from remote_agents.application.remote_control_default import (
     UNAVAILABLE,
@@ -153,7 +151,7 @@ _LOG = logging.getLogger(__name__)
 #: Stable ids for the rows, so `choose` routes on what the row *is* rather than on the
 #: position it happened to be drawn at. A row found by index is a row that acts on the wrong
 #: provider the day a third one is added.
-_CODEX_ROW = "settings:codex-remote-control"
+_CODEX_ROW = HOST_SETTINGS_ROW
 _OPENCODE_ROW = "settings:opencode-remote-control"
 _PERMISSIONS_ROW = "settings:codex-permissions"
 _RESUME_ROW = "settings:resume-after-limit"
@@ -215,8 +213,11 @@ def _limits_line(setting: LimitsSourceSetting) -> Callable[[str | None], str]:
     spec = setting.spec
 
     def line(value: str | None) -> str:
-        word = UNAVAILABLE if value is None else spec.labels.get(value, value)
-        return f"{spec.title} · {word}"
+        if value is None:
+            return f"{spec.title} · {UNAVAILABLE}"
+        # The second line is what the press writes, drawn before it (`press_label`).
+        word = spec.labels.get(value, value)
+        return f"{spec.title} · {word}\nA press sets: {press_label(spec, value)}"
 
     return line
 
@@ -334,8 +335,11 @@ class SettingsScreen(ChoiceScreen):
     #: footer takes this flag's word for it (`check_action`).
     can_refresh = True
 
-    def __init__(self) -> None:
+    def __init__(self, at_row: str | None = None) -> None:
         super().__init__()
+        #: The row the cursor rests on at the first draw that has it, then forgotten
+        #: (`DashboardScreen.open_host_remote_control` opens this screen at the Codex row).
+        self._at_row = at_row
         #: One reading per declared setting, by profile id, made when the backend is first
         #: read (the screen is built before it is mounted on a backend).
         self._remote_defaults: dict[ProfileId, _Reading[RemoteControlDefault]] = {}
@@ -429,36 +433,34 @@ class SettingsScreen(ChoiceScreen):
         if not self.showing:
             return
         backend = self.services.backend
-        self.show_choices(
-            (
-                *(
-                    (remote_default_row(setting), self._remote_defaults[setting.profile_id].line())
-                    for setting in backend.remote_control_defaults.values()
-                    if setting.profile_id in self._remote_defaults
-                ),
-                (_CODEX_ROW, self._host_status.line()),
-                (_OPENCODE_ROW, self._opencode_pairing.line()),
-                (_PERMISSIONS_ROW, self._permissions.line()),
-                *(
-                    (limits_row(setting), self._limits[setting.profile_id].line())
-                    for setting in backend.limits_sources.values()
-                    if setting.profile_id in self._limits
-                ),
-                (_RESUME_ROW, self._resume.line()),
-                (_EARLY_RESET_ROW, self._early_reset.line()),
-                (_ROLLOVER_ROW, self._rollover.line()),
-                (_RESTART_RESUME_ROW, self._restart_resume.line()),
-                (_THEME_ROW, f"{THEME_TITLE} · {THEME_LABELS.get(self._theme, self._theme)}"),
-                (
-                    _ORDER_ROW,
-                    f"{PROJECT_ORDER_TITLE} · "
-                    f"{PROJECT_ORDER_LABELS.get(self._project_order, self._project_order)}",
-                ),
+        entries: tuple[tuple[str, str], ...] = (
+            *(
+                (remote_default_row(setting), self._remote_defaults[setting.profile_id].line())
+                for setting in backend.remote_control_defaults.values()
+                if setting.profile_id in self._remote_defaults
             ),
-            highlight=self._highlighted_row(),
+            (_CODEX_ROW, self._codex_row_line()),
+            (_OPENCODE_ROW, self._opencode_pairing.line()),
+            (_PERMISSIONS_ROW, self._permissions.line()),
+            *(
+                (limits_row(setting), self._limits[setting.profile_id].line())
+                for setting in backend.limits_sources.values()
+                if setting.profile_id in self._limits
+            ),
+            (_RESUME_ROW, self._resume.line()),
+            (_EARLY_RESET_ROW, self._early_reset.line()),
+            (_ROLLOVER_ROW, self._rollover.line()),
+            (_RESTART_RESUME_ROW, self._restart_resume.line()),
+            (_THEME_ROW, f"{THEME_TITLE} · {THEME_LABELS.get(self._theme, self._theme)}"),
+            (
+                _ORDER_ROW,
+                f"{PROJECT_ORDER_TITLE} · "
+                f"{PROJECT_ORDER_LABELS.get(self._project_order, self._project_order)}",
+            ),
         )
+        self.show_choices(entries, highlight=self._highlighted_row(entries))
 
-    def _highlighted_row(self) -> int:
+    def _highlighted_row(self, entries: tuple[tuple[str, str], ...]) -> int:
         """Keep the cursor on the row the owner is acting on across a redraw.
 
         A press redraws every row, and `show_choices` rests on row 0 by default -- so pressing
@@ -468,6 +470,10 @@ class SettingsScreen(ChoiceScreen):
         got worse rather than better as the screen grew: this is the one position where *every*
         row mutates something, so there is no harmless row for a sprung cursor to land on.
         """
+        keys = [key for key, _ in entries]
+        if self._at_row in keys:
+            at, self._at_row = keys.index(self._at_row), None
+            return at
         found = self.query("#choices")
         if not found:
             return 0
@@ -480,10 +486,11 @@ class SettingsScreen(ChoiceScreen):
             return
         """Act on the row the owner pressed.
 
-        **This is the screen handler every confirmation in this tree is raised from**, reached
-        from `on_option_list_option_selected` on this screen's own message pump -- which is
-        what makes the suspension inside `ask_to_confirm` safe (DEC-025). A row that posted to
-        a binding instead would be the caller DEC-068 forbids.
+        **This is the screen handler every chooser a row opens is raised from**, reached from
+        `on_option_list_option_selected` on this screen's own message pump -- which is what
+        makes the suspension inside `ask_for_host_direction` and its siblings safe (DEC-025).
+        No row asks a yes-or-no question any more (DEC-169). A row that posted to a binding
+        instead would be the caller DEC-068 forbids.
         """
         backend = self.services.backend
         for remote_default in backend.remote_control_defaults.values():
@@ -539,18 +546,13 @@ class SettingsScreen(ChoiceScreen):
         await self.advance_to(PermissionsScreen(current, save))
 
     async def advance_declared_limits(self, profile_id: ProfileId) -> None:
-        """One press on a limits row: read, ask if the next value asks first, write, read back,
-        say what it now is. One handler for every switch a vertical declares (ARCH-10).
+        """One press on a limits row: read, write the next value, read back, say what it now
+        is. One handler for every switch a vertical declares (ARCH-10).
 
-        **A switch that asks nothing is the Claude row's shape exactly**: the read, write and
-        read-back all sit under one "Changing" status. Turning Claude's to the API makes the
-        service read the owner's Claude credential and call Anthropic, and it still asks
-        nothing, because a confirmation exists to stop an owner changing something they cannot
-        put back and this is one press back; the consequence is spelled into the label.
-
-        **A switch that declares a question asks it** (`LimitsConfirmModal`) before the value
-        it names, from this screen handler (DEC-025/068), with the guard held across the read
-        and the whole modal; the other direction asks nothing.
+        **No switch asks first** (DEC-169): the read, write and read-back all sit under one
+        "Changing" status. A value that reads a login or calls out says so in its label, and the
+        row draws the label of the value its press writes, which is where the owner learns it
+        before the press; it is one press back.
 
         **A refused write is reported as a refusal, detected by the read-back.** `write` cannot
         raise to say it declined -- and `write_limits_key` declines more shapes than any other
@@ -565,21 +567,10 @@ class SettingsScreen(ChoiceScreen):
         spec, port = setting.spec, setting.port
         async with self.holding_the_guard():
             try:
-                if spec.confirm_value is None:
-                    async with self.awaiting(f"Changing {spec.title}…"):
-                        intended = next_choice(spec.cycle, await reading.read(port.read))
-                        await port.write(intended)
-                        verified = await reading.read(port.read)
-                else:
+                async with self.awaiting(f"Changing {spec.title}…"):
                     intended = next_choice(spec.cycle, await reading.read(port.read))
-                    if needs_confirmation(spec, intended):
-                        modal = LimitsConfirmModal.for_spec(spec)
-                        if not await self.tui.ask_to_confirm(modal):
-                            self._draw_settings_rows()
-                            return
-                    async with self.awaiting(f"Changing {spec.title}…"):
-                        await port.write(intended)
-                        verified = await reading.read(port.read)
+                    await port.write(intended)
+                    verified = await reading.read(port.read)
             except Exception as error:
                 reading.stale = True
                 self._draw_settings_rows()
@@ -845,18 +836,41 @@ class SettingsScreen(ChoiceScreen):
             else:
                 self.announce(f"{title} could not be changed; it is still {word}.")
 
+    def _codex_row_line(self) -> str:
+        """The Codex row: its reading, then what the press it offers costs (DEC-169).
+
+        The toggle acts on one press, so the warning a confirmation used to carry is drawn
+        here, under the row, before the press -- for the one direction the drawn reading
+        opens, or for both where it opens both. With no reading yet both are drawn: the press
+        re-reads before acting, and whichever way it then goes was warned of.
+        """
+        line = self._host_status.line()
+        reading = self._host_status.value
+        directions = (
+            host_remote_control_directions(reading)
+            if reading is not None
+            else tuple(HOST_DIRECTION_CAUTIONS)
+        )
+        return "\n".join(
+            [line]
+            + [
+                f"{HOST_REMOTE_CONTROL_LABELS[direction]}: {HOST_DIRECTION_CAUTIONS[direction]}"
+                for direction in directions
+            ]
+        )
+
     async def confirm_codex_remote_control(self) -> None:
-        """Re-read the daemon, offer the direction its reading opens, and issue only on `True`.
+        """Re-read the daemon and act in the direction its reading opens, on the press.
 
-        Shaped after `DashboardScreen.confirm_host_remote_control` and reaching the same policy,
-        the same modal and the same one command issuer, so the two positions cannot disagree
-        about what a press does. What is not shared is the body: the dashboard's version belongs
-        to a key on a pane that draws the line, this one belongs to a row, and the plan's scope
-        for this task is the new screen rather than a refactor of the one that shipped.
+        One press acts (DEC-169, OD-19): the row itself carries what each direction costs
+        (`HOST_DIRECTION_CAUTIONS`, drawn under it), so nothing is asked after the press.
+        The one press that sets this machine's host toggle in the terminal: the dashboard's `h`
+        key opens this row rather than acting (`DashboardScreen.open_host_remote_control`),
+        because this row is where what each direction costs is drawn before the press.
 
-        The guard is held across the re-read *and* the whole modal, so an escape landing
-        mid-read cannot pop this screen out from under a question already on its way, and it is
-        released before the call that takes the guard itself.
+        The guard is held across the re-read and any direction chooser, so an escape landing
+        mid-read cannot pop this screen out from under it, and it is released before the call
+        that takes the guard itself.
 
         **The direction comes from the fresh read, not from the drawn row**, which may be as
         old as the last time this screen was opened. Where the policy opens *two* directions --
@@ -895,20 +909,16 @@ class SettingsScreen(ChoiceScreen):
                 if picked is None:
                     return
                 chosen = picked
-            try:
-                confirmed = await self.tui.ask_to_confirm(
-                    HostRemoteControlConfirmModal.for_direction(chosen)
-                )
-            except Exception as error:
-                _LOG.exception("the host Remote Control confirmation could not be shown")
-                self.announce(f"The confirmation could not be shown: {error} Nothing was changed.")
-                return
-            if not confirmed:
-                return
         await self.tui.set_host_remote_control(chosen, self)
 
     async def confirm_opencode_pairing(self) -> None:
-        """Choose and confirm one OpenCode host-pairing transition from this screen handler."""
+        """Choose one OpenCode host-pairing transition and act on it, from this screen handler.
+
+        The choice is the press (DEC-169, superseding DEC-163 and DEC-164): the chooser lists
+        what each action does before it is chosen. The action is then proposed afresh and held
+        against the state key of the proposal the chooser drew; a service or a set of sessions
+        that changed since is refused `STALE_STATE`, and nothing runs.
+        """
         pairing = self.services.backend.host_pairing
         if pairing is None or self.tui.busy:
             return
@@ -923,37 +933,30 @@ class SettingsScreen(ChoiceScreen):
                     f"{OPENCODE_PAIRING_TITLE} could not be read. Try refreshing Settings."
                 )
                 return
-            reading = self._opencode_pairing.value
-            actions = opencode_pairing_actions(reading)
-            if not actions:
+            reading, proposals = await pairing.offered()
+            if not proposals:
                 self.announce(
                     f"{opencode_pairing_line(reading)}. "
                     f"{OPENCODE_PAIRING_STATE_NOTES[reading.state]} "
                     f"{OPENCODE_PAIRING_SCOPE}"
                 )
                 return
-            action = await self.tui.ask_for_opencode_pairing_action(reading, actions)
+            drawn = {p.action: opencode_pairing_state_key(p) for p in proposals}
+            action = await self.tui.ask_for_opencode_pairing_action(reading, proposals)
             if action is None:
                 return
             proposal = await pairing.propose(action)
+            if opencode_pairing_state_key(proposal) != drawn.get(action):
+                self._opencode_pairing.value = proposal.reading
+                self._opencode_pairing.stale = False
+                self._draw_settings_rows()
+                self.announce(opencode_pairing_refusal_text(PairingFailure.STALE_STATE))
+                return
             if not proposal.allowed:
                 self._opencode_pairing.value = proposal.reading
                 self._opencode_pairing.stale = False
                 self._draw_settings_rows()
                 self.announce(opencode_pairing_result_text(proposal))
-                return
-            try:
-                confirmed = await self.tui.ask_to_confirm(
-                    OpenCodePairingConfirmModal(
-                        opencode_pairing_confirm_text(action, proposal.impact),
-                        opencode_pairing_confirm_label(action),
-                    )
-                )
-            except Exception as error:
-                _LOG.exception("the OpenCode pairing confirmation could not be shown")
-                self.announce(f"The confirmation could not be shown: {error} Nothing was changed.")
-                return
-            if not confirmed:
                 return
             try:
                 async with self.awaiting(f"Updating {OPENCODE_PAIRING_TITLE}…"):

@@ -1,0 +1,41 @@
+{
+ "baseline": {
+  "elapsed_s": 6.0,
+  "exit": 0,
+  "tail": "........................................................................ [ 16%]\n........................................................................ [ 32%]\n........................................................................ [ 48%]\n........................................................................ [ 65%]\n........................................................................ [ 81%]\n........................................................................ [ 97%]\n...........                                                              [100%]\n443 passed in 5.37s"
+ },
+ "break_patch": "diff --git a/src/remote_agents/adapters/telegram/limits_block.py b/src/remote_agents/adapters/telegram/limits_block.py\nindex e567a282..d6822443 100644\n--- a/src/remote_agents/adapters/telegram/limits_block.py\n+++ b/src/remote_agents/adapters/telegram/limits_block.py\n@@ -106,7 +106,17 @@ def _summary_lines(rows: Sequence[LimitRow]) -> list[str]:\n         if (window := summary_window(row)) is not None\n     }\n     live = [index for index, row in enumerate(rows) if index in shown and row.stale_for is None]\n-    marks = {index: summary_mark(rows[index], shown[index]) or \"\" for index in live}\n+    def own_mark(row: LimitRow, window: LimitWindow) -> str:\n+        if row.stale_for is not None:\n+            return \"\"\n+        if window.percent >= 100:\n+            return \"\u25a0\"\n+        delta = window.pace_delta\n+        if delta is None:\n+            return \"\"\n+        return \"=\" if delta == 0 else f\"\u25b2{delta}\" if delta > 0 else f\"\u25bc{-delta}\"\n+\n+    marks = {index: own_mark(rows[index], shown[index]) for index in live}\n     resets = {index: countdown(rows[index], shown[index]) or \"\" for index in live}\n     mark_w = max([0, *(len(mark) for mark in marks.values())])\n     reset_w = max([0, *(len(text) for text in resets.values())])\n",
+ "build": null,
+ "created": "2026-12-19T01:07:48+00:00",
+ "fingerprint": "dfdb116670d58d216555873df783454267e719fe1f7a81543198ca15fecb454a",
+ "index": 2,
+ "kind": "claim",
+ "named_break": "either renderer still computes it",
+ "no_build_reason": "python package; nothing to build",
+ "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-18-backlog-sweep-sub-02-limits-plan.md",
+ "red": {
+  "elapsed_s": 5.9,
+  "exit": 1,
+  "tail": "\nscenario = 'on pace', surface = 'telegram'\n\n    @pytest.mark.parametrize(\"surface\", (\"telegram\", \"tui\"))\n    @pytest.mark.parametrize(\"scenario\", SCENARIOS)\n    def test_each_summary_line_carries_its_summary_window(scenario: str, surface: str) -> None:\n        rows = SCENARIOS[scenario]()\n        lines = _summary_lines(rows, surface)\n    \n        assert len(lines) == len(rows), lines\n        for row, line in zip(rows, lines, strict=True):\n            shown = summary_window(row)\n            if shown is None:\n                assert row.absence is not None and row.absence[:5] in line, line\n                continue\n            assert re.search(_figure(shown), line), (row.profile, line)\n            others = [w for w in row.windows if w is not shown and w.percent != shown.percent]\n            assert not any(re.search(_figure(w), line) for w in others), (row.profile, line)\n            if row.stale_for is not None:\n                assert f\"as of {row.stale_for}\" in line and percent_gauge(shown.percent) not in line\n                continue\n            paced = pace_cell(row)\n            if shown.percent >= 100:\n                assert \"\u25a0\" in line, line\n            elif paced is shown:\n                delta = shown.pace_delta\n                mark = \"=\" if delta == 0 else f\"{'\u25b2' if delta > 0 else '\u25bc'}{abs(delta)}\"\n                assert line.rstrip().endswith(mark), (row.profile, line)\n            else:\n>               assert re.search(\"[\u25b2\u25bc=\u25a0]\", line) is None, (row.profile, line)\nE               AssertionError: ('codex', 'codex  1d \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588 90% \u21bb 18h \u25b265')\nE               assert <re.Match object; span=(29, 30), match='\u25b2'> is None\nE                +  where <re.Match object; span=(29, 30), match='\u25b2'> = <function search at 0x7d37be8c3c10>('[\u25b2\u25bc=\u25a0]', 'codex  1d \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588 90% \u21bb 18h \u25b265')\nE                +    where <function search at 0x7d37be8c3c10> = re.search\n\ntests/frontend_contract/test_limits_parity.py:639: AssertionError\n=========================== short test summary info ============================\nFAILED tests/unit/application/test_session_views.py::test_both_renderers_ask_the_one_mark_function\nFAILED tests/frontend_contract/test_limits_parity.py::test_each_summary_line_carries_its_summary_window[on pace-telegram]\n2 failed, 441 passed in 5.32s"
+ },
+ "schema": 2,
+ "shell": "bash",
+ "task": "3.3",
+ "test": "uv run --locked pytest -q tests/unit/application/test_session_views.py tests/unit/adapters/tui/test_limits_pane_layouts.py tests/unit/adapters/tui/test_limits_pane_narrow.py tests/unit/adapters/telegram/test_limits_golden.py tests/frontend_contract/test_limits_parity.py && ! grep -nE '_NAME_FLOOR|_NAME_MAX|_ONE_LINE_PROFILE_FLOOR|_SUMMARY_LABELS|_WINDOW_LABELS' src/remote_agents/adapters/tui/rows.py src/remote_agents/adapters/telegram/limits_block.py",
+ "text": "the mark for a spent, an on-pace, an ahead and a behind window comes from one function both renderers call (red if either renderer still computes it)",
+ "touched": [
+  "src/remote_agents/adapters/telegram/limits_block.py"
+ ],
+ "touched_blobs": {
+  "src/remote_agents/adapters/telegram/limits_block.py": "e567a28215b492e52421a48ddce9f5b69d098f82"
+ },
+ "witness_blobs": {
+  "src/remote_agents/adapters/telegram/limits_block.py": "e567a28215b492e52421a48ddce9f5b69d098f82",
+  "src/remote_agents/adapters/tui/rows.py": "e30ac478e45996415d10b7db70ff5826a9dee3f6",
+  "tests/frontend_contract/test_limits_parity.py": "b0b359742a6c55916ee22707f5c2a25d82c0a6c3",
+  "tests/unit/adapters/telegram/test_limits_golden.py": "33713d83ef152caf6881063c2516084bda7c5103",
+  "tests/unit/adapters/tui/test_limits_pane_layouts.py": "743c62ef10432b5997d1588ca2708de7916fb07a",
+  "tests/unit/adapters/tui/test_limits_pane_narrow.py": "d8e93e752215aef60424a236cb16af2197b005d7",
+  "tests/unit/application/test_session_views.py": "43b85c540aa49329f9f9c8a214731eae95974d4b"
+ }
+}

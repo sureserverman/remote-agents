@@ -69,14 +69,16 @@ def _button(message, label: str) -> str:
 
 
 async def test_the_owner_turns_this_machine_on_and_the_chat_keeps_one_screen() -> None:
+    """One press acts (DEC-169, OD-19); the warning was on the screen before it."""
     control = FakeHostRemoteControl(HostConnection.DISABLED)
     boundary = _boundary(control)
     chat = FakeChat()
 
     await boundary.remote_command(chat.message_update("/remote"), None)
     anchor = chat.content_messages[0].message_id
-    await boundary.callback(chat.press(_button(chat.messages[anchor], ON)), None)
-    assert control.calls == ["status"], "the first press asks; nothing has acted yet"
+    before = chat.messages[anchor].text
+    assert "daemon restarts" in before, "the cost is shown before the press"
+    assert control.calls == ["status"], "drawing the screen acts on nothing"
     await boundary.callback(chat.press(_button(chat.messages[anchor], ON)), None)
 
     assert control.connection is HostConnection.CONNECTED
@@ -85,19 +87,18 @@ async def test_the_owner_turns_this_machine_on_and_the_chat_keeps_one_screen() -
     assert len(chat.content_messages) == 1, chat.transcript()
 
 
-async def test_cancelling_the_confirmation_leaves_the_machine_alone() -> None:
+async def test_a_second_tap_on_the_same_button_changes_nothing_more() -> None:
     control = FakeHostRemoteControl(HostConnection.DISABLED)
     boundary = _boundary(control)
     chat = FakeChat()
 
     await boundary.remote_command(chat.message_update("/remote"), None)
     anchor = chat.content_messages[0].message_id
-    await boundary.callback(chat.press(_button(chat.messages[anchor], ON)), None)
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Cancel")), None)
+    token = _button(chat.messages[anchor], ON)
+    await boundary.callback(chat.press(token), None)
+    await boundary.callback(chat.press(token, on=anchor), None)
 
-    assert control.connection is HostConnection.DISABLED
-    assert "set_state:active" not in control.calls
-    assert ON in _labels(chat.messages[anchor]), "cancel lands back on the reading"
+    assert control.calls.count("set_state:active") == 1, control.calls
 
 
 async def test_a_host_that_wired_no_toggle_is_told_rather_than_left_pressing() -> None:

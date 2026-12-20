@@ -9,7 +9,7 @@ a regular session and silently answers it wrongly for a worktree one.
 never the project folder: the session was given its own folder to keep its work out of the
 main checkout, and falling back would put the agent exactly there (`WORKTREE_REMOVED`).
 The one exception is a fresh conversation, which carries nothing of the old one:
-`SessionService.fresh_folder` offers the project folder when this answer's folder is gone
+`SessionService.fresh_target` offers the project folder when this answer's folder is gone
 (DEC-168).
 
 A session bound to a folder outside its project -- a rollover successor started where its
@@ -20,10 +20,13 @@ gone it has no folder either, for the same reason.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from remote_agents.application.permission_presets import permission_label
 from remote_agents.domain.models import ProjectId, SessionId
+from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.agent_server import ServerHold
 from remote_agents.ports.worktree_store import Worktree
 
@@ -51,6 +54,38 @@ SERVER_HOLD_SENTENCES = {
     ),
 }
 """How both surfaces word a launch or resume refused with `SERVER_UNAVAILABLE`."""
+
+
+@dataclass(frozen=True, slots=True)
+class FreshTarget:
+    """Where a fresh session opens, and the saved folder that is gone, from one reading.
+
+    One answer rather than two calls (BL-166): read apart, the folder could still be the
+    worktree while the gone check, a moment later, already found it removed, and the result
+    would name a folder the session never opened in.
+    """
+
+    folder: Path
+    gone: Path | None = None
+
+
+def fresh_sentence(
+    profile: str, target: FreshTarget, permissions: PermissionPreset | None, original: str
+) -> str:
+    """What Fresh tells the owner at the press, on both surfaces (DEC-091, DEC-169).
+
+    It carries the facts the removed question showed: the folder, the permissions, a gone
+    folder, and that the original closes only once both are ready.
+    """
+    gone = (
+        ""
+        if target.gone is None
+        else f"Its folder {target.gone} is gone, so it opens in the project folder. "
+    )
+    return (
+        f"{gone}Opening a fresh {profile} session in {target.folder} with "
+        f"{permission_label(permissions)} permissions. {original} closes once both are ready."
+    )
 
 
 def live_folder(worktree: Worktree) -> Path | None:

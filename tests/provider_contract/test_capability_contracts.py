@@ -257,12 +257,13 @@ def test_limits_source_contract(descriptor) -> None:
         "cannot name would land somewhere the read does not"
     )
     assert spec.config_key.strip(), f"{where}'s limits switch names no config key"
-    confirm = (spec.confirm_value, spec.confirm_question, spec.confirm_label)
-    assert all(part is None for part in confirm) or all(part for part in confirm), (
-        f"{where}: a confirmation needs its value, question and label together"
-    )
-    if spec.confirm_value is not None:
-        assert spec.confirm_value in spec.cycle, f"{where} confirms a value it never offers"
+    # No switch asks first (DEC-169), so the value that reads an account and calls out --
+    # `usage-api` in every `[limits]` closed set -- says both in its label, before the press.
+    if "usage-api" in spec.cycle:
+        label = spec.labels["usage-api"]
+        assert "reads" in label and "calls" in label, (
+            f"{where}'s usage-api label names no read or no call: {label!r}"
+        )
 
 
 async def test_remote_control_default_contract(descriptor, tmp_path: Path) -> None:

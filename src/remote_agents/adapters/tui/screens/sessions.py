@@ -5,20 +5,19 @@ the seven navigation fields the app used to carry; it is `SessionDetailScreen.se
 here, so the detail cannot be rendered for a session the screen was not opened with, and no
 other flow can leave a stale id behind for it to read.
 
-Both destructive confirmations live in `screens/confirm.py` as `ModalScreen[bool]`s awaited
-through `ask_to_confirm`, so the answer comes back to the method that asked and no app-level
-binding can walk away from the question. What that changes here is where the decision lives:
-`confirm_force` and `confirm_remote_control` read the answer and issue the command themselves,
-rather than handing the session id to a screen that issued it on its own. It is also why the
-detail offers Enable and Disable as separate rows — a confirmation answered with a bool has to
-be asked about one direction.
+The one confirmation left on the detail, the force stop's, lives in `screens/confirm.py` as a
+`ModalScreen[bool]` awaited through `ask_to_confirm`, so the answer comes back to the method
+that asked and no app-level binding can walk away from the question; `confirm_force` reads the
+answer and issues the command itself. Every other action here acts on its press (DEC-169):
+`confirm_remote_control` reads the pane and flips it, Reconnect reopens a stuck pane, and
+Fresh opens the successor, each saying in its result what the question used to.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from types import MappingProxyType
 
 from textual import events
@@ -32,6 +31,7 @@ from remote_agents.adapters.tui.keys import SESSION_STOP_ACTIONS
 from remote_agents.adapters.tui.model import _BACK, label_or_error
 from remote_agents.adapters.tui.rows import session_contents, session_counts_content
 from remote_agents.adapters.tui.screens.base import (
+    AGE_TICK_SECONDS,
     NEVER_EMPTY,
     ChoiceScreen,
     held_option_id,
@@ -39,9 +39,6 @@ from remote_agents.adapters.tui.screens.base import (
 )
 from remote_agents.adapters.tui.screens.confirm import (
     ForceConfirmModal,
-    FreshSessionConfirmModal,
-    ReconnectConfirmModal,
-    RemoteControlConfirmModal,
 )
 from remote_agents.adapters.tui.screens.validation import LabelWithinBound
 from remote_agents.application.ask_text import (
@@ -55,11 +52,13 @@ from remote_agents.application.ask_text import (
 )
 from remote_agents.application.captures import render_capture
 from remote_agents.application.pane_reconnect import (
+    RECONNECT_WARNING,
     STUCK_PANE,
     ReconnectOutcome,
     reconnect_offered,
     reconnect_sentence,
 )
+from remote_agents.application.relative_time import age_short
 from remote_agents.application.session_actions import (
     ACTION_LABELS,
     CLEANUP,
@@ -84,6 +83,7 @@ from remote_agents.application.session_actions import (
     remote_control_target,
     rollover_outcome,
 )
+from remote_agents.application.session_folders import fresh_sentence
 from remote_agents.application.session_form import answerable_form
 from remote_agents.application.session_queue import (
     QueueEntry,
@@ -329,6 +329,11 @@ _REMOTE_CONTROL_WORD = "remote"
 PANE_ACTION_KEYS = tuple(row for row in SESSION_ACTION_KEYS if row[1] not in SESSION_STOP_ACTIONS)
 
 
+def session_ages(records: Iterable[SessionRecord]) -> tuple[str, ...]:
+    """The ages the rows of `records` draw, in order: what a row's age tick compares."""
+    return tuple(age_short(record.created_at) for record in records)
+
+
 def sessions_title(records: Sequence[SessionRecord]) -> Content:
     """The list's border title: `Sessions 4 · ● 2 running · ○ 1 preserved` (the facelift, R11).
 
@@ -467,6 +472,8 @@ class _SessionActionKeys:
     #: has drawn anything. Read-only, so the shared default cannot be mutated into per-instance
     #: state by accident -- `_draw_listing` rebinds the attribute rather than updating it.
     _drawn: Mapping[str, SessionRecord] = MappingProxyType({})
+    #: The ages `_drawn`'s rows were last rendered with (`_tick_session_ages`).
+    _ages_drawn: tuple[str, ...] = ()
 
     def _drawn_record(self, session_value: str) -> SessionRecord | None:
         """The record this screen last *drew* for that row, if it still has one.
@@ -757,6 +764,7 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         # defining one, and `populate` is the hook it leaves for exactly this.
         if self._auto is None:
             self._auto = self.set_interval(_SESSIONS_AUTO_REFRESH, self._auto_reload)
+            self.set_interval(AGE_TICK_SECONDS, self._tick_session_ages)
         self._watch_the_store()
         # Seed the gauges now rather than at the first sixty-second tick. The dashboard already
         # does this in its own `populate`; without it here, the console's sessions pane -- which
@@ -1430,6 +1438,7 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         # the shape that stops being true the first time someone adds a second reader. Found by
         # this change's Tier-1 review.
         self._drawn = {str(record.session_id): record for record in records}
+        self._ages_drawn = session_ages(records)
         choices = self.query_one("#choices", OptionList)
         self.set_pane_title(choices, "Waiting for me" if self.waiting else sessions_title(records))
         if not records:
@@ -1557,6 +1566,21 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         if not (self.showing and self._drawn):
             return
         self.call_after_refresh(self._relay_columns)
+
+    def _tick_session_ages(self) -> None:
+        """Re-render the drawn rows in place when an age in them has moved on; nothing is read.
+
+        In place, as a resize re-lays them, so neither the cursor nor a queued selection moves
+        (DEC-069): the rows are the same rows, only their ages are older.
+        """
+        if not (self.showing and self._drawn):
+            return
+        ages = session_ages(self._drawn.values())
+        if ages == self._ages_drawn:
+            return
+        self._ages_drawn = ages
+        choices = self.query_one("#choices", OptionList)
+        self._replace_prompts(choices, row_width(choices) or None)
 
     def _relay_columns(self) -> None:
         """Re-column the drawn rows for the width the widget actually has, post-layout.
@@ -2105,7 +2129,7 @@ class SessionDetailScreen(ChoiceScreen):
             )
         self.set_status(
             f"State: {record.state.value}. {explain_state(record.state, record.orphan_provenance)}"
-            + (f" {STUCK_PANE}" if stuck else "")
+            + (f" {STUCK_PANE} {RECONNECT_WARNING}" if stuck else "")
             + permission_fact
         )
         entries = self.detail_entries(
@@ -2373,10 +2397,9 @@ class SessionDetailScreen(ChoiceScreen):
                     return
                 try:
                     sessions = self.services.backend.sessions
-                    folder = await sessions.fresh_folder(record)
-                    gone = await sessions.gone_folder(record)
+                    target = await sessions.fresh_target(record)
                     preset = await sessions.continuation_permissions(record)
-                    origin = FreshOrigin(record.session_id, folder, preset)
+                    origin = FreshOrigin(record.session_id, target.folder, preset)
                 except (OSError, KeyError, ValueError) as error:
                     await self.tui.dismiss_fresh_overlay()
                     message = f"Cannot verify the working folder: {error}"
@@ -2384,18 +2407,15 @@ class SessionDetailScreen(ChoiceScreen):
                     if self.services.console_flash:
                         await self.services.console_flash(message)
                     return
-                confirmed = await self.tui.ask_to_confirm(
-                    FreshSessionConfirmModal(
-                        ("" if gone is None else f"Its folder {gone} is gone. ")
-                        + f"Open a fresh {record.profile_id} session in {folder} for project "
-                        f"{record.display.project_slug} with "
-                        f"{preset.value if preset else 'provider default'} permissions, "
-                        f"then close {record.display.rendered}?"
-                    )
+                # One press acts (DEC-169): the question's facts are the press's result.
+                said = fresh_sentence(
+                    str(record.profile_id), target, preset, record.display.rendered
                 )
+                self.announce(said, severity="information")
+                if self.services.console_flash:
+                    await self.services.console_flash(said)
                 await self.tui.dismiss_fresh_overlay()
-                if confirmed:
-                    await self.tui.replace_with_fresh(record, origin)
+                await self.tui.replace_with_fresh(record, origin)
         elif key == "permissions":
             await self.show_permissions()
         elif key in _REMOTE_CONTROL_DIRECTIONS:
@@ -2519,34 +2539,22 @@ class SessionDetailScreen(ChoiceScreen):
         await self.tui.stop(FORCE, self.session_value, self)
 
     async def confirm_remote_control(self) -> None:
-        """Read the pane, then ask about the one direction that reading implies.
+        """Read the pane, then flip it the one direction that reading implies, on the press.
 
-        Takes no direction any more. The row that reaches here names only its subject, so the
-        direction is resolved between the press and the question -- from
-        `RemoteAgentsTui.remote_control_state`, which captures the pane and types nothing,
-        and `remote_control_target`, which is the same resolver the bot uses so the two
-        surfaces cannot answer one reading differently (DEC-007).
+        One press acts (DEC-169, amending DEC-084): the row names only its subject, so the
+        direction is resolved at the press -- from `RemoteAgentsTui.remote_control_state`,
+        which captures the pane and types nothing, and `remote_control_target`, the same
+        resolver the bot uses so the two surfaces cannot answer one reading differently
+        (DEC-007). The result names the reading and the direction (`remote_control_result`).
 
         **The read is inside the guard, before `showing` is re-checked**, so a pane capture
-        cannot start after the owner has navigated away. A failed read is not special-cased:
-        the terminal answers UNKNOWN for a pane it could not capture, and UNKNOWN is already
-        a case this screen knows how to ask about -- it proposes *on*, the direction that was
-        always safe from an unreadable pane (DEC-003).
+        cannot start after the owner has navigated away. A pane that prints nothing reads
+        UNKNOWN and falls back to the state saved at the last toggle (`remote_control_reading`
+        says why); with neither, the pane is only ever turned *on*, the direction that was
+        always safe from an unreadable pane (DEC-003). The result says which it went on.
 
-        Guarded, answered and released for the reasons given on `confirm_force`, and to the
-        same shape: read under the guard, check the policy, ask, refresh on an abort without
-        letting go, and take the guard off only for the call that takes it itself.
-
-        An earlier version of this sentence claimed the two methods mirrored each other "line
-        for line", and they did not — this one re-checked its policy before asking and
-        `confirm_force` did not. That was true the day it was written, which is the useful
-        part of the story: a claim of symmetry is a claim about two things at once and goes
-        stale when either moves. They are symmetric now because `confirm_force` gained the
-        check, not because the sentence was softened.
-
-        The policy is re-checked here *and* again inside `set_remote_control`. That is not
-        redundant — this check decides whether to ask at all, and that one decides whether to
-        act on the answer, with the modal's whole open duration in between.
+        The policy is checked here *and* again inside `set_remote_control`, which takes the
+        guard itself, so it is called after this block releases it.
         """
         async with self.holding_the_guard():
             record = await self.tui.current_record(self.session_value)
@@ -2559,25 +2567,12 @@ class SessionDetailScreen(ChoiceScreen):
                     f"{explain_state(record.state, record.orphan_provenance)}"
                 )
                 return
-            observed = remote_control_reading(
-                await self.tui.remote_control_state(record.session_id),
-                record.remote_control_state,
-            )
-            desired = remote_control_target(observed)
+            live = await self.tui.remote_control_state(record.session_id)
+            stored = record.remote_control_state
+            desired = remote_control_target(remote_control_reading(live, stored))
             if not self.showing:
                 return
-            try:
-                confirmed = await self.tui.ask_to_confirm(
-                    RemoteControlConfirmModal.for_change(record, observed)
-                )
-            except Exception as error:
-                _LOG.exception("the Remote Control confirmation could not be shown")
-                self.announce(f"The confirmation could not be shown: {error} Nothing was changed.")
-                return
-            if not confirmed:
-                await self.on_reveal()
-                return
-        await self.tui.set_remote_control(self.session_value, desired, self)
+        await self.tui.set_remote_control(self.session_value, desired, self, (live, stored))
 
     async def show_attach(self) -> None:
         """Render the command that reaches this pane, or say why there is none.
@@ -2725,7 +2720,8 @@ class SessionDetailScreen(ChoiceScreen):
         await self.render_detail()
 
     async def confirm_reconnect(self) -> None:
-        """Ask, then reopen the stuck pane. The use case checks again before it closes anything."""
+        """Reopen the stuck pane on the press (DEC-169). The stuck notice already said that
+        unsent typing is lost; the use case checks again before it closes anything."""
         async with self.holding_the_guard():
             try:
                 record = await self.tui.current_record(self.session_value)
@@ -2738,25 +2734,14 @@ class SessionDetailScreen(ChoiceScreen):
             if not self.showing:
                 return
             try:
-                confirmed = await self.tui.ask_to_confirm(ReconnectConfirmModal.for_record(record))
-            except Exception as error:
-                _LOG.exception("the reconnect confirmation could not be shown")
-                self.announce(f"The confirmation could not be shown: {error} Nothing was closed.")
-                return
-            if confirmed:
-                try:
-                    outcome = await self.services.backend.pane_reconnect.reconnect(
-                        record.session_id
-                    )
-                except Exception:
-                    _LOG.exception("reconnecting the pane of %s failed", record.session_id)
-                    outcome = ReconnectOutcome.UNKNOWN
-                self.announce(
-                    reconnect_sentence(outcome),
-                    severity="information"
-                    if outcome is ReconnectOutcome.RECONNECTED
-                    else "warning",
-                )
+                outcome = await self.services.backend.pane_reconnect.reconnect(record.session_id)
+            except Exception:
+                _LOG.exception("reconnecting the pane of %s failed", record.session_id)
+                outcome = ReconnectOutcome.UNKNOWN
+            self.announce(
+                reconnect_sentence(outcome),
+                severity="information" if outcome is ReconnectOutcome.RECONNECTED else "warning",
+            )
         if self.showing:
             await self.render_detail()
 

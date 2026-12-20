@@ -25,6 +25,7 @@ from remote_agents.adapters.agents.registry import (
     profiles_named_by_payload,
     profiles_that_roll_over,
     profiles_that_roll_over_with_a_note,
+    program_table,
     provider_descriptors,
     read_cli_generation,
     remote_control_defaults,
@@ -81,11 +82,7 @@ from remote_agents.composition.limits_source import (
     ConfigRestartResumeSetting,
     ConfigResumeSetting,
     ConfigRolloverSetting,
-)
-from remote_agents.config import (
-    read_claude_limits_source,
-    read_cursor_limits_source,
-    read_opencode_limits_source,
+    limits_switch_from_config,
 )
 from remote_agents.domain.models import (
     ProfileId,
@@ -225,14 +222,18 @@ def _binding_requester(
     return request
 
 
-def generation_binder(connection, terminal) -> GenerationBinder:
-    """Bind `cursor-agent` sessions to the program their live pane runs (Stage 2).
+def generation_binder(connection, terminal, programs) -> GenerationBinder:
+    """Bind each session of a profile that runs several programs to the program its live pane
+    runs (Stage 2), by the verticals' declarations (`programs`, BL-154).
 
     One per composition that launches or reconciles. Each keeps its own memory of which panes
     read as unverified; the binding itself is in the shared domain store.
     """
     return GenerationBinder(
-        SQLiteCliGenerations(connection), terminal.live_process_id, read_cli_generation
+        SQLiteCliGenerations(connection),
+        terminal.live_process_id,
+        read_cli_generation,
+        programs=programs,
     )
 
 
@@ -544,14 +545,10 @@ def compose_backend(
         claude_context_directory=paths.claude_context_directory,
         # The file the config was loaded from, not `paths.config_path`: `--config` can name
         # another, and the switch must be read back from the one the owner is editing.
-        claude_limits_switch=partial(read_claude_limits_source, config.path or paths.config_path),
+        limits_switch_for=limits_switch_from_config(config.path or paths.config_path),
         claude_home=paths.home,
-        # Off unless the owner switched it on: the read uses the Cursor CLI's own login.
-        cursor_limits_switch=partial(read_cursor_limits_source, config.path or paths.config_path),
+        # The Cursor CLI's own login, read only when the owner switched Cursor's limits on.
         cursor_home=paths.home,
-        opencode_limits_switch=partial(
-            read_opencode_limits_source, config.path or paths.config_path
-        ),
         opencode_home=paths.home,
     )
     # Which folder each session works in (BL-116), asked by the pane, the usage reader and the
@@ -688,7 +685,9 @@ def compose_backend(
             remote_control_defaults=dict(stored_defaults),
             daemon_guards=dict.fromkeys(daemon_profiles, daemon_guard),
             before_pane=hook_roster.publish,
-            after_launch=generation_binder(connection, runtime.terminal).bind_launched,
+            after_launch=generation_binder(
+                connection, runtime.terminal, program_table(descriptors)
+            ).bind_launched,
             # The same servers the launch used, so an answer reaches the session's own server
             # and a second owner never trusts a second record.
             control=controls,
@@ -757,6 +756,7 @@ def compose_backend(
         ),
         catalogue=catalogue,
         refresh_catalogue=lambda: projects.refresh().catalogue,
+        registry_error=lambda: projects.snapshot.registry_error,
         # The one narrowing, for both surfaces. `ProfileCompatibility.reason` answers two
         # questions in one field -- why a profile is blocked, and why no version is shown --
         # so it is split here rather than at each surface, which is what let the two drift

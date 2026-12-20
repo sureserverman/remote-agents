@@ -187,6 +187,21 @@ class SQLiteCallbackStateStore:
             )
         return cursor.rowcount == 1
 
+    def claim_opener(self, token: str, *, owner_id: int, chat_id: int) -> bool:
+        """Claim a token exactly once **whatever its mutation flag**, in one statement.
+
+        For the openers an older bot stored with `mutation = 0` and this one acts on at the
+        press (DEC-169); the port says why, and the caller names that closed set. The same
+        single `UPDATE` as `claim_mutation`, without its `mutation = 1` term.
+        """
+        with self._connection:
+            cursor = self._connection.execute(
+                "UPDATE callback_states SET claimed = 1 "
+                "WHERE token = ? AND owner_id = ? AND chat_id = ? AND claimed = 0",
+                (token, owner_id, chat_id),
+            )
+        return cursor.rowcount == 1
+
     def actions_for_message(self, chat_id: int, message_id: int) -> set[tuple[str, str]]:
         return set(
             self._connection.execute(

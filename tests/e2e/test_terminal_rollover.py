@@ -23,7 +23,13 @@ from uuid import uuid4
 import pytest
 
 from remote_agents.adapters.agents.codex import descriptor as codex_descriptor
-from remote_agents.adapters.agents.registry import adopt_templates
+from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
+from remote_agents.adapters.agents.registry import (
+    adopt_templates,
+    profile_composers,
+    profile_trust_dialogs,
+)
+from remote_agents.adapters.sqlite.cli_generations import SQLiteCliGenerations
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
@@ -32,6 +38,7 @@ from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner, LaunchProfile, 
 from remote_agents.application.commands import AnswerTrustCommand, LaunchCommand
 from remote_agents.application.services import SessionService
 from remote_agents.composition.service import build_rollover_pass
+from remote_agents.domain.cli_generation import GenerationSource
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId, SessionState
 from remote_agents.domain.profiles import closed_profiles
 from remote_agents.domain.rollover import RolloverState
@@ -1218,6 +1225,282 @@ async def test_a_codex_successor_on_a_hook_review_is_held_and_typed_once_after_i
                 await gateway.destroy(session_id)
             except RuntimeError:
                 pass
+        killing = await asyncio.create_subprocess_exec(
+            "tmux", "-L", socket, "kill-server", stderr=asyncio.subprocess.DEVNULL
+        )
+        await killing.wait()
+        connection.close()
+
+
+# -- Grok rolls over beside Codex (backlog-sweep Sub-plan 3 Task 3.3) --------------------------
+
+CURSOR_AGENT = ProfileId("cursor-agent")
+#: What staged-planning's Grok host adopts by: Claude Code's command spelling, measured adopting
+#: on Grok 2.0.25 (`docs/acceptance-2026-12-18-grok-rollover.md`). Spelled here apart from the
+#: Grok program's `adopt_template`, as `CODEX_TEMPLATE` is, so a wrong declared string is a
+#: rollover that never adopts.
+GROK_TEMPLATE = f"/planning:executing-plans --adopt-handoff {HANDOFF}"
+_GROK_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "grok_migration"
+
+#: A fake Grok Build: it draws Grok 2.0.25's composer -- the rounded box with its `│ ❯ ` row,
+#: and the bottom border, status and hint rows taken from the recorded 50-column capture
+#: (`adopt_line_pasted_50.txt`) -- sized to its pane, and redraws on every key. A `/` that
+#: arrives alone on an empty draft, as one key typed by hand, opens Grok's command menu above
+#: the box with `/memory` first (`command_menu_open_120.txt`), so `Enter` there runs that entry:
+#: a send that typed the adopt line key by key would never adopt. A paste, as the guarded send
+#: types, opens none. `Ctrl+D` shows Grok's `Ctrl+d:press again to quit` notice in place of the
+#: hint row (`exit_confirm_50.txt`) and a second one quits, leaving a mark in the exits folder;
+#: any other key clears the notice, so the two must arrive as Grok's curated stop sends them.
+_GROK_AGENT = """
+import json, os, shutil, sys, time, tty
+from pathlib import Path
+
+HANDOFF, MODE, FAIL_CODE, EXITS, CAPTURE = (
+    sys.argv[1], Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4]), Path(sys.argv[5])
+)
+me = os.environ["REMOTE_AGENTS_SESSION_ID"]
+handoffs = Path.cwd() / ".claude" / "handoffs"
+recorded = CAPTURE.read_text(encoding="utf-8").rstrip("\\n").split("\\n")
+bottom = next(line for line in recorded if line.startswith("  \\u2570"))
+label = bottom[bottom.index(" Grok"):bottom.rindex("\\u2500\\u256f")]
+below = recorded[recorded.index(bottom) + 1:]
+log = ["READY"]
+menu = False
+quitting = False
+
+
+def envelope(event, suffix, **extra):
+    handoffs.mkdir(parents=True, exist_ok=True)
+    body = {
+        "protocol": "planning-handoff",
+        "version": 1,
+        "event": event,
+        "handoff_id": HANDOFF,
+        "managed_session_id": me,
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "plan": "/work/plan.md",
+        **extra,
+    }
+    (handoffs / f"{HANDOFF}.{suffix}.json").write_text(json.dumps(body))
+
+
+def draw(draft):
+    width = shutil.get_terminal_size((80, 24)).columns
+    inner = width - 4
+    rows = list(log[-10:]) + [""]
+    if menu:
+        rows += ["  " + "\\u2500" * inner, "    \\u276f /memory   Edit memory",
+                 "      /personas   Switch persona", "  " + "\\u2500" * inner]
+    rows.append("  \\u256d" + "\\u2500" * (inner - 2) + "\\u256e")
+    text = "\\u276f " + draft
+    assert len(text) <= inner - 3, "the fake draws one draft row"
+    rows.append("  \\u2502 " + text.ljust(inner - 3) + "\\u2502")
+    rows.append("  \\u2570" + "\\u2500" * (inner - 3 - len(label)) + label + "\\u2500\\u256f")
+    rows += ["", "  Ctrl+d:press again to quit"] if quitting else below
+    os.write(1, ("\\033[2J\\033[H" + "\\r\\n".join(rows)).encode())
+
+
+tty.setraw(0)
+draft = ""
+draw(draft)
+while True:
+    data = os.read(0, 1024).decode(errors="replace")
+    if not data:
+        break
+    if data == "/" and not draft:
+        menu = True
+    for key in data:
+        if key == "\\x04":
+            if quitting:
+                (EXITS / me).write_text("quit")
+                sys.exit(0)
+            quitting = True
+            continue
+        quitting = False
+        if key in "\\r\\n":
+            line, draft = ("/memory" if menu else draft), ""
+            menu = False
+            log.append("GOT: " + line)
+            if line == "handoff":
+                envelope("HANDOFF_READY", "ready")
+            elif line == "/planning:executing-plans --adopt-handoff " + HANDOFF:
+                if MODE.read_text() == "accept":
+                    envelope("HANDOFF_ACCEPTED", "accepted")
+                else:
+                    envelope("HANDOFF_FAILED", "failed", failure_code=FAIL_CODE)
+        elif key == "\\x7f":
+            draft = draft[:-1]
+        elif key.isprintable():
+            draft += key
+    draw(draft)
+"""
+
+
+async def _grok_rig(tmp_path: Path, mode: str):
+    """A Grok predecessor, ready to hand off, over the production pass and terminal."""
+    project = tmp_path / "opaque-editor"
+    _git_fixture(project)
+    agent, mode_file, exits = tmp_path / "fake_grok.py", tmp_path / "mode", tmp_path / "exits"
+    agent.write_text(_GROK_AGENT, encoding="utf-8")
+    mode_file.write_text("accept" if mode == "accept" else "fail", encoding="utf-8")
+    exits.mkdir()
+    (cursor_profile,) = (p for p in closed_profiles() if p.profile_id == CURSOR_AGENT)
+    socket = f"remote-agents-test-{uuid4().hex}"
+    gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    generations = SQLiteCliGenerations(connection)
+    terminal = TmuxTerminal(
+        gateway,
+        {PROJECT: project},
+        {},
+        startup_timeout=10.0,
+        profile_factories={
+            CURSOR_AGENT: lambda session_id, _remote_control, _server: LaunchProfile(
+                sys.executable,
+                (
+                    sys.executable,
+                    str(agent),
+                    HANDOFF,
+                    str(mode_file),
+                    mode,
+                    str(exits),
+                    str(_GROK_FIXTURES / "adopt_line_pasted_50.txt"),
+                ),
+                {"PATH": os.environ["PATH"], SESSION_ID_VARIABLE: str(session_id)},
+                "[unified]",
+                cursor_profile.graceful_keys,
+            )
+        },
+        # Every program's production screens, keyed as the pane's controls are: the pane is
+        # typed into as Grok only once the store binds it to Grok.
+        composers=profile_composers(),
+        trust_dialogs=profile_trust_dialogs(),
+        generation_of=generations.generation_of,
+    )
+
+    async def bind_grok(session_id: SessionId, _profile: ProfileId) -> None:
+        # The fake runs as `python`, so the production reader would leave it unverified; the
+        # binding it would make for a real `grok` binary is made here instead.
+        await generations.bind(session_id, GROK_PROGRAM, GenerationSource.LAUNCH)
+
+    sessions = SessionService(SQLiteSessionStore(connection), terminal, after_launch=bind_grok)
+
+    async def on() -> bool:
+        return True
+
+    rollover_pass = build_rollover_pass(
+        connection=connection,
+        sessions=sessions,
+        terminal=terminal,
+        enabled=on,
+        project_paths={PROJECT: project},
+        adopt_templates=adopt_templates(),
+    )
+    return project, exits, socket, gateway, connection, terminal, sessions, rollover_pass
+
+
+@pytest.mark.parametrize("mode", ["accept", "id-mismatch"])
+async def test_a_grok_ready_rolls_over_to_a_grok_successor_typed_grok_s_line_once(
+    tmp_path: Path, mode: str
+) -> None:
+    """BL-123 for Grok: a `cursor-agent` session bound to Grok writes `ready`; the pass launches
+    one successor, bound to Grok, and types it Grok's adopt line once through Grok's production
+    composer rules (a paste, which opens no command menu); on `accepted` the predecessor gets
+    Grok's curated `Ctrl+D Ctrl+D` onto its idle composer, the second on the quit notice the first
+    drew, and on `failed: id-mismatch` it is left running."""
+    (
+        project,
+        exits,
+        socket,
+        gateway,
+        connection,
+        terminal,
+        sessions,
+        rollover_pass,
+    ) = await _grok_rig(tmp_path, mode)
+    rollovers = SQLiteRolloverStore(connection)
+    launched: list[SessionId] = []
+    try:
+        predecessor = (await sessions.launch(LaunchCommand(PROJECT, CURSOR_AGENT, "pred"))).record
+        launched.append(predecessor.session_id)
+        await _type(terminal, predecessor.session_id, "handoff")
+
+        want = RolloverState.COMPLETED if mode == "accept" else RolloverState.FAILED
+        row = None
+        for _ in range(60):
+            await rollover_pass.run_once()
+            launched.extend(
+                record.session_id
+                for record in await sessions.list_sessions()
+                if record.session_id not in launched
+            )
+            rows = rollovers._select("1 = 1", ())
+            row = rows[0] if rows else None
+            if row is not None and row.state is want:
+                break
+            await asyncio.sleep(0.2)
+
+        assert row is not None and row.state is want, (
+            None if row is None else (row.state, row.failure_code, row.failure_detail),
+            await terminal.capture(predecessor.session_id),
+        )
+        assert row.failure_code == (None if mode == "accept" else "id-mismatch"), row
+        assert len(launched) == 2, "exactly one successor"
+        successor = row.successor_session_id
+        assert successor is not None and successor != predecessor.session_id
+        records = {record.session_id: record for record in await sessions.list_sessions()}
+        assert records[successor].profile_id == CURSOR_AGENT
+        assert records[successor].cli_generation == GROK_PROGRAM, "a Grok successor"
+        screen = await terminal.capture(successor)
+        assert screen.count(f"GOT: {GROK_TEMPLATE}") == 1, "Grok's line, typed once"
+        assert "GOT: /memory" not in screen, "no command menu ran in its place"
+        managed = {pane.session_id for pane in (await gateway.inventory()).managed}
+        if mode == "accept":
+            assert (exits / str(predecessor.session_id)).exists(), "stopped by Ctrl+D, twice"
+            assert predecessor.session_id not in managed, "the predecessor pane is gone"
+            assert records[predecessor.session_id].state is SessionState.ENDED
+            assert await rollovers.continued_as(predecessor.session_id) == successor
+        else:
+            assert not (exits / str(predecessor.session_id)).exists(), "never sent the stop"
+            assert predecessor.session_id in managed, "the predecessor pane is still alive"
+            assert records[predecessor.session_id].state is SessionState.RUNNING
+            assert await rollovers.continued_as(predecessor.session_id) is None
+        assert successor in managed
+        assert not (exits / str(successor)).exists()
+        assert not list((project / ".claude" / "handoffs").glob(f"{HANDOFF}.*.json"))
+    finally:
+        for session_id in launched:
+            try:
+                await gateway.destroy(session_id)
+            except RuntimeError:
+                pass
+        killing = await asyncio.create_subprocess_exec(
+            "tmux", "-L", socket, "kill-server", stderr=asyncio.subprocess.DEVNULL
+        )
+        await killing.wait()
+        connection.close()
+
+
+async def test_the_fake_grok_runs_its_menu_entry_on_a_slash_typed_by_hand(tmp_path: Path) -> None:
+    """The fake's menu is real enough to catch a send that types `/` as one key: `Enter` then
+    runs `/memory`, as Grok 2.0.25 does. The guarded send never types it that way."""
+    _project, exits, socket, gateway, connection, terminal, sessions, _pass = await _grok_rig(
+        tmp_path, "accept"
+    )
+    try:
+        record = (await sessions.launch(LaunchCommand(PROJECT, CURSOR_AGENT, "menu"))).record
+        await _type(terminal, record.session_id, "warm")
+        (pane,) = [
+            p.pane_id
+            for p in (await gateway.inventory()).managed
+            if p.session_id == record.session_id
+        ]
+        for key in ("/", "Enter"):
+            subprocess.run(["tmux", "-L", socket, "send-keys", "-t", pane, key], check=True)
+            await asyncio.sleep(0.3)
+        assert "GOT: /memory" in await terminal.capture(record.session_id)
+        assert not list(exits.iterdir())
+    finally:
         killing = await asyncio.create_subprocess_exec(
             "tmux", "-L", socket, "kill-server", stderr=asyncio.subprocess.DEVNULL
         )

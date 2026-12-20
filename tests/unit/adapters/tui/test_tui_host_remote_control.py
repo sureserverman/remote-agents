@@ -61,10 +61,8 @@ from remote_agents.adapters.tui.screens.confirm import (
     ALL_CONFIRMS,
     ConfirmScreen,
     HostPairingCodeModal,
-    HostRemoteControlConfirmModal,
     HostRemoteControlDirectionModal,
     OpenCodePairingActionModal,
-    OpenCodePairingConfirmModal,
     OpenCodePairingLinkModal,
 )
 from remote_agents.adapters.tui.screens.dashboard import (
@@ -76,18 +74,21 @@ from remote_agents.adapters.tui.screens.dashboard import (
 )
 from remote_agents.application import host_remote_control as host_remote_control_module
 from remote_agents.application.host_remote_control import (
+    HOST_DIRECTION_CAUTIONS,
     HOST_REMOTE_CONTROL_LABELS,
     HOST_REMOTE_CONTROL_TITLE,
-    OPENCODE_PAIRING_EXPOSURE_CONFIRM,
+    OPENCODE_PAIRING_EXPOSURE_CONSEQUENCE,
     OPENCODE_PAIRING_GRANT_NOTE,
     OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
     OPENCODE_PAIRING_SCAN_NOTE,
     OPENCODE_PAIRING_SCOPE,
+    OPENCODE_PAIRING_START_CONSEQUENCE,
     OPENCODE_PAIRING_STATE_NOTES,
     OPENCODE_PAIRING_TITLE,
     PairingAction,
+    PairingImpact,
+    opencode_pairing_action_label,
     opencode_pairing_actions,
-    opencode_pairing_confirm_label,
     opencode_pairing_line,
 )
 from remote_agents.application.profiles import ProfileAvailability
@@ -291,12 +292,14 @@ async def test_the_header_is_redrawn_by_the_reload_the_timer_drives() -> None:
 # snapshotted to drain its queue. So a test that presses the key and then waits on the
 # suspended screen is waiting for the thing under test to stop being true.
 #
-# The behavioural cases therefore drive `confirm_host_remote_control` as a task of the test's
-# own, exactly as `test_tui_force_stop.py`'s `_open_the_confirm` does, and answer it with
-# keys. That is fast and it covers the flow -- but a task of the test's own runs on the
-# test's task, so it cannot observe which pump a real keypress arrives on, which is precisely
-# the seam DEC-068 was written about. `test_the_real_key_leaves_the_surface_answering` is
-# what covers that, by pressing the real key and requiring the app to still answer.
+# The behavioural cases therefore drive the Settings Codex row's press,
+# `confirm_codex_remote_control`, as a task of the test's own, exactly as
+# `test_tui_force_stop.py`'s `_open_the_confirm` does, and answer any chooser with keys. The
+# dashboard's `h` key no longer acts (DEC-169): it opens Settings on that row, which says what
+# each direction costs before the press. A task of the test's own runs on the test's task, so
+# it cannot observe which pump a real keypress arrives on, which is precisely the seam DEC-068
+# was written about. `test_the_real_key_leaves_the_surface_answering` is what covers that, by
+# pressing the real key and requiring the app to still answer.
 
 
 async def _until(condition, *, timeout: float = 5.0, why: str = "") -> None:
@@ -310,10 +313,16 @@ async def _until(condition, *, timeout: float = 5.0, why: str = "") -> None:
 
 
 async def _asking(app: RemoteAgentsTui, pilot) -> asyncio.Task[None]:
-    """Open the confirmation and hand back the suspended caller, as a keypress would."""
+    """Open Settings if it is not open, start the Codex row's press and hand back its task,
+    as Enter on the row would."""
+    from remote_agents.adapters.tui.screens.settings import SettingsScreen
+
+    if not isinstance(app.screen, SettingsScreen):
+        await app.show_settings()
+        await _settle(app, pilot)
     screen = app.screen
-    assert isinstance(screen, DashboardScreen)
-    task = asyncio.create_task(screen.confirm_host_remote_control())
+    assert isinstance(screen, SettingsScreen)
+    task = asyncio.create_task(screen.confirm_codex_remote_control())
     await pilot.pause()
     return task
 
@@ -357,115 +366,94 @@ async def _press_expecting_no_question(app: RemoteAgentsTui, pilot) -> None:
         await _release_any_question(app)
 
 
-async def test_the_key_opens_the_confirmation_for_the_one_open_direction() -> None:
-    """DISABLED opens exactly one direction, so the confirmation asks about that one only."""
+async def _act(app: RemoteAgentsTui, pilot) -> None:
+    """One whole press of the Codex row: it acts in the one open direction (DEC-169, OD-19)."""
+    await _answered(await _asking(app, pilot))
+    await pilot.pause()
+
+
+def _is_settings(app: RemoteAgentsTui) -> bool:
+    from remote_agents.adapters.tui.screens.settings import SettingsScreen
+
+    return isinstance(app.screen, SettingsScreen)
+
+
+def _set_calls(control: FakeHostRemoteControl) -> list[str]:
+    return [call for call in control.calls if call.startswith("set_state")]
+
+
+async def test_one_press_acts_in_the_one_open_direction() -> None:
+    """DISABLED opens exactly one direction, and one press asserts it: nothing is asked."""
     control = FakeHostRemoteControl(HostConnection.DISABLED)
     app = RemoteAgentsTui(_context(control))
     async with app.run_test() as pilot:
         await pilot.pause()
-        asking = await _asking(app, pilot)
-        assert isinstance(app.screen, HostRemoteControlConfirmModal)
-        rows = app.screen.query_one("#choices", OptionList)
-        labels = [str(rows.get_option_at_index(index).prompt) for index in range(rows.option_count)]
-        # The direction's word is the application's, never restated by the adapter. Read
-        # case-insensitively across the whole modal — the question carries the label as the
-        # table spells it and the confirm row carries it lowercased into a sentence, and
-        # which of the two it lands in is presentation rather than vocabulary.
-        rendered = " ".join([_status(app), *labels]).casefold()
-        assert HOST_REMOTE_CONTROL_LABELS[RemoteControlState.ACTIVE].casefold() in rendered
-        assert HOST_REMOTE_CONTROL_LABELS[RemoteControlState.INACTIVE].casefold() not in rendered
-        assert HOST_REMOTE_CONTROL_TITLE.casefold() in rendered
-        assert not [call for call in control.calls if call.startswith("set_state")], (
-            "the question must not have issued anything yet"
-        )
-        await pilot.press("escape")
-        await _answered(asking)
+        await _act(app, pilot)
+        assert _set_calls(control) == ["set_state:active"], control.calls
+        assert _is_settings(app), "no question was put in front of it"
+        firsts = [row.splitlines()[0] for row in _settings_rows(app)]
+        assert f"{HOST_REMOTE_CONTROL_TITLE} · on" in firsts, firsts
 
 
 async def test_the_real_key_leaves_the_surface_answering() -> None:
-    """DEC-068's own property: the key must open the question **and leave the app alive**.
+    """DEC-068's own property: the key does its work **and leaves the app alive**.
 
-    Every other case in this file drives `confirm_host_remote_control` as a task, which runs
-    on the test's task and therefore cannot see which pump the real key arrives on. Textual
-    dispatches a screen's binding from `App._on_key` -> `run_action`, so an action body that
-    awaited the modal would suspend the App's message-pump task and the surface would stop
-    answering anything, quit included -- with the modal drawn correctly, because the modal is
-    the last thing it manages to draw.
-
-    So this presses the real key and then asks the app to do something else: escape has to
-    reach the modal and dismiss it. A suspended app never delivers that key, and the bounded
-    waits below fail rather than hang.
-
-    **The `finally` is what makes "fail" rather than "hang" true**, and it was measured rather
-    than assumed: with the defect mutated back in, this file did not fail — it stopped, taking
-    the whole run with it, because `run_test`'s teardown waits on a surface that has stopped
-    answering while the pending presses are still holding it. A test that reproduces its own
-    subject during teardown reports nothing at all, which is the same trap
-    `test_tui_force_stop.py`'s `_pop_any_modal` was written for.
+    Every other case in this file drives the row's press as a task, which runs on the test's
+    task and therefore cannot see which pump the real key arrives on. Textual dispatches a
+    screen's binding from `App._on_key` -> `run_action`, so an action body that awaited the
+    work would suspend the App's message-pump task. So this presses the real key, waits for
+    Settings, and then asks the app to answer another key; bounded waits fail rather than
+    hang, and the `finally` releases anything left open.
     """
     control = FakeHostRemoteControl(HostConnection.DISABLED)
     app = RemoteAgentsTui(_context(control))
     async with app.run_test() as pilot:
         await pilot.pause()
         pressing = asyncio.create_task(pilot.press(HOST_REMOTE_CONTROL_KEY))
-        dismissing: asyncio.Task[None] | None = None
+        answering: asyncio.Task[None] | None = None
         try:
-            await _until(
-                lambda: isinstance(app.screen, HostRemoteControlConfirmModal),
-                why="the key to raise the confirmation",
-            )
-            dismissing = asyncio.create_task(pilot.press("escape"))
-            await _until(
-                lambda: isinstance(app.screen, DashboardScreen),
-                why="the app to answer a key while the confirmation was open",
-            )
-            await asyncio.wait_for(asyncio.gather(pressing, dismissing), timeout=10)
-            assert not [call for call in control.calls if call.startswith("set_state")]
+            await _until(lambda: _is_settings(app), why="the key to open Settings")
+            answering = asyncio.create_task(pilot.press("escape"))
+            await asyncio.wait_for(asyncio.gather(pressing, answering), timeout=10)
+            assert isinstance(app.screen, DashboardScreen)
+            assert not _set_calls(control), "the key opens the row; it does not act"
         finally:
-            for task in (pressing, dismissing):
+            for task in (pressing, answering):
                 if task is not None and not task.done():
                     task.cancel()
             await _release_any_question(app)
 
 
-async def test_the_abort_rests_under_the_cursor() -> None:
-    """DEC-007's mitigation, asserted here because this confirm is not in `ALL_CONFIRMS`.
-
-    It is deliberately unregistered — every arrangement in `test_confirm_modals.py` is keyed
-    by a session-detail row and a policy read against a `SessionRecord`, and this modal has
-    neither — so the guarantee that file sweeps for is asserted directly instead.
-    """
-    modal = HostRemoteControlConfirmModal.for_direction(RemoteControlState.ACTIVE)
-    assert modal.initial_focus_is_mutating is False
-
-
-async def test_confirming_issues_the_command_and_redraws_the_line() -> None:
-    control = FakeHostRemoteControl(HostConnection.DISABLED)
+@pytest.mark.parametrize(
+    ("connection", "offered"),
+    [
+        (HostConnection.DISABLED, (RemoteControlState.ACTIVE,)),
+        (HostConnection.CONNECTED, (RemoteControlState.INACTIVE,)),
+    ],
+    ids=lambda value: getattr(value, "value", None),
+)
+async def test_the_key_opens_the_row_that_says_what_the_press_costs(connection, offered) -> None:
+    """The dashboard has no room for the warning, so the key acts on nothing there: it opens
+    Settings with the cursor on the Codex row, whose lines say what each direction costs, and
+    the press is made there (DEC-169)."""
+    control = FakeHostRemoteControl(connection)
     app = RemoteAgentsTui(_context(control))
-    async with app.run_test() as pilot:
+    async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        asking = await _asking(app, pilot)
-        # Down onto the confirm row, deliberately, because the abort is the resting one.
-        await pilot.press("down")
+        await pilot.press(HOST_REMOTE_CONTROL_KEY)
+        await _settle(app, pilot)
+        assert _is_settings(app)
+        choices = app.screen.query_one("#choices", OptionList)
+        assert choices.highlighted is not None
+        row = str(choices.get_option_at_index(choices.highlighted).prompt)
+        assert row.startswith(HOST_REMOTE_CONTROL_TITLE), row
+        for direction in offered:
+            assert HOST_DIRECTION_CAUTIONS[direction] in row, row
+        assert not _set_calls(control), "opening the row acts on nothing"
+
         await pilot.press("enter")
-        await _answered(asking)
-        await pilot.pause()
-        assert "set_state:active" in control.calls
-        assert isinstance(app.screen, DashboardScreen)
-        assert _host_row(app) == f"{HOST_REMOTE_CONTROL_TITLE} · on"
-
-
-async def test_declining_issues_nothing_and_leaves_the_line_alone() -> None:
-    control = FakeHostRemoteControl(HostConnection.DISABLED)
-    app = RemoteAgentsTui(_context(control))
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        asking = await _asking(app, pilot)
-        await pilot.press("enter")  # the resting row is Cancel
-        await _answered(asking)
-        await pilot.pause()
-        assert not [call for call in control.calls if call.startswith("set_state")]
-        assert _host_row(app) == f"{HOST_REMOTE_CONTROL_TITLE} · off"
+        await _settle(app, pilot)
+        assert len(_set_calls(control)) == 1, control.calls
 
 
 async def test_each_press_mints_a_fresh_idempotency_key() -> None:
@@ -480,15 +468,8 @@ async def test_each_press_mints_a_fresh_idempotency_key() -> None:
     async with app.run_test() as pilot:
         await pilot.pause()
         for _ in range(2):
-            asking = await _asking(app, pilot)
-            await pilot.press("down")
-            await pilot.press("enter")
-            await _answered(asking)
-            await pilot.pause()
-        assert [call for call in control.calls if call.startswith("set_state")] == [
-            "set_state:active",
-            "set_state:inactive",
-        ]
+            await _act(app, pilot)
+        assert _set_calls(control) == ["set_state:active", "set_state:inactive"]
         assert len(control.claimed) == 2, "the second press reused the first press's key"
         assert all(key.startswith("tui-") for key in control.claimed)
         assert not announcements(app), "a repeated key would have failed the second toggle"
@@ -514,11 +495,7 @@ async def test_the_toggle_holds_the_busy_guard_while_it_is_in_flight() -> None:
     app = RemoteAgentsTui(_context(control))
     async with app.run_test() as pilot:
         await pilot.pause()
-        asking = await _asking(app, pilot)
-        await pilot.press("down")
-        await pilot.press("enter")
-        await _answered(asking)
-        await pilot.pause()
+        await _act(app, pilot)
         assert seen == [True], "the command ran without the busy guard held"
         assert app.busy is False, "the guard was not released once the command landed"
 
@@ -533,11 +510,7 @@ async def test_a_failed_toggle_is_reported_rather_than_lost() -> None:
     app = RemoteAgentsTui(_context(control))
     async with app.run_test() as pilot:
         await pilot.pause()
-        asking = await _asking(app, pilot)
-        await pilot.press("down")
-        await pilot.press("enter")
-        await _answered(asking)
-        await pilot.pause()
+        await _act(app, pilot)
         assert any("the daemon fell over" in said for said in announcements(app))
         assert app.busy is False
 
@@ -556,11 +529,7 @@ async def test_a_toggle_refused_while_a_codex_session_starts_says_so() -> None:
     app = RemoteAgentsTui(_context(control))
     async with app.run_test() as pilot:
         await pilot.pause()
-        asking = await _asking(app, pilot)
-        await pilot.press("down")
-        await pilot.press("enter")
-        await _answered(asking)
-        await pilot.pause()
+        await _act(app, pilot)
         said = announcements(app)
         assert any("a Codex session is still starting" in line for line in said), said
         assert not any("held" in line for line in said), said
@@ -595,13 +564,13 @@ async def test_a_reading_that_opens_two_directions_asks_which_rather_than_guessi
     What survives from the refusal is the part that was right: the reading and its remedy are
     still announced, because "the button that could never explain itself" is the failure this
     whole line exists to end. What changed is that the owner is now also given the two
-    choices, and choosing still passes through the ordinary confirmation.
+    choices; choosing one acts with no further question (DEC-169), which the next test pins.
     """
     control = FakeHostRemoteControl(connection)
     app = RemoteAgentsTui(_context(control))
     async with app.run_test() as pilot:
         await pilot.pause()
-        asking = asyncio.create_task(app.screen.confirm_host_remote_control())
+        asking = await _asking(app, pilot)
         try:
             await _until(
                 lambda: isinstance(app.screen, HostRemoteControlDirectionModal),
@@ -616,10 +585,7 @@ async def test_a_reading_that_opens_two_directions_asks_which_rather_than_guessi
             assert rows[0] == "Cancel", "the way out must rest under the cursor"
 
             await pilot.press("escape")
-            await _until(
-                lambda: isinstance(app.screen, DashboardScreen),
-                why="cancelling to return to the dashboard",
-            )
+            await _until(lambda: _is_settings(app), why="cancelling to return to Settings")
         finally:
             asking.cancel()
             await asyncio.gather(asking, return_exceptions=True)
@@ -630,6 +596,37 @@ async def test_a_reading_that_opens_two_directions_asks_which_rather_than_guessi
         said = announcements(app)
         assert said, "the reading and its remedy are still what the owner needs"
         assert any(host_remote_control_line(control_status(control)) in one for one in said)
+
+
+@pytest.mark.parametrize(
+    "desired", [RemoteControlState.ACTIVE, RemoteControlState.INACTIVE], ids=lambda d: d.value
+)
+async def test_the_chosen_row_acts_with_no_further_press(desired: RemoteControlState) -> None:
+    """An unclear reading opens the chooser; the row chosen there is the press (DEC-169)."""
+    control = FakeHostRemoteControl(HostConnection.ERRORED)
+    app = RemoteAgentsTui(_context(control))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        asking = await _asking(app, pilot)
+        try:
+            await _until(
+                lambda: isinstance(app.screen, HostRemoteControlDirectionModal),
+                why="the key to ask which direction",
+            )
+            options = app.screen.query_one("#choices", OptionList)
+            rows = [
+                str(options.get_option_at_index(index).prompt)
+                for index in range(options.option_count)
+            ]
+            options.highlighted = rows.index(HOST_REMOTE_CONTROL_LABELS[desired])
+            await pilot.press("enter")
+            await _answered(asking)
+            await pilot.pause()
+        finally:
+            asking.cancel()
+            await asyncio.gather(asking, return_exceptions=True)
+        assert _set_calls(control) == [f"set_state:{desired.value}"], control.calls
+        assert _is_settings(app), "nothing was asked after the choice"
 
 
 def control_status(control: FakeHostRemoteControl) -> HostRemoteControlStatus:
@@ -716,6 +713,43 @@ async def test_the_code_modal_dismisses_on_any_key_not_only_on_escape() -> None:
             )
         finally:
             pairing.cancel()
+
+
+async def test_the_real_pairing_key_shows_the_code_and_returns_cleanly() -> None:
+    """The real key's own path: the code modal is awaited inside a worker (`_ask`).
+
+    A bare `push_screen_wait` from the screen handler drew the code and then raised
+    `NoActiveWorker` out of that handler -- the task-driven tests above cannot see it, because
+    they cancel the task their own call made. So this goes through the binding and requires
+    the handler to have finished without raising once the code is dismissed.
+    """
+    from remote_agents.adapters.tui.screens.dashboard import HOST_PAIR_KEY
+
+    control = FakeHostRemoteControl(HostConnection.CONNECTED)
+    app = RemoteAgentsTui(_context(control))
+    raised: list[BaseException] = []
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        original = app.screen.confirm_host_pair
+
+        async def watched() -> None:
+            try:
+                await original()
+            except BaseException as error:
+                raised.append(error)
+                raise
+
+        app.screen.confirm_host_pair = watched  # type: ignore[method-assign]
+        await pilot.press(HOST_PAIR_KEY)
+        await _until(
+            lambda: isinstance(app.screen, HostPairingCodeModal), why="the code to be shown"
+        )
+        await pilot.press("j")
+        await _until(lambda: isinstance(app.screen, DashboardScreen), why="the code to go")
+        for _ in range(5):
+            await pilot.pause()
+    assert not raised, raised
+    assert control.calls.count("pair") == 1
 
 
 async def test_each_pairing_press_mints_a_fresh_idempotency_key() -> None:
@@ -837,7 +871,7 @@ async def test_the_chooser_says_what_the_daemon_actually_reported() -> None:
     app = RemoteAgentsTui(_context(control))
     async with app.run_test() as pilot:
         await pilot.pause()
-        asking = asyncio.create_task(app.screen.confirm_host_remote_control())
+        asking = await _asking(app, pilot)
         try:
             await _until(
                 lambda: isinstance(app.screen, HostRemoteControlDirectionModal),
@@ -850,27 +884,39 @@ async def test_the_chooser_says_what_the_daemon_actually_reported() -> None:
             assert _HOST_CONNECTION_EXPLANATIONS[HostConnection.ERRORED] in shown
             assert "could not be read" not in shown
             await pilot.press("escape")
-            await _until(lambda: isinstance(app.screen, DashboardScreen), why="cancelling")
+            await _until(lambda: _is_settings(app), why="cancelling")
         finally:
             asking.cancel()
             await asyncio.gather(asking, return_exceptions=True)
 
 
-def test_the_enable_confirmation_names_what_the_restart_costs() -> None:
-    """Turning it on restarts the daemon, and running sessions lose their conversation.
+async def test_the_chooser_says_what_each_direction_costs_before_the_press() -> None:
+    """Turning it either way restarts the daemon, and running sessions lose their conversation.
 
-    This was the launch-order rule (a pane started before the daemon was up stayed invisible),
-    until codex-cli 0.162.1 started the daemon on every launch and restarted it on every
-    toggle (BL-037). It is the one screen the owner is guaranteed to read.
+    No question follows a press any more (DEC-169), so the chooser -- the screen an unclear
+    reading puts in front of the press -- carries both directions' costs, from the one table
+    the bot reads too (DEC-091).
     """
-    modal = HostRemoteControlConfirmModal.for_direction(RemoteControlState.ACTIVE)
-    # The instance's question, not the class default: `for_direction` passes it to the
-    # constructor, and the class attribute is the fallback for the registry sweep.
-    asked = modal._question.casefold()
-
-    assert "restarts" in asked, asked
-    assert "already running" in asked, asked
-    assert "lose the conversation" in asked, asked
+    control = FakeHostRemoteControl(HostConnection.UNREACHABLE)
+    app = RemoteAgentsTui(_context(control))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        asking = await _asking(app, pilot)
+        try:
+            await _until(
+                lambda: isinstance(app.screen, HostRemoteControlDirectionModal),
+                why="the chooser to open",
+            )
+            shown = " ".join(str(app.screen.query_one("#status", Static).render()).split())
+            for direction in (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE):
+                assert " ".join(HOST_DIRECTION_CAUTIONS[direction].split()) in shown, shown
+            assert "restarts" in shown and "lose the conversation" in shown
+            await pilot.press("escape")
+            await _until(lambda: _is_settings(app), why="cancelling")
+        finally:
+            asking.cancel()
+            await asyncio.gather(asking, return_exceptions=True)
+        assert not _set_calls(control)
 
 
 def test_the_pairing_modal_cannot_be_photographed_by_the_command_palette() -> None:
@@ -1096,8 +1142,37 @@ async def test_settings_keeps_the_full_remote_control_wording_under_console_host
         rows = [str(choices.get_option_at_index(i).prompt) for i in range(choices.option_count)]
     # Settings keeps both lines whole under console hosting (DEC-084/DEC-085): the limits pane
     # gave them up to the bar, so this is where the full wording lives.
-    assert "Claude Remote Control · on" in rows, rows
-    assert "Codex Remote Control · on" in rows, rows
+    # The Codex row's own line is its first; the lines under it say what its press costs
+    # (DEC-169), which `test_the_settings_codex_row_says_what_its_press_costs` pins.
+    firsts = [row.splitlines()[0] for row in rows]
+    assert "Claude Remote Control · on" in firsts, rows
+    assert "Codex Remote Control · on" in firsts, rows
+
+
+@pytest.mark.parametrize(
+    ("connection", "offered"),
+    [
+        (HostConnection.DISABLED, (RemoteControlState.ACTIVE,)),
+        (HostConnection.CONNECTED, (RemoteControlState.INACTIVE,)),
+        (HostConnection.UNREACHABLE, (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE)),
+    ],
+    ids=lambda value: getattr(value, "value", None),
+)
+async def test_the_settings_codex_row_says_what_its_press_costs(connection, offered) -> None:
+    """One press acts (DEC-169, OD-19), so the row carries the warning before the press: for
+    each direction the reading opens, the shared sentence (DEC-091), and no other."""
+    from remote_agents.adapters.tui.screens.settings import SettingsScreen
+
+    control = FakeHostRemoteControl(connection)
+    app = RemoteAgentsTui(_context(control))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await app.push_screen(SettingsScreen())
+        await _settle(app, pilot)
+        row = next(row for row in _settings_rows(app) if row.startswith(HOST_REMOTE_CONTROL_TITLE))
+    for direction in RemoteControlState.ACTIVE, RemoteControlState.INACTIVE:
+        said = HOST_DIRECTION_CAUTIONS[direction] in row
+        assert said is (direction in offered), (direction, row)
+    assert not _set_calls(control), "drawing the row acts on nothing"
 
 
 # --- console facelift sub-plan 3 Task 2.3: the limits pane sizes its own tmux pane -------------
@@ -1311,7 +1386,7 @@ async def test_cancelling_the_opencode_action_chooser_mutates_nothing() -> None:
         assert PairingAction.PAIR_REMOTE in shared_actions
         assert [option[0] for option in options[1:]] == [a.value for a in shared_actions]
         assert [option[1] for option in options[1:]] == [
-            opencode_pairing_confirm_label(a) for a in shared_actions
+            opencode_pairing_action_label(a) for a in shared_actions
         ]
         await pilot.press("escape")
         await asyncio.wait_for(opening, timeout=5)
@@ -1319,7 +1394,8 @@ async def test_cancelling_the_opencode_action_chooser_mutates_nothing() -> None:
     assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
 
 
-async def test_starting_the_shared_service_confirms_separately_and_runs_once() -> None:
+async def test_starting_the_shared_service_runs_once_on_the_choice_the_list_explained() -> None:
+    """DEC-169: the chooser says what Start does, and choosing it is the one press."""
     stopped = fake_pairing_reading(PairingState.STOPPED, availability=ServiceAvailability.STOPPED)
     pairing = FakeHostPairingService(stopped)
     app = RemoteAgentsTui(_pairing_context(pairing))
@@ -1327,38 +1403,20 @@ async def test_starting_the_shared_service_confirms_separately_and_runs_once() -
         await pilot.pause()
         await _open_settings(app, pilot)
         opening = await _open_opencode_actions(app, pilot)
+        listed = str(app.screen.query_one("#status", Static).content)
+        assert OPENCODE_PAIRING_START_CONSEQUENCE in " ".join(listed.split()), listed
+        assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
         await _choose_action(app, pilot, PairingAction.START_SERVICE)
-        await _until(
-            lambda: isinstance(app.screen, OpenCodePairingConfirmModal),
-            why="the start confirmation",
-        )
-        modal = app.screen
-        assert isinstance(modal, OpenCodePairingConfirmModal)
-        assert modal._question.startswith("Start the shared OpenCode service?")
-        assert "new managed sessions" in modal._question
-        assert "never overrides a disabled configuration" in modal._question
-        await pilot.press("escape")
         await asyncio.wait_for(opening, timeout=5)
         await pilot.pause()
-        assert not any(
-            isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls
-        ), "cancelling the confirmation changed the machine"
-
-        opening = await _open_opencode_actions(app, pilot)
-        await _choose_action(app, pilot, PairingAction.START_SERVICE)
-        await _until(
-            lambda: isinstance(app.screen, OpenCodePairingConfirmModal),
-            why="the start confirmation",
-        )
-        await pilot.press("down")
-        await pilot.press("enter")
-        await asyncio.wait_for(opening, timeout=5)
-        await pilot.pause()
-        assert ("confirm", PairingAction.START_SERVICE, True) in pairing.calls
+        assert [c for c in pairing.calls if isinstance(c, tuple) and c[0] == "confirm"] == [
+            ("confirm", PairingAction.START_SERVICE, True)
+        ]
+        assert type(app.screen).__name__ == "SettingsScreen", "no question followed the choice"
         assert any(opencode_pairing_line(pairing.current) in row for row in _settings_rows(app))
 
 
-async def test_remote_exposure_confirms_every_time_and_shows_an_ephemeral_link_modal(
+async def test_remote_exposure_runs_on_each_choice_and_shows_an_ephemeral_link_modal(
     remote_qualified: None,
 ) -> None:
     pairing = FakeHostPairingService(fake_pairing_reading())
@@ -1367,15 +1425,8 @@ async def test_remote_exposure_confirms_every_time_and_shows_an_ephemeral_link_m
         await pilot.pause()
         await _open_settings(app, pilot)
         opening = await _open_opencode_actions(app, pilot)
-        await _choose_action(app, pilot, PairingAction.PAIR_REMOTE)
-        await _until(
-            lambda: isinstance(app.screen, OpenCodePairingConfirmModal),
-            why="the exposure confirmation",
-        )
-        modal = app.screen
-        assert isinstance(modal, OpenCodePairingConfirmModal)
-        assert OPENCODE_PAIRING_EXPOSURE_CONFIRM in modal._question
-        assert "400 days" in modal._question
+        listed = " ".join(str(app.screen.query_one("#status", Static).content).split())
+        assert OPENCODE_PAIRING_EXPOSURE_CONSEQUENCE in listed, "the exposure is explained first"
         await pilot.press("escape")
         await asyncio.wait_for(opening, timeout=5)
         await pilot.pause()
@@ -1384,12 +1435,6 @@ async def test_remote_exposure_confirms_every_time_and_shows_an_ephemeral_link_m
         for expected in (1, 2):
             opening = await _open_opencode_actions(app, pilot)
             await _choose_action(app, pilot, PairingAction.PAIR_REMOTE)
-            await _until(
-                lambda: isinstance(app.screen, OpenCodePairingConfirmModal),
-                why="the exposure confirmation again",
-            )
-            await pilot.press("down")
-            await pilot.press("enter")
             await _until(
                 lambda: isinstance(app.screen, OpenCodePairingLinkModal),
                 why="the phone pairing link modal",
@@ -1421,6 +1466,29 @@ async def test_remote_exposure_confirms_every_time_and_shows_an_ephemeral_link_m
             assert len(calls) == expected
 
 
+async def test_the_chooser_keeps_every_row_on_a_24_row_terminal() -> None:
+    """Six consequences run to about forty lines at 80 columns; drawn whole above the rows
+    they pushed Cancel and every action off screen. The text scrolls; the rows stay."""
+    pairing = FakeHostPairingService(fake_pairing_reading(route=RemoteRouteState.CONFIGURED))
+    pairing.impact = PairingImpact(
+        interrupts_shared_service=True,
+        managed_sessions=3,
+        running_turns=1,
+        out_of_reach=("a - opencode - #1", "b - opencode - #2"),
+    )
+    app = RemoteAgentsTui(_pairing_context(pairing))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        reading, proposals = await pairing.offered()
+        app.push_screen(OpenCodePairingActionModal(reading, proposals))
+        await pilot.pause()
+        await pilot.pause()
+        rows = app.screen.query_one("#choices", OptionList)
+        assert rows.region.height >= rows.option_count, rows.region
+        assert rows.region.bottom <= 24, rows.region
+        assert app.focused is rows, "the keys go to the rows, not to the text above them"
+
+
 async def test_a_local_link_modal_is_local_only_and_not_a_phone_connection() -> None:
     pairing = FakeHostPairingService(fake_pairing_reading())
     app = RemoteAgentsTui(_pairing_context(pairing))
@@ -1428,14 +1496,8 @@ async def test_a_local_link_modal_is_local_only_and_not_a_phone_connection() -> 
         await pilot.pause()
         await _open_settings(app, pilot)
         opening = await _open_opencode_actions(app, pilot)
-        await _choose_action(app, pilot, PairingAction.PAIR_LOCAL)
-        await _until(
-            lambda: isinstance(app.screen, OpenCodePairingConfirmModal),
-            why="the question a link is minted after",
-        )
         assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
-        await pilot.press("down")
-        await pilot.press("enter")
+        await _choose_action(app, pilot, PairingAction.PAIR_LOCAL)
         await _until(
             lambda: isinstance(app.screen, OpenCodePairingLinkModal),
             why="the local-only link modal",

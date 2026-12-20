@@ -166,6 +166,34 @@ async def test_the_real_console_settings_draws_and_writes_the_declared_rows(
         after = await _until(changed, 15.0)
         assert after, "\n".join(await _capture(socket))
         assert 'claude_limits_source = "usage-api"' in config.read_text(encoding="utf-8")
+
+        # OpenCode's row walks three values since 0.86.0 (DEC-170): each press writes the next
+        # and redraws its words, and the third press is off again. Under the throwaway HOME
+        # `ollama-cloud` finds no login store, so it asks for a sign-in and sends nothing.
+        for _ in range(30):
+            if _highlighted(await _capture(socket, escapes=True), "OpenCode limits"):
+                break
+            await _key(socket, "Down")
+        assert _highlighted(await _capture(socket, escapes=True), "OpenCode limits")
+        for value, words in (
+            ("usage-api", "reads the OpenCode service"),
+            ("ollama-cloud", "Ollama Cloud"),
+            ("off", None),
+        ):
+            await _key(socket, "Enter")
+
+            async def moved(words: str | None = words) -> str | None:
+                # `OpenCode limits ·` is the row; the notice above the list names the title too.
+                row = _row(await _capture(socket), "OpenCode limits ·")
+                if row is None:
+                    return None
+                # The row sits in the list's frame, so its words are matched inside the line.
+                if words is None:
+                    return row if "OpenCode limits · off " in row else None
+                return row if words in row else None
+
+            assert await _until(moved, 15.0), "\n".join(await _capture(socket))
+            assert f'opencode_limits_source = "{value}"' in config.read_text(encoding="utf-8")
     finally:
         await _run("tmux", "-L", socket, "kill-session", "-t", "tui")
 

@@ -14,7 +14,7 @@ from html import unescape
 
 from backends import SessionUseCaseDouble, backend_for
 from fake_telegram import FakeChat
-from textual.widgets import OptionList
+from textual.widgets import OptionList, Static
 from tui_feedback import announcements
 
 from remote_agents.adapters.telegram.presenters import unpadded
@@ -23,18 +23,17 @@ from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens.confirm import (
     OpenCodePairingActionModal,
-    OpenCodePairingConfirmModal,
     OpenCodePairingLinkModal,
 )
 from remote_agents.adapters.tui.screens.dashboard import SETTINGS_KEY
 from remote_agents.adapters.tui.screens.settings import SettingsScreen
 from remote_agents.application.host_remote_control import (
-    OPENCODE_PAIRING_REVOKE_CONFIRM,
+    OPENCODE_PAIRING_REVOKE_CONSEQUENCE,
+    OPENCODE_PAIRING_START_CONSEQUENCE,
     OPENCODE_PAIRING_TITLE,
     HostPairingService,
     PairingAction,
     ServiceUse,
-    opencode_pairing_confirm_label,
     opencode_pairing_line,
 )
 from remote_agents.application.profiles import ProfileAvailability
@@ -219,13 +218,19 @@ async def _settings_row(app: RemoteAgentsTui, pilot) -> str:
     )
 
 
-async def _open_action(app: RemoteAgentsTui, pilot, action: PairingAction) -> asyncio.Task[None]:
+async def _open_action(
+    app: RemoteAgentsTui, pilot, action: PairingAction, meanwhile=None
+) -> asyncio.Task[None]:
+    """Open the chooser and choose `action`: the one press (DEC-169). `meanwhile` runs with
+    the chooser on screen, before the choice -- to read the list, or to change the host."""
     pressing = asyncio.create_task(app.screen.confirm_opencode_pairing())
     for _ in range(100):
         await pilot.pause()
         if isinstance(app.screen, OpenCodePairingActionModal):
             break
     assert isinstance(app.screen, OpenCodePairingActionModal)
+    if meanwhile is not None:
+        meanwhile(" ".join(str(app.screen.query_one("#status", Static).content).split()))
     choices = app.screen.query_one("#choices", OptionList)
     target = next(
         i for i in range(choices.option_count) if choices.get_option_at_index(i).id == action.value
@@ -292,17 +297,9 @@ async def test_one_status_confirm_redeem_and_revoke_journey_through_both_surface
         anchor = chat.content_messages[0].message_id
         assert stopped_line in _plain(chat.messages[anchor].text)
 
-        # Confirm: Telegram confirms start; TUI sees the verified serving reading.
+        # One press: Telegram starts the service; TUI sees the verified serving reading.
+        assert OPENCODE_PAIRING_START_CONSEQUENCE in _plain(chat.messages[anchor].text)
         await bot.callback(chat.press(_token(chat.messages[anchor], "Start shared service")), None)
-        await bot.callback(
-            chat.press(
-                _token(
-                    chat.messages[anchor],
-                    opencode_pairing_confirm_label(PairingAction.START_SERVICE),
-                )
-            ),
-            None,
-        )
         assert "enable" in adapter.calls
         assert adapter.current.availability is ServiceAvailability.SERVING
         await app.screen.refresh_contents()
@@ -317,12 +314,8 @@ async def test_one_status_confirm_redeem_and_revoke_journey_through_both_surface
         assert any("Mint local-only link" in label for label in labels)
         assert PairingAction.PAIR_REMOTE.value in await _action_ids(app, pilot)
 
-        # Confirm: TUI mints and shows a local-only link once; Telegram redeems its own.
+        # One press each: TUI mints and shows a local-only link once; Telegram redeems its own.
         opening = await _open_action(app, pilot, PairingAction.PAIR_LOCAL)
-        await _wait_modal(app, pilot, OpenCodePairingConfirmModal)
-        assert "pair:local" not in adapter.calls
-        await pilot.press("down")
-        await pilot.press("enter")
         link_modal = await _wait_modal(app, pilot, OpenCodePairingLinkModal)
         rendered = link_modal.rendered_link()
         assert LOCAL in rendered and "local-only link" in rendered
@@ -331,11 +324,8 @@ async def test_one_status_confirm_redeem_and_revoke_journey_through_both_surface
         await asyncio.wait_for(opening, timeout=5)
         await pilot.pause()
 
-        for _press in ("ask", "confirm"):
-            assert not any("auth/connect" in item["text"] for item in sent)
-            await bot.callback(
-                chat.press(_token(chat.messages[anchor], "Mint local-only link")), None
-            )
+        assert not any("auth/connect" in item["text"] for item in sent)
+        await bot.callback(chat.press(_token(chat.messages[anchor], "Mint local-only link")), None)
         links = [item for item in sent if "auth/connect" in item["text"]]
         assert len(links) == 1
         assert LOCAL in links[0]["text"]
@@ -343,12 +333,16 @@ async def test_one_status_confirm_redeem_and_revoke_journey_through_both_surface
         assert "phone pairing link" not in _plain(links[0]["text"])
         assert adapter.redeem(LOCAL) is True
 
-        # Concurrent status change: TUI confirmation becomes stale and changes nothing.
-        opening = await _open_action(app, pilot, PairingAction.STOP_SERVICE)
-        modal = await _wait_modal(app, pilot, OpenCodePairingConfirmModal)
-        adapter.mutate(_reading(PairingState.STOPPED, availability=ServiceAvailability.STOPPED))
-        await pilot.press("down")
-        await pilot.press("enter")
+        # Concurrent status change: the TUI choice was drawn from the old reading, so it is
+        # stale and changes nothing.
+        opening = await _open_action(
+            app,
+            pilot,
+            PairingAction.STOP_SERVICE,
+            lambda _listed: adapter.mutate(
+                _reading(PairingState.STOPPED, availability=ServiceAvailability.STOPPED)
+            ),
+        )
         await asyncio.wait_for(opening, timeout=5)
         await pilot.pause()
         assert "disable" not in adapter.calls
@@ -358,24 +352,16 @@ async def test_one_status_confirm_redeem_and_revoke_journey_through_both_surface
         await pilot.pause()
 
         # Concurrent identity change in Telegram: the action is still allowed for the new
-        # reading, but the confirmation was drawn against the old one and must be stale.
+        # reading, but the button was drawn against the old one and must be stale.
         await bot.pair_command(chat.message_update("/pair"), None)
         anchor = chat.content_messages[0].message_id
-        await bot.callback(chat.press(_token(chat.messages[anchor], "Stop shared service")), None)
+        stop = _token(chat.messages[anchor], "Stop shared service")
         current = adapter.current
         assert current.identity is not None
         adapter.mutate(
             replace(current, identity=replace(current.identity, pid=current.identity.pid + 1))
         )
-        await bot.callback(
-            chat.press(
-                _token(
-                    chat.messages[anchor],
-                    opencode_pairing_confirm_label(PairingAction.STOP_SERVICE),
-                )
-            ),
-            None,
-        )
+        await bot.callback(chat.press(stop), None)
         assert "disable" not in adapter.calls
         assert "changed since this screen was drawn" in _plain(chat.messages[anchor].text)
         adapter.mutate(_reading(route=RemoteRouteState.CONFIGURED))
@@ -384,12 +370,10 @@ async def test_one_status_confirm_redeem_and_revoke_journey_through_both_surface
 
         # Revoke through the TUI: both redeemed links stop working, and the route is then
         # disabled through Telegram so neither surface's state is left stale.
-        opening = await _open_action(app, pilot, PairingAction.REVOKE_CLIENTS)
-        modal = await _wait_modal(app, pilot, OpenCodePairingConfirmModal)
-        assert modal._question.startswith(OPENCODE_PAIRING_REVOKE_CONFIRM)
-        assert "No managed session uses it now." in modal._question
-        await pilot.press("down")
-        await pilot.press("enter")
+        listed: list[str] = []
+        opening = await _open_action(app, pilot, PairingAction.REVOKE_CLIENTS, listed.append)
+        assert OPENCODE_PAIRING_REVOKE_CONSEQUENCE in listed[0], "said before the press"
+        assert "No managed session uses it now." in listed[0]
         await asyncio.wait_for(opening, timeout=5)
         await pilot.pause()
         assert "revoke_clients" in adapter.calls
@@ -400,15 +384,6 @@ async def test_one_status_confirm_redeem_and_revoke_journey_through_both_surface
         await bot.pair_command(chat.message_update("/pair"), None)
         anchor = chat.content_messages[0].message_id
         await bot.callback(chat.press(_token(chat.messages[anchor], "Disable remote route")), None)
-        await bot.callback(
-            chat.press(
-                _token(
-                    chat.messages[anchor],
-                    opencode_pairing_confirm_label(PairingAction.DISABLE_ROUTE),
-                )
-            ),
-            None,
-        )
         assert "disable_route" in adapter.calls
         assert adapter.current.route is RemoteRouteState.NONE
         await app.screen.refresh_contents()

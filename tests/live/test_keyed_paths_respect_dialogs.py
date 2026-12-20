@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 from agent_panes import CLAUDE_OPENING, CLAUDE_READY, open_to_composer
-from cursor_generation import RUNS_GROK, cursor_agent_runs_grok
+from cursor_generation import RUNS_GROK, cursor_agent_runs_grok, legacy_cursor
 
 from remote_agents.adapters.agents.registry import profile_composers
 from remote_agents.adapters.tmux.composer import PaneState, classify
@@ -238,6 +238,7 @@ def test_a_real_cursor_agent_stop_gets_through_its_command_menu(tmp_path: Path) 
             },
             startup_timeout=30.0,
             composers=profile_composers(),
+            generation_of=legacy_cursor,
         )
 
         stopped = asyncio.run(terminal.graceful_stop(session_id, cursor))

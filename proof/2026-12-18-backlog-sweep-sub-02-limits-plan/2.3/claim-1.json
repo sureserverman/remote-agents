@@ -1,0 +1,37 @@
+{
+ "baseline": {
+  "elapsed_s": 4.3,
+  "exit": 0,
+  "tail": "........................................................................ [ 74%]\n.........................                                                [100%]\n97 passed in 3.96s"
+ },
+ "break_patch": "diff --git a/src/remote_agents/adapters/agents/opencode/ollama_usage.py b/src/remote_agents/adapters/agents/opencode/ollama_usage.py\nindex b5825f20..ffc131a6 100644\n--- a/src/remote_agents/adapters/agents/opencode/ollama_usage.py\n+++ b/src/remote_agents/adapters/agents/opencode/ollama_usage.py\n@@ -305,7 +305,7 @@ def _legacy(included: dict, now: object) -> tuple[UsageWindow, ...]:\n         resets_at = _instant(section.get(\"resets_at\"))\n         if remaining is None or not 0 <= remaining <= 100 or resets_at is None:\n             raise _Fault(\"Ollama API: malformed body\")\n-        window = _window(label, round(100 - remaining, 4), resets_at, now=now)\n+        window = _window(label, round(remaining, 4), resets_at, now=now)\n         if window is not None:\n             windows.append(window)\n     return tuple(windows)\n",
+ "build": null,
+ "created": "2026-12-19T00:51:25+00:00",
+ "fingerprint": "add29b5b15979580067d86b76d5b57372608bb03613d24a6fd403156dc4bd20c",
+ "index": 1,
+ "kind": "claim",
+ "named_break": null,
+ "no_build_reason": "python package; nothing to build",
+ "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-18-backlog-sweep-sub-02-limits-plan.md",
+ "red": {
+  "elapsed_s": 4.4,
+  "exit": 1,
+  "tail": "            observed_at=NOW,\n            stale_source=STAMP,\n            live=False,\n        )\nE       AssertionError: assert AgentLimits(p...ualified=True) == AgentLimits(p...ualified=True)\nE         \nE         Omitting 9 identical items, use -vv to show\nE         Differing attributes:\nE         ['windows']\nE         \nE         Drill down into differing attribute windows:\nE           windows: (UsageWindow(label='5h', used_percent=75.0, resets_at=datetime.datetime(2026, 10, 1, 7, 0, tzinfo=datetime.timezone.utc), parts=(), starts_at=None), UsageWindow(label='week', used_percent=40.0, resets_at=datetime.datetime(2026, 10, 5, 0, 0, tzinfo=datetime.timezone.utc), parts=(), starts_at=None)) != (UsageWindow(label='5h', used_percent=25.0, resets_at=datetime.datetime(2026, 10, 1, 7, 0, tzinfo=datetime.timezone.utc), parts=(), starts_at=No...\nE         \nE         ...Full output truncated (3 lines hidden), use '-vv' to show\n\ntests/unit/adapters/agents/opencode/test_ollama_usage.py:143: AssertionError\n_____________ test_a_decimal_remaining_percent_is_read_as_measured _____________\n\ntmp_path = PosixPath('/tmp/pytest-of-user/pytest-673/test_a_decimal_remaining_perce0')\n\n    def test_a_decimal_remaining_percent_is_read_as_measured(tmp_path: Path) -> None:\n        \"\"\"The owner's account answered `45.49`, not an integer (2026-12-19).\"\"\"\n        session = {\"remaining_percent\": 45.49, \"resets_at\": \"2026-10-01T07:00:00Z\"}\n        api, _ = reader(tmp_path, FakeResponse(200, body(session=session)))\n    \n        window = api.limits().windows[0]\n    \n        assert window.label == \"5h\"\n>       assert window.used_percent == pytest.approx(54.51)\nE       assert 45.49 == 54.51 \u00b1 5.5e-05\nE         \nE         comparison failed\nE         Obtained: 45.49\nE         Expected: 54.51 \u00b1 5.5e-05\n\ntests/unit/adapters/agents/opencode/test_ollama_usage.py:183: AssertionError\n=========================== short test summary info ============================\nFAILED tests/unit/adapters/agents/opencode/test_ollama_usage.py::test_a_plan_with_session_and_weekly_limits_fills_the_5h_and_week_columns\nFAILED tests/unit/adapters/agents/opencode/test_ollama_usage.py::test_a_decimal_remaining_percent_is_read_as_measured\n2 failed, 95 passed in 4.06s"
+ },
+ "schema": 2,
+ "shell": "bash",
+ "task": "2.3",
+ "test": "uv run --locked pytest -q tests/unit/adapters/agents/opencode/test_ollama_usage.py tests/architecture/test_every_parser_refuses_to_echo.py tests/architecture/test_a_provider_lives_in_one_package.py",
+ "text": "both fixtures become windows: legacy gives `5h` and `week` with used = 100 - `remaining_percent` and its `resets_at`",
+ "touched": [
+  "src/remote_agents/adapters/agents/opencode/ollama_usage.py"
+ ],
+ "touched_blobs": {
+  "src/remote_agents/adapters/agents/opencode/ollama_usage.py": "a8e31f89b621ab56c2a2fe5445a0edad4869e2b9"
+ },
+ "witness_blobs": {
+  "tests/architecture/test_a_provider_lives_in_one_package.py": "5673dc6e7dcc3bbe611cce7b00fae123fe1a1894",
+  "tests/architecture/test_every_parser_refuses_to_echo.py": "543662413373a5109a04731b51df05c7bfabe69c",
+  "tests/unit/adapters/agents/opencode/test_ollama_usage.py": "1b9f65d862d3797f8808b29f74349dd7fd8eba8e"
+ }
+}

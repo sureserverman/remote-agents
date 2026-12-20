@@ -66,7 +66,6 @@ from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens.confirm import (
     ConfirmScreen,
-    HostRemoteControlConfirmModal,
 )
 from remote_agents.adapters.tui.screens.dashboard import (
     SETTINGS_KEY,
@@ -214,7 +213,9 @@ def _row(app: RemoteAgentsTui, title: str) -> str:
     drawn = _rows(app)
     matching = [row for row in drawn if title in row]
     assert len(matching) == 1, f"expected exactly one {title} row, drew {drawn}"
-    return matching[0]
+    # The row's own line. The Codex row draws what its press costs on the lines under it
+    # (DEC-169); `test_tui_host_remote_control.py` pins those.
+    return matching[0].splitlines()[0]
 
 
 async def _until(condition, *, timeout: float = 5.0, why: str = "") -> None:
@@ -377,15 +378,14 @@ async def test_no_claude_row_is_drawn_where_no_stored_default_is_declared() -> N
 # --- The Codex row --------------------------------------------------------------------
 
 
-async def test_enter_on_the_codex_row_asks_from_the_screen_handler_and_leaves_us_answering() -> (
+async def test_enter_on_the_codex_row_acts_from_the_screen_handler_and_leaves_us_answering() -> (
     None
 ):
     """DEC-025/DEC-068's property, proven by the app answering the *next* key.
 
-    A confirmation awaited from a binding body runs on the App's message-pump task, so the
-    modal draws correctly and then nothing is delivered ever again -- quit included. Pressing
-    Enter on the row reaches `choose` on this screen's own pump instead, which is where every
-    confirmation in this tree is raised from, and the proof is that escape still lands.
+    Enter on the row reaches `choose` on this screen's own pump, never a binding body that
+    would suspend the App's. The row acts on that one press (DEC-169, OD-19), and the proof
+    the surface is still alive is that escape still lands afterwards.
     """
     control = FakeHostRemoteControl(HostConnection.DISABLED)
     app = RemoteAgentsTui(
@@ -396,30 +396,28 @@ async def test_enter_on_the_codex_row_asks_from_the_screen_handler_and_leaves_us
         await _open_settings(app, pilot)
         await pilot.press("down")
         pressing = asyncio.create_task(pilot.press("enter"))
-        dismissing: asyncio.Task[None] | None = None
+        answering: asyncio.Task[None] | None = None
         try:
             await _until(
-                lambda: isinstance(app.screen, HostRemoteControlConfirmModal),
-                why="the row to raise the confirmation",
+                lambda: any(call.startswith("set_state") for call in control.calls),
+                why="the row to act",
             )
-            dismissing = asyncio.create_task(pilot.press("escape"))
+            answering = asyncio.create_task(pilot.press("escape"))
             await _until(
-                lambda: isinstance(app.screen, SettingsScreen),
-                why="the app to answer a key while the confirmation was open",
+                lambda: not isinstance(app.screen, SettingsScreen),
+                why="the app to answer a key after the press",
             )
-            await asyncio.wait_for(asyncio.gather(pressing, dismissing), timeout=10)
-            assert not [call for call in control.calls if call.startswith("set_state")], (
-                "a dismissed question must not have changed the machine"
-            )
+            await asyncio.wait_for(asyncio.gather(pressing, answering), timeout=10)
+            assert [c for c in control.calls if c.startswith("set_state")] == ["set_state:active"]
         finally:
-            for task in (pressing, dismissing):
+            for task in (pressing, answering):
                 if task is not None and not task.done():
                     task.cancel()
             await _release_any_question(app)
 
 
-async def test_confirming_the_codex_row_issues_one_command_and_redraws_it() -> None:
-    """The round trip, driven as a task because the handler suspends its own pump."""
+async def test_one_press_on_the_codex_row_issues_one_command_and_redraws_it() -> None:
+    """The round trip: one press, one command, no question in front of it (DEC-169)."""
     control = FakeHostRemoteControl(HostConnection.DISABLED)
     app = RemoteAgentsTui(_context(host_remote_control=control))
     async with app.run_test() as pilot:
@@ -427,35 +425,14 @@ async def test_confirming_the_codex_row_issues_one_command_and_redraws_it() -> N
         await _open_settings(app, pilot)
         screen = app.screen
         assert isinstance(screen, SettingsScreen)
-        asking = asyncio.create_task(screen.confirm_codex_remote_control())
+        await asyncio.wait_for(screen.confirm_codex_remote_control(), timeout=5)
         await pilot.pause()
-        # Down onto the confirm row, deliberately: the abort is the resting one (DEC-007).
-        await pilot.press("down")
-        await pilot.press("enter")
-        await asyncio.wait_for(asking, timeout=5)
-        await pilot.pause()
-        assert "set_state:active" in control.calls
+        assert [c for c in control.calls if c.startswith("set_state")] == ["set_state:active"]
+        assert isinstance(app.screen, SettingsScreen), "nothing was asked"
         assert _row(app, HOST_REMOTE_CONTROL_TITLE) == f"{HOST_REMOTE_CONTROL_TITLE} · on"
         assert HOST_REMOTE_CONTROL_TITLE in status(app), (
             "the outcome is named in words here too (DEC-062)"
         )
-
-
-async def test_declining_the_codex_row_issues_nothing_and_leaves_the_row_alone() -> None:
-    control = FakeHostRemoteControl(HostConnection.DISABLED)
-    app = RemoteAgentsTui(_context(host_remote_control=control))
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        await _open_settings(app, pilot)
-        screen = app.screen
-        assert isinstance(screen, SettingsScreen)
-        asking = asyncio.create_task(screen.confirm_codex_remote_control())
-        await pilot.pause()
-        await pilot.press("enter")  # the resting row is Cancel
-        await asyncio.wait_for(asking, timeout=5)
-        await pilot.pause()
-        assert not [call for call in control.calls if call.startswith("set_state")]
-        assert _row(app, HOST_REMOTE_CONTROL_TITLE) == f"{HOST_REMOTE_CONTROL_TITLE} · off"
 
 
 async def test_the_codex_row_is_inert_where_no_host_control_is_wired() -> None:
@@ -1425,20 +1402,6 @@ def _cursor_app(tmp_path: Path, port: object | None) -> RemoteAgentsTui:
     return RemoteAgentsTui(_with_cursor_limits(context, port))
 
 
-async def _ask_cursor_limits(app: RemoteAgentsTui, pilot) -> asyncio.Task[None]:
-    """Start the row's press as a task: its handler suspends on the modal until answered."""
-    from remote_agents.adapters.tui.screens.confirm import LimitsConfirmModal
-
-    screen = app.screen
-    assert isinstance(screen, SettingsScreen)
-    asking = asyncio.create_task(screen.advance_declared_limits(ProfileId("cursor-agent")))
-    await _until(
-        lambda: isinstance(app.screen, LimitsConfirmModal),
-        why="the Cursor limits row to raise its confirmation",
-    )
-    return asking
-
-
 async def test_the_cursor_limits_row_reads_off_on_a_default_config(tmp_path: Path) -> None:
     from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
@@ -1455,56 +1418,11 @@ async def test_the_cursor_limits_row_reads_off_on_a_default_config(tmp_path: Pat
         )
 
 
-async def test_turning_cursor_limits_on_asks_first_naming_the_call_and_the_token(
+async def test_turning_cursor_limits_on_is_one_press_that_writes_usage_api_once(
     tmp_path: Path,
 ) -> None:
-    """Enter on the row, as the owner presses it: the question is raised from the screen's own
-    handler (DEC-025/068), so the app still answers the next key, and nothing is written yet."""
-    from limits_words import CURSOR_LIMITS_SOURCE_TITLE
-
-    from remote_agents.adapters.tui.screens.confirm import LimitsConfirmModal
-
-    port = FakeCursorLimitsSource()
-    app = _cursor_app(tmp_path, port)
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        await _open_settings(app, pilot)
-        choices = app.screen.query_one("#choices", OptionList)
-        target = next(
-            index
-            for index in range(choices.option_count)
-            if CURSOR_LIMITS_SOURCE_TITLE in str(choices.get_option_at_index(index).prompt)
-        )
-        for _ in range(target):
-            await pilot.press("down")
-        pressing = asyncio.create_task(pilot.press("enter"))
-        dismissing: asyncio.Task[None] | None = None
-        try:
-            await _until(
-                lambda: isinstance(app.screen, LimitsConfirmModal),
-                why="the row to raise the confirmation",
-            )
-            question = str(app.screen.query_one("#status").render())
-            assert "login token" in question and "Cursor CLI" in question, question
-            assert "Cursor's server" in question, question
-            assert port.writes == [], "nothing is written while the question is open"
-            dismissing = asyncio.create_task(pilot.press("escape"))
-            await _until(
-                lambda: isinstance(app.screen, SettingsScreen),
-                why="the app to answer a key while the confirmation was open",
-            )
-            await asyncio.wait_for(asyncio.gather(pressing, dismissing), timeout=10)
-            assert port.writes == [], "a dismissed question changes nothing"
-        finally:
-            for task in (pressing, dismissing):
-                if task is not None and not task.done():
-                    task.cancel()
-            await _release_any_question(app)
-
-
-async def test_confirming_cursor_limits_writes_usage_api_once_and_redraws(
-    tmp_path: Path,
-) -> None:
+    """Enter on the row, as the owner presses it: no question comes up (DEC-169), the value
+    is written once, and the redrawn row carries the label that names the read and the call."""
     from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
         CURSOR_LIMITS_SOURCE_TITLE,
@@ -1515,40 +1433,15 @@ async def test_confirming_cursor_limits_writes_usage_api_once_and_redraws(
     async with app.run_test() as pilot:
         await pilot.pause()
         await _open_settings(app, pilot)
-        asking = await _ask_cursor_limits(app, pilot)
-        # Down onto the confirm row, deliberately: the abort is the resting one (DEC-007).
-        await pilot.press("down")
-        await pilot.press("enter")
-        await asyncio.wait_for(asking, timeout=5)
-        await pilot.pause()
 
+        await _press_row(app, pilot, CURSOR_LIMITS_SOURCE_TITLE)
+
+        assert isinstance(app.screen, SettingsScreen), "on is one press, with no question"
         assert port.writes == ["usage-api"]
         assert _row(app, CURSOR_LIMITS_SOURCE_TITLE) == (
             f"{CURSOR_LIMITS_SOURCE_TITLE} · {CURSOR_LIMITS_SOURCE_LABELS['usage-api']}"
         )
         assert CURSOR_LIMITS_SOURCE_TITLE in status(app)
-
-
-async def test_declining_cursor_limits_writes_nothing_and_leaves_the_row_off(
-    tmp_path: Path,
-) -> None:
-    from limits_words import (
-        CURSOR_LIMITS_SOURCE_LABELS,
-        CURSOR_LIMITS_SOURCE_TITLE,
-    )
-
-    port = FakeCursorLimitsSource()
-    app = _cursor_app(tmp_path, port)
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        await _open_settings(app, pilot)
-        asking = await _ask_cursor_limits(app, pilot)
-        await pilot.press("enter")  # the resting row is Cancel
-        await asyncio.wait_for(asking, timeout=5)
-        await pilot.pause()
-
-        assert port.writes == []
-        assert _row(app, CURSOR_LIMITS_SOURCE_TITLE).endswith(CURSOR_LIMITS_SOURCE_LABELS["off"])
 
 
 async def test_turning_cursor_limits_off_asks_nothing(tmp_path: Path) -> None:
@@ -1601,12 +1494,6 @@ async def test_a_host_with_no_cursor_switch_draws_no_row_for_it(tmp_path: Path) 
         assert not any(line.startswith(CURSOR_LIMITS_SOURCE_TITLE) for line in _rows(app))
 
 
-def test_the_cursor_limits_confirmation_rests_on_cancel() -> None:
-    from remote_agents.adapters.tui.screens.confirm import LimitsConfirmModal
-
-    assert LimitsConfirmModal.for_spec(_spec("cursor-agent")).initial_focus_is_mutating is False
-
-
 def test_the_cursor_limits_words_cover_exactly_the_config_s_closed_set() -> None:
     from limits_words import (
         CURSOR_LIMITS_SOURCE_LABELS,
@@ -1635,28 +1522,13 @@ def _opencode_app(tmp_path: Path, port: object | None) -> RemoteAgentsTui:
     return RemoteAgentsTui(_with_opencode_limits(context, port))
 
 
-async def _ask_opencode_limits(app: RemoteAgentsTui, pilot) -> asyncio.Task[None]:
-    from remote_agents.adapters.tui.screens.confirm import LimitsConfirmModal
-
-    screen = app.screen
-    assert isinstance(screen, SettingsScreen)
-    asking = asyncio.create_task(screen.advance_declared_limits(ProfileId("opencode")))
-    await _until(
-        lambda: isinstance(app.screen, LimitsConfirmModal),
-        why="the OpenCode limits row to raise its confirmation",
-    )
-    return asking
-
-
-async def test_turning_opencode_limits_on_asks_first_and_writes_usage_api_once(
+async def test_turning_opencode_limits_on_is_one_press_that_writes_usage_api_once(
     tmp_path: Path,
 ) -> None:
     from limits_words import (
         OPENCODE_LIMITS_SOURCE_LABELS,
         OPENCODE_LIMITS_SOURCE_TITLE,
     )
-
-    from remote_agents.adapters.tui.screens.confirm import LimitsConfirmModal
 
     port = FakeCursorLimitsSource()
     app = _opencode_app(tmp_path, port)
@@ -1666,20 +1538,14 @@ async def test_turning_opencode_limits_on_asks_first_and_writes_usage_api_once(
         assert _row(app, OPENCODE_LIMITS_SOURCE_TITLE).endswith(
             OPENCODE_LIMITS_SOURCE_LABELS["off"]
         )
-        asking = await _ask_opencode_limits(app, pilot)
-        question = str(app.screen.query_one("#status").render())
-        assert "running OpenCode shared service" in question, question
-        assert "Console workspace login" in question, question
-        assert port.writes == []
-        await pilot.press("down")
-        await pilot.press("enter")
-        await asyncio.wait_for(asking, timeout=5)
-        await pilot.pause()
+
+        await _press_row(app, pilot, OPENCODE_LIMITS_SOURCE_TITLE)
+
+        assert isinstance(app.screen, SettingsScreen), "on is one press, with no question"
         assert port.writes == ["usage-api"]
         assert _row(app, OPENCODE_LIMITS_SOURCE_TITLE).endswith(
             OPENCODE_LIMITS_SOURCE_LABELS["usage-api"]
         )
-        assert LimitsConfirmModal.for_spec(_spec("opencode")).initial_focus_is_mutating is False
 
 
 async def test_turning_opencode_limits_off_asks_nothing(tmp_path: Path) -> None:
@@ -1688,7 +1554,8 @@ async def test_turning_opencode_limits_off_asks_nothing(tmp_path: Path) -> None:
         OPENCODE_LIMITS_SOURCE_TITLE,
     )
 
-    port = FakeCursorLimitsSource("usage-api")
+    # `ollama-cloud` is the last value since 0.86.0 (DEC-170); the press after it is off.
+    port = FakeCursorLimitsSource("ollama-cloud")
     app = _opencode_app(tmp_path, port)
     async with app.run_test() as pilot:
         await pilot.pause()
@@ -1711,7 +1578,8 @@ def test_the_opencode_limits_words_cover_the_closed_set() -> None:
 
     assert set(OPENCODE_LIMITS_SOURCE_LABELS) == set(OPENCODE_LIMITS_SOURCES)
     assert next_opencode_limits_source("off") == "usage-api"
-    assert next_opencode_limits_source("usage-api") == "off"
+    assert next_opencode_limits_source("usage-api") == "ollama-cloud"
+    assert next_opencode_limits_source("ollama-cloud") == "off"
     assert next_opencode_limits_source("carrier-pigeon") == DEFAULT_OPENCODE_LIMITS_SOURCE
 
 

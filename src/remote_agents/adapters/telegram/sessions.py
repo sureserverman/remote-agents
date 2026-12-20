@@ -91,9 +91,11 @@ from remote_agents.application.session_actions import (
     remote_control_directions,
     remote_control_reading,
     remote_control_refusal,
+    remote_control_result,
     remote_control_target,
     trust_available,
 )
+from remote_agents.application.session_folders import fresh_sentence
 from remote_agents.application.session_form import (
     MAX_ANSWER_CHARS,
     QUESTION_CHANGED,
@@ -211,6 +213,11 @@ class AskBinding:
 
 #: How many drawn answers one process remembers. A handful per running session is the ordinary
 #: case; the bound is what keeps a long-lived bot from growing a map nothing prunes.
+#: The openers v0.85.1 drew as plain buttons (`mutation = 0`), each of which opened a question.
+#: Since DEC-169 they act on their press, so a button an owner still has from before the
+#: upgrade acts too -- once, through `claim_opener`. Closed: the set a v0.85.1 bot could send.
+_OLD_OPENERS = frozenset({"session.fresh", "session.reconnect", "remote.control"})
+
 _ASK_BINDINGS_MAX = 256
 
 #: How many options one page of a form field shows.
@@ -273,17 +280,6 @@ _RELAY_REASON_WORDS: dict[PromptReason, str] = {
 }
 """Why a relayed message did not simply go, in the owner's words (DEC-099). Every reason has
 one, so a new reason fails the Send message flow tests rather than reaching the chat as a key."""
-
-_REMOTE_CONTROL_ACTIONS: dict[RemoteControlState, str] = {
-    RemoteControlState.ACTIVE: "Turn it on",
-    RemoteControlState.INACTIVE: "Turn it off",
-}
-
-_REMOTE_CONTROL_QUESTIONS: dict[RemoteControlState, str] = {
-    RemoteControlState.ACTIVE: "Remote Control is on. Turn it off?",
-    RemoteControlState.INACTIVE: "Remote Control is off. Turn it on?",
-    RemoteControlState.UNKNOWN: "Remote Control could not be read. Turn it on?",
-}
 
 _REMOTE_CONTROL_WORDS: dict[RemoteControlState, str] = {
     RemoteControlState.ACTIVE: "on",
@@ -667,7 +663,9 @@ class SessionScreens(ScreenActions):
             second.append(
                 Button(
                     f"{_REMOTE_EMOJI} {REMOTE_CONTROL_LABELS[direction]}",
-                    self._callback("remote.control", f"{session_value}|{direction.value}"),
+                    self._callback(
+                        "remote.control", f"{session_value}|{direction.value}", mutation=True
+                    ),
                 )
             )
         if second:
@@ -1013,7 +1011,12 @@ class SessionScreens(ScreenActions):
                     )
             elif record.state is SessionState.RUNNING and waits is None:
                 buttons.append(
-                    (Button("Fresh session…", self._callback("session.fresh", session_value)),)
+                    (
+                        Button(
+                            "Fresh session",
+                            self._callback("session.fresh", session_value, mutation=True),
+                        ),
+                    )
                 )
         if review:
             count = "1 hook is" if review.count == 1 else f"{review.count} hooks are"
@@ -1091,9 +1094,16 @@ class SessionScreens(ScreenActions):
             and pending_form is None
             and await reconnect_offered(self.backend.pane_reconnect, record)
         ):
-            ask_block = f"\n\n<b>Pane stuck</b>\n{escape(STUCK_PANE)}"
+            ask_block = f"\n\n<b>Pane stuck</b>\n{escape(STUCK_PANE)}\n{escape(RECONNECT_WARNING)}"
+            # One press acts (DEC-169): the button is the reconnect, claimed once.
             buttons.insert(
-                0, (Button(RECONNECT_LABEL, self._callback("session.reconnect", session_value)),)
+                0,
+                (
+                    Button(
+                        RECONNECT_LABEL,
+                        self._callback("session.reconnect", session_value, mutation=True),
+                    ),
+                ),
             )
         if ask_block and bounded_text(detail + ask_block) != detail + ask_block:
             return self._message(
@@ -1129,41 +1139,6 @@ class SessionScreens(ScreenActions):
     def _fresh_permissions(origin: FreshOrigin) -> str:
         return permission_label(origin.permissions) if origin.permissions else "Provider default"
 
-    async def _fresh_question(self, entity: str) -> RenderedMessage:
-        source = await self._record(entity)
-        back = self._callback("session.detail", entity)
-        if source is None or source.state is not SessionState.RUNNING:
-            return self._message(
-                "The selected session is no longer running.", back=self._sessions_back()
-            )
-        sessions = self.backend.sessions
-        try:
-            origin = FreshOrigin(
-                source.session_id,
-                await sessions.fresh_folder(source),
-                await sessions.continuation_permissions(source),
-            )
-            gone = await sessions.gone_folder(source)
-        except (OSError, KeyError, ValueError) as error:
-            return self._message(f"Cannot verify Fresh: {escape(str(error))}", back=back)
-        payload = json.dumps([entity, str(origin.folder), origin.permissions])
-        return self._message(
-            ("" if gone is None else f"Its folder {escape(str(gone))} is gone.\n")
-            + f"Replace {escape(source.display.rendered)} with an empty conversation?\n"
-            f"Provider: {escape(str(source.profile_id))}\nFolder: {escape(str(origin.folder))}\n"
-            f"Permissions: {escape(self._fresh_permissions(origin))}\n"
-            "The original closes after the replacement is shown and both panes are ready.",
-            (
-                (
-                    Button(
-                        "Replace session",
-                        self._callback("session.fresh.confirm", payload, mutation=True),
-                    ),
-                ),
-                (Button("Cancel", back),),
-            ),
-        )
-
     async def handle_fresh(
         self,
         action: str,
@@ -1174,22 +1149,31 @@ class SessionScreens(ScreenActions):
         *,
         pending_target: str | None,
     ) -> None:
-        if not self.callbacks.claim_mutation(
-            token, owner_id=self.owner_user_id, chat_id=self.owner_chat_id, message_id=message_id
-        ):
+        if not self._claim_press(action, token, message_id):
             return
         sessions = self.backend.sessions
         successor = None
         source = None
+        said = ""
         try:
-            if action == "session.fresh.confirm":
-                sid, path, preset = json.loads(entity)
+            if action in {"session.fresh", "session.fresh.confirm"}:
+                # "session.fresh" is the card's one press (DEC-169): the origin is read here,
+                # at the press, once. "session.fresh.confirm" is a button an older bot drew
+                # under its question; it still acts on the origin that question showed.
+                if action == "session.fresh":
+                    sid, path, preset = entity, None, None
+                else:
+                    sid, path, preset = json.loads(entity)
                 source = await self._record(sid)
-                if source is None:
+                if source is None or source.state is not SessionState.RUNNING:
                     source = await sessions.fresh_source(SessionId.parse(sid))
                     successor = await sessions.latest_fresh_replacement(source.session_id)
                     if not source.closed or successor is None:
-                        raise ValueError("The original is no longer available. Open Sessions.")
+                        raise ValueError(
+                            "The selected session is no longer running."
+                            if path is None
+                            else "The original is no longer available. Open Sessions."
+                        )
                     detail = await self._detail_reply(str(successor.session_id), message_id)
                     source, successor = await self._named((source, successor))
                     await publish(
@@ -1202,9 +1186,26 @@ class SessionScreens(ScreenActions):
                     return
                 if pending_target == sid:
                     raise ValueError("Finish or cancel the pending input for the original first.")
-                origin = FreshOrigin(
-                    source.session_id, Path(path), PermissionPreset(preset) if preset else None
-                )
+                if path is None:
+                    target = await sessions.fresh_target(source)
+                    origin = FreshOrigin(
+                        source.session_id,
+                        target.folder,
+                        await sessions.continuation_permissions(source),
+                    )
+                    (named,) = await self._named((source,))
+                    said = escape(
+                        fresh_sentence(
+                            str(source.profile_id),
+                            target,
+                            origin.permissions,
+                            named.display.rendered,
+                        )
+                    )
+                else:
+                    origin = FreshOrigin(
+                        source.session_id, Path(path), PermissionPreset(preset) if preset else None
+                    )
                 successor = await sessions.fresh_successor(
                     source.session_id, origin.folder, confirmed=origin
                 )
@@ -1219,6 +1220,8 @@ class SessionScreens(ScreenActions):
             detail = await self._detail_reply(
                 str(successor.session_id), message_id, require_present=True
             )
+            if said:
+                detail = RenderedMessage(f"{said}\n\n{detail.text}", detail.keyboard)
             await publish(detail)
             if not await sessions.fresh_ready(successor.session_id):
                 return
@@ -1230,7 +1233,8 @@ class SessionScreens(ScreenActions):
             details = " · ".join(escape(name) for name in names)
             await publish(
                 self._message(
-                    f"Fresh could not finish. {details}\n{escape(str(error))}\n"
+                    (f"{said}\n" if said else "")
+                    + f"Fresh could not finish. {details}\n{escape(str(error))}\n"
                     "Open Sessions to inspect the pair.",
                     back=self._sessions_back(),
                     back_label=_BACK_TO_SESSIONS,
@@ -1242,7 +1246,8 @@ class SessionScreens(ScreenActions):
         try:
             await publish(
                 RenderedMessage(
-                    f"Original {escape(source.display.rendered)} closed.\n\n{detail.text}",
+                    (f"{said}\n" if said else "")
+                    + f"Original {escape(source.display.rendered)} closed.\n\n{detail.text}",
                     detail.keyboard,
                 )
             )
@@ -1994,19 +1999,6 @@ class SessionScreens(ScreenActions):
             back_label="Back to session",
         )
 
-    async def _reconnect_question(self, session_value: str) -> RenderedMessage:
-        record = await self._record(session_value)
-        if record is None:
-            return self._message("That session is no longer available.", back=self._sessions_back())
-        confirm = self._callback("session.reconnect.confirm", session_value, mutation=True)
-        return self._message(
-            f"<b>Reconnect {escape(record.display.rendered)}?</b>\n{escape(RECONNECT_WARNING)}",
-            (
-                (Button(RECONNECT_LABEL, confirm),),
-                (Button("Cancel", self._callback("session.detail", session_value)),),
-            ),
-        )
-
     async def _reconnect_reply(self, session_value: str) -> RenderedMessage:
         """Reopen the stuck pane. The use case checks again before it closes anything."""
         try:
@@ -2303,51 +2295,65 @@ class SessionScreens(ScreenActions):
         observation = await self.backend.sessions.inspect(InspectQuery(record.session_id))
         return pane_is_attachable(observation, record)
 
-    async def _remote_control_confirm_reply(self, entity_id: str) -> RenderedMessage:
-        """Read the pane, then ask the owner about the one direction that reading implies.
+    def _claim_press(self, action: str, token: str, message_id: int) -> bool:
+        """Claim one press of a session act, once.
 
-        This screen is where the toggle stops being a toggle. The button that reached it
-        carries no direction at all — it cannot, because the state it would have to name is
-        only knowable by looking — so the reading is taken here, once, and the mutation
-        callback below carries the explicit ACTIVE or INACTIVE that `RemoteControlCommand`
-        has always wanted. DEC-003's confirmation is untouched: there is still exactly one
-        press between the owner and a live pane, and it still names what it will do.
+        An opener an older bot drew (`_OLD_OPENERS`) was stored as a plain button, so
+        `claim_mutation` refuses it and the owner's press would do nothing; it is claimed by
+        `claim_opener`, once, and acts like the card's one press (DEC-169). Every other
+        action still needs a token minted as one-shot.
+        """
+        if self.callbacks.claim_mutation(
+            token, owner_id=self.owner_user_id, chat_id=self.owner_chat_id, message_id=message_id
+        ):
+            return True
+        return action in _OLD_OPENERS and self.callbacks.claim_opener(
+            token, owner_id=self.owner_user_id, chat_id=self.owner_chat_id
+        )
+
+    async def _remote_control_press(
+        self, entity_id: str, token: str, message_id: int
+    ) -> dict[str, object]:
+        """Read the pane, then flip it the one direction that reading implies, on the press.
+
+        One press acts (DEC-169, amending DEC-084). The button carries no direction -- it
+        cannot, because the state it would have to name is only knowable by looking -- so the
+        reading is taken here, once, at the press, and `remote_control_target` turns it into
+        the explicit ACTIVE or INACTIVE that `RemoteControlCommand` wants. A pane that prints
+        nothing falls back to the state saved at the last toggle; with neither, it is only
+        ever turned on. The result says which of those the press went on, and the direction.
 
         Availability is re-asked through `remote_control_available` rather than by re-testing
-        the profile alone. The old guard let a session that had left RUNNING since the screen
-        was drawn through to a confirmation the policy would no longer offer; asking the same
-        function the button asked keeps the two from disagreeing (DEC-007).
+        the profile alone, so a session that left RUNNING since the card was drawn is refused
+        (DEC-007). The one-shot token is claimed after that re-read and before anything acts,
+        so a second tap acts once.
         """
         session_value, separator, direction_value = entity_id.partition("|")
         if not separator or direction_value != RemoteControlDirection.TOGGLE.value:
-            return self._message("That Remote Control request is incomplete.")
+            return _reply_arguments(self._message("That Remote Control request is incomplete."))
         if self.backend.sessions is None:
-            return self._message("Remote Control is unavailable.")
+            return _reply_arguments(self._message("Remote Control is unavailable."))
         record = await self._record(session_value)
         if record is None or not remote_control_available(record):
-            return self._message("Remote Control is unavailable for this session.")
-        reading = remote_control_reading(
-            await self.backend.sessions.remote_control_state(record.session_id),
-            record.remote_control_state,
-        )
-        desired = remote_control_target(reading)
-        question = _REMOTE_CONTROL_QUESTIONS[reading]
-        action = _REMOTE_CONTROL_ACTIONS[desired]
-        return self._message(
-            f"<b>{question}</b>\nThis uses only the verified Claude interaction.",
-            (
-                (
-                    Button(
-                        action,
-                        self._callback(
-                            "remote.confirm",
-                            f"{session_value}|{desired.value}",
-                            mutation=True,
-                        ),
-                    ),
-                ),
-                (Button("Cancel", self._callback("session.detail", session_value)),),
-            ),
+            return _reply_arguments(
+                self._message("Remote Control is unavailable for this session.")
+            )
+        if not self._claim_press("remote.control", token, message_id):
+            return _reply_arguments(self._message("That action has already run."))
+        live = await self.backend.sessions.remote_control_state(record.session_id)
+        reading = remote_control_reading(live, record.remote_control_state)
+        try:
+            result = await self.backend.sessions.set_remote_control(
+                RemoteControlCommand(record.session_id, remote_control_target(reading), token)
+            )
+        except RemoteControlRefused as refused:
+            return _reply_arguments(self._message(remote_control_refusal(refused)))
+        return _reply_arguments(
+            self._message(
+                escape(remote_control_result(live, record.remote_control_state, result)),
+                back=self._callback("session.detail", session_value),
+                back_label="Back to session",
+            )
         )
 
     async def _remote_control_reply(
@@ -2886,14 +2892,11 @@ class SessionScreens(ScreenActions):
         if action == "session.detail":
             return _reply_arguments(await self._detail_reply(entity_id, message_id))
 
-        if action == "session.fresh":
-            return _reply_arguments(await self._fresh_question(entity_id))
-
         if action == "session.attach":
             return _reply_arguments(await self._attach_reply(entity_id))
 
         if action == "remote.control":
-            return _reply_arguments(await self._remote_control_confirm_reply(entity_id))
+            return await self._remote_control_press(entity_id, token, message_id)
 
         if action in {"session.hooks.trust", "session.hooks.decline"}:
             return await self._hook_reply(
@@ -2921,10 +2924,10 @@ class SessionScreens(ScreenActions):
         if action == "session.interrupt":
             return _reply_arguments(await self._interrupt_reply(entity_id))
 
-        if action == "session.reconnect":
-            return _reply_arguments(await self._reconnect_question(entity_id))
-
-        if action == "session.reconnect.confirm":
+        if action in {"session.reconnect", "session.reconnect.confirm"}:
+            # "session.reconnect.confirm" is the button an older bot drew under its question.
+            if not self._claim_press(action, token, message_id):
+                return _reply_arguments(self._message("That action has already run."))
             return _reply_arguments(await self._reconnect_reply(entity_id))
 
         if action == "session.queue.cancel":

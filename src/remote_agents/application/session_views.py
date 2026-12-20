@@ -1002,6 +1002,8 @@ class LimitPart:
 
     label: str
     percent: int
+    title: str | None = None
+    """`UsagePart.title`: what a line of its own calls the pool, or None for `label`."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1036,10 +1038,6 @@ class LimitWindow:
     """
 
 
-_PART_LABELS = {"cursor": "Cursor"}
-"""A pool's name as both surfaces write it: the provider is a proper noun, the rest are words."""
-
-
 FIXED_LIMIT_WINDOWS = ("5h", "week")
 """The window kinds every row with a reading draws, in this order, whatever it published
 (DEC-100). A rule both surfaces follow, so it is spelled once; how a kind is labelled and laid
@@ -1072,7 +1070,7 @@ def _placed(windows: tuple[LimitWindow, ...]) -> tuple[LimitWindow, ...]:
             window.resets_in,
             expected,
             None if expected is None else part.percent - expected,
-            name=_PART_LABELS.get(part.label, part.label),
+            name=part.title or part.label,
         )
         for column, part in zip(columns, window.parts, strict=False)
     )
@@ -1117,6 +1115,81 @@ def summary_window(row: LimitRow) -> LimitWindow | None:
     if is_pooled(row):
         return row.windows[0]
     return max(row.windows, key=lambda window: window.percent)
+
+
+#: The one-line summary's longest agent name, and the shortest it is squeezed to: six cells,
+#: `claude`'s length, which still tells `curso…` from `openc…` (BL-149: both surfaces).
+SUMMARY_LONGEST_NAME = 8
+SUMMARY_SHORTEST_NAME = 6
+
+#: A paced kind in two characters, where a line has no room for the word: the one-line
+#: summaries on both surfaces and every line of the bot's `/limits`.
+_SHORT_LABELS = {"week": "wk", "day": "1d"}
+
+#: The console's stacked lines shorten `week` alone; they have room for `day`.
+_STACKED_LABELS = {"week": "wk"}
+
+#: A pooled row's summary label: Cursor's `mo`nth.
+SUMMARY_POOLED_LABEL = "mo"
+
+
+def short_label(kind: str) -> str:
+    """A window kind as a two-character line writes it (`wk`, `1d`), else the kind itself."""
+    return _SHORT_LABELS.get(kind, kind)
+
+
+def stacked_label(kind: str) -> str:
+    """A window kind as the console's stacked line writes it (`wk`), else the kind itself."""
+    return _STACKED_LABELS.get(kind, kind)
+
+
+def summary_label(row: LimitRow, window: LimitWindow) -> str:
+    """The label a one-line summary puts before its bar: `mo` for a pooled row, else short."""
+    return SUMMARY_POOLED_LABEL if is_pooled(row) else short_label(window.label)
+
+
+def summary_mark(row: LimitRow, shown: LimitWindow) -> str | None:
+    """`■` for a spent window, else the short pace of the window on the line, else None.
+
+    One function for both one-line summaries (BL-149): `=` on pace, `▲8` ahead, `▼3` behind.
+    Pace is said only about the window the line shows (`pace_cell`), and never for a stale
+    reading, whose pace `limit_rows` has already dropped.
+    """
+    if row.stale_for is not None:
+        return None
+    if shown.percent >= 100:
+        return "■"
+    paced = pace_cell(row)
+    if paced is None or paced is not shown or paced.pace_delta is None:
+        return None
+    delta = paced.pace_delta
+    return "=" if delta == 0 else f"▲{delta}" if delta > 0 else f"▼{-delta}"
+
+
+@dataclass(frozen=True, slots=True)
+class SummaryFit:
+    """How a one-line summary fits its width: the name's cells and what it still shows."""
+
+    name_width: int
+    show_reset: bool
+    show_label: bool
+
+
+def summary_fit(*, longest: int, fixed: int, reset: int, width: int) -> SummaryFit:
+    """The shed order both one-line summaries keep, for every line at once.
+
+    `fixed` is a line's cells besides the name and the countdown, its label included;
+    `reset` is the countdown column's cells, 0 when no line has one. The name is squeezed
+    first, down to `SUMMARY_SHORTEST_NAME`; then the countdown goes; then the label.
+    """
+    name_width = min(SUMMARY_LONGEST_NAME, longest)
+    show_reset = reset > 0
+    if name_width + fixed + reset > width:
+        name_width = max(SUMMARY_SHORTEST_NAME, min(name_width, width - fixed - reset))
+    if name_width + fixed + reset > width:
+        show_reset = False
+        name_width = max(SUMMARY_SHORTEST_NAME, min(SUMMARY_LONGEST_NAME, width - fixed, longest))
+    return SummaryFit(name_width, show_reset, name_width + fixed <= width)
 
 
 def countdown(row: LimitRow, window: LimitWindow) -> str | None:
@@ -1437,7 +1510,7 @@ def limit_rows(
                             None if window.resets_at is None else until(window.resets_at),
                             *_pace(window, percent, live=stale_for is None),
                             parts=tuple(
-                                LimitPart(part.label, whole_percent(part.used_percent))
+                                LimitPart(part.label, whole_percent(part.used_percent), part.title)
                                 for part in window.parts
                             ),
                         )

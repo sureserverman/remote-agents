@@ -1,0 +1,41 @@
+{
+ "baseline": {
+  "elapsed_s": 5.8,
+  "exit": 0,
+  "tail": "........................................................................ [ 16%]\n........................................................................ [ 32%]\n........................................................................ [ 48%]\n........................................................................ [ 65%]\n........................................................................ [ 81%]\n........................................................................ [ 97%]\n...........                                                              [100%]\n443 passed in 5.20s"
+ },
+ "break_patch": "diff --git a/src/remote_agents/application/session_views.py b/src/remote_agents/application/session_views.py\nindex e4b41102..d0d227e2 100644\n--- a/src/remote_agents/application/session_views.py\n+++ b/src/remote_agents/application/session_views.py\n@@ -1086,7 +1086,7 @@ def summary_window(row: LimitRow) -> LimitWindow | None:\n \n #: The one-line summary's longest agent name, and the shortest it is squeezed to: six cells,\n #: `claude`'s length, which still tells `curso\u2026` from `openc\u2026` (BL-149: both surfaces).\n-SUMMARY_LONGEST_NAME = 8\n+SUMMARY_LONGEST_NAME = 7\n SUMMARY_SHORTEST_NAME = 6\n \n #: A paced kind in two characters, where a line has no room for the word: the one-line\n",
+ "build": null,
+ "created": "2026-12-19T01:07:36+00:00",
+ "fingerprint": "dfdb116670d58d216555873df783454267e719fe1f7a81543198ca15fecb454a",
+ "index": 1,
+ "kind": "claim",
+ "named_break": null,
+ "no_build_reason": "python package; nothing to build",
+ "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-18-backlog-sweep-sub-02-limits-plan.md",
+ "red": {
+  "elapsed_s": 5.9,
+  "exit": 1,
+  "tail": "........................................................................ [ 16%]\n........................................................................ [ 32%]\n.........................................F.............................. [ 48%]\n........................................................................ [ 65%]\n........................................................................ [ 81%]\n........................................................................ [ 97%]\n...........                                                              [100%]\n=================================== FAILURES ===================================\n_______ test_the_summary_sheds_its_countdown_first_and_its_label_second ________\n\n    def test_the_summary_sheds_its_countdown_first_and_its_label_second() -> None:\n        from remote_agents.application.session_views import (\n            SUMMARY_LONGEST_NAME,\n            SUMMARY_SHORTEST_NAME,\n            summary_fit,\n        )\n    \n>       assert (SUMMARY_LONGEST_NAME, SUMMARY_SHORTEST_NAME) == (8, 6)\nE       assert (7, 6) == (8, 6)\nE         \nE         At index 0 diff: 7 != 8\nE         Use -v to get more diff\n\ntests/unit/application/test_session_views.py:2132: AssertionError\n=========================== short test summary info ============================\nFAILED tests/unit/application/test_session_views.py::test_the_summary_sheds_its_countdown_first_and_its_label_second\n1 failed, 442 passed in 5.32s"
+ },
+ "schema": 2,
+ "shell": "bash",
+ "task": "3.3",
+ "test": "uv run --locked pytest -q tests/unit/application/test_session_views.py tests/unit/adapters/tui/test_limits_pane_layouts.py tests/unit/adapters/tui/test_limits_pane_narrow.py tests/unit/adapters/telegram/test_limits_golden.py tests/frontend_contract/test_limits_parity.py && ! grep -nE '_NAME_FLOOR|_NAME_MAX|_ONE_LINE_PROFILE_FLOOR|_SUMMARY_LABELS|_WINDOW_LABELS' src/remote_agents/adapters/tui/rows.py src/remote_agents/adapters/telegram/limits_block.py",
+ "text": "every golden is byte-identical to v0.85.1's",
+ "touched": [
+  "src/remote_agents/application/session_views.py"
+ ],
+ "touched_blobs": {
+  "src/remote_agents/application/session_views.py": "e4b41102f44aa1c0ce4cdda4977c88e90ac1e081"
+ },
+ "witness_blobs": {
+  "src/remote_agents/adapters/telegram/limits_block.py": "e567a28215b492e52421a48ddce9f5b69d098f82",
+  "src/remote_agents/adapters/tui/rows.py": "e30ac478e45996415d10b7db70ff5826a9dee3f6",
+  "tests/frontend_contract/test_limits_parity.py": "b0b359742a6c55916ee22707f5c2a25d82c0a6c3",
+  "tests/unit/adapters/telegram/test_limits_golden.py": "33713d83ef152caf6881063c2516084bda7c5103",
+  "tests/unit/adapters/tui/test_limits_pane_layouts.py": "743c62ef10432b5997d1588ca2708de7916fb07a",
+  "tests/unit/adapters/tui/test_limits_pane_narrow.py": "d8e93e752215aef60424a236cb16af2197b005d7",
+  "tests/unit/application/test_session_views.py": "43b85c540aa49329f9f9c8a214731eae95974d4b"
+ }
+}

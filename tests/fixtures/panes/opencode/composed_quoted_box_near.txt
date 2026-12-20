@@ -1,0 +1,9 @@
+  ┃  Write a haiku about tmux.
+  ┃
+     ┃  quoted draft text
+     ┃  Build · Quoted Model OpenAI · medium
+     ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  ┃  real draft under the quote
+  ┃  Build · GPT-5.6 Terra OpenAI · medium
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                          tab agents  ctrl+p commands

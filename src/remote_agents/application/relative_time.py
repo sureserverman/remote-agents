@@ -26,11 +26,13 @@ _DAY = 24 * _HOUR
 
 
 def age(created_at: datetime) -> str:
-    """Render the time since `created_at` in whole minutes, hours, or days.
+    """Render the time since `created_at` in whole seconds, minutes, hours, or days.
 
-    Clamped at zero rather than rendering a negative age: a clock adjustment between the two
-    surfaces' hosts, or a record written a moment in the future, should read as `0m ago` and
-    not as `-3m ago`, which looks like a bug in the session rather than in the clock.
+    Under a minute an age reads in seconds (BL-149): a limits row read 40 seconds ago said
+    `0m ago`, which reads as "just now" or as "never" depending on the reader. Clamped at zero
+    rather than rendering a negative age: a clock adjustment between the two surfaces' hosts,
+    or a record written a moment in the future, should read as `0s ago` and not as `-3s ago`,
+    which looks like a bug in the session rather than in the clock.
     """
     return f"{age_short(created_at)} ago"
 
@@ -44,11 +46,15 @@ def age_short(created_at: datetime) -> str:
     operation. So the span is rendered once, here, and `age` is what adds the word.
     """
     elapsed = max(0, int((datetime.now(UTC) - created_at).total_seconds()))
-    return _span(elapsed)
+    return f"{elapsed}s" if elapsed < _MINUTE else _span(elapsed)
 
 
 def span(seconds: int) -> str:
-    """A duration in this module's one unit, clamped at zero -- for a span that is not an age."""
+    """A duration in this module's one unit, clamped at zero -- for a span that is not an age.
+
+    It keeps minutes under a minute (`0m`), as `until` does: a countdown that ticks by the
+    second would redraw every second for a fact nobody acts on to the second.
+    """
     return _span(max(0, seconds))
 
 

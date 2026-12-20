@@ -11,11 +11,13 @@ from datetime import UTC, datetime
 
 import pytest
 
+from remote_agents.adapters.agents.cursor.generation import CURSOR as CURSOR_PROGRAM
+from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.sqlite.cli_generations import SQLiteCliGenerations
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS, apply_migrations, current_version
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-from remote_agents.domain.cli_generation import CliGeneration, GenerationSource
+from remote_agents.domain.cli_generation import GenerationSource
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -75,18 +77,16 @@ async def test_a_bound_generation_is_read_back_and_carried_on_the_record(tmp_pat
     await store.save(_record(grok))
     await store.save(_record(legacy))
 
-    assert await generations.bind(grok, CliGeneration.GROK, GenerationSource.LAUNCH) is (
-        CliGeneration.GROK
-    )
-    assert await generations.bind(legacy, CliGeneration.CURSOR, GenerationSource.RECOVERED) is (
-        CliGeneration.CURSOR
+    assert await generations.bind(grok, GROK_PROGRAM, GenerationSource.LAUNCH) == GROK_PROGRAM
+    assert (
+        await generations.bind(legacy, CURSOR_PROGRAM, GenerationSource.RECOVERED) == CURSOR_PROGRAM
     )
 
-    assert await generations.generation_of(grok) is CliGeneration.GROK
+    assert await generations.generation_of(grok) == GROK_PROGRAM
     got = await store.get(grok)
-    assert got is not None and got.cli_generation is CliGeneration.GROK
+    assert got is not None and got.cli_generation == GROK_PROGRAM
     listed = {record.session_id: record.cli_generation for record in await store.list()}
-    assert listed == {grok: CliGeneration.GROK, legacy: CliGeneration.CURSOR}
+    assert listed == {grok: GROK_PROGRAM, legacy: CURSOR_PROGRAM}
 
 
 async def test_a_second_bind_never_replaces_the_first(tmp_path) -> None:
@@ -96,12 +96,12 @@ async def test_a_second_bind_never_replaces_the_first(tmp_path) -> None:
     generations = SQLiteCliGenerations(connection)
     session_id = SessionId.new()
     await store.save(_record(session_id))
-    await generations.bind(session_id, CliGeneration.CURSOR, GenerationSource.LAUNCH)
+    await generations.bind(session_id, CURSOR_PROGRAM, GenerationSource.LAUNCH)
 
-    kept = await generations.bind(session_id, CliGeneration.GROK, GenerationSource.RECOVERED)
+    kept = await generations.bind(session_id, GROK_PROGRAM, GenerationSource.RECOVERED)
 
-    assert kept is CliGeneration.CURSOR
-    assert await generations.generation_of(session_id) is CliGeneration.CURSOR
+    assert kept == CURSOR_PROGRAM
+    assert await generations.generation_of(session_id) == CURSOR_PROGRAM
 
 
 def test_the_table_refuses_an_update_and_an_unknown_value(tmp_path) -> None:
@@ -150,9 +150,7 @@ async def test_the_previous_release_still_reads_a_migrated_store(tmp_path) -> No
     connection = open_database(path)
     session_id = SessionId.new()
     await SQLiteSessionStore(connection).save(_record(session_id))
-    await SQLiteCliGenerations(connection).bind(
-        session_id, CliGeneration.GROK, GenerationSource.LAUNCH
-    )
+    await SQLiteCliGenerations(connection).bind(session_id, GROK_PROGRAM, GenerationSource.LAUNCH)
     connection.close()
 
     rolled_back = sqlite3.connect(path)
@@ -208,17 +206,15 @@ async def test_every_positional_rebuild_in_the_store_keeps_the_generation(tmp_pa
             record.created_at,
         )
     )
-    await SQLiteCliGenerations(connection).bind(
-        session_id, CliGeneration.GROK, GenerationSource.LAUNCH
-    )
+    await SQLiteCliGenerations(connection).bind(session_id, GROK_PROGRAM, GenerationSource.LAUNCH)
 
-    assert (await store.record_event(session_id, LifecycleEvent.READY)).cli_generation is (
-        CliGeneration.GROK
-    )
-    assert (await store.set_label(session_id, "canary")).cli_generation is CliGeneration.GROK
+    assert (
+        await store.record_event(session_id, LifecycleEvent.READY)
+    ).cli_generation == GROK_PROGRAM
+    assert (await store.set_label(session_id, "canary")).cli_generation == GROK_PROGRAM
     assert (
         await store.set_remote_control_state(session_id, RemoteControlState.UNKNOWN)
-    ).cli_generation is CliGeneration.GROK
+    ).cli_generation == GROK_PROGRAM
 
 
 def test_migration_29_is_frozen_as_production_applied_it() -> None:
@@ -258,9 +254,7 @@ async def test_renaming_a_grok_session_stores_the_profile_id_not_the_shown_name(
     store = SQLiteSessionStore(connection)
     session_id = SessionId.new()
     await store.save(_record(session_id))
-    await SQLiteCliGenerations(connection).bind(
-        session_id, CliGeneration.GROK, GenerationSource.LAUNCH
-    )
+    await SQLiteCliGenerations(connection).bind(session_id, GROK_PROGRAM, GenerationSource.LAUNCH)
 
     renamed = await store.set_label(session_id, "night-run")
 

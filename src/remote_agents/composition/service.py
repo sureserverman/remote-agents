@@ -32,6 +32,7 @@ from remote_agents.adapters.agents.registry import (
     profiles_that_roll_over_with_a_note,
     profiles_watched_by_title,
     profiles_with_finished_events,
+    program_table,
     provider_descriptors,
 )
 from remote_agents.adapters.agents.reported_roots import FileReportedRoots
@@ -131,6 +132,7 @@ from remote_agents.composition.backend import (
     generation_binder,
     worktree_parts,
 )
+from remote_agents.composition.limits_source import limits_switch_from_config
 from remote_agents.composition.tui import (
     _console_composer,
     _local_runtime,
@@ -138,9 +140,6 @@ from remote_agents.composition.tui import (
 )
 from remote_agents.config import (
     AppConfig,
-    read_claude_limits_source,
-    read_cursor_limits_source,
-    read_opencode_limits_source,
     read_resume_after_limit,
     read_resume_interrupted,
 )
@@ -154,6 +153,7 @@ from remote_agents.domain.models import (
 )
 from remote_agents.domain.rollover import RolloverState
 from remote_agents.ports.agent_activity import ActivityConfidence, ActivityKind, AgentActivity
+from remote_agents.ports.agent_control import TurnRunning, guarded_send
 from remote_agents.ports.agent_usage import AgentLimits
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout
@@ -1161,6 +1161,7 @@ def build_thread_binder(
     activity_directory: Path,
     connection,
     notify: Callable[[SessionRecord], Awaitable[None]] | None = None,
+    turn_running: TurnRunning | None = None,
 ) -> ThreadBinder:
     """The binding pass `serve` runs, and only `serve` (DEC-115)."""
     by_rollover = reported_by_its_rollover(SQLiteRolloverStore(connection))
@@ -1178,7 +1179,8 @@ def build_thread_binder(
         FileThreadBindings(activity_directory),
         sessions=sessions_seen,
         hooks=profiles_bound_by_thread(descriptors),
-        send_line=terminal.send_binding_line,
+        # A `!` line typed with nobody at the keys: only while its server says no turn runs.
+        send_line=guarded_send(terminal.send_binding_line, turn_running, terminal.pane_idle),
         line_for=lambda session, nonce: bind_thread_line(activity_directory, session, nonce),
         notify=notify,
         told_elsewhere=told_elsewhere,
@@ -1262,7 +1264,7 @@ def build_rollover_pass(
     ready: Callable[[SessionId, ProfileId], Awaitable[Readiness]] | None = None,
     enabled: Callable[[], Awaitable[bool]],
     project_paths: Mapping[ProjectId, Path],
-    adopt_templates: Mapping[ProfileId, str],
+    adopt_templates: Mapping[ProfileId | str, str],
     note_rollable: frozenset[ProfileId] = frozenset(),
     notify: Callable[[RolloverReport], Awaitable[None]] | None = None,
     operation: Callable[[], AbstractAsyncContextManager[object]] = nullcontext,
@@ -1338,6 +1340,8 @@ def build_rollover_pass(
         # The owner's "Rollover with a note" (BL-119): which profiles may, and their notes.
         note_rollable=note_rollable,
         notes=FileHandoffNotes(),
+        # The note's folder is where the session works (DEC-147 as amended).
+        working_folder=SessionFolders(project_paths, worktrees, folders).folder_for,
         finished_turn=_finished_turn(SQLiteActivityStore(connection)),
         sessions=sessions_seen,
         handoff_root=lambda project: handoff_root(project_paths.get(project)),
@@ -1352,13 +1356,16 @@ def build_rollover_pass(
         # The predecessor's own Stop hook after `ready` decides over a busy-reading screen (R8).
         turn_ends=_turn_ends(SQLiteActivityStore(connection)),
         idle_after_turn=terminal.pane_idle_after_turn,
+        # A provider's own control outweighs an idle-looking screen (BL-166).
+        turn_running=sessions.working,
         # What a not-idle verdict saw is kept on the rollover it fails (R12).
         look=terminal.pane_look,
         limit_reset=limit_reset,
         # A successor up on a dialog only the owner may answer is held, not typed (BL-146).
         owner_dialog=terminal.owner_dialog,
         launch=sessions.launch,
-        send=terminal.send_prompt,
+        # Typed into the successor only while its server says no turn runs (BL-166).
+        send=guarded_send(terminal.send_prompt, sessions.working, terminal.pane_idle),
         ready=ready if ready is not None else _binding_alone(binder),
         graceful_stop=sessions.graceful_stop,
         # Only failures are told (DEC-031); the notifier decides which, and words them.
@@ -1932,14 +1939,10 @@ def compose_service(
         claude_context_directory=paths.claude_context_directory,
         # The file the config was loaded from, not `paths.config_path`: `--config` can name
         # another, and the switch must be read back from the one the owner is editing.
-        claude_limits_switch=partial(read_claude_limits_source, config.path or paths.config_path),
+        limits_switch_for=limits_switch_from_config(config.path or paths.config_path),
         claude_home=paths.home,
-        # Off unless the owner switched it on: the read uses the Cursor CLI's own login.
-        cursor_limits_switch=partial(read_cursor_limits_source, config.path or paths.config_path),
+        # The Cursor CLI's own login, read only when the owner switched Cursor's limits on.
         cursor_home=paths.home,
-        opencode_limits_switch=partial(
-            read_opencode_limits_source, config.path or paths.config_path
-        ),
         opencode_home=paths.home,
     )
     # One git boundary and one set of worktree rows for this process (DEC-046), handed to
@@ -2005,6 +2008,7 @@ def compose_service(
         queues_for=lambda profile: str(profile) in finishing,
         turn_markers=turn_markers,
         stuck=backend.pane_reconnect.stale,
+        turn_running=None if backend.sessions is None else backend.sessions.working,
     )
     parts = EngineParts(
         config=config,
@@ -2031,6 +2035,7 @@ def compose_service(
         descriptors=descriptors,
         activity_directory=paths.activity_directory,
         notify=lambda record: channels.notice(BindingNotice(record)),
+        turn_running=None if backend.sessions is None else backend.sessions.working,
     )
     # Beside the binder it follows: a preset is applied to a thread the binder has named, and
     # automatic work waits on both.
@@ -2051,7 +2056,8 @@ def compose_service(
         else SchedulePass(
             SQLiteScheduleStore(connection),
             launch=backend.sessions.launch,
-            send=terminal.send_prompt,
+            # Typed only while its server says no turn runs (BL-166).
+            send=guarded_send(terminal.send_prompt, backend.sessions.working, terminal.pane_idle),
             # Before its prompt: a first turn running for minutes could not be bound until it
             # ended, and a handoff inside that turn would refuse. And its permissions first:
             # the prompt is not typed into a session running on its provider's default (OD-2).
@@ -2081,7 +2087,7 @@ def compose_service(
             confirm_ready=terminal.confirm_ready,
             locks=locks,
             # A live `cursor-agent` pane with no generation yet is read after a restart.
-            after_pass=generation_binder(connection, terminal).recover,
+            after_pass=generation_binder(connection, terminal, program_table(descriptors)).recover,
         ),
         # The profiles whose licence declares a pane-title watch beside the hook (DEC-063).
         CodexApprovalWatcher(
@@ -2123,7 +2129,11 @@ def compose_service(
             # And, with the Settings switch on (its default), one nudge typed into the lifted
             # session through the terminal's guarded send -- never the owner's relay queue.
             resume=LimitResume(
-                send=terminal.send_prompt,
+                send=guarded_send(
+                    terminal.send_prompt,
+                    None if backend.sessions is None else backend.sessions.working,
+                    terminal.pane_idle,
+                ),
                 # A daemon that restarted while the session sat stopped has forgotten its
                 # preset; it is applied again before the session is told to carry on.
                 ready=permission_apply.wait_ready,

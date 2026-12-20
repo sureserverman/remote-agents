@@ -13,10 +13,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from pathlib import Path
 
 import pytest
 
+from remote_agents.adapters.agents.cursor.generation import CURSOR as CURSOR_PROGRAM
+from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.agents.registry import (
     profile_composers,
     profile_trust_dialogs,
@@ -24,10 +27,12 @@ from remote_agents.adapters.agents.registry import (
 )
 from remote_agents.adapters.tmux.composer import (
     PaneState,
+    _screen,
     classify,
     composer_draft,
     enter_refusal,
     owner_dialog,
+    unstyled,
 )
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import LaunchProfile, TerminalWaits, TmuxTerminal
@@ -170,6 +175,44 @@ def test_a_signed_out_grok_is_the_owners_to_answer(name) -> None:
     assert owner_dialog(_capture(name), profile_composers()[_GROK]) is not None
 
 
+#: What the hourly screen check sees in its throwaway home: `throwaway_home/`, captured
+#: 2026-12-20 on Grok 2.0.15 at the check's own 120 columns, with the checker's own launch
+#: line (`_agent_argv`). The signed-out notice holds the keys: the check presses Esc to reach
+#: it, and only that dialog may stand in for idle (Task 2.2).
+_THROWAWAY_HOME = {
+    "sign_in.txt": PaneState.DIALOG,
+    "signed_out_idle.txt": PaneState.DIALOG,
+    "signed_out_draft.txt": PaneState.COMPOSING,
+}
+
+
+@pytest.mark.parametrize(("name", "state"), sorted(_THROWAWAY_HOME.items()))
+def test_the_throwaway_home_screens_read_as_recorded(name, state) -> None:
+    assert classify(_capture(f"throwaway_home/{name}"), profile_composers()[_GROK]) is state
+
+
+def test_the_signed_out_idle_screen_is_the_signed_out_notice() -> None:
+    dialog = owner_dialog(
+        _capture("throwaway_home/signed_out_idle.txt"), profile_composers()[_GROK]
+    )
+    assert dialog is not None and dialog.names == "a signed-out Grok Build"
+
+
+@pytest.mark.parametrize("name", sorted(_THROWAWAY_HOME))
+def test_a_throwaway_home_capture_holds_nothing_of_this_host(name) -> None:
+    import getpass
+    import re
+    import socket
+
+    capture = _capture(f"throwaway_home/{name}")
+    assert socket.gethostname() not in capture
+    assert getpass.getuser() not in capture
+    assert str(Path.home()) not in capture
+    assert not re.search(r"/(home|Users|tmp)/", capture), "a path outside the throwaway home"
+    assert not re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", capture), "an account email"
+    assert not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", capture)
+
+
 # --- trust --------------------------------------------------------------------------------
 
 
@@ -227,7 +270,7 @@ def _pane(*names: str) -> PromptPane:
 def test_a_grok_stop_is_two_ctrl_d_from_verified_idle_after_the_notice() -> None:
     pane = _pane("signed_in_idle_100.txt", "exit_confirm_100.txt", "exit_confirm_100.txt")
 
-    asyncio.run(_terminal(pane, CliGeneration.GROK).graceful_stop(pane.session_id, _PROFILE))
+    asyncio.run(_terminal(pane, GROK_PROGRAM).graceful_stop(pane.session_id, _PROFILE))
 
     assert pane.keys == ["C-d", "C-d"]
 
@@ -244,7 +287,7 @@ def test_a_grok_composer_with_a_status_line_below_it_reads_as_idle() -> None:
 def test_a_grok_stop_under_a_status_line_sends_ctrl_d() -> None:
     pane = _pane("signed_in_idle_status_line.txt", "exit_confirm_100.txt", "exit_confirm_100.txt")
 
-    asyncio.run(_terminal(pane, CliGeneration.GROK).graceful_stop(pane.session_id, _PROFILE))
+    asyncio.run(_terminal(pane, GROK_PROGRAM).graceful_stop(pane.session_id, _PROFILE))
 
     assert pane.keys == ["C-d", "C-d"]
 
@@ -252,7 +295,7 @@ def test_a_grok_stop_under_a_status_line_sends_ctrl_d() -> None:
 def test_a_grok_stop_without_the_notice_sends_no_second_key() -> None:
     pane = _pane("signed_in_idle_100.txt", "signed_in_idle_100.txt")
 
-    asyncio.run(_terminal(pane, CliGeneration.GROK).graceful_stop(pane.session_id, _PROFILE))
+    asyncio.run(_terminal(pane, GROK_PROGRAM).graceful_stop(pane.session_id, _PROFILE))
 
     assert pane.keys == ["C-d"]
 
@@ -273,7 +316,7 @@ def test_a_grok_pane_that_is_not_idle_gets_no_stop_key(name, detail) -> None:
     pane = _pane(name)
 
     observation = asyncio.run(
-        _terminal(pane, CliGeneration.GROK).graceful_stop(pane.session_id, _PROFILE)
+        _terminal(pane, GROK_PROGRAM).graceful_stop(pane.session_id, _PROFILE)
     )
 
     assert pane.keys == []
@@ -285,7 +328,7 @@ def test_a_grok_pane_that_is_not_idle_gets_no_stop_key(name, detail) -> None:
 def test_a_legacy_pane_still_stops_with_its_own_keys() -> None:
     pane = _pane("current_idle_100.txt")
 
-    asyncio.run(_terminal(pane, CliGeneration.CURSOR).graceful_stop(pane.session_id, _PROFILE))
+    asyncio.run(_terminal(pane, CURSOR_PROGRAM).graceful_stop(pane.session_id, _PROFILE))
 
     assert pane.keys == ["/quit", "Enter", "Enter"]
 
@@ -315,7 +358,7 @@ def test_a_bound_program_without_declared_screens_gets_no_stop_key() -> None:
     composers = {k: v for k, v in profile_composers().items() if k != _GROK}
 
     stop = asyncio.run(
-        _terminal(pane, CliGeneration.GROK, composers).graceful_stop(pane.session_id, _PROFILE)
+        _terminal(pane, GROK_PROGRAM, composers).graceful_stop(pane.session_id, _PROFILE)
     )
 
     assert pane.keys == []
@@ -325,9 +368,9 @@ def test_a_bound_program_without_declared_screens_gets_no_stop_key() -> None:
 @pytest.mark.parametrize(
     ("generation", "name"),
     [
-        (CliGeneration.CURSOR, "signed_in_idle_100.txt"),
-        (CliGeneration.CURSOR, "signed_in_idle_50.txt"),
-        (CliGeneration.GROK, "current_idle_100.txt"),
+        (CURSOR_PROGRAM, "signed_in_idle_100.txt"),
+        (CURSOR_PROGRAM, "signed_in_idle_50.txt"),
+        (GROK_PROGRAM, "current_idle_100.txt"),
     ],
 )
 def test_a_stop_onto_the_other_programs_screen_types_nothing(generation, name) -> None:
@@ -343,7 +386,7 @@ def test_a_stop_onto_the_other_programs_screen_types_nothing(generation, name) -
 def test_a_grok_trust_answer_presses_y_onto_its_own_dialog_only() -> None:
     pane = _pane("trust_100.txt", "trust_100.txt", "trust_100.txt", "signed_in_idle_100.txt")
 
-    answer = asyncio.run(_terminal(pane, CliGeneration.GROK).answer_trust(pane.session_id))
+    answer = asyncio.run(_terminal(pane, GROK_PROGRAM).answer_trust(pane.session_id))
 
     assert pane.keys == ["y"]
     assert answer.pressed
@@ -353,7 +396,7 @@ def test_a_legacy_trust_answer_is_never_typed_onto_a_grok_dialog() -> None:
     """A pane recorded as Cursor that shows Grok's dialog is not answered with Cursor's keys."""
     pane = _pane("trust_100.txt")
 
-    answer = asyncio.run(_terminal(pane, CliGeneration.CURSOR).answer_trust(pane.session_id))
+    answer = asyncio.run(_terminal(pane, CURSOR_PROGRAM).answer_trust(pane.session_id))
 
     assert pane.keys == []
     assert answer.pressed is False
@@ -362,7 +405,7 @@ def test_a_legacy_trust_answer_is_never_typed_onto_a_grok_dialog() -> None:
 def test_a_screen_that_changes_after_the_look_refuses_the_prompt() -> None:
     """Idle when looked at, busy at the guarded look under the key lock: nothing is pasted."""
     pane = _pane("signed_in_idle_100.txt", "signed_in_busy_100.txt")
-    terminal = _terminal(pane, CliGeneration.GROK)
+    terminal = _terminal(pane, GROK_PROGRAM)
 
     assert asyncio.run(terminal.pane_idle(pane.session_id)) is True
     delivery = asyncio.run(terminal.send_prompt(pane.session_id, "hello"))
@@ -377,7 +420,133 @@ def test_cursor_agent_reserves_f2_for_grok() -> None:
     assert "F2" in cursor.reserved_keys
 
 
-def test_the_grok_screen_check_stays_off() -> None:
-    """DEC-155: the periodic check is model-free and advisory. Cursor's stays None (OD-1)."""
+@pytest.mark.parametrize(
+    ("line", "checked_as", "unchecked"),
+    [
+        ("grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]", "Grok Build", None),
+        ("grok 2.0.16", "Grok Build", None),
+        ("2026.12.04-3564be9", None, "needs a login"),
+        ("cursor-agent 9.9", None, "could not be told"),
+        ("", None, "could not be told"),
+    ],
+)
+def test_the_screen_check_reads_the_program_the_alias_runs(line, checked_as, unchecked) -> None:
+    """DEC-155 as amended (BL-155): Grok Build is checked over its signed-out screens; legacy
+    Cursor still needs a login (OD-1); a line neither declares is never guessed."""
+    from remote_agents.application.screen_checks import installed_screens
+    from remote_agents.ports.screen_check import InstalledAgent
+
     (cursor,) = [d for d in provider_descriptors() if str(d.profile_id) == "cursor-agent"]
     assert cursor.screen_check is None
+    screens, reason = installed_screens(cursor, InstalledAgent(Path("/bin/x"), "v", line))
+    if checked_as is None:
+        assert screens is None and unchecked in reason
+    else:
+        assert reason is None and screens.name == checked_as
+        assert screens.screen_check is not None
+        assert screens.composer == profile_composers()[_GROK].composer
+
+
+def _terminal_without_lookup(pane: PromptPane, profiles=None) -> TmuxTerminal:
+    """A terminal composed with no `generation_of` at all, as a caller that forgot it would."""
+    profile = LaunchProfile(
+        "/usr/bin/cursor-agent",
+        ("/usr/bin/cursor-agent",),
+        {},
+        "Cursor",
+        graceful_keys=("/quit", "Enter", "Enter"),
+    )
+    return TmuxTerminal(
+        TmuxGateway("remote-agents-test-grok-controls", pane),
+        {},
+        {_PROFILE: profile} if profiles is None else profiles,
+        startup_timeout=0.05,
+        composers=profile_composers(),
+        trust_dialogs=profile_trust_dialogs(),
+        waits=_WAITS,
+    )
+
+
+@pytest.mark.parametrize("name", ["signed_in_idle_100.txt", "current_idle_100.txt"])
+def test_with_no_lookup_a_two_program_pane_gets_no_key(name) -> None:
+    """BL-151: no lookup used to read every pane as legacy Cursor, so a Grok pane got `/quit`."""
+    pane = _pane(name)
+    terminal = _terminal_without_lookup(pane)
+
+    stop = asyncio.run(terminal.graceful_stop(pane.session_id, _PROFILE))
+    prompt = asyncio.run(terminal.send_prompt(pane.session_id, "hello"))
+    trust = asyncio.run(terminal.answer_trust(pane.session_id))
+
+    assert pane.typed == []
+    assert stop.detail == GENERATION_UNVERIFIED and stop.live
+    assert prompt.outcome is PromptOutcome.REFUSED
+    assert prompt.reason is PromptReason.GENERATION_UNVERIFIED
+    assert trust.pressed is False
+
+
+# --- The adopt line, a `/` command with arguments (backlog-sweep Task 3.2). Measured on Grok
+# 2.0.25: a bracketed paste, as the guarded send types, opens no command menu and leaves the
+# draft as pasted; typed key by key, Grok's fuzzy menu replaces the draft with its highlighted
+# entry (`/p` became `/personas`), so `Enter` there would run that entry.
+
+_ADOPT = "/planning:executing-plans --adopt-handoff h-0123456789abcdef0123"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["adopt_line_pasted_160.txt", "adopt_line_pasted_100.txt", "adopt_line_pasted_50.txt"],
+)
+def test_the_pasted_adopt_line_is_submitted_as_typed(name) -> None:
+    descriptor = profile_composers()[_GROK]
+    capture = _capture(name)
+
+    assert classify(capture, descriptor) is PaneState.COMPOSING
+    assert enter_refusal(capture, descriptor, _ADOPT) is None
+
+
+@pytest.mark.parametrize(
+    ("name", "draft", "first"),
+    [
+        ("command_menu_open_120.txt", "/", "/memory"),
+        ("command_menu_fuzzy_120.txt", "/personas", "/personas"),
+    ],
+)
+def test_an_open_command_menu_is_read_as_the_entry_enter_would_run(name, draft, first) -> None:
+    """The menu's highlighted entry is what `Enter` runs. A lone `/` is offered `/memory`, so
+    it is refused; the fuzzy menu wrote its entry into the draft, so the two agree."""
+    descriptor = profile_composers()[_GROK]
+    capture = _capture(name)
+
+    menu = re.search(descriptor.composer.command_menu, _screen(capture, descriptor.composer), re.M)
+    assert menu is not None and menu.group("first") == first
+    assert composer_draft(capture, descriptor) == draft
+    expected = None if draft == first else PromptReason.MENU
+    assert enter_refusal(capture, descriptor, draft) is expected
+    assert enter_refusal(capture, descriptor, _ADOPT) is not None
+
+
+def test_a_pasted_bare_command_is_never_submitted_without_a_readable_menu() -> None:
+    """With no arguments the menu rule holds: no menu was read, so `Enter` is not pressed."""
+    descriptor = profile_composers()[_GROK]
+    capture = _capture("command_pasted_bare_160.txt")
+
+    assert enter_refusal(capture, descriptor, "/planning:exec") is PromptReason.MENU
+
+
+def test_no_grok_screen_without_a_menu_reads_as_one() -> None:
+    """Swept over every recorded Grok screen: only the two with the menu open read a menu, and
+    every screen with a composer and no menu reads menu-free above its box."""
+    descriptor = profile_composers()[_GROK]
+    folder = Path(__file__).resolve().parents[3] / "fixtures" / "grok_migration"
+    names = sorted(p.name for p in folder.glob("*.txt") if not p.name.startswith("legacy_"))
+    menus = {"command_menu_open_120.txt", "command_menu_fuzzy_120.txt"}
+    for name in names:
+        capture = (folder / name).read_text(encoding="utf-8")
+        screen = _screen(capture, descriptor.composer)
+        read = re.search(descriptor.composer.command_menu, screen, re.M) is not None
+        absent = re.search(descriptor.composer.menu_absent, unstyled(capture)) is not None
+        assert read is (name in menus), name
+        if name in menus:
+            assert not absent, name
+        elif re.search(r"^  │ ❯", capture, re.M):
+            assert absent, name

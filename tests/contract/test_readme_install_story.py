@@ -262,7 +262,9 @@ def test_the_readme_makes_the_two_host_remote_control_keys_findable() -> None:
     """
     readme = _readme_prose()
 
-    assert "`h` toggles it" in readme
+    # `h` opens the Settings row that toggles it, which says what each direction costs first
+    # (DEC-169); the key itself acts on nothing.
+    assert "`h` opens its row in Settings" in readme
     assert "`P` mints a pairing code" in readme
     assert "/remote" in readme
 

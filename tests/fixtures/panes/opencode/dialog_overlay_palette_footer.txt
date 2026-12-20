@@ -1,0 +1,36 @@
+
+
+
+
+
+
+
+
+
+
+                                  Search commands                                  esc
+
+                                  Suggested
+                              ┃   Switch model                                ctrl+x m
+                                  Connect an integration
+                                  Open settings
+
+                                  VCS
+                       ┃          Open diff viewer
+                       ┃  Ask
+                       ┃          System
+                       ┃  Buil    Usage statistics
+                       ╹▀▀▀▀▀▀    Plugins                                                 ▀▀▀▀▀▀▀▀
+                         ⚙ 202    Show release highlights                                 commands
+                         ▐░░░░
+                         ▶ T1.1 First
+
+
+
+
+
+
+
+
+                                                                                                                 2.6.4
+

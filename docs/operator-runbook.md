@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.86.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.87.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -190,7 +190,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.86.0 bash
+  | REMOTE_AGENTS_VERSION=v0.87.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -509,8 +509,8 @@ exceed the number with reported expiry details. While entering text, tap Limits 
 inspect the account, then **Return to input** to resume the same bot-side entry. Prefix
 a reserved label with `=` to send it literally, for example `=Limits`.
 
-Choose **Fresh session…** on the running session you intend to replace. Check its name,
-folder, provider and permissions. Telegram opens the replacement card before closing the
+Choose **Fresh session…** on the running session you intend to replace. It acts on that
+press (DEC-169); its result names the folder, provider and permissions it started with. Telegram opens the replacement card before closing the
 original. If a dialog or draft blocks the close, inspect both sessions. Once the new
 composer is ready, choose **Finish replacement** on its card. After a delivery error
 or restart, reopen the replacement in Sessions. Its card identifies the original and
@@ -562,9 +562,9 @@ lands where `/sessions` lands.
 10. Use `tmux -L remote-agents list-panes -a` only for local read-only confirmation. Never use
    the default tmux server for this service.
 11. For a live managed Claude session only, open Details. It offers one `📡 Remote Control`
-    button. Its confirmation reads the pane first and names the direction that reading implies
-    — "Remote Control is on. Turn it off?" — and an unreadable pane offers only *on* (DEC-084).
-    Confirm the change on the step that follows. The observed result is stored with the session,
+    button, which acts on one press: it reads the pane first and turns it the direction that reading
+    implies, and an unreadable pane is only ever turned on (DEC-084, DEC-169). The result names the
+    direction. The observed result is stored with the session,
     on this surface and in the terminal, and still is after a service restart. A press the pane
     refuses — the agent is working, asking something, holding text in its composer, another key
     is being sent, or the screen is not its prompt — answers `Remote Control: not changed — <why>.`
@@ -577,7 +577,8 @@ lands where `/sessions` lands.
     It appears beside `Plan limits` on both surfaces rather than on a session, because it is a
     setting on the shared `codex app-server` daemon this machine runs: on means this host is
     enrolled with OpenAI's relay and a paired phone can drive the Codex sessions running here.
-    Toggle it with `h` in the terminal or `/remote` in Telegram; both confirm.
+    Toggle it from its row in Settings in the terminal (`h` opens it) or `/remote` in Telegram;
+    each acts on one press and says what each direction costs before it (DEC-169).
 
     Verify the reading is one of the six words and that `no daemon` is not read as `off` — the
     enrolment preference outlives the daemon, so a stopped daemon says nothing about whether
@@ -746,27 +747,35 @@ section is the operator summary.
   a shortcut. The reading reports configured, serving and route facts separately; disabled,
   foreign-listener, broken-route and unreadable states are not shown as off. Pairing is
   host-wide: a paired client can see every OpenCode session on this host and can answer and
-  prompt each one on the shared service, where new managed sessions run. Minting a link says so
-  first, and names the managed sessions on a private server, which it cannot control. **Stop
+  prompt each one on the shared service, where new managed sessions run. The action list says so before a link is minted, and names the managed sessions on a private
+  server, which it cannot control. **Stop
   shared service** is refused, with their number, while managed sessions use it. Revoking clients
-  and disabling the route restart the service: the confirmation gives the number of sessions
-  interrupted, their panes stay open, and OpenCode continues their turns. A local link is labelled local-only, shown once in a protected message or ephemeral console modal, and
+  and disabling the route restart the service: the action list gives the number of sessions interrupted before the press, their panes stay open, and OpenCode continues their turns. A local link is labelled local-only, shown once in a protected message or ephemeral console modal, and
   expires in five minutes. An internet link (Expose and pair) is sent as a copyable, tappable
   message with a Copy link button and no preview, and the console shows it with a QR code to
   scan with the phone; a granted client's access lasts about 400 days and survives stopping
   or restarting the service. Start/stop, local link, route disablement and client revocation are
-  separate confirmed actions with their consequences; a stale confirmation is refused without
-  mutation. Internet exposure (Expose and pair) is offered since 0.84.1,
-  with its own fresh confirmation each time; the owner turned it on before the disposable-host
+  separate actions, each on one press with its consequence on the list; a press drawn against an
+  older state is refused without mutation. Internet exposure (Expose and pair) is offered since
+  0.84.1, on its own press with its own consequence; the owner turned it on before the disposable-host
   check ran (DEC-164), so revocation over the internet route is unproven. Stopping is **not** revocation; disable the
   route with `opencode service set remote false` (and restart a serving service), and revoke
   clients by rotating the service password (`opencode service unset password` then restart),
   verifying the old credential fails. The product never runs `opencode service set password
   <value>`, never starts a disabled service, never overrides a foreign listener or unreadable
-  state, and never runs `opencode pair --remote --yes` without a fresh confirmation for that
-  call.
+  state, and never runs `opencode pair --remote --yes` without an owner press for that call.
 - **Opt-in account limits.** Settings **OpenCode limits** toggles
-  `limits.opencode_limits_source` (`off` default, `usage-api` opt-in) on both surfaces. Off
+  `limits.opencode_limits_source` (`off` default; `usage-api` and `ollama-cloud` opt-in) on
+  both surfaces; each press moves to the next value, so from `ollama-cloud` one press turns it
+  off. `ollama-cloud` shows the Ollama Cloud plan instead of OpenCode's own account (DEC-170):
+  it reads the `ollama-cloud` key OpenCode stores in `~/.local/share/opencode/auth.json`, in
+  place and never copied, and asks `https://ollama.com/api/balance` at most once a minute in
+  each process that shows limits (the service, and each open console, keeps its own minute); `doctor` reports it as `Ollama Cloud (reads the
+  ollama-cloud key OpenCode keeps in ~/.local/share/opencode/auth.json and calls ollama.com)`.
+  `unreadable` with `sign in to opencode` means OpenCode holds no `ollama-cloud` key, or
+  ollama.com refused it (run `opencode auth login` for Ollama Cloud). To turn it off, press the row until it reads `off`, or set the key to
+  `"off"`. Before rolling back below 0.86.0, turn it off or delete the key if it reads
+  `ollama-cloud`: older versions refuse that value and the service would not start. Off
   reads no service state and makes zero account requests; the row reads `off in Settings`.
   `On` currently reports `unqualified` and still makes zero account requests because no
   authorized measured sample qualifies the shape (`METERED_SHAPE_QUALIFIED = False`). A
@@ -812,28 +821,49 @@ that agent in a throwaway folder under `~/.local/state/remote-agents/screen-chec
 It then reads three screens with the same checks the relay and the thread binder use before
 they press `Enter`:
 
-1. **idle**: the empty composer reads IDLE;
+0. **open** (Grok Build only): its sign-in chooser is drawn, and `Esc` ("Continue signed out")
+   is pressed once;
+1. **idle**: the empty composer reads IDLE. For Grok Build this is not the relay's own check,
+   which refuses any dialog: the screen must read IDLE once the line of its `Signed out:`
+   notice is taken away, so the notice with any other dialog or a running turn still fails;
 2. **draft**: a fixed text typed key by key reads as a draft that may be sent;
 3. **shell-start**, **shell-paste** (Codex and Claude): after a fresh start on a fresh tmux
    server, a pasted `!true …` line reads as shell mode.
 
 `Enter` is never pressed, so no turn runs and no quota is spent. The dummy key may be sent at
 start and is refused (Claude shows a 401 notice); the owner's logins are never read. The servers,
-their sockets and the run folder are removed at the end, and anything a killed service left
-behind is removed before the next check. A check that fails is run once more at once before it
-counts, so a slow start is not news.
+their sockets and the run folder are removed at the end. An agent that ignores the hangup is
+killed 3 s later, through a handle opened while it was the check's pane, so a process that has
+since been given its number is never signalled. Each run folder names the process that owns it
+(`owner`) and each agent it started (`agents`: pid and start time); before the next check, a
+folder whose check is not running is removed with the servers it lists, and an agent it recorded
+is killed if its start time still matches. A folder another running process owns is left alone. A check that fails is run once more at once
+before it counts, so a slow start is not news. Codex's startup update check is off in its
+throwaway home: an outdated Codex would otherwise open on "Update available" and read FAIL.
 
 **Linux only.** `env -i` hides the owner's logins on Linux: they live in files under the home it
-replaces, and no keyring is reachable without the session's D-Bus address. On macOS the Keychain
-answers whatever the environment says, so no agent is checked there until that is measured;
-`doctor` shows `not checked: measured on Linux only`. Cursor is not checked anywhere: it needs a
-login (OD-1).
+replaces, and no keyring is reachable without the session's D-Bus address. On macOS it was
+measured on 2026-12-20 ([`acceptance-2026-12-18-screen-check-macos.md`](acceptance-2026-12-18-screen-check-macos.md)):
+the throwaway home hides the login keychain file, but Claude Code queries the per-user
+data-protection keychain at every start, which no environment hides. So no agent is checked
+there; `doctor` shows `not checked: measured on Linux only`. Legacy Cursor is not checked anywhere: it
+needs a login (OD-1).
+
+**The `cursor-agent` alias.** It runs legacy Cursor or, after the vendor's channel switch, Grok
+Build. The check tells which from the first line `--version` prints: `grok 2.0.15 (…)` is Grok,
+a build such as `2026.12.04-3564be9` is legacy Cursor. Grok is checked over its signed-out
+screens, with no login: `open`, `idle` and `draft` above, no shell step. Only its composer and
+draft patterns are exercised that way; its signed-in idle, busy, permission and plan screens are
+not. Legacy Cursor is `not checked: needs a login`. A line neither prints is `not checked: the
+program its alias runs could not be told from its --version`, never a failure, and sends no
+notice: a Grok whose `--version` line changes shape goes quiet here, so read `doctor` after a
+Grok update. Switching the alias away from a version that failed deletes that notice.
 
 **What you see.** Nothing, when the screens read. When one does not, one Telegram message:
 
 > ⚠ Codex 0.175.0 changed its screen. remote-agents 0.77.0 can't read it, so messages to Codex
-> sessions will be refused until remote-agents is updated. Screens saved in
-> ~/.local/state/remote-agents/screen-checks/codex-0.175.0.
+> sessions will be refused until remote-agents is updated. It failed at the idle step. Screens
+> saved in ~/.local/state/remote-agents/screen-checks/codex-0.175.0.
 
 The message is deleted when a later check of that agent reads PASS. That happens after a
 remote-agents upgrade (a new version re-checks every agent) or after the agent updates again.
@@ -846,9 +876,13 @@ what changed, add it there as a fixture, and fix the agent's `ComposerScreen`.
 
 **Checking by hand.** `remote-agents doctor` prints `screen_checks`, one line per agent: the
 version, `PASS` or `FAIL at <step> (<why>); screens in <folder>`, and when it was checked. It
-also shows `not checked yet` before the first pass, `not checked: needs a login` for Cursor, and
-`not checked: <why>` when tmux itself failed or the service stopped mid-check; that one is tried
-again on the next pass.
+names the program for `cursor-agent` (`Grok Build 2.0.15: PASS · …`). It also shows `not
+checked yet` before the first pass (for `cursor-agent` too, until the pass has read what its
+alias runs), `<build>: not checked: needs a login · checked …` for legacy Cursor, and
+`not checked: <why>` when tmux itself failed or the service stopped mid-check. A check stopped
+with the service runs again at the next start; a tmux failure is tried again after 6 hours, not
+every hour. `needs a login`, `measured on Linux only` and `declares no composer` are not tried
+again until the agent or remote-agents changes version: no rerun could change them.
 The record is `~/.local/state/remote-agents/screen-checks.json`. Deleting it makes the next
 pass check every agent again. Running the check yourself, from a checkout:
 
@@ -930,9 +964,13 @@ it and ask for it but never act.
   `planning-handoff` and learns who it is by running `PLANNING_SUPERVISOR_ID_CMD`. Envelopes
   under the older `remote-agents-handoff` id, from the retired coder-plugins and
   engineering-skills copies, are not read since 0.67.1.
-  Which agents roll over is each one's own declaration (its adopt command); Cursor declares
-  none. OpenCode's is plain text (`run the executing-plans skill with --adopt-handoff <id>`): its
-  composer has no command menu, so a `/` command would be refused.
+  Which agents roll over is each one's own declaration (its adopt command); legacy Cursor
+  declares none. OpenCode's is plain text (`run the executing-plans skill with --adopt-handoff
+  <id>`): its composer has no command menu, so a `/` command would be refused. A `cursor-agent`
+  session rolls over only when its pane was read to run Grok Build, with Grok's own line
+  (`/planning:executing-plans --adopt-handoff <id>`, typed as one paste, which opens no command
+  menu). A `cursor-agent` session that is unverified -- its program never read -- is never
+  rolled over or typed into, and an owner's request on one fails `not-rollable`.
   A `ready` envelope from a running one, under `.claude/handoffs/` at the session's handoff
   root (staged-planning's planning plugin, 1.0.0 or later), opens a rollover -- if it is seen
   within five minutes of being written. One written while the switch was off or `serve` was
@@ -940,7 +978,8 @@ it and ask for it but never act.
   owner's **Rollover now**: the button on the bot's session screen, or `l` on the terminal's
   sessions list. It writes `request.json` for the workflow, which hands off at its next gate.
   The press says *Rollover asked for — it happens at the workflow's next handoff.* It is offered
-  on a running `claude`, `codex` or `opencode` session with the switch on and no rollover open.
+  on a running `claude`, `codex` or `opencode` session, or a `cursor-agent` session read as
+  Grok, with the switch on and no rollover open.
   **Cancel rollover**
   withdraws a request while it is still only requested, on either surface (in the terminal it is
   a row of the session's detail). Once the workflow has answered, only the pass ends the
@@ -1142,8 +1181,9 @@ closes out instead, so cancel the pending rollover then.
   ends the rollover at once, in words, at either envelope version; the successor is left open
   as above. On 2026-12-10 a refused `accept` wrote nothing and the rollover waited out its
   30 minutes instead.
-- **`not-rollable`** — the session's agent writes no envelopes. Only `claude`, `codex` and
-  `opencode` sessions roll over.
+- **`not-rollable`** — the session's agent writes no envelopes, or its program was never
+  verified. Only `claude`, `codex` and `opencode` sessions roll over, and `cursor-agent` ones
+  read as Grok; the detail says which.
 - **`no-handoff-root`** — the project is in no git checkout and the session's writer never
   reported a root, so there is nowhere for envelopes. Rollover needs the project inside a git
   repository, or a planning writer that reports where it works.
@@ -1560,10 +1600,10 @@ form field with paging, option descriptions, custom entry, Review, Submit and Di
 field types and multi-select stay pane-only. Every press or typed answer re-reads the exact
 request and full displayed payload, so a stale or changed request refuses by name and never
 settles a newer one. `/pair` reads the host's shared service and offers the actions that
-verified reading allows; a local link is confirmed first, is local-only, is shown once in a protected
+verified reading allows; a local link is minted on its press, is local-only, is shown once in a protected
 message or ephemeral console modal, and expires in five minutes. A paired client can control
-every session on the shared service and none on a private server, and internet exposure is
-offered with its own confirmation each time (DEC-164). The spool keeps the provider conversation ID in the
+every session on the shared service and none on a private server, and internet exposure is offered on its own press, with its consequence on the list (DEC-164,
+DEC-169). The spool keeps the provider conversation ID in the
 resume mark. A plain OpenCode 2 launch has no managed root and creates no subscription.
 OpenCode 1 uses the same package's v1 handler for `session.idle` and `permission.asked`.
 
@@ -2764,7 +2804,7 @@ uv run --locked remote-agents tui
    Claude stop still waits for its reset or a new period. Cursor's usage API lifts early by the
    same 95% rule.
    Cursor's usage is opt-in the same way and off by default: `cursor_limits_source` under
-   `[limits]` is `"off"`; set it to `"usage-api"` (Settings on either surface asks first) and
+   `[limits]` is `"off"`; set it to `"usage-api"` (one press in Settings on either surface; the row says first what that press sets) and
    the service reads the login token out of `~/.config/cursor/auth.json` and calls
    `https://api2.cursor.sh` for the month's figures, stamping them `Cursor API`. It never
    changes or refreshes that token, and it sends at most one request a minute from each
@@ -2810,7 +2850,7 @@ uv run --locked remote-agents tui
    same action and the session reaches ENDED, so its output is not left to read. Clean up is
    therefore the answer to a pane that died on its own, which reconciliation preserves for
    inspection until the owner closes it. Claude Remote Control is offered only for a RUNNING
-   Claude session, as one row whose confirmation names the direction the pane read implies. That
+   Claude session, as one row that acts on one press and whose result names the direction the pane read implied. That
    answer comes from the same shared policy Telegram reads, so the two surfaces cannot disagree
    about which direction a session is offered, and a refused press shows the same
    `Remote Control: not changed — <why>.` line on both. The record is read again and the policy re-checked at the
@@ -3054,6 +3094,9 @@ same reason. The *Early limits reset notice* choice adds it on first use. Messag
 the rollback stop deleting themselves; remove those by hand. The database needs nothing either: an older version
 opens it, and its `doctor` reports `database_ready` false, as after any release that migrated.
 **Rolling back below 0.71.0: delete `mark_at` from `[rollover]` first**, for the same reason as the keys above. **And let every note rollover end first** (or cancel it while it waits for its note): an older version reads a `note` row as a workflow rollover, so a requested one could be answered by a plan's handoff and one past it is never carried on. Its `rollovers.kind` column stays, and an older version ignores it. A note folder left behind, `.remote-agents-note-<id>/`, is git-ignored; delete it by hand.
+**Rolling back below 0.87.0 also turns Grok rollover off.** 0.86.0 names no Grok adopt template, so a Grok
+session's `ready` is never acted on and a requested Grok rollover fails `not-rollable`. Let an open Grok rollover
+finish first: one left open is never carried on.
 **Rolling back below 0.86.0 also turns OpenCode rollover off.** 0.85.1 names no OpenCode adopt template, so an
 OpenCode session's `ready` is never acted on and a requested OpenCode rollover fails `not-rollable`. Let an open
 OpenCode rollover finish first: one left open is never carried on.

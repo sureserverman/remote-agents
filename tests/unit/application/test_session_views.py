@@ -1207,7 +1207,7 @@ def _cursor_month(resets: datetime | None = None) -> UsageWindow:
         "month",
         70.4,
         resets_at=resets,
-        parts=(UsagePart("cursor", 61.6), UsagePart("other", 18.4)),
+        parts=(UsagePart("cursor", 61.6, "Cursor"), UsagePart("other", 18.4)),
     )
 
 
@@ -1241,7 +1241,7 @@ def _cycle(cursor: float, other: float, *, left: timedelta, length: timedelta) -
         "month",
         14.0,
         resets_at=resets,
-        parts=(UsagePart("cursor", cursor), UsagePart("other", other)),
+        parts=(UsagePart("cursor", cursor, "Cursor"), UsagePart("other", other)),
         starts_at=resets - length,
     )
 
@@ -1374,7 +1374,11 @@ def test_a_third_pool_follows_the_fixed_columns_under_its_own_name() -> None:
     window = UsageWindow(
         "month",
         50.0,
-        parts=(UsagePart("cursor", 10.0), UsagePart("other", 20.0), UsagePart("max", 30.0)),
+        parts=(
+            UsagePart("cursor", 10.0, "Cursor"),
+            UsagePart("other", 20.0),
+            UsagePart("max", 30.0),
+        ),
     )
     (row,) = limit_rows((_account("cursor-agent", window),))
 
@@ -2074,3 +2078,98 @@ def test_the_summary_window_is_the_fullest_or_a_pooled_rows_first_pool() -> None
     assert summary_window(tie).label == "5h"
     assert summary_window(cursor) is cursor.windows[0]
     assert summary_window(silent) is None
+
+
+# --- the one-line summary's decisions, held once (BL-149 item 3) ------------------------------
+
+
+def _summary_row(*windows: UsageWindow, observed: datetime | None = None):  # noqa: ANN202
+    (row,) = limit_rows((_account("codex", *windows, observed=observed),))
+    return row
+
+
+def _week_at(percent: float, elapsed: float) -> UsageWindow:
+    """A week `elapsed` of the way through, used `percent`: its pace is the difference."""
+    now = datetime.now(UTC)
+    length = timedelta(days=7)
+    return UsageWindow(
+        "week", percent, resets_at=now + length * (1 - elapsed), starts_at=now - length * elapsed
+    )
+
+
+@pytest.mark.parametrize(
+    ("window", "mark"),
+    [
+        (UsageWindow("5h", 100.0, resets_at=datetime.now(UTC) + timedelta(hours=1)), "■"),
+        (_week_at(50.0, 0.5), "="),
+        (_week_at(58.0, 0.5), "▲8"),
+        (_week_at(47.0, 0.5), "▼3"),
+    ],
+)
+def test_the_summary_mark_is_one_function_for_spent_on_pace_ahead_and_behind(
+    window: UsageWindow, mark: str
+) -> None:
+    from remote_agents.application.session_views import summary_mark, summary_window
+
+    row = _summary_row(window)
+    shown = summary_window(row)
+    assert shown is not None
+    assert summary_mark(row, shown) == mark
+
+
+def test_a_stale_reading_has_no_summary_mark() -> None:
+    from remote_agents.application.session_views import summary_mark, summary_window
+
+    row = _summary_row(_week_at(58.0, 0.5), observed=datetime.now(UTC) - timedelta(hours=3))
+    shown = summary_window(row)
+    assert shown is not None and row.stale_for is not None
+    assert summary_mark(row, shown) is None
+
+
+def test_the_summary_sheds_its_countdown_first_and_its_label_second() -> None:
+    from remote_agents.application.session_views import (
+        SUMMARY_LONGEST_NAME,
+        SUMMARY_SHORTEST_NAME,
+        summary_fit,
+    )
+
+    assert (SUMMARY_LONGEST_NAME, SUMMARY_SHORTEST_NAME) == (8, 6)
+    roomy = summary_fit(longest=8, fixed=20, reset=5, width=40)
+    assert (roomy.name_width, roomy.show_reset, roomy.show_label) == (8, True, True)
+    squeezed = summary_fit(longest=8, fixed=20, reset=5, width=32)
+    assert (squeezed.name_width, squeezed.show_reset, squeezed.show_label) == (7, True, True)
+    no_reset = summary_fit(longest=8, fixed=20, reset=5, width=29)
+    assert (no_reset.name_width, no_reset.show_reset, no_reset.show_label) == (8, False, True)
+    no_label = summary_fit(longest=8, fixed=20, reset=5, width=25)
+    assert (no_label.name_width, no_label.show_reset, no_label.show_label) == (6, False, False)
+
+
+def test_the_summary_labels_are_held_here() -> None:
+    from remote_agents.application.session_views import (
+        SUMMARY_POOLED_LABEL,
+        short_label,
+        stacked_label,
+    )
+
+    assert (short_label("week"), short_label("day"), short_label("5h")) == ("wk", "1d", "5h")
+    assert (stacked_label("week"), stacked_label("day")) == ("wk", "day")
+    assert SUMMARY_POOLED_LABEL == "mo"
+
+
+def test_both_renderers_ask_the_one_mark_function(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red if either renderer still computes the mark: a stand-in for the shared function must
+    reach both one-line summaries."""
+    from remote_agents.adapters.telegram import limits_block
+    from remote_agents.adapters.tui import rows as tui_rows
+
+    row = _summary_row(_week_at(58.0, 0.5))
+    monkeypatch.setattr(limits_block, "summary_mark", lambda row, shown: "※")
+    monkeypatch.setattr(tui_rows, "summary_mark", lambda row, shown: "※")
+
+    bot = limits_block.limits_block((row,))
+    console = "\n".join(
+        line.plain for line in tui_rows.limit_rows_content((row,), 40, compact=True)
+    )
+
+    assert "※" in bot, bot
+    assert "※" in console, console

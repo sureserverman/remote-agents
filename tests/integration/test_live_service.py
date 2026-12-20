@@ -2971,3 +2971,18 @@ async def test_the_roster_is_published_at_start_not_one_interval_later() -> None
         loop.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await loop
+
+
+def test_telegram_ui_audit_without_the_environment_file_says_so_in_one_line(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """No `telegram.env` is an ordinary state on a host that never onboarded: one line on
+    stderr and exit 1, as `doctor` and `onboard` answer a ConfigError (red if the error escapes
+    as a traceback). Found by the Stage 3 demo."""
+    monkeypatch.setattr(
+        "remote_agents.bootstrap.ProductionPaths.for_home",
+        lambda _home: _AuditPaths(tmp_path / "telegram.env"),
+    )
+
+    assert main(["telegram-ui-audit"]) == 1
+    assert "Telegram environment file is" in capsys.readouterr().err

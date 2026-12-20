@@ -302,19 +302,29 @@ failure alert remains unclaimed.
      stopping/restarting the service, ended only by revocation).
   3. Offer only the actions the reading allows: Start shared service (only when configured
      enabled and stopped; never overrides OpenCode's disabled setting), Stop shared service,
-     Mint local-only link, Disable remote route, Revoke paired clients. Internet exposure (Expose and pair)
-     is offered only after a fresh non-default confirmation on every call. Every transition, a local link included, has its own confirmation
-     naming consequences with a Cancel path. A link's says that it grants access to every
-     OpenCode session on this host, and names the managed sessions it cannot control, or says
-     that they could not be read. Stop is refused, with their number, while managed sessions use
-     the service: an open pane starts it again at once. Revoking clients and disabling the route
-     say how many managed sessions the restart interrupts, how many of them are working, and
-     which could not say; a stale confirmation is rejected from a snapshot of the reading and those
-     sessions rather than re-proposed.
-  4. Confirmations re-read the current state under the in-process and cross-process lock,
-     refuse a changed state without claiming a key or mutating, then perform the provider
-     operation and re-read its postcondition. After a restart each managed session is asked
-     again, for up to ten seconds, and one that does not answer is named. Cancel claims nothing and invokes nothing.
+     Mint local-only link, Expose and pair, Disable remote route, Revoke paired clients. Each
+     acts on one press (DEC-169, superseding DEC-163 and DEC-164); there is no confirmation
+     after it. So the action list is the warning: before any press, each offered action is
+     listed with what its press does (`opencode_pairing_offer_text`, one entry shared by both
+     surfaces). A link's entry says that it grants access to every OpenCode session on this
+     host, and names the managed sessions it cannot control, or says that they could not be
+     read. Revoking clients and disabling the route say how many managed sessions the restart
+     interrupts, how many of them are working, and which could not say. An action the service
+     would refuse now is listed with why. Stop is refused, with their number, while managed
+     sessions use the service: an open pane starts it again at once. The list is drawn from
+     `HostPairingService.offered` (one reading, one proposal per action), and each press
+     carries the state key of the proposal it was drawn from.
+  4. A press re-proposes its action and is refused `STALE_STATE` when the reading or the
+     sessions no longer match the key it carries; nothing runs. Otherwise it confirms under
+     the in-process and cross-process lock, which re-reads the current state, refuses a
+     changed state without claiming a key or mutating, then performs the provider operation
+     and re-reads its postcondition. After a restart each managed session is asked again, for
+     up to ten seconds, and one that does not answer is named. Telegram claims the press's
+     token first, so a redelivered press acts on nothing; a question button an older bot sent
+     (`pair.<action>.ask`) redraws the list and changes nothing, and its confirmation button
+     (`pair.<action>.confirm`) acts under the same key check, so one drawn against an older
+     state is refused. Today's buttons carry `pair.<action>.run`. Leaving the console chooser
+     claims nothing and invokes nothing.
   5. A minted link is delivered once: one Telegram message apart from the live view with no
      edit/retry, or an ephemeral console modal with no snapshot, history, log or announcement.
      A local link's message is protected and barless. An internet link exists to reach a phone,
@@ -330,7 +340,7 @@ failure alert remains unclaimed.
   401. Stopping the process is **not** revocation: stored route, password and prior grants
   survive a later start. The product never runs `opencode service set password <value>` (a
   secret in argv), never starts a disabled service, never overrides a foreign listener or
-  unreadable state, never runs `opencode pair --remote --yes` without a fresh confirmation for that call,
+  unreadable state, never runs `opencode pair --remote --yes` without an owner press for that call,
   and never runs `opencode pair` against a private server for host pairing.
   Provider children get an allowlisted environment and bounded output; the recorded service
   password is only sent to a loopback URL and never copied or logged.
@@ -338,26 +348,28 @@ failure alert remains unclaimed.
   each accepted transition is confirmed by re-read; a failed remote attempt rolls back route
   and client credentials or reports that cleanup could not be verified; stopping does not
   claim revocation; revocation is distinct from stopping and from disabling the route.
-- **Side effects:** One confirmed shared-service operation or link mint; at most one link delivery. No change to the owner's OpenCode configuration apart from the explicit
+- **Side effects:** One shared-service operation or link mint per press; at most one link delivery. No change to the owner's OpenCode configuration apart from the explicit
   route/password operation performed, and no running session is moved to that service. A
   restart interrupts the sessions on it; their panes stay open and OpenCode continues their turns.
 - **Failure states and unavailable paths:** Disabled configuration, foreign listener, broken
   route, unreadable state, missing executable/service, lock busy, stale reading, managed sessions
   in use (Stop), an unreadable list of managed sessions (Stop, revoke, disable route),
-  unconfirmed action, provider mutation failure and cleanup failure each refuse by name without a
+  a press drawn from an older reading (`STALE_STATE`), provider mutation failure and cleanup failure each refuse by name without a
   false success. External internet reachability was not tested here;
   internet exposure is offered without the OD-11 check (DEC-164). A physical phone demo remains a
   separate owner-action item (OD-3).
 - **Retention:** No pairing code, link, password or token is stored by this project or written
   to logs/callbacks/snapshots; the console modal is memory-only. OpenCode itself keeps
   `service.json` and granted client state; the service's rotation changes its password. This
-  project keeps only ordinary idempotency rows for claimed confirmations.
-- **Confirmation and invariants:** Every mutating action, a local link mint included, requires a
-  fresh explicit confirmation naming its consequence; exposure requires a fresh confirmation every time; Cancel mutates nothing; stale/changed readings never
+  project keeps only ordinary idempotency rows for claimed presses.
+- **Confirmation and invariants:** Every action, a local link mint and an exposure included,
+  acts on one press (DEC-169), and its consequence is on the list before the press; an
+  exposure needs its own press every time; the adapter still refuses `pair(remote=True)`
+  without `confirmed=True`; leaving the chooser mutates nothing; stale/changed readings never
   proceed. Nothing here exposes a listener, copies a credential or claims reachability from a
   URL name.
 - **State ownership:** OpenCode owns its shared service configuration, route, password and
-  granted clients. This service owns only the reading, confirmation/handle state and the
+  granted clients. This service owns only the reading, the drawn proposals' state keys and the
   claimed action row; no separate copy of the service state is stored.
 - **Last verified:** 2026-12-17 against branch `opencode-parity-2026-12-14`; local
   unit/frontend/security/e2e suites and the isolated bubblewrap live scope, revocation and
@@ -369,18 +381,23 @@ failure alert remains unclaimed.
 - **Entry:** Shared Settings row **OpenCode limits** on both surfaces (Telegram
   `/settings` → Usage limits, terminal `F2` → Settings), declared as `LIMITS_SOURCE` in
   `adapters/agents/opencode/limits_source.py` (ARCH-10); preference `limits.opencode_limits_source` in `config.toml`
-  (`"off"` default, optional, closed set `off` or `usage-api`) through `config.py`; readers
-  `adapters/agents/opencode/usage.py` (`OpenCodeLimitsSource`,
-  `OpenCodeAccountLimitsReader`); shared limit renderers
+  (`"off"` default, optional, closed set `off`, `usage-api` or `ollama-cloud`) through
+  `config.py`; readers `adapters/agents/opencode/usage.py` (`OpenCodeLimitsSource`,
+  `OpenCodeAccountLimitsReader`) and `adapters/agents/opencode/ollama_usage.py`
+  (`OllamaCloudBalanceReader`, DEC-170); shared limit renderers
   `application/session_views.py`/`adapters/{telegram,tui}`; `doctor`'s
   `opencode_limits_source` line; opt-in live probe
-  `tests/live/test_opencode_metered_read.py`.
-- **Preconditions:** The preference is off unless the owner turns it on. Turning it on asks a
-  confirmation on both surfaces (label reads `on (unqualified: no measured sample; limits stay
-  withheld)` while the gate is false). There is no authorized measured sample: the OD-10
+  `tests/live/test_opencode_metered_read.py` and `tests/live/test_ollama_cloud_balance.py`.
+- **Preconditions:** The preference is off unless the owner turns it on. One press turns it on
+  and asks nothing (DEC-169); the row draws, before the press, the label of the value the
+  press sets, and the on label says what it reads, where it calls and that readings are
+  withheld: `on (reads the OpenCode service, which calls opencode.ai; unqualified, so
+  withheld)`. There is no authorized measured sample: the OD-10
   read-only check is blocked and no live receipt exists; the product gate
   `METERED_SHAPE_QUALIFIED = False` withholds all unmeasured windows from normal display and
-  decisions.
+  decisions. The third value, `ollama-cloud`, is labelled `Ollama Cloud (reads the Ollama key
+  OpenCode stores, calls ollama.com)` and reads the Ollama Cloud plan in place of OpenCode's
+  own account; one press from `usage-api` sets it, and the next press sets `off`.
 - **Steps:**
   1. While the switch is `off`, the service reads no OpenCode shared-service state and makes
      no account request; the OpenCode row still appears reading `off in Settings` beside other
@@ -411,24 +428,41 @@ failure alert remains unclaimed.
      before typing, no blind retry) is unchanged; a time-controlled OpenCode replay proves one
      delivery across restart but a simulated lift is regression evidence only and cannot
      qualify a measured reading.
+  6. While the switch is `ollama-cloud` (DEC-170), the service asks neither the OpenCode
+     shared service nor opencode.ai. At each reading it opens OpenCode's login store
+     `~/.local/share/opencode/auth.json` read-only (a regular file, never a link), takes the
+     `ollama-cloud` entry's key, and sends it in one bounded, unredirected
+     `GET` to `https://ollama.com/api/balance` with `Authorization: Bearer`, at most once a
+     minute in each process that shows limits (a `429` waits for its `Retry-After`, capped at
+     an hour). A store it cannot read is not remembered, so it is opened again at the next
+     reading. The key is read in place,
+     held only for that request and never copied, logged or written anywhere. A missing entry,
+     a store that is a link, or a `401` reads `unreadable` with `sign in to opencode`, and the
+     first two send nothing; any other fault, or no answer in 5 seconds, reads `unreadable`. The legacy answer becomes `5h` and
+     `week` windows, the monthly answer one `month` window with its period start; each is
+     marked `via Ollama API` and is not live. No stop and no lift is inferred from an Ollama
+     reading: it is shown, never acted on.
 - **Postconditions:** Off makes no account call; on without a qualified sample reports
   `unqualified` and makes no account call; no account identifier, credential or invented reset
   reaches a surface or fixture; other providers' rows/decisions are unaffected.
 - **Side effects:** One preference write in `config.toml` on first Settings use; no provider
-  setting, login or credential write; bounded loopback read only when the shape is qualified.
+  setting, login or credential write; bounded loopback read only when the shape is qualified;
+  with `ollama-cloud`, one bounded HTTPS request to ollama.com at most once a minute and a
+  read-only open of OpenCode's login store, which is never written.
 - **Failure states and unavailable paths:** No measured sample/OD-10 blocked → unqualified and
   withheld; switch off → off in Settings; `data: null` → no reading/sign-in; malformed,
   partial, denied, timeout or read fault → unreadable; stale reading dims and loses countdown;
-  missing terminal/screen evidence → no OpenCode stop or lift qualification. The Settings
-  confirmation states the unqualified state and withheld behavior explicitly; doctor reports
-  whether the switch is off or on with its cost.
+  missing terminal/screen evidence → no OpenCode stop or lift qualification. The on label
+  states the read, the call and the withheld behavior; doctor reports whether the switch is
+  off or on with its cost.
 - **Retention:** The preference lives in the owner's config; readings are transient process
   state (60 s memo); the service state record's password is never exposed; the sanitized
   fixture and receipts contain no credentials, URLs, identifiers, transcript or raw responses.
   No quota sample is deliberately induced and no owner login is copied or linked.
-- **Confirmation and invariants:** Enabling asks first on both surfaces; disabling asks
-  nothing; off reads nothing; unqualified windows are withheld from display, stop detection and
-  lift; no simulated or fixture reading is labelled live or qualified; source and freshness
+- **Confirmation and invariants:** No confirmation in either direction (DEC-169); each row
+  also draws the label of the value its press sets, so from off the on label names the read
+  and the call before the press; off reads nothing; unqualified windows are withheld from
+  display, stop detection and lift; no simulated or fixture reading is labelled live or qualified; source and freshness
   travel with any qualified figure.
 - **State ownership:** The owner's config owns the preference. OpenCode's running shared
   service owns the provider login and contacts opencode.ai; this service only reads its own
@@ -436,7 +470,9 @@ failure alert remains unclaimed.
   session context from `opencode.db`, read-only. Shared limit policy owns the rendered words
   on both surfaces.
 - **Rollback:** Turn the switch off (or delete `limits.opencode_limits_source` from
-  `config.toml`) and keep other providers unchanged. Before rolling the code back below
+  `config.toml`) and keep other providers unchanged. Before rolling back below 0.86.0, set
+  the switch to `off` or `usage-api` (or delete the key) if it reads `ollama-cloud`: older
+  versions refuse that value and the service would not start. Before rolling the code back below
   0.84.0, finish all managed OpenCode sessions, let the service
   publish an empty roster, then stop the service and console. The command below refuses while a
   managed session is still on the shared service or on a private server. Run
@@ -464,10 +500,11 @@ failure alert remains unclaimed.
   1. Read the pane, then the pending requests, then the running turn. Wait two seconds and read
      them again. Both looks must agree, because a pane draws an answered question a moment
      longer. Any doubt offers nothing.
-  2. The detail says that the pane is stuck and offers **Reconnect**. **Send message** is
-     refused with the same explanation. A failed read makes a message wait instead.
-  3. Reconnect asks first, and warns that text typed in the pane but not sent is lost. Cancel
-     changes nothing.
+  2. The detail says that the pane is stuck, warns that text typed in the pane but not sent is
+     lost, and offers **Reconnect**. **Send message** is refused with the same explanation. A
+     failed read makes a message wait instead.
+  3. Reconnect acts on one press (DEC-169). The warning was shown with the stuck notice, before
+     the press. A second press on the same bot button does nothing more.
   4. On the press, read everything again under the session's lock. Then close this one pane and
      open the same conversation again on the same server.
 - **Postconditions:** The session keeps its record, name, server and conversation, and its pane
@@ -479,8 +516,8 @@ failure alert remains unclaimed.
   agent that was started again but did not become ready is reported, with the conversation kept
   for the resume list.
 - **Retention:** Nothing is stored. An unsent draft is lost (OD-13).
-- **Confirmation and invariants:** One confirmation that names the loss. No key is ever typed into
-  a stuck pane: it might answer something the owner cannot see.
+- **Confirmation and invariants:** No confirmation; the stuck notice names the loss before the
+  press. No key is ever typed into a stuck pane: it might answer something the owner cannot see.
 - **State ownership:** OpenCode owns the conversation and its requests. This service owns the pane.
 - **Last verified:** 2026-12-17 against branch `opencode-parity-2026-12-14` using the `stuck pane`
   scenario of `tests/live/test_opencode_shared_service.py` on OpenCode 2.5.1.

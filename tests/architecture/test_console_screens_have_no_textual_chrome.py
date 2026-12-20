@@ -38,7 +38,6 @@ from remote_agents.adapters.tui.screens import (
     DashboardScreen,
     FeedScreen,
     ForceConfirmModal,
-    FreshSessionConfirmModal,
     InspectScreen,
     LaunchModeScreen,
     LimitsPaneScreen,
@@ -48,7 +47,6 @@ from remote_agents.adapters.tui.screens import (
     ProjectReviewScreen,
     ProjectsPaneScreen,
     QueueReplaceScreen,
-    RemoteControlConfirmModal,
     RenameScreen,
     ResumeConversationsScreen,
     ResumeProfilesScreen,
@@ -63,24 +61,23 @@ from remote_agents.adapters.tui.screens.base import ChoiceScreen, GatheredSelect
 from remote_agents.adapters.tui.screens.confirm import (
     ConfirmScreen,
     HostPairingCodeModal,
-    HostRemoteControlConfirmModal,
     HostRemoteControlDirectionModal,
-    LimitsConfirmModal,
     OpenCodePairingActionModal,
-    OpenCodePairingConfirmModal,
     OpenCodePairingLinkModal,
-    ReconnectConfirmModal,
 )
 from remote_agents.adapters.tui.screens.launch import ProjectsScreen
 from remote_agents.adapters.tui.screens.palette import NavigationPalette
 from remote_agents.adapters.tui.screens.permissions import PermissionsScreen
 from remote_agents.adapters.tui.screens.schedule import (
-    ScheduleDeleteConfirmModal,
     ScheduleScreen,
     SchedulesScreen,
 )
 from remote_agents.adapters.tui.screens.sessions import SessionListingScreen
-from remote_agents.application.host_remote_control import PairingAction
+from remote_agents.application.host_remote_control import (
+    PairingAction,
+    PairingImpact,
+    PairingProposal,
+)
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.session_queue import QueueEntry
@@ -209,7 +206,6 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
     ProjectChooserScreen: lambda: ProjectChooserScreen(_PROJECT),
     ScheduleScreen: lambda: ScheduleScreen(_PROJECT, "claude"),
     SchedulesScreen: lambda: SchedulesScreen(_PROJECT),
-    ScheduleDeleteConfirmModal: ScheduleDeleteConfirmModal,
     AreasScreen: AreasScreen,
     NameScreen: lambda: NameScreen("infra"),
     ProjectReviewScreen: lambda: ProjectReviewScreen("infra", "new-project"),
@@ -230,28 +226,25 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
     ResumeProfilesScreen: lambda: ResumeProfilesScreen(_PROJECT, _CAPABLE),
     ResumeConversationsScreen: lambda: ResumeConversationsScreen(_PROJECT, "claude", _PAGE),
     ConfirmScreen: lambda: ConfirmScreen("Stop it?", "Stop"),
-    FreshSessionConfirmModal: FreshSessionConfirmModal,
     ForceConfirmModal: lambda: ForceConfirmModal.for_record(_record()),
-    RemoteControlConfirmModal: lambda: RemoteControlConfirmModal.for_change(
-        _record(), RemoteControlState.ACTIVE
-    ),
-    HostRemoteControlConfirmModal: lambda: HostRemoteControlConfirmModal.for_direction(
-        RemoteControlState.ACTIVE
-    ),
-    LimitsConfirmModal: lambda: LimitsConfirmModal("Read it?\nIt calls out.", "Turn on"),
-    ReconnectConfirmModal: ReconnectConfirmModal,
     HostRemoteControlDirectionModal: lambda: HostRemoteControlDirectionModal(
         (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE)
     ),
     HostPairingCodeModal: lambda: HostPairingCodeModal(
         PairingCode(code="ABCD-1234", expires_at=datetime.now(UTC) + timedelta(minutes=5))
     ),
-    OpenCodePairingConfirmModal: lambda: OpenCodePairingConfirmModal(
-        "Expose this host?", "Expose and pair"
-    ),
     OpenCodePairingActionModal: lambda: OpenCodePairingActionModal(
         PairingReading(PairingState.SERVING, remote_route=False),
-        (PairingAction.PAIR_LOCAL, PairingAction.STOP_SERVICE),
+        tuple(
+            PairingProposal(
+                action,
+                PairingImpact(),
+                PairingReading(PairingState.SERVING, remote_route=False),
+                allowed=True,
+                refusal=None,
+            )
+            for action in (PairingAction.PAIR_LOCAL, PairingAction.STOP_SERVICE)
+        ),
     ),
     OpenCodePairingLinkModal: lambda: OpenCodePairingLinkModal(
         PairingLink("http://127.0.0.1:49374/auth/connect/snapshot-token"), remote=False

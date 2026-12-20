@@ -599,10 +599,10 @@ async def test_the_default_pair_screen_withholds_remote_exposure_and_keeps_local
             for button in row
         ]
         assert not any("Expose and pair" in label for label in labels)
-        for _press in ("ask", "confirm"):
-            await boundary.callback(
-                chat.press(token(chat.messages[anchor], "Mint local-only link")), None
-            )
+        # One press mints the link (DEC-169); a second tap on the same button mints nothing.
+        pressed = token(chat.messages[anchor], "Mint local-only link")
+        await boundary.callback(chat.press(pressed), None)
+        await boundary.callback(chat.press(pressed, on=anchor), None)
 
     links = [item for item in sent if "auth/connect" in item["text"]]
     assert len(links) == 1 and secret_link in links[0]["text"]
@@ -611,7 +611,7 @@ async def test_the_default_pair_screen_withholds_remote_exposure_and_keeps_local
     assert secret_link not in chat.messages[anchor].text
 
 
-async def test_the_opencode_remote_confirmation_and_link_are_never_logged(
+async def test_the_opencode_remote_link_is_never_logged(
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -623,11 +623,7 @@ async def test_the_opencode_remote_confirmation_and_link_are_never_logged(
 
     from remote_agents.adapters.telegram.presenters import unpadded
     from remote_agents.adapters.telegram.service import build_private_bot
-    from remote_agents.application.host_remote_control import (
-        OPENCODE_PAIRING_TITLE,
-        PairingAction,
-        opencode_pairing_confirm_label,
-    )
+    from remote_agents.application.host_remote_control import OPENCODE_PAIRING_TITLE
 
     chat = FakeChat(chat_id=_CHAT, owner_id=_OWNER)
     pairing = FakeHostPairingService()
@@ -653,15 +649,6 @@ async def test_the_opencode_remote_confirmation_and_link_are_never_logged(
         anchor = chat.content_messages[0].message_id
         assert OPENCODE_PAIRING_TITLE in chat.messages[anchor].text
         await boundary.callback(chat.press(token(chat.messages[anchor], "Expose and pair")), None)
-        await boundary.callback(
-            chat.press(
-                token(
-                    chat.messages[anchor],
-                    opencode_pairing_confirm_label(PairingAction.PAIR_REMOTE),
-                )
-            ),
-            None,
-        )
 
     links = [item for item in sent if "auth/connect" in item["text"]]
     assert len(links) == 1 and secret_link in links[0]["text"]

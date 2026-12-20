@@ -43,6 +43,7 @@ from remote_agents.adapters.tui.screens.launch import PROJECTS_HINT
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_admin import CreatedProject, CreateProjectCommand
 from remote_agents.application.project_catalog import CatalogProject
+from remote_agents.application.session_folders import FreshTarget
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -71,6 +72,9 @@ class _Creator:
 class _Launcher(SessionUseCaseDouble):
     async def fresh_folder(self, record):
         return Path("/tmp/example")
+
+    async def fresh_target(self, record):
+        return FreshTarget(Path("/tmp/example"))
 
     """A host with launch history, or with none -- `project_usage` is a render-time read.
 

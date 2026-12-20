@@ -17,9 +17,6 @@ from typing import TYPE_CHECKING
 
 from remote_agents.adapters.agents.hook_identity import publishing_rosters
 from remote_agents.adapters.agents.registry import (
-    CLAUDE_USAGE_API_DESCRIPTION,
-    CURSOR_USAGE_API_DESCRIPTION,
-    OPENCODE_USAGE_API_DESCRIPTION,
     HookInstallError,
     claude_status_line_hop_installed,
     default_settings_path,
@@ -28,6 +25,7 @@ from remote_agents.adapters.agents.registry import (
     opencode_plugin_state,
     prepare_hook_downgrade,
     profiles_bound_by_thread,
+    program_table,
     remove_agent_hooks,
 )
 from remote_agents.adapters.agents.thread_binding import FileThreadBindings
@@ -54,6 +52,7 @@ from remote_agents.adapters.tmux.profiles import (
 )
 from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner
 from remote_agents.adapters.tui import PANE_NAMES
+from remote_agents.domain.cli_generation import declare_programs
 
 if TYPE_CHECKING:
     # Annotations only. The terminal's own modules are imported inside the functions that
@@ -128,6 +127,9 @@ def main(
     ),
 ) -> int:
     """Run the current composition-root command-line interface."""
+    # Every command below may read a session row or compose a terminal, and both read the
+    # declared program table, which fails loudly until a root declares it (BL-151).
+    declare_programs(program_table())
     parser = NonEchoingArgumentParser(
         prog="remote-agents",
         description="Private Telegram control plane for local agent sessions.",
@@ -361,7 +363,11 @@ def main(
         print("database restored")
     if arguments.command == "telegram-ui-audit":
         paths = ProductionPaths.for_home(Path.home())
-        secrets = _load_private_telegram_secrets(paths)
+        try:
+            secrets = _load_private_telegram_secrets(paths)
+        except ConfigError as error:
+            print(error, file=sys.stderr)
+            return 1
         result = asyncio.run(audit_owner_metadata(secrets))
         print(json.dumps(result, sort_keys=True) if arguments.json else result)
         return 0 if result["healthy"] else 1
@@ -1030,9 +1036,7 @@ def _doctor_report(paths: ProductionPaths, config, drift: dict[str, object]) -> 
         claude_limits=_claude_limits_state(paths),
         grok_hook=grok_hook_state(default_settings_path(paths.home, provider="grok")),
         opencode_plugin=_opencode_plugin_state(paths),
-        claude_limits_source=_claude_limits_source_line(config),
-        cursor_limits_source=_cursor_limits_source_line(config),
-        opencode_limits_source=_opencode_limits_source_line(config),
+        limits_sources=_limits_source_lines(config),
         schedule_zone=schedule_zone_line(),
         screen_checks=_screen_check_lines(paths),
     )
@@ -1050,45 +1054,42 @@ def _screen_check_lines(paths: ProductionPaths) -> dict[str, str] | None:
 
     try:
         descriptors = provider_descriptors()
+
+        def checkable(descriptor) -> bool:
+            """Its own program declares a check, or another program its alias may run does."""
+            others = () if descriptor.programs is None else descriptor.programs.others
+            return descriptor.screen_check is not None or any(
+                program.screens.screen_check is not None for program in others
+            )
+
         return screen_check_lines(
             JsonScreenCheckLedger(paths.state_directory / "screen-checks.json").read(),
-            checkable=tuple(str(d.profile_id) for d in descriptors if d.screen_check is not None),
-            unchecked={str(d.profile_id): NO_RECIPE for d in descriptors if d.screen_check is None},
+            checkable=tuple(str(d.profile_id) for d in descriptors if checkable(d)),
+            unchecked={str(d.profile_id): NO_RECIPE for d in descriptors if not checkable(d)},
         )
     except Exception:
         _LOG.exception("could not read the screen-check record")
         return None
 
 
-def _claude_limits_source_line(config) -> str:
-    """Which source `limits.claude_limits_source` names, worded with its cost.
+def _limits_source_lines(config) -> dict[str, str]:
+    """Which source each declared limits switch names, worded with its cost, by config key.
 
-    The `usage API` sentence is the API module's own (`CLAUDE_USAGE_API_DESCRIPTION`,
-    re-exported by the registry), so the credential file and the host it names stay spelled
-    in that one module; this line only chooses between the two readings the config's closed
-    set allows.
+    One loop over the specs the verticals declare (BL-164), so a new switch is reported with no
+    edit here. The value is the loaded config's, where a refused file is worth reporting; the
+    sentence is the spec's own (`LimitsSourceSpec.report`), so a credential file and the host
+    it names stay spelled in the vertical that reads them.
     """
-    if config.claude_limits_source == "usage-api":
-        return CLAUDE_USAGE_API_DESCRIPTION
-    return "status line"
+    from remote_agents.adapters.agents.registry import provider_descriptors
 
-
-def _cursor_limits_source_line(config) -> str:
-    """Whether `limits.cursor_limits_source` is on, worded with its cost.
-
-    `_claude_limits_source_line`'s twin: the `usage API` sentence is Cursor's API module's own
-    (`CURSOR_USAGE_API_DESCRIPTION`), so the login file and the host stay spelled there.
-    """
-    if config.cursor_limits_source == "usage-api":
-        return CURSOR_USAGE_API_DESCRIPTION
-    return "off"
-
-
-def _opencode_limits_source_line(config) -> str:
-    """Whether `limits.opencode_limits_source` is on, worded with its cost."""
-    if config.opencode_limits_source == "usage-api":
-        return OPENCODE_USAGE_API_DESCRIPTION
-    return "off"
+    lines: dict[str, str] = {}
+    for descriptor in provider_descriptors():
+        spec = descriptor.limits_source
+        if spec is None:
+            continue
+        value = getattr(config, spec.config_key, spec.default)
+        lines[spec.config_key] = spec.report.get(value, value)
+    return lines
 
 
 def _claude_limits_state(paths: ProductionPaths) -> str:

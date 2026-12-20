@@ -28,6 +28,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
 from remote_agents.domain.models import ProfileId, SessionId, SessionState
+from remote_agents.ports.agent_control import TurnRunning, guarded_send
 from remote_agents.ports.message_relay import RelayOutcome, RelayResult
 from remote_agents.ports.queued_prompts import QueuedPrompt, QueuedPromptStore
 from remote_agents.ports.session_store import SessionStore
@@ -58,6 +59,7 @@ class PromptRelay:
         queues_for: Callable[[ProfileId], bool],
         turn_markers: TurnMarkers | None = None,
         stuck: Callable[[SessionId], Awaitable[bool]] | None = None,
+        turn_running: TurnRunning | None = None,
     ) -> None:
         self._terminal = terminal
         self._queue = queue
@@ -65,6 +67,7 @@ class PromptRelay:
         self._queues_for = queues_for
         self._turn_markers = turn_markers
         self._stuck = stuck
+        self._turn_running = turn_running
 
     async def submit(self, session_id: SessionId, text: str) -> RelayResult:
         record = await self._sessions.get(session_id)
@@ -112,7 +115,16 @@ class PromptRelay:
         return replace(result, overtaken=not settled)
 
     async def _send(self, session_id: SessionId, text: str) -> PromptDelivery:
-        delivery = await self._terminal.send_prompt(session_id, text)
+        if self._turn_running is not None:
+            # Busy by the provider's own word while the screen reads idle (BL-166): waited out
+            # like a busy screen, and typed on the turn's "finished". A screen that does not
+            # read idle keeps its own refusal -- a dialog, a gone pane -- below.
+            guarded = guarded_send(
+                self._terminal.send_prompt, self._turn_running, self._terminal.pane_idle
+            )
+            delivery = await guarded(session_id, text)
+        else:
+            delivery = await self._terminal.send_prompt(session_id, text)
         if (
             delivery.outcome is PromptOutcome.REFUSED
             and delivery.reason is PromptReason.DIALOG

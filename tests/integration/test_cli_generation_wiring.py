@@ -11,6 +11,10 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
+from remote_agents.adapters.agents.cursor.generation import CURSOR as CURSOR_PROGRAM
+from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.tmux.profiles import build_launch_profile
@@ -159,14 +163,14 @@ def _record(profile: str, generation: CliGeneration | None) -> SessionRecord:
 
 def test_both_surfaces_name_the_generation_of_a_cursor_agent_session() -> None:
     # Named for the program the pane runs, not the profile id (owner's ruling, 2026-12-11).
-    assert session_identity(_record("cursor-agent", CliGeneration.GROK)) == "editor · grok"
-    assert session_identity(_record("cursor-agent", CliGeneration.CURSOR)) == "editor · cursor"
+    assert session_identity(_record("cursor-agent", GROK_PROGRAM)) == "editor · grok"
+    assert session_identity(_record("cursor-agent", CURSOR_PROGRAM)) == "editor · cursor"
     assert session_identity(_record("cursor-agent", None)) == ("editor · cursor-agent (unverified)")
-    assert session_row(_record("cursor-agent", CliGeneration.GROK)).startswith(
+    assert session_row(_record("cursor-agent", GROK_PROGRAM)).startswith(
         "editor · grok · regular · #1 · "
     )
     # Every message that prints the whole identity (confirmations, launch notices) too.
-    assert _record("cursor-agent", CliGeneration.GROK).display.rendered == (
+    assert _record("cursor-agent", GROK_PROGRAM).display.rendered == (
         "editor · grok · regular · #1"
     )
 
@@ -179,7 +183,7 @@ def test_only_a_live_session_is_called_unverified() -> None:
     for state in (SessionState.ENDED, SessionState.FAILED, SessionState.PRESERVED):
         ended = replace(_record("cursor-agent", None), state=state)
         assert session_identity(ended) == "editor · cursor-agent", state
-    grok = replace(_record("cursor-agent", CliGeneration.GROK), state=SessionState.ENDED)
+    grok = replace(_record("cursor-agent", GROK_PROGRAM), state=SessionState.ENDED)
     assert session_identity(grok) == "editor · grok"
     for state in (SessionState.STARTING, SessionState.UNTRUSTED, SessionState.STOP_REQUESTED):
         live = replace(_record("cursor-agent", None), state=state)
@@ -252,11 +256,81 @@ def test_every_production_runtime_reads_each_pane_by_its_verified_program() -> N
     assert all("generation_of" in keywords for _name, keywords in calls), calls
 
 
+def test_every_terminal_constructed_under_src_is_handed_a_lookup() -> None:
+    """BL-151: a `TmuxTerminal(` built anywhere in `src` without `generation_of` would leave
+    every `cursor-agent` pane unverified; this reads each construction, not only
+    `_local_runtime`'s three callers."""
+    import ast
+    from pathlib import Path
+
+    import remote_agents
+
+    source = Path(remote_agents.__file__).parent
+    constructions = []
+    for path in sorted(source.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Call)
+                and getattr(node.func, "id", getattr(node.func, "attr", None)) == "TmuxTerminal"
+            ):
+                keywords = {keyword.arg for keyword in node.keywords}
+                constructions.append((str(path.relative_to(source)), node.lineno, keywords))
+
+    assert constructions, "the sweep found no TmuxTerminal construction; refusing to pass"
+    assert all({"generation_of", "programs"} <= keywords for *_where, keywords in constructions), (
+        constructions
+    )
+    for path in sorted(source.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Call)
+                and getattr(node.func, "id", getattr(node.func, "attr", None)) == "TmuxTerminal"
+            ):
+                literal_none = [
+                    keyword.arg
+                    for keyword in node.keywords
+                    if keyword.arg in {"generation_of", "programs"}
+                    and isinstance(keyword.value, ast.Constant)
+                    and keyword.value.value is None
+                ]
+                assert not literal_none, (path, node.lineno, literal_none)
+
+
+def test_with_no_declared_table_a_terminal_and_a_stored_reading_refuse(monkeypatch) -> None:
+    """BL-151's other door: a table nobody declared read every profile as one program, so a
+    terminal composed before the declaration typed Cursor's keys into Grok. It raises now."""
+    from remote_agents.adapters.sqlite.cli_generations import generation_from_row
+    from remote_agents.adapters.tmux.gateway import TmuxGateway
+    from remote_agents.adapters.tmux.runtime import TmuxTerminal
+    from remote_agents.domain import cli_generation
+
+    monkeypatch.setattr(cli_generation, "_DECLARED", [None])
+
+    with pytest.raises(cli_generation.ProgramsUndeclared):
+        TmuxTerminal(
+            TmuxGateway("remote-agents-test-undeclared", object()), {}, {}, startup_timeout=1.0
+        )
+    with pytest.raises(cli_generation.ProgramsUndeclared):
+        generation_from_row("grok", "cursor-agent")
+
+
+def test_the_command_line_root_declares_the_table_before_any_command(monkeypatch) -> None:
+    from remote_agents import bootstrap
+    from remote_agents.domain import cli_generation
+
+    monkeypatch.setattr(cli_generation, "_DECLARED", [None])
+
+    with pytest.raises(SystemExit):
+        bootstrap.main(["--help"])
+
+    assert cli_generation.declared_programs().runs_several("cursor-agent")
+
+
 def test_a_trust_question_names_the_program_that_asks() -> None:
     """The owner answers a dialog from this text, so it says Cursor or Grok (pass B, I3)."""
     from remote_agents.application.session_views import rendered_with_generation
 
-    record = _record("cursor-agent", CliGeneration.GROK)
+    record = _record("cursor-agent", GROK_PROGRAM)
     assert rendered_with_generation(record).startswith("editor · grok")
     assert (
         rendered_with_generation(_record("claude", None))

@@ -150,6 +150,10 @@ class Backend:
     """Re-scan the registry and dev root. A read of the filesystem, so both frontends run
     it off the event loop; neither may call it from a render."""
 
+    registry_error: Callable[[], str | None] | None = None
+    """Why the last registry read failed (`RegistryResult.error`), or None when it was read.
+    Reads the last snapshot only, so a render may call it."""
+
     profiles: tuple[ProfileAvailability, ...] = ()
     """Installed-agent availability, narrowed once for both surfaces.
 

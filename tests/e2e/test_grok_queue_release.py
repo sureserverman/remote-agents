@@ -29,6 +29,7 @@ import pytest
 from owner_channels import recording_channels
 
 from remote_agents.adapters.agents.activity_spool import spool_agent_event
+from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.agents.hook_licences import hook_licence
 from remote_agents.adapters.agents.registry import profile_composers, profile_trust_dialogs
 from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
@@ -144,7 +145,7 @@ class Rig:
         self._profiles = profiles
 
         async def generation_of(_session_id: SessionId) -> CliGeneration:
-            return CliGeneration.GROK
+            return GROK_PROGRAM
 
         self._generation_of = generation_of
         self._tmp = tmp_path

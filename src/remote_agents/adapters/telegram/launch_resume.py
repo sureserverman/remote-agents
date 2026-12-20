@@ -21,7 +21,11 @@ from remote_agents.application.errors import ProjectCreationError
 from remote_agents.application.permission_presets import PERMISSION_TITLE, permission_label
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_admin import CreateProjectCommand
-from remote_agents.application.project_catalog import CatalogProject, paginate_catalogue
+from remote_agents.application.project_catalog import (
+    CatalogProject,
+    paginate_catalogue,
+    registry_problem,
+)
 from remote_agents.application.resume_flow import (
     RESUME_PAGE_SIZE,
     RESUME_PANE_UNAVAILABLE_MESSAGE,
@@ -659,8 +663,11 @@ class LaunchResumeScreens(ScreenActions):
         # lands the owner somewhere they were never standing — which is the one thing Back
         # must not do. `_message`'s contract is "pass it wherever there is a real parent",
         # and a screen reachable from everywhere has none. The bar is the way out.
+        read = self.backend.registry_error
+        problem = registry_problem(read() if read is not None else None)
+        instruction = escape(problem) if problem and not rendered.projects else picker.instruction
         return self._message(
-            f"<b>{picker.title} {rendered.page}/{rendered.page_count}</b>\n{picker.instruction}",
+            f"<b>{picker.title} {rendered.page}/{rendered.page_count}</b>\n{instruction}",
             tuple(buttons),
         )
 

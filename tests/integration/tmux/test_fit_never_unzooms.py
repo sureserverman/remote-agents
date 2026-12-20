@@ -119,6 +119,10 @@ async def test_a_terminal_resize_while_folded_leaves_the_console_folded(tmp_path
             await asyncio.sleep(0.05)
         await asyncio.sleep(0.3)
 
+        # The resize itself, or a window never resized would pass the fold check below.
+        assert await _read(runner, socket, left, "#{window_width}") == "100", (
+            "the window never reached its new width"
+        )
         assert await _read(runner, socket, left, "#{window_zoomed_flag}") == "1", (
             "a terminal resize unzoomed the folded console"
         )
@@ -147,5 +151,34 @@ async def test_a_terminal_resize_on_an_unfolded_console_still_applies_the_layout
             await asyncio.sleep(0.05)
 
         assert 60 <= int(width) <= 70, f"the layout was not re-applied: left pane {width} of 110"
+    finally:
+        await _stop(runner, socket)
+
+
+async def test_a_layout_hook_run_from_another_session_s_zoomed_window_still_lays_out_the_console(
+    tmp_path: Path,
+) -> None:
+    """The hook's guard is read against the console, not tmux's current window: here the most
+    recently used session is another one, zoomed, as a hook's context can be."""
+    from remote_agents.adapters.tmux.codec import console_layout_hook_args
+
+    socket = _socket()
+    runner = AsyncTmuxRunner()
+    tmux = ("tmux", "-L", socket)
+    try:
+        left, right = await _console(runner, socket)
+        assert await _read(runner, socket, left, "#{pane_width}") == "60"
+        await runner.run(*tmux, "new-session", "-d", "-s", "other", "-x", "120", "-y", "40")
+        await runner.run(*tmux, "split-window", "-t", "other:")
+        await runner.run(*tmux, "resize-pane", "-Z", "-t", "other:")
+        assert await _read(runner, socket, "other:", "#{window_zoomed_flag}") == "1"
+        (_attached, resized) = console_layout_hook_args(60, ((right, 31),))
+        commands = tmp_path / "hook.tmux"
+        commands.write_text(resized[-1] + "\n", encoding="utf-8")
+
+        await runner.run(*tmux, "source-file", str(commands))
+
+        assert await _read(runner, socket, left, "#{pane_width}") == "71"
+        assert await _read(runner, socket, "other:", "#{window_zoomed_flag}") == "1"
     finally:
         await _stop(runner, socket)

@@ -14,8 +14,9 @@ from pathlib import Path
 
 import pytest
 
+from remote_agents.adapters.agents.cursor.generation import CURSOR as CURSOR_PROGRAM
+from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.agents.cursor.generation import read_process_generation
-from remote_agents.domain.cli_generation import CliGeneration
 
 _LEGACY_CMDLINE = (
     "/home/owner/.local/bin/cursor-agent",
@@ -46,14 +47,14 @@ def test_a_legacy_cursor_pane_reads_as_cursor_from_its_cmdline_alone(tmp_path) -
     # No exe link at all: the real one is root-owned, so the reader must not need it.
     _process(tmp_path / "proc", 41, _LEGACY_CMDLINE, exe=None)
 
-    assert read_process_generation(41, proc=tmp_path / "proc") is CliGeneration.CURSOR
+    assert read_process_generation(41, proc=tmp_path / "proc") == CURSOR_PROGRAM
 
 
 def test_a_grok_pane_reads_as_grok_from_its_executable(tmp_path) -> None:
     grok = _program(tmp_path, "agent-host", f'echo "{_GROK_VERSION}"')
     _process(tmp_path / "proc", 42, ("cursor-agent",), exe=grok)
 
-    assert read_process_generation(42, proc=tmp_path / "proc") is CliGeneration.GROK
+    assert read_process_generation(42, proc=tmp_path / "proc") == GROK_PROGRAM
 
 
 def test_an_unrecognized_version_is_unverified(tmp_path) -> None:
@@ -108,7 +109,7 @@ def test_the_probe_runs_with_an_empty_environment(tmp_path) -> None:
     _process(tmp_path / "proc", 49, ("cursor-agent",), exe=grok)
     os.environ["RA_TEST_SECRET_SHOULD_NOT_PASS"] = "1"
     try:
-        assert read_process_generation(49, proc=tmp_path / "proc") is CliGeneration.GROK
+        assert read_process_generation(49, proc=tmp_path / "proc") == GROK_PROGRAM
     finally:
         del os.environ["RA_TEST_SECRET_SHOULD_NOT_PASS"]
     assert "RA_TEST_SECRET_SHOULD_NOT_PASS" not in leak.read_text()

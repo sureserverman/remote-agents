@@ -419,6 +419,19 @@ def test_append_project_preserves_the_registry_file_mode(tmp_path: Path) -> None
     assert stat.S_IMODE(registry.stat().st_mode) == 0o600
 
 
+def test_append_project_refuses_a_read_only_registry(tmp_path: Path) -> None:
+    """The append replaces the file through its folder, so it must honour the file's own mark."""
+    registry = _registry(tmp_path)
+    registry.chmod(0o444)
+    unchanged = registry.read_bytes()
+    project = _project_directory(tmp_path)
+
+    with pytest.raises(RegistryWriteError, match="read-only"):
+        _append(registry, tmp_path, project_path=project)
+
+    assert registry.read_bytes() == unchanged
+
+
 def test_append_project_writes_through_a_symlinked_registry_path(tmp_path: Path) -> None:
     """A dotfiles-managed registry is usually a symlink; replacing the link orphans the source."""
     target = tmp_path / "dotfiles" / "projects-registry.yaml"

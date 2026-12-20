@@ -162,6 +162,28 @@ async def rank_if_usage_is_reported(
     return rank_by_recent_use(catalogue, usage, now, half_life_days=half_life_days)
 
 
+#: Why the last registry read failed, in words both surfaces draw (DEC-091). The codes are
+#: `RegistryResult.error`'s; an unknown one still reads as a failure rather than as no projects.
+_REGISTRY_PROBLEMS = {
+    "registry_invalid": "is not valid",
+    "registry_unavailable": "could not be opened",
+}
+
+
+def registry_problem(error: str | None) -> str | None:
+    """The sentence a surface draws in place of an empty project list the registry left empty.
+
+    A failed read lists no project at all, which without this reads exactly like a registry
+    with no projects in it."""
+    if error is None:
+        return None
+    words = _REGISTRY_PROBLEMS.get(error, "could not be read")
+    return (
+        f"The project registry {words}, so no project is listed. "
+        "Run remote-agents doctor on this host to see why."
+    )
+
+
 def paginate_catalogue(
     catalogue: Iterable[CatalogProject],
     page: int,

@@ -112,6 +112,7 @@ from remote_agents.application.prompt_delivery import DeliveryVerdict, delivery_
 from remote_agents.application.rollover_destinations import DestinationRefused
 from remote_agents.application.schedules import RETRY_SECONDS, STARTUP_RETRIES
 from remote_agents.application.session_actions import notifiable
+from remote_agents.domain.cli_generation import controls_key
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId, SessionRecord, SessionState
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.rollover import (
@@ -126,6 +127,7 @@ from remote_agents.domain.rollover import (
     may_stop_predecessor,
     recovery_action,
 )
+from remote_agents.ports.agent_control import TurnRunning, says_running
 from remote_agents.ports.handoff_envelopes import (
     DESTINATION_FAILURE_CODES,
     HandoffDestination,
@@ -141,6 +143,7 @@ from remote_agents.ports.rollover_store import (
     LIMIT_HOLD,
     NOTE_ASKED,
     NOTE_FIRST_TYPED,
+    NOTE_FOLDER,
     OWNER_HOLD,
     REQUEST_WRITTEN,
     TRUST_HOLD,
@@ -149,6 +152,7 @@ from remote_agents.ports.rollover_store import (
     IllegalRolloverMove,
     ResolvedRolloverDestination,
     Rollover,
+    RolloverEvent,
     RolloverStore,
     RolloverTarget,
     attempts,
@@ -224,6 +228,7 @@ ADOPTION_TIMEOUT = "adoption-timeout"
 STOP_UNCONFIRMED = "stop-unconfirmed"
 NOT_ROLLABLE = "not-rollable"
 NO_TEMPLATE = "no adopt template declared"
+PROGRAM_UNREAD = "the successor's program could not be read"
 """Why a successor was not typed when its profile's vertical stopped declaring a template
 while the rollover was open (a revert, across a restart): nothing is typed that it did not
 declare. A `not-typed` detail, so worded, never a code (the notifier's code sweep)."""
@@ -234,6 +239,9 @@ REQUEST_UNANSWERED = "request-unanswered"
 NOTE_UNWRITTEN = "note-unwritten"
 NOTE_REFUSED = "note-refused"
 REQUEST_STALE = "request-stale"
+#: How the detail of a `request-stale` note found past `NOTE_PATIENCE` begins: the notice tells
+#: that case, which waited `NOTE_PATIENCE`, from a press too old to type (`NOT_IDLE_PATIENCE`).
+STALE_NOTE_DETAIL = "the note was first read after"
 
 NOTE_PATIENCE = timedelta(minutes=10)
 """How long a note rollover waits for the agent's note, counted from the typing (BL-119)."""
@@ -329,7 +337,7 @@ class RolloverPass:
         store: RolloverStore,
         envelopes: HandoffEnvelopes,
         *,
-        adopt_templates: Mapping[ProfileId, str],
+        adopt_templates: Mapping[ProfileId | str, str],
         sessions: Callable[[], Awaitable[Sequence[SessionRecord]]],
         handoff_root: Callable[[ProjectId], Path | None],
         worktree_roots: Callable[[], Awaitable[Mapping[SessionId, Path | None]]] | None = None,
@@ -341,6 +349,7 @@ class RolloverPass:
         #: them the screen alone decides, as it did before.
         turn_ends: Callable[[SessionId], Awaitable[datetime | None]] | None = None,
         idle_after_turn: Callable[[SessionId, datetime], Awaitable[bool]] | None = None,
+        turn_running: TurnRunning | None = None,
         launch: Callable[[LaunchCommand], Awaitable[object]],
         send: Callable[[SessionId, str], Awaitable[PromptDelivery]],
         ready: Callable[[SessionId, ProfileId], Awaitable[Readiness]] | None = None,
@@ -360,6 +369,7 @@ class RolloverPass:
         | None = None,
         note_rollable: frozenset[ProfileId] = frozenset(),
         notes: HandoffNotes | None = None,
+        working_folder: Callable[[SessionId, ProjectId], Awaitable[Path | None]] | None = None,
         finished_turn: Callable[[SessionId, datetime], Awaitable[bool]] | None = None,
         owner_dialog: Callable[[SessionId], Awaitable[str | None]] | None = None,
         look: Callable[[SessionId], Awaitable[PaneLook | None]] | None = None,
@@ -385,11 +395,14 @@ class RolloverPass:
         self._continuation_permissions = continuation_permissions
         self._store = store
         self._envelopes = envelopes
-        #: The only text a rollover types: the successor's own provider's template, declared
-        #: in its vertical (DEC-122). An envelope supplies the id, which the reader has already
-        #: held to `^h-[0-9a-f]{20}$`; it never supplies text. Its keys are the rollable set.
-        self._templates = dict(adopt_templates)
-        self._rollable = frozenset(self._templates)
+        #: The only text a rollover types: the template of the program the successor's pane
+        #: runs, declared in its vertical (DEC-122). An envelope supplies the id, which the
+        #: reader has already held to `^h-[0-9a-f]{20}$`; it never supplies text. Keyed as a
+        #: pane's controls are (`ProgramTable.controls_key`): its keys are the rollable set.
+        #: Held by the key's string, since a profile's key is its `ProfileId` and another
+        #: program's is the string `<profile>@<program>`.
+        self._declared = dict(adopt_templates)
+        self._templates = {str(key): text for key, text in self._declared.items()}
         self._ready = ready
         self._sessions = sessions
         self._handoff_root = handoff_root
@@ -405,6 +418,7 @@ class RolloverPass:
         self._idle = idle
         self._turn_ends = turn_ends
         self._idle_after_turn = idle_after_turn
+        self._turn_running = turn_running
         #: Each open handoff's `ready`, as its writer stamped it, read with the envelopes at the
         #: start of every pass: the turn that wrote `ready` ends after it (R8).
         self._ready_at: dict[str, tuple[SessionId, datetime]] = {}
@@ -425,6 +439,8 @@ class RolloverPass:
         #: is ever asked for: its rows fail `not-rollable`.
         self._note_rollable = note_rollable
         self._notes = notes
+        #: Where a session works (`SessionFolders.folder_for`), for its note's folder.
+        self._working_folder = working_folder
         #: Whether the agent reported a finished turn of a session at or after an instant: a
         #: note rollover's adoption. Without it no note successor is ever taken as adopted,
         #: and such a rollover ends `adoption-timeout` with its predecessor running.
@@ -433,9 +449,20 @@ class RolloverPass:
         self._notes_recovered = False
 
     @property
-    def adopt_templates(self) -> Mapping[ProfileId, str]:
-        """What this pass types per profile; its keys are the profiles it rolls over."""
-        return dict(self._templates)
+    def adopt_templates(self) -> Mapping[ProfileId | str, str]:
+        """What this pass types per program; its keys are the programs it rolls over."""
+        return dict(self._declared)
+
+    def _template_of(self, record: SessionRecord) -> str | None:
+        """The adopt template of the program `record`'s pane runs, or None. A profile whose
+        alias runs several programs is keyed by the program its pane was read to run, so an
+        unverified pane has no key, and the profile alone never decides (BL-154)."""
+        key = controls_key(record.profile_id, record.cli_generation)
+        return None if key is None else self._templates.get(key)
+
+    def _rolls(self, record: SessionRecord) -> bool:
+        """Whether `record`'s session rolls over by its handoff: its program has a template."""
+        return self._template_of(record) is not None
 
     async def run_once(self) -> None:
         """Walk every rollover one step, each from what is persisted now.
@@ -502,16 +529,18 @@ class RolloverPass:
         same fault.
 
         The screen first; when it does not read idle, the predecessor's own Stop hook after
-        `ready` decides, and the screen only vetoes (R8, `idle_by_agent_word`)."""
+        `ready` decides, and the screen only vetoes (R8, `idle_by_agent_word`). Either way a
+        provider control that says a turn runs vetoes too: a later turn started (BL-166)."""
         session_id = rollover.predecessor_session_id
         try:
             if await self._idle(session_id):
-                return True
+                return not await says_running(self._turn_running, session_id)
             ended = await self._turn_ended_after_ready(rollover)
             return (
                 ended is not None
                 and self._idle_after_turn is not None
                 and await self._idle_after_turn(session_id, ended)
+                and not await says_running(self._turn_running, session_id)
             )
         except Exception:
             _LOG.exception("could not look at %s; read as not idle", session_id)
@@ -628,9 +657,7 @@ class RolloverPass:
         roots: dict[SessionId, Path] = {}
         defaults: dict[SessionId, Path] = {}
         for record in sessions.values():
-            if record.profile_id not in self._rollable and record.profile_id not in (
-                self._note_rollable
-            ):
+            if not self._rolls(record) and record.profile_id not in self._note_rollable:
                 continue
             if record.session_id in bound:
                 root = bound[record.session_id]
@@ -711,7 +738,7 @@ class RolloverPass:
             if (
                 record is None
                 or channels.get(record.session_id, seen.roots.get(record.session_id)) != root
-                or record.profile_id not in self._rollable
+                or not self._rolls(record)
                 or record.state is not SessionState.RUNNING
             ):
                 continue
@@ -768,7 +795,7 @@ class RolloverPass:
             if (
                 record is not None
                 and record.state is SessionState.RUNNING
-                and record.profile_id in self._rollable
+                and self._rolls(record)
                 and seen.roots.get(record.session_id) == root
             ):
                 predecessors.append(record.session_id)
@@ -1002,10 +1029,14 @@ class RolloverPass:
         if predecessor is None or predecessor.state is not SessionState.RUNNING:
             await self._fail(rollover, seen, PREDECESSOR_GONE, _gone(predecessor, "predecessor"))
             return
-        if predecessor.profile_id not in self._rollable:
-            await self._fail(
-                rollover, seen, NOT_ROLLABLE, f"{predecessor.profile_id} has no adopt template"
+        if not self._rolls(predecessor):
+            key = controls_key(predecessor.profile_id, predecessor.cli_generation)
+            detail = (
+                f"{predecessor.profile_id}'s program is not verified"
+                if key is None
+                else f"{key} has no adopt template"
             )
+            await self._fail(rollover, seen, NOT_ROLLABLE, detail)
             return
         root = seen.root_of(rollover)
         if root is None:
@@ -1087,14 +1118,14 @@ class RolloverPass:
             return
         if rollover.source_root is None:
             rollover = await self._store.freeze(rollover.id, root, None, at=self._now())
-        asked_at = next(
-            (e.created_at for e in await self._store.events(rollover.id) if e.detail == NOTE_ASKED),
-            None,
-        )
+        events = await self._store.events(rollover.id)
+        asked_at = next((e.created_at for e in events if e.detail == NOTE_ASKED), None)
+        recorded = _recorded_note_folder(events)
         if asked_at is None:
-            await self._type_note_request(rollover, seen, root)
+            base = recorded or await self._working_base(rollover, root)
+            await self._type_note_request(rollover, seen, base, recorded=recorded is not None)
             return
-        reading = self._notes.read(root, rollover.id)
+        reading = self._notes.read(recorded or root, rollover.id)
         idle = await self._looks_idle(rollover)
         if self._now() - asked_at < NOTE_PATIENCE:
             if reading is NoteReading.WRITTEN and idle:
@@ -1117,7 +1148,7 @@ class RolloverPass:
         detail = {
             NOTE_UNWRITTEN: f"no note within {_span(NOTE_PATIENCE)} of the request",
             NOTE_REFUSED: "the note file is not a note",
-            REQUEST_STALE: f"the note was first read after {_span(NOTE_PATIENCE)}",
+            REQUEST_STALE: f"{STALE_NOTE_DETAIL} {_span(NOTE_PATIENCE)}",
         }.get(code)
         if detail is None:
             detail = await self._not_idle(
@@ -1125,7 +1156,37 @@ class RolloverPass:
             )
         await self._fail(rollover, seen, code, detail)
 
-    async def _type_note_request(self, rollover: Rollover, seen: _Seen, root: Path) -> None:
+    async def _working_base(self, rollover: Rollover, root: Path) -> Path:
+        """Where a note rollover's own folder is to be made, asked before it is recorded: where
+        the predecessor works (DEC-147 as amended), when that lies inside `root`, the checkout
+        it rolls over from -- a project registered below its repository's top keeps its note
+        there, the one place Codex's sandbox writes. Anything else -- no answer, any raise, a
+        folder outside `root` or a link out of it, or `root` itself -- is `root`, as before."""
+        if self._working_folder is None:
+            return root
+        try:
+            folder = await self._working_folder(
+                rollover.predecessor_session_id, rollover.project_id
+            )
+            if folder is None:
+                return root
+            resolved, top = folder.resolve(strict=True), root.resolve(strict=True)
+        except Exception:
+            # Best effort: the checkout's top is where the note went before this lookup existed.
+            _LOG.exception("could not read where %s works", rollover.predecessor_session_id)
+            return root
+        if top not in resolved.parents:
+            return root
+        return resolved
+
+    async def _note_base(self, rollover: Rollover, root: Path) -> Path:
+        """The folder recorded for a note rollover's own folder, else `root`: a rollover that
+        never got as far as recording one made nothing anywhere else."""
+        return _recorded_note_folder(await self._store.events(rollover.id)) or root
+
+    async def _type_note_request(
+        self, rollover: Rollover, seen: _Seen, root: Path, *, recorded: bool
+    ) -> None:
         assert self._notes is not None  # checked by the caller
         idle = await self._looks_idle(rollover)
         if self._now() - rollover.requested_at >= NOT_IDLE_PATIENCE:
@@ -1157,6 +1218,13 @@ class RolloverPass:
             # control character or a backtick into the typed request is never typed.
             await self._fail(rollover, seen, NO_HANDOFF_ROOT, "the note's path cannot be typed")
             return
+        if not recorded:
+            # Recorded before anything is made, as the asking is before the keys (DEC-004): every
+            # later step reads this folder back, never asks again. A cancel that landed since
+            # refuses it in the store's own statement, so nothing is made.
+            await self._store.note(
+                rollover.id, f"{NOTE_FOLDER}{root}", at=self._now(), expected_state=_S.REQUESTED
+            )
         if not self._notes.prepare(root, rollover.id):
             await self._fail(rollover, seen, NO_HANDOFF_ROOT, "the note's folder")
             return
@@ -1471,7 +1539,7 @@ class RolloverPass:
             path = (
                 None
                 if root is None or self._notes is None
-                else self._notes.note_path(root, rollover.id)
+                else self._notes.note_path(await self._note_base(rollover, root), rollover.id)
             )
             if path is None or not _typable(str(path)):
                 return "the note's path cannot be typed"
@@ -1484,7 +1552,6 @@ class RolloverPass:
         assert rollover.handoff_id is not None  # a workflow's successor starts from a `ready`
         return await self._type_template(
             successor,
-            rollover.profile_id,
             rollover.handoff_id,
             source_root=rollover.source_root
             if rollover.target and rollover.target.version == 2
@@ -1511,14 +1578,28 @@ class RolloverPass:
     async def _type_template(
         self,
         session_id: SessionId,
-        profile_id: ProfileId,
         handoff_id: str,
         *,
         source_root: Path | None = None,
     ) -> str | None:
         """None once the template landed, else why it was not typed. Never typed twice: a send
-        that may have typed is given up (DEC-099), as the schedules' first prompt is."""
-        template = self._templates.get(profile_id)
+        that may have typed is given up (DEC-099), as the schedules' first prompt is.
+
+        The template is the successor's own program's, read off its record as its launch
+        bound it: a successor not read as a program with a template is typed nothing. A read
+        that fails is a reason too, so the rollover fails now, typed nothing, rather than being
+        advanced untyped by the next pass and waiting out the adoption bound."""
+        try:
+            records = await self._sessions()
+        except Exception:
+            _LOG.exception("reading successor %s before typing it failed", session_id)
+            return PROGRAM_UNREAD
+        record = next((r for r in records if r.session_id == session_id), None)
+        if record is None:
+            return NO_TEMPLATE
+        if controls_key(record.profile_id, record.cli_generation) is None:
+            return f"{record.profile_id}'s program is not verified"
+        template = self._template_of(record)
         if template is None:
             return NO_TEMPLATE
         text = template.format(handoff_id=handoff_id)
@@ -1952,7 +2033,7 @@ class RolloverPass:
         if rollover.kind is RolloverKind.NOTE:
             # A note rollover wrote no request and holds no envelope: only its note goes.
             if self._notes is not None:
-                self._notes.discard(root, rollover.id)
+                self._notes.discard(await self._note_base(rollover, root), rollover.id)
             return
         if rollover.handoff_id is not None and not await self._kept_for_retry(rollover, root):
             self._envelopes.discard(root, rollover.handoff_id)
@@ -2031,8 +2112,7 @@ class RolloverPass:
         open_for = {r.predecessor_session_id for r in await self._store.open_rollovers()}
         for record in seen.sessions.values():
             if record.session_id in open_for or (
-                record.profile_id not in self._rollable
-                and record.profile_id not in self._note_rollable
+                not self._rolls(record) and record.profile_id not in self._note_rollable
             ):
                 continue
             try:
@@ -2057,10 +2137,33 @@ _TYPABLE_PATH = 512
 bounded as well as its characters."""
 
 
+_PLAIN_PATH_CHARACTERS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-+@~"
+)
+
+
+def _recorded_note_folder(events: Sequence[RolloverEvent]) -> Path | None:
+    """The folder a note rollover recorded for its own folder, or None before it recorded one."""
+    return next(
+        (
+            Path(e.detail[len(NOTE_FOLDER) :])
+            for e in events
+            if (e.detail or "").startswith(NOTE_FOLDER)
+        ),
+        None,
+    )
+
+
 def _typable(text: str) -> bool:
-    """Whether `text` can sit inside the typed request as it is: printable, one line, no backtick
-    to close the request's own quoting, and at most `_TYPABLE_PATH` characters."""
-    return len(text) <= _TYPABLE_PATH and text.isprintable() and "`" not in text
+    """Whether `text` can sit inside the typed request as it is: at most `_TYPABLE_PATH`
+    characters, each an ASCII letter or digit, one of `/ . _ - + @ ~`, or a letter outside
+    ASCII. An allow-list, not a deny-list: the agent reads the request as a line it may hand to
+    a shell, so a space, a quote, `$`, a backslash, `; & | < >`, a bracket, a backtick, a
+    newline or any control character is never typed; such a folder fails `no-handoff-root`."""
+    return len(text) <= _TYPABLE_PATH and all(
+        character in _PLAIN_PATH_CHARACTERS or (not character.isascii() and character.isalpha())
+        for character in text
+    )
 
 
 def _note_first_message(path: Path) -> str:

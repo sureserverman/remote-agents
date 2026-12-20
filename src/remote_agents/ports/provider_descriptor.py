@@ -603,9 +603,14 @@ class LimitsSourceSpec:
     `config_key` (DEC-088), and the composition root wires the port that reads and writes it.
 
     `cycle` is the order one press walks, its first value the one a press lands on from an
-    unknown value; `labels` names every value in it and no other. A switch whose turning on
-    asks first names that value in `confirm_value`, with the question and the confirming
-    row's label; one that asks nothing leaves all three `None`.
+    unknown value; `labels` names every value in it and no other. One press moves the switch
+    and asks nothing (DEC-169), so a value that reads a login or calls out says both in its
+    label: the label is the only place the owner learns it before the press.
+
+    `report` is the sentence `doctor` gives for each value, under `config_key` (BL-164): a
+    value that reads a login or calls out names the file and the host, so the cost of the
+    setting is legible from the report that shows it. A value it does not name is reported
+    as itself.
     """
 
     title: str
@@ -613,18 +618,7 @@ class LimitsSourceSpec:
     cycle: tuple[str, ...]
     config_key: str
     default: str
-    confirm_value: str | None = None
-    confirm_question: str | None = None
-    confirm_label: str | None = None
-
-    def __post_init__(self) -> None:
-        # All three or none: the surfaces fall back differently for a missing question or
-        # label, so a half-declared confirmation would ask two different things.
-        confirm = (self.confirm_value, self.confirm_question, self.confirm_label)
-        if any(part is None for part in confirm) and any(part is not None for part in confirm):
-            raise ValueError(f"{self.title}: declare confirm_value, question and label together")
-        if self.confirm_value is not None and self.confirm_value not in self.cycle:
-            raise ValueError(f"{self.title}: confirm_value {self.confirm_value!r} is not in cycle")
+    report: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -641,6 +635,47 @@ class RemoteControlDefaultSpec:
 
     title: str
     port: Callable[[Path], RemoteControlDefaultPort]
+
+
+@dataclass(frozen=True, slots=True)
+class DeclaredProgram:
+    """A program a profile's alias may run besides the one its own fields describe (BL-154).
+
+    `name` is the reading stored for a pane verified to run it and the agent token shown for
+    that pane; its controls are keyed `<profile>@<name>`. `screens` is the profile's descriptor
+    as such a pane is read and typed into. `hook` is the name its activity hook is installed
+    under (`remote-agents agent-event --provider`), or None for a program with no hook.
+    `banners` are what it draws where the profile's own program draws its readiness marker,
+    so a launch that comes up as it still counts as started. `version_line` is a pattern the
+    first line of its `--version` matches, so the screen check can tell it is what the alias
+    runs (BL-155); None for a program that cannot be told that way.
+    """
+
+    name: str
+    label: str
+    screens: ProviderDescriptor
+    hook: str | None = None
+    banners: tuple[str, ...] = ()
+    version_line: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ProfilePrograms:
+    """Every program one profile's alias may run, as its vertical declares them (BL-154).
+
+    `own` names the program the profile's own fields describe, read under the profile's id;
+    `others` are the rest. `launches` names the program a new launch runs today, which a
+    launch list shows in place of the profile id. `environment` is what every launch of the
+    profile adds because of a program it may run, never read from anywhere. `own_version_line`
+    is the pattern the first line of the own program's `--version` matches (BL-155).
+    """
+
+    own: str
+    own_label: str
+    others: tuple[DeclaredProgram, ...]
+    launches: str
+    environment: Mapping[str, str] = field(default_factory=dict)
+    own_version_line: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -753,9 +788,11 @@ class ProviderDescriptor:
     The planning plugin's plan executor is reached by a different spelling in each agent --
     Claude Code's `/` command, Codex's `$` skill mention -- and a `/` typed into an agent
     declaring no command menu is refused by the guarded send. So the template is the
-    vertical's fact, and the rollable set is every provider that declares one: a provider
-    without a ported handoff writer has nothing to adopt with, and its `None` keeps its
-    sessions out of every rollover. Typed, like `trust_dialog`, because it is one string.
+    vertical's fact. The rollable set is keyed by the program a pane was read to run
+    (`controls_key`): a profile that runs one program is keyed by itself, and one whose alias
+    runs several (cursor-agent) by each program, which declares its own template where it
+    rolls over (Grok, `grok_screens`). A `None` here, or an unverified pane, keeps a session
+    out of every rollover. Typed, like `trust_dialog`, because it is one string.
     """
 
     remote_control: object | None = None
@@ -803,6 +840,15 @@ class ProviderDescriptor:
     remote_control_default: RemoteControlDefaultSpec | None = None
     """The stored Remote Control default this provider's settings file keeps, or None for a
     provider that keeps none (Claude's alone today)."""
+
+    programs: ProfilePrograms | None = None
+    """The programs this profile's alias may run, when it may run more than one (BL-154), or
+    None for a profile that runs one: the program its own fields describe.
+
+    `cursor-agent` declares legacy Cursor as its own program and Grok Build as the other, since
+    the vendor's channel switch repoints the alias. Shared code reads the declaration only
+    through the registry's `program_table` and `profile_composers`, never by profile name.
+    """
 
     reserved_keys: frozenset[str] = frozenset()
     """The tmux key names this provider's own agent binds, which a console must pass through.

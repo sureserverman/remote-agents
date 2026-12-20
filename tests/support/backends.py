@@ -41,6 +41,7 @@ from remote_agents.application.host_remote_control import (
     PairingImpact,
     PairingOutcome,
     PairingProposal,
+    opencode_pairing_actions,
 )
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.domain.models import SessionId
@@ -155,6 +156,7 @@ def backend_for(
     mark_at: object | None = _UNSET,
     schedules: object | None = _UNSET,
     rollovers: object | None = _UNSET,
+    registry_error: Callable[[], str | None] | None = _UNSET,  # type: ignore[assignment]
     max_label_length: int = _UNSET,  # type: ignore[assignment]
 ) -> Backend:
     """A `Backend` carrying what the caller stated and `Backend`'s own defaults for the rest.
@@ -201,6 +203,7 @@ def backend_for(
         "mark_at": mark_at,
         "schedules": schedules,
         "rollovers": rollovers,
+        "registry_error": registry_error,
         "max_label_length": max_label_length,
     }
     return Backend(**{name: value for name, value in stated.items() if value is not _UNSET})
@@ -492,8 +495,19 @@ class FakeHostPairingService:
     async def cleanup_ready(self) -> bool:
         return self.cleanup
 
+    async def offered(self) -> tuple[PairingReading, tuple[PairingProposal, ...]]:
+        """One reading and a proposal per offered action, as the real service draws a list."""
+        self.calls.append("offered")
+        reading = self.current
+        return reading, tuple(
+            self._proposal(action) for action in opencode_pairing_actions(reading)
+        )
+
     async def propose(self, action: PairingAction) -> PairingProposal:
         self.calls.append(("propose", action))
+        return self._proposal(action)
+
+    def _proposal(self, action: PairingAction) -> PairingProposal:
         refusal = self.propose_refusals.get(action)
         if refusal is None and self.current.state is PairingState.DISABLED:
             if action in {

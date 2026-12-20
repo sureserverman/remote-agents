@@ -1411,6 +1411,7 @@ async def _run_revocation(root: Path) -> dict[str, Any]:
     shared_url = f"http://127.0.0.1:{FIXED_PORT}"
     secrets: set[str] = set()
     try:
+        from remote_agents.adapters.agents.opencode.limits_source import LIMITS_SOURCE
         from remote_agents.adapters.agents.opencode.usage import (
             OpenCodeAccountLimitsReader,
             OpenCodeLimitsSource,
@@ -1424,7 +1425,7 @@ async def _run_revocation(root: Path) -> dict[str, Any]:
             SharedServiceUse,
         )
         from remote_agents.application.reconcile import SessionLocks
-        from remote_agents.config import read_opencode_limits_source
+        from remote_agents.composition.limits_source import limits_switch_from_config
         from remote_agents.ports.agent_usage import LimitsAbsence, LimitsNote
         from remote_agents.ports.host_pairing import PairingFailure, PairingState
 
@@ -1501,8 +1502,7 @@ async def _run_revocation(root: Path) -> dict[str, Any]:
         saved_record = state_path.read_bytes()
         reader = Reader(state_path=state_path)
 
-        def switch():
-            return read_opencode_limits_source(root / "defaults.toml")
+        switch = limits_switch_from_config(root / "defaults.toml")(LIMITS_SOURCE)
 
         off = OpenCodeLimitsSource(switch, reader, None).limits()
         zero = not reads

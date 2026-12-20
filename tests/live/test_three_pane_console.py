@@ -48,6 +48,8 @@ from remote_agents.ports.console import (
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 #: A background-colour SGR, in either the 256-colour or the truecolor spelling.
 _BACKGROUND = re.compile(r"\x1b\[[0-9;]*?48;[52];")
+#: One background SGR with its colour, as `_label_highlighted` compares them.
+_BACKGROUND_CODE = re.compile(r"\x1b\[48;(?:5;\d+|2;\d+;\d+;\d+)m")
 #: The display identity's sequence marker, which is the part of a row that survives a
 #: re-lay at a different width.
 _SEQUENCE = re.compile(r"#\d+")
@@ -1221,9 +1223,10 @@ async def test_the_function_keys_reach_the_pane_the_owner_is_in_and_the_agent_th
     """
     _live_or_skip()
 
+    from limits_words import LIMITS_SOURCE_TITLE
+
     from remote_agents.adapters.tmux.codec import attach_argv, console_attach_argv
     from remote_agents.adapters.tui.screens.settings import (
-        LIMITS_SOURCE_TITLE,
         PROJECT_ORDER_TITLE,
         SETTINGS_INSTRUCTION,
         THEME_TITLE,
@@ -1606,6 +1609,39 @@ def _highlighted_row(capture: str) -> tuple[int, str] | None:
         if _BACKGROUND.search(line):
             marker = _SEQUENCE.search(_ANSI.sub("", line))
             return (index, marker.group(0)) if marker else None
+    return None
+
+
+def _label_highlighted(capture: str, label: str) -> bool | None:
+    """Whether `label` is drawn on a background other than its own row's, in an `-e` capture.
+
+    An option row starts on the list's background; the highlighted row's label switches to the
+    highlight's. None when the label is not drawn or its row sets no background at all.
+    """
+    for line in capture.splitlines():
+        at = line.find(label)
+        if at < 0:
+            continue
+        backgrounds = [m.group(0) for m in _BACKGROUND_CODE.finditer(line[:at])]
+        return backgrounds[-1] != backgrounds[0] if backgrounds else None
+    return None
+
+
+async def _until_drawn(ui: _RealConsole, text: str, *, seconds: float) -> str | None:
+    """The first pane capture that draws `text`, from any console pane or the client's
+    status line, or None when none does within `seconds`."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    while loop.time() < deadline:
+        captures = [await ui.capture(slot) for slot in ui.panes]
+        captures.append(
+            await _run("tmux", "-L", ui.host_socket, "capture-pane", "-p", "-t", "host")
+        )
+        for capture in captures:
+            # A long status line wraps at the pane's edge; read it as one run of words too.
+            if text in capture or text in " ".join(capture.split()):
+                return capture
+        await asyncio.sleep(0.2)
     return None
 
 
@@ -1992,10 +2028,15 @@ async def test_console_shortcuts_reach_a_visible_destination(tmp_path, slot, age
             assert await ui.gateway.console_zoomed_pane() == prior
         await ui.press("F6")
         if agent:
-            assert await ui.draws("surface", "Open fresh session"), await ui.capture("surface")
-            await ui.press("F8")
-            assert await ui.draws("surface", "Open fresh session")
-            await ui.press("Escape")
+            # One press acts (DEC-169): no question is drawn, and the press reaches the act.
+            # The displayed pane runs `cat`, which never reads as an idle prompt, so the act
+            # refuses by name before it launches anything -- the proof that it ran, with no
+            # agent started.
+            # The act's own idle check is what refuses -- not the opener's "Could not open
+            # Fresh session", which would mean the press never reached the act.
+            seen = await _until_drawn(ui, "Display the original session", seconds=15.0)
+            assert seen is not None, {s: await ui.capture(s) for s in ui.panes}
+            assert "Open fresh session" not in seen, seen
             assert await view.displayed_session() == identity
         else:
             assert await ui.draws("surface", "Display the session"), await ui.capture("surface")
@@ -2007,6 +2048,10 @@ async def test_console_shortcuts_reach_a_visible_destination(tmp_path, slot, age
             capture = await _run("tmux", "-L", ui.socket, "capture-pane", "-p", "-t", destination)
             assert "Yes, force stop it" in capture, (slot, capture)
             assert "#1" in capture
+            # Cancel rests under the cursor (DEC-169's one question keeps its safe default).
+            shown = await _run("tmux", "-L", ui.socket, "capture-pane", "-pe", "-t", destination)
+            assert _label_highlighted(shown, "Cancel") is True, shown
+            assert _label_highlighted(shown, "Yes, force stop it") is False, shown
             await ui.press("Escape")
         else:
             assert await ui.draws("surface", "Select a visible Sessions row")

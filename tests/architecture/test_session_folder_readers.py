@@ -50,7 +50,7 @@ class Site:
 _TABLE: dict[Site, tuple[Kind, str]] = {
     Site(
         "application/services.py",
-        "SessionService.fresh_folder",
+        "SessionService.fresh_target",
         "self._project_paths.get(source.project_id)",
     ): (Kind.PROJECT, "verify frozen project root before resolving session-specific cwd"),
     Site(

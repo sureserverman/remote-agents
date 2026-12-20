@@ -741,9 +741,6 @@ async def test_waiting_to_fresh_with_live_panes_and_no_conversation_handoff(cons
             assert (tmp_path / str(source.session_id)).read_text() == "yes\n"
             assert await terminal.waiting_reason(source.session_id) is None
             await pilot.press("f6")
-            assert app.screen.position == "FRESH_SESSION_CONFIRM"
-            assert str(folder) in app.screen._question
-            await pilot.press("down", "enter")
             for _ in range(100):
                 if (await store.get(source.session_id)).state is SessionState.ENDED:
                     break

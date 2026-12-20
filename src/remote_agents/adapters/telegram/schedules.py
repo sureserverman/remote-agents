@@ -182,7 +182,12 @@ class ScheduleScreens(ScreenActions):
                 Button(f"▶️ {number}", self._callback("schedules.resume", line.schedule_id))
                 if line.paused
                 else Button(f"⏸ {number}", self._callback("schedules.pause", line.schedule_id)),
-                Button(f"🗑 {number}", self._callback("schedules.delete", line.schedule_id)),
+                # One press deletes (DEC-169): the button is the one-shot act itself, and
+                # the row above it names the schedule it removes.
+                Button(
+                    f"🗑 {number}",
+                    self._callback("schedules.deleted", line.schedule_id, mutation=True),
+                ),
             )
             for number, line in shown
         ]
@@ -226,27 +231,9 @@ class ScheduleScreens(ScreenActions):
                 notice = None
             return _reply_arguments(await self._schedules_reply(notice))
         if action == "schedules.delete":
-            schedule = next((item for item in await book.list() if item.id == entity_id), None)
-            if schedule is None:
-                return _reply_arguments(
-                    await self._schedules_reply("That schedule is no longer there.")
-                )
-            (line,) = schedule_lines((schedule,), self.catalogue, book.zone, book.now())
-            return _reply_arguments(
-                self._message(
-                    f"<b>Delete this schedule?</b>\n{escape(line.facts)}\n"
-                    f"<code>{escape(line.preview)}</code>",
-                    (
-                        (
-                            Button(
-                                "🗑 Delete",
-                                self._callback("schedules.deleted", entity_id, mutation=True),
-                            ),
-                        ),
-                    ),
-                    back=self._callback("schedules.open", "schedules"),
-                )
-            )
+            # The question an older bot's list drew. No question exists since DEC-169, so a
+            # press on it redraws the list, whose 🗑 buttons delete, and deletes nothing.
+            return _reply_arguments(await self._schedules_reply())
         if action == "schedules.deleted":
             if not self.callbacks.claim_mutation(
                 token,

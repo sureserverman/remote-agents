@@ -36,19 +36,21 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.message import Message
+from textual.notifications import SeverityLevel
 from textual.timer import Timer
 from textual.widgets import Footer, Header, Input, OptionList, Static, TextArea
 from textual.widgets.option_list import Option, OptionDoesNotExist
 
 from remote_agents.adapters.tui.model import _BACK, LaunchSelection
 from remote_agents.adapters.tui.rows import (
+    layout_height,
     limit_rows_lines,
     openable,
     session_contents,
     session_counts_content,
-    stacked_height,
 )
 from remote_agents.adapters.tui.screens.base import (
+    AGE_TICK_SECONDS,
     NEVER_EMPTY,
     ChoiceScreen,
     held_option_id,
@@ -56,11 +58,10 @@ from remote_agents.adapters.tui.screens.base import (
     row_width,
     status_classes,
 )
-from remote_agents.adapters.tui.screens.confirm import HostRemoteControlConfirmModal
 from remote_agents.adapters.tui.screens.feed import FeedRegion
 from remote_agents.adapters.tui.screens.launch import ProfilesScreen, ProjectsScreen
 from remote_agents.adapters.tui.screens.resume import advance_to_resume_profiles
-from remote_agents.adapters.tui.screens.sessions import sessions_title
+from remote_agents.adapters.tui.screens.sessions import session_ages, sessions_title
 from remote_agents.adapters.tui.theme import status_bar_palette
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_TITLE,
@@ -131,6 +132,11 @@ tmux cannot grow, and Enter on it closes the row -- an answer, not silence."""
 LIMITS_TITLE = "Limits"
 
 HOST_REMOTE_CONTROL_KEY = "h"
+
+#: The Settings row `HOST_REMOTE_CONTROL_KEY` opens: Codex Remote Control's, the row that draws
+#: what each direction costs and acts on its press. Defined here, beside the key, because the
+#: Settings screen imports from this module and not the reverse.
+HOST_SETTINGS_ROW = "settings:codex-remote-control"
 
 #: Pairing, on the same screen as the reading it depends on. `P` rather than `p` because
 #: the sessions pane advertises `p` for Projects, and a key the frame names for one subject
@@ -351,6 +357,24 @@ DASHBOARD_HINT = "enter open · d detail · / filter · o order"
 """The dashboard's muted hint row: the keys that mean something on its resting position."""
 
 
+class _RightColumn(Vertical):
+    """The dashboard's right column, which redraws the limits region when its own size changes.
+
+    The region picks its layout from this column's height (R14, `_limits_are_compact`), and
+    the column can change height with no terminal resize: after one, the status line above it
+    still holds the text it was padded to for the old width, wraps to two rows for a layout
+    pass, and only then settles back to one. Deciding once, on the terminal's resize, kept the
+    answer from that pass, so one size drew two layouts depending on the size before it
+    (Stage 3 demo, m3). The redraw changes the panes inside the column, never the column, so
+    it cannot feed back into another resize.
+    """
+
+    def on_resize(self, event: events.Resize) -> None:
+        screen = self.screen
+        if isinstance(screen, DashboardScreen) and screen.showing:
+            screen._draw_limits()
+
+
 class LimitsRegion:
     """The account-wide limits render, shared by the dashboard and the console's own pane.
 
@@ -376,6 +400,9 @@ class LimitsRegion:
     _remote_control_wanted: tuple[tuple[RemoteControlMark, ...], StatusBarPalette] | None = None
     _remote_control_pending = False
     _remote_control_lock: asyncio.Lock | None = None
+    #: The readings the rows were last built from, so their ages can be re-rendered without a
+    #: read (`_tick_limit_ages`); `None` until a read succeeds.
+    _limit_entries: tuple[AgentLimits, ...] | None = None
 
     def _publish_remote_control(self) -> None:
         """Give the bar the readings this pane draws, in the active theme's colours.
@@ -479,7 +506,8 @@ class LimitsRegion:
                         self._agent_profiles(),
                     )
             else:
-                self._limit_rows = limit_rows(entries, self._agent_profiles())
+                self._limit_entries = tuple(entries)
+                self._limit_rows = limit_rows(self._limit_entries, self._agent_profiles())
                 # Only a read that succeeded dates the figures (R5): a reload that raises
                 # leaves the drawn figures and, with them, the time they were read.
                 self._limits_read_at = _read_clock()
@@ -628,6 +656,21 @@ class LimitsRegion:
     #: A row to put the cursor on at the next draw, when the one it was on has gone (a closed
     #: block's line). Consumed by that draw.
     _limits_cursor: str | None = None
+
+    def _tick_limit_ages(self) -> None:
+        """Rebuild the rows from the readings last read, and redraw them if their words changed.
+
+        An opened row says how long ago it was read (`read 8s ago`), and that age is decided in
+        `limit_rows`: built only at the read, once a minute, it stood still while the reading
+        aged. Nothing is read here, so a reading whose source has since failed keeps ageing on
+        screen, which is what it is doing.
+        """
+        if self._limit_entries is None:
+            return
+        rows = limit_rows(self._limit_entries, self._agent_profiles())
+        if rows != self._limit_rows:
+            self._limit_rows = rows
+            self._draw_limits()
 
     def _draw_limits(self) -> None:
         """Draw the rows last read, as the layouts `rows.limit_rows_lines` lays out.
@@ -1026,6 +1069,7 @@ class LimitsPaneScreen(LimitsRegion, ChoiceScreen):
         self.query_one("#limits-pane", OptionList).focus()
         if self._timer is None:
             self._timer = self.set_interval(self._LIMITS_AUTO_REFRESH, self._auto_reload)
+            self.set_interval(AGE_TICK_SECONDS, self._tick_ages)
 
     async def on_reveal(self) -> None:
         await self._reload_limits()
@@ -1033,6 +1077,10 @@ class LimitsPaneScreen(LimitsRegion, ChoiceScreen):
     async def refresh_contents(self) -> None:
         """Ctrl+R re-reads the providers' files, which is the whole of what this pane shows."""
         await self._reload_limits()
+
+    def _tick_ages(self) -> None:
+        if self.showing:
+            self._tick_limit_ages()
 
     async def _auto_reload(self) -> None:
         """The interval's own call, guarded on still being the screen the owner is looking at.
@@ -1075,9 +1123,10 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         # key only means something while the sessions pane holds a highlighted row — the
         # sessions pane's border title advertises it instead, where it is true.
         Binding("d", "session_detail", "Session detail", show=False),
-        # The host toggle, on the screen that draws the line it changes. Hidden for the same
-        # reason `d` is, and labelled from the application's title rather than spelled here:
-        # the two Remote Controls share one vocabulary by identity, not by agreement (DEC-007).
+        # The way to the host toggle: it opens Settings on the Codex row, which says what each
+        # direction costs and acts on its press. Hidden for the same reason `d` is, and
+        # labelled from the application's title rather than spelled here: the two Remote
+        # Controls share one vocabulary by identity, not by agreement (DEC-007).
         Binding(
             HOST_REMOTE_CONTROL_KEY, "host_remote_control", HOST_REMOTE_CONTROL_TITLE, show=False
         ),
@@ -1136,6 +1185,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         self._resumed_before = False
         #: The rows last drawn, so a resize re-measures the columns without a store read.
         self._session_records: tuple[SessionRecord, ...] = ()
+        self._session_ages: tuple[str, ...] = ()
 
     def _describe_projects(self, count: int) -> None:
         """Nothing: the dashboard's status is the sessions' counts (`_draw_session_rows`), and
@@ -1146,13 +1196,44 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
     #: have to re-read the sessions. `None` before the first draw.
     _header_counts: Content | str | None = None
 
+    #: The header exactly as this screen last drew it, and whether the status line still shows
+    #: it. Remembered rather than read back from the line: at a narrow width the counts are cut
+    #: with an ellipsis, so the drawn line never starts with the uncut counts (BL-149).
+    _drawn_header: str | None = None
+    _status_is_header: bool = False
+
+    def set_status(
+        self,
+        text: str | Content,
+        *,
+        severity: SeverityLevel = "information",
+        hint: str | None = None,
+    ) -> None:
+        """Every write to the line, and whether it left the header there.
+
+        Any other sentence -- a refusal, a failure's next step -- takes the line from the
+        header. `awaiting` puts back what was there by its text, so a line that reads exactly
+        as the header was drawn is still the header.
+        """
+        plain = text if isinstance(text, str) else text.plain
+        self._status_is_header = self._drawn_header is not None and plain == self._drawn_header
+        super().set_status(text, severity=severity, hint=hint)
+
+    def _show_header(self, counts: Content | str, *, hint: str | None = None) -> None:
+        """Draw the counts and the Remote Control words, and remember that the line holds them."""
+        self._header_counts = counts
+        header = self._header_content(counts)
+        self._drawn_header = header.plain
+        self.set_status(header, hint=hint)
+
     def _limits_are_compact(self, pane: OptionList, rows: tuple[LimitRow, ...], width: int) -> bool:
-        """R14: whether this region has fewer rows than the stacked layout needs.
+        """R14: whether this region has fewer rows than the layout its width selects needs.
 
         The region's room is what its own CSS caps the pane at (`max-height`, a share of the
         right column), less the pane's border -- not what the pane is drawn at, which
         `_fit_to_content` sets from the very content this decides, so the answer cannot flip
-        between draws. Unknown before the first layout, and then the stacked rows are drawn.
+        between draws. Unknown before the first layout, and then the layout the width selects is
+        drawn.
         The console's own pane never asks: it sizes itself to what it draws.
         """
         cap = pane.styles.max_height
@@ -1163,7 +1244,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         if room.height <= 0:
             return False
         available = int(cap.resolve(room, room)) - pane.gutter.height
-        return available < stacked_height(rows, width)
+        return available < layout_height(rows, width)
 
     def _header_content(self, counts: Content | str) -> Content:
         """R15: the running count, with this machine's Remote Control words beside it.
@@ -1206,21 +1287,15 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
     def _redraw_header(self) -> None:
         """Put the Remote Control words back beside the count, as read now.
 
-        Only while the status line still says the count: any other sentence on it -- a refusal,
-        a failure's next step -- is not this method's to overwrite.
+        Only while the status line still shows the header this screen drew (`_status_is_header`):
+        any other sentence on it -- a refusal, a failure's next step -- is not this method's to
+        overwrite. Not decided by comparing the line with the counts: a cut header never starts
+        with them.
         """
-        found = self.query("#status")
-        if self._header_counts is None or not found:
+        if self._header_counts is None or not self._status_is_header:
             return
-        shown = found.first(Static).content
-        counts = self._header_counts
-        wanted = counts if isinstance(counts, str) else counts.plain
-        if isinstance(shown, str):
-            current = shown
-        else:
-            current = getattr(shown, "plain", str(shown))
-        if current.startswith(wanted):
-            self.set_status(self._header_content(self._header_counts))
+        if self.query("#status"):
+            self._show_header(self._header_counts)
 
     def on_resize(self, event: events.Resize) -> None:
         """Every pane lays its columns out to a measured width; re-measure all four."""
@@ -1249,7 +1324,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
                 with Vertical(id="dashboard-left"):
                     yield Input(placeholder=self.filter_placeholder or "", id="filter")
                     yield OptionList(id="choices", markup=False)
-                with Vertical(id="dashboard-right"):
+                with _RightColumn(id="dashboard-right"):
                     sessions = OptionList(id="sessions-pane", markup=False)
                     # The count and the counts sentence are written in by every draw.
                     sessions.border_title = sessions_title(())
@@ -1357,19 +1432,18 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         """Hand the key to this screen's own pump and return immediately.
 
         **Nothing is awaited here, and that is the whole of DEC-068.** A screen's binding is
-        dispatched from `App._on_key`, so this body runs on the *App's* message-pump task --
-        and the confirmation this key leads to suspends its caller until the owner answers.
-        Suspending here suspends the application: the modal draws and then no key works,
-        quit included. `on_host_remote_control_action` is where the work happens, on this
-        screen's own pump, which is the shape DEC-025 says makes every other confirmation in
-        this tree safe.
+        dispatched from `App._on_key`, so this body runs on the *App's* message-pump task. The
+        key now only opens Settings, but it is still handed on rather than awaited here: a
+        binding body that awaits screen work is the caller DEC-068 forbids, whatever that work
+        is today. `on_host_remote_control_action` is where the work happens, on this screen's
+        own pump.
         """
         self.post_message(HostRemoteControlAction())
 
     async def on_host_remote_control_action(self, message: HostRemoteControlAction) -> None:
         """The screen handler `HostRemoteControlAction` is delivered to."""
         del message
-        await self.confirm_host_remote_control()
+        await self.open_host_remote_control()
 
     def action_host_pair(self) -> None:
         """Hand the pairing key to this screen's own pump, for DEC-068's reason exactly."""
@@ -1430,77 +1504,23 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         """Whether this screen will mint a code for `status`. Same reason as above."""
         return pair_available(status)
 
-    async def confirm_host_remote_control(self) -> None:
-        """Re-read the machine, offer the one open direction, and issue only on a `True`.
+    async def open_host_remote_control(self) -> None:
+        """Open Settings with the cursor on the Codex row; the press that acts is made there.
 
-        Shaped after `SessionDetailScreen.confirm_remote_control` and guarded for the same
-        reasons: the guard is held across the re-read *and* the whole modal, so an Escape
-        landing mid-read cannot pop this screen out from under a question already on its way,
-        and it is released before the call that takes it itself.
+        **The key used to act from here, and it cannot any more** (DEC-169). The toggle
+        restarts the Codex daemon, so running Codex sessions lose the conversation they are in,
+        and DEC-169 puts that warning on the screen that offers the press, before it. This
+        screen has no room for it -- R15 took Remote Control's lines off it, and its bar draws
+        a mark, not words -- so a key acting here would act with nothing on screen saying what
+        it costs. The Settings row draws each direction's caution under it and acts on one
+        press (`SettingsScreen.confirm_codex_remote_control`), so the key takes the owner there.
 
-        **DEC-052 is satisfied by construction rather than by a mitigation.** That decision is
-        about a mutating key acting on whichever row the cursor happens to be on; this key
-        reads no row at all. Its subject is the machine, it is fixed before the question is
-        asked, and the modal names the direction it is asking about.
-
-        **The direction comes from a fresh read, not from the drawn line.** The line is up to
-        one reload old, and a direction taken from it would be a decision made against a
-        reading the owner may have been looking at for a minute. Where the policy opens *two*
-        directions -- ERRORED and UNREACHABLE, the two readings that mean "we do not know" --
-        this refuses in words rather than picking one: choosing a side of a question the
-        policy deliberately declines to answer would be guessing about a machine-wide setting.
-        The refusal names the reading and the remedy, which is the thing an owner pressing a
-        button most needs and the one this line exists to stop withholding.
-
-        The cost of that refusal, stated because it is real: from those two readings the
-        terminal offers no way to re-assert a direction, so an owner whose daemon is wedged
-        fixes it where codex runs rather than from here.
+        A host with no toggle wired keeps a dead key rather than a door onto a row that could
+        do nothing, and a busy surface opens nothing, as before.
         """
         if self.tui.busy or self.services.backend.host_remote_control is None:
-            # A dead-end entry is worse than an absent one: a host that wired no toggle draws
-            # the line saying so and the key does nothing, rather than opening a question
-            # nothing could answer.
             return
-        async with self.holding_the_guard():
-            await self._reload_host_remote_control()
-            if not self.showing:
-                return
-            self._draw_limits()
-            status = self._host_status
-            directions = self.host_directions_offered(status)
-            if not directions:
-                return
-            chosen = directions[0]
-            if len(directions) > 1:
-                # The policy declined to say which way the host is set, so this asks rather
-                # than guessing -- and rather than refusing, which is what it used to do. The
-                # bot renders both directions as buttons, and a surface offering a smaller
-                # set than its sibling is exactly the drift DEC-007's parity contract exists
-                # to catch. It caught this one.
-                remedy = _HOST_AMBIGUOUS_REMEDY.get(status.connection, "") if status else ""
-                if remedy:
-                    self.announce(
-                        f"{host_remote_control_line(status)}. {remedy}".strip(),
-                        severity="warning",
-                    )
-                explanation = (
-                    _HOST_CONNECTION_EXPLANATIONS.get(status.connection, "") if status else ""
-                )
-                picked = await self.tui.ask_for_host_direction(directions, explanation)
-                if picked is None:
-                    return
-                chosen = picked
-            try:
-                confirmed = await self.tui.ask_to_confirm(
-                    HostRemoteControlConfirmModal.for_direction(chosen)
-                )
-            except Exception as error:
-                _LOG.exception("the host Remote Control confirmation could not be shown")
-                self.announce(f"The confirmation could not be shown: {error} Nothing was changed.")
-                return
-            if not confirmed:
-                return
-        await self.tui.set_host_remote_control(chosen, self)
+        await self.tui.show_settings(at_row=HOST_SETTINGS_ROW)
 
     async def populate(self) -> None:
         await super().populate()
@@ -1519,6 +1539,8 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         # unreached, so the ten-second repaint never started at all and the pane sat frozen at
         # its first snapshot for the life of the process, with no error anywhere.
         self._sessions_timer = self.set_interval(_SESSIONS_AUTO_REFRESH, self._auto_reload_sessions)
+        # The ages the three regions draw keep time between those reads (AGE_TICK_SECONDS).
+        self.set_interval(AGE_TICK_SECONDS, self._tick_ages)
         # And follow the store, which is what the interval above is now a fallback *to*. The
         # dashboard's pane has the same problem the dedicated list had and the same fix: a row
         # another process wrote was invisible until the next tick.
@@ -1646,6 +1668,26 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         self._draw_session_rows(records)
         return records
 
+    async def refresh_contents(self) -> None:
+        """F5 re-reads every region this screen shows: the catalogue, then the sessions, which
+        carry the limits and the feed along on their one cadence (`_reload_sessions_pane`).
+
+        Inherited from the projects list until the Stage 3 demo, so a key the README says
+        "re-reads whatever the screen shows" re-read one region of four, and a new limits
+        reading waited for the next minute.
+        """
+        await super().refresh_contents()
+        await self._reload_sessions_pane()
+
+    def _tick_ages(self) -> None:
+        """Re-render each region's ages from what it last read; each redraws only on a change."""
+        if not self.showing:
+            return
+        if session_ages(self._session_records) != self._session_ages:
+            self._draw_session_rows(self._session_records)
+        self._tick_limit_ages()
+        self.redraw_feed()
+
     def _draw_session_rows(self, records: tuple[SessionRecord, ...]) -> None:
         """Draw the rows alone, without re-reading the other two panes.
 
@@ -1655,6 +1697,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         one-read-at-mount check.
         """
         self._session_records = records
+        self._session_ages = session_ages(records)
         pane = self.query_one("#sessions-pane", OptionList)
         held_id = held_option_id(pane)
         # Measured before the clear, and it is the difference between "the row the owner was
@@ -1671,14 +1714,12 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         pane.border_title = sessions_title(records)
         if not records:
             pane.add_option(Option(_NO_SESSIONS, id="empty", disabled=True))
-            self._header_counts = _NO_SESSIONS
-            self.set_status(self._header_content(_NO_SESSIONS), hint=DASHBOARD_HINT)
+            self._show_header(_NO_SESSIONS, hint=DASHBOARD_HINT)
             return
         # The status is the counts and the hint is the keymap, both written here because the
         # sessions are what the counts describe and this is the one place they are drawn from
         # (one read, never two).
-        self._header_counts = session_counts_content(records)
-        self.set_status(self._header_content(self._header_counts), hint=DASHBOARD_HINT)
+        self._show_header(session_counts_content(records), hint=DASHBOARD_HINT)
         parts = [self.tui.row_parts(record) for record in records]
         contents = session_contents(parts, row_width(pane) or None)
         for record, content in zip(records, contents, strict=True):

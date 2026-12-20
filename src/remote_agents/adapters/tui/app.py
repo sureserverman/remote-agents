@@ -89,6 +89,7 @@ from remote_agents.application.host_remote_control import (
     HostRemoteControlCommand,
     PairCommand,
     PairingAction,
+    PairingProposal,
 )
 from remote_agents.application.permission_apply import permissions_notice
 from remote_agents.application.profiles import ProfileAvailability
@@ -97,6 +98,7 @@ from remote_agents.application.project_catalog import (
     last_used_by_project,
     order_alphabetically,
     rank_by_recent_use,
+    registry_problem,
 )
 from remote_agents.application.resume_flow import RESUME_PANE_UNAVAILABLE_MESSAGE
 from remote_agents.application.services import FreshCleanupRequired
@@ -108,6 +110,7 @@ from remote_agents.application.session_actions import (
     explain_state,
     remote_control_available,
     remote_control_refusal,
+    remote_control_result,
 )
 from remote_agents.application.session_folders import (
     FOLDER_UNAVAILABLE_SENTENCE,
@@ -972,6 +975,12 @@ class RemoteAgentsTui(App[AttachRequest | None]):
     @property
     def catalogue(self) -> tuple[CatalogProject, ...]:
         return self._catalogue
+
+    @property
+    def registry_problem(self) -> str | None:
+        """Why the project registry could not be read at its last read, in words, or None."""
+        read = self._services.backend.registry_error
+        return registry_problem(read() if read is not None else None)
 
     @property
     def project_order(self) -> str:
@@ -2028,7 +2037,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             return
         await self.switch_flow(SessionsScreen())
 
-    async def show_settings(self) -> None:
+    async def show_settings(self, *, at_row: str | None = None) -> None:
         """Open -- or leave alone -- the Settings position.
 
         **Pushed rather than switched**, unlike the three flow jumps `switch_flow` serves: those
@@ -2042,10 +2051,12 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         grow the stack by one screen every time, and the owner would need two escapes to leave
         a position they visited once. Nothing is re-read here -- `ctrl+r` is the key that means
         that, and this screen declares `can_refresh`.
+
+        `at_row` is the row the cursor first rests on, for a key that leads to one row.
         """
         if isinstance(self.screen, SettingsScreen):
             return
-        await self.push_screen(SettingsScreen())
+        await self.push_screen(SettingsScreen(at_row=at_row))
 
     async def show_detail(self, session_value: str, opening_action: str | None = None) -> None:
         """Open — or redraw — the detail for one session, optionally performing one action.
@@ -2212,9 +2223,16 @@ class RemoteAgentsTui(App[AttachRequest | None]):
     # every one of them.
 
     async def set_remote_control(
-        self, session_value: str, desired: RemoteControlState, screen: ChoiceScreen
+        self,
+        session_value: str,
+        desired: RemoteControlState,
+        screen: ChoiceScreen,
+        found: tuple[RemoteControlState, RemoteControlState | None] | None = None,
     ) -> None:
         """Change one session's control mode, after re-reading and re-checking the policy.
+
+        `found` is what the press went on -- the live reading and the saved state -- so the
+        result can say it (`remote_control_result`); the press asks nothing first (DEC-169).
 
         This *used* to open without `if self.busy: return`, and the docstring here explained
         why: what refused a
@@ -2284,7 +2302,11 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             # The session's own name is dropped from this line because the header carries it
             # now — that is what the breadcrumb is for, and repeating it here is what made
             # this a two-line message in a one-line region.
-            screen.set_status(f"Remote Control: {state.value}")
+            screen.set_status(
+                f"Remote Control: {state.value}"
+                if found is None
+                else remote_control_result(*found, state)
+            )
         finally:
             self._busy = False
 
@@ -2295,15 +2317,24 @@ class RemoteAgentsTui(App[AttachRequest | None]):
 
         Beside `ask_to_confirm` and awaited the same way, because it has the same hazard:
         the caller is a screen handler on its own pump (DEC-068), never a binding body.
+
+        **Through `_ask`, as its OpenCode sibling is.** A bare `push_screen_wait` here drew
+        the chooser and then raised `NoActiveWorker` (a handler is not a worker), so the row
+        the owner chose acted on nothing. A cancelled worker is no choice.
         """
-        return await self.push_screen_wait(HostRemoteControlDirectionModal(directions, explanation))
+        try:
+            return await self._ask(HostRemoteControlDirectionModal(directions, explanation)).wait()
+        except WorkerCancelled:
+            return None
+        except WorkerFailed as failure:
+            raise failure.error from None
 
     async def ask_for_opencode_pairing_action(
-        self, reading: PairingReading, actions: tuple[PairingAction, ...]
+        self, reading: PairingReading, proposals: tuple[PairingProposal, ...]
     ) -> PairingAction | None:
-        """Ask which OpenCode pairing action; guarded actions confirm separately afterwards."""
+        """Ask which OpenCode pairing action; the chosen one acts with no question (DEC-169)."""
         try:
-            return await self._ask(OpenCodePairingActionModal(reading, actions)).wait()
+            return await self._ask(OpenCodePairingActionModal(reading, proposals)).wait()
         except WorkerCancelled:
             return None
         except WorkerFailed as failure:
@@ -2361,22 +2392,30 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             return
         finally:
             self.set_busy(False)
-        await self.push_screen_wait(HostPairingCodeModal(code))
+        # Through `_ask`, for the reason `ask_for_host_direction` gives: a bare
+        # `push_screen_wait` drew the code and then raised out of the handler.
+        try:
+            await self._ask(HostPairingCodeModal(code)).wait()
+        except WorkerCancelled:
+            return
+        except WorkerFailed as failure:
+            raise failure.error from None
 
     async def set_host_remote_control(
         self, desired: RemoteControlState, screen: DashboardScreen | SettingsScreen
     ) -> None:
         """Flip **this machine's** host Remote Control once, for one owner press.
 
-        **Two positions reach this and neither owns the command**, which is the reason the
-        annotation names both rather than being loosened to `ChoiceScreen`: the dashboard's `h`
-        key and the Settings screen's Codex row are two entry points to one toggle, and what
-        they have in common is not "being a screen" but declaring `show_host_remote_control` --
-        the one write path each of them offers for a reading it did not read itself.
+        **Two positions are named and one reaches this**, and neither owns the command: the
+        Settings screen's Codex row presses it, and the dashboard's `h` key opens that row
+        rather than acting, since the row is where what each direction costs is drawn before
+        the press (DEC-169). The annotation keeps naming both rather than being loosened to
+        `ChoiceScreen`: what they have in common is not "being a screen" but declaring
+        `show_host_remote_control` -- the one write path for a reading neither read itself.
 
         The sibling above re-reads a record and re-checks a policy against it. There is no
         record here — the subject is the host — so what stands in for that mitigation is the
-        re-read `confirm_host_remote_control` makes immediately before asking, and the
+        re-read `confirm_codex_remote_control` makes immediately before acting, and the
         service's own fail-closed contract underneath: a boundary that will not answer comes
         back as a *reading* rather than as a traceback, so a failed toggle still leaves the
         line saying something true.
@@ -2384,9 +2423,9 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         **A fresh idempotency key per press, minted here rather than carried in.** A press
         that ends in an UNREACHABLE reading has still burned its key — `set_state`'s docstring
         says so — and a key reused across two presses would have the second refused as
-        "already handled" for something that demonstrably did not happen. Reachable only
-        after the modal answered `True`, which is what makes "one command per deliberate
-        press" a property rather than a hope.
+        "already handled" for something that demonstrably did not happen. Reachable once per
+        press (DEC-169: no question stands before it), and the busy guard below is what makes
+        "one command per deliberate press" a property rather than a hope.
 
         The busy guard is taken here rather than at the caller, for the reason
         `set_remote_control`'s docstring records paying for twice: a rule every *entry* has to

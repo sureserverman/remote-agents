@@ -16,7 +16,10 @@ import pytest
 
 from remote_agents.application.provider_settings import next_choice
 
-#: What v0.84.2 drew, copied from `git show v0.84.2:src/remote_agents/application/limits_source.py`.
+#: What the owner sees since DEC-169 (2026-12-18). The words were v0.84.2's, copied from
+#: `git show v0.84.2:src/remote_agents/application/limits_source.py`, until no switch asked
+#: first: the questions went, and the two on labels took what they said -- the read, the call,
+#: and for Cursor the Grok step (DEC-160) and for OpenCode the withheld state.
 _V0842 = {
     "claude": {
         "title": "Claude limits source",
@@ -25,49 +28,35 @@ _V0842 = {
             "usage-api": "usage API (reads your Claude credential, calls Anthropic)",
         },
         "cycle": ("status-line", "usage-api"),
-        "confirm": (None, None, None),
         "config": ("claude_limits_source", "status-line"),
     },
     "cursor-agent": {
         "title": "Cursor limits",
-        "labels": {"off": "off", "usage-api": "on (reads your Cursor login, calls Cursor)"},
+        "labels": {
+            "off": "off",
+            "usage-api": "on (reads your Cursor login, calls Cursor; then Grok's usage command)",
+        },
         "cycle": ("off", "usage-api"),
-        "confirm": (
-            "usage-api",
-            "Turn on Cursor limits?\n"
-            "This service will read the login token the Cursor CLI keeps on this machine and "
-            "send it to Cursor's server to ask for your usage, at most once a minute from each "
-            "surface. It never changes or refreshes that token. Once that login is unusable, "
-            "it runs `cursor-agent --version`, and if that is Grok, `cursor-agent usage "
-            "--json`, which uses and may renew Grok's own login. Nothing is read or sent while "
-            "this is off.",
-            "Yes, turn on Cursor limits",
-        ),
         "config": ("cursor_limits_source", "off"),
     },
     "opencode": {
         "title": "OpenCode limits",
         "labels": {
             "off": "off",
-            "usage-api": "on (unqualified: no measured sample; limits stay withheld)",
+            "usage-api": (
+                "on (reads the OpenCode service, which calls opencode.ai; unqualified, so withheld)"
+            ),
+            # Added in 0.86.0 (DEC-170, BL-168): OpenCode's third value.
+            "ollama-cloud": "Ollama Cloud (reads the Ollama key OpenCode stores, calls ollama.com)",
         },
-        "cycle": ("off", "usage-api"),
-        "confirm": (
-            "usage-api",
-            "Turn on OpenCode limits?\n"
-            "The OpenCode metered shape has no authorized measured sample yet, so readings "
-            "remain unqualified and are withheld from normal decisions. Once qualified, this "
-            "service would ask the running OpenCode shared service for your OpenCode Go "
-            "allowance and Console budgets, at most once a minute from each surface. That "
-            "OpenCode service uses the Console workspace login it already holds and contacts "
-            "opencode.ai. This service never reads or copies that login, never starts the "
-            "shared service, and changes no OpenCode setting. Nothing is read or sent while "
-            "this is off.",
-            "Yes, turn on OpenCode limits",
-        ),
+        "cycle": ("off", "usage-api", "ollama-cloud"),
         "config": ("opencode_limits_source", "off"),
     },
 }
+
+#: The values a `[limits]` switch uses for "read an account and call out" -- the config's
+#: closed sets document them so (`config.CLAUDE_LIMITS_SOURCES` and its siblings).
+_OUTBOUND = frozenset({"usage-api", "ollama-cloud"})
 
 
 def _declared() -> dict[str, object]:
@@ -83,13 +72,12 @@ def test_the_switches_declared_are_the_three_v0842_had() -> None:
 
 @pytest.mark.parametrize("profile", list(_V0842))
 def test_each_vertical_declares_the_words_v0842_showed(profile: str) -> None:
-    """Red if a title, label, cycle, question or config key drifts from what the owner saw."""
+    """Red if a title, label, cycle or config key drifts from what the owner sees."""
     spec, was = _declared()[profile], _V0842[profile]
 
     assert spec.title == was["title"]
     assert dict(spec.labels) == was["labels"]
     assert spec.cycle == was["cycle"]
-    assert (spec.confirm_value, spec.confirm_question, spec.confirm_label) == was["confirm"]
     assert (spec.config_key, spec.default) == was["config"]
 
 
@@ -124,10 +112,16 @@ def test_the_claude_api_label_says_what_it_costs() -> None:
 
 
 @pytest.mark.parametrize("profile", list(_V0842))
-def test_one_press_reaches_the_other_value_and_a_second_returns(profile: str) -> None:
-    first, second = _declared()[profile].cycle
-    assert next_choice(_declared()[profile].cycle, first) == second
-    assert next_choice(_declared()[profile].cycle, second) == first
+def test_each_press_reaches_the_next_value_and_the_last_returns_to_the_first(
+    profile: str,
+) -> None:
+    cycle = _declared()[profile].cycle
+    for here, there in zip(cycle, (*cycle[1:], cycle[0]), strict=True):
+        assert next_choice(cycle, here) == there
+
+
+def test_the_press_after_ollama_cloud_is_off() -> None:
+    assert next_choice(_declared()["opencode"].cycle, "ollama-cloud") == "off"
 
 
 @pytest.mark.parametrize("profile", list(_V0842))
@@ -138,3 +132,25 @@ def test_advancing_from_an_unknown_value_lands_on_the_default(profile: str) -> N
 
     assert next_choice(spec.cycle, "carrier-pigeon") == spec.default
     assert next_choice(spec.cycle, "") == spec.default
+
+
+@pytest.mark.parametrize("profile", list(_V0842))
+def test_a_value_that_reads_a_login_or_calls_out_says_so_in_its_label(profile: str) -> None:
+    """No switch asks first (DEC-169), so the label is where the owner learns, before the
+    press, what the value reads and where it calls. Read off every declared spec, so a new
+    switch whose outbound value is labelled "on" alone fails here."""
+    spec = _declared()[profile]
+
+    for value in spec.cycle:
+        label = spec.labels[value]
+        if value in _OUTBOUND:
+            assert "reads" in label, f"{spec.title} {value!r} names no read: {label!r}"
+            assert "calls" in label, f"{spec.title} {value!r} names no call: {label!r}"
+        else:
+            assert "reads" not in label and "calls" not in label, label
+
+
+def test_cursor_s_on_label_names_the_grok_step() -> None:
+    """DEC-160 as amended by DEC-169: once the Cursor login is unusable, the service runs
+    Grok's own `usage` command, and the label says so before the press."""
+    assert "Grok" in _declared()["cursor-agent"].labels["usage-api"]

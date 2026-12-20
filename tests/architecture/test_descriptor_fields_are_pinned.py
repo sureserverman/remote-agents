@@ -90,6 +90,10 @@ import typing
 #: (Task 4.2), which grew the capability half: `confirm_resume` asks whether the agent still
 #: holds a conversation for a folder before a restart resume launches it. Only Grok needs it:
 #: an unknown id opens its session picker, and it reopens an id in its own recorded folder.
+#: It moved 23 -> 24 on 2026-12-20 by the plan `2026-12-18-backlog-sweep-sub-03-grok-plan.md`
+#: (Task 1.1, BL-154), which grew the capability half: `programs` declares the programs a
+#: profile's alias may run when it runs more than one, so shared code stops naming
+#: `cursor-agent` and Grok. A real `None`: a profile whose alias runs one program.
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
@@ -110,6 +114,7 @@ _CAPABILITY_FIELDS = (
     "runtime",
     "limits_source",
     "remote_control_default",
+    "programs",
 )
 _RESERVATION_FIELDS = ("reserved_keys",)
 _FLAG_FIELDS = ("note_rollover",)

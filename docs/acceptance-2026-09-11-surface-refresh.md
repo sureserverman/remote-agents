@@ -257,7 +257,7 @@ say and why they were wrong:
 | `session_actions.py` `remote_control_reading` | "the attempt answers UNKNOWN **having typed nothing**" — it types, and enables |
 | `session_actions.py` `remote_control_target` | "`TmuxTerminal.remote_control` has **always refused** that direction from an UNKNOWN reading" — that refusal was deleted in this same stage, deliberately |
 | `tui/screens/confirm.py` module docstring | "the direction is chosen on the session detail now" — reversed by the class 20 lines below |
-| `tui/screens/confirm.py` `HostRemoteControlConfirmModal` | "`HOST_REMOTE_CONTROL_LABELS` **is** the pane toggle's table by identity" — the alias was broken in this same stage |
+| `tui/screens/confirm.py`, the host Remote Control confirmation (removed 2026-12-18, DEC-169) | "`HOST_REMOTE_CONTROL_LABELS` **is** the pane toggle's table by identity" — the alias was broken in this same stage |
 | `tui/screens/sessions.py` `action_row_remote_control` | "answers Enable, Disable, or *both* … where it offers two, the key opens the detail" — it offers one or none |
 
 The bot's `_REMOTE_CONTROL_QUESTIONS` also re-encoded the reading→direction mapping that

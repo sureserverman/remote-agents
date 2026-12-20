@@ -19,7 +19,8 @@ from pathlib import Path
 import pytest
 
 from remote_agents.adapters.agents.cursor import descriptor
-from remote_agents.config import read_cursor_limits_source
+from remote_agents.adapters.agents.cursor.limits_source import LIMITS_SOURCE
+from remote_agents.composition.limits_source import limits_switch_from_config
 
 _AUTH = Path.home() / ".config" / "cursor" / "auth.json"
 
@@ -43,7 +44,7 @@ def test_cursor_answers_one_month_in_two_pools_with_a_cycle_end_ahead(
         pytest.skip(f"BLOCKED: no Cursor login at {_AUTH}; sign in with `cursor-agent login`")
     config = tmp_path / "config.toml"
     config.write_text('[limits]\ncursor_limits_source = "usage-api"\n', encoding="utf-8")
-    reader = descriptor(limits_switch=lambda: read_cursor_limits_source(config)).usage
+    reader = descriptor(limits_switch=limits_switch_from_config(config)(LIMITS_SOURCE)).usage
 
     with caplog.at_level(logging.DEBUG):
         answer = reader.limits()

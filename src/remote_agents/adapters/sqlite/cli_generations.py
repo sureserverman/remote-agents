@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 
-from remote_agents.domain.cli_generation import CliGeneration, GenerationSource
+from remote_agents.domain.cli_generation import CliGeneration, GenerationSource, declared_programs
 from remote_agents.domain.models import SessionId
 
 _LOG = logging.getLogger(__name__)
@@ -32,7 +32,7 @@ class SQLiteCliGenerations:
                 " SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE session_id = ?)",
                 (
                     str(session_id),
-                    CliGeneration(generation).value,
+                    str(generation),
                     GenerationSource(source).value,
                     str(session_id),
                 ),
@@ -41,22 +41,23 @@ class SQLiteCliGenerations:
 
     async def generation_of(self, session_id: SessionId) -> CliGeneration | None:
         row = self._connection.execute(
-            "SELECT generation FROM session_cli_generations WHERE session_id = ?",
+            "SELECT g.generation, s.profile_id FROM session_cli_generations g"
+            " JOIN sessions s ON s.session_id = g.session_id WHERE g.session_id = ?",
             (str(session_id),),
         ).fetchone()
-        return None if row is None else generation_from_row(row[0])
+        return None if row is None else generation_from_row(row[0], row[1])
 
 
-def generation_from_row(value: str | None) -> CliGeneration | None:
-    """A stored value, or None for no row and for one this build does not know.
+def generation_from_row(value: str | None, profile_id: str) -> CliGeneration | None:
+    """A stored value, or None for no row and for one the session's profile does not declare.
 
-    Unknown is a downgrade or a hand edit. It reads as unverified, the conservative branch,
-    rather than raising and costing every other session on the page.
+    Unknown is a downgrade or a hand edit -- a reading on a profile that runs one program, or a
+    program another profile declares. It reads as unverified, the conservative branch, rather
+    than raising and costing every other session on the page.
     """
     if value is None:
         return None
-    try:
-        return CliGeneration(value)
-    except ValueError:
-        _LOG.warning("a session has a cli generation this build does not know")
+    if not declared_programs().knows(profile_id, value):
+        _LOG.warning("a session has a cli generation its profile does not declare")
         return None
+    return CliGeneration(value)

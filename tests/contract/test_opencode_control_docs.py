@@ -12,8 +12,6 @@ import re
 from pathlib import Path
 
 from limits_words import (
-    OPENCODE_LIMITS_CONFIRM_LABEL,
-    OPENCODE_LIMITS_CONFIRM_QUESTION,
     OPENCODE_LIMITS_SOURCE_LABELS,
     OPENCODE_LIMITS_SOURCE_TITLE,
 )
@@ -23,7 +21,7 @@ from remote_agents.bootstrap import _OPENCODE_PLUGIN_LINES
 from remote_agents.config import (
     DEFAULT_OPENCODE_LIMITS_SOURCE,
     OPENCODE_LIMITS_SOURCES,
-    read_opencode_limits_source,
+    read_limits_choice,
 )
 from remote_agents.ports.host_pairing import REMOTE_EXPOSURE_QUALIFIED
 
@@ -88,6 +86,12 @@ def test_every_opencode_workflow_states_its_failure_retention_and_ownership_boun
     for workflow_id, block in blocks.items():
         for heading in required:
             assert heading in block, f"{workflow_id} is missing {heading!r}"
+    # The two flows DEC-169 took the question out of say so in that field, rather than
+    # describing a confirmation the product no longer asks: pairing (WF-OC-004) and the
+    # limits switch (WF-OC-005).
+    for workflow_id in ("WF-OC-004", "WF-OC-005"):
+        field = blocks[workflow_id].split("- **Confirmation", 1)[1].split("\n- **", 1)[0]
+        assert "DEC-169" in field, f"{workflow_id}'s Confirmation field predates DEC-169"
 
 
 def test_documented_doctor_install_and_limit_commands_match_the_real_sources() -> None:
@@ -112,25 +116,36 @@ def test_documented_doctor_install_and_limit_commands_match_the_real_sources() -
     assert "not ours" in docs["runbook"] or _OPENCODE_PLUGIN_LINES["not_ours"] in docs["runbook"]
     assert "not ours" in docs["workflow"] or _OPENCODE_PLUGIN_LINES["not_ours"] in docs["workflow"]
 
-    assert OPENCODE_LIMITS_SOURCES == ("off", "usage-api")
+    assert OPENCODE_LIMITS_SOURCES == ("off", "usage-api", "ollama-cloud")
     assert DEFAULT_OPENCODE_LIMITS_SOURCE == "off"
     assert "`off`" in docs["workflow"] and "`usage-api`" in docs["workflow"]
     assert "limits.opencode_limits_source" in docs["workflow"]
-    assert "closed set `off` or `usage-api`" in docs["workflow"]
+    assert "closed set `off`, `usage-api` or `ollama-cloud`" in docs["workflow"]
     assert "`limits.opencode_limits_source`" in docs["compatibility"]
     assert OPENCODE_LIMITS_SOURCE_TITLE in docs["runbook"]
     assert OPENCODE_LIMITS_SOURCE_TITLE in docs["workflow"]
     assert OPENCODE_LIMITS_SOURCE_LABELS["off"] == "off"
     assert "unqualified" in OPENCODE_LIMITS_SOURCE_LABELS["usage-api"]
-    assert OPENCODE_LIMITS_CONFIRM_LABEL == "Yes, turn on OpenCode limits"
-    assert OPENCODE_LIMITS_CONFIRM_QUESTION.startswith("Turn on OpenCode limits?")
+    # No question asks before it (DEC-169): the on label names the read and the call, and the
+    # workflow quotes that label as it is.
+    assert "reads" in OPENCODE_LIMITS_SOURCE_LABELS["usage-api"]
+    assert "opencode.ai" in OPENCODE_LIMITS_SOURCE_LABELS["usage-api"]
+    assert OPENCODE_LIMITS_SOURCE_LABELS["usage-api"] in " ".join(docs["workflow"].split())
     assert "unqualified" in docs["workflow"].lower()
     assert "blocked" in docs["workflow"].lower()
     # The switch is a real config key read from the file and is off by default.
     assert "opencode_limits_source" in (_ROOT / "src" / "remote_agents" / "config.py").read_text(
         encoding="utf-8"
     )
-    assert read_opencode_limits_source(_ROOT / "pyproject.toml") == "off"
+    assert (
+        read_limits_choice(
+            _ROOT / "pyproject.toml",
+            "opencode_limits_source",
+            OPENCODE_LIMITS_SOURCES,
+            DEFAULT_OPENCODE_LIMITS_SOURCE,
+        )
+        == "off"
+    )
 
 
 def test_documented_generation_claims_match_the_provider_rule() -> None:
@@ -203,7 +218,7 @@ def test_documented_safe_refusal_paths_and_never_run_commands_are_pinned() -> No
         "never runs `opencode service set password",
         "never starts a disabled service",
         "never overrides a foreign listener",
-        "never runs `opencode pair --remote --yes` without a fresh confirmation",
+        "never runs `opencode pair --remote --yes` without an owner press",
         "never starts the shared service",
         "never reads or copies the console",
     ):
@@ -257,3 +272,43 @@ def test_plugin_reinstall_session_handling_and_rollback_are_documented() -> None
     assert "with the older version" in compatibility
     assert "opencode_plugin" in compatibility
     assert "out of date (run remote-agents install-agent-hooks)" in compatibility
+
+
+def _wf_oc_005() -> str:
+    text = _OPENCODE.read_text(encoding="utf-8")
+    start = text.index("## WF-OC-005 — ")
+    end = text.index("\n## WF-", start + 1)
+    return _flat(text[start:end])
+
+
+def test_the_third_value_says_what_it_sends_where_and_what_it_never_does() -> None:
+    """DEC-170: WF-OC-005 names what `ollama-cloud` reads, the one host it calls, that the key
+    is read in place and never copied, and that no stop is inferred from its reading."""
+    from remote_agents.adapters.agents.opencode.ollama_usage import OLLAMA_CLOUD_DESCRIPTION
+
+    workflow = _wf_oc_005()
+
+    assert "`ollama-cloud`" in workflow
+    assert OPENCODE_LIMITS_SOURCE_LABELS["ollama-cloud"] in workflow
+    assert "`~/.local/share/opencode/auth.json`" in workflow
+    assert "`https://ollama.com/api/balance`" in workflow
+    assert "never copied" in workflow
+    assert "at most once a minute" in workflow
+    assert "no stop" in workflow.lower() and "ollama" in workflow.lower()
+    assert "DEC-170" in workflow
+    # The doctor's sentence for the value is the one the vertical declares.
+    assert OLLAMA_CLOUD_DESCRIPTION in _flat(_RUNBOOK.read_text(encoding="utf-8"))
+
+
+def test_the_runbook_names_the_third_value_how_to_turn_it_off_and_the_rollback_step() -> None:
+    """Older versions refuse `ollama-cloud` at `load_config`, so a rollback below 0.86.0 with
+    it set would leave the service unable to start; the runbook says so, as does WF-OC-005."""
+    runbook = _flat(_RUNBOOK.read_text(encoding="utf-8"))
+    workflow = _wf_oc_005()
+    compatibility = _flat(_COMPATIBILITY.read_text(encoding="utf-8"))
+
+    assert "`ollama-cloud`" in runbook
+    assert "turn it off" in runbook.lower()
+    for text in (runbook, workflow, compatibility):
+        assert "below 0.86.0" in text, text[:80]
+        assert "`ollama-cloud`" in text

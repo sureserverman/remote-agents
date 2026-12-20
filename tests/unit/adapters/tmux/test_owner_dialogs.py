@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+from cursor_generation import legacy_cursor
+
 from remote_agents.adapters.agents.registry import (
     profile_composers,
     profile_trust_dialogs,
@@ -48,6 +50,7 @@ def _terminal(pane: PromptPane) -> TmuxTerminal:
         composers=profile_composers(),
         trust_dialogs=profile_trust_dialogs(),
         waits=TerminalWaits(trust_answer=0.0, trust_cursor=0.05, trust_hold=0.0, decline=0.05),
+        generation_of=legacy_cursor,
     )
 
 

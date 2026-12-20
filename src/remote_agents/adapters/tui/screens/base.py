@@ -77,6 +77,13 @@ _LIST_KEY_ACTIONS = frozenset({"list_down", "list_up", "list_first", "list_last"
 #: silence and the exhaustiveness check would pass over it.
 NEVER_EMPTY = "\x00never-empty"
 
+#: How often a pane re-renders the ages it drew, from what it last read. An age under a minute
+#: reads in seconds (BL-149), and the panes re-read their sources once a minute (the feed every
+#: ten seconds), so an age rendered only at the read stood still on screen while it grew wrong:
+#: `read 8s ago` for a whole minute. The tick reads nothing, and a pane redraws on it only when an
+#: age's words changed.
+AGE_TICK_SECONDS = 1.0
+
 
 def held_option_id(pane: OptionList) -> str | None:
     """Which row the cursor is on right now, or None if it is on nothing.

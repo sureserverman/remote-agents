@@ -159,13 +159,14 @@ async def test_controls_keep_the_neighbor_alive_through_a_guarded_replacement(tm
         ).display.custom_label == "Work in progress"
         await bot.text(chat.message_update("Sessions"), None)
         await press("Demo · Codex · regular · #1")
-        await press("Fresh session…")
-        confirmation = board().text
-        assert str(folder) in confirmation and "ermissions" in confirmation
+        # One press acts (DEC-169): the card's button replaces, and its result names the
+        # folder and the permissions the question used to show.
         flag.touch()
-        confirm = _button(board(), "Replace session")
+        confirm = _button(board(), "Fresh session")
         await bot.callback(chat.press(confirm), None)
-        assert "4 hooks are new or changed" in board().text
+        result = board().text
+        assert str(folder) in result and "ermissions" in result
+        assert "4 hooks are new or changed" in result
         records = await service.list_sessions()
         assert len(records) == 3 and all(r.state is SessionState.RUNNING for r in records)
         successor = next(

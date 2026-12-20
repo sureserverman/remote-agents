@@ -1,0 +1,36 @@
+
+
+
+
+
+
+
+
+
+
+                                  Search commands                                  esc
+
+                                  Suggested
+                              ┃   Switch model                                ctrl+x m
+                                  Connect an integration
+                                  Open settings
+
+                                  VCS
+                                  Open diff viewer
+                       ┃
+                       ┃  Ask     System
+                       ┃          Usage statistics
+                       ┃  Buil    Plugins
+                       ╹▀▀▀▀▀▀    Show release highlights                                 ▀▀▀▀▀▀▀▀
+                       /workspace                                                            commands
+
+
+
+
+
+
+
+
+
+                                                                                                                 2.6.4
+

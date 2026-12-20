@@ -21,6 +21,7 @@ from remote_agents.adapters.tmux.composer import (
     PaneState,
     classify,
     composer_draft,
+    enter_refusal,
     in_shell_mode,
     shell_line_refusal,
     turn_ended,
@@ -34,6 +35,11 @@ _PROFILE = {"claude": "claude", "codex": "codex", "opencode": "opencode", "curso
 #: Captures whose composer is buried under a command menu drawn below it. They are not idle, and
 #: the classifier cannot read a draft out of them either, so UNKNOWN is the honest answer.
 _MENU_OVER_COMPOSER = {"codex/composed_slash", "cursor/composed_space_slash"}
+
+#: OpenCode draws its slash menu as a boxed overlay above the composer, like its other overlays,
+#: so it reads as a dialog (BL-166). Before, this capture read COMPOSING with the whole menu taken
+#: as its draft, and `Enter` was already refused (`draft_not_seen`).
+_MENU_AS_DIALOG = {"opencode/composed_slash"}
 
 #: Shell mode (`!`) is not the prompt composer -- anything submitted there runs as a command --
 #: so its composer is deliberately not matched and the screen reads UNKNOWN (Stage 2 gate).
@@ -66,6 +72,8 @@ def _captures() -> list[tuple[str, str]]:
 def _expected(agent: str, name: str) -> PaneState:
     if f"{agent}/{name}" in _MENU_OVER_COMPOSER | _SHELL_MODE:
         return PaneState.UNKNOWN
+    if f"{agent}/{name}" in _MENU_AS_DIALOG:
+        return PaneState.DIALOG
     for prefix, state in (
         ("idle", PaneState.IDLE),
         ("busy", PaneState.BUSY),
@@ -707,6 +715,37 @@ def test_opencode_rows_under_the_box_are_not_ignored_without_its_footer_row() ->
     assert classify(unanchored, _descriptor("opencode")) is not PaneState.IDLE
 
 
+def test_opencode_reads_the_real_draft_under_a_box_quoted_just_above_it() -> None:
+    """BL-166 (3): the short tail reaches the screen's end within four rows, so a box quoted
+    right above a compact composer used to match first and hand back the quoted draft."""
+    screen = (_PANES / "opencode" / "composed_quoted_box_near.txt").read_text(encoding="utf-8")
+
+    assert composer_draft(screen, _descriptor("opencode")) == "real draft under the quote"
+
+
+@pytest.mark.parametrize("gap", [0, 1])
+def test_opencode_a_box_quoted_within_four_rows_above_an_empty_composer_is_not_read(
+    gap: int,
+) -> None:
+    """A quoted box whose bottom row lies within the short tail's four rows of the screen's
+    end (a compact real box of two rows and a footer under it): the screen is the real box's,
+    never the quoted box's COMPOSING. Gap 2 and more already fell outside the old tail."""
+    rows = [
+        "  some transcript line",
+        "     ┃  quoted draft text",
+        "     ┃  Build · Quoted Model",
+        "     ╹▀▀▀▀▀▀▀▀▀▀▀▀",
+        *[""] * gap,
+        "  ┃  Build · Real Model",
+        "  ╹▀▀▀▀▀▀▀▀▀▀▀▀",
+        "   /work  tab agents  ctrl+p commands",
+    ]
+    screen = "\n".join(rows)
+
+    assert composer_draft(screen, _descriptor("opencode")) != "quoted draft text"
+    assert classify(screen, _descriptor("opencode")) is not PaneState.COMPOSING
+
+
 def test_opencode_box_quoted_in_the_transcript_is_not_the_composer_in_use() -> None:
     """A box and footer row quoted above (an agent printing a capture) must not match in place
     of the real box: that one holds a typed draft, so the screen is COMPOSING, never IDLE."""
@@ -720,3 +759,34 @@ def test_opencode_box_quoted_in_the_transcript_is_not_the_composer_in_use() -> N
     composed = "\n".join(lines[:4] + quoted + lines[4:box] + drafted)
 
     assert classify(composed, _descriptor("opencode")) is PaneState.COMPOSING
+
+
+_OVERLAYS = sorted((_PANES / "opencode").glob("dialog_overlay_*.txt"))
+
+
+def test_opencode_s_overlays_are_recorded_with_and_without_a_footer_plugin() -> None:
+    """BL-166 (2): the ctrl+p palette, the model and agent pickers and the slash menu, each
+    captured from real OpenCode 2.6.4 started --standalone in a throwaway home, plain and under
+    the planning footer plugin."""
+    names = {path.stem for path in _OVERLAYS}
+    for what in ("palette", "model_picker", "agent_picker", "slash_menu"):
+        assert {f"dialog_overlay_{what}", f"dialog_overlay_{what}_footer"} <= names, what
+
+
+@pytest.mark.parametrize("path", _OVERLAYS, ids=lambda path: path.stem)
+def test_an_opencode_overlay_over_the_composer_is_a_dialog_and_enter_is_refused(path) -> None:
+    """An overlay drawn over the box leaves the box and footer row visible; it must never read
+    IDLE or COMPOSING, or a relayed message is typed into the menu."""
+    screen = path.read_text(encoding="utf-8")
+    descriptor = _descriptor("opencode")
+
+    assert classify(screen, descriptor) is PaneState.DIALOG
+    assert enter_refusal(screen, descriptor, "hello") is not None
+
+
+@pytest.mark.parametrize("path", _OVERLAYS, ids=lambda path: path.stem)
+def test_an_opencode_overlay_capture_holds_no_owner_detail(path) -> None:
+    screen = path.read_text(encoding="utf-8")
+
+    for leak in ("/home/", "/tmp/", "ra-occ", "@", "/Users/"):
+        assert leak not in screen, leak

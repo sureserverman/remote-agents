@@ -1,0 +1,44 @@
+{
+ "baseline": {
+  "elapsed_s": 41.8,
+  "exit": 0,
+  "tail": "........................................................................ [ 24%]\n........................................................................ [ 48%]\n........................................................................ [ 72%]\n........................................................................ [ 97%]\n........                                                                 [100%]\n296 passed in 39.47s"
+ },
+ "break_patch": "diff --git a/src/remote_agents/application/host_remote_control.py b/src/remote_agents/application/host_remote_control.py\nindex de55ec2b..862bb7da 100644\n--- a/src/remote_agents/application/host_remote_control.py\n+++ b/src/remote_agents/application/host_remote_control.py\n@@ -1207,7 +1207,7 @@ def opencode_pairing_offer_text(proposal: PairingProposal) -> str:\n     label = _OPENCODE_ACTION_LABELS[proposal.action]\n     if not proposal.allowed:\n         return f\"{label}: not available now. {opencode_pairing_result_text(proposal)}\"\n-    return f\"{label}: {opencode_pairing_consequence_text(proposal.action, proposal.impact)}\"\n+    return f\"{label}: {_OPENCODE_CONSEQUENCES[proposal.action]}\"\n \n \n #: How many session names one entry of the action list spells out before it counts the rest.\n",
+ "build": null,
+ "created": "2026-12-18T22:17:24+00:00",
+ "fingerprint": "4b2acb945d8e219cde809fcabb3b203e5b2e01cde41a2058cfc3c746384c9366",
+ "index": 3,
+ "kind": "claim",
+ "named_break": "a count appears only in the result",
+ "no_build_reason": "python package; nothing to build",
+ "plan": "/mnt/vault/Portfolio/infra/remote-agents/plans/2026-12-18-backlog-sweep-sub-01-one-press-plan.md",
+ "red": {
+  "elapsed_s": 41.2,
+  "exit": 1,
+  "tail": "            adapter.mutate(_reading(route=RemoteRouteState.CONFIGURED))\n            await app.screen.refresh_contents()\n            await pilot.pause()\n    \n            # Concurrent identity change in Telegram: the action is still allowed for the new\n            # reading, but the button was drawn against the old one and must be stale.\n            await bot.pair_command(chat.message_update(\"/pair\"), None)\n            anchor = chat.content_messages[0].message_id\n            stop = _token(chat.messages[anchor], \"Stop shared service\")\n            current = adapter.current\n            assert current.identity is not None\n            adapter.mutate(\n                replace(current, identity=replace(current.identity, pid=current.identity.pid + 1))\n            )\n            await bot.callback(chat.press(stop), None)\n            assert \"disable\" not in adapter.calls\n            assert \"changed since this screen was drawn\" in _plain(chat.messages[anchor].text)\n            adapter.mutate(_reading(route=RemoteRouteState.CONFIGURED))\n            await app.screen.refresh_contents()\n            await pilot.pause()\n    \n            # Revoke through the TUI: both redeemed links stop working, and the route is then\n            # disabled through Telegram so neither surface's state is left stale.\n            listed: list[str] = []\n            opening = await _open_action(app, pilot, PairingAction.REVOKE_CLIENTS, listed.append)\n            assert OPENCODE_PAIRING_REVOKE_CONSEQUENCE in listed[0], \"said before the press\"\n>           assert \"No managed session uses it now.\" in listed[0]\nE           AssertionError: assert 'No managed session uses it now.' in 'OpenCode Remote Control \u00b7 running \u00b7 remote route configured The shared service answered its health check with its rec...ice. Every previously granted pairing token stops working; session history is kept. Choose an action; it runs at once.'\n\ntests/e2e/test_stage4_pairing_journey.py:376: AssertionError\n=========================== short test summary info ============================\nFAILED tests/frontend_contract/test_opencode_pairing_surfaces.py::test_both_surfaces_say_what_a_link_grants_before_one_exists[telegram-_listed_on_telegram]\nFAILED tests/frontend_contract/test_opencode_pairing_surfaces.py::test_both_surfaces_say_what_a_link_grants_before_one_exists[tui-_listed_in_the_tui]\nFAILED tests/frontend_contract/test_opencode_pairing_surfaces.py::test_both_surfaces_list_the_interrupted_sessions_and_turns_before_any_press[telegram-_listed_on_telegram]\nFAILED tests/frontend_contract/test_opencode_pairing_surfaces.py::test_both_surfaces_list_the_interrupted_sessions_and_turns_before_any_press[tui-_listed_in_the_tui]\nFAILED tests/unit/adapters/telegram/test_pair_command.py::test_the_list_stays_one_sendable_message_however_many_sessions_it_names\nFAILED tests/unit/application/test_host_remote_control_service.py::test_the_list_says_both_counts_before_any_press[revoke_clients]\nFAILED tests/unit/application/test_host_remote_control_service.py::test_the_list_says_both_counts_before_any_press[disable_route]\nFAILED tests/e2e/test_stage4_pairing_journey.py::test_one_status_confirm_redeem_and_revoke_journey_through_both_surfaces\n8 failed, 288 passed in 38.79s"
+ },
+ "schema": 2,
+ "shell": "bash",
+ "task": "2.3",
+ "test": "uv run --locked pytest -q tests/architecture/test_only_a_stop_is_confirmed.py tests/frontend_contract/test_one_press_acts.py tests/frontend_contract/test_opencode_pairing_surfaces.py tests/unit/adapters/telegram/test_pair_command.py tests/unit/application/test_host_remote_control_service.py tests/unit/adapters/agents/opencode/test_pairing.py tests/unit/adapters/tui/test_tui_host_remote_control.py tests/security/test_pairing_code_is_never_persisted_or_logged.py tests/e2e/test_stage4_pairing_journey.py tests/contract/test_opencode_control_docs.py",
+ "text": "the action list shows, before any press, each action's consequence and the count of sessions and working turns it interrupts (red if a count appears only in the result)",
+ "touched": [
+  "src/remote_agents/application/host_remote_control.py"
+ ],
+ "touched_blobs": {
+  "src/remote_agents/application/host_remote_control.py": "de55ec2b0ef7a4d682fbfd0ce4a8b4a2b0878269"
+ },
+ "witness_blobs": {
+  "tests/architecture/test_only_a_stop_is_confirmed.py": "fe9e410c03a827ab206a72b326418149bff7c66c",
+  "tests/contract/test_opencode_control_docs.py": "5b54f74ad520007a54dccd1dfcd9814e0567d36c",
+  "tests/e2e/test_stage4_pairing_journey.py": "ba388e2de55584feeb2a7d5be2d4c1f372f5dcd7",
+  "tests/frontend_contract/test_one_press_acts.py": "5b2e62b2511499215093484d361e2f472adf3182",
+  "tests/frontend_contract/test_opencode_pairing_surfaces.py": "54958c735c742c853fa33c1e9342abfbb23cd424",
+  "tests/security/test_pairing_code_is_never_persisted_or_logged.py": "0f1bdd70ed927903e211425dbdb9166831fb39ff",
+  "tests/unit/adapters/agents/opencode/test_pairing.py": "f13f9225b5d52d41e53d0b7d5355fc9adc83f511",
+  "tests/unit/adapters/telegram/test_pair_command.py": "e935e06b6f40b582f28ee0d3142151e1b9273ca1",
+  "tests/unit/adapters/tui/test_tui_host_remote_control.py": "2bfb48c5dd76479558070bf1e1ed4ef5c3b7c7ba",
+  "tests/unit/application/test_host_remote_control_service.py": "6a2f35c838c393eda0415ad26b39e19a81ec14ae"
+ }
+}

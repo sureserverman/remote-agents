@@ -50,6 +50,7 @@ the pane reads idle with an empty composer.
 | Cursor `2026.12.04-3564be9`, 100 and 50 columns | Sign-in, trust, idle, draft, busy, permission and quoted-placeholder captures. The narrow trust screen classified as unknown. | Attach for narrow trust. Preserve any existing draft and use the final composer to identify idle. |
 | Grok Build `2.0.13`, 100 and 50 columns | Esc reached signed-out operation on a default launch. An explicit session-ID launch stayed on the sign-in screen. Trust offered y/n. A draft remained visible after ❯. Ctrl+D twice from empty signed-out idle exited. | Treat sign-in and signed-out operation as manual. Hold automatic trust, input and exit until signed-in controls are qualified. |
 | Grok Build `2.0.13` signed in, 100 and 50 columns | Captured: idle, draft, busy, permission, cancelled, plan approval and offline retry. The composer stays open during a turn. Busy screens show `Ctrl+c:cancel` and `[stop]`. One Ctrl+C on an empty prompt cancelled a running turn (`signed_in_cancelled_*.txt`). Observed live, with no replayable capture: one Esc does not clear a draft, while two Esc presses within 800 ms or one idle Ctrl+C do; the second Ctrl+D quit only when sent promptly after the "press again" notice; Shift+Tab cycled auto-review, always-approve, an unlabelled mode, plan and ask. | Identify idle by the final composer, no `Ctrl+c:cancel`, and no permission or plan-approval card (the plan card shows no cancel hint). An empty ❯ composer alone is not idle. Read the screen back between the two Ctrl+D presses. Task 2.2 must capture the keystroke cases before relying on them. |
+| Grok Build `2.0.15`, throwaway home, 120 columns (screen check, 2026-12-20) | With no login, the sign-in chooser shows first. Esc ("Continue signed out") leaves it for an empty composer under `Signed out: /feedback works, and /login signs in.` A typed line shows as a draft and the notice goes. Captures: `tests/fixtures/grok_migration/throwaway_home/`. | None. The hourly screen check presses Esc there and reads the signed-out composer and a draft; a Grok update that redraws them sends one "changed its screen" notice (BL-155). |
 | Grok idle quit, signed out | In the earlier signed-out drill (not in a fixture), three simultaneous roots in one workspace had distinct session IDs at startup. Exiting B, unmanaged U, then A produced Stop and SessionEnd for each root's own ID. Each Stop had a reason and lacked status. The signed-in trace below confirms this. | Withhold completion and queue release on these events. |
 | Native hook installation | Grok's inspector lists the four owned entries (`session_start`, `user_prompt_submit`, `stop`, `stop_cancelled`) alongside an enabled Claude Stop. It did not list the flat Cursor Stop in this configuration. Removing the Grok entry preserved both other files. | Install the Grok hook for Grok panes. Keep the legacy hooks for surviving Cursor panes. |
 | Limits and rollback | This host enables Cursor's usage API. A disposable copy of the legacy CLI required sign-in before its channel updater would switch. On 2026-12-08 Grok 2.0.13's `usage --json` (Grok's own login) reported the same account's month and reset as the Cursor API, with no pool split. Grok does not renew `~/.config/cursor/auth.json` (expires 2027-01-13). Grok's limit screen is unobserved. | Preserve the enabled quota view. Rehearse the forward and inverse switch with the signed-in canary before live cutover. |
@@ -88,8 +89,8 @@ automatic draft resubmission stays on hold. Production supervisor binding, resta
 of the real service and queue delivery are qualified by later tasks.
 
 **Claude's** Remote Control — the *pane* action — is available only for a live managed
-`claude` pane. Enable and Disable each require confirmation and use the qualified in-pane
-interaction; a stale or unclassifiable capture fails closed. No other profile has a Remote
+`claude` pane. A press acts at once (DEC-169): it reads the pane, turns it the
+direction that reading implies, and uses the qualified in-pane interaction; a stale or unclassifiable capture fails closed. No other profile has a Remote
 Control of that kind.
 
 The second curated spelling, `claude-remote`, is **retired as of 0.41.0**. It was
@@ -186,6 +187,17 @@ one through their folder/time heuristic. A reported destination root is not iden
 Fresh unbound conversations, missing/stale evidence, ambiguity and unmanaged shells refuse;
 the daemon starter's inherited session is never a fallback. The native first cross-repo
 fresh-conversation claim remains open until that independent binding is demonstrated.
+
+**Which programs roll over.** Claude, Codex, OpenCode, and Grok Build behind `cursor-agent`:
+each declares its own adopt command, and a rollover types the one declared for the program the
+successor's pane was read to run. Grok's is Claude Code's spelling,
+`/planning:executing-plans --adopt-handoff <id>`, measured adopting on Grok 2.0.25 with
+staged-planning 5.1.0 (`docs/acceptance-2026-12-18-grok-rollover.md`). It is typed as one
+bracketed paste, which opens no command menu on 2.0.25; typed one key at a time, Grok's fuzzy
+menu would replace the draft with its highlighted entry. Legacy Cursor declares none. A
+`cursor-agent` session whose program was never read is unverified: Rollover now is not
+offered on it, it is never typed into, and a request on it fails `not-rollable`. A Grok
+predecessor stops on `Ctrl+D` twice, onto a composer its screen reads idle.
 
 A same-root stage adoption resumes its existing owned run at the actual target task and
 checks that run's latest saved handoff receipt. Different repositories retain independent
@@ -427,29 +439,32 @@ pairing. The acceptance records are `docs/acceptance-2026-12-14-opencode-events.
   unreadable are never shown as off. Pairing is host-wide: a paired
   client can answer and prompt every session on the shared service, managed or not, and the
   original pane follows. It may list a session on a private server, but an answer there settles
-  nothing. Minting a link asks first and says both. Stop is refused while managed sessions use
+  nothing. The action list says both before a link is minted (DEC-169). Stop is refused while managed sessions use
   the service; revocation and route disablement say how many they interrupt. Forwarding a private
   server's password or exposing a public listener is rejected. A local link is labelled local-only, delivered once through the protected path or ephemeral
   console modal, and expires in five minutes; granted client access lasts about 400 days and
   survives stopping/restarting the service. Start/stop, local link, route disablement and client
-  revocation are separate confirmed actions with stale-reading rejection and no-op Cancel.
+  revocation are separate actions, each on one press, with stale-reading rejection.
   Stopping is not revocation: route disablement uses `opencode service set remote false`
   (restarting a serving service), and revocation uses `opencode service unset password` then a
   restart, verifying old credentials fail. The product never runs `opencode service set
   password <value>`, never starts a disabled service, never overrides a foreign listener or
-  unreadable state, and never runs `opencode pair --remote --yes` without a fresh confirmation for that call.
+  unreadable state, and never runs `opencode pair --remote --yes` without an owner press for that call.
   Internet exposure is on (`REMOTE_EXPOSURE_QUALIFIED = True`, DEC-164) before the disposable-
   host check and revocation receipt; the physical phone demo remains separate
   (OD-3).
 - **Opt-in account limits.** `limits.opencode_limits_source` is `off` by default and closed to
-  `off|usage-api`, with a shared Settings row and confirmation. Off reads no service state and
+  `off|usage-api|ollama-cloud`, with a shared Settings row that acts on one press and says
+  first what the press sets (DEC-169). Off reads no service state and
   makes no request; on currently reports `unqualified` and still makes no account request
   because `METERED_SHAPE_QUALIFIED = False` — the OD-10 metered sample is blocked/unqualified.
   The local session context reader stays read-only on `opencode.db`; a qualified account reader
   would only ask the already-running shared service's loopback read-only limits route, never
   starting it, copying the Console login or changing provider settings. No OpenCode limit
   screen or terminal stop evidence exists, so no stop/lift is inferred; a simulated lift is
-  regression evidence only. Before rolling back below 0.84.0 finish all managed OpenCode sessions, let the service
+  regression evidence only. `ollama-cloud` reads the Ollama Cloud plan with the key OpenCode
+  stores, from ollama.com, at most once a minute (DEC-170); before rolling back below 0.86.0,
+  turn it off or delete the key, because older versions refuse `ollama-cloud`. Before rolling back below 0.84.0 finish all managed OpenCode sessions, let the service
   publish an empty roster, then stop the service and console. Run
   `remote-agents install-agent-hooks --provider opencode --prepare-downgrade` with 0.84.0.
   Keep the service stopped and delete `opencode_limits_source`

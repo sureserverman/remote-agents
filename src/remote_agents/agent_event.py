@@ -26,6 +26,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from remote_agents.adapters.agents.hook_licences import HOOK_NAMES
 from remote_agents.ports.argv_text import NonEchoingArgumentParser
 
 if TYPE_CHECKING:
@@ -41,9 +42,10 @@ HOOK_PROVIDERS = ("claude", "codex", "opencode", "cursor")
 """Hook names on the currently launchable profile descriptors (including shell identity)."""
 
 
-# Grok's hook is no profile descriptor's: the cursor-agent profile runs either generation, and
-# its descriptor keeps Cursor's licence. `hook_licences` maps this name to Grok's own.
-HOOK_COMMAND_PROVIDERS = (*HOOK_PROVIDERS, "grok")
+# Every name a licence is declared for: each profile's own hook, and the hook of each other
+# program a profile declares (Grok's is no profile descriptor's: `cursor-agent` keeps Cursor's
+# licence). Read from the one door the hook may afford (`hook_licences`), never named here.
+HOOK_COMMAND_PROVIDERS = HOOK_NAMES
 
 
 def spool_from_stdin(activity_directory: Path | None, *, provider: str = "claude") -> int:

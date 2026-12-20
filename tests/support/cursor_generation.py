@@ -25,3 +25,14 @@ def cursor_agent_runs_grok() -> bool:
         [executable, "--version"], capture_output=True, text=True, timeout=30, check=False
     )
     return found.stdout.strip().lower().startswith("grok")
+
+
+async def legacy_cursor(_session_id) -> object:
+    """A `generation_of` lookup saying every `cursor-agent` pane runs legacy Cursor.
+
+    A terminal composed with no lookup leaves such a pane unverified and types nothing into
+    it (BL-151), so a test that drives legacy Cursor's screens says which program it drives.
+    """
+    from remote_agents.adapters.agents.cursor.generation import CURSOR
+
+    return CURSOR

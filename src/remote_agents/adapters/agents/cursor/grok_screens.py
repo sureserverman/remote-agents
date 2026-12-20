@@ -33,6 +33,7 @@ from remote_agents.ports.provider_descriptor import (
     ProviderDescriptor,
     TrustDialog,
 )
+from remote_agents.ports.screen_check import ScreenCheck
 
 GROK_TRUST_DIALOG = TrustDialog(
     question="Do you trust the contents of this directory?",
@@ -68,18 +69,46 @@ GROK_COMPOSER = ComposerScreen(
     ),
     owner_dialogs=(_SIGN_IN, _SIGNED_OUT),
     exit_confirm=r"Ctrl\+d:press again to quit",
+    # The command menu, framed by two rules directly above the input box, its highlighted
+    # entry first (`command_menu_open_120.txt`). Typed key by key it is fuzzy and replaces the
+    # draft with that entry (`/p` became `/personas`, `command_menu_fuzzy_120.txt`); `Enter`
+    # runs it. Grok 2.0.25, 2026-12-20.
+    command_menu=(
+        r"^  ─{3,}[^\n]*\n    ❯ (?P<first>/\S+)[^\n]*(?:\n {6,}\S[^\n]*)*\n  ─{3,}[^\n]*\n  ╭"
+    ),
+    # No menu: the row directly above the input box is not the menu's closing rule. A
+    # bracketed paste, as the guarded send types, opens no menu, with or without arguments
+    # (`adopt_line_pasted_{160,100,50}.txt`, `command_pasted_bare_160.txt`); swept over every
+    # recorded Grok screen (`test_grok_controls.py`).
+    menu_absent=r"(?:\A|\n)(?!  ─)[^\n]*\n  ╭[^\n]*\n  │ ❯",
 )
+
+
+#: The hourly screen check, in a throwaway home with no login (BL-155). Grok Build opens on
+#: its sign-in chooser; `Esc` ("Continue signed out") leaves it for the composer under the
+#: signed-out notice, and a typed line there shows as a draft
+#: (`tests/fixtures/grok_migration/throwaway_home/`, Grok 2.0.15 at 120 columns, 2026-12-20).
+#: No shell mode: Grok's `!` line is unmeasured.
+GROK_SCREEN_CHECK = ScreenCheck(opening_keys=("Escape",), idle_dialog=_SIGNED_OUT)
+
+#: What a rollover types into a Grok successor (DEC-115). Grok runs staged-planning's Grok host,
+#: which writes handoff envelopes, and takes Claude Code's command spelling: measured adopting
+#: on Grok 2.0.25 with staged-planning 5.1.0 (`docs/acceptance-2026-12-18-grok-rollover.md`).
+GROK_ADOPT_TEMPLATE = "/planning:executing-plans --adopt-handoff {handoff_id}"
 
 
 def grok_screens(cursor: ProviderDescriptor) -> ProviderDescriptor:
     """The `cursor-agent` descriptor as a Grok Build pane is typed into: Grok's composer and
     trust dialog. No limit screen here; the limit watcher still reads every `cursor-agent`
     pane with Cursor's (`profile_limit_screens`), which is a look that types nothing and does
-    not match a Grok screen. Grok's own exhaustion screen is unmeasured (Stage 1)."""
+    not match a Grok screen. Grok's own exhaustion screen is unmeasured (Stage 1). A pane read
+    as Grok rolls over with Grok's adopt line; legacy Cursor's descriptor declares none."""
     return replace(
         cursor,
         name="Grok Build",
         composer=GROK_COMPOSER,
         trust_dialog=GROK_TRUST_DIALOG,
         limit_screen=None,
+        screen_check=GROK_SCREEN_CHECK,
+        adopt_template=GROK_ADOPT_TEMPLATE,
     )

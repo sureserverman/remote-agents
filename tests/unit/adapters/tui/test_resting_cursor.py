@@ -211,13 +211,6 @@ async def _drive_to_the_agent_list(app: RemoteAgentsTui) -> None:
     await app.screen.choose("launch")
 
 
-async def _drive_to_remote_control_confirm(app: RemoteAgentsTui) -> asyncio.Task[None]:
-    """Same shape as the force drive, and modal for the same reason."""
-    await app.show_sessions()
-    await app.show_detail(str(_SESSION_ID))
-    return asyncio.create_task(app.screen.confirm_remote_control())
-
-
 async def _drive_to_the_conversation_list(app: RemoteAgentsTui) -> None:
     """The resume flow's commit position, which is the list itself now.
 
@@ -259,16 +252,6 @@ async def _drive_to_session_detail(app: RemoteAgentsTui) -> None:
 # Each entry is a position whose resting row must be the one that mutates nothing.
 _RESTING = (
     pytest.param(_drive_to_force_confirm, "Cancel", "FORCE_MODAL", id="force-confirm"),
-    # The second destructive confirm. Added because DEC-007's abort-rests-under-the-cursor
-    # mitigation was only ever checked here on the force path, so the Remote Control confirm
-    # had its row order asserted but never the cursor actually painted on it — which is the
-    # exact distinction this file exists to draw.
-    pytest.param(
-        _drive_to_remote_control_confirm,
-        "Cancel",
-        "REMOTE_CONTROL_MODAL",
-        id="remote-control-confirm",
-    ),
     pytest.param(_drive_to_the_agent_list, "Back", "PROFILES", id="agent-list"),
     # The resume flow's commit position. Restored after the confirmation it used to sit on was
     # removed: the rows here lead nowhere else now, so the cursor must not rest on one.

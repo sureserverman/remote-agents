@@ -301,6 +301,8 @@ _PENDING_NOTICES = {
     # flight. Also the difference between a failure the owner is told about and one that
     # leaves the screen silently unchanged: `callback`'s `if pending is None: raise` costs the
     # screen for actions absent from this table.
+    "host.remote.set": "Changing this machine's Remote Control — waiting for the daemon…",
+    # The same press from a button an older bot drew under its question (DEC-169).
     "host.remote.confirm": "Changing this machine's Remote Control — waiting for the daemon…",
 }
 """The actions that make the owner wait, and what to show them while they do.
@@ -1241,8 +1243,8 @@ class PrivateBotBoundary:
             lines.append("<b>Resume</b> (/resume) continues a saved conversation in a new session.")
         lines.append(
             "<b>Sessions</b> (/sessions) lists what is running. Open one to read its output, "
-            "copy an attach command, rename it, or stop it. Fresh session… replaces a running "
-            "session in its working folder after confirmation. Open a blocked replacement to "
+            "copy an attach command, rename it, or stop it. Fresh session replaces a running "
+            "session in its working folder on one press. Open a blocked replacement to "
             "answer its review, then choose Finish replacement when ready."
         )
         lines.append("<b>Limits</b> (/limits) lists account usage and banked reset expiries.")
@@ -1358,7 +1360,7 @@ class PrivateBotBoundary:
                 await self._suspend_entry(query.get_bot())
             elif state.action not in _TEXT_ENTRY_ACTIONS:
                 await self._abandon_entry(query.get_bot())
-            if state.action in {"session.fresh.confirm", "session.fresh.finish"}:
+            if state.action in {"session.fresh", "session.fresh.confirm", "session.fresh.finish"}:
 
                 async def publish_fresh(screen: RenderedMessage) -> None:
                     await self._render(query, _reply_arguments(screen))
@@ -2016,7 +2018,6 @@ class PrivateBotBoundary:
                 query,
                 _reply_arguments(
                     await self.settings.pairing_reply(
-                        reading=proposal.reading,
                         notice=opencode_pairing_refusal_text(PairingFailure.STALE_STATE),
                     )
                 ),
@@ -2027,7 +2028,6 @@ class PrivateBotBoundary:
                 query,
                 _reply_arguments(
                     await self.settings.pairing_reply(
-                        reading=proposal.reading,
                         notice=opencode_pairing_result_text(proposal),
                     )
                 ),
@@ -2041,7 +2041,6 @@ class PrivateBotBoundary:
                 query,
                 _reply_arguments(
                     await self.settings.pairing_reply(
-                        reading=await pairing.reading(),
                         notice="The shared service did not confirm the link.",
                     )
                 ),
@@ -2052,9 +2051,7 @@ class PrivateBotBoundary:
         # chat and no later redraw pushes it up.
         await self._render(
             query,
-            _reply_arguments(
-                await self.settings.pairing_reply(reading=outcome.reading, notice=notice)
-            ),
+            _reply_arguments(await self.settings.pairing_reply(notice=notice)),
         )
         link = outcome.link
         if not outcome.succeeded or link is None:

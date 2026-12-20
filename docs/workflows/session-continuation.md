@@ -82,8 +82,12 @@ qualification remains an independent final gate.
 
 - **Entry:** `RolloverPass.run_once`, composed by `build_rollover_pass`; an owner's
   **Rollover now** request or a supported writer's ready envelope.
-- **Preconditions:** A running managed Claude/Codex/OpenCode predecessor, an enabled rollover
-  setting, and a supported `planning-handoff` envelope. A Codex writer needs an exact
+- **Preconditions:** A running managed Claude/Codex/OpenCode predecessor, or a `cursor-agent`
+  one whose pane was read to run Grok Build, an enabled rollover setting, and a supported
+  `planning-handoff` envelope. Which program rolls over is the program's own declaration (its
+  adopt command), keyed as the pane's controls are: legacy Cursor declares none, and a
+  `cursor-agent` session whose program was never read is unverified and is never rolled over
+  or typed into -- an owner's request on one fails `not-rollable`, naming it. A Codex writer needs an exact
   independently recorded conversation binding; folder/time guesses, hook marks alone,
   reported roots and a shared daemon's inherited starter identity cannot establish it.
   Fresh unbound Codex conversations refuse attribution, including their first cross-repo call.
@@ -118,8 +122,10 @@ qualification remains an independent final gate.
      a folder two projects share is neither offered, resumed nor accepted by Fresh. A
      launch or resume refused before any pane leaves no folder binding. A launch whose result was not recorded holds
      as `successor-unknown`; recovery never creates another pane to guess what happened.
-  5. Wait on the destination's folder-trust dialog. Send the provider's adoption command
-     only after trust and idle checks, with the explicit source-root locator. Acceptance
+  5. Wait on the destination's folder-trust dialog. Send the adoption command declared for
+     the program the successor's pane was read to run -- none to one not read as a program
+     that declares one -- only after trust and idle checks, with the explicit source-root
+     locator. Grok's is Claude Code's spelling, pasted, which opens no command menu. Acceptance
      must match the frozen ready digest and destination-owned state. While the
      profile's usage limit is spent -- or the successor's own, when it answers the
      adoption command with a limit stop -- the rollover holds, noted once with the
@@ -144,7 +150,9 @@ qualification remains an independent final gate.
      work still running (Claude's "Background work is running"), this stop answers "Exit and
      stop tasks", once, under the key lock, onto that exact question with the cursor on that
      answer: work left running past `ready` is a leftover. A note rollover's stop, and every
-     owner's Stop or Fresh, leaves the question to the owner.
+     owner's Stop or Fresh, leaves the question to the owner. A Grok predecessor is stopped
+     by its curated `Ctrl+D Ctrl+D`, the first only onto a composer its screen reads idle
+     and the second only onto the quit notice the first drew; its Stop hook is not read there.
      Restart after accepted-state persistence completes that ordering without relaunching.
   An owner's Stop or Force stop on the predecessor, on either surface, first ends an open
   rollover that has not started a successor (requested, or `ready` read) as cancelled, its
@@ -174,7 +182,13 @@ qualification remains an independent final gate.
 - **Invariants:** No prose-based destination guessing, raw launch arguments, daemon-starter
   fallback, force stop or automatic trust approval. Uncertainty never authorizes a second launch;
   only the owner's Retry rollover relaunches a handoff, and only one no session answered.
-- **Last verified:** 2026-12-20 against RA `fbae7032` (branch `rollover-root-causes`, Sub-plan 5
+- **Last verified:** 2026-12-20 on branch `backlog-sweep` (Sub-plan 3
+  `2026-12-18-backlog-sweep-sub-03-grok-plan.md`, Tasks 3.2 to 3.4): the Grok predecessor and
+  successor, the per-program adoption command and the unverified refusal, by
+  `tests/unit/application/test_rollover_pass.py`, `tests/contract/test_session_actions_parity.py`,
+  `tests/e2e/test_terminal_rollover.py -k grok` and the live
+  `tests/live/test_rollover_live.py -k grok` on Grok Build 2.0.25. Before that, 2026-12-20
+  against RA `fbae7032` (branch `rollover-root-causes`, Sub-plan 5
   `2026-12-19-rollover-root-causes-sub-05-opencode-rollover-plan.md`): the OpenCode
   predecessor and its plain-text adoption command (DEC-176), by
   `tests/e2e/test_terminal_rollover.py -k opencode` (accept and `id-mismatch`) and the live
@@ -257,7 +271,8 @@ qualification remains an independent final gate.
 
 - **Entry:** A built writer's finished envelope → `RolloverPass._consume_finished`.
 - **Preconditions:** An outstanding request naming the same managed session and source
-  root; exact request ID/time correlation; supported v2 finished schema; whole-workflow
+  root -- which only a session that rolls over can hold (WF-CONT-003: Claude, Codex,
+  OpenCode, and `cursor-agent` read as Grok Build); exact request ID/time correlation; supported v2 finished schema; whole-workflow
   tasks, gates and close-out complete with terminal owned execution state.
 - **Steps:**
   1. Validate the finished envelope and correlate it to the outstanding request. A stale,
@@ -322,7 +337,10 @@ qualification remains an independent final gate.
   1. The press writes one REQUESTED `rollovers` row of kind `note`, id `n-<20 hex>`. A second
      press, of either rollover, writes none.
   2. Once the session's pane is IDLE, the pass makes the rollover's own folder,
-     `<root>/.remote-agents-note-<id>/`, with a `.gitignore` holding `*` (OD-13; never under
+     `<folder>/.remote-agents-note-<id>/`, where `<folder>` is the folder the session works in
+     when that lies inside its root (a project registered below its repository's top), else the
+     root (DEC-147 as amended 2026-12-20; recorded once as `note folder: <path>` before it is
+     made, and read back by every later step), with a `.gitignore` holding `*` (OD-13; never under
      `.claude/`, OD-12), records `note requested` in the store's own conditional statement,
      then types `NOTE_REQUEST` holding the note's path through the guarded send.
   3. When `note.md` in that folder is a regular file of this user's, reached without a link, of
@@ -353,22 +371,30 @@ qualification remains an independent final gate.
   pane that is not idle. Each sentence is typed at most once, across restarts. "Cancel
   rollover" before the request is typed means nothing is typed. The old session is never
   stopped before its successor's finished turn.
-- **Last verified:** 2026-11-20 on branch `backlog-sweep` (Sub-plan 5 Task 2.6): unit tests of
-  the pass and the note folder, the whole flow on real tmux with fake agents, and one live
-  rollover each on Claude Code 2.1.329 (`auto` mode) and Codex 0.171.0, the fresh session
-  stating the fact the old one was told.
+- **Last verified:** 2026-12-20 on branch `backlog-sweep` (backlog-sweep Sub-plan 4 Stage 2,
+  Task 2.2): step 2's note folder below the repository's top, by unit tests of the pass and
+  `tests/e2e/test_note_rollover.py` on real tmux with fake agents; no live rollover was run
+  for this change. Was: 2026-11-20 (Sub-plan 5 Task 2.6): unit tests of the pass and the note
+  folder, the whole flow on real tmux with fake agents, and one live rollover each on Claude
+  Code 2.1.329 (`auto` mode) and Codex 0.171.0, the fresh session stating the fact the old one
+  was told.
 
 ## WF-CONT-008 — Fresh session in the same working folder
 
-F6 operates on the agent displayed in the console. Telegram’s **Fresh session…** operates on the selected session card. The confirmation identifies the source,
-project, profile and recorded working folder. A fresh conversation inherits that folder
-and the effective permissions shown in the confirmation. The operator supplies the first conversational command.
+F6 operates on the agent displayed in the console. Telegram’s **Fresh session** operates on the
+selected session card. Both act on one press, with no confirmation (DEC-169). The folder and the
+permissions are read once, at the press. The result names the source, the profile, the working
+folder and the effective permissions, and says the original closes once both are ready. A fresh
+conversation inherits that folder and those permissions. The operator supplies the first
+conversational command.
 
 When the recorded folder no longer exists — a removed worktree, or a deleted folder outside
-the project — the confirmation names it as gone and offers the verified project folder
-instead. The fresh conversation then starts there. A recorded folder that still exists but
-fails the folder check, for example one replaced by a link, is still refused. So is a project
-whose registered folder changed. Resuming the same conversation still refuses a missing folder.
+the project — the result names it as gone and says the fresh conversation opens in the
+verified project folder. The folder and the gone folder come from one reading, so the result
+cannot name a folder other than the one the session opened in. A recorded folder that still
+exists but fails the folder check, for example one replaced by a link, is still refused. So is a
+project whose registered folder changed. Resuming the same conversation still refuses a missing
+folder.
 
 Before the replacement starts or is found again, an open rollover of the original that has
 not started a successor yet (requested, or `ready` read) ends as cancelled, its cause "owner
@@ -376,7 +402,7 @@ pressed Fresh": it would otherwise start a second successor beside the replaceme
 check runs again just before the original is closed, for a `ready` read since. One whose
 successor is already starting is left to finish, with the cause noted on its history.
 
-A stable replacement identity lets repeated confirmations recover a launch across console
+A stable replacement identity lets a repeated press recover a launch across console
 restarts. The console displays and focuses the replacement and checks for an empty ready
 prompt before requesting an idle-only graceful close of the named original. A changed
 folder, unverified readiness or failed display leaves the original available. If closing
@@ -386,14 +412,15 @@ Sessions and press **c** to finish cleanup.
 
 Telegram shows the successor card before requesting the close. A dialog, a draft or
 failure to show that first card leaves the source open. The successor records the
-confirmed source, folder and permissions. After resolving a dialog, choose **Finish replacement** on the successor
+source, folder and permissions read at the press. After resolving a dialog, choose **Finish replacement** on the successor
 card to retry the guarded close. If the original closed before its acknowledgement
 arrived, reopening the successor identifies the original
 and reports that it already closed. The desktop keeps its current focus.
 
 Coverage lives in `tests/e2e/test_telegram_fake_backend.py`,
-`tests/integration/test_folder_bound_resume.py` and
-`tests/unit/adapters/tui/test_function_keys.py`.
+`tests/integration/test_folder_bound_resume.py`,
+`tests/unit/adapters/tui/test_function_keys.py` and
+`tests/frontend_contract/test_one_press_acts.py`.
 
 - **Last verified:** 2026-12-19 against RA `eaf8f366` (branch `rollover-root-causes`, Sub-plan 3
   `2026-12-19-rollover-root-causes-sub-03-predecessor-plan.md`, Stage 2 gate): the cancel before

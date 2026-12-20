@@ -1,0 +1,40 @@
+
+  rollover-fixture /t/ra-g31-fUhe/repo                                                          0 / 256k │ [Dashboard]
+
+     Hooks loaded with 1 error. See /hooks or grok inspect.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────217─
+    ❯ /memory                            [new] Browse, view, and manage your memories
+      /session-info                            Show session info
+      /tutorial                                Quick tips to get the most out of Grok Build
+      /settings                                Open the settings modal
+      /dashboard                               Open the Agent Dashboard
+      /workflows                               Browse installed workflows
+      /plugins                                 View plugins
+      /btw <question>                          Ask a side question without interrupting
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯ /                                                                                                              │
+  ╰────────────────────────────────────────────────────────────────────────────────── Grok 4.7 (high) · auto-review ─╯
+  ⚙ rollover-fixture ▐██████████░░░░░░░░░░▌ 1/2 (50%) · S1/2 ▶ T2.1 Create stage-2.txt
+  Enter:send  │  Alt+Enter:newline  │  Shift+Tab:mode  │  Ctrl+x:shortcuts                                   [unified]
+

@@ -89,14 +89,16 @@ module, `adapters.agents.cursor.usage_api`, and nowhere else in the code.
 DEFAULT_CURSOR_LIMITS_SOURCE = "off"
 """Opt-in means off until the owner says otherwise, and a file that says nothing said nothing."""
 
-OPENCODE_LIMITS_SOURCES = ("off", "usage-api")
-"""Whether OpenCode's account-wide plan limits are read at all; a closed set, never free text.
+OPENCODE_LIMITS_SOURCES = ("off", "usage-api", "ollama-cloud")
+"""Which account OpenCode's limits row reads, if any; a closed set, never free text.
 
 `off` reads nothing. `usage-api` lets the service ask the running OpenCode shared service's
 read-only limits route for the OpenCode Go allowance and Console budgets. The route lives in
 `adapters.agents.opencode.usage` and `usage` never starts the service or reads its provider
-login; it uses the service's own existing login and local password. That is an outbound
-credential-mediated read and is opt-in (DEC-061/087/110).
+login; it uses the service's own existing login and local password. `ollama-cloud` reads the
+Ollama Cloud key OpenCode stores and asks Ollama for the plan's balance
+(`adapters.agents.opencode.ollama_usage`, DEC-170). Both are outbound credential-mediated
+reads and opt-in (DEC-061/087/110); the row shows one account at a time.
 """
 
 DEFAULT_OPENCODE_LIMITS_SOURCE = "off"
@@ -196,7 +198,7 @@ class AppConfig:
     A permission, optional for `claude_limits_source`'s reason: a host that never granted it
     has not granted it. Written by the Settings row on either surface through
     `write_limits_key`. The Cursor limits router reads it afresh through
-    `read_cursor_limits_source` on every account read rather than off this field, so a flip
+    `read_limits_choice` on every account read rather than off this field, so a flip
     lands without a restart.
     """
 
@@ -205,8 +207,8 @@ class AppConfig:
 
     A permission, optional for `claude_limits_source`'s reason. Written by the Settings row on
     either surface through `write_limits_key`. The OpenCode limits router reads it afresh
-    through `read_opencode_limits_source` on every account read rather than off this field,
-    so a flip lands without a restart.
+    through `read_limits_choice` on every account read rather than off this field, so a
+    flip lands without a restart.
     """
 
     early_reset_notice: str = DEFAULT_EARLY_RESET_NOTICE
@@ -873,7 +875,11 @@ _LIMIT_COMMENTS: dict[str, str] = {
         '# "off", reads nothing. "usage-api" asks the already running OpenCode shared service\n'
         "# for its documented read-only limits route; that service uses its own Console\n"
         "# workspace login to contact opencode.ai. It never starts the service, reads or copies\n"
-        "# that login, or changes provider settings, which is why it is opt-in."
+        '# that login, or changes provider settings. "ollama-cloud" shows your Ollama Cloud\n'
+        "# plan instead: it reads the ollama-cloud key OpenCode keeps in\n"
+        "# ~/.local/share/opencode/auth.json, never copying it, and calls ollama.com at most\n"
+        "# once a minute. Each is a read and a call the service otherwise never makes, which is\n"
+        "# why they are opt-in."
     ),
     "claude_context_window": (
         "# The size of Claude's context window, in tokens. **This is your statement, not a\n"
@@ -1046,33 +1052,10 @@ def read_limits_choice(path: Path, key: str, allowed: Collection[str], default: 
     return value if value in allowed else default
 
 
-def read_claude_limits_source(path: Path) -> str:
-    """Claude's switch, or the status-line hop, which grants nothing new, when the file cannot
-    say (`read_limits_choice`)."""
-    return read_limits_choice(
-        path, "claude_limits_source", CLAUDE_LIMITS_SOURCES, DEFAULT_CLAUDE_LIMITS_SOURCE
-    )
-
-
-def read_cursor_limits_source(path: Path) -> str:
-    """Cursor's switch, or off when the file cannot say: a file that is missing, malformed, or
-    states a value outside `CURSOR_LIMITS_SOURCES` never starts a credential read."""
-    return read_limits_choice(
-        path, "cursor_limits_source", CURSOR_LIMITS_SOURCES, DEFAULT_CURSOR_LIMITS_SOURCE
-    )
-
-
-def read_opencode_limits_source(path: Path) -> str:
-    """OpenCode's switch as the file states it right now, or off when it cannot be read."""
-    return read_limits_choice(
-        path, "opencode_limits_source", OPENCODE_LIMITS_SOURCES, DEFAULT_OPENCODE_LIMITS_SOURCE
-    )
-
-
 def read_early_reset_notice(path: Path) -> str:
     """The early-reset choice as the file states it right now, or the default when it cannot.
 
-    Total, like `read_cursor_limits_source`: a file that is missing, malformed, or states a
+    Total, like `read_limits_choice`: a file that is missing, malformed, or states a
     value outside `EARLY_RESET_NOTICES` answers the default rather than raising into a pass.
     """
     try:
@@ -1093,7 +1076,7 @@ def read_resume_after_limit(path: Path, *, when_unsure: bool = DEFAULT_RESUME_AF
     `true` or `false` -- answers `when_unsure`.
 
     **Two callers, two directions.** The Settings rows draw the switch and take the default
-    (`when_unsure` left on), as `read_claude_limits_source` does. The service types into a pane
+    (`when_unsure` left on), as `read_limits_choice` does. The service types into a pane
     on this answer, so it asks with `when_unsure=False`: an owner who wrote `false` and then
     left the file half-edited must not be typed into.
     """
@@ -1250,8 +1233,10 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
     Atomic and owner-only, the way the credential file is written: a sibling temporary opened
     `O_CREAT | O_EXCL` at 0600, filled, fsynced, then `os.replace`d over the **resolved** target
     so a symlinked config is written through rather than replaced by a regular file. The target
-    keeps its own mode when that is not 0600 -- an operator who chose 0644 chose it. Stdlib
-    only: this is a root-layer module and may not reach for an adapter.
+    keeps its own mode when that is not 0600 -- an operator who chose 0644 chose it, and one
+    who took the owner's write bit away chose that too: a read-only file is refused, because a
+    replace through the folder would ignore the mark the file carries. Stdlib only: this is a
+    root-layer module and may not reach for an adapter.
     """
     validate = _CONFIG_VALUE_VALIDATORS.get((table, key))
     if validate is not None:
@@ -1291,6 +1276,10 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
         if path.exists():
             raise ConfigError(_unreadable(path, error)) from error
         raise ConfigError(_unreadable(path, error)) from None
+    if not original.st_mode & stat.S_IWUSR:
+        raise ConfigError(
+            f"refusing to write {table}.{key}: {path} is read-only; make it writable to change it"
+        )
     if table == "limits" or table in raw:
         if not isinstance(raw.get(table), dict):
             raise ConfigError(f"{table} must be a TOML table")

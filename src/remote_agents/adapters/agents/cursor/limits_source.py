@@ -31,6 +31,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Protocol
 
+from remote_agents.adapters.agents.cursor.usage_api import USAGE_API_DESCRIPTION
 from remote_agents.domain.models import ProfileId
 from remote_agents.ports.agent_usage import (
     AgentLimits,
@@ -49,30 +50,19 @@ USAGE_API = "usage-api"
 
 #: Cursor's limits switch as both Settings screens draw it (ARCH-10, DEC-122). Named for the
 #: provider and not "source": Cursor has one place its limits can be read from, so the choice is
-#: whether to read at all. Off is the default, so its label is the short one; the on label says
-#: the two things the row cannot show afterwards. Turning it on asks first, naming the outbound
-#: call and the local login token, because on is the one state that does something outside this
-#: machine with a credential this project does not own. Turning it off asks nothing.
+#: whether to read at all. Off is the default, so its label is the short one. One press turns it
+#: on and asks nothing (DEC-169), so the on label says what the removed question did: the local
+#: login it reads, the server it calls, and the Grok step once that login is unusable (DEC-160).
 LIMITS_SOURCE = LimitsSourceSpec(
     title="Cursor limits",
     labels={
         "off": "off",
-        USAGE_API: "on (reads your Cursor login, calls Cursor)",
+        USAGE_API: "on (reads your Cursor login, calls Cursor; then Grok's usage command)",
     },
     cycle=("off", USAGE_API),
     config_key="cursor_limits_source",
     default="off",
-    confirm_value=USAGE_API,
-    confirm_question=(
-        "Turn on Cursor limits?\n"
-        "This service will read the login token the Cursor CLI keeps on this machine and send it "
-        "to Cursor's server to ask for your usage, at most once a minute from each surface. "
-        "It never changes or refreshes that token. Once that login is unusable, it runs "
-        "`cursor-agent --version`, and if that is Grok, `cursor-agent usage --json`, which uses "
-        "and may renew Grok's own login. "
-        "Nothing is read or sent while this is off."
-    ),
-    confirm_label="Yes, turn on Cursor limits",
+    report={"off": "off", USAGE_API: USAGE_API_DESCRIPTION},
 )
 
 

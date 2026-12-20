@@ -36,6 +36,7 @@ from textual.content import Content
 
 from remote_agents.application.session_views import (
     FIXED_LIMIT_WINDOWS,
+    SUMMARY_SHORTEST_NAME,
     LimitRow,
     LimitWindow,
     SessionRowParts,
@@ -45,6 +46,10 @@ from remote_agents.application.session_views import (
     is_pooled,
     pace_cell,
     percent_gauge,
+    stacked_label,
+    summary_fit,
+    summary_label,
+    summary_mark,
     summary_window,
 )
 from remote_agents.domain.models import SessionRecord
@@ -371,12 +376,6 @@ def project_row_content(
 
 _Segments = list[tuple[str, str | None]]
 
-_WINDOW_LABELS = {"week": "wk"}
-"""The provider's `week` is this surface's `wk`: the pane is a third of a column wide."""
-
-_SUMMARY_LABELS = {"week": "wk", "day": "1d"}
-"""The compact layout's labels (the bot's own table, so the two one-line summaries agree)."""
-
 LIMIT_COLUMNS = FIXED_LIMIT_WINDOWS
 """The window kinds every limits row draws, in this order, whatever any row published.
 
@@ -432,10 +431,10 @@ _NO_DATA = "·"
 #: The slot after the bars is headed `vs pace` whenever any row fills it.
 _PACE_HEADING = "vs pace"
 
-#: The narrowest the profile column is squeezed to *to keep the wide layout*: six cells,
-#: `claude`'s length, which leaves `curso…` and `openc…` told apart. Above the stacked floor on
-#: purpose -- there the alternative to a short name is three lines per agent where there was one.
-_ONE_LINE_PROFILE_FLOOR = 6
+# The narrowest the profile column is squeezed to *to keep the wide layout* is the one-line
+# summary's floor, `SUMMARY_SHORTEST_NAME`: six cells, `claude`'s length, which leaves `curso…`
+# and `openc…` told apart. Above the stacked floor on purpose -- there the alternative to a
+# short name is three lines per agent where there was one.
 
 #: The gap between the profile and its first window, and between one window and the next. Two
 #: rather than `_GUTTER`'s one, deliberately: it marks a group boundary against the single
@@ -632,7 +631,7 @@ def _slot(row: LimitRow) -> _Segments:
 
 def _window_label(window: LimitWindow) -> str:
     """The word a stacked line starts with: a pool's own name, else its column's (`wk`)."""
-    return window.name or _WINDOW_LABELS.get(window.label, window.label)
+    return window.name or stacked_label(window.label)
 
 
 def _name(row: LimitRow, room: int) -> str:
@@ -709,17 +708,17 @@ def _limit_columns(rows: Sequence[LimitRow], width: int | None = None) -> _Limit
     if width is not None and width >= _WIDE_PANE:
         wide = replace(columns, week_gauge=_WIDE_WEEK_GAUGE)
         fits_wide = profile + _table_width(wide) <= width
-        plain_stacks = _ONE_LINE_PROFILE_FLOOR + _table_width(columns) > width
+        plain_stacks = SUMMARY_SHORTEST_NAME + _table_width(columns) > width
         if fits_wide or plain_stacks:
             columns = wide
     # **A long name gives way before the table stacks.** The profile column is the widest name,
     # and `cursor-agent` is twice `claude`: its six extra cells took a 76-cell pane from one
     # line per agent to three. So where the table would fit with a narrower name column, the
-    # column narrows to what fits, never below `_ONE_LINE_PROFILE_FLOOR`, and a longer name is
+    # column narrows to what fits, never below `SUMMARY_SHORTEST_NAME`, and a longer name is
     # ellipsised into it. From the names and the width alone, never from which rows have a
     # reading, so the layout cannot flip as a reading ages.
     rest = _table_width(columns)
-    if width is not None and _ONE_LINE_PROFILE_FLOOR + rest <= width < profile + rest:
+    if width is not None and SUMMARY_SHORTEST_NAME + rest <= width < profile + rest:
         profile = width - rest
     return replace(columns, profile=profile)
 
@@ -1037,17 +1036,11 @@ def _stacked(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
 
 
 def _short_pace(row: LimitRow, shown: LimitWindow) -> tuple[str, str] | None:
-    """The compact layout's pace: `▲8`, `▼42`, `=`, or `■` for a full window."""
-    if row.stale_for is not None:
+    """The compact layout's mark (`summary_mark`, shared with the bot) and this surface's colour."""
+    mark = summary_mark(row, shown)
+    if mark is None:
         return None
-    if shown.percent >= 100:
-        return "■", "$error"
-    paced = pace_cell(row)
-    if paced is None or paced is not shown:  # pace is said only about the window on the line
-        return None
-    delta = paced.pace_delta
-    word = "=" if delta == 0 else f"▲{delta}" if delta > 0 else f"▼{-delta}"
-    return word, pace_style(delta)
+    return mark, "$error" if mark == "■" else pace_style(shown.pace_delta or 0)
 
 
 def _compact(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _Sheet:
@@ -1067,20 +1060,13 @@ def _compact(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
     reset_w = max([0, *(len(text) for text in resets.values())])
     pct_w = max([0, *(len(_percent_text(shown[row.profile])) for row in live)])
     longest = max([0, *(len(row.profile) for row in rows)])
-    name_w = min(8, longest)
-    with_reset = 1 + reset_w if reset_w else 0
-
-    def fixed(label: bool) -> int:
-        return 2 + (3 if label else 0) + _GAUGE_WIDTH + 1 + pct_w + (1 + mark_w if mark_w else 0)
-
-    show_reset, show_label = bool(reset_w), True
-    if name_w + fixed(True) + with_reset > width:
-        name_w = max(_ONE_LINE_PROFILE_FLOOR, min(name_w, width - fixed(True) - with_reset))
-    if name_w + fixed(True) + with_reset > width:
-        show_reset = False
-        name_w = max(_ONE_LINE_PROFILE_FLOOR, min(8, width - fixed(True), longest))
-    if name_w + fixed(True) > width:
-        show_label = False
+    fit = summary_fit(
+        longest=longest,
+        fixed=2 + 3 + _GAUGE_WIDTH + 1 + pct_w + (1 + mark_w if mark_w else 0),
+        reset=1 + reset_w if reset_w else 0,
+        width=width,
+    )
+    name_w, show_reset, show_label = fit.name_width, fit.show_reset, fit.show_label
     for row in rows:
         name = row.profile if len(row.profile) <= name_w else row.profile[: name_w - 1] + "…"
         name = name.ljust(name_w) + "  "
@@ -1088,7 +1074,7 @@ def _compact(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
             sheet.add(_cut([(name + (row.absence or ""), MUTED)], width), row)
         else:
             window = shown[row.profile]
-            label = "mo" if is_pooled(row) else _SUMMARY_LABELS.get(window.label, window.label)
+            label = summary_label(row, window)
             if row.stale_for is not None:
                 said = f"{name}{label} {_percent_text(window)} as of {row.stale_for}"
                 sheet.add(_cut([(said, MUTED)], width), row)
@@ -1141,13 +1127,15 @@ def limit_rows_lines(
     return _stacked(rows, room, expanded).lines_of()
 
 
-def stacked_height(rows: Sequence[LimitRow], width: int) -> int:
-    """How many lines the stacked layout needs for `rows` at `width`, with every row closed.
+def layout_height(rows: Sequence[LimitRow], width: int) -> int:
+    """How many lines the layout `width` selects needs for `rows`, with every row closed.
 
     What the dashboard's region compares its height against to decide on the compact layout
-    (R14): a region with fewer rows than this cannot show the stacked pane without scrolling.
+    (R14): the wide table where it fits the width, else the stacked rows. A region with fewer
+    rows than this cannot show that layout without scrolling. Compared with the stacked rows
+    alone, a wide and short region went compact though the table fit it (BL-149).
     """
-    return len(_stacked(rows, width, None).lines) if rows else 0
+    return len(limit_rows_lines(rows, width)) if rows else 0
 
 
 def limit_rows_content(

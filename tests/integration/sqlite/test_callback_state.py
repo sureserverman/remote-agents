@@ -276,3 +276,21 @@ def test_a_claim_still_refuses_another_owner_or_chat(tmp_path) -> None:
     assert store.claim_mutation(token, owner_id=8, chat_id=11, message_id=100) is False
     assert store.claim_mutation(token, owner_id=7, chat_id=12, message_id=100) is False
     assert store.claim_mutation(token, owner_id=7, chat_id=11, message_id=100) is True
+
+
+def test_an_old_opener_is_claimed_once_across_two_connections(tmp_path) -> None:
+    """`claim_opener` takes a token an older bot stored as a plain button (DEC-169), once.
+
+    The same one-statement claim as a mutation's, across the second writer DEC-005 permits,
+    and still bound to its owner and chat.
+    """
+    path = tmp_path / "ui.sqlite3"
+    minting = SQLiteCallbackStateStore(open_ui_database(path))
+    competing = SQLiteCallbackStateStore(open_ui_database(path))
+    token = minting.create("session.fresh", "a-session", _OWNER, _CHAT, _MESSAGE)
+
+    assert minting.claim_opener(token, owner_id=_OWNER + 1, chat_id=_CHAT) is False
+    assert minting.claim_opener(token, owner_id=_OWNER, chat_id=_CHAT + 1) is False
+    assert minting.claim_opener(token, owner_id=_OWNER, chat_id=_CHAT) is True
+    assert competing.claim_opener(token, owner_id=_OWNER, chat_id=_CHAT) is False
+    assert competing.resolve(token, owner_id=_OWNER, chat_id=_CHAT, message_id=_MESSAGE)

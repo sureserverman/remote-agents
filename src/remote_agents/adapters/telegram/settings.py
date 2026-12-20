@@ -21,6 +21,7 @@ from remote_agents.application.early_reset_setting import (
 )
 from remote_agents.application.errors import DuplicateCommandError
 from remote_agents.application.host_remote_control import (
+    HOST_DIRECTION_CAUTIONS,
     HOST_REMOTE_CONTROL_LABELS,
     HOST_REMOTE_CONTROL_TITLE,
     OPENCODE_PAIRING_GRANT_NOTE,
@@ -31,10 +32,9 @@ from remote_agents.application.host_remote_control import (
     HostRemoteControlCommand,
     PairingAction,
     host_remote_control_directions,
-    opencode_pairing_actions,
-    opencode_pairing_confirm_label,
-    opencode_pairing_confirm_text,
+    opencode_pairing_action_label,
     opencode_pairing_line,
+    opencode_pairing_offer_text,
     opencode_pairing_refusal_text,
     opencode_pairing_result_text,
     opencode_pairing_state_key,
@@ -50,8 +50,8 @@ from remote_agents.application.permission_presets import (
 from remote_agents.application.provider_settings import (
     LimitsSourceSetting,
     RemoteControlDefaultSetting,
-    needs_confirmation,
     next_choice,
+    press_label,
 )
 from remote_agents.application.remote_control_default import (
     REMOTE_CONTROL_DEFAULT_LABELS,
@@ -79,37 +79,54 @@ PAIRING_TITLE = OPENCODE_PAIRING_TITLE
 #: The Telegram button words for each shared action. The action set and order come from
 #: `opencode_pairing_actions`; only the surface's wording lives here (DEC-043).
 _PAIRING_ACTION_LABELS: dict[PairingAction, str] = {
-    action: opencode_pairing_confirm_label(action) for action in PairingAction
+    action: opencode_pairing_action_label(action) for action in PairingAction
 }
 
-_PAIRING_ASK_ACTIONS: dict[str, PairingAction] = {
-    "pair.start.ask": PairingAction.START_SERVICE,
-    "pair.stop.ask": PairingAction.STOP_SERVICE,
-    "pair.local.ask": PairingAction.PAIR_LOCAL,
-    "pair.remote.ask": PairingAction.PAIR_REMOTE,
-    "pair.route.ask": PairingAction.DISABLE_ROUTE,
-    "pair.revoke.ask": PairingAction.REVOKE_CLIENTS,
-}
+#: The question buttons an older bot drew (`pair.<action>.ask`, and `pair.remote` before
+#: those). No question exists since DEC-169, so a press on one redraws the action list, whose
+#: buttons act, and changes nothing itself.
+_PAIRING_OLD_ASKS = frozenset(
+    {
+        "pair.remote",
+        "pair.start.ask",
+        "pair.stop.ask",
+        "pair.local.ask",
+        "pair.remote.ask",
+        "pair.route.ask",
+        "pair.revoke.ask",
+    }
+)
 
-_PAIRING_ACTION_CALLBACKS: dict[PairingAction, str] = {
-    action: callback for callback, action in _PAIRING_ASK_ACTIONS.items()
-}
-
-_PAIRING_CONFIRM_ACTIONS: dict[str, PairingAction] = {
+#: The press handled here. The two link actions are not: `PrivateBotBoundary.callback` sends a
+#: link apart from the live view (`_send_pairing_link`), so `pair.link` and `pair.remote.yes`
+#: never reach this table. Today's buttons carry `pair.<action>.run`; the `.confirm` strings
+#: are the ones an older bot's confirmation buttons carried, kept so such a button still acts
+#: as it said it would -- under the same state-key check, so one drawn against an older state
+#: is refused. A screen drawn now never mints a `.confirm` (DEC-169: there is no question).
+_PAIRING_PRESS_ACTIONS: dict[str, PairingAction] = {
+    "pair.start.run": PairingAction.START_SERVICE,
+    "pair.stop.run": PairingAction.STOP_SERVICE,
+    "pair.route.run": PairingAction.DISABLE_ROUTE,
+    "pair.revoke.run": PairingAction.REVOKE_CLIENTS,
     "pair.start.confirm": PairingAction.START_SERVICE,
     "pair.stop.confirm": PairingAction.STOP_SERVICE,
     "pair.route.confirm": PairingAction.DISABLE_ROUTE,
     "pair.revoke.confirm": PairingAction.REVOKE_CLIENTS,
 }
 
-_PAIRING_CONFIRM_CALLBACKS: dict[PairingAction, str] = {
-    PairingAction.START_SERVICE: "pair.start.confirm",
-    PairingAction.STOP_SERVICE: "pair.stop.confirm",
+_PAIRING_PRESS_CALLBACKS: dict[PairingAction, str] = {
+    PairingAction.START_SERVICE: "pair.start.run",
+    PairingAction.STOP_SERVICE: "pair.stop.run",
     PairingAction.PAIR_LOCAL: "pair.link",
     PairingAction.PAIR_REMOTE: "pair.remote.yes",
-    PairingAction.DISABLE_ROUTE: "pair.route.confirm",
-    PairingAction.REVOKE_CLIENTS: "pair.revoke.confirm",
+    PairingAction.DISABLE_ROUTE: "pair.route.run",
+    PairingAction.REVOKE_CLIENTS: "pair.revoke.run",
 }
+
+#: The host direction a press sets. `host.remote.set` is today's button; `host.remote.confirm`
+#: is the one an older bot drew under its question, and it acts the same way, on the same
+#: fresh re-read. A screen drawn now never mints it.
+_HOST_DIRECTION_PRESSES = frozenset({"host.remote.set", "host.remote.confirm"})
 
 _HOST_CONNECTION_WORDS: dict[HostConnection, str] = {
     HostConnection.CONNECTED: "on",
@@ -167,36 +184,6 @@ rendered "errored" for a host where `codex` was simply not installed, and an own
 press the toggle forever without ever being told that.
 """
 
-_HOST_DIRECTION_CAUTIONS: dict[RemoteControlState, str] = {
-    RemoteControlState.ACTIVE: (
-        # What turning it on costs the sessions already running, stated where the owner is
-        # guaranteed to be looking. This was the launch-order rule (a pane started while the
-        # daemon was down stayed embedded and invisible), until codex-cli 0.162.1 was measured
-        # starting the daemon on every launch and restarting it on every toggle (BL-037,
-        # `docs/acceptance-2026-10-codex-enable-race.md`). Must say what the terminal's
-        # confirmation says (DEC-007); the two move together by hand.
-        "This enrols the whole machine with the relay. The codex daemon restarts, so codex "
-        "sessions already running reconnect but lose the conversation they are in. Restart "
-        "one your phone cannot reach afterwards."
-    ),
-    RemoteControlState.INACTIVE: (
-        # Measured on 2026-09-03 rather than reasoned about, after two earlier wordings got
-        # it wrong in opposite directions: the daemon is replaced, the attached pane is not
-        # killed, and what it loses is the conversation. Must say the same thing the
-        # terminal's confirmation says (DEC-007) -- and no test pins that, so the two move
-        # together by hand. See BL-040 for why the feature is not being built on further.
-        "This unenrols the whole machine, so a paired phone stops reaching any codex session "
-        "on it. The daemon restarts, so an attached codex session loses the conversation it "
-        "is in; the pane itself survives."
-    ),
-}
-"""What the confirmation warns about: the subject is the machine, not one pane.
-
-The pane toggle's confirmation says "this uses only the verified Claude interaction", which is
-a statement about a keystroke into one session. Nothing about that reassurance is true here,
-and reusing its shape would have been the whole mistake this screen exists to avoid.
-"""
-
 
 def _host_direction(entity_id: str) -> RemoteControlState | None:
     """The direction a host token carries, or `None` for anything that is not one.
@@ -246,7 +233,8 @@ def available_sections(backend: Backend) -> tuple[tuple[str, str, bool], ...]:
 class _LimitsRowActions:
     """The callback actions one limits row mints and answers.
 
-    `ask` opens the row's question, carrying `entity`; `set` writes the value its entity names.
+    `ask` opened the row's question, carrying `entity`; an older button still carries it and is
+    answered with the group. `set` writes the value its entity names.
     `advance`, where present, is a press that reads the file afresh and writes the next value.
     """
 
@@ -333,13 +321,20 @@ class SettingsScreens(ScreenActions):
             reading = f"{reading} ({status.server_name})"
         return escape(reading)
 
-    async def pairing_reply(self, reading=None, notice: str = "") -> RenderedMessage:
-        """OpenCode's verified host pairing: status, reachability, scope and actions."""
+    async def pairing_reply(self, notice: str = "") -> RenderedMessage:
+        """OpenCode's verified host pairing: status, reachability, scope, and every action
+        with what its one press does.
+
+        Each action acts on its press (DEC-169, superseding DEC-163 and DEC-164), so the list
+        is the warning: each entry names the action's consequence, and the sessions and
+        working turns it interrupts, before anything is pressed. Each button carries the
+        state key of the proposal it was drawn from, and the press is refused `STALE_STATE`
+        when the service or its sessions no longer match what this screen showed.
+        """
         pairing = self.backend.host_pairing
         if pairing is None:
             return self._message("OpenCode pairing is unavailable on this host.")
-        if reading is None:
-            reading = await pairing.reading()
+        reading, proposals = await pairing.offered()
         lines = [
             f"<b>{escape(OPENCODE_PAIRING_TITLE)}</b>",
             f"<code>{escape(opencode_pairing_line(reading))}</code>",
@@ -355,63 +350,42 @@ class SettingsScreens(ScreenActions):
                 escape(OPENCODE_PAIRING_GRANT_NOTE),
             )
         )
-        rows: list[tuple[Button, ...]] = []
-        for action in opencode_pairing_actions(reading):
-            rows.append(
-                (
-                    Button(
-                        _PAIRING_ACTION_LABELS[action],
-                        self._callback(_PAIRING_ACTION_CALLBACKS[action], "pair"),
-                    ),
-                )
+        if proposals:
+            lines.extend(
+                ("", "Each button acts on one press:")
+                + tuple(f"• {escape(opencode_pairing_offer_text(p))}" for p in proposals)
             )
-        return self._message(
-            "\n".join(lines),
-            tuple(rows),
-            back=self._callback("settings.section", "remote"),
-            back_label="‹ Back to Remote Control",
-        )
-
-    async def pairing_confirm_reply(self, action: str) -> RenderedMessage:
-        """Ask a separate non-default confirmation for one guarded transition."""
-        pairing = self.backend.host_pairing
-        chosen = _PAIRING_ASK_ACTIONS.get(action)
-        if pairing is None or chosen is None:
-            return await self.pairing_reply()
-        proposal = await pairing.propose(chosen)
-        if not proposal.allowed:
-            return await self.pairing_reply(
-                reading=proposal.reading,
-                notice=opencode_pairing_result_text(proposal),
-            )
-        question = opencode_pairing_confirm_text(chosen, proposal.impact)
-        confirm_label = opencode_pairing_confirm_label(chosen)
-        confirm_action = _PAIRING_CONFIRM_CALLBACKS[chosen]
-        return self._message(
-            f"<b>{escape(OPENCODE_PAIRING_TITLE)}</b>\n{escape(question)}",
+        rows = tuple(
             (
-                (Button("Cancel", self._callback("pair.open", "pair")),),
-                (
-                    Button(
-                        confirm_label,
-                        self._callback(
-                            confirm_action,
-                            opencode_pairing_state_key(proposal),
-                            mutation=True,
-                        ),
+                Button(
+                    _PAIRING_ACTION_LABELS[proposal.action],
+                    self._callback(
+                        _PAIRING_PRESS_CALLBACKS[proposal.action],
+                        opencode_pairing_state_key(proposal),
+                        mutation=True,
                     ),
                 ),
-            ),
-            back=self._callback("pair.open", "pair"),
-            back_label="‹ Back to pairing",
+            )
+            for proposal in proposals
+        )
+        return self._message(
+            "\n".join(lines),
+            rows,
+            back=self._callback("settings.section", "remote"),
+            back_label="‹ Back to Remote Control",
         )
 
     async def pairing_action_reply(
         self, action: str, token: str = "", message_id: int = 0, snapshot: str = ""
     ) -> RenderedMessage:
-        """Confirm one guarded transition once and redraw the fresh reading."""
+        """Act on one press of a listed transition, once, and redraw the list.
+
+        The token is claimed first, so a redelivery acts on nothing. The press is then held
+        against the state key its button was drawn with: a service or a set of sessions that
+        changed since is refused `STALE_STATE`, and nothing runs.
+        """
         pairing = self.backend.host_pairing
-        chosen = _PAIRING_CONFIRM_ACTIONS.get(action)
+        chosen = _PAIRING_PRESS_ACTIONS.get(action)
         if pairing is None:
             return self._message("OpenCode pairing is unavailable on this host.")
         if chosen is None:
@@ -426,26 +400,17 @@ class SettingsScreens(ScreenActions):
         proposal = await pairing.propose(chosen)
         if not snapshot or snapshot != opencode_pairing_state_key(proposal):
             return await self.pairing_reply(
-                reading=proposal.reading,
-                notice=opencode_pairing_refusal_text(PairingFailure.STALE_STATE),
+                notice=opencode_pairing_refusal_text(PairingFailure.STALE_STATE)
             )
         if not proposal.allowed:
-            return await self.pairing_reply(
-                reading=proposal.reading,
-                notice=opencode_pairing_result_text(proposal),
-            )
+            return await self.pairing_reply(notice=opencode_pairing_result_text(proposal))
         try:
             outcome = await pairing.confirm(proposal, idempotency_key=token, confirmed=True)
         except DuplicateCommandError:
             return self._message("That action has already run.")
         except Exception:
-            return await self.pairing_reply(
-                reading=await pairing.reading(),
-                notice="The shared service did not confirm the change.",
-            )
-        return await self.pairing_reply(
-            reading=outcome.reading, notice=opencode_pairing_result_text(outcome)
-        )
+            return await self.pairing_reply(notice="The shared service did not confirm the change.")
+        return await self.pairing_reply(notice=opencode_pairing_result_text(outcome))
 
     def _host_unavailable(self) -> RenderedMessage:
         """What a composition that declared no host capability answers, at every door."""
@@ -460,11 +425,18 @@ class SettingsScreens(ScreenActions):
         out whether it still will not take.
         """
         directions = host_remote_control_directions(status)
+        # One press acts (DEC-169, OD-19): each direction button is the change itself, a
+        # one-shot token, and what it costs is said here, above it, before the press.
         buttons = tuple(
             Button(
                 f"{_REMOTE_EMOJI} {HOST_REMOTE_CONTROL_LABELS[direction]}",
-                self._callback("host.remote", direction.value),
+                self._callback("host.remote.set", direction.value, mutation=True),
             )
+            for direction in directions
+        )
+        cautions = "".join(
+            f"\n\n<b>{escape(HOST_REMOTE_CONTROL_LABELS[direction])}</b>: "
+            f"{escape(HOST_DIRECTION_CAUTIONS[direction])}"
             for direction in directions
         )
         # Pairing sits behind its own predicate rather than beside the directions: a code
@@ -481,7 +453,7 @@ class SettingsScreens(ScreenActions):
         return self._message(
             f"<b>{escape(HOST_REMOTE_CONTROL_TITLE)}</b>\n"
             f"<code>{self._host_reading(status)}</code>\n"
-            f"{escape(_HOST_CONNECTION_EXPLANATIONS[status.connection])}",
+            f"{escape(_HOST_CONNECTION_EXPLANATIONS[status.connection])}{cautions}",
             (buttons,) if buttons else (),
             back=self._callback("settings.section", "remote"),
             back_label="‹ Back to Remote Control",
@@ -494,40 +466,13 @@ class SettingsScreens(ScreenActions):
             return self._host_unavailable()
         return self._host_remote_screen(await control.status())
 
-    async def _host_remote_control_confirm_reply(self, entity_id: str) -> RenderedMessage:
-        """Ask before the machine changes, the way the pane toggle asks before a pane does.
-
-        The entity is a direction and nothing else: this screen names no session, which is the
-        whole structural difference from `_remote_control_confirm_reply` and the reason the two
-        are siblings rather than one function with an optional session in it.
-        """
-        control = self.backend.host_remote_control
-        if control is None:
-            return self._host_unavailable()
-        direction = _host_direction(entity_id)
-        if direction is None:
-            return self._message("That Remote Control request is incomplete.")
-        label = HOST_REMOTE_CONTROL_LABELS[direction]
-        return self._message(
-            f"<b>{escape(label)}?</b>\n{escape(_HOST_DIRECTION_CAUTIONS[direction])}",
-            (
-                (
-                    Button(
-                        label,
-                        self._callback("host.remote.confirm", entity_id, mutation=True),
-                    ),
-                ),
-                (Button("Cancel", self._callback("host.remote.open", "host")),),
-            ),
-        )
-
     async def _host_remote_control_act_reply(
         self, entity_id: str, token: str, message_id: int
     ) -> dict[str, object]:
         """Flip this machine once, for this exact press, and draw what it now reads.
 
-        **The token is the idempotency key.** It is minted fresh by the confirmation screen
-        that drew this button, so each press carries its own -- which matters more here than
+        **The token is the idempotency key.** It is minted fresh by the host screen that drew
+        this button, so each press carries its own -- which matters more here than
         for the pane: a toggle that ends in a broken reading has still burned its key, so a
         reused one would make the retry unavailable rather than merely redundant.
 
@@ -661,6 +606,11 @@ class SettingsScreens(ScreenActions):
                 spec.title, setting.port.read, lines, (landed or {}).get(setting.profile_id)
             )
             if chosen is not None:
+                # What the press writes, drawn before it: the button names only the value held.
+                lines.append(
+                    f"{escape(spec.title)} — a press sets: "
+                    f"<i>{escape(press_label(spec, chosen))}</i>"
+                )
                 rows.append(
                     (
                         Button(
@@ -866,39 +816,13 @@ class SettingsScreens(ScreenActions):
         return _reply_arguments(screen)
 
     def _limits_row_callback(self, setting: LimitsSourceSetting, chosen: str) -> str:
-        """What pressing a limits row carries: its question when the next value asks first,
-        otherwise the write itself, as the stored action for that switch names it."""
+        """What pressing a limits row carries: the write itself, one-shot, as the stored action
+        for that switch names it. No switch asks first (DEC-169)."""
         actions = _limits_row_actions(setting)
         target = next_choice(setting.spec.cycle, chosen)
-        if needs_confirmation(setting.spec, target):
-            return self._callback(actions.ask, actions.entity)
         if actions.advance is not None:
             return self._callback(actions.advance, actions.entity, mutation=True)
         return self._callback(actions.set, target, mutation=True)
-
-    async def _limits_confirm(self, setting: LimitsSourceSetting) -> RenderedMessage:
-        """Ask before a switch that reads an account is turned on. A question, so nothing is
-        read or written; the words are the vertical's, and the terminal's modal asks with the
-        same two. The confirm button carries the value and a fresh one-shot token. Cancel
-        redraws the group. A switch that no longer asks just shows the group."""
-        spec = setting.spec
-        if spec.confirm_value is None:
-            return await self.limits()
-        title, _, body = (spec.confirm_question or "").partition("\n")
-        return self._message(
-            f"<b>{escape(title)}</b>\n{escape(body)}",
-            (
-                (
-                    Button(
-                        spec.confirm_label or spec.labels.get(spec.confirm_value, ""),
-                        self._callback(
-                            _limits_row_actions(setting).set, spec.confirm_value, mutation=True
-                        ),
-                    ),
-                ),
-                (Button("Cancel", self._callback("settings.section", "limits")),),
-            ),
-        )
 
     async def _limits_reply(
         self,
@@ -922,7 +846,9 @@ class SettingsScreens(ScreenActions):
             return self.limits({setting.profile_id: value})
 
         if action == actions.ask:
-            return _reply_arguments(await self._limits_confirm(setting))
+            # A question an older bot drew a button for; no switch asks now (DEC-169), so the
+            # button shows the group, whose row press is the write.
+            return _reply_arguments(await self.limits())
         if action == actions.set:
             if entity_id not in spec.labels:
                 return _reply_arguments(
@@ -955,11 +881,9 @@ class SettingsScreens(ScreenActions):
     ) -> RenderedMessage:
         if action == "pair.open":
             return await self.pairing_reply()
-        if action == "pair.remote":
-            return await self.pairing_confirm_reply("pair.remote.ask")
-        if action in _PAIRING_ASK_ACTIONS:
-            return await self.pairing_confirm_reply(action)
-        if action in _PAIRING_CONFIRM_ACTIONS:
+        if action in _PAIRING_OLD_ASKS:
+            return await self.pairing_reply()
+        if action in _PAIRING_PRESS_ACTIONS:
             return await self.pairing_action_reply(action, token, message_id, snapshot=entity_id)
         return self._message("That pairing request is no longer available.")
 
@@ -979,8 +903,10 @@ class SettingsScreens(ScreenActions):
         if action == "host.remote.open":
             return _reply_arguments(await self._host_remote_control_reply())
         if action == "host.remote":
-            return _reply_arguments(await self._host_remote_control_confirm_reply(entity_id))
-        if action == "host.remote.confirm":
+            # The question an older bot drew a button for. The direction buttons act now
+            # (DEC-169), so this one shows the screen that carries them, and changes nothing.
+            return _reply_arguments(await self._host_remote_control_reply())
+        if action in _HOST_DIRECTION_PRESSES:
             return await self._host_remote_control_act_reply(entity_id, token, message_id)
         if action == "settings.resume_after_limit":
             return await self._advance(

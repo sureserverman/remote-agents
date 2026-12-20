@@ -174,8 +174,8 @@ class FakeTerminal:
         """Answer from a list the test arms, for the same reason `trust_state` does.
 
         Defaults to UNKNOWN rather than to a direction: a fake that reported ACTIVE would
-        make every confirmation in every test that never thought about Remote Control say
-        "Turn it off?", and the one case worth reaching on purpose -- an unreadable pane,
+        make every press in every test that never thought about Remote Control turn it off,
+        and the one case worth reaching on purpose -- an unreadable pane,
         where DEC-003 allows only *on* -- would become the case nobody could reach.
         """
         del session_id

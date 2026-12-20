@@ -64,7 +64,7 @@ class RolloverBook:
         self,
         store: RolloverStore,
         *,
-        rollable: frozenset[ProfileId] = frozenset(),
+        rollable: frozenset[ProfileId | str] = frozenset(),
         note_rollable: frozenset[ProfileId] = frozenset(),
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
@@ -73,14 +73,15 @@ class RolloverBook:
         #: the verticals' `note_rollover`), handed in for `rollable`'s reason. Empty offers
         #: Rollover with a note on nothing.
         self._note_rollable = note_rollable
-        #: Which profiles roll over (`adapters.agents.registry.profiles_that_roll_over`),
-        #: handed in by the composition because neither this layer nor a surface may name a
-        #: provider. Empty offers Rollover now on nothing.
+        #: Which programs roll over (`adapters.agents.registry.profiles_that_roll_over`, keyed
+        #: as a pane's controls are), handed in by the composition because neither this layer
+        #: nor a surface may name a provider. A session is matched by the program its pane was
+        #: read to run. Empty offers Rollover now on nothing.
         self._rollable = rollable
         self._now = now
 
     @property
-    def rollable(self) -> frozenset[ProfileId]:
+    def rollable(self) -> frozenset[ProfileId | str]:
         return self._rollable
 
     async def offered(
@@ -94,6 +95,7 @@ class RolloverBook:
             record.state,
             record.profile_id,
             self._rollable,
+            program=record.cli_generation,
             switch_on=await _switch_on(switch),
             open_state=None if rollover is None else rollover.state,
             note_rollable=self._note_rollable,
@@ -122,6 +124,7 @@ class RolloverBook:
                 record.state,
                 record.profile_id,
                 self._rollable,
+                program=record.cli_generation,
                 switch_on=await _switch_on(switch),
                 open_state=None,
             ):
@@ -137,6 +140,7 @@ class RolloverBook:
                 record.state,
                 record.profile_id,
                 self._rollable,
+                program=record.cli_generation,
                 switch_on=await _switch_on(switch),
                 open_state=None,
                 note_rollable=self._note_rollable,
@@ -156,6 +160,7 @@ class RolloverBook:
                 record.state,
                 record.profile_id,
                 self._rollable,
+                program=record.cli_generation,
                 switch_on=await _switch_on(switch),
                 open_state=None,
                 retryable=failed is not None,

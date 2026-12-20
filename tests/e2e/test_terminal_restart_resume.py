@@ -437,6 +437,12 @@ from pathlib import Path
 sys.path.insert(0, os.environ["RA_E2E_DIR"])
 sys.path.insert(0, str(Path(os.environ["RA_E2E_DIR"]).parent / "support"))
 from test_terminal_restart_resume import Rig
+from remote_agents.adapters.agents.registry import program_table
+from remote_agents.domain.cli_generation import declare_programs
+
+# A fresh interpreter, as a restarted `serve` is: it declares the program table as every
+# composition root does, before the terminal and the store read it (BL-151).
+declare_programs(program_table())
 
 async def main() -> None:
     rig = Rig(Path(os.environ["RA_ROOT"]), socket=os.environ["RA_SOCKET"])

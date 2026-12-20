@@ -56,6 +56,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
+from remote_agents.domain.cli_generation import CliGeneration, controls_key
 from remote_agents.domain.models import OrphanProvenance, ProfileId, SessionRecord, SessionState
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.rollover import RolloverState
@@ -420,9 +421,8 @@ def remote_control_target(observed: RemoteControlState) -> RemoteControlState:
     """Which direction one press should take, given what the pane was *just* read to be.
 
     The other half of the toggle, and it lives here rather than in either surface because
-    both ask the same question a second apart and must answer it identically (DEC-007). What
-    each surface owns is the *wording* -- "Turn it off?" on the phone, a modal row in the
-    terminal -- and that stays where the wording belongs.
+    both resolve the same press a second apart and must answer it identically (DEC-007). The
+    result both surfaces print is `remote_control_result`, one sentence written once.
 
     UNKNOWN targets ACTIVE, which is not a guess but the direction that costs least when the
     pane turns out to be something other than what was assumed. Enabling is one command whose
@@ -443,6 +443,42 @@ def remote_control_target(observed: RemoteControlState) -> RemoteControlState:
     return RemoteControlState.ACTIVE
 
 
+_REMOTE_CONTROL_READ: dict[RemoteControlState, str] = {
+    RemoteControlState.ACTIVE: "Remote Control was on, so it was turned off.",
+    RemoteControlState.INACTIVE: "Remote Control was off, so it was turned on.",
+}
+
+_REMOTE_CONTROL_SAVED: dict[RemoteControlState, str] = {
+    RemoteControlState.ACTIVE: (
+        "Remote Control could not be read and was last saved as on, so it was turned off."
+    ),
+    RemoteControlState.INACTIVE: (
+        "Remote Control could not be read and was last saved as off, so it was turned on."
+    ),
+}
+
+
+def remote_control_result(
+    live: RemoteControlState, stored: RemoteControlState | None, result: RemoteControlState
+) -> str:
+    """What one press on the pane toggle did, on both surfaces (DEC-084 as amended by DEC-169).
+
+    The press acts with no question, so the result carries what the question used to: what
+    the press went on and the direction that implied, then the state the pane reports now.
+    "What it went on" is said as it was: the live reading, or -- when the pane printed
+    nothing -- the state saved at the last toggle (`remote_control_reading` says why that
+    fallback exists), or neither, when only *on* is ever tried. A saved state that was wrong
+    shows here as a final state that disagrees with the direction, which is the truth.
+    """
+    if live in _REMOTE_CONTROL_READ:
+        found = _REMOTE_CONTROL_READ[live]
+    elif stored in _REMOTE_CONTROL_SAVED:
+        found = _REMOTE_CONTROL_SAVED[stored]
+    else:
+        found = "Remote Control could not be read, so it was only turned on."
+    return f"{found} Remote Control: {result.value}."
+
+
 REMOTE_CONTROL_LABELS: dict[RemoteControlDirection, str] = {
     RemoteControlDirection.TOGGLE: "Remote Control",
 }
@@ -454,8 +490,9 @@ identically by coincidence rather than by construction, and a coincidence is not
 **The label names no direction, and that is the change.** It read `Remote Control on` /
 `Remote Control off` from the 2026-09-02 redesign until 2026-09-11, naming the state the
 press would leave the pane in. One button cannot promise that before it has looked, so the
-wording moved to the confirmation, which asks *"Remote Control is on. Turn it off?"* from a
-reading taken at press time. The detail's `remote` fact line keeps the old words and is now
+direction is resolved from a reading taken at press time, and since DEC-169 the result says it:
+*"Remote Control was on, so it was turned off."* The detail's `remote` fact line keeps the old
+words and is now
 the only place they appear, which is the right place: it reports a state rather than offering
 one.
 
@@ -560,12 +597,13 @@ _ROLLOVER_OUTCOMES: dict[tuple[str, bool], str] = {
 def rollover_actions(
     state: SessionState,
     profile_id: ProfileId,
-    rollable: Collection[ProfileId],
+    rollable: Collection[ProfileId | str],
     *,
     switch_on: bool,
     open_state: RolloverState | None,
     note_rollable: Collection[ProfileId] = (),
     retryable: bool = False,
+    program: CliGeneration | None = None,
 ) -> tuple[str, ...]:
     """The rollover actions a surface offers on one session: Rollover now and Rollover with a
     note, Cancel, or none.
@@ -576,10 +614,14 @@ def rollover_actions(
     Their answer also needs two things no record carries -- the auto-rollover switch and the
     session's open rollover -- so folding them in would widen a deliberately pinned signature.
 
-    **Rollover now** on a RUNNING session of a `rollable` profile (the composition's
+    **Rollover now** on a RUNNING session of a `rollable` program (the composition's
     `profiles_that_roll_over`, handed in so this module names no provider), with the switch on
-    and no rollover open. Pressing it writes a REQUESTED row and nothing else; the pass in
-    `serve` acts on it at the workflow's own gate (brief §32).
+    and no rollover open. A session is matched by the program its pane was read to run
+    (`program`, keyed as `controls_key` keys it): a profile whose alias runs several programs is
+    offered it only on a pane verified to run one with an adopt template, never by its profile
+    alone, and an unverified pane, shown as such on both surfaces, is offered none (BL-154).
+    Pressing it writes a REQUESTED row and nothing else; the pass in `serve` acts on it at the
+    workflow's own gate (brief §32).
 
     **Rollover with a note** on a RUNNING session of a `note_rollable` profile (those whose
     vertical declares `note_rollover`) with no rollover open, **whatever the switch**: the press
@@ -603,9 +645,11 @@ def rollover_actions(
     if open_state is not None or state is not SessionState.RUNNING:
         return ()
     offered: list[str] = []
-    if switch_on and profile_id in rollable and retryable:
+    key = controls_key(str(profile_id), program)
+    rolls = key is not None and key in {str(rollable_key) for rollable_key in rollable}
+    if switch_on and rolls and retryable:
         offered.append(RETRY_ROLLOVER)
-    if switch_on and profile_id in rollable:
+    if switch_on and rolls:
         offered.append(ROLLOVER)
     if profile_id in note_rollable:
         offered.append(NOTE_ROLLOVER)

@@ -30,6 +30,8 @@ Command run once with the opt-in flags:
 REMOTE_AGENTS_LIVE_ACCEPTANCE=1 RA_OC_READ_METERED_LIMITS=1 .venv/bin/pytest -q tests/live/test_opencode_metered_read.py
 ```
 
+*Superseded by "The metered reading of 2026-12" below, which reached the service.*
+
 Result: **BLOCKED / unqualified** — the existing running shared service had no readable
 state registration record for this reader (`~/.local/state/opencode/service.json` absent), and
 the legacy config password was refused (`401`) by the running service. The probe stopped
@@ -39,6 +41,29 @@ spending quota. Normal suite: `1 skipped` (opt-in only).
 **Held:** the metered payload shape and a live sanitized receipt remain unqualified until an
 authorized OD-10 probe can reach the existing logged-in provider. The preference remains
 default-off; the local reader keeps its existing windowless answer when no switch is wired.
+
+## The metered reading of 2026-12 (backlog sweep, master OD-16)
+
+Run once on the owner's running OpenCode service (`opencode service status`:
+`http://127.0.0.1:49374`), over loopback, at 2026-12-19T01:12:56Z:
+
+```
+REMOTE_AGENTS_LIVE_ACCEPTANCE=1 RA_OC_READ_METERED_LIMITS=1 RA_OC_METERED_RECEIPT="$PWD/proof/opencode-metered-receipt.json" uv run --locked pytest -q -rs tests/live/test_opencode_metered_read.py
+```
+
+Result (2026-12-19): no account reading
+
+The probe reported `SKIPPED … BLOCKED: existing provider is not signed in to a Console
+workspace`, and wrote no receipt (it writes one only for a measured sample). That note has one
+source in the reader (`OpenCodeAccountLimitsReader._limits_from`): the service record was read,
+the recorded listener confirmed, `/api/info` answered with the recorded pid and version, and
+the documented limits route answered `200` with `data: null`. So the route itself answered,
+and it holds no OpenCode Console or Go account for this service: `opencode auth list`, run
+the same night for the stage's premise check (provider names only), named Ollama Cloud,
+OpenAI and OpenRouter only. Nothing was started, changed, copied or spent.
+
+The metered shape stays unqualified (`METERED_SHAPE_QUALIFIED = False`): a sample needs an
+OpenCode Console or Go login on the service, which is the owner's choice (BL-165).
 
 ## Review repair at 765e50a9
 

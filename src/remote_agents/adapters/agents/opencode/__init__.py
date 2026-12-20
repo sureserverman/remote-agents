@@ -7,6 +7,7 @@ from pathlib import Path
 
 from remote_agents.adapters.agents.opencode.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.opencode.limits_source import LIMITS_SOURCE
+from remote_agents.adapters.agents.opencode.ollama_usage import OllamaCloudBalanceReader
 from remote_agents.adapters.agents.opencode.sessions import (
     OpenCodeCliRunner,
     OpenCodeSessionCatalogue,
@@ -96,7 +97,7 @@ def _runtime() -> ProviderRuntime:
 def _usage(
     limits_switch: Callable[[], str] | None, home: Path | None
 ) -> OpenCodeUsageReader | OpenCodeLimitsSource:
-    """The local reader alone, or the owner's opt-in account reader in front of it."""
+    """The local reader alone, or the owner's opt-in account readers in front of it."""
     constant = OpenCodeUsageReader()
     if limits_switch is None:
         return constant
@@ -104,6 +105,7 @@ def _usage(
         limits_switch,
         OpenCodeAccountLimitsReader(home=home),
         constant,
+        ollama=OllamaCloudBalanceReader(home=home),
     )
 
 
@@ -175,7 +177,9 @@ def descriptor(
         # footer row and squeezes `esc interrupt` out of it. So the box may have any rows under
         # it once OpenCode's own footer row (`ctrl+p commands`) comes first: rows below that
         # are a plugin's -- but never another box's bottom, so a box quoted in the transcript
-        # above cannot match in place of the one in use. And busy is also the footer's left
+        # above cannot match in place of the one in use; the short tail takes no box's bottom
+        # either, so a box quoted just above a compact composer is not read in its place
+        # (BL-166). And busy is also the footer's left
         # slot holding the spinner (`■`/`⬝` frames, or `[⋯]` with animations off): OpenCode
         # draws it there only while a turn runs, and the working folder there otherwise (its
         # `prompt.footer.status` slot). Only those frames were measured: under a footer plugin,
@@ -184,7 +188,8 @@ def descriptor(
             composer=(
                 r"^(?P<draft>(?:[ \t]*┃[^\n]*\n)*?)[ \t]*┃[ \t]+\S+ · [^\n]*\n"
                 r"[ \t]*╹▀+[^\n]*"
-                r"(?:(?:\n[^\n]*){0,4}|\n[^\n]*ctrl\+p commands[^\n]*(?:\n(?![ \t]*╹▀)[^\n]*)*)\Z"
+                r"(?:(?:\n(?![ \t]*╹▀)[^\n]*){0,4}"
+                r"|\n[^\n]*ctrl\+p commands[^\n]*(?:\n(?![ \t]*╹▀)[^\n]*)*)\Z"
             ),
             placeholders=(r'Ask anything… ".*"',),
             busy=(
@@ -194,6 +199,13 @@ def descriptor(
             dialogs=(
                 r"△ Permission required",
                 r"Allow once +(?:Allow always|Always allow) +Reject",
+                # The overlays it draws over the box (measured 2026-12-20 on 2.6.4,
+                # `dialog_overlay_*.txt`): the ctrl+p palette and the model and agent pickers
+                # open on a title row closed by `esc` at its right; the slash menu is a boxed
+                # list of `/command  description` rows. Each leaves the box and its footer row
+                # in view, so read alone the screen would pass for IDLE or COMPOSING (BL-166).
+                r"^[ \t]+\S[^\n]*\S[ \t]{3,}esc[ \t]*$",
+                r"^[ \t]*┃ /[a-z][\w-]* +\S[^\n]*┃[ \t]*$",
             ),
             draft_line=r"^[ \t]*┃",
             # A bracketed paste past about 150 characters is drawn folded (measured 2026-12-20 on

@@ -1,4 +1,4 @@
-"""A stuck pane on both surfaces: when Reconnect is offered, what it asks, and what it reports.
+"""A stuck pane on both surfaces: when Reconnect is offered, what it warns, and what it reports.
 
 Read off what each surface renders. The verdict and the act are `application.pane_reconnect`'s;
 these tests hold the surfaces to its words and to its every outcome.
@@ -19,7 +19,6 @@ from textual.widgets import OptionList, Static
 
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot
-from remote_agents.adapters.tui.screens.confirm import ReconnectConfirmModal
 from remote_agents.application.pane_reconnect import (
     RECONNECT_WARNING,
     STUCK_PANE,
@@ -82,11 +81,11 @@ class _Reconnect:
 
 @dataclass
 class _Seen:
-    """What the owner met: the detail, the question, and the answer to it."""
+    """What the owner met: the detail before the press, and what the press reported."""
 
     offered: bool
     explained: bool
-    question: str = ""
+    warned: bool = False
     report: str = ""
 
 
@@ -105,7 +104,7 @@ def _plain(text: str) -> str:
     return " ".join(html.unescape(re.sub(r"<[^>]+>", "", text)).split())
 
 
-async def _telegram(record, reconnect, answer: str | None) -> _Seen:  # noqa: ANN001
+async def _telegram(record, reconnect, press: int) -> _Seen:  # noqa: ANN001
     boundary = build_private_bot(
         OWNER, CHAT, backend=backend_for(sessions=_Sessions(record), pane_reconnect=reconnect)
     )
@@ -123,19 +122,18 @@ async def _telegram(record, reconnect, answer: str | None) -> _Seen:  # noqa: AN
     first = chat.messages[anchor].reply_markup.inline_keyboard[0][0].callback_data
     await boundary.callback(chat.press(first), None)
     offer = token(chat.messages[anchor], RECONNECT_LABEL)
-    seen = _Seen(offer is not None, STUCK_PANE in _plain(chat.messages[anchor].text))
-    if answer is None or offer is None:
+    before = _plain(chat.messages[anchor].text)
+    seen = _Seen(offer is not None, STUCK_PANE in before, RECONNECT_WARNING in before)
+    if not press or offer is None:
         return seen
-    await boundary.callback(chat.press(offer), None)
-    seen.question = _plain(chat.messages[anchor].text)
-    confirm = token(chat.messages[anchor], answer)
-    assert confirm is not None
-    await boundary.callback(chat.press(confirm), None)
-    seen.report = _plain(chat.messages[anchor].text)
+    for _ in range(press):
+        await boundary.callback(chat.press(offer, on=anchor), None)
+        if not seen.report:
+            seen.report = _plain(chat.messages[anchor].text)
     return seen
 
 
-async def _tui(record, reconnect, answer: str | None) -> _Seen:  # noqa: ANN001
+async def _tui(record, reconnect, press: int) -> _Seen:  # noqa: ANN001
     from remote_agents.adapters.tui.app import RemoteAgentsTui
     from remote_agents.adapters.tui.context import TuiContext
 
@@ -156,23 +154,14 @@ async def _tui(record, reconnect, answer: str | None) -> _Seen:  # noqa: ANN001
         await pilot.pause()
         detail = app.screen
         rows = {option.id for option in detail.query_one("#choices", OptionList).options}
-        seen = _Seen(RECONNECT in rows, STUCK_PANE in _screen_text(detail))
-        if answer is None or not seen.offered:
+        before = _screen_text(detail)
+        seen = _Seen(RECONNECT in rows, STUCK_PANE in before, RECONNECT_WARNING in before)
+        if not press or not seen.offered:
             return seen
         reports: list[str] = []
         detail.announce = lambda message, **_: reports.append(message)
-        asking = app.run_worker(detail.choose(RECONNECT))
-        for _ in range(50):
-            await pilot.pause()
-            if isinstance(app.screen, ReconnectConfirmModal):
-                break
-        modal = app.screen
-        assert isinstance(modal, ReconnectConfirmModal)
-        seen.question = _screen_text(modal)
-        await pilot.press("down", "enter") if answer == RECONNECT_LABEL else await pilot.press(
-            "enter"
-        )
-        await asking.wait()
+        await detail.choose(RECONNECT)
+        await pilot.pause()
         seen.report = " ".join(reports)
         return seen
 
@@ -187,21 +176,23 @@ _SURFACES = surface_pairs(telegram=_telegram, tui=_tui)
 @pytest.mark.parametrize("surface,meet", _SURFACES)
 @pytest.mark.parametrize("stuck", (True, False, RuntimeError("the store is locked")))
 async def test_the_row_and_its_reason_are_shown_only_for_a_stuck_pane(surface, meet, stuck) -> None:
-    seen = await meet(_record(), _Reconnect(stuck), None)
+    seen = await meet(_record(), _Reconnect(stuck), 0)
 
     assert (seen.offered, seen.explained) == (stuck is True, stuck is True), surface
 
 
 @pytest.mark.parametrize("surface,meet", _SURFACES)
 async def test_a_host_without_the_capability_offers_nothing(surface, meet) -> None:
-    assert not (await meet(_record(), None, None)).offered, surface
+    assert not (await meet(_record(), None, 0)).offered, surface
 
 
 @pytest.mark.parametrize("surface,meet", _SURFACES)
-async def test_the_question_says_an_unsent_draft_is_lost(surface, meet) -> None:
-    seen = await meet(_record(), _Reconnect(), RECONNECT_LABEL)
+async def test_the_stuck_notice_says_an_unsent_draft_is_lost_before_the_press(
+    surface, meet
+) -> None:
+    seen = await meet(_record(), _Reconnect(), 0)
 
-    assert RECONNECT_WARNING in seen.question, surface
+    assert seen.warned, surface
 
 
 @pytest.mark.parametrize("surface,meet", _SURFACES)
@@ -209,7 +200,7 @@ async def test_the_question_says_an_unsent_draft_is_lost(surface, meet) -> None:
 async def test_every_outcome_is_reported_in_the_shared_words(surface, meet, outcome) -> None:
     record, reconnect = _record(), _Reconnect(outcome=outcome)
 
-    seen = await meet(record, reconnect, RECONNECT_LABEL)
+    seen = await meet(record, reconnect, 1)
 
     assert reconnect_sentence(outcome) in seen.report, surface
     assert reconnect.pressed == [record.session_id]
@@ -217,19 +208,14 @@ async def test_every_outcome_is_reported_in_the_shared_words(surface, meet, outc
 
 @pytest.mark.parametrize("surface,meet", _SURFACES)
 async def test_a_press_that_breaks_is_not_reported_as_done(surface, meet) -> None:
-    seen = await meet(_record(), _Reconnect(outcome=RuntimeError("draining")), RECONNECT_LABEL)
+    seen = await meet(_record(), _Reconnect(outcome=RuntimeError("draining")), 1)
 
     assert reconnect_sentence(ReconnectOutcome.UNKNOWN) in seen.report, surface
 
 
-@pytest.mark.parametrize("surface,meet", _SURFACES)
-async def test_cancel_does_nothing(surface, meet) -> None:
-    reconnect = _Reconnect()
+async def test_a_second_tap_on_the_same_bot_button_reconnects_nothing_more() -> None:
+    record, reconnect = _record(), _Reconnect()
 
-    await meet(_record(), reconnect, "Cancel")
+    await _telegram(record, reconnect, 2)
 
-    assert reconnect.pressed == [], surface
-
-
-def test_the_console_question_rests_on_its_way_out() -> None:
-    assert ReconnectConfirmModal().initial_focus_is_mutating is False
+    assert reconnect.pressed == [record.session_id]

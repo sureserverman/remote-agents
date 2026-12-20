@@ -17,6 +17,7 @@ from remote_agents.adapters.agents.registry import (
     profile_pairing,
     profile_servers,
     profile_trust_dialogs,
+    program_table,
     provider_descriptors,
 )
 from remote_agents.adapters.agents.turn_markers import (
@@ -43,11 +44,8 @@ from remote_agents.composition.backend import (
     require_frontend_capabilities,
     worktree_parts,
 )
-from remote_agents.config import (
-    read_claude_limits_source,
-    read_cursor_limits_source,
-    read_opencode_limits_source,
-)
+from remote_agents.composition.limits_source import limits_switch_from_config
+from remote_agents.domain.cli_generation import declare_programs
 from remote_agents.domain.models import ProfileId, SessionId
 from remote_agents.domain.profiles import ProfileCompatibility, closed_profiles
 from remote_agents.ports.agent_server import AgentServers
@@ -172,9 +170,13 @@ def _local_runtime(
 
     `generation_of` is which program each `cursor-agent` pane was verified to run (Stage 2):
     the terminal types into a pane only with that program's controls. Every production
-    caller passes the store's lookup; None leaves every pane read as legacy Cursor, which
-    only a test without a database may want.
+    caller passes the store's lookup. None leaves a pane of a profile that runs several
+    programs unverified, so it gets no key (BL-151); a one-program profile reads as before.
     """
+    # Which programs each profile's alias may run (BL-154), from the same descriptor set, and
+    # declared for the views and launch lists that render a record and are handed nothing else.
+    programs = program_table(descriptors)
+    declare_programs(programs)
     definitions = closed_profiles()
     compatibility = probe_profiles(
         definitions,
@@ -264,6 +266,7 @@ def _local_runtime(
         # Where each pane starts: the session's worktree when it has one (BL-116).
         folder_for=folder_for,
         generation_of=generation_of,
+        programs=programs,
     )
     pairing = profile_pairing(
         executables,
@@ -483,14 +486,10 @@ def local_context(config, connection, paths: ProductionPaths):
         claude_context_directory=paths.claude_context_directory,
         # The file the config was loaded from, not `paths.config_path`: `--config` can name
         # another, and the switch must be read back from the one the owner is editing.
-        claude_limits_switch=partial(read_claude_limits_source, config.path or paths.config_path),
+        limits_switch_for=limits_switch_from_config(config.path or paths.config_path),
         claude_home=paths.home,
-        # Off unless the owner switched it on: the read uses the Cursor CLI's own login.
-        cursor_limits_switch=partial(read_cursor_limits_source, config.path or paths.config_path),
+        # The Cursor CLI's own login, read only when the owner switched Cursor's limits on.
         cursor_home=paths.home,
-        opencode_limits_switch=partial(
-            read_opencode_limits_source, config.path or paths.config_path
-        ),
         opencode_home=paths.home,
     )
     # One git boundary and one set of worktree rows for this process (DEC-046). Built before
