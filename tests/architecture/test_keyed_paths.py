@@ -294,18 +294,22 @@ def test_the_guarded_sweep_catches_a_blind_or_disguised_recheck() -> None:
 
 _COMPOSITION = Path(__file__).resolve().parents[2] / "src/remote_agents/composition/service.py"
 
-#: Wirings that hand an unattended path the terminal's send as it is, with the guard each relies
-#: on for a provider whose server says a turn runs (BL-166). Every other wiring wraps it in
-#: `guarded_send`.
-_BARE_SENDS: dict[str, str] = {
-    "build_restart_resume": "InterruptedResumePass asks `working` itself and types nothing "
-    "unless it answers False",
-    "compose_service": "SchedulePass asks `turn_running` itself before its first prompt",
+#: The terminal's two ways to type text a turn reads: a prompt, and a binding `!` line.
+_TYPING = ("terminal.send_prompt", "terminal.send_binding_line")
+
+#: Wirings that hand an unattended path the terminal's send as it is, how many in each
+#: function, and the guard each relies on for a provider whose server says a turn runs
+#: (BL-166). Every other wiring wraps it in `guarded_send`, the screen read first.
+_BARE_SENDS: dict[str, tuple[int, str]] = {
+    "build_restart_resume": (
+        1,
+        "InterruptedResumePass asks `working` itself and types nothing unless it answers False",
+    ),
 }
 
 
 def _bare_sends(source: str) -> Counter[str]:
-    """Every `terminal.send_prompt` in `source` not wrapped in `guarded_send`, by function."""
+    """Every typing send in `source` not wrapped in `guarded_send`, by enclosing function."""
     found: Counter[str] = Counter()
     tree = ast.parse(source)
     wrapped = {
@@ -319,7 +323,7 @@ def _bare_sends(source: str) -> Counter[str]:
         for node in ast.walk(function):
             if (
                 isinstance(node, ast.Attribute)
-                and ast.unparse(node) == "terminal.send_prompt"
+                and ast.unparse(node) in _TYPING
                 and id(node) not in wrapped
             ):
                 found[function.name] += 1
@@ -329,18 +333,47 @@ def _bare_sends(source: str) -> Counter[str]:
 def test_every_unattended_send_asks_the_provider_whether_a_turn_runs() -> None:
     found = _bare_sends(_COMPOSITION.read_text(encoding="utf-8"))
 
-    assert set(found) == set(_BARE_SENDS), dict(found)
+    assert found == Counter({name: count for name, (count, _why) in _BARE_SENDS.items()})
+
+
+def test_every_guarded_send_reads_the_screen_before_the_server() -> None:
+    """Screen first: a dialog or a gone pane keeps its own refusal (a server answers "running"
+    while an answer is pending)."""
+    tree = ast.parse(_COMPOSITION.read_text(encoding="utf-8"))
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "guarded_send"
+    ]
+
+    assert len(calls) >= 4
+    assert all(
+        len(call.args) == 3 and ast.unparse(call.args[2]) == "terminal.pane_idle" for call in calls
+    ), [ast.unparse(call) for call in calls]
+
+
+def test_the_relay_and_the_rollover_are_wired_the_provider_s_word() -> None:
+    """Their guards live inside them; dropping the keyword would undo BL-166 silently."""
+    tree = ast.parse(_COMPOSITION.read_text(encoding="utf-8"))
+    for name in ("PromptRelay", "RolloverPass"):
+        (call,) = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and ast.unparse(node.func) == name
+        ]
+        given = {keyword.arg: ast.unparse(keyword.value) for keyword in call.keywords}
+        assert "working" in given.get("turn_running", ""), (name, given)
 
 
 def test_the_bare_send_sweep_catches_an_unwrapped_wiring() -> None:
-    mutant = "def build_rollover_pass(terminal):\n    return dict(send=terminal.send_prompt)\n"
+    mutant = "def compose_service(terminal):\n    return dict(send=terminal.send_prompt)\n"
+    wrapped = (
+        "def compose_service(terminal):\n"
+        "    return dict(send=guarded_send(terminal.send_prompt, None, terminal.pane_idle))\n"
+    )
 
-    assert _bare_sends(mutant) == Counter({"build_rollover_pass": 1})
-    assert (
-        _bare_sends(
-            mutant.replace("send=terminal", "send=guarded_send(terminal").replace(
-                "send_prompt)", "send_prompt, None))"
-            )
-        )
-        == Counter()
+    assert _bare_sends(mutant) == Counter({"compose_service": 1})
+    assert _bare_sends(wrapped) == Counter()
+    assert _bare_sends(mutant + mutant.replace("compose_service", "x")) == Counter(
+        {"compose_service": 1, "x": 1}
     )

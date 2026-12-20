@@ -39,7 +39,6 @@ from remote_agents.application.permission_apply import PERMISSIONS_HELD, Readine
 from remote_agents.application.prompt_delivery import DeliveryVerdict, delivery_verdict
 from remote_agents.application.schedule_times import next_fire
 from remote_agents.domain.models import ProfileId, SessionId, SessionState
-from remote_agents.ports.agent_control import TurnRunning, says_running
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
 from remote_agents.ports.schedules import Once, Schedule, ScheduleStore
 from remote_agents.ports.terminal import PromptDelivery, PromptReason
@@ -129,7 +128,6 @@ class SchedulePass:
         limit_stopped: Callable[[ProfileId], Awaitable[bool]],
         working: Callable[[str], Awaitable[bool]],
         notify: Callable[[FireReport], Awaitable[None]],
-        turn_running: TurnRunning | None = None,
         zone: Callable[[], tzinfo],
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -140,7 +138,6 @@ class SchedulePass:
         self._ready = ready
         self._limit_stopped = limit_stopped
         self._working = working
-        self._turn_running = turn_running
         self._notify = notify
         self._zone = zone
         self._now = now
@@ -239,14 +236,6 @@ class SchedulePass:
         """None once the prompt landed, else why it was not typed."""
         retries = 0
         while True:
-            if await says_running(self._turn_running, session_id):
-                # A turn runs by the provider's own word (BL-166): waited out like a booting
-                # screen, and given up as not ready if it never ends.
-                if retries >= STARTUP_RETRIES:
-                    return "not_ready"
-                retries += 1
-                await self._sleep(RETRY_SECONDS)
-                continue
             try:
                 delivery = await self._send(session_id, schedule.prompt)
             except Exception:

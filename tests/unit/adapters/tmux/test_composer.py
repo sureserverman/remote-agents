@@ -723,12 +723,13 @@ def test_opencode_reads_the_real_draft_under_a_box_quoted_just_above_it() -> Non
     assert composer_draft(screen, _descriptor("opencode")) == "real draft under the quote"
 
 
-@pytest.mark.parametrize("gap", [0, 1, 2, 3])
+@pytest.mark.parametrize("gap", [0, 1])
 def test_opencode_a_box_quoted_within_four_rows_above_an_empty_composer_is_not_read(
     gap: int,
 ) -> None:
-    """One to four rows between a quoted box and an empty compact composer: the screen is the
-    real box's, so it reads IDLE with no draft, never the quoted box's COMPOSING."""
+    """A quoted box whose bottom row lies within the short tail's four rows of the screen's
+    end (a compact real box of two rows and a footer under it): the screen is the real box's,
+    never the quoted box's COMPOSING. Gap 2 and more already fell outside the old tail."""
     rows = [
         "  some transcript line",
         "     ┃  quoted draft text",

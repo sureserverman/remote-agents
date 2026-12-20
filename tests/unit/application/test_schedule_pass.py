@@ -28,6 +28,7 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
+from remote_agents.ports.agent_control import guarded_send
 from remote_agents.ports.agent_server import ServerHold
 from remote_agents.ports.schedules import Once, Repeat, Schedule
 from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptReason
@@ -113,11 +114,11 @@ class Rig:
         return SchedulePass(
             store,
             launch=self.launch,
-            send=self.send,
+            # As the composition wires it (BL-166): the provider's word on a running turn.
+            send=guarded_send(self.send, self.turn_running),
             ready=self.ready,
             limit_stopped=self.limit_stopped,
             working=self.is_working,
-            turn_running=self.turn_running,
             notify=self.notify,
             zone=lambda: BERLIN,
             now=lambda: self.clock[0],
@@ -749,7 +750,7 @@ async def test_a_first_prompt_is_not_typed_while_the_server_says_a_turn_runs() -
     (report,) = await _run(store, rig, FIRE + timedelta(seconds=20))
 
     assert rig.sends == []
-    assert report.outcome is not FireOutcome.STARTED or report.reason is not None
+    assert report.reason == "not_ready"
 
 
 @pytest.mark.parametrize("answer", [None, OSError("the server went away")])

@@ -153,7 +153,7 @@ from remote_agents.domain.models import (
 )
 from remote_agents.domain.rollover import RolloverState
 from remote_agents.ports.agent_activity import ActivityConfidence, ActivityKind, AgentActivity
-from remote_agents.ports.agent_control import guarded_send
+from remote_agents.ports.agent_control import TurnRunning, guarded_send
 from remote_agents.ports.agent_usage import AgentLimits
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout
@@ -1161,6 +1161,7 @@ def build_thread_binder(
     activity_directory: Path,
     connection,
     notify: Callable[[SessionRecord], Awaitable[None]] | None = None,
+    turn_running: TurnRunning | None = None,
 ) -> ThreadBinder:
     """The binding pass `serve` runs, and only `serve` (DEC-115)."""
     by_rollover = reported_by_its_rollover(SQLiteRolloverStore(connection))
@@ -1178,7 +1179,8 @@ def build_thread_binder(
         FileThreadBindings(activity_directory),
         sessions=sessions_seen,
         hooks=profiles_bound_by_thread(descriptors),
-        send_line=terminal.send_binding_line,
+        # A `!` line typed with nobody at the keys: only while its server says no turn runs.
+        send_line=guarded_send(terminal.send_binding_line, turn_running, terminal.pane_idle),
         line_for=lambda session, nonce: bind_thread_line(activity_directory, session, nonce),
         notify=notify,
         told_elsewhere=told_elsewhere,
@@ -1361,7 +1363,7 @@ def build_rollover_pass(
         owner_dialog=terminal.owner_dialog,
         launch=sessions.launch,
         # Typed into the successor only while its server says no turn runs (BL-166).
-        send=guarded_send(terminal.send_prompt, sessions.working),
+        send=guarded_send(terminal.send_prompt, sessions.working, terminal.pane_idle),
         ready=ready if ready is not None else _binding_alone(binder),
         graceful_stop=sessions.graceful_stop,
         # Only failures are told (DEC-031); the notifier decides which, and words them.
@@ -2031,6 +2033,7 @@ def compose_service(
         descriptors=descriptors,
         activity_directory=paths.activity_directory,
         notify=lambda record: channels.notice(BindingNotice(record)),
+        turn_running=None if backend.sessions is None else backend.sessions.working,
     )
     # Beside the binder it follows: a preset is applied to a thread the binder has named, and
     # automatic work waits on both.
@@ -2051,7 +2054,8 @@ def compose_service(
         else SchedulePass(
             SQLiteScheduleStore(connection),
             launch=backend.sessions.launch,
-            send=terminal.send_prompt,
+            # Typed only while its server says no turn runs (BL-166).
+            send=guarded_send(terminal.send_prompt, backend.sessions.working, terminal.pane_idle),
             # Before its prompt: a first turn running for minutes could not be bound until it
             # ended, and a handoff inside that turn would refuse. And its permissions first:
             # the prompt is not typed into a session running on its provider's default (OD-2).
@@ -2060,7 +2064,6 @@ def compose_service(
             ),
             limit_stopped=limit_stopped_in(store, limit_stops),
             working=still_working_in(store, turn_markers),
-            turn_running=backend.sessions.working,
             notify=channels.notice,
             zone=host_zone,
         )
@@ -2127,6 +2130,7 @@ def compose_service(
                 send=guarded_send(
                     terminal.send_prompt,
                     None if backend.sessions is None else backend.sessions.working,
+                    terminal.pane_idle,
                 ),
                 # A daemon that restarted while the session sat stopped has forgotten its
                 # preset; it is applied again before the session is told to carry on.

@@ -50,18 +50,37 @@ async def says_running(turn_running: TurnRunning | None, session_id: SessionId) 
 def guarded_send(
     send: Callable[[SessionId, str], Awaitable[PromptDelivery]],
     turn_running: TurnRunning | None,
+    idle: Callable[[SessionId], Awaitable[bool]] | None = None,
 ) -> Callable[[SessionId, str], Awaitable[PromptDelivery]]:
     """`send`, refused as BUSY while the provider says a turn runs (`says_running`).
 
     For an unattended path with no wait of its own: what it does with a busy screen it then
-    does with a busy server."""
+    does with a busy server. With `idle`, the screen is read first and the server is asked only
+    when the screen would take the text: a dialog, a gone pane or a busy screen keeps its own,
+    more specific refusal (a server says "running" while an answer is pending, too)."""
 
     async def send_unless_running(session_id: SessionId, text: str) -> PromptDelivery:
-        if await says_running(turn_running, session_id):
+        if await _screen_would_type(idle, session_id) and await says_running(
+            turn_running, session_id
+        ):
             return PromptDelivery(PromptOutcome.REFUSED, PromptReason.BUSY)
         return await send(session_id, text)
 
     return send_unless_running
+
+
+async def _screen_would_type(
+    idle: Callable[[SessionId], Awaitable[bool]] | None, session_id: SessionId
+) -> bool:
+    """Whether the screen reads idle; True with no reader. A read that raises is not idle: the
+    send's own check then refuses with its reason."""
+    if idle is None:
+        return True
+    try:
+        return await idle(session_id)
+    except Exception:
+        _LOG.exception("could not read whether %s's screen is idle", session_id)
+        return False
 
 
 class PermissionAnswer(Enum):
