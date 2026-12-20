@@ -821,7 +821,10 @@ that agent in a throwaway folder under `~/.local/state/remote-agents/screen-chec
 It then reads three screens with the same checks the relay and the thread binder use before
 they press `Enter`:
 
-1. **idle**: the empty composer reads IDLE;
+0. **open** (Grok Build only): its sign-in chooser is drawn, and `Esc` ("Continue signed out")
+   is pressed once;
+1. **idle**: the empty composer reads IDLE (for Grok Build, the empty composer under its
+   `Signed out:` notice, the one dialog its recipe lets stand in for idle);
 2. **draft**: a fixed text typed key by key reads as a draft that may be sent;
 3. **shell-start**, **shell-paste** (Codex and Claude): after a fresh start on a fresh tmux
    server, a pasted `!true …` line reads as shell mode.
@@ -835,8 +838,15 @@ counts, so a slow start is not news.
 **Linux only.** `env -i` hides the owner's logins on Linux: they live in files under the home it
 replaces, and no keyring is reachable without the session's D-Bus address. On macOS the Keychain
 answers whatever the environment says, so no agent is checked there until that is measured;
-`doctor` shows `not checked: measured on Linux only`. Cursor is not checked anywhere: it needs a
-login (OD-1).
+`doctor` shows `not checked: measured on Linux only`. Legacy Cursor is not checked anywhere: it
+needs a login (OD-1).
+
+**The `cursor-agent` alias.** It runs legacy Cursor or, after the vendor's channel switch, Grok
+Build. The check tells which from the first line `--version` prints: `grok 2.0.15 (…)` is Grok,
+a build such as `2026.12.04-3564be9` is legacy Cursor. Grok is checked over its signed-out
+screens, with no login: `open`, `idle` and `draft` above, no shell step. Legacy Cursor is `not
+checked: needs a login`. A line neither prints is `not checked: the program its alias runs could
+not be told from its --version`, never a failure.
 
 **What you see.** Nothing, when the screens read. When one does not, one Telegram message:
 
@@ -855,7 +865,8 @@ what changed, add it there as a fixture, and fix the agent's `ComposerScreen`.
 
 **Checking by hand.** `remote-agents doctor` prints `screen_checks`, one line per agent: the
 version, `PASS` or `FAIL at <step> (<why>); screens in <folder>`, and when it was checked. It
-also shows `not checked yet` before the first pass, `not checked: needs a login` for Cursor, and
+names the program for `cursor-agent` (`Grok Build 2.0.15: PASS · …`). It also shows `not
+checked yet` before the first pass, `not checked: needs a login` for legacy Cursor, and
 `not checked: <why>` when tmux itself failed or the service stopped mid-check; that one is tried
 again on the next pass.
 The record is `~/.local/state/remote-agents/screen-checks.json`. Deleting it makes the next
