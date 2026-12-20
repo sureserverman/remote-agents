@@ -225,6 +225,7 @@ ADOPTION_TIMEOUT = "adoption-timeout"
 STOP_UNCONFIRMED = "stop-unconfirmed"
 NOT_ROLLABLE = "not-rollable"
 NO_TEMPLATE = "no adopt template declared"
+PROGRAM_UNREAD = "the successor's program could not be read"
 """Why a successor was not typed when its profile's vertical stopped declaring a template
 while the rollover was open (a revert, across a restart): nothing is typed that it did not
 declare. A `not-typed` detail, so worded, never a code (the notifier's code sweep)."""
@@ -330,7 +331,7 @@ class RolloverPass:
         store: RolloverStore,
         envelopes: HandoffEnvelopes,
         *,
-        adopt_templates: Mapping[ProfileId, str] | Mapping[ProfileId | str, str],
+        adopt_templates: Mapping[ProfileId | str, str],
         sessions: Callable[[], Awaitable[Sequence[SessionRecord]]],
         handoff_root: Callable[[ProjectId], Path | None],
         worktree_roots: Callable[[], Awaitable[Mapping[SessionId, Path | None]]] | None = None,
@@ -1535,9 +1536,20 @@ class RolloverPass:
         that may have typed is given up (DEC-099), as the schedules' first prompt is.
 
         The template is the successor's own program's, read off its record as its launch
-        bound it: a successor not read as a program with a template is typed nothing."""
-        record = next((r for r in await self._sessions() if r.session_id == session_id), None)
-        template = None if record is None else self._template_of(record)
+        bound it: a successor not read as a program with a template is typed nothing. A read
+        that fails is a reason too, so the rollover fails now, typed nothing, rather than being
+        advanced untyped by the next pass and waiting out the adoption bound."""
+        try:
+            records = await self._sessions()
+        except Exception:
+            _LOG.exception("reading successor %s before typing it failed", session_id)
+            return PROGRAM_UNREAD
+        record = next((r for r in records if r.session_id == session_id), None)
+        if record is None:
+            return NO_TEMPLATE
+        if controls_key(record.profile_id, record.cli_generation) is None:
+            return f"{record.profile_id}'s program is not verified"
+        template = self._template_of(record)
         if template is None:
             return NO_TEMPLATE
         text = template.format(handoff_id=handoff_id)

@@ -1121,8 +1121,12 @@ def _run_confined(
         request.node.nodeid,
     ]
     # Kept outside the root, which is removed below: a run cut off by the timeout still says
-    # what it printed, and what every pane of its tmux server last showed.
-    log = Path(tempfile.mkstemp(prefix="ra-confined-", suffix=".log", dir="/tmp")[1])
+    # what it printed, and what every pane of its tmux server last showed. Removed on a pass;
+    # a failure keeps it (0600, named in the failure), and it holds pane output, so delete it
+    # once read.
+    descriptor, name = tempfile.mkstemp(prefix="ra-confined-", suffix=".log", dir="/tmp")
+    os.close(descriptor)
+    log = Path(name)
     try:
         with log.open("w", encoding="utf-8") as out:
             try:

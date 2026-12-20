@@ -788,9 +788,11 @@ class ProviderDescriptor:
     The planning plugin's plan executor is reached by a different spelling in each agent --
     Claude Code's `/` command, Codex's `$` skill mention -- and a `/` typed into an agent
     declaring no command menu is refused by the guarded send. So the template is the
-    vertical's fact, and the rollable set is every provider that declares one: a provider
-    without a ported handoff writer has nothing to adopt with, and its `None` keeps its
-    sessions out of every rollover. Typed, like `trust_dialog`, because it is one string.
+    vertical's fact. The rollable set is keyed by the program a pane was read to run
+    (`controls_key`): a profile that runs one program is keyed by itself, and one whose alias
+    runs several (cursor-agent) by each program, which declares its own template where it
+    rolls over (Grok, `grok_screens`). A `None` here, or an unverified pane, keeps a session
+    out of every rollover. Typed, like `trust_dialog`, because it is one string.
     """
 
     remote_control: object | None = None

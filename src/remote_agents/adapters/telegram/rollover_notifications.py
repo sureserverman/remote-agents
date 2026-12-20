@@ -107,7 +107,7 @@ _WHY = {
     "stale-destination": "the handoff or its destination changed after it was written",
     "oversized-envelope": "the handoff file was too large to read",
     "session-mismatch": "the handoff was taken by the session that wrote it",
-    "not-rollable": "this agent cannot roll over",
+    "not-rollable": "this session cannot roll over",
     "no-handoff-root": "the project is not in a git checkout",
     "request-unwritten": "the request could not be handed to the workflow",
     "request-lost": "the request was gone before the workflow answered it",

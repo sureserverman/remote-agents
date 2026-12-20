@@ -38,6 +38,7 @@ def _record(project: str) -> SimpleNamespace:
         project_id=ProjectId(project),
         profile_id=ProfileId("claude"),
         state=SessionState.RUNNING,
+        cli_generation=None,
     )
 
 

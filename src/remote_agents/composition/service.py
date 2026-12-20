@@ -1261,7 +1261,7 @@ def build_rollover_pass(
     ready: Callable[[SessionId, ProfileId], Awaitable[Readiness]] | None = None,
     enabled: Callable[[], Awaitable[bool]],
     project_paths: Mapping[ProjectId, Path],
-    adopt_templates: Mapping[ProfileId, str],
+    adopt_templates: Mapping[ProfileId | str, str],
     note_rollable: frozenset[ProfileId] = frozenset(),
     notify: Callable[[RolloverReport], Awaitable[None]] | None = None,
     operation: Callable[[], AbstractAsyncContextManager[object]] = nullcontext,

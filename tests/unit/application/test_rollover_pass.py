@@ -24,6 +24,8 @@ from remote_agents.application.rollover import (
     ADOPTION_PATIENCE,
     NOT_IDLE_PATIENCE,
     NOT_ROLLABLE,
+    NOT_TYPED,
+    PROGRAM_UNREAD,
     READY_FRESHNESS,
     TRUST_HOLD,
     TRUST_PATIENCE,
@@ -2023,6 +2025,51 @@ async def test_a_successor_that_does_not_run_grok_is_typed_nothing(rig: Rig, pro
     failed = await rig.rollover()
     assert failed.state is RolloverState.FAILED
     assert rig.sessions[rig.predecessor].state is SessionState.RUNNING
+
+
+async def test_an_unverified_successor_fails_naming_its_unread_program(rig: Rig) -> None:
+    """The successor's detail says why it was typed nothing, as the predecessor's does."""
+    _program_rig(rig, GROK, None).ready()
+
+    await rig.run(passes=3)
+
+    failed = await rig.rollover()
+    assert rig.sends == []
+    assert failed.state is RolloverState.FAILED
+    assert failed.failure_code == NOT_TYPED
+    assert "not verified" in (failed.failure_detail or "")
+
+
+async def test_a_successor_read_that_fails_ends_the_typing_with_its_reason(rig: Rig) -> None:
+    """The list read just before the keys raises: nothing is typed, and the rollover fails now
+    rather than being advanced untyped to wait out the adoption bound."""
+    _program_rig(rig, GROK, GROK).ready()
+    listing = rig.list_sessions
+    armed = [False]
+
+    async def failing_once() -> tuple:
+        if armed[0]:
+            armed[0] = False
+            raise OSError("disk I/O error")
+        return await listing()
+
+    rig.list_sessions = failing_once  # type: ignore[method-assign]
+    launch = rig.launch
+
+    async def arming_launch(command):
+        launched = await launch(command)
+        armed[0] = True
+        return launched
+
+    rig.launch = arming_launch  # type: ignore[method-assign]
+
+    await rig.run(passes=3)
+
+    failed = await rig.rollover()
+    assert rig.sends == []
+    assert failed.state is RolloverState.FAILED
+    assert failed.failure_code == NOT_TYPED
+    assert failed.failure_detail == PROGRAM_UNREAD
 
 
 async def test_an_owner_request_on_an_unverified_session_fails_not_rollable(rig: Rig) -> None:
