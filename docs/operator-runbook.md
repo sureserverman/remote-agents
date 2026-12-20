@@ -955,9 +955,13 @@ it and ask for it but never act.
   `planning-handoff` and learns who it is by running `PLANNING_SUPERVISOR_ID_CMD`. Envelopes
   under the older `remote-agents-handoff` id, from the retired coder-plugins and
   engineering-skills copies, are not read since 0.67.1.
-  Which agents roll over is each one's own declaration (its adopt command); Cursor declares
-  none. OpenCode's is plain text (`run the executing-plans skill with --adopt-handoff <id>`): its
-  composer has no command menu, so a `/` command would be refused.
+  Which agents roll over is each one's own declaration (its adopt command); legacy Cursor
+  declares none. OpenCode's is plain text (`run the executing-plans skill with --adopt-handoff
+  <id>`): its composer has no command menu, so a `/` command would be refused. A `cursor-agent`
+  session rolls over only when its pane was read to run Grok Build, with Grok's own line
+  (`/planning:executing-plans --adopt-handoff <id>`, typed as one paste, which opens no command
+  menu). A `cursor-agent` session that is unverified -- its program never read -- is never
+  rolled over or typed into, and an owner's request on one fails `not-rollable`.
   A `ready` envelope from a running one, under `.claude/handoffs/` at the session's handoff
   root (staged-planning's planning plugin, 1.0.0 or later), opens a rollover -- if it is seen
   within five minutes of being written. One written while the switch was off or `serve` was
@@ -965,7 +969,8 @@ it and ask for it but never act.
   owner's **Rollover now**: the button on the bot's session screen, or `l` on the terminal's
   sessions list. It writes `request.json` for the workflow, which hands off at its next gate.
   The press says *Rollover asked for — it happens at the workflow's next handoff.* It is offered
-  on a running `claude`, `codex` or `opencode` session with the switch on and no rollover open.
+  on a running `claude`, `codex` or `opencode` session, or a `cursor-agent` session read as
+  Grok, with the switch on and no rollover open.
   **Cancel rollover**
   withdraws a request while it is still only requested, on either surface (in the terminal it is
   a row of the session's detail). Once the workflow has answered, only the pass ends the
@@ -1167,8 +1172,9 @@ closes out instead, so cancel the pending rollover then.
   ends the rollover at once, in words, at either envelope version; the successor is left open
   as above. On 2026-12-10 a refused `accept` wrote nothing and the rollover waited out its
   30 minutes instead.
-- **`not-rollable`** — the session's agent writes no envelopes. Only `claude`, `codex` and
-  `opencode` sessions roll over.
+- **`not-rollable`** — the session's agent writes no envelopes, or its program was never
+  verified. Only `claude`, `codex` and `opencode` sessions roll over, and `cursor-agent` ones
+  read as Grok; the detail says which.
 - **`no-handoff-root`** — the project is in no git checkout and the session's writer never
   reported a root, so there is nowhere for envelopes. Rollover needs the project inside a git
   repository, or a planning writer that reports where it works.

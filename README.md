@@ -951,7 +951,7 @@ A changed, removed, unregistered or ambiguous destination receives a named refus
 the old session. A later folder report or Settings change cannot redirect an open handoff.
 
 The successor waits for any folder-trust question, then receives its agent's adopt command:
-`/planning:executing-plans --adopt-handoff <id>` for Claude,
+`/planning:executing-plans --adopt-handoff <id>` for Claude and for Grok Build,
 `$planning:executing-plans --adopt-handoff <id>` for Codex, or the plain-text
 `run the executing-plans skill with --adopt-handoff <id>` for OpenCode, with the explicit
 source-root locator.
@@ -966,10 +966,12 @@ fresh session of the same agent in the same folder, types it the note's path, an
 session once the new one has finished its first turn. It needs no switch: the press is the
 consent. The service types only its two fixed sentences, never the note's words.
 
-All three hosts need a compatible staged-planning writer. Cross-project destinations require a
+All four hosts need a compatible staged-planning writer. Cross-project destinations require a
 reader advertising protocol v2; existing sessions keep the capability advertised at launch.
-The reader still supports v1 and rejects the retired protocol identity. Cursor has no
-supported rollover writer. A fresh Codex conversation without an independent managed
+The reader still supports v1 and rejects the retired protocol identity. Grok Build, behind
+`cursor-agent`, rolls over with staged-planning's Grok host; legacy Cursor has no supported
+rollover writer, and a `cursor-agent` session whose program was never verified does not roll
+over. A fresh Codex conversation without an independent managed
 conversation binding remains unsupervised, including its first cross-repo writer call; the
 service never falls back to the shared daemon's starter identity.
 

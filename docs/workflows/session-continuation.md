@@ -82,8 +82,12 @@ qualification remains an independent final gate.
 
 - **Entry:** `RolloverPass.run_once`, composed by `build_rollover_pass`; an owner's
   **Rollover now** request or a supported writer's ready envelope.
-- **Preconditions:** A running managed Claude/Codex/OpenCode predecessor, an enabled rollover
-  setting, and a supported `planning-handoff` envelope. A Codex writer needs an exact
+- **Preconditions:** A running managed Claude/Codex/OpenCode predecessor, or a `cursor-agent`
+  one whose pane was read to run Grok Build, an enabled rollover setting, and a supported
+  `planning-handoff` envelope. Which program rolls over is the program's own declaration (its
+  adopt command), keyed as the pane's controls are: legacy Cursor declares none, and a
+  `cursor-agent` session whose program was never read is unverified and is never rolled over
+  or typed into -- an owner's request on one fails `not-rollable`, naming it. A Codex writer needs an exact
   independently recorded conversation binding; folder/time guesses, hook marks alone,
   reported roots and a shared daemon's inherited starter identity cannot establish it.
   Fresh unbound Codex conversations refuse attribution, including their first cross-repo call.
@@ -118,8 +122,10 @@ qualification remains an independent final gate.
      a folder two projects share is neither offered, resumed nor accepted by Fresh. A
      launch or resume refused before any pane leaves no folder binding. A launch whose result was not recorded holds
      as `successor-unknown`; recovery never creates another pane to guess what happened.
-  5. Wait on the destination's folder-trust dialog. Send the provider's adoption command
-     only after trust and idle checks, with the explicit source-root locator. Acceptance
+  5. Wait on the destination's folder-trust dialog. Send the adoption command declared for
+     the program the successor's pane was read to run -- none to one not read as a program
+     that declares one -- only after trust and idle checks, with the explicit source-root
+     locator. Grok's is Claude Code's spelling, pasted, which opens no command menu. Acceptance
      must match the frozen ready digest and destination-owned state. While the
      profile's usage limit is spent -- or the successor's own, when it answers the
      adoption command with a limit stop -- the rollover holds, noted once with the
@@ -144,7 +150,9 @@ qualification remains an independent final gate.
      work still running (Claude's "Background work is running"), this stop answers "Exit and
      stop tasks", once, under the key lock, onto that exact question with the cursor on that
      answer: work left running past `ready` is a leftover. A note rollover's stop, and every
-     owner's Stop or Fresh, leaves the question to the owner.
+     owner's Stop or Fresh, leaves the question to the owner. A Grok predecessor is stopped
+     by its curated `Ctrl+D Ctrl+D`, the first only onto a composer its screen reads idle
+     and the second only onto the quit notice the first drew; its Stop hook is not read there.
      Restart after accepted-state persistence completes that ordering without relaunching.
   An owner's Stop or Force stop on the predecessor, on either surface, first ends an open
   rollover that has not started a successor (requested, or `ready` read) as cancelled, its
@@ -174,7 +182,13 @@ qualification remains an independent final gate.
 - **Invariants:** No prose-based destination guessing, raw launch arguments, daemon-starter
   fallback, force stop or automatic trust approval. Uncertainty never authorizes a second launch;
   only the owner's Retry rollover relaunches a handoff, and only one no session answered.
-- **Last verified:** 2026-12-20 against RA `fbae7032` (branch `rollover-root-causes`, Sub-plan 5
+- **Last verified:** 2026-12-20 on branch `backlog-sweep` (Sub-plan 3
+  `2026-12-18-backlog-sweep-sub-03-grok-plan.md`, Tasks 3.2 to 3.4): the Grok predecessor and
+  successor, the per-program adoption command and the unverified refusal, by
+  `tests/unit/application/test_rollover_pass.py`, `tests/contract/test_session_actions_parity.py`,
+  `tests/e2e/test_terminal_rollover.py -k grok` and the live
+  `tests/live/test_rollover_live.py -k grok` on Grok Build 2.0.25. Before that, 2026-12-20
+  against RA `fbae7032` (branch `rollover-root-causes`, Sub-plan 5
   `2026-12-19-rollover-root-causes-sub-05-opencode-rollover-plan.md`): the OpenCode
   predecessor and its plain-text adoption command (DEC-176), by
   `tests/e2e/test_terminal_rollover.py -k opencode` (accept and `id-mismatch`) and the live
@@ -257,7 +271,8 @@ qualification remains an independent final gate.
 
 - **Entry:** A built writer's finished envelope → `RolloverPass._consume_finished`.
 - **Preconditions:** An outstanding request naming the same managed session and source
-  root; exact request ID/time correlation; supported v2 finished schema; whole-workflow
+  root -- which only a session that rolls over can hold (WF-CONT-003: Claude, Codex,
+  OpenCode, and `cursor-agent` read as Grok Build); exact request ID/time correlation; supported v2 finished schema; whole-workflow
   tasks, gates and close-out complete with terminal owned execution state.
 - **Steps:**
   1. Validate the finished envelope and correlate it to the outstanding request. A stale,
