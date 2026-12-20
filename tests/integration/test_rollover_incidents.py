@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -377,6 +378,216 @@ async def test_R8_hook_says_turn_ended_but_the_screen_vetoes(
     assert len(launched) == 1, f"no successor: {why}"
 
 
+# -- OpenCode: its own `succeeded` edge after `ready` ends the turn (Sub-plan 5 Task 1.2) ----
+
+OPENCODE = ProfileId("opencode")
+_OPENCODE_PANES = Path(__file__).resolve().parents[1] / "fixtures" / "panes" / "opencode"
+_OC_CONVERSATION = "ses_opencode_predecessor"
+
+
+class OpenCodeTerminal(FakeTerminal):
+    """An OpenCode predecessor under a footer plugin, whose spinner still reads busy after its
+    turn ended (BL-166(1)). Both looks are the runtime's own rules over a real 2.6.4 capture,
+    with OpenCode's own descriptor and the turn marker its plugin left in the spool."""
+
+    def __init__(self, capture: str, activity: Path) -> None:
+        super().__init__()
+        name, _, draft = capture.partition("+")
+        self.screen = (_OPENCODE_PANES / name).read_text(encoding="utf-8")
+        if draft:
+            # A draft the owner typed into the box while the spinner still runs below it.
+            lines = self.screen.split("\n")
+            first = next(i for i, line in enumerate(lines) if line.strip() == "┃")
+            lines[first + 1] = lines[first + 1] + "  " + draft
+            self.screen = "\n".join(lines)
+        self.activity = activity
+
+    def _read(self):
+        from remote_agents.adapters.agents.opencode import descriptor
+        from remote_agents.adapters.tmux.composer import classify
+
+        opencode = descriptor()
+        return opencode, classify(self.screen, opencode)
+
+    async def pane_idle(self, session) -> bool:
+        from remote_agents.adapters.tmux.composer import PaneState
+
+        return self._read()[1] is PaneState.IDLE
+
+    async def pane_idle_after_turn(self, session, turn_ended_at: datetime) -> bool:
+        from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
+        from remote_agents.adapters.tmux.composer import idle_by_agent_word
+
+        opencode, state = self._read()
+        marker = FileTurnMarkers(self.activity).started_at(str(session))
+        return idle_by_agent_word(self.screen, opencode, state, turn_ended_at, marker)
+
+
+def _spool_opencode(activity: Path, session: SessionId, event: str, at: datetime) -> None:
+    """One v2 event as OpenCode's plugin hands it to the installed hook: named by OpenCode's own
+    conversation, filed under the managed session through the service's roster."""
+    import io
+    import json
+
+    from remote_agents.adapters.agents.activity_spool import spool_agent_event
+    from remote_agents.adapters.agents.hook_identity import RosterEntry, roster_path, write_roster
+    from remote_agents.adapters.agents.hook_licences import hook_licence
+
+    write_roster(
+        roster_path(activity, "opencode"),
+        [RosterEntry(str(session), "/work", R8_READY - timedelta(hours=1), None, _OC_CONVERSATION)],
+    )
+    payload = {
+        "hook_event_name": event,
+        "session_id": _OC_CONVERSATION,
+        "event_id": f"{event}@{at}",
+    }
+    assert (
+        spool_agent_event(
+            io.BytesIO(json.dumps(payload).encode("utf-8")),
+            activity_directory=activity,
+            environment={},
+            licence=lambda: hook_licence("opencode"),
+            hook_name="opencode",
+            now=lambda: at,
+        )
+        == 0
+    )
+    from remote_agents.adapters.agents.turn_markers import TURNS_DIRECTORY
+
+    marker = activity / TURNS_DIRECTORY / str(session)
+    if event == "session.execution.started" and marker.exists():
+        # The marker keeps the wall clock's moment; this case's clock is the event's own.
+        os.utime(marker, (at.timestamp(), at.timestamp()))
+
+
+async def _opencode_case(tmp_path: Path, capture: str, events: list[tuple[str, datetime]]) -> tuple:
+    """`ready` at R8_READY; each event is spooled, drained into the real activity store and read
+    by the pass's real reader only once its moment has come."""
+    from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
+    from remote_agents.application.activity import drain_activity
+
+    activity = tmp_path / "activity"
+    activity.mkdir(mode=0o700)
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        store = SQLiteSessionStore(connection)
+        rollovers = SQLiteRolloverStore(connection)
+        recorded = SQLiteActivityStore(connection)
+        terminal = OpenCodeTerminal(capture, activity)
+        service = SessionService(store, terminal)
+        predecessor = (await service.launch(LaunchCommand(PROJECT, OPENCODE, "source"))).record
+        envelopes = Envelopes()
+        envelopes.files.append(
+            HandoffEnvelope(
+                HandoffEvent.READY,
+                HANDOFF,
+                str(predecessor.session_id),
+                R8_READY,
+                "/abs/plan.md",
+                None,
+            )
+        )
+        clock = [R8_READY]
+        pending = sorted(events, key=lambda pair: pair[1])
+
+        async def record_until(moment: datetime) -> None:
+            while pending and pending[0][1] <= moment:
+                event, at = pending.pop(0)
+                _spool_opencode(activity, predecessor.session_id, event, at)
+            for observed in drain_activity(activity):
+                await recorded.append(observed)
+
+        async def turn_ends(session_id: SessionId) -> datetime | None:
+            return await recorded.newest_finished_turn(str(session_id))
+
+        rollover_pass = _pass(
+            rollovers,
+            envelopes,
+            service,
+            terminal,
+            clock,
+            templates={OPENCODE: adopt_templates()[OPENCODE]},
+            turn_ends=turn_ends,
+            idle_after_turn=terminal.pane_idle_after_turn,
+        )
+        await record_until(clock[0])
+        await rollover_pass.run_once()
+        (first,) = rollovers._select("1 = 1", ())
+        clock[0] = R8_ENDED + timedelta(seconds=5)
+        await record_until(clock[0])
+        await rollover_pass.run_once()
+        (row,) = rollovers._select("1 = 1", ())
+        return first.state, row.state, list(terminal.launched_remote_control)
+    finally:
+        connection.close()
+
+
+async def test_opencode_turn_end_idle(tmp_path: Path) -> None:
+    """OpenCode's plugin reports `session.execution.succeeded` 19 s after `ready`, while its
+    footer plugin's spinner still reads busy: that succeeded edge decides, and the successor
+    is launched on the next pass, as a Claude Stop hook's `completed` does (R8, DEC-174)."""
+    started = R8_READY - timedelta(seconds=40)
+    first, then, launched = await _opencode_case(
+        tmp_path,
+        "busy_plan_footer.txt",
+        [("session.execution.started", started), ("session.execution.succeeded", R8_ENDED)],
+    )
+
+    assert first is RolloverState.HANDOFF_READY, "the turn was still running at `ready`"
+    assert then is not RolloverState.HANDOFF_READY and then is not RolloverState.FAILED
+    assert [profile for profile, _ in launched] == [OPENCODE, OPENCODE]
+
+
+@pytest.mark.parametrize(
+    ("why", "capture", "ending", "ended"),
+    [
+        ("an interrupted turn", "busy_plan_footer.txt", "session.execution.interrupted", R8_ENDED),
+        (
+            "a turn end before `ready`",
+            "busy_plan_footer.txt",
+            "session.execution.succeeded",
+            R8_READY - timedelta(seconds=30),
+        ),
+        ("a dialog on screen", "dialog_permission.txt", "session.execution.succeeded", R8_ENDED),
+        ("a typed draft", "composed.txt", "session.execution.succeeded", R8_ENDED),
+        (
+            "a typed draft under the busy footer",
+            "busy_plan_footer.txt+a draft I typed myself",
+            "session.execution.succeeded",
+            R8_ENDED,
+        ),
+    ],
+)
+async def test_opencode_turn_end_idle_but_not_this_one(
+    tmp_path: Path, why: str, capture: str, ending: str, ended: datetime
+) -> None:
+    started = R8_READY - timedelta(seconds=60)
+    first, then, launched = await _opencode_case(
+        tmp_path, capture, [("session.execution.started", started), (ending, ended)]
+    )
+
+    assert then is RolloverState.HANDOFF_READY, why
+    assert len(launched) == 1, f"no successor: {why}"
+
+
+async def test_opencode_turn_end_idle_but_a_newer_turn_started(tmp_path: Path) -> None:
+    """A new prompt after the succeeded edge starts OpenCode's turn marker again: that turn is
+    running, so the older end does not make the predecessor idle (the marker guard)."""
+    first, then, launched = await _opencode_case(
+        tmp_path,
+        "busy_plan_footer.txt",
+        [
+            ("session.execution.started", R8_READY - timedelta(seconds=60)),
+            ("session.execution.succeeded", R8_ENDED),
+            ("session.execution.started", R8_ENDED + timedelta(seconds=2)),
+        ],
+    )
+
+    assert then is RolloverState.HANDOFF_READY
+    assert len(launched) == 1, "no successor while a newer turn runs"
+
+
 # -- a branch mismatch names who saw it and both branches ----------------------------------
 
 
@@ -399,6 +610,7 @@ def _pass(
     destinations=None,
     reported=None,
     limit=None,
+    templates=None,
     **extra,
 ) -> RolloverPass:
     async def sleep(seconds: float) -> None:
@@ -428,7 +640,7 @@ def _pass(
     return RolloverPass(
         rollovers,
         envelopes,
-        adopt_templates={CLAUDE: adopt_templates()[CLAUDE]},
+        adopt_templates={CLAUDE: adopt_templates()[CLAUDE]} if templates is None else templates,
         sessions=service.list_sessions,
         handoff_root=lambda project: ROOT if project == PROJECT else None,
         enabled=enabled,
