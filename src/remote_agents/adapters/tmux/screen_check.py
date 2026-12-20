@@ -22,8 +22,10 @@ run folder names the process that owns it, and the sweep leaves one whose owner 
 
 **Linux only.** `env -i` hides the owner's logins there: Claude and Codex keep them in files under
 the home this replaces, and with no `DBUS_SESSION_BUS_ADDRESS` no keyring is reachable. On macOS
-the Keychain answers whatever the environment says, and no check has been measured there, so
-the check does not run.
+the throwaway home hides the login keychain file, but not the per-user data-protection keychain:
+measured 2026-12-20 on macOS 27.2.1 (docs/acceptance-2026-12-18-screen-check-macos.md), Claude
+Code 2.1.205 sends an item query (`copy_matching`) there at every start, so the check does not
+run on macOS. Codex 0.165 sent none.
 """
 
 from __future__ import annotations

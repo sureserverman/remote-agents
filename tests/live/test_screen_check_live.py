@@ -47,7 +47,7 @@ def test_the_installed_agent_reads_pass(profile, tmp_path) -> None:
     if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1":
         pytest.skip("BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled")
     if not sys.platform.startswith("linux"):
-        pytest.skip("BLOCKED: the check is measured on Linux only (BL-150)")
+        pytest.skip("BLOCKED: Linux only; on macOS Claude queries the Keychain (DEC-155)")
     (descriptor,) = [d for d in provider_descriptors() if str(d.profile_id) == profile]
     executable = shutil.which(profile)
     if executable is None:
@@ -77,12 +77,16 @@ def test_the_cursor_alias_reads_pass_as_the_program_it_runs(tmp_path) -> None:
     if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1":
         pytest.skip("BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled")
     if not sys.platform.startswith("linux"):
-        pytest.skip("BLOCKED: the check is measured on Linux only (BL-150)")
+        pytest.skip("BLOCKED: Linux only; on macOS Claude queries the Keychain (DEC-155)")
     executable = shutil.which("cursor-agent")
     if executable is None:
         pytest.skip("BLOCKED: cursor-agent is not installed")
     (descriptor,) = [d for d in provider_descriptors() if str(d.profile_id) == "cursor-agent"]
     found = installed_agents(lambda name: Path(executable) if name == "cursor-agent" else None)
+    if "cursor-agent" not in found:
+        # macOS over SSH: its `--version` stops at a locked login keychain, so the pass leaves
+        # it out as it would any agent whose version cannot be read.
+        pytest.skip("BLOCKED: cursor-agent printed no version")
     agent = found["cursor-agent"]
     screens, unchecked = installed_screens(descriptor, agent)
     if unchecked is not None:

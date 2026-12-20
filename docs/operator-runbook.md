@@ -832,14 +832,20 @@ they press `Enter`:
 
 `Enter` is never pressed, so no turn runs and no quota is spent. The dummy key may be sent at
 start and is refused (Claude shows a 401 notice); the owner's logins are never read. The servers,
-their sockets and the run folder are removed at the end, and anything a killed service left
-behind is removed before the next check. A check that fails is run once more at once before it
-counts, so a slow start is not news.
+their sockets and the run folder are removed at the end. An agent that ignores the hangup is
+killed 3 s later, through a handle opened while it was the check's pane, so a process that has
+since been given its number is never signalled. Each run folder names the process that owns it
+(`owner`); before the next check, a folder whose owner is gone is removed with the servers it
+lists, and one whose owner still runs is left alone. A check that fails is run once more at once
+before it counts, so a slow start is not news. Codex's startup update check is off in its
+throwaway home: an outdated Codex would otherwise open on "Update available" and read FAIL.
 
 **Linux only.** `env -i` hides the owner's logins on Linux: they live in files under the home it
-replaces, and no keyring is reachable without the session's D-Bus address. On macOS the Keychain
-answers whatever the environment says, so no agent is checked there until that is measured;
-`doctor` shows `not checked: measured on Linux only`. Legacy Cursor is not checked anywhere: it
+replaces, and no keyring is reachable without the session's D-Bus address. On macOS it was
+measured on 2026-12-20 ([`acceptance-2026-12-18-screen-check-macos.md`](acceptance-2026-12-18-screen-check-macos.md)):
+the throwaway home hides the login keychain file, but Claude Code queries the per-user
+data-protection keychain at every start, which no environment hides. So no agent is checked
+there; `doctor` shows `not checked: measured on Linux only`. Legacy Cursor is not checked anywhere: it
 needs a login (OD-1).
 
 **The `cursor-agent` alias.** It runs legacy Cursor or, after the vendor's channel switch, Grok
@@ -872,8 +878,10 @@ version, `PASS` or `FAIL at <step> (<why>); screens in <folder>`, and when it wa
 names the program for `cursor-agent` (`Grok Build 2.0.15: PASS · …`). It also shows `not
 checked yet` before the first pass (for `cursor-agent` too, until the pass has read what its
 alias runs), `<build>: not checked: needs a login · checked …` for legacy Cursor, and
-`not checked: <why>` when tmux itself failed or the service stopped mid-check; that one is tried
-again on the next pass.
+`not checked: <why>` when tmux itself failed or the service stopped mid-check. A check stopped
+with the service runs again at the next start; a tmux failure is tried again after 6 hours, not
+every hour. `needs a login`, `measured on Linux only` and `declares no composer` are not tried
+again until the agent or remote-agents changes version: no rerun could change them.
 The record is `~/.local/state/remote-agents/screen-checks.json`. Deleting it makes the next
 pass check every agent again. Running the check yourself, from a checkout:
 
