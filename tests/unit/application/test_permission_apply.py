@@ -1320,7 +1320,7 @@ async def test_serve_tells_a_failed_binding_once_through_the_permission_notice(t
     await service.launch(PermissionPreset.ASK)
     binder = build_thread_binder(
         store=service.store,
-        terminal=SimpleNamespace(send_binding_line=None),
+        terminal=SimpleNamespace(send_binding_line=None, pane_idle=None),
         descriptors=provider_descriptors(),
         activity_directory=service.spool,
         connection=service.connection,
