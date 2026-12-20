@@ -174,7 +174,12 @@ qualification remains an independent final gate.
 - **Invariants:** No prose-based destination guessing, raw launch arguments, daemon-starter
   fallback, force stop or automatic trust approval. Uncertainty never authorizes a second launch;
   only the owner's Retry rollover relaunches a handoff, and only one no session answered.
-- **Last verified:** 2026-12-19 against RA `eaf8f366` (branch `rollover-root-causes`, Sub-plan 3
+- **Last verified:** 2026-12-20 against RA `fbae7032` (branch `rollover-root-causes`, Sub-plan 5
+  `2026-12-19-rollover-root-causes-sub-05-opencode-rollover-plan.md`): the OpenCode
+  predecessor and its plain-text adoption command (DEC-176), by
+  `tests/e2e/test_terminal_rollover.py -k opencode` (accept and `id-mismatch`) and the live
+  `tests/live/test_rollover_live.py -k opencode` on OpenCode 2.6.4. Before that, 2026-12-19
+  against RA `eaf8f366` (Sub-plan 3
   `2026-12-19-rollover-root-causes-sub-03-predecessor-plan.md`): steps 5 and 7 and the owner-stop
   and retry paragraphs, by `tests/integration/test_rollover_incidents.py` (R8, R9, R10, R11)
   and `tests/contract/test_session_actions_parity.py` (both surfaces). Earlier: 2026-10-29
