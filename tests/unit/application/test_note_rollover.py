@@ -30,6 +30,7 @@ from remote_agents.application.rollover import (
     NOTE_REQUEST,
     NOTE_UNWRITTEN,
     PREDECESSOR_NOT_IDLE,
+    STALE_NOTE_DETAIL,
     RolloverPass,
     _typable,
 )
@@ -1098,3 +1099,28 @@ def test_a_path_holding_a_shell_or_control_character_is_not_typable(name: str) -
 
 def test_a_path_past_512_characters_is_not_typable() -> None:
     assert not _typable("/" + "a" * 512)
+
+
+async def test_only_a_note_found_too_late_is_told_by_the_stale_note_words(rig: NoteRig) -> None:
+    """The notice tells the two stale cases apart by the detail the pass stores: a note found
+    past its patience starts with `STALE_NOTE_DETAIL`; a press too old to type does not."""
+    asked = await rig.press()
+    await rig.run()
+    _write(rig.note_path(asked), b"# Handoff\nDoing X.\n")
+    rig.later(NOTE_PATIENCE)
+    await rig.run()
+
+    assert (await rig.row()).failure_detail.startswith(STALE_NOTE_DETAIL)
+
+
+async def test_a_press_too_old_to_type_is_not_told_as_a_stale_note(tmp_path: Path) -> None:
+    root = tmp_path / "tv-set"
+    root.mkdir()
+    rig = NoteRig(SQLiteRolloverStore(open_database(tmp_path / "sessions.sqlite3")), root)
+    await rig.press()
+    rig.later(NOT_IDLE_PATIENCE)
+    await rig.run()
+
+    row = await rig.row()
+    assert row.failure_code == "request-stale"
+    assert not (row.failure_detail or "").startswith(STALE_NOTE_DETAIL)

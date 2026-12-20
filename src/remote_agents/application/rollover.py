@@ -237,6 +237,9 @@ REQUEST_UNANSWERED = "request-unanswered"
 NOTE_UNWRITTEN = "note-unwritten"
 NOTE_REFUSED = "note-refused"
 REQUEST_STALE = "request-stale"
+#: How the detail of a `request-stale` note found past `NOTE_PATIENCE` begins: the notice tells
+#: that case, which waited `NOTE_PATIENCE`, from a press too old to type (`NOT_IDLE_PATIENCE`).
+STALE_NOTE_DETAIL = "the note was first read after"
 
 NOTE_PATIENCE = timedelta(minutes=10)
 """How long a note rollover waits for the agent's note, counted from the typing (BL-119)."""
@@ -1144,7 +1147,7 @@ class RolloverPass:
         detail = {
             NOTE_UNWRITTEN: f"no note within {_span(NOTE_PATIENCE)} of the request",
             NOTE_REFUSED: "the note file is not a note",
-            REQUEST_STALE: f"the note was first read after {_span(NOTE_PATIENCE)}",
+            REQUEST_STALE: f"{STALE_NOTE_DETAIL} {_span(NOTE_PATIENCE)}",
         }.get(code)
         if detail is None:
             detail = await self._not_idle(

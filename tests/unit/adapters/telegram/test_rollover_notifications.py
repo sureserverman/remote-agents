@@ -302,3 +302,55 @@ def test_a_stale_note_rollover_row_names_the_press_or_its_note() -> None:
 
     assert "before the session was asked" not in words
     assert "note" in words
+
+
+# -- each stale case names its own patience (Task 2.4) -------------------------------------
+
+_V0851_STALE = (
+    "the press, or the note the session wrote, was not acted on within 10 minutes, so no fresh"
+    " session was started"
+)
+
+
+def _stale(detail: str | None) -> RolloverReport:
+    from dataclasses import replace
+
+    from remote_agents.domain.rollover import RolloverKind
+
+    report = _report(RolloverState.FAILED, "request-stale", detail=detail)
+    return RolloverReport(
+        replace(report.rollover, kind=RolloverKind.NOTE, handoff_id=None, reason="owner"),
+        report.predecessor,
+        None,
+    )
+
+
+def test_each_stale_case_names_its_own_patience(monkeypatch) -> None:
+    """A press never typed waited `NOT_IDLE_PATIENCE`; a note found too late waited
+    `NOTE_PATIENCE`. Set apart, each sentence names its own."""
+    from datetime import timedelta
+
+    import remote_agents.adapters.telegram.rollover_notifications as notices
+    from remote_agents.application.rollover import STALE_NOTE_DETAIL
+
+    monkeypatch.setattr(notices, "NOT_IDLE_PATIENCE", timedelta(minutes=10))
+    monkeypatch.setattr(notices, "NOTE_PATIENCE", timedelta(minutes=25))
+
+    press = rollover_message(
+        _stale("the press is older than 10 minutes"), project_name="remote-agents"
+    )
+    note = rollover_message(_stale(f"{STALE_NOTE_DETAIL} 25 minutes"), project_name="remote-agents")
+
+    assert "not acted on within 10 minutes" in press, press
+    assert "not acted on within 25 minutes" in note, note
+    assert "within 25 minutes" not in press and "within 10 minutes" not in note
+
+
+@pytest.mark.parametrize(
+    "detail",
+    [None, "the press is older than 10 minutes", "the note was first read after 10 minutes"],
+)
+def test_with_today_s_patiences_a_stale_sentence_reads_as_at_v0_85_1(detail) -> None:
+    text = rollover_message(_stale(detail), project_name="remote-agents")
+
+    assert _V0851_STALE in text, text

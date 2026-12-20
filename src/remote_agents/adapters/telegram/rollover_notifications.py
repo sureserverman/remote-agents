@@ -40,6 +40,7 @@ from remote_agents.application.rollover import (
     NOT_IDLE_PATIENCE,
     NOTE_PATIENCE,
     REQUEST_PATIENCE,
+    STALE_NOTE_DETAIL,
     SUCCESSOR_LEFT_OPEN,
     TRUST_PATIENCE,
     RolloverReport,
@@ -115,12 +116,26 @@ _WHY = {
     "note-unwritten": f"the session wrote no handoff note within {_MINUTES_NOTE} minutes",
     "note-refused": "what the session left as its handoff note is not a plain note file",
     # Two cases share the code: a press never typed, and a note written but first found past
-    # its patience. Neither starts a session; only the first means nothing was typed.
+    # its patience. Neither starts a session; only the first means nothing was typed. Each
+    # names its own wait: `_stale` reads it from the stored detail when the notice is built.
     "request-stale": (
         f"the press, or the note the session wrote, was not acted on within {_MINUTES_IDLE}"
         " minutes, so no fresh session was started"
     ),
 }
+
+
+def _stale(detail: str | None) -> str:
+    """`request-stale`'s words, naming the wait of its own case: a note found past its
+    patience (its stored detail starts with `STALE_NOTE_DETAIL`) waited `NOTE_PATIENCE`; a
+    press too old to type, or a row stored without a detail, waited `NOT_IDLE_PATIENCE`."""
+    note = (detail or "").startswith(STALE_NOTE_DETAIL)
+    minutes = int((NOTE_PATIENCE if note else NOT_IDLE_PATIENCE).total_seconds() // 60)
+    return (
+        f"the press, or the note the session wrote, was not acted on within {minutes}"
+        " minutes, so no fresh session was started"
+    )
+
 
 #: A note rollover's own words where its step differs from a workflow's (BL-119): its request
 #: is typed into the session itself, before any successor exists. Used only before then.
@@ -189,6 +204,8 @@ def rollover_message(report: RolloverReport, *, project_name: str) -> str:
     asking = rollover.kind is RolloverKind.NOTE and rollover.successor_session_id is None
     words = _WHY_NOTE.get(code) if asking else None
     why = words or _WHY.get(code, escape(code) or "it did not complete")
+    if code == "request-stale":
+        why = _stale(rollover.failure_detail)
     if code != "successor-untrusted" and _adds(rollover.failure_detail, code):
         # What the pass saw, stored with the ending (R12): the code's words say what kind of
         # failure, the detail which one.
