@@ -147,7 +147,7 @@ async def test_a_failure_is_confirmed_once_then_offered_each_pass_until_resolved
     rig = Rig(checker, {"codex": "0.175.0"})
     await rig.run()
     assert checker.calls == [("codex", "0.175.0")] * 2, "a FAIL is confirmed by one re-run"
-    alert = ScreenCheckAlert("codex", "Codex", "0.175.0", "0.77.0", Path("/c"))
+    alert = ScreenCheckAlert("codex", "Codex", "0.175.0", "0.77.0", Path("/c"), "idle")
     assert rig.alerts == [alert]
     assert rig.resolved == []
     await rig.run()
@@ -316,3 +316,49 @@ def test_doctor_names_the_program_it_checked_where_the_alias_runs_several() -> N
     )
     lines = screen_check_lines({"two": record}, checkable=("two",), unchecked={})
     assert lines["two"].startswith("Second Program 2.0.15: PASS")
+
+
+async def test_switching_the_alias_away_from_a_failed_program_retracts_its_notice() -> None:
+    rig = TwoProgramRig(Checker({"two": _FAIL}), "second 2.0.16 (abc)", "2.0.16")
+    await rig.run()
+    assert len(rig.alerts) == 1 and rig.resolved == []
+    rig.line, rig.versions["two"] = "2026.12.04-3564be9", "2026.12.04-3564be9"
+    await rig.run()
+    assert rig.resolved == ["two"]
+    assert rig.ledger.records["two"].outcome is ScreenCheckOutcome.NOT_CHECKED
+    await rig.run()
+    assert rig.resolved == ["two"], "retracted once, not every pass"
+
+
+async def test_a_program_that_cannot_be_told_after_a_failure_retracts_its_notice() -> None:
+    rig = TwoProgramRig(Checker({"two": _FAIL}), "second 2.0.16 (abc)", "2.0.16")
+    await rig.run()
+    rig.line = "something else"
+    await rig.run()
+    assert rig.resolved == ["two"]
+
+
+async def test_the_notice_names_the_step_that_failed() -> None:
+    rig = TwoProgramRig(Checker({"two": _FAIL}), "second 2.0.16 (abc)", "2.0.16")
+    await rig.run()
+    (alert,) = rig.alerts
+    assert alert.step == "idle"
+    assert "the idle step" in screen_check_notice(alert)
+    await rig.run()  # offered again from the record, with the same step
+    assert rig.alerts[-1].step == "idle"
+
+
+async def test_a_declaration_that_cannot_be_matched_costs_its_agent_only() -> None:
+    broken = replace(
+        _TWO,
+        programs=replace(_TWO.programs, own_version_line="("),  # not a pattern
+    )
+    rig = TwoProgramRig(Checker({}), "2026.12.04-3564be9", "2026.12.04-3564be9")
+    rig.build = lambda: replace_descriptors(Rig.build(rig), (broken, DESCRIPTORS[0]))
+    rig.versions["codex"] = "0.174.0"
+    rig.installed = lambda: {
+        "two": InstalledAgent(Path("/bin/two"), "2026.12.04-3564be9", "2026.12.04-3564be9"),
+        "codex": InstalledAgent(Path("/bin/codex"), "0.174.0"),
+    }
+    await rig.run()
+    assert rig.checker.calls == [("codex", "0.174.0")]

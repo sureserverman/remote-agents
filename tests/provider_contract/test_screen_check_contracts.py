@@ -119,14 +119,14 @@ def _every_screen_check() -> list[tuple[str, object]]:
     return [(key, screens) for key, screens in screens if screens.screen_check is not None]
 
 
-#: tmux key names that submit a line. The check types a draft and never sends it.
-_SUBMIT_KEYS = {"Enter", "KPEnter", "C-m", "C-j", "M-Enter"}
+#: The tmux keys an opening may press: none submits a line (`Enter`, `C-m`, `C-j` and their
+#: other spellings are left out). The check types a draft and never sends it.
+_OPENING_KEYS = {"Escape", "Tab", "BTab", "Up", "Down", "Left", "Right", "Space"}
 
 
 @pytest.mark.parametrize(("key", "screens"), _every_screen_check())
 def test_no_opening_key_submits(key, screens) -> None:
-    assert not set(screens.screen_check.opening_keys) & _SUBMIT_KEYS, key
-    assert not any("\r" in k or "\n" in k for k in screens.screen_check.opening_keys), key
+    assert set(screens.screen_check.opening_keys) <= _OPENING_KEYS, key
 
 
 @pytest.mark.parametrize(("key", "screens"), _every_screen_check())
@@ -166,3 +166,27 @@ def test_grok_s_recipe_reads_its_recorded_throwaway_home_screens() -> None:
     assert owner_dialog(sign_in, grok) not in (None, recipe.idle_dialog)
     assert not reads_idle(sign_in, "", grok, recipe)
     assert reads_idle(idle, "", grok, recipe)
+
+
+#: What Grok draws that is not idle, each added to the signed-out idle capture below its notice.
+_NOT_IDLE_WITH_THE_NOTICE = {
+    "exit notice": "  Ctrl+d:press again to quit",
+    "busy spinner": "  ⠋ Thinking  [stop]",
+    "busy hint": "  Ctrl+c:cancel",
+    "plan card": "  a approve | s request changes",
+    "trust question": "  Grok Build may run commands in this folder",
+    "permission card": " 1/3:select",
+}
+
+
+@pytest.mark.parametrize("extra", sorted(_NOT_IDLE_WITH_THE_NOTICE.values()))
+def test_the_signed_out_notice_stands_in_for_idle_only_when_nothing_else_is_drawn(extra) -> None:
+    """The notice may stand in for idle; any other dialog or a running turn still refuses."""
+    from remote_agents.adapters.tmux.screen_check import reads_idle
+
+    (grok,) = [screens for key, screens in _every_screen_check() if key == "cursor-agent@grok"]
+    folder = Path(__file__).resolve().parents[1] / "fixtures" / "grok_migration" / "throwaway_home"
+    lines = (folder / "signed_out_idle.txt").read_text(encoding="utf-8").split("\n")
+    at = next(i for i, line in enumerate(lines) if "Signed out:" in line) + 1
+    capture = "\n".join([*lines[:at], extra, *lines[at:]])
+    assert not reads_idle(capture, "", grok, grok.screen_check)

@@ -823,8 +823,9 @@ they press `Enter`:
 
 0. **open** (Grok Build only): its sign-in chooser is drawn, and `Esc` ("Continue signed out")
    is pressed once;
-1. **idle**: the empty composer reads IDLE (for Grok Build, the empty composer under its
-   `Signed out:` notice, the one dialog its recipe lets stand in for idle);
+1. **idle**: the empty composer reads IDLE. For Grok Build this is not the relay's own check,
+   which refuses any dialog: the screen must read IDLE once the line of its `Signed out:`
+   notice is taken away, so the notice with any other dialog or a running turn still fails;
 2. **draft**: a fixed text typed key by key reads as a draft that may be sent;
 3. **shell-start**, **shell-paste** (Codex and Claude): after a fresh start on a fresh tmux
    server, a pasted `!true …` line reads as shell mode.
@@ -844,15 +845,18 @@ needs a login (OD-1).
 **The `cursor-agent` alias.** It runs legacy Cursor or, after the vendor's channel switch, Grok
 Build. The check tells which from the first line `--version` prints: `grok 2.0.15 (…)` is Grok,
 a build such as `2026.12.04-3564be9` is legacy Cursor. Grok is checked over its signed-out
-screens, with no login: `open`, `idle` and `draft` above, no shell step. Legacy Cursor is `not
-checked: needs a login`. A line neither prints is `not checked: the program its alias runs could
-not be told from its --version`, never a failure.
+screens, with no login: `open`, `idle` and `draft` above, no shell step. Only its composer and
+draft patterns are exercised that way; its signed-in idle, busy, permission and plan screens are
+not. Legacy Cursor is `not checked: needs a login`. A line neither prints is `not checked: the
+program its alias runs could not be told from its --version`, never a failure, and sends no
+notice: a Grok whose `--version` line changes shape goes quiet here, so read `doctor` after a
+Grok update. Switching the alias away from a version that failed deletes that notice.
 
 **What you see.** Nothing, when the screens read. When one does not, one Telegram message:
 
 > ⚠ Codex 0.175.0 changed its screen. remote-agents 0.77.0 can't read it, so messages to Codex
-> sessions will be refused until remote-agents is updated. Screens saved in
-> ~/.local/state/remote-agents/screen-checks/codex-0.175.0.
+> sessions will be refused until remote-agents is updated. It failed at the idle step. Screens
+> saved in ~/.local/state/remote-agents/screen-checks/codex-0.175.0.
 
 The message is deleted when a later check of that agent reads PASS. That happens after a
 remote-agents upgrade (a new version re-checks every agent) or after the agent updates again.
@@ -866,7 +870,8 @@ what changed, add it there as a fixture, and fix the agent's `ComposerScreen`.
 **Checking by hand.** `remote-agents doctor` prints `screen_checks`, one line per agent: the
 version, `PASS` or `FAIL at <step> (<why>); screens in <folder>`, and when it was checked. It
 names the program for `cursor-agent` (`Grok Build 2.0.15: PASS · …`). It also shows `not
-checked yet` before the first pass, `not checked: needs a login` for legacy Cursor, and
+checked yet` before the first pass (for `cursor-agent` too, until the pass has read what its
+alias runs), `<build>: not checked: needs a login · checked …` for legacy Cursor, and
 `not checked: <why>` when tmux itself failed or the service stopped mid-check; that one is tried
 again on the next pass.
 The record is `~/.local/state/remote-agents/screen-checks.json`. Deleting it makes the next

@@ -42,6 +42,8 @@ class ScreenCheckAlert:
     version: str
     own_version: str
     captures: Path | None
+    step: str | None = None
+    """The step that did not read (`open`, `idle`, `draft`, ...), as the check named it."""
 
 
 #: Why a profile whose alias may run several programs was not checked this pass.
@@ -78,6 +80,8 @@ def screen_check_notice(alert: ScreenCheckAlert) -> str:
         f"can't read it, so messages to {alert.name} sessions will be refused until "
         "remote-agents is updated."
     )
+    if alert.step is not None:
+        text += f" It failed at the {alert.step} step."
     if alert.captures is not None:
         text += f" Screens saved in {alert.captures}."
     return text
@@ -121,8 +125,8 @@ class ScreenCheckPass:
                 agent = installed.get(profile)
                 if agent is None:
                     continue
-                screens, unchecked = installed_screens(descriptor, agent)
                 try:
+                    screens, unchecked = installed_screens(descriptor, agent)
                     if unchecked is not None:
                         await self._record_unchecked(descriptor, profile, agent, unchecked)
                         continue
@@ -154,7 +158,7 @@ class ScreenCheckPass:
                 # Offered again each pass: the notifier tells once, and a notice a restart lost
                 # before it was sent is sent now.
                 captures = None if last.captures is None else Path(last.captures)
-                await self._notify(self._alert(descriptor, agent, captures))
+                await self._notify(self._alert(descriptor, agent, captures, last.step))
             return
         result = await asyncio.to_thread(
             self._checker.check, descriptor, agent.executable, agent.version
@@ -184,7 +188,7 @@ class ScreenCheckPass:
             "" if result.reason is None else f" ({result.step}: {result.reason})",
         )
         if result.outcome is ScreenCheckOutcome.FAIL:
-            await self._notify(self._alert(descriptor, agent, result.captures))
+            await self._notify(self._alert(descriptor, agent, result.captures, result.step))
         elif result.outcome is ScreenCheckOutcome.PASS:
             await self._resolve(profile)
 
@@ -192,7 +196,11 @@ class ScreenCheckPass:
         self, descriptor: ProviderDescriptor, profile: str, agent: InstalledAgent, reason: str
     ) -> None:
         """A profile whose alias may run several programs, and runs one with no check (or one
-        that cannot be told): recorded NOT_CHECKED, so `doctor` says why, never a failure."""
+        that cannot be told): recorded NOT_CHECKED, so `doctor` says why, never a failure.
+
+        A notice standing for the program it ran before is retracted, once: the program that
+        could not be read is no longer what the alias runs."""
+        last = (await asyncio.to_thread(self._ledger.read)).get(profile)
         record = ScreenCheckRecord(
             profile=profile,
             agent_version=agent.version,
@@ -203,10 +211,21 @@ class ScreenCheckPass:
             agent_name=None,
         )
         await asyncio.to_thread(self._ledger.write, record)
+        if last is not None and last.outcome is ScreenCheckOutcome.FAIL:
+            await self._resolve(profile)
 
     def _alert(
-        self, descriptor: ProviderDescriptor, agent: InstalledAgent, captures: Path | None
+        self,
+        descriptor: ProviderDescriptor,
+        agent: InstalledAgent,
+        captures: Path | None,
+        step: str | None,
     ) -> ScreenCheckAlert:
         return ScreenCheckAlert(
-            str(descriptor.profile_id), descriptor.name, agent.version, self._own_version, captures
+            str(descriptor.profile_id),
+            descriptor.name,
+            agent.version,
+            self._own_version,
+            captures,
+            step,
         )

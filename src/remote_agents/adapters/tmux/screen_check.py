@@ -46,7 +46,6 @@ from pathlib import Path
 from remote_agents.adapters.tmux.composer import (
     PaneState,
     classify,
-    composer_draft,
     enter_refusal,
     owner_dialog,
     shell_line_refusal,
@@ -479,18 +478,18 @@ def _agent_argv(recipe: ScreenCheck, executable: Path, home: Path, project: Path
 def reads_idle(
     capture: str, title: str, descriptor: ProviderDescriptor, recipe: ScreenCheck
 ) -> bool:
-    """An empty composer with no dialog and no turn -- or, where the recipe names one, an empty
-    composer under that one owner dialog (Grok Build's signed-out notice). A dialog alone, with
-    no composer drawn, never reads idle."""
-    state = classify(capture, descriptor, title)
-    if state is PaneState.IDLE:
+    """An empty composer with no dialog and no turn -- or, where the recipe names one, a screen
+    that reads exactly that once the dialog's own line is taken away (Grok Build's signed-out
+    notice). The dialog alone, or with any other dialog or a running turn, never reads idle."""
+    if classify(capture, descriptor, title) is PaneState.IDLE:
         return True
-    return (
-        state is PaneState.DIALOG
-        and recipe.idle_dialog is not None
-        and owner_dialog(capture, descriptor) == recipe.idle_dialog
-        and composer_draft(capture, descriptor) == ""
+    dialog = recipe.idle_dialog
+    if dialog is None or owner_dialog(capture, descriptor) != dialog:
+        return False
+    without = "\n".join(
+        line for line in capture.split("\n") if not re.search(dialog.marker, unstyled(line))
     )
+    return classify(without, descriptor, title) is PaneState.IDLE
 
 
 def _save(captures: Path, step: str, capture: str) -> None:
