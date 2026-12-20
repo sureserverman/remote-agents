@@ -7,6 +7,8 @@ stays unbound, so it reads as unverified on both surfaces and is left for manual
 
 from __future__ import annotations
 
+import threading
+import time
 from datetime import UTC, datetime
 
 import pytest
@@ -234,3 +236,109 @@ async def test_an_unverified_pane_is_read_again_once_the_retry_time_has_passed(p
 
     assert host.reads == [500, 500]
     assert await generations.generation_of(pane) == CURSOR_PROGRAM
+
+
+class _SlowHost(_Host):
+    """Each read takes `seconds` (or blocks until `release` is set), and counts how many run
+    at once. Reads run on worker threads, as `GenerationBinder` runs them."""
+
+    def __init__(self, seconds: float = 0.0) -> None:
+        super().__init__()
+        self.seconds = seconds
+        self.release: threading.Event | None = None
+        self.running = 0
+        self.most = 0
+        self._lock = threading.Lock()
+        self.raises: set[int] = set()
+
+    def read(self, pid: int) -> CliGeneration | None:
+        with self._lock:
+            self.running += 1
+            self.most = max(self.most, self.running)
+        try:
+            if self.release is not None:
+                self.release.wait(10.0)
+            else:
+                time.sleep(self.seconds)
+            if pid in self.raises:
+                raise OSError("proc unreadable")
+            return super().read(pid)
+        finally:
+            with self._lock:
+                self.running -= 1
+
+
+async def _unbound_panes(store, host: _Host, count: int) -> list[SessionId]:
+    panes = []
+    for index in range(count):
+        pane = await _saved(store)
+        host.pids[pane] = 2000 + index
+        host.programs[2000 + index] = GROK_PROGRAM
+        panes.append(pane)
+    return panes
+
+
+async def test_eight_unverified_panes_are_probed_together_four_at_a_time(tmp_path) -> None:
+    """BL-153: one probe in turn per pane made a restart with eight unbound panes wait eight
+    probe bounds. Four at once makes it two."""
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    store, generations = SQLiteSessionStore(connection), SQLiteCliGenerations(connection)
+    host = _SlowHost(seconds=0.3)
+    binder = GenerationBinder(
+        generations, host.live_process_id, host.read, programs=program_table()
+    )
+    panes = await _unbound_panes(store, host, 8)
+
+    started = time.monotonic()
+    await binder.recover([_live(pane) for pane in panes])
+    elapsed = time.monotonic() - started
+
+    assert elapsed < 0.3 * 4, f"eight probes took {elapsed:.2f}s, as if run in turn"
+    assert host.most == 4
+    assert [await generations.generation_of(pane) for pane in panes] == [GROK_PROGRAM] * 8
+
+
+async def test_recover_returns_within_its_bound_when_every_probe_hangs(tmp_path) -> None:
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    store, generations = SQLiteSessionStore(connection), SQLiteCliGenerations(connection)
+    host = _SlowHost()
+    host.release = threading.Event()
+    binder = GenerationBinder(
+        generations,
+        host.live_process_id,
+        host.read,
+        programs=program_table(),
+        recover_bound=0.4,
+    )
+    panes = await _unbound_panes(store, host, 6)
+
+    started = time.monotonic()
+    try:
+        await binder.recover([_live(pane) for pane in panes])
+        elapsed = time.monotonic() - started
+    finally:
+        host.release.set()
+    assert elapsed < 1.5, f"recover took {elapsed:.2f}s past its 0.4s bound"
+    assert host.most <= 4
+    assert [await generations.generation_of(pane) for pane in panes] == [None] * 6
+
+    # The panes the bound cut off are not marked read: the next pass reads and binds them.
+    host.release = None
+    await binder.recover([_live(pane) for pane in panes])
+    assert [await generations.generation_of(pane) for pane in panes] == [GROK_PROGRAM] * 6
+
+
+async def test_one_probe_that_raises_does_not_stop_the_others(tmp_path) -> None:
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    store, generations = SQLiteSessionStore(connection), SQLiteCliGenerations(connection)
+    host = _SlowHost(seconds=0.05)
+    binder = GenerationBinder(
+        generations, host.live_process_id, host.read, programs=program_table()
+    )
+    panes = await _unbound_panes(store, host, 5)
+    host.raises.add(host.pids[panes[0]])
+
+    await binder.recover([_live(pane) for pane in panes])
+
+    assert await generations.generation_of(panes[0]) is None
+    assert [await generations.generation_of(pane) for pane in panes[1:]] == [GROK_PROGRAM] * 4

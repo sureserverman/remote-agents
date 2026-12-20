@@ -55,6 +55,8 @@ class GenerationBinder:
         programs: ProgramTable,
         now: Callable[[], float] = time.monotonic,
         retry_after: float = 300.0,
+        probes: int = 4,
+        recover_bound: float = 12.0,
     ) -> None:
         self._generations = generations
         # Which profiles are read at all, and which readings are believed: a reading no
@@ -69,6 +71,11 @@ class GenerationBinder:
         # before a launcher script exec'd the agent (same pid), or a probe that timed out, is
         # not the pane's final answer.
         self._unverified: dict[SessionId, tuple[int, float]] = {}
+        # How many panes one reconciliation pass reads at once, and how long the whole pass
+        # may spend reading (BL-153): eight unbound panes after a restart used to cost eight
+        # probe bounds, in turn, inside the pass.
+        self._probes = probes
+        self._recover_bound = recover_bound
 
     async def bind_launched(
         self, session_id: SessionId, profile_id: ProfileId
@@ -77,7 +84,13 @@ class GenerationBinder:
         return await self._bind(session_id, profile_id, GenerationSource.LAUNCH)
 
     async def recover(self, observations: Iterable[TerminalObservation]) -> None:
-        """Called with every reconciliation pass's observations."""
+        """Called with every reconciliation pass's observations.
+
+        The unbound panes are read together, at most `probes` at once, and the whole pass
+        returns within `recover_bound`. A pane the bound cuts off is not marked read, so the
+        next pass reads it; one probe that fails costs only its own binding.
+        """
+        unbound = []
         for observation in observations:
             if not observation.live or observation.profile_id is None:
                 continue
@@ -89,8 +102,26 @@ class GenerationBinder:
             except Exception:
                 _LOG.exception("could not read the generation of %s", observation.session_id)
                 continue
-            await self._bind(
-                observation.session_id, observation.profile_id, GenerationSource.RECOVERED
+            unbound.append((observation.session_id, observation.profile_id))
+        if not unbound:
+            return
+        gate = asyncio.Semaphore(self._probes)
+
+        async def probe(session_id: SessionId, profile_id: ProfileId) -> None:
+            async with gate:
+                await self._bind(session_id, profile_id, GenerationSource.RECOVERED)
+
+        tasks = [asyncio.create_task(probe(*pane)) for pane in unbound]
+        _done, cut_off = await asyncio.wait(tasks, timeout=self._recover_bound)
+        for task in cut_off:
+            task.cancel()
+        if cut_off:
+            await asyncio.gather(*cut_off, return_exceptions=True)
+            _LOG.warning(
+                "%d of %d unbound panes were not read within %.0fs; the next pass reads them",
+                len(cut_off),
+                len(unbound),
+                self._recover_bound,
             )
 
     async def _bind(
