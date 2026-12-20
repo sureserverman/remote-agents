@@ -1054,10 +1054,18 @@ def _screen_check_lines(paths: ProductionPaths) -> dict[str, str] | None:
 
     try:
         descriptors = provider_descriptors()
+
+        def checkable(descriptor) -> bool:
+            """Its own program declares a check, or another program its alias may run does."""
+            others = () if descriptor.programs is None else descriptor.programs.others
+            return descriptor.screen_check is not None or any(
+                program.screens.screen_check is not None for program in others
+            )
+
         return screen_check_lines(
             JsonScreenCheckLedger(paths.state_directory / "screen-checks.json").read(),
-            checkable=tuple(str(d.profile_id) for d in descriptors if d.screen_check is not None),
-            unchecked={str(d.profile_id): NO_RECIPE for d in descriptors if d.screen_check is None},
+            checkable=tuple(str(d.profile_id) for d in descriptors if checkable(d)),
+            unchecked={str(d.profile_id): NO_RECIPE for d in descriptors if not checkable(d)},
         )
     except Exception:
         _LOG.exception("could not read the screen-check record")

@@ -165,7 +165,10 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             "Grok's own session record, measured on 2.0.13, 2026-12-08 (Task 4.2)",
         ),
         "action_required_title": (UNSUPPORTED, "its hooks see every ask; draws no approval title"),
-        "screen_check": (UNSUPPORTED, "needs a login (OD-1); the registry declares None"),
+        "screen_check": (
+            UNSUPPORTED,
+            "legacy Cursor needs a login (OD-1); Grok Build declares its own (BL-155)",
+        ),
         "limits_source": (SUPPORTED, "off or usage API, `limits.cursor_limits_source`"),
         "remote_control_default": (UNSUPPORTED, "no stored default; the registry declares None"),
         "programs": (SUPPORTED, "legacy Cursor its own, Grok Build the other (BL-154)"),

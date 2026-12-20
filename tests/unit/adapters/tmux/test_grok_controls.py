@@ -417,10 +417,31 @@ def test_cursor_agent_reserves_f2_for_grok() -> None:
     assert "F2" in cursor.reserved_keys
 
 
-def test_the_grok_screen_check_stays_off() -> None:
-    """DEC-155: the periodic check is model-free and advisory. Cursor's stays None (OD-1)."""
+@pytest.mark.parametrize(
+    ("line", "checked_as", "unchecked"),
+    [
+        ("grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]", "Grok Build", None),
+        ("grok 2.0.16", "Grok Build", None),
+        ("2026.12.04-3564be9", None, "needs a login"),
+        ("cursor-agent 9.9", None, "could not be told"),
+        ("", None, "could not be told"),
+    ],
+)
+def test_the_screen_check_reads_the_program_the_alias_runs(line, checked_as, unchecked) -> None:
+    """DEC-155 as amended (BL-155): Grok Build is checked over its signed-out screens; legacy
+    Cursor still needs a login (OD-1); a line neither declares is never guessed."""
+    from remote_agents.application.screen_checks import installed_screens
+    from remote_agents.ports.screen_check import InstalledAgent
+
     (cursor,) = [d for d in provider_descriptors() if str(d.profile_id) == "cursor-agent"]
     assert cursor.screen_check is None
+    screens, reason = installed_screens(cursor, InstalledAgent(Path("/bin/x"), "v", line))
+    if checked_as is None:
+        assert screens is None and unchecked in reason
+    else:
+        assert reason is None and screens.name == checked_as
+        assert screens.screen_check is not None
+        assert screens.composer == profile_composers()[_GROK].composer
 
 
 def _terminal_without_lookup(pane: PromptPane, profiles=None) -> TmuxTerminal:

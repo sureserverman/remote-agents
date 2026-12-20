@@ -27,7 +27,11 @@ CURSOR = CliGeneration("cursor")
 GROK = CliGeneration("grok")
 
 _LEGACY_ENTRY = re.compile(r"/cursor-agent/versions/\d{4}\.\d{2}\.\d{2}-[0-9a-f]+/index\.js\Z")
-_GROK_VERSION = re.compile(r"grok \d+\.\d+\.\d+(?: \(|$)")
+#: The first line each program's `--version` prints: Grok `grok 2.0.15 (f5c6f2a85b5a, …)`,
+#: legacy Cursor its build, `2026.12.04-3564be9` (both measured; `tests/unit/test_entry_routing`).
+GROK_VERSION_LINE = r"grok \d+\.\d+\.\d+(?: \(|$)"
+CURSOR_VERSION_LINE = r"\d{4}\.\d{2}\.\d{2}-[0-9a-f]+\Z"
+_GROK_VERSION = re.compile(GROK_VERSION_LINE)
 _PROBE_SECONDS = 5.0
 
 

@@ -210,3 +210,109 @@ def test_the_notice_names_the_agent_its_version_and_where_the_screens_are(captur
     assert "remote-agents 0.77.0 can't read it" in text
     assert "messages to Codex sessions will be refused until remote-agents is updated" in text
     assert ("Screens saved in /s/codex-0.175.0." in text) is (captures is not None)
+
+
+# --- the program the alias runs today (BL-155) ---------------------------------------------
+
+from dataclasses import replace  # noqa: E402
+
+from remote_agents.ports.provider_descriptor import (  # noqa: E402
+    DeclaredProgram,
+    ProfilePrograms,
+)
+
+_SECOND_SCREENS = ProviderDescriptor(
+    ProfileId("two"),
+    glyph="x",
+    name="Second Program",
+    composer=_COMPOSER,
+    screen_check=ScreenCheck(opening_keys=("Escape",)),
+)
+#: One alias, two programs, as the cursor vertical declares them: its own needs a login, the
+#: other is checked with its own screens. Neither is named by the pass; the patterns tell.
+_TWO = replace(
+    _descriptor("two", "First Program", None),
+    programs=ProfilePrograms(
+        own="first",
+        own_label="First",
+        others=(DeclaredProgram("second", "Second", _SECOND_SCREENS, version_line=r"second \d"),),
+        launches="second",
+        own_version_line=r"\d{4}\.\d{2}\.\d{2}-[0-9a-f]+\Z",
+    ),
+)
+
+
+class TwoProgramRig(Rig):
+    def __init__(self, checker: Checker, line: str, version: str) -> None:
+        super().__init__(checker, {"two": version})
+        self.line = line
+
+    def installed(self) -> dict[str, InstalledAgent]:
+        return {"two": InstalledAgent(Path("/bin/two"), self.versions["two"], self.line)}
+
+    def build(self) -> ScreenCheckPass:
+        return replace_descriptors(super().build(), (_TWO,))
+
+
+def replace_descriptors(built: ScreenCheckPass, descriptors) -> ScreenCheckPass:
+    built._descriptors = descriptors
+    return built
+
+
+async def test_an_alias_running_the_other_program_is_checked_with_that_program_s_screens():
+    rig = TwoProgramRig(Checker({}), "second 2.0.15 (abc) [unified]", "2.0.15")
+    await rig.run()
+    assert rig.checker.calls == [("two", "2.0.15")]
+    record = rig.ledger.records["two"]
+    assert record.outcome is ScreenCheckOutcome.PASS
+    assert record.agent_name == "Second Program" and record.agent_version == "2.0.15"
+
+
+async def test_a_failure_of_the_other_program_names_it_in_the_notice() -> None:
+    rig = TwoProgramRig(Checker({"two": _FAIL}), "second 2.0.16 (abc)", "2.0.16")
+    await rig.run()
+    assert [(a.name, a.version) for a in rig.alerts] == [("Second Program", "2.0.16")]
+    assert "Second Program 2.0.16" in screen_check_notice(rig.alerts[0])
+
+
+async def test_the_check_reads_the_other_program_with_its_own_recipe() -> None:
+    seen = []
+
+    class Seeing(Checker):
+        def check(self, descriptor, executable, version):
+            seen.append((descriptor.name, descriptor.screen_check))
+            return super().check(descriptor, executable, version)
+
+    rig = TwoProgramRig(Seeing({}), "second 2.0.15", "2.0.15")
+    await rig.run()
+    assert seen == [("Second Program", _SECOND_SCREENS.screen_check)]
+
+
+async def test_an_alias_running_its_own_program_is_not_checked_for_its_login() -> None:
+    rig = TwoProgramRig(Checker({}), "2026.12.04-3564be9", "2026.12.04-3564be9")
+    await rig.run()
+    assert rig.checker.calls == []
+    record = rig.ledger.records["two"]
+    assert record.outcome is ScreenCheckOutcome.NOT_CHECKED
+    assert record.reason == "needs a login"
+    assert rig.alerts == []
+
+
+async def test_an_alias_whose_program_cannot_be_told_is_not_checked_never_failed() -> None:
+    rig = TwoProgramRig(Checker({}), "something 9.9", "9.9")
+    await rig.run()
+    assert rig.checker.calls == []
+    record = rig.ledger.records["two"]
+    assert record.outcome is ScreenCheckOutcome.NOT_CHECKED
+    assert "could not be told" in record.reason
+    assert rig.alerts == []
+
+
+def test_doctor_names_the_program_it_checked_where_the_alias_runs_several() -> None:
+    from remote_agents.application.doctor import screen_check_lines
+
+    record = ScreenCheckRecord(
+        "two", "2.0.15", "0.87.0", ScreenCheckOutcome.PASS, NOW, agent_name="Second Program"
+    )
+    lines = screen_check_lines({"two": record}, checkable=("two",), unchecked={})
+    assert lines["two"].startswith("Second Program 2.0.15: PASS")

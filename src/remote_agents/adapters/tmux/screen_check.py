@@ -523,7 +523,7 @@ def installed_agents(
         if probed.version is not None:
             number = _VERSION_NUMBER.search(probed.version)
             version = probed.version if number is None else number.group(0)
-            found[str(definition.profile_id)] = InstalledAgent(executable, version)
+            found[str(definition.profile_id)] = InstalledAgent(executable, version, probed.version)
     return found
 
 
@@ -546,6 +546,7 @@ class JsonScreenCheckLedger:
                     reason=entry.get("reason"),
                     step=entry.get("step"),
                     captures=entry.get("captures"),
+                    agent_name=entry.get("agent_name"),
                 )
                 for profile, entry in document.items()
             }
@@ -569,6 +570,7 @@ class JsonScreenCheckLedger:
                 "reason": entry.reason,
                 "step": entry.step,
                 "captures": entry.captures,
+                "agent_name": entry.agent_name,
             }
             for profile, entry in records.items()
         }

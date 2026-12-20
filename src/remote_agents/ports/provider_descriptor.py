@@ -646,7 +646,9 @@ class DeclaredProgram:
     as such a pane is read and typed into. `hook` is the name its activity hook is installed
     under (`remote-agents agent-event --provider`), or None for a program with no hook.
     `banners` are what it draws where the profile's own program draws its readiness marker,
-    so a launch that comes up as it still counts as started.
+    so a launch that comes up as it still counts as started. `version_line` is a pattern the
+    first line of its `--version` matches, so the screen check can tell it is what the alias
+    runs (BL-155); None for a program that cannot be told that way.
     """
 
     name: str
@@ -654,6 +656,7 @@ class DeclaredProgram:
     screens: ProviderDescriptor
     hook: str | None = None
     banners: tuple[str, ...] = ()
+    version_line: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -663,7 +666,8 @@ class ProfilePrograms:
     `own` names the program the profile's own fields describe, read under the profile's id;
     `others` are the rest. `launches` names the program a new launch runs today, which a
     launch list shows in place of the profile id. `environment` is what every launch of the
-    profile adds because of a program it may run, never read from anywhere.
+    profile adds because of a program it may run, never read from anywhere. `own_version_line`
+    is the pattern the first line of the own program's `--version` matches (BL-155).
     """
 
     own: str
@@ -671,6 +675,7 @@ class ProfilePrograms:
     others: tuple[DeclaredProgram, ...]
     launches: str
     environment: Mapping[str, str] = field(default_factory=dict)
+    own_version_line: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

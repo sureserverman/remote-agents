@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -21,6 +22,7 @@ from pathlib import Path
 
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.screen_check import (
+    NO_RECIPE,
     InstalledAgent,
     ScreenChecker,
     ScreenCheckLedger,
@@ -40,6 +42,33 @@ class ScreenCheckAlert:
     version: str
     own_version: str
     captures: Path | None
+
+
+#: Why a profile whose alias may run several programs was not checked this pass.
+UNTOLD = "the program its alias runs could not be told from its `--version`"
+
+
+def installed_screens(
+    descriptor: ProviderDescriptor, agent: InstalledAgent
+) -> tuple[ProviderDescriptor | None, str | None]:
+    """The screens to check the installed alias with, or None and why it is not checked.
+
+    A profile with one program is its own descriptor. One whose vertical declares several
+    (BL-154) is told apart by the patterns each declares for its `--version` line: the program
+    that matches is checked with its own screens and recipe, and its own one with no recipe is
+    `needs a login`, as before. A line no pattern matches is never guessed (BL-155)."""
+    programs = descriptor.programs
+    if programs is None:
+        return descriptor, None
+    line = agent.version_line.strip()
+    for program in programs.others:
+        if program.version_line is not None and re.match(program.version_line, line):
+            return program.screens, None
+    if programs.own_version_line is not None and re.match(programs.own_version_line, line):
+        if descriptor.screen_check is None:
+            return None, NO_RECIPE
+        return descriptor, None
+    return None, UNTOLD
 
 
 def screen_check_notice(alert: ScreenCheckAlert) -> str:
@@ -90,17 +119,29 @@ class ScreenCheckPass:
             for descriptor in self._descriptors:
                 profile = str(descriptor.profile_id)
                 agent = installed.get(profile)
-                if descriptor.screen_check is None or agent is None:
+                if agent is None:
                     continue
+                screens, unchecked = installed_screens(descriptor, agent)
                 try:
-                    await self._check(descriptor, profile, agent)
+                    if unchecked is not None:
+                        await self._record_unchecked(descriptor, profile, agent, unchecked)
+                        continue
+                    if screens is None or screens.screen_check is None:
+                        continue
+                    # The program's own name, only where the alias may run more than one.
+                    named = None if descriptor.programs is None else screens.name
+                    await self._check(screens, profile, agent, named)
                 except Exception:
                     # One agent, logged; the next is still checked, and this one is tried
                     # again next pass because nothing was recorded for it.
                     _LOG.exception("the screen check of %s %s failed", profile, agent.version)
 
     async def _check(
-        self, descriptor: ProviderDescriptor, profile: str, agent: InstalledAgent
+        self,
+        descriptor: ProviderDescriptor,
+        profile: str,
+        agent: InstalledAgent,
+        named: str | None = None,
     ) -> None:
         last = (await asyncio.to_thread(self._ledger.read)).get(profile)
         if (
@@ -132,6 +173,7 @@ class ScreenCheckPass:
             reason=result.reason,
             step=result.step,
             captures=None if result.captures is None else str(result.captures),
+            agent_name=named,
         )
         await asyncio.to_thread(self._ledger.write, record)
         _LOG.info(
@@ -145,6 +187,22 @@ class ScreenCheckPass:
             await self._notify(self._alert(descriptor, agent, result.captures))
         elif result.outcome is ScreenCheckOutcome.PASS:
             await self._resolve(profile)
+
+    async def _record_unchecked(
+        self, descriptor: ProviderDescriptor, profile: str, agent: InstalledAgent, reason: str
+    ) -> None:
+        """A profile whose alias may run several programs, and runs one with no check (or one
+        that cannot be told): recorded NOT_CHECKED, so `doctor` says why, never a failure."""
+        record = ScreenCheckRecord(
+            profile=profile,
+            agent_version=agent.version,
+            remote_agents_version=self._own_version,
+            outcome=ScreenCheckOutcome.NOT_CHECKED,
+            checked_at=self._now(),
+            reason=reason,
+            agent_name=None,
+        )
+        await asyncio.to_thread(self._ledger.write, record)
 
     def _alert(
         self, descriptor: ProviderDescriptor, agent: InstalledAgent, captures: Path | None

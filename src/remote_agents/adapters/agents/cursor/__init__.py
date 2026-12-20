@@ -7,7 +7,12 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
-from remote_agents.adapters.agents.cursor.generation import CURSOR, GROK
+from remote_agents.adapters.agents.cursor.generation import (
+    CURSOR,
+    CURSOR_VERSION_LINE,
+    GROK,
+    GROK_VERSION_LINE,
+)
 from remote_agents.adapters.agents.cursor.grok_conversations import GrokConversations
 from remote_agents.adapters.agents.cursor.grok_screens import grok_screens
 from remote_agents.adapters.agents.cursor.grok_usage import GrokUsageReader
@@ -175,7 +180,12 @@ def descriptor(
                 # Grok draws `Grok Build` where Cursor drew `Cursor`
                 # (`tests/fixtures/grok_migration/`, 2026-12-07).
                 DeclaredProgram(
-                    GROK, "Grok", grok_screens(cursor), hook="grok", banners=("Grok Build",)
+                    GROK,
+                    "Grok",
+                    grok_screens(cursor),
+                    hook="grok",
+                    banners=("Grok Build",),
+                    version_line=GROK_VERSION_LINE,
                 ),
             ),
             launches=GROK,
@@ -183,5 +193,7 @@ def descriptor(
             # stop it running the Claude ones (grok-build-migration Stage 1 handoff). Legacy
             # Cursor ignores it.
             environment={"GROK_CLAUDE_HOOKS_ENABLED": "0"},
+            # The screen check tells the two apart by their `--version` lines (BL-155).
+            own_version_line=CURSOR_VERSION_LINE,
         ),
     )

@@ -701,8 +701,20 @@ def test_the_installed_doctor_reads_the_screen_check_record(tmp_path) -> None:
     )
     lines = _screen_check_lines(paths)
     assert lines["codex"].startswith("0.174.0: PASS")
-    assert lines["claude"] == lines["opencode"] == "not checked yet"
-    assert lines["cursor-agent"] == "not checked: needs a login"
+    # Its alias may run Grok Build, which declares a check (BL-155): listed as checkable, and
+    # what it runs is told by the pass, so with no record yet it is not checked yet.
+    assert lines["claude"] == lines["opencode"] == lines["cursor-agent"] == "not checked yet"
+    JsonScreenCheckLedger(paths.state_directory / "screen-checks.json").write(
+        ScreenCheckRecord(
+            "cursor-agent",
+            "2.0.15",
+            "0.87.0",
+            ScreenCheckOutcome.PASS,
+            datetime(2026, 12, 20, 17, 40, tzinfo=UTC),
+            agent_name="Grok Build",
+        )
+    )
+    assert _screen_check_lines(paths)["cursor-agent"].startswith("Grok Build 2.0.15: PASS")
 
 
 def test_every_limits_switch_line_is_reported_under_its_key_and_never_moves_health() -> None:

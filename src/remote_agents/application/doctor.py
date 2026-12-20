@@ -355,9 +355,13 @@ def screen_check_lines(
         else:
             verdict = f"not checked: {record.reason}"
         when = record.checked_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+        checked = (
+            record.agent_version
+            if record.agent_name is None
+            else f"{record.agent_name} {record.agent_version}"
+        )
         lines[profile] = (
-            f"{record.agent_version}: {verdict} · checked {when} "
-            f"by remote-agents {record.remote_agents_version}"
+            f"{checked}: {verdict} · checked {when} by remote-agents {record.remote_agents_version}"
         )
     for profile, reason in unchecked.items():
         lines[profile] = f"not checked: {reason}"

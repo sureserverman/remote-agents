@@ -62,6 +62,9 @@ class InstalledAgent:
 
     executable: Path
     version: str
+    version_line: str = ""
+    """The whole first line `--version` printed, which tells apart the programs one alias may
+    run (BL-155); `version` is only its number."""
 
 
 class ScreenCheckOutcome(Enum):
@@ -113,6 +116,8 @@ class ScreenCheckRecord:
     reason: str | None = None
     step: str | None = None
     captures: str | None = None
+    agent_name: str | None = None
+    """The program checked, where the profile's alias may run more than one (BL-155)."""
 
 
 class ScreenCheckLedger(Protocol):
