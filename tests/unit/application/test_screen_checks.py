@@ -7,7 +7,7 @@ check, a seen one runs none. A FAIL is told once; a later PASS for the same agen
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -21,6 +21,10 @@ from remote_agents.application.screen_checks import (
 from remote_agents.domain.models import ProfileId
 from remote_agents.ports.provider_descriptor import ComposerScreen, ProviderDescriptor
 from remote_agents.ports.screen_check import (
+    NO_COMPOSER,
+    NO_RECIPE,
+    NOT_ON_THIS_PLATFORM,
+    STOPPED,
     ScreenCheck,
     ScreenCheckOutcome,
     ScreenCheckRecord,
@@ -84,6 +88,10 @@ class Rig:
         self.own = own
         self.alerts: list[ScreenCheckAlert] = []
         self.resolved: list[str] = []
+        self.clock = [NOW]
+
+    def later(self, delta: timedelta) -> None:
+        self.clock[0] += delta
 
     def installed(self) -> dict[str, InstalledAgent]:
         return {
@@ -109,7 +117,7 @@ class Rig:
             own_version=self.own,
             notify=self.notify,
             resolve=self.resolve,
-            now=lambda: NOW,
+            now=lambda: self.clock[0],
         )
 
 
@@ -176,8 +184,9 @@ async def test_not_checked_is_recorded_without_a_notice_and_tried_again() -> Non
     assert rig.ledger.records["codex"].outcome is ScreenCheckOutcome.NOT_CHECKED
     assert rig.alerts == [] and rig.resolved == []
     checker.results.pop("codex")
+    rig.later(timedelta(hours=6))
     await rig.run()
-    assert len(checker.calls) == 2, "nothing was learned, so the next pass checks again"
+    assert len(checker.calls) == 2, "nothing was learned, so a later pass checks again"
     assert rig.ledger.records["codex"].outcome is ScreenCheckOutcome.PASS
 
 
@@ -362,3 +371,69 @@ async def test_a_declaration_that_cannot_be_matched_costs_its_agent_only() -> No
     }
     await rig.run()
     assert rig.checker.calls == [("codex", "0.174.0")]
+
+
+# -- a check that cannot change is not retried; one that can waits six hours (Task 4.1) ----
+
+
+@pytest.mark.parametrize("reason", [NO_RECIPE, NOT_ON_THIS_PLATFORM, NO_COMPOSER])
+async def test_a_reason_that_cannot_change_is_not_checked_again_while_the_versions_hold(
+    reason: str,
+) -> None:
+    checker = Checker({"codex": ScreenCheckResult(ScreenCheckOutcome.NOT_CHECKED, reason)})
+    rig = Rig(checker, {"codex": "1"})
+    await rig.run()
+    assert len(checker.calls) == 1
+
+    for _ in range(30):
+        rig.later(timedelta(hours=1))
+        await rig.run()
+
+    assert len(checker.calls) == 1, "the hourly pass started an agent for an answer it knew"
+
+
+@pytest.mark.parametrize("change", ["agent", "own"])
+@pytest.mark.parametrize("reason", [NO_RECIPE, NOT_ON_THIS_PLATFORM, NO_COMPOSER])
+async def test_a_reason_that_cannot_change_is_checked_again_when_a_version_changes(
+    reason: str, change: str
+) -> None:
+    checker = Checker({"codex": ScreenCheckResult(ScreenCheckOutcome.NOT_CHECKED, reason)})
+    rig = Rig(checker, {"codex": "1"})
+    await rig.run()
+
+    if change == "agent":
+        rig.versions["codex"] = "2"
+    else:
+        rig.own = "0.78.0"
+    await rig.run()
+
+    assert len(checker.calls) == 2
+
+
+async def test_any_other_not_checked_waits_six_hours() -> None:
+    checker = Checker(
+        {"codex": ScreenCheckResult(ScreenCheckOutcome.NOT_CHECKED, "tmux new-session failed")}
+    )
+    rig = Rig(checker, {"codex": "1"})
+    await rig.run()
+
+    for _ in range(5):
+        rig.later(timedelta(hours=1))
+        await rig.run()
+    assert len(checker.calls) == 1, "tried again before six hours had passed"
+
+    rig.later(timedelta(hours=1))
+    await rig.run()
+    assert len(checker.calls) == 2
+
+
+async def test_a_check_stopped_with_the_service_is_run_again_at_the_next_start() -> None:
+    checker = Checker({"codex": ScreenCheckResult(ScreenCheckOutcome.NOT_CHECKED, STOPPED)})
+    rig = Rig(checker, {"codex": "1"})
+    await rig.run()
+    checker.results.pop("codex")
+
+    await rig.run()
+
+    assert len(checker.calls) == 2
+    assert rig.ledger.records["codex"].outcome is ScreenCheckOutcome.PASS

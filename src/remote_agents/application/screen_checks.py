@@ -17,12 +17,15 @@ import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.screen_check import (
+    NO_COMPOSER,
     NO_RECIPE,
+    NOT_ON_THIS_PLATFORM,
+    STOPPED,
     InstalledAgent,
     ScreenChecker,
     ScreenCheckLedger,
@@ -31,6 +34,16 @@ from remote_agents.ports.screen_check import (
 )
 
 _LOG = logging.getLogger(__name__)
+
+#: `not checked` answers no rerun can change while the agent and this service keep their
+#: versions: the descriptor's own declaration, or the platform. Started again only when a
+#: version changes.
+SETTLED = frozenset({NO_RECIPE, NOT_ON_THIS_PLATFORM, NO_COMPOSER})
+
+#: How long any other `not checked` (a tmux that failed, a folder not made) waits before the
+#: hourly pass starts an agent for it again. A check stopped with the service runs at the next
+#: start.
+NOT_CHECKED_RETRY = timedelta(hours=6)
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +165,14 @@ class ScreenCheckPass:
             last is not None
             and last.agent_version == agent.version
             and last.remote_agents_version == self._own_version
+            and last.outcome is ScreenCheckOutcome.NOT_CHECKED
+            and not self._worth_another_check(last)
+        ):
+            return
+        if (
+            last is not None
+            and last.agent_version == agent.version
+            and last.remote_agents_version == self._own_version
             and last.outcome is not ScreenCheckOutcome.NOT_CHECKED
         ):
             if last.outcome is ScreenCheckOutcome.FAIL:
@@ -191,6 +212,14 @@ class ScreenCheckPass:
             await self._notify(self._alert(descriptor, agent, result.captures, result.step))
         elif result.outcome is ScreenCheckOutcome.PASS:
             await self._resolve(profile)
+
+    def _worth_another_check(self, last: ScreenCheckRecord) -> bool:
+        """Whether a `not checked` at the same versions may start an agent again now."""
+        if last.reason in SETTLED:
+            return False
+        if last.reason == STOPPED:
+            return True
+        return self._now() - last.checked_at >= NOT_CHECKED_RETRY
 
     async def _record_unchecked(
         self, descriptor: ProviderDescriptor, profile: str, agent: InstalledAgent, reason: str

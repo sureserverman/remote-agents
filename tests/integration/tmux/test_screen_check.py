@@ -24,18 +24,19 @@ from pathlib import Path
 import pytest
 
 from remote_agents.adapters.tmux import screen_check
-from remote_agents.adapters.tmux.screen_check import (
-    NOT_ON_THIS_PLATFORM,
-    STOPPED,
-    TmuxScreenChecker,
-)
+from remote_agents.adapters.tmux.screen_check import TmuxScreenChecker
 from remote_agents.domain.models import ProfileId
 from remote_agents.ports.provider_descriptor import (
     ComposerScreen,
     OwnerDialog,
     ProviderDescriptor,
 )
-from remote_agents.ports.screen_check import ScreenCheck, ScreenCheckOutcome
+from remote_agents.ports.screen_check import (
+    NOT_ON_THIS_PLATFORM,
+    STOPPED,
+    ScreenCheck,
+    ScreenCheckOutcome,
+)
 
 pytestmark = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is not installed")
 

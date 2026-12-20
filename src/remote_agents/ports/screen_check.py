@@ -25,6 +25,15 @@ _NOTHING: Mapping[str, str] = MappingProxyType({})
 NO_RECIPE = "needs a login"
 """What a descriptor declaring no `ScreenCheck` means, in the owner's words."""
 
+NOT_ON_THIS_PLATFORM = "measured on Linux only"
+"""Why a host other than Linux is not checked (DEC-155, BL-150)."""
+
+NO_COMPOSER = "declares no composer"
+"""Why a descriptor with a recipe but no composer screen is not checked."""
+
+STOPPED = "stopped with the service"
+"""Why a check stopped with the service learned nothing; the next start checks again."""
+
 
 @dataclass(frozen=True, slots=True)
 class ScreenCheck:

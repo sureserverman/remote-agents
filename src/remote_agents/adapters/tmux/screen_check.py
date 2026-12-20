@@ -56,7 +56,10 @@ from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import closed_profiles
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.screen_check import (
+    NO_COMPOSER,
     NO_RECIPE,
+    NOT_ON_THIS_PLATFORM,
+    STOPPED,
     InstalledAgent,
     ScreenCheck,
     ScreenCheckOutcome,
@@ -71,10 +74,8 @@ _LOG = logging.getLogger(__name__)
 DRAFT_TEXT = "remote agents screen check"
 #: What step 3 pastes, the way the thread binder pastes its own `!` line.
 SHELL_LINE = "!" + shlex.join(["true", "remote-agents", "screen", "check"])
-#: Why a host other than Linux is not checked; see the module docstring and BL-150.
-NOT_ON_THIS_PLATFORM = "measured on Linux only"
-#: Why a check stopped with the service learned nothing.
-STOPPED = "stopped with the service"
+# The reasons a check is NOT_CHECKED are the port's (`NO_RECIPE`, `NOT_ON_THIS_PLATFORM`,
+# `NO_COMPOSER`, `STOPPED`), so the pass deciding when to try again reads the same words.
 
 _TMUX_SECONDS = 5
 #: How long a killed agent may take to exit before its folder is removed anyway.
@@ -144,7 +145,7 @@ class TmuxScreenChecker:
         if not self._platform.startswith("linux"):
             return ScreenCheckResult(ScreenCheckOutcome.NOT_CHECKED, NOT_ON_THIS_PLATFORM)
         if descriptor.composer is None:
-            return ScreenCheckResult(ScreenCheckOutcome.NOT_CHECKED, "declares no composer")
+            return ScreenCheckResult(ScreenCheckOutcome.NOT_CHECKED, NO_COMPOSER)
         if self._cancelled.is_set():
             return ScreenCheckResult(ScreenCheckOutcome.NOT_CHECKED, STOPPED)
         self._root.mkdir(mode=0o700, parents=True, exist_ok=True)
