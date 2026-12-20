@@ -364,6 +364,7 @@ class RolloverPass:
         | None = None,
         note_rollable: frozenset[ProfileId] = frozenset(),
         notes: HandoffNotes | None = None,
+        working_folder: Callable[[SessionId, ProjectId], Awaitable[Path | None]] | None = None,
         finished_turn: Callable[[SessionId, datetime], Awaitable[bool]] | None = None,
         owner_dialog: Callable[[SessionId], Awaitable[str | None]] | None = None,
         look: Callable[[SessionId], Awaitable[PaneLook | None]] | None = None,
@@ -433,6 +434,8 @@ class RolloverPass:
         #: is ever asked for: its rows fail `not-rollable`.
         self._note_rollable = note_rollable
         self._notes = notes
+        #: Where a session works (`SessionFolders.folder_for`), for its note's folder.
+        self._working_folder = working_folder
         #: Whether the agent reported a finished turn of a session at or after an instant: a
         #: note rollover's adoption. Without it no note successor is ever taken as adopted,
         #: and such a rollover ends `adoption-timeout` with its predecessor running.
@@ -1115,9 +1118,10 @@ class RolloverPass:
             None,
         )
         if asked_at is None:
-            await self._type_note_request(rollover, seen, root)
+            await self._type_note_request(rollover, seen, await self._note_base(rollover, root))
             return
-        reading = self._notes.read(root, rollover.id)
+        base = await self._note_base(rollover, root)
+        reading = self._notes.read(base, rollover.id)
         idle = await self._looks_idle(rollover)
         if self._now() - asked_at < NOTE_PATIENCE:
             if reading is NoteReading.WRITTEN and idle:
@@ -1147,6 +1151,29 @@ class RolloverPass:
                 rollover, f"when last looked at, {_span(NOTE_PATIENCE)} after its note was asked"
             )
         await self._fail(rollover, seen, code, detail)
+
+    async def _note_base(self, rollover: Rollover, root: Path) -> Path:
+        """The folder a note rollover's own folder is made in: where the predecessor works
+        (DEC-147 as amended), when that lies inside `root`, the checkout it rolls over from --
+        a project registered below its repository's top keeps its note there, the one place
+        Codex's sandbox writes. Anything else -- no answer, a raise, a folder outside `root` or
+        a link out of it -- is `root`, as before. Read the same way at every step, so the
+        request, the read, the successor's message and the cleanup name one folder."""
+        if self._working_folder is None:
+            return root
+        try:
+            folder = await self._working_folder(
+                rollover.predecessor_session_id, rollover.project_id
+            )
+            if folder is None:
+                return root
+            resolved, top = folder.resolve(strict=True), root.resolve(strict=True)
+        except (OSError, KeyError, RuntimeError):
+            _LOG.exception("could not read where %s works", rollover.predecessor_session_id)
+            return root
+        if resolved != top and top not in resolved.parents:
+            return root
+        return resolved
 
     async def _type_note_request(self, rollover: Rollover, seen: _Seen, root: Path) -> None:
         assert self._notes is not None  # checked by the caller
@@ -1494,7 +1521,7 @@ class RolloverPass:
             path = (
                 None
                 if root is None or self._notes is None
-                else self._notes.note_path(root, rollover.id)
+                else self._notes.note_path(await self._note_base(rollover, root), rollover.id)
             )
             if path is None or not _typable(str(path)):
                 return "the note's path cannot be typed"
@@ -1988,7 +2015,7 @@ class RolloverPass:
         if rollover.kind is RolloverKind.NOTE:
             # A note rollover wrote no request and holds no envelope: only its note goes.
             if self._notes is not None:
-                self._notes.discard(root, rollover.id)
+                self._notes.discard(await self._note_base(rollover, root), rollover.id)
             return
         if rollover.handoff_id is not None and not await self._kept_for_retry(rollover, root):
             self._envelopes.discard(root, rollover.handoff_id)

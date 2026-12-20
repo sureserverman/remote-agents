@@ -85,6 +85,8 @@ class NoteRig:
     clock: list[datetime] = field(default_factory=lambda: [NOW])
     profile: ProfileId = CLAUDE
     label: str | None = None
+    working: Path | Exception | None = None
+    """Where the predecessor works (`SessionFolders.folder_for`); None as for no answer."""
     _pass: RolloverPass | None = None
 
     def __post_init__(self) -> None:
@@ -95,6 +97,11 @@ class NoteRig:
 
     async def enabled(self) -> bool:
         return self.switch
+
+    async def working_folder(self, session_id: SessionId, project_id: ProjectId) -> Path | None:
+        if isinstance(self.working, Exception):
+            raise self.working
+        return self.working if session_id == self.predecessor else None
 
     async def idle(self, session_id: SessionId) -> bool:
         return session_id not in self.not_idle
@@ -132,6 +139,7 @@ class NoteRig:
             notes=FileHandoffNotes(),
             sessions=self.list_sessions,
             handoff_root=lambda project: self.root if project == PROJECT else None,
+            working_folder=self.working_folder,
             enabled=self.enabled,
             idle=self.idle,
             launch=self.launch,
@@ -160,16 +168,16 @@ class NoteRig:
         (row,) = self.store._select("1 = 1", ())
         return row
 
-    def note_folder(self, rollover: Rollover) -> Path:
+    def note_folder(self, rollover: Rollover, base: Path | None = None) -> Path:
         """The rollover's own folder (OD-13): outside `.claude/`, which Claude asks before
         writing into (OD-12), and inside the session's folder, which Codex's sandbox writes."""
-        return self.root / f".remote-agents-note-{rollover.id}"
+        return (base or self.root) / f".remote-agents-note-{rollover.id}"
 
-    def note_path(self, rollover: Rollover) -> Path:
-        return self.note_folder(rollover) / "note.md"
+    def note_path(self, rollover: Rollover, base: Path | None = None) -> Path:
+        return self.note_folder(rollover, base) / "note.md"
 
-    def expected_request(self, rollover: Rollover) -> str:
-        return NOTE_REQUEST.format(path=self.note_path(rollover))
+    def expected_request(self, rollover: Rollover, base: Path | None = None) -> str:
+        return NOTE_REQUEST.format(path=self.note_path(rollover, base))
 
 
 @pytest.fixture
@@ -576,6 +584,7 @@ class SuccessorRig(NoteRig):
             limit_reset=self.limit_reset,
             sessions=self.list_sessions,
             handoff_root=lambda project: self.root if project == PROJECT else None,
+            working_folder=self.working_folder,
             enabled=self.enabled,
             idle=self.idle,
             launch=self.launch,
@@ -927,3 +936,114 @@ async def test_R7_a_note_successor_stopped_at_its_limit_waits_for_the_reset(
     await rig.run()
     row = await rig.row()
     assert row.state is RolloverState.FAILED and row.failure_code == "adoption-timeout"
+
+
+# -- the note's folder is where the session works (DEC-147 amended) ------------------------
+
+
+def _subfolder(rig: NoteRig) -> Path:
+    folder = rig.root / "apps" / "web"
+    folder.mkdir(parents=True)
+    rig.working = folder
+    return folder
+
+
+async def test_a_session_below_its_repository_s_top_gets_its_note_folder_there(
+    rig: NoteRig,
+) -> None:
+    """A project registered at a subfolder: Codex's sandbox writes only there, so a note
+    folder at the repository's top could never be written."""
+    folder = _subfolder(rig)
+    asked = await rig.press()
+
+    await rig.run()
+
+    assert rig.sends == [(rig.predecessor, rig.expected_request(asked, folder))]
+    made = rig.note_folder(asked, folder)
+    assert made.is_dir() and (made / ".gitignore").read_text() == "*\n"
+    assert made.stat().st_mode & 0o777 == 0o700
+    assert not rig.note_folder(asked).exists(), "nothing is made at the repository's top"
+
+
+async def test_a_note_in_the_working_folder_is_read_there(rig: NoteRig) -> None:
+    folder = _subfolder(rig)
+    asked = await rig.press()
+    await rig.run()
+    _write(rig.note_path(asked, folder), b"# Handoff\nDoing X; next Y.\n")
+
+    await rig.run()
+
+    assert (await rig.row()).state is RolloverState.HANDOFF_READY
+
+
+async def test_a_note_in_the_working_folder_is_removed_there_when_the_rollover_ends(
+    rig: NoteRig,
+) -> None:
+    folder = _subfolder(rig)
+    asked = await rig.press()
+    await rig.run()
+    _write(rig.note_path(asked, folder), b"half a note\n")
+    rig.not_idle.add(rig.predecessor)
+    rig.later(NOTE_PATIENCE)
+
+    await rig.run()
+
+    assert (await rig.row()).state is RolloverState.FAILED
+    assert not rig.note_folder(asked, folder).exists()
+
+
+@pytest.mark.parametrize("working", ["root", None, OSError("the folder lookup failed")])
+async def test_a_session_working_at_the_top_or_unknown_keeps_the_top(rig: NoteRig, working) -> None:
+    """A worktree session's folder is its own top; no recorded folder falls back to it."""
+    rig.working = rig.root if working == "root" else working
+    asked = await rig.press()
+
+    await rig.run()
+
+    assert rig.sends == [(rig.predecessor, rig.expected_request(asked))]
+
+
+async def test_a_working_folder_outside_the_root_is_not_used(rig: NoteRig, tmp_path: Path) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    rig.working = elsewhere
+    asked = await rig.press()
+
+    await rig.run()
+
+    assert rig.sends == [(rig.predecessor, rig.expected_request(asked))]
+    assert not rig.note_folder(asked, elsewhere).exists()
+
+
+async def test_a_working_folder_that_is_a_link_out_of_the_root_is_not_used(
+    rig: NoteRig, tmp_path: Path
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    link = rig.root / "linked"
+    link.symlink_to(elsewhere)
+    rig.working = link
+    asked = await rig.press()
+
+    await rig.run()
+
+    assert rig.sends == [(rig.predecessor, rig.expected_request(asked))]
+    assert not (elsewhere / f".remote-agents-note-{asked.id}").exists()
+
+
+async def test_the_successor_is_typed_the_note_in_the_working_folder(
+    successor_rig: SuccessorRig,
+) -> None:
+    rig = successor_rig
+    folder = _subfolder(rig)
+    asked = await rig.press()
+    await rig.run()
+    _write(rig.note_path(asked, folder), b"# Handoff\nDoing X; next Y.\n")
+    await rig.run()
+
+    await rig.run()
+
+    assert rig.sends[-1] == (
+        rig.successor,
+        NOTE_FIRST_MESSAGE.format(path=rig.note_path(asked, folder)),
+    )

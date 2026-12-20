@@ -1340,6 +1340,8 @@ def build_rollover_pass(
         # The owner's "Rollover with a note" (BL-119): which profiles may, and their notes.
         note_rollable=note_rollable,
         notes=FileHandoffNotes(),
+        # The note's folder is where the session works (DEC-147 as amended).
+        working_folder=SessionFolders(project_paths, worktrees, folders).folder_for,
         finished_turn=_finished_turn(SQLiteActivityStore(connection)),
         sessions=sessions_seen,
         handoff_root=lambda project: handoff_root(project_paths.get(project)),

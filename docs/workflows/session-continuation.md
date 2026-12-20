@@ -337,7 +337,9 @@ qualification remains an independent final gate.
   1. The press writes one REQUESTED `rollovers` row of kind `note`, id `n-<20 hex>`. A second
      press, of either rollover, writes none.
   2. Once the session's pane is IDLE, the pass makes the rollover's own folder,
-     `<root>/.remote-agents-note-<id>/`, with a `.gitignore` holding `*` (OD-13; never under
+     `<folder>/.remote-agents-note-<id>/`, where `<folder>` is the folder the session works in
+     when that lies inside its root (a project registered below its repository's top), else the
+     root (DEC-147 as amended 2026-12-20), with a `.gitignore` holding `*` (OD-13; never under
      `.claude/`, OD-12), records `note requested` in the store's own conditional statement,
      then types `NOTE_REQUEST` holding the note's path through the guarded send.
   3. When `note.md` in that folder is a regular file of this user's, reached without a link, of
