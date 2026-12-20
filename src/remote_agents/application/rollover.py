@@ -10,10 +10,12 @@ rest of this note is the workflow's. Only sessions of a `rollable` profile -- on
 executor writes envelopes -- take part:
 
 - a `ready` envelope naming a RUNNING rollable session opens a rollover at HANDOFF_READY -- if
-  it is first seen within `READY_FRESHNESS` of being written; an older one is cleared;
+  it is first seen within `READY_FRESHNESS` of being written; an older one is cleared, unless
+  it is kept for the owner (R11: an unanswered handoff its failure holds for Retry rollover, a
+  later one its held session wrote, or one written since the owner's own request);
 - HANDOFF_READY waits for the predecessor's pane to be IDLE, persists SUCCESSOR_STARTING, and
   launches the frozen destination project with the predecessor's profile under the key
-  `rollover:<handoff_id>`
+  `rollover:<handoff_id>` (`rollover:<handoff_id>:retry-<n>` for the owner's n-th retry)
   (DEC-114), recording the successor the moment the launch returns;
 - a RUNNING successor is typed its own provider's adopt template through the guarded send, with the
   schedules' retry policy (DEC-099), and moves to ADOPTING once the send is confirmed (on the
@@ -42,9 +44,11 @@ code it is recorded under:
   still waited on a dialog only the owner may answer (its name is the failure detail)
 - `FAILED: successor-failed` -- the successor failed to start, or its pane went away
 - `FAILED: not-typed` -- the template could not be typed, or its send was not confirmed
-- `FAILED: adoption-timeout` -- no `accepted` within `ADOPTION_PATIENCE`
-- `FAILED: id-mismatch`, `FAILED: no-ready`, `FAILED: cwd-mismatch`,
-  `FAILED: branch-mismatch`, `FAILED: plan-missing` -- the successor's own `failed` envelope
+- `FAILED: adoption-timeout` -- no `accepted` within `ADOPTION_PATIENCE`, not counting the
+  time a spent usage limit held it
+- `FAILED: <any code of DESTINATION_FAILURE_CODES>` -- the successor's own `failed` envelope:
+  the writer's whole closed set, at either version (R6); `branch-mismatch` is also this
+  pass's own, from revalidating the frozen destination
 - `FAILED: not-rollable` -- the owner asked for a session whose agent writes no envelopes
 - `FAILED: no-handoff-root` -- the owner asked for a session with no root: its project is in no
   checkout and its writer reported none
@@ -70,7 +74,13 @@ The predecessor is untouched by every FAILED outcome: the only call that stops i
 its keys are sent under -- it never interrupts a turn. At every terminal state the handoff's
 envelopes are discarded and, unless another rollover of the predecessor is open, a request
 naming it is withdrawn, so the directory does not fill and a later plan in the same pane does
-not hand off at its first gate.
+not hand off at its first gate. One exception (R11): a FAILED handoff no session answered keeps
+its `ready` for the owner's Retry rollover, the one move out of FAILED, which launches a fresh
+successor for the same id under a new launch key -- never after `launch-failed` or
+`successor-unknown`, where a session nobody recorded may run, and never once any session
+answered the id, even late (a retry pressed before the pass read that answer fails before its
+launch, `successor-unknown`); and a later `ready` of the predecessor that
+failure holds waits for the owner's Rollover now instead of expiring.
 
 `request.json` is one file per checkout, so at most one owner's request per checkout is out at
 a time: the oldest open owner-asked rollover holds it until it ends, and later ones wait. A
@@ -105,6 +115,8 @@ from remote_agents.application.session_actions import notifiable
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId, SessionRecord, SessionState
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.rollover import (
+    OWNER_FRESH,
+    OWNER_STOPPED,
     SUCCESSOR_FAILED,
     SUCCESSOR_UNKNOWN,
     TERMINAL,
@@ -115,6 +127,7 @@ from remote_agents.domain.rollover import (
     recovery_action,
 )
 from remote_agents.ports.handoff_envelopes import (
+    DESTINATION_FAILURE_CODES,
     HandoffDestination,
     HandoffEnvelope,
     HandoffEnvelopes,
@@ -122,23 +135,36 @@ from remote_agents.ports.handoff_envelopes import (
 )
 from remote_agents.ports.handoff_notes import HandoffNotes, NoteReading
 from remote_agents.ports.rollover_store import (
+    HANDOFF_KEPT,
+    HANDOFF_SPENT,
+    HANDOFF_WAITS,
+    LIMIT_HOLD,
     NOTE_ASKED,
     NOTE_FIRST_TYPED,
     OWNER_HOLD,
     REQUEST_WRITTEN,
     TRUST_HOLD,
+    TRUST_UNANSWERED,
     TRUSTED_WAITING,
     IllegalRolloverMove,
     ResolvedRolloverDestination,
     Rollover,
     RolloverStore,
     RolloverTarget,
+    attempts,
+    handoff_spent,
+    handoff_taken,
+    handoff_waits,
+    held_until,
+    retryable,
 )
 from remote_agents.ports.terminal import (
     NOT_IDLE,
+    PaneLook,
     PromptDelivery,
     PromptReason,
     TerminalObservation,
+    screen_excerpt,
 )
 
 _LOG = logging.getLogger(__name__)
@@ -146,10 +172,18 @@ _LOG = logging.getLogger(__name__)
 _S = RolloverState
 
 NOT_IDLE_PATIENCE = timedelta(minutes=10)
-"""How long a predecessor may stay not-IDLE at a step that needs it idle before it is given up."""
+"""How long a predecessor may stay not-IDLE at a step that needs it idle before it is given up.
+Before the launch, counted from the later of the handoff and a limit hold's reset (R7)."""
+
+LIMIT_READ_TIMEOUT_SECONDS = 12.0
+"""How long one limit read may take before the pass goes on without it (R7)."""
+
+NOT_IDLE_SCREEN = "not-idle screen"
+"""The head of the history row a `predecessor-not-idle` ending keeps its last look in (R12)."""
 
 ADOPTION_PATIENCE = timedelta(minutes=30)
-"""How long a typed successor has to write `accepted`, counted from entering ADOPTING."""
+"""How long a typed successor has to write `accepted`, counted from entering ADOPTING or, when
+a spent usage limit held it, from that limit's reset (R7): time behind a limit is no wait."""
 
 TRUST_PATIENCE = timedelta(hours=2)
 """How long a successor may wait on its folder-trust dialog, counted from the hold (DEC-125).
@@ -177,6 +211,8 @@ switched on), so it is cleared instead, which is the manual path it already fell
 PREDECESSOR_NOT_IDLE = "predecessor-not-idle"
 PREDECESSOR_GONE = "predecessor-gone"
 LAUNCH_FAILED = "launch-failed"
+_LAUNCH_UNCERTAIN = frozenset({LAUNCH_FAILED, SUCCESSOR_UNKNOWN})
+"""Failures after which a session may run that nobody recorded: never retried (R11)."""
 SUCCESSOR_UNTRUSTED = "successor-untrusted"
 NOT_TYPED = "not-typed"
 BINDING_FAILED = "binding-failed"
@@ -300,6 +336,11 @@ class RolloverPass:
         reported_roots: Callable[[], Awaitable[Mapping[SessionId, Path]]] | None = None,
         enabled: Callable[[], Awaitable[bool]],
         idle: Callable[[SessionId], Awaitable[bool]],
+        #: The newest time the session's agent itself reported a finished turn (its Stop hook's
+        #: `completed`), and the screen's verdict once it has (R8). Both or neither: without
+        #: them the screen alone decides, as it did before.
+        turn_ends: Callable[[SessionId], Awaitable[datetime | None]] | None = None,
+        idle_after_turn: Callable[[SessionId, datetime], Awaitable[bool]] | None = None,
         launch: Callable[[LaunchCommand], Awaitable[object]],
         send: Callable[[SessionId, str], Awaitable[PromptDelivery]],
         ready: Callable[[SessionId, ProfileId], Awaitable[Readiness]] | None = None,
@@ -321,10 +362,23 @@ class RolloverPass:
         notes: HandoffNotes | None = None,
         finished_turn: Callable[[SessionId, datetime], Awaitable[bool]] | None = None,
         owner_dialog: Callable[[SessionId], Awaitable[str | None]] | None = None,
+        look: Callable[[SessionId], Awaitable[PaneLook | None]] | None = None,
+        limit_reset: Callable[[ProfileId, SessionId | None], Awaitable[datetime | None]]
+        | None = None,
+        limit_read_timeout: float = LIMIT_READ_TIMEOUT_SECONDS,
     ) -> None:
         #: The name of a dialog only the owner may answer on a pane, or None (BL-146): a look,
         #: never an act. None here reads no pane, and holds only for folder trust.
         self._owner_dialog = owner_dialog
+        #: When a spent usage limit lifts, for a profile or, given a session, for that session
+        #: too; None when nothing is spent (R7). A read, never an act; None never holds.
+        self._limit_reset = limit_reset
+        #: A limits read can wedge (Codex's holds an app-server child): bounded like every
+        #: other caller's, and a read past it holds nothing.
+        self._limit_read_timeout = limit_read_timeout
+        #: What a not-idle verdict saw, kept on the rollover it fails (R12). A look, never an
+        #: act; None keeps no screen and words the failure without one.
+        self._pane_look = look
         self._resolve_legacy_destination = resolve_legacy_destination
         self._handoff_versions = handoff_versions
         self._resolve_destination = resolve_destination
@@ -349,6 +403,11 @@ class RolloverPass:
         self._reported_roots = reported_roots
         self._enabled = enabled
         self._idle = idle
+        self._turn_ends = turn_ends
+        self._idle_after_turn = idle_after_turn
+        #: Each open handoff's `ready`, as its writer stamped it, read with the envelopes at the
+        #: start of every pass: the turn that wrote `ready` ends after it (R8).
+        self._ready_at: dict[str, tuple[SessionId, datetime]] = {}
         self._launch = launch
         self._send = send
         self._graceful_stop = graceful_stop
@@ -396,6 +455,7 @@ class RolloverPass:
                 for r in await self._store.open_rollovers()
                 if r.source_root is not None
             ]
+            self._ready_at.clear()
             for root in dict.fromkeys([*seen.roots.values(), *frozen_roots]):
                 try:
                     for pending in await self._store.open_rollovers():
@@ -436,14 +496,105 @@ class RolloverPass:
                 )
         await self._withdraw_stale_requests(seen)
 
-    async def _looks_idle(self, session_id: SessionId) -> bool:
-        """The idle look, with a look that raised read as not idle: the step then waits, and
-        its patience runs, rather than failing every pass on the same fault."""
+    async def _looks_idle(self, rollover: Rollover) -> bool:
+        """The one idle look at a rollover's predecessor, with a look that raised read as not
+        idle: the step then waits, and its patience runs, rather than failing every pass on the
+        same fault.
+
+        The screen first; when it does not read idle, the predecessor's own Stop hook after
+        `ready` decides, and the screen only vetoes (R8, `idle_by_agent_word`)."""
+        session_id = rollover.predecessor_session_id
         try:
-            return await self._idle(session_id)
+            if await self._idle(session_id):
+                return True
+            ended = await self._turn_ended_after_ready(rollover)
+            return (
+                ended is not None
+                and self._idle_after_turn is not None
+                and await self._idle_after_turn(session_id, ended)
+            )
         except Exception:
             _LOG.exception("could not look at %s; read as not idle", session_id)
             return False
+
+    async def _turn_ended_after_ready(self, rollover: Rollover) -> datetime | None:
+        """When the predecessor's agent reported its turn finished, if that was at or after its
+        `ready` -- the turn that wrote `ready` ends after it. None for no hook, no `ready` read
+        this pass (a note rollover has none), or a finished turn older than `ready`. Never
+        raises: no evidence leaves the screen to decide."""
+        if self._turn_ends is None or rollover.handoff_id is None:
+            return None
+        read = self._ready_at.get(rollover.handoff_id)
+        if read is None or read[0] != rollover.predecessor_session_id:
+            return None
+        since = read[1]
+        try:
+            ended = await self._turn_ends(rollover.predecessor_session_id)
+        except Exception:
+            _LOG.exception("could not read %s's turn ends", rollover.predecessor_session_id)
+            return None
+        return ended if ended is not None and ended >= since else None
+
+    async def _not_idle(self, rollover: Rollover, waited: str) -> str:
+        """The detail of a `predecessor-not-idle` ending: what one last look saw, its screen
+        kept first as a history row of this rollover (R12). Never raises."""
+        look = None
+        if self._pane_look is not None:
+            try:
+                look = await self._pane_look(rollover.predecessor_session_id)
+            except Exception:
+                _LOG.exception("could not look at %s", rollover.predecessor_session_id)
+        if look is None:
+            return f"the predecessor was not idle {waited}; no screen could be read"
+        try:
+            # Only while the rollover is where the caller read it: an owner's cancel since is
+            # left alone, as the record-before-act notes are.
+            await self._store.note(
+                rollover.id,
+                f"{NOT_IDLE_SCREEN} ({look.state})\n{screen_excerpt(look.screen)}",
+                at=self._now(),
+                expected_state=rollover.state,
+            )
+        except Exception:
+            _LOG.exception("could not keep the screen of %s", rollover.predecessor_session_id)
+        # The look is a second one, after the verdict: a pane idle by now says so.
+        now = "reads idle now" if look.state == "idle" else f"read {look.state}"
+        return f"the predecessor was not idle {waited}; its pane {now}"
+
+    async def _successor_refusal(self, rollover: Rollover, envelope: HandoffEnvelope) -> str:
+        """The detail of the successor's own `failed`: whose it is, and for a branch mismatch
+        the branch the handoff froze and the one the checkout is on now (R12)."""
+        code = envelope.failure_code or SUCCESSOR_FAILED
+        said = f"successor {rollover.successor_session_id} wrote failed: {code}"
+        target = rollover.target
+        if code != "branch-mismatch" or target is None:
+            return said
+        # Its envelope carries no branch, so the one it saw is not known here.
+        return (
+            f"{said} (its own branch is not carried); the handoff froze "
+            f"{target.destination.branch or '(none)'}, the supervisor reads "
+            f"{await self._branch_now(target, rollover.source_root)}"
+        )
+
+    async def _branch_now(self, target: RolloverTarget, source_root: Path | None) -> str:
+        """The destination's branch as the supervisor reads it now, by the resolver
+        `_validate_target` uses, or why it cannot be read."""
+        try:
+            if target.version == 1 and self._resolve_legacy_destination is not None:
+                resolved = await self._resolve_legacy_destination(
+                    target.project_id, target.destination
+                )
+            elif self._resolve_destination is not None:
+                resolved = await self._resolve_destination(
+                    target.destination, source_root=source_root
+                )
+            else:
+                return "unknown (no branch reader)"
+        except DestinationRefused as error:
+            return error.branch or f"no branch ({error.code})"
+        except Exception as error:
+            return f"unreadable ({type(error).__name__})"
+        return resolved.destination.branch or "(none)"
 
     async def _note_restart(
         self, seen: _Seen, *, workflows: bool = True, notes: bool = True
@@ -458,7 +609,7 @@ class RolloverPass:
                 has_successor_id=rollover.successor_session_id is not None,
                 successor_alive=seen.up(rollover.successor_session_id),
                 timed_out=rollover.state is _S.ADOPTING
-                and self._now() - rollover.updated_at >= ADOPTION_PATIENCE,
+                and self._now() - await self._waited_from(rollover) >= ADOPTION_PATIENCE,
                 trust_held=rollover.state is _S.SUCCESSOR_STARTING
                 and (
                     seen.untrusted(rollover.successor_session_id)
@@ -509,7 +660,19 @@ class RolloverPass:
             r.predecessor_session_id: r.source_root for r in opened if r.source_root is not None
         }
         targets = {r.handoff_id: r.target for r in opened if r.target is not None}
-        for handoff_id, group in _grouped(self._envelopes.events(root)).items():
+        groups = _grouped(self._envelopes.events(root))
+        # The owner's own press asked: a `ready` written since, or the later handoff the row
+        # told them waits, is taken whatever its age; an older leftover still expires (R11).
+        requests = [
+            r for r in opened if r.state is _S.REQUESTED and r.kind is RolloverKind.WORKFLOW
+        ]
+        notes = await self._store.events_for_each([r.id for r in requests])
+        asking = {
+            r.predecessor_session_id: (r.requested_at, handoff_taken(notes.get(r.id, ())))
+            for r in requests
+        }
+        kept, waiting = await self._held_handoffs(root, groups, seen)
+        for handoff_id, group in groups.items():
             ready = group.get(HandoffEvent.READY)
             if ready is None:
                 if HandoffEvent.FINISHED in group:
@@ -520,11 +683,28 @@ class RolloverPass:
                 if handoff_id not in held:
                     self._envelopes.discard(root, handoff_id)
                 continue
-            if handoff_id not in held and self._now() - ready.timestamp > READY_FRESHNESS:
+            if handoff_id in kept:
+                # No session answered it: it waits for the owner's Retry rollover (R11).
+                continue
+            predecessor = _session_id(ready.managed_session_id)
+            if predecessor is not None and predecessor in waiting:
+                failed, newest = waiting[predecessor]
+                if newest is ready:
+                    # A later handoff of a session its failed rollover holds: kept for the
+                    # owner's Rollover now, never opened by itself (DEC-115, R11).
+                    await self._note_waits(failed, handoff_id, root)
+                else:
+                    self._envelopes.discard(root, handoff_id)  # an older one it replaced
+                continue
+            asked = None if predecessor is None else asking.get(predecessor)
+            if (
+                handoff_id not in held
+                and (asked is None or (ready.timestamp < asked[0] and handoff_id != asked[1]))
+                and self._now() - ready.timestamp > READY_FRESHNESS
+            ):
                 # Nobody was watching when it was written (see `READY_FRESHNESS`).
                 self._envelopes.discard(root, handoff_id)
                 continue
-            predecessor = _session_id(ready.managed_session_id)
             record = None if predecessor is None else seen.sessions.get(predecessor)
             # A `ready` answers only under its session's one root -- reported, worktree or project
             # -- so a file in a root another session reported never speaks for this one (DEC-115).
@@ -535,6 +715,9 @@ class RolloverPass:
                 or record.state is not SessionState.RUNNING
             ):
                 continue
+            # Only a `ready` that speaks for its session sets when that session's turn must
+            # have ended by: one in another root, or naming another session, sets nothing.
+            self._ready_at[handoff_id] = (record.session_id, ready.timestamp)
             try:
                 target = targets.get(handoff_id) or await self._target_for(ready, record, root)
             except DestinationRefused as error:
@@ -548,7 +731,7 @@ class RolloverPass:
                     source_root=root,
                 )
                 if refused is not None and refused.state not in TERMINAL:
-                    await self._fail(refused, seen, error.code)
+                    await self._fail(refused, seen, error.code, error.detail)
                 continue
             rollover = await self._store.open_for_ready(
                 record.session_id,
@@ -561,11 +744,69 @@ class RolloverPass:
                 target=target,
             )
             # None is not an error: another rollover is open for this predecessor, or its
-            # last one failed and the `ready` waits for the owner to ask again (DEC-115).
+            # last one failed and the `ready` waits for the owner to ask again (DEC-115; a
+            # later one is kept for that above, R11).
             if rollover is not None and rollover.state in TERMINAL:
                 # A replayed `ready` of a finished handoff: its envelopes go, and the
                 # predecessor's request is withdrawn only if none of its rollovers is open.
                 await self._finish(rollover, seen)
+
+    async def _held_handoffs(
+        self,
+        root: Path,
+        groups: Mapping[str, Mapping[HandoffEvent, HandoffEnvelope]],
+        seen: _Seen,
+    ) -> tuple[set[str], dict[SessionId, tuple[Rollover, HandoffEnvelope]]]:
+        """What a failed rollover holds in this checkout (R11): the ids whose `ready` waits for
+        the owner's Retry rollover, and, per running predecessor its failure holds, the newest
+        later `ready` it wrote, which waits for the owner's Rollover now."""
+        readies = [g[HandoffEvent.READY] for g in groups.values() if HandoffEvent.READY in g]
+        predecessors = []
+        for ready in readies:
+            session = _session_id(ready.managed_session_id)
+            record = None if session is None else seen.sessions.get(session)
+            if (
+                record is not None
+                and record.state is SessionState.RUNNING
+                and record.profile_id in self._rollable
+                and seen.roots.get(record.session_id) == root
+            ):
+                predecessors.append(record.session_id)
+        if not predecessors:
+            return set(), {}
+        latest = await self._store.latest_for_each(predecessors)
+        failed = {s: r for s, r in latest.items() if r.state is _S.FAILED}
+        history = await self._store.events_for_each([r.id for r in failed.values()])
+        kept = {
+            r.handoff_id
+            for r in failed.values()
+            if r.handoff_id is not None and retryable(r, history.get(r.id, ()))
+        }
+        waiting: dict[SessionId, tuple[Rollover, HandoffEnvelope]] = {}
+        for ready in readies:
+            session = _session_id(ready.managed_session_id)
+            rollover = None if session is None else failed.get(session)
+            if (
+                rollover is None
+                or ready.handoff_id == rollover.handoff_id
+                or ready.timestamp <= rollover.updated_at
+            ):
+                continue
+            if session not in waiting or ready.timestamp > waiting[session][1].timestamp:
+                waiting[session] = (rollover, ready)
+        return kept - {r.handoff_id for r, _ in waiting.values()}, waiting
+
+    async def _note_waits(self, failed: Rollover, handoff_id: str, root: Path) -> None:
+        """Say once, on the failed rollover, which later handoff waits for the owner; its own
+        `ready`, now stale, goes (R11)."""
+        if handoff_waits(await self._store.events(failed.id)) == handoff_id:
+            return
+        # The note first: from then on no Retry rollover can reopen the row (the store re-reads
+        # the attempt's notes), so the `ready` goes only if no retry reopened it before.
+        await self._store.note(failed.id, HANDOFF_WAITS + handoff_id, at=self._now())
+        now = await self._store.get(failed.id)
+        if failed.handoff_id is not None and now is not None and now.state is _S.FAILED:
+            self._envelopes.discard(root, failed.handoff_id)
 
     async def _target_for(
         self, ready: HandoffEnvelope, record: SessionRecord, root: Path
@@ -576,12 +817,16 @@ class RolloverPass:
             resolved = await self._resolve_legacy_destination(project, destination)
             project, destination = resolved.project_id, resolved.destination
         elif self._resolve_destination is not None:
-            resolved = await self._resolve_destination(destination)
+            # A v1 root another registered project owns is that project's, as the legacy
+            # resolver also answers (R1, WF-CONT-003 step 1). Only a composition without the
+            # legacy resolver gets here (tests); there a v1 ready also takes the v2 branch rules.
+            resolved = await self._resolve_destination(destination, source_root=root)
             project, destination = resolved.project_id, resolved.destination
-            if ready.version == 1 and project != record.project_id:
-                raise DestinationRefused("legacy-destination-unbound")
         elif ready.version == 2:
-            raise DestinationRefused("destination-routing-unavailable")
+            raise DestinationRefused(
+                "destination-routing-unavailable",
+                "a v2 ready names a destination and no destination routing is configured",
+            )
         permissions = (
             None
             if self._continuation_permissions is None
@@ -600,18 +845,27 @@ class RolloverPass:
     async def _validate_target(self, rollover: Rollover) -> None:
         target = rollover.target
         if target is None:
-            raise DestinationRefused("legacy-destination-unbound")
+            raise DestinationRefused(
+                "legacy-destination-unbound", "the rollover has no frozen destination"
+            )
         if self._resolve_destination is not None:
             resolved = (
                 await self._resolve_legacy_destination(target.project_id, target.destination)
                 if target.version == 1 and self._resolve_legacy_destination is not None
-                else await self._resolve_destination(target.destination)
+                else await self._resolve_destination(
+                    target.destination, source_root=rollover.source_root
+                )
             )
             if (
                 resolved.project_id != target.project_id
                 or resolved.destination != target.destination
             ):
-                raise DestinationRefused("stale-destination")
+                raise DestinationRefused(
+                    "stale-destination",
+                    f"{target.destination.root} now resolves to project {resolved.project_id}"
+                    f" on {resolved.destination.branch or '(none)'}; frozen as"
+                    f" {target.project_id} on {target.destination.branch or '(none)'}",
+                )
         ready = next(
             (
                 e
@@ -626,9 +880,27 @@ class RolloverPass:
             or ready.managed_session_id != str(rollover.predecessor_session_id)
             or ready.plan != target.destination.plan
         ):
-            raise DestinationRefused("stale-destination")
+            raise DestinationRefused(
+                "stale-destination", "the ready this rollover froze is gone or no longer matches"
+            )
         if target.version == 2 and ready.content_sha256 != target.ready_sha256:
-            raise DestinationRefused("stale-destination")
+            raise DestinationRefused(
+                "stale-destination", "the ready's content changed after it was frozen"
+            )
+
+    def _answered(self, rollover: Rollover, seen: _Seen) -> bool:
+        """Whether the successor has answered this handoff, `accepted` or `failed` (R2,
+        WF-CONT-003 step 3).
+
+        From an `accepted` on the destination is its own: it may switch to a new branch at
+        once, so the frozen target is not checked again -- only before acceptance can a
+        changed destination mean the successor would adopt the wrong work. A `failed` ends
+        the rollover with the successor's own code, never one a re-check would put over it."""
+        if rollover.state is _S.SUCCESSOR_ACCEPTED:
+            return True
+        if rollover.state is not _S.ADOPTING:
+            return False
+        return self._adoption(rollover, seen) is not None
 
     def _adoption(self, rollover: Rollover, seen: _Seen) -> HandoffEnvelope | None:
         """The successor's own `accepted` or `failed` for this handoff, if it wrote one."""
@@ -700,11 +972,15 @@ class RolloverPass:
                 if not any(e.detail == detail for e in await self._store.events(rollover.id)):
                     await self._store.note(rollover.id, detail, at=self._now())
                 return
-            try:
-                await self._validate_target(rollover)
-            except DestinationRefused as error:
-                await self._fail(rollover, seen, error.code)
-                return
+            if not self._answered(rollover, seen):
+                try:
+                    await self._validate_target(rollover)
+                except DestinationRefused as error:
+                    # The successor may answer and switch branch between the envelope read and
+                    # the git read: an answer read now still wins over the refusal.
+                    if not self._answered(rollover, seen):
+                        await self._fail(rollover, seen, error.code, error.detail)
+                        return
         match rollover.state:
             case _S.REQUESTED:
                 await self._signal(rollover, seen)
@@ -724,20 +1000,24 @@ class RolloverPass:
         (DEC-004). A request found gone is given up, never written again."""
         predecessor = seen.sessions.get(rollover.predecessor_session_id)
         if predecessor is None or predecessor.state is not SessionState.RUNNING:
-            await self._fail(rollover, seen, PREDECESSOR_GONE)
+            await self._fail(rollover, seen, PREDECESSOR_GONE, _gone(predecessor, "predecessor"))
             return
         if predecessor.profile_id not in self._rollable:
-            await self._fail(rollover, seen, NOT_ROLLABLE)
+            await self._fail(
+                rollover, seen, NOT_ROLLABLE, f"{predecessor.profile_id} has no adopt template"
+            )
             return
         root = seen.root_of(rollover)
         if root is None:
-            await self._fail(rollover, seen, NO_HANDOFF_ROOT)
+            await self._fail(rollover, seen, NO_HANDOFF_ROOT, _no_root(rollover))
             return
         if rollover.source_root is None:
             rollover = await self._store.freeze(rollover.id, root, None, at=self._now())
         if self._now() - rollover.requested_at > REQUEST_PATIENCE:
             # Given up, which frees the checkout's slot; `_finish` withdraws the request.
-            await self._fail(rollover, seen, REQUEST_UNANSWERED)
+            await self._fail(
+                rollover, seen, REQUEST_UNANSWERED, f"no ready within {_span(REQUEST_PATIENCE)}"
+            )
             return
         holder = await self._request_slot_holder(root, seen)
         if holder is not None and holder.id != rollover.id:
@@ -756,7 +1036,9 @@ class RolloverPass:
                 {"request_id": nonce, "requested_at": rollover.requested_at} if correlated else {}
             )
             if not self._envelopes.write_request(root, wanted, **options):
-                await self._fail(rollover, seen, REQUEST_UNWRITTEN)
+                await self._fail(
+                    rollover, seen, REQUEST_UNWRITTEN, f"the request could not be written in {root}"
+                )
         elif correlated:
             request = self._envelopes.request_details(root)
             if (
@@ -766,12 +1048,19 @@ class RolloverPass:
                 or request.request_id != nonce
                 or request.requested_at != rollover.requested_at.replace(microsecond=0)
             ):
-                await self._fail(rollover, seen, REQUEST_LOST)
+                await self._fail(
+                    rollover,
+                    seen,
+                    REQUEST_LOST,
+                    f"the request in {root} is gone or is another request's",
+                )
                 return
         elif self._envelopes.requested(root) != wanted:
             # Recorded as written, and not there: a crash between the record and the write, or
             # the file removed or replaced by someone else. Never written twice (DEC-004).
-            await self._fail(rollover, seen, REQUEST_LOST)
+            await self._fail(
+                rollover, seen, REQUEST_LOST, f"the request in {root} is gone or names another"
+            )
 
     async def _ask_for_note(self, rollover: Rollover, seen: _Seen) -> None:
         """The owner asked for a rollover with a note: once the agent is idle, type it
@@ -785,14 +1074,16 @@ class RolloverPass:
         """
         predecessor = seen.sessions.get(rollover.predecessor_session_id)
         if predecessor is None or predecessor.state is not SessionState.RUNNING:
-            await self._fail(rollover, seen, PREDECESSOR_GONE)
+            await self._fail(rollover, seen, PREDECESSOR_GONE, _gone(predecessor, "predecessor"))
             return
         if predecessor.profile_id not in self._note_rollable or self._notes is None:
-            await self._fail(rollover, seen, NOT_ROLLABLE)
+            await self._fail(
+                rollover, seen, NOT_ROLLABLE, f"{predecessor.profile_id} takes no note rollover"
+            )
             return
         root = seen.root_of(rollover)
         if root is None:
-            await self._fail(rollover, seen, NO_HANDOFF_ROOT)
+            await self._fail(rollover, seen, NO_HANDOFF_ROOT, _no_root(rollover))
             return
         if rollover.source_root is None:
             rollover = await self._store.freeze(rollover.id, root, None, at=self._now())
@@ -804,7 +1095,7 @@ class RolloverPass:
             await self._type_note_request(rollover, seen, root)
             return
         reading = self._notes.read(root, rollover.id)
-        idle = await self._looks_idle(rollover.predecessor_session_id)
+        idle = await self._looks_idle(rollover)
         if self._now() - asked_at < NOTE_PATIENCE:
             if reading is NoteReading.WRITTEN and idle:
                 await self._store.advance(
@@ -823,16 +1114,40 @@ class RolloverPass:
             NoteReading.REFUSED: NOTE_REFUSED,
             NoteReading.WRITTEN: REQUEST_STALE if idle else PREDECESSOR_NOT_IDLE,
         }[reading]
-        await self._fail(rollover, seen, code)
+        detail = {
+            NOTE_UNWRITTEN: f"no note within {_span(NOTE_PATIENCE)} of the request",
+            NOTE_REFUSED: "the note file is not a note",
+            REQUEST_STALE: f"the note was first read after {_span(NOTE_PATIENCE)}",
+        }.get(code)
+        if detail is None:
+            detail = await self._not_idle(
+                rollover, f"when last looked at, {_span(NOTE_PATIENCE)} after its note was asked"
+            )
+        await self._fail(rollover, seen, code, detail)
 
     async def _type_note_request(self, rollover: Rollover, seen: _Seen, root: Path) -> None:
         assert self._notes is not None  # checked by the caller
-        idle = await self._looks_idle(rollover.predecessor_session_id)
+        idle = await self._looks_idle(rollover)
         if self._now() - rollover.requested_at >= NOT_IDLE_PATIENCE:
             # The press is the consent for a request typed soon after it. One older than its
             # patience -- the service down or wedged meanwhile -- is never typed, even onto an
             # idle pane: the owner may have moved on, as a stale `ready` is never acted on.
-            await self._fail(rollover, seen, REQUEST_STALE if idle else PREDECESSOR_NOT_IDLE)
+            if idle:
+                await self._fail(
+                    rollover,
+                    seen,
+                    REQUEST_STALE,
+                    f"the press is older than {_span(NOT_IDLE_PATIENCE)}",
+                )
+            else:
+                await self._fail(
+                    rollover,
+                    seen,
+                    PREDECESSOR_NOT_IDLE,
+                    await self._not_idle(
+                        rollover, f"when last looked at, {_span(NOT_IDLE_PATIENCE)} after the press"
+                    ),
+                )
             return
         if not idle:
             return
@@ -925,7 +1240,7 @@ class RolloverPass:
             return
         await self._store.note(rollover.id, detail, at=self._now())
 
-    def _successor_launch(self, rollover: Rollover, seen: _Seen) -> LaunchCommand:
+    def _successor_launch(self, rollover: Rollover, seen: _Seen, attempt: int = 0) -> LaunchCommand:
         """A frozen destination controls the successor project, folder and preset.
 
         The legacy fallback carries on where its predecessor worked. Its predecessor's folder --
@@ -948,7 +1263,7 @@ class RolloverPass:
             return LaunchCommand(
                 target.project_id,
                 rollover.profile_id,
-                f"rollover:{rollover.handoff_id}",
+                f"rollover:{_retried(rollover.handoff_id, attempt)}",
                 guard_wait=UNATTENDED_LAUNCH_WAIT_SECONDS,
                 folder=None if reuse else folder,
                 reuse_folder_of=rollover.predecessor_session_id if reuse else None,
@@ -960,6 +1275,7 @@ class RolloverPass:
         # A workflow's key is its handoff's id; a note rollover's, which has none, its own.
         key = rollover.handoff_id if rollover.kind is RolloverKind.WORKFLOW else rollover.id
         assert key is not None  # a workflow's HANDOFF_READY is opened from a `ready` only
+        key = _retried(key, attempt)
         predecessor = rollover.predecessor_session_id
         reported = seen.roots.get(predecessor)
         default = seen.defaults.get(predecessor)
@@ -987,14 +1303,44 @@ class RolloverPass:
         if rollover.successor_session_id is not None:
             # Recorded only once SUCCESSOR_STARTING is persisted, so one here is a contradiction;
             # giving up is the reading that cannot launch twice.
-            await self._fail(rollover, seen, SUCCESSOR_UNKNOWN)
+            await self._fail(
+                rollover, seen, SUCCESSOR_UNKNOWN, "a successor was recorded before any launch"
+            )
+            return
+        answered = self._answered_before_launch(rollover, seen)
+        if answered is not None:
+            # An owner's retry pressed before the pass read a late answer of the earlier
+            # successor (R11): the id is spent, and a second successor must not start on it.
+            await self._fail(
+                rollover,
+                seen,
+                SUCCESSOR_UNKNOWN,
+                f"an earlier successor answered this handoff ({answered}) before this attempt"
+                " launched",
+            )
             return
         if not seen.running(rollover.predecessor_session_id):
-            await self._fail(rollover, seen, PREDECESSOR_GONE)
+            await self._fail(
+                rollover,
+                seen,
+                PREDECESSOR_GONE,
+                _gone(seen.sessions.get(rollover.predecessor_session_id), "predecessor"),
+            )
             return
-        if not await self._looks_idle(rollover.predecessor_session_id):
-            if self._now() - rollover.updated_at >= NOT_IDLE_PATIENCE:
-                await self._fail(rollover, seen, PREDECESSOR_NOT_IDLE)
+        if await self._limit_held(rollover, None):
+            return
+        if not await self._looks_idle(rollover):
+            if self._now() - await self._waited_from(rollover) >= NOT_IDLE_PATIENCE:
+                await self._fail(
+                    rollover,
+                    seen,
+                    PREDECESSOR_NOT_IDLE,
+                    await self._not_idle(
+                        rollover,
+                        f"when last looked at, {_span(NOT_IDLE_PATIENCE)}"
+                        " after the handoff was read",
+                    ),
+                )
             return
         try:
             if rollover.kind is RolloverKind.NOTE:
@@ -1004,7 +1350,10 @@ class RolloverPass:
                 root = seen.root_of(rollover)
                 record = seen.sessions.get(rollover.predecessor_session_id)
                 if root is None or record is None:
-                    raise DestinationRefused("legacy-destination-unbound")
+                    raise DestinationRefused(
+                        "legacy-destination-unbound",
+                        "the legacy handoff's root or predecessor is no longer known",
+                    )
                 ready = next(
                     (
                         e
@@ -1019,18 +1368,22 @@ class RolloverPass:
                     or ready.plan != rollover.plan
                     or ready.managed_session_id != str(record.session_id)
                 ):
-                    raise DestinationRefused("legacy-destination-unbound")
+                    raise DestinationRefused(
+                        "legacy-destination-unbound",
+                        "the legacy ready is gone or no longer matches this rollover",
+                    )
                 target = await self._target_for(ready, record, root)
                 rollover = await self._store.freeze(rollover.id, root, target, at=self._now())
             if rollover.kind is RolloverKind.WORKFLOW:
                 await self._validate_target(rollover)
         except DestinationRefused as error:
-            await self._fail(rollover, seen, error.code)
+            await self._fail(rollover, seen, error.code, error.detail)
             return
         async with self._operation():
             starting = await self._store.advance(rollover.id, _S.SUCCESSOR_STARTING, at=self._now())
             try:
-                outcome = await self._launch(self._successor_launch(rollover, seen))
+                attempt = attempts(await self._store.events(rollover.id))
+                outcome = await self._launch(self._successor_launch(rollover, seen, attempt))
             except DuplicateCommandError:
                 await self._fail(
                     starting, seen, SUCCESSOR_UNKNOWN, "the launch key was already claimed"
@@ -1068,7 +1421,10 @@ class RolloverPass:
             # `_found_starting` takes it from here.
             return
         if record.state not in _UP:
-            await self._fail(starting, seen, SUCCESSOR_FAILED, record.state.value)
+            # The launch's own refusal code when it started no pane (R12); otherwise the
+            # state it landed in.
+            detail = getattr(outcome, "refusal", None) or record.state.value
+            await self._fail(starting, seen, SUCCESSOR_FAILED, detail)
             return
         # Before the template: its adoption asks `session-id`, which refuses an unbound thread,
         # and its work must not start on permissions the launch did not ask for.
@@ -1086,8 +1442,13 @@ class RolloverPass:
             return
         # The launch and a binding's wait can last a minute, and two sessions must not work one
         # plan. Every provider, so a turn begun since the check before the launch is not raced.
-        if not await self._looks_idle(rollover.predecessor_session_id):
-            await self._fail(starting, seen, PREDECESSOR_NOT_IDLE)
+        if not await self._looks_idle(rollover):
+            await self._fail(
+                starting,
+                seen,
+                PREDECESSOR_NOT_IDLE,
+                await self._not_idle(starting, "when looked at once its successor was up"),
+            )
             return
         # Looked at again just before the keys: a dialog drawn after the launch's look, behind
         # the binding's wait, holds rather than taking the template as its answer (BL-146).
@@ -1130,21 +1491,19 @@ class RolloverPass:
             else None,
         )
 
-    async def _held(
-        self, session_id: SessionId, profile_id: ProfileId
-    ) -> tuple[str, str | None] | None:
+    async def _held(self, session_id: SessionId, profile_id: ProfileId) -> tuple[str, str] | None:
         """Why this successor may not be typed its template, as a failure code and its detail,
         or None when it may. Never raises into the pass."""
         if self._ready is None:
             return None
         try:
             readiness = await self._ready(session_id, profile_id)
-        except Exception:
+        except Exception as error:
             _LOG.exception("waiting for %s to be ready failed", session_id)
-            return BINDING_FAILED, None
+            return BINDING_FAILED, f"its readiness could not be read: {type(error).__name__}"
         if not readiness.bound:
             # The cause when both hold: an unbound thread is also why no preset was applied.
-            return BINDING_FAILED, None
+            return BINDING_FAILED, "its thread was not bound to the session in time"
         if readiness.unapplied is not None:
             return PERMISSIONS_FAILED, readiness.unapplied
         return None
@@ -1213,7 +1572,12 @@ class RolloverPass:
         ADOPTING, which waits and never types (DEC-099: never typed twice).
         """
         if rollover.successor_session_id is None:
-            await self._fail(rollover, seen, SUCCESSOR_UNKNOWN)
+            await self._fail(
+                rollover,
+                seen,
+                SUCCESSOR_UNKNOWN,
+                "a restart found the launch in flight with no successor recorded",
+            )
             return
         details: dict[str | None, datetime] = {}
         for event in await self._store.events(rollover.id):
@@ -1235,7 +1599,7 @@ class RolloverPass:
                     detail="found starting; the template is never typed twice",
                 )
             else:
-                await self._fail(rollover, seen, SUCCESSOR_FAILED)
+                await self._fail(rollover, seen, SUCCESSOR_FAILED, _successor_gone(rollover, seen))
             return
         # A dialog only the owner may answer holds like the folder question, under the same
         # patience (BL-146). Read on a pane that is there, and named once in the history.
@@ -1251,11 +1615,21 @@ class RolloverPass:
             await self._store.note(rollover.id, OWNER_HOLD + waits, at=self._now())
         if seen.untrusted(successor) or waits is not None:
             if self._now() - held_at >= TRUST_PATIENCE:
-                await self._fail(rollover, seen, SUCCESSOR_UNTRUSTED, waits)
+                await self._fail(
+                    rollover,
+                    seen,
+                    SUCCESSOR_UNTRUSTED,
+                    waits or TRUST_UNANSWERED,
+                )
             return
         if not seen.up(rollover.successor_session_id):
             # Declined ("No, exit"), stopped, or failed while it was asking.
-            await self._fail(rollover, seen, SUCCESSOR_FAILED)
+            await self._fail(
+                rollover,
+                seen,
+                SUCCESSOR_FAILED,
+                _successor_gone(rollover, seen) + " while held on its dialog",
+            )
             return
         # Before ADOPTING, which a restart reads as "typed", so this can still fail cleanly. And
         # before the idle check below, so a wait here cannot make that check stale.
@@ -1274,16 +1648,32 @@ class RolloverPass:
         # handoff is then stale, and two sessions would work one plan. So the predecessor must
         # still be running and idle -- the launch's own condition -- before the template goes in.
         if not seen.running(rollover.predecessor_session_id):
-            await self._fail(rollover, seen, PREDECESSOR_GONE)
+            gone = _gone(seen.sessions.get(rollover.predecessor_session_id), "predecessor")
+            # An owner's Stop or Fresh in this window found a successor already started, so it
+            # could only note its cause (`RolloverBook.cancel_for_owner`): the failure names it.
+            owner = next((d for d in details if d in (OWNER_STOPPED, OWNER_FRESH)), None)
+            await self._fail(
+                rollover,
+                seen,
+                PREDECESSOR_GONE,
+                gone if owner is None else f"{gone}: {owner} while its successor waited",
+            )
             return
-        if not await self._looks_idle(rollover.predecessor_session_id):
+        if not await self._looks_idle(rollover):
             # Its own clock, started now: the trust may have come late in its patience, and a
             # session busy at that moment is owed the launch's wait for idle, not none.
             waiting_since = details.get(TRUSTED_WAITING)
             if waiting_since is None:
                 await self._store.note(rollover.id, TRUSTED_WAITING, at=self._now())
             elif self._now() - waiting_since >= NOT_IDLE_PATIENCE:
-                await self._fail(rollover, seen, PREDECESSOR_NOT_IDLE)
+                await self._fail(
+                    rollover,
+                    seen,
+                    PREDECESSOR_NOT_IDLE,
+                    await self._not_idle(
+                        rollover, f"for {_span(NOT_IDLE_PATIENCE)} after the trust"
+                    ),
+                )
             return
         # Looked at again before ADOPTING, which a restart reads as "typed": a hook review drawn
         # after the look above -- behind the binding's wait, or just after the folder answer --
@@ -1312,6 +1702,36 @@ class RolloverPass:
             return None
         return names if isinstance(names, str) and names.strip() else None
 
+    async def _limit_held(self, rollover: Rollover, session_id: SessionId | None) -> bool:
+        """Hold while the profile's usage limit is spent -- or, given the successor, while it
+        is (R7: on 2026-11-22 a successor answered its adopt command with a limit stop and the
+        rollover timed out behind it). Noted once per reset instant, never acted on."""
+        if self._limit_reset is None:
+            return False
+        try:
+            until = await asyncio.wait_for(
+                self._limit_reset(rollover.profile_id, session_id), self._limit_read_timeout
+            )
+        except Exception:
+            # A timeout included. Not a hold: the rollover goes on as it would with no reader,
+            # said loudly, so a broken reader does not pass for "nothing is spent".
+            _LOG.warning("reading the limit for rollover %s failed", rollover.id, exc_info=True)
+            return False
+        if until is None or until <= self._now():
+            return False
+        detail = f"{LIMIT_HOLD}{until.isoformat()}"
+        if not any(e.detail == detail for e in await self._store.events(rollover.id)):
+            await self._store.note(
+                rollover.id, detail, at=self._now(), expected_state=rollover.state
+            )
+        return True
+
+    async def _waited_from(self, rollover: Rollover) -> datetime:
+        """Where this state's patience starts: its last move, or the latest reset a limit hold
+        waited for, whichever is later -- time spent behind a spent limit is not a wait."""
+        reset = held_until(await self._store.events(rollover.id))
+        return rollover.updated_at if reset is None else max(rollover.updated_at, reset)
+
     async def _trust_hold(self, rollover: Rollover) -> datetime | None:
         """When this rollover's successor was held on its trust dialog, or None if it never was."""
         for event in await self._store.events(rollover.id):
@@ -1325,11 +1745,23 @@ class RolloverPass:
             accepted = await self._store.advance(rollover.id, _S.SUCCESSOR_ACCEPTED, at=self._now())
             await self._stop_predecessor(accepted, seen)
         elif envelope is not None:
-            await self._fail(rollover, seen, envelope.failure_code or SUCCESSOR_FAILED)
+            await self._fail(
+                rollover,
+                seen,
+                envelope.failure_code or SUCCESSOR_FAILED,
+                await self._successor_refusal(rollover, envelope),
+            )
         elif not seen.up(rollover.successor_session_id):
-            await self._fail(rollover, seen, SUCCESSOR_FAILED)
-        elif self._now() - rollover.updated_at >= ADOPTION_PATIENCE:
-            await self._fail(rollover, seen, ADOPTION_TIMEOUT)
+            await self._fail(rollover, seen, SUCCESSOR_FAILED, _successor_gone(rollover, seen))
+        elif await self._limit_held(rollover, rollover.successor_session_id):
+            return
+        elif self._now() - await self._waited_from(rollover) >= ADOPTION_PATIENCE:
+            await self._fail(
+                rollover,
+                seen,
+                ADOPTION_TIMEOUT,
+                f"no accepted or failed from the successor within {_span(ADOPTION_PATIENCE)}",
+            )
 
     async def _await_note_adoption(self, rollover: Rollover, seen: _Seen) -> None:
         """A note successor has adopted the work once it finishes a turn begun after its first
@@ -1362,9 +1794,16 @@ class RolloverPass:
             )
             await self._stop_predecessor(accepted, seen)
         elif not seen.up(successor):
-            await self._fail(rollover, seen, SUCCESSOR_FAILED)
-        elif self._now() - rollover.updated_at >= ADOPTION_PATIENCE:
-            await self._fail(rollover, seen, ADOPTION_TIMEOUT)
+            await self._fail(rollover, seen, SUCCESSOR_FAILED, _successor_gone(rollover, seen))
+        elif await self._limit_held(rollover, successor):
+            return
+        elif self._now() - await self._waited_from(rollover) >= ADOPTION_PATIENCE:
+            await self._fail(
+                rollover,
+                seen,
+                ADOPTION_TIMEOUT,
+                f"the successor finished no turn within {_span(ADOPTION_PATIENCE)} of its note",
+            )
 
     async def _stop_predecessor(self, rollover: Rollover, seen: _Seen) -> None:
         predecessor = seen.sessions.get(rollover.predecessor_session_id)
@@ -1383,14 +1822,20 @@ class RolloverPass:
             return
         # Anything but a running, idle pane waits, and not forever: an ORPHANED or still-starting
         # predecessor is handed to the owner as a failed stop rather than left holding the row.
-        if predecessor.state is not SessionState.RUNNING or not await self._looks_idle(
-            rollover.predecessor_session_id
-        ):
+        if predecessor.state is not SessionState.RUNNING or not await self._looks_idle(rollover):
             if self._now() - rollover.updated_at >= NOT_IDLE_PATIENCE:
                 stopping = await self._store.advance(
                     rollover.id, _S.PREDECESSOR_STOPPING, at=self._now()
                 )
-                await self._stop_failed(stopping, seen, PREDECESSOR_NOT_IDLE)
+                detail = (
+                    await self._not_idle(
+                        stopping,
+                        f"when last looked at, {_span(NOT_IDLE_PATIENCE)} after the accept",
+                    )
+                    if predecessor.state is SessionState.RUNNING
+                    else f"the predecessor is {predecessor.state.value}, not running"
+                )
+                await self._stop_failed(stopping, seen, PREDECESSOR_NOT_IDLE, detail)
             return
         async with self._operation():
             stopping = await self._store.advance(
@@ -1406,6 +1851,11 @@ class RolloverPass:
                             rollover.predecessor_session_id,
                             predecessor.profile_id,
                             only_if_idle=True,
+                            turn_ended_at=await self._turn_ended_after_ready(rollover),
+                            # A workflow's successor accepted the handoff: work the predecessor
+                            # left running is a leftover (R9). A note rollover's predecessor may
+                            # run what the owner started, so its question stays the owner's.
+                            answer_exit_tasks=rollover.kind is RolloverKind.WORKFLOW,
                         )
                     )
                 except Exception as error:
@@ -1415,12 +1865,20 @@ class RolloverPass:
                 if observation.preserved:
                     await self._complete(stopping, seen)
                 else:
-                    code = (
-                        PREDECESSOR_NOT_IDLE
-                        if observation.detail == NOT_IDLE
-                        else observation.detail or STOP_UNCONFIRMED
-                    )
-                    await self._stop_failed(stopping, seen, code)
+                    if observation.detail == NOT_IDLE:
+                        await self._stop_failed(
+                            stopping,
+                            seen,
+                            PREDECESSOR_NOT_IDLE,
+                            await self._not_idle(stopping, "when its stop was judged"),
+                        )
+                    else:
+                        await self._stop_failed(
+                            stopping,
+                            seen,
+                            observation.detail or STOP_UNCONFIRMED,
+                            f"the stop was refused: {observation.detail or 'no reason given'}",
+                        )
 
     async def _reconcile_stop(self, rollover: Rollover, seen: _Seen) -> None:
         """A stop found in flight. It is never sent again (DEC-004): a stopped predecessor
@@ -1433,13 +1891,16 @@ class RolloverPass:
             predecessor.state is SessionState.RUNNING
             or self._now() - rollover.updated_at >= NOT_IDLE_PATIENCE
         ):
-            await self._stop_failed(rollover, seen, STOP_UNCONFIRMED)
+            await self._stop_failed(
+                rollover,
+                seen,
+                STOP_UNCONFIRMED,
+                f"a restart found the stop in flight; the predecessor is {predecessor.state.value}",
+            )
 
     # -- endings -----------------------------------------------------------------------------
 
-    async def _fail(
-        self, rollover: Rollover, seen: _Seen, code: str, detail: str | None = None
-    ) -> None:
+    async def _fail(self, rollover: Rollover, seen: _Seen, code: str, detail: str) -> None:
         ended = await self._store.advance(
             rollover.id, _S.FAILED, at=self._now(), failure_code=code, failure_detail=detail
         )
@@ -1448,9 +1909,7 @@ class RolloverPass:
         await self._tell(ended, seen)
         await self._finish(ended, seen)
 
-    async def _stop_failed(
-        self, rollover: Rollover, seen: _Seen, code: str, detail: str | None = None
-    ) -> None:
+    async def _stop_failed(self, rollover: Rollover, seen: _Seen, code: str, detail: str) -> None:
         ended = await self._store.advance(
             rollover.id, _S.STOP_FAILED, at=self._now(), failure_code=code, failure_detail=detail
         )
@@ -1482,7 +1941,8 @@ class RolloverPass:
 
     async def _finish(self, rollover: Rollover, seen: _Seen) -> None:
         """A terminal rollover leaves nothing behind: its envelopes, and its predecessor's
-        request -- unless another rollover of that predecessor is open and the request is its."""
+        request -- unless another rollover of that predecessor is open and the request is its.
+        A FAILED handoff no session answered keeps its envelopes for a retry (R11)."""
         if rollover.source_root is None and self._resolve_destination is not None:
             # Unknown legacy channels are owner-held; a latest report cannot grant cleanup.
             return
@@ -1494,7 +1954,7 @@ class RolloverPass:
             if self._notes is not None:
                 self._notes.discard(root, rollover.id)
             return
-        if rollover.handoff_id is not None:
+        if rollover.handoff_id is not None and not await self._kept_for_retry(rollover, root):
             self._envelopes.discard(root, rollover.handoff_id)
         if any(
             other.predecessor_session_id == rollover.predecessor_session_id
@@ -1513,6 +1973,55 @@ class RolloverPass:
             self._envelopes.discard(root, _request_id(rollover))
         else:
             self._envelopes.clear_request(root, str(rollover.predecessor_session_id))
+
+    def _answered_before_launch(self, rollover: Rollover, seen: _Seen) -> str | None:
+        """The code of an answer a workflow rollover's handoff already has when no successor of
+        this attempt exists: `accepted`, or the `failed` envelope's code."""
+        root = seen.root_of(rollover)
+        if (
+            rollover.kind is not RolloverKind.WORKFLOW
+            or rollover.handoff_id is None
+            or root is None
+        ):
+            return None
+        group = _grouped(self._envelopes.events(root)).get(rollover.handoff_id, {})
+        if HandoffEvent.ACCEPTED in group:
+            return "accepted"
+        failed = group.get(HandoffEvent.FAILED)
+        return None if failed is None else (failed.failure_code or "failed")
+
+    async def _kept_for_retry(self, rollover: Rollover, root: Path) -> bool:
+        """Whether a FAILED workflow rollover keeps its handoff for the owner's Retry rollover
+        (R11), noting which once: kept when no session answered it and its `ready` is still
+        there; spent, with the answer's code, when one did (the writer allows one outcome per
+        id). Any other ending keeps nothing."""
+        if rollover.state is not _S.FAILED or rollover.handoff_id is None:
+            return False
+        events = await self._store.events(rollover.id)
+        group = _grouped(self._envelopes.events(root)).get(rollover.handoff_id, {})
+        answer = group.get(HandoffEvent.ACCEPTED) or group.get(HandoffEvent.FAILED)
+        if answer is not None:
+            if handoff_spent(events) is None:
+                code = (
+                    "accepted"
+                    if answer.event is HandoffEvent.ACCEPTED
+                    else (answer.failure_code or "failed")
+                )
+                await self._store.note(rollover.id, HANDOFF_SPENT + code, at=self._now())
+            return False
+        if handoff_spent(events) is not None or rollover.failure_code in _LAUNCH_UNCERTAIN:
+            # Spent stays spent (a re-published copy goes like any finished handoff's); and
+            # a launch that may have started a session nobody recorded is never run again.
+            return False
+        ready = group.get(HandoffEvent.READY)
+        if ready is None or handoff_waits(events) is not None:
+            return False
+        if rollover.target is None and ready.version != 1:
+            # Only a v1 `ready` can freeze its destination at the launch (`_start_successor`).
+            return False
+        if not retryable(rollover, events):
+            await self._store.note(rollover.id, HANDOFF_KEPT, at=self._now())
+        return True
 
     async def _withdraw_stale_requests(self, seen: _Seen) -> None:
         """A request stands only while its session's rollover is open. It is withdrawn for every
@@ -1564,13 +2073,37 @@ def _note_request(path: Path) -> str:
     return NOTE_REQUEST.format(path=path)
 
 
+def _span(patience: timedelta) -> str:
+    """A patience as a reader says it: `10 min`, `2 h`, `24 h`."""
+    minutes = int(patience.total_seconds() // 60)
+    return f"{minutes // 60} h" if minutes % 60 == 0 and minutes >= 60 else f"{minutes} min"
+
+
+def _gone(record: SessionRecord | None, role: str) -> str:
+    """A session a step needed running, as it was found (R12)."""
+    if record is None:
+        return f"the {role} is no longer listed"
+    return f"the {role} is {record.state.value}"
+
+
+def _successor_gone(rollover: Rollover, seen: _Seen) -> str:
+    successor = rollover.successor_session_id
+    return _gone(None if successor is None else seen.sessions.get(successor), "successor")
+
+
+def _no_root(rollover: Rollover) -> str:
+    return f"no handoff folder is known for project {rollover.project_id}"
+
+
 def _request_id(rollover: Rollover) -> str:
     # A rollover id is minted before the request, so a restart derives the same nonce.
     return "h-" + rollover.id[:20]
 
 
-#: FAILED codes that end with the launched successor still open, so the owner may want it gone.
-SUCCESSOR_LEFT_OPEN = frozenset(
+#: FAILED codes that end with the launched successor still open, so the owner may want it gone:
+#: every code a successor's own `failed` envelope can carry (R6), and the pass's own after a
+#: launch.
+SUCCESSOR_LEFT_OPEN = DESTINATION_FAILURE_CODES | frozenset(
     {
         "not-typed",
         "binding-failed",
@@ -1619,6 +2152,11 @@ def rollover_notice_settled(
         return True
 
     return settled
+
+
+def _retried(key: str, attempt: int) -> str:
+    """A launch key, unique per owner's retry: each key is claimed once, for good (DEC-114)."""
+    return key if attempt == 0 else f"{key}:retry-{attempt}"
 
 
 def _grouped(

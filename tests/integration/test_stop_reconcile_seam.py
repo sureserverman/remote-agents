@@ -63,7 +63,9 @@ class _Store:
     async def list(self) -> tuple[SessionRecord, ...]:
         return tuple(self.records.values())
 
-    async def record_event(self, session_id: SessionId, event: LifecycleEvent) -> SessionRecord:
+    async def record_event(
+        self, session_id: SessionId, event: LifecycleEvent, *, error_code: str | None = None
+    ) -> SessionRecord:
         if self.on_write is not None:
             await self.on_write()
         current = self.records[session_id]

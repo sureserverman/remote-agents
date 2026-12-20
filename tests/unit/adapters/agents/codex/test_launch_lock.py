@@ -105,7 +105,9 @@ class Store:
     async def get(self, session_id: SessionId) -> SessionRecord | None:
         return self.records.get(session_id)
 
-    async def record_event(self, session_id: SessionId, event) -> SessionRecord:
+    async def record_event(
+        self, session_id: SessionId, event, *, error_code: str | None = None
+    ) -> SessionRecord:
         current = self.records[session_id]
         updated = replace(current, state=transition(current.state, event).to_state)
         self.records[session_id] = updated

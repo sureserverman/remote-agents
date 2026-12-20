@@ -918,3 +918,86 @@ async def test_fresh_still_refuses_a_folder_it_cannot_verify(rig, change, monkey
     with pytest.raises((KeyError, ValueError, OSError)):
         await rig.service.fresh_successor(source.session_id, rig.project)
     assert len(rig.terminal.argv) == 1
+
+
+async def test_R1_a_resume_refused_before_any_pane_leaves_no_binding(rig):
+    """A resume the terminal refuses before any pane lets go of its folder as a refused
+    launch does: its row would count its project among the folder's owners."""
+    from remote_agents.ports.terminal import FOLDER_UNAVAILABLE, TerminalObservation
+
+    await ended_binding(rig)
+
+    async def refuse(session_id, project_id, profile_id, source_id, **kwargs):
+        return TerminalObservation(
+            session_id, live=False, preserved=False, detail=FOLDER_UNAVAILABLE
+        )
+
+    rig.terminal.resume = refuse
+    result = await rig.service.resume(
+        ResumeCommand(PROJECT, CODEX, replace(conversation(), folder=rig.outside), "refused")
+    )
+    assert result.folder_unavailable
+    assert await rig.folders.folder_for(result.record.session_id) is None
+
+
+async def test_R1_a_resume_in_the_project_root_binds_no_outside_folder(rig):
+    """A legacy row bound a session to its own project's root; resuming a conversation
+    there starts as a regular session rather than writing another such row."""
+    original = await ended_binding(rig)
+    await rig.folders.release(original.session_id)
+    await rig.folders.bind(original.session_id, rig.project)
+    result = await rig.service.resume(
+        ResumeCommand(PROJECT, CODEX, replace(conversation(), folder=rig.project), "own")
+    )
+    assert result.record.state is SessionState.RUNNING
+    assert rig.launched_folders == [rig.project]
+    assert await rig.folders.folder_for(result.record.session_id) is None
+
+
+async def test_R10_fresh_cancels_an_open_rollover_before_its_replacement_starts(rig):
+    """An open "Rollover now" would start a successor of its own beside Fresh's replacement:
+    Fresh ends it first, named as the owner's (R10)."""
+    from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
+    from remote_agents.application.rollover_book import RolloverBook
+    from remote_agents.domain.rollover import RolloverState
+
+    rollovers = SQLiteRolloverStore(rig.connection)
+    book = RolloverBook(rollovers, rollable=frozenset({CODEX}))
+    rig.service._cancel_rollover = book.cancel_for_owner
+    source = (await rig.service.launch(LaunchCommand(PROJECT, CODEX, "plan"))).record
+    assert await book.request(source.session_id, project_id=PROJECT, profile_id=CODEX)
+    at_launch = []
+    original = rig.terminal.launch
+
+    async def launch(*args, **kwargs):
+        at_launch.append([row.state for row in rollovers._select("1 = 1", ())])
+        return await original(*args, **kwargs)
+
+    rig.terminal.launch = launch
+
+    await rig.service.fresh_successor(source.session_id, rig.project)
+
+    assert at_launch == [[RolloverState.CANCELLED]], "cancelled before the replacement started"
+    (row,) = rollovers._select("1 = 1", ())
+    details = [event.detail for event in await rollovers.events(row.id)]
+    assert "owner pressed Fresh" in details, details
+
+
+async def test_R10_a_second_fresh_that_finds_its_replacement_still_cancels(rig):
+    """Fresh launched, its close failed, a `ready` then opened a rollover of the original, and
+    Fresh is pressed again: it finds the same replacement, and still ends that rollover."""
+    from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
+    from remote_agents.application.rollover_book import RolloverBook
+    from remote_agents.domain.rollover import RolloverState
+
+    rollovers = SQLiteRolloverStore(rig.connection)
+    book = RolloverBook(rollovers, rollable=frozenset({CODEX}))
+    rig.service._cancel_rollover = book.cancel_for_owner
+    source = (await rig.service.launch(LaunchCommand(PROJECT, CODEX, "plan"))).record
+    first = await rig.service.fresh_successor(source.session_id, rig.project)
+    assert await book.request(source.session_id, project_id=PROJECT, profile_id=CODEX)
+
+    again = await rig.service.fresh_successor(source.session_id, rig.project)
+
+    assert again.session_id == first.session_id
+    assert [row.state for row in rollovers._select("1 = 1", ())] == [RolloverState.CANCELLED]

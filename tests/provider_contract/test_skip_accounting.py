@@ -79,7 +79,10 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # 27 -> 30 the same day: `remote_control_default` joined the capability set, declared
     # unsupported for codex, opencode and cursor-agent (Task 2.2). Its contract drives it, so
     # the three add three SKIPPED tests.
-    assert expected_skips() == 30, (
+    # 30 -> 29 on 2026-12-20: opencode's `adopt_template` became SUPPORTED once staged-planning
+    # shipped its handoff writer (rollover-root-causes Sub-plan 5 Task 1.1, DEC-SP-039), so one
+    # declared skip became a driven contract test.
+    assert expected_skips() == 29, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

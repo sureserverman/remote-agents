@@ -58,11 +58,17 @@ def test_the_rollover_set_is_exactly_the_profiles_with_an_adopt_template() -> No
     assert set(adopt_templates()) == declared
 
 
-def test_claude_and_codex_roll_over_with_their_own_adopt_templates() -> None:
+def test_claude_codex_and_opencode_roll_over_with_their_own_adopt_templates() -> None:
     """The exact text, spelled once here: every other test reads it from the descriptors, so
-    this is where a wrong vertical string is caught."""
-    assert profiles_that_roll_over() == {ProfileId("claude"), ProfileId("codex")}
+    this is where a wrong vertical string is caught. OpenCode names the skill in plain text:
+    its composer has no command menu, and it invokes a skill by name."""
+    assert profiles_that_roll_over() == {
+        ProfileId("claude"),
+        ProfileId("codex"),
+        ProfileId("opencode"),
+    }
     assert adopt_templates() == {
         ProfileId("claude"): "/planning:executing-plans --adopt-handoff {handoff_id}",
         ProfileId("codex"): "$planning:executing-plans --adopt-handoff {handoff_id}",
+        ProfileId("opencode"): "run the executing-plans skill with --adopt-handoff {handoff_id}",
     }

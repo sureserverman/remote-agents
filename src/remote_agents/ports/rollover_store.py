@@ -26,6 +26,109 @@ REQUEST_WRITTEN = "request written"
 """The history detail `record_request` writes: the owner's request was handed to the workflow.
 A row reads it to tell a written request from one still waiting for its checkout's slot."""
 
+TRUST_UNANSWERED = "the folder-trust question went unanswered"
+"""The detail of a `successor-untrusted` ending held on folder trust alone (R12); any other
+detail on that code names the dialog only the owner may answer (BL-146)."""
+
+LIMIT_HOLD = "waiting: usage limit resets at "
+"""A rollover held on a spent usage limit (R7), followed by the reset's ISO instant."""
+
+
+def held_until(events: Sequence[RolloverEvent]) -> datetime | None:
+    """The reset the newest limit hold of the current state named, or None.
+
+    `events` in history order. Only a hold noted after the state's last move counts: one
+    noted before it held a state the rollover has left. Order, never timestamps, decides,
+    since a move and a note can share an instant."""
+    for event in reversed(events):
+        if event.from_state is not event.to_state:
+            return None
+        detail = event.detail or ""
+        if detail.startswith(LIMIT_HOLD):
+            try:
+                return datetime.fromisoformat(detail[len(LIMIT_HOLD) :])
+            except ValueError:
+                return None
+    return None
+
+
+HANDOFF_KEPT = "handoff kept for a retry"
+"""Noted when a workflow rollover fails and no session answered its handoff: its `ready` stays
+on disk, so the owner's Retry rollover can run it again (R11)."""
+
+HANDOFF_SPENT = "handoff spent: "
+"""Noted when a workflow rollover fails after some session answered its handoff, followed by
+`accepted` or the `failed` envelope's code: the writer allows one outcome per id (R11)."""
+
+HANDOFF_WAITS = "a later handoff waits: "
+"""Noted on a failed rollover whose running predecessor wrote a later `ready`, followed by its
+id: that `ready` waits for the owner's Rollover now, and the failed one's own is stale (R11)."""
+
+OWNER_RETRIED = "owner retried"
+"""The history detail of the owner's Retry rollover, the one move out of FAILED (R11)."""
+
+
+def _this_attempt(events: Sequence[RolloverEvent]) -> Sequence[RolloverEvent]:
+    """The events since the owner's last retry: an earlier attempt's notes speak for it only."""
+    for index in range(len(events) - 1, -1, -1):
+        if events[index].detail == OWNER_RETRIED:
+            return events[index + 1 :]
+    return events
+
+
+def handoff_spent(events: Sequence[RolloverEvent]) -> str | None:
+    """The code this attempt's handoff was spent with (`accepted` or a `failed` code), or None."""
+    for event in _this_attempt(events):
+        detail = event.detail or ""
+        if detail.startswith(HANDOFF_SPENT):
+            return detail[len(HANDOFF_SPENT) :]
+    return None
+
+
+HANDOFF_TAKES = "takes the later handoff: "
+"""Noted on the owner's request when the failed rollover before it held a later `ready`: the one
+`ready` written before the asking that the request still takes (R11)."""
+
+
+def handoff_taken(events: Sequence[RolloverEvent]) -> str | None:
+    """The waiting handoff id an owner's request takes, or None."""
+    for event in events:
+        detail = event.detail or ""
+        if detail.startswith(HANDOFF_TAKES):
+            return detail[len(HANDOFF_TAKES) :]
+    return None
+
+
+def handoff_waits(events: Sequence[RolloverEvent]) -> str | None:
+    """The id of the newest later `ready` this attempt's failure holds back, or None."""
+    waiting = None
+    for event in _this_attempt(events):
+        detail = event.detail or ""
+        if detail.startswith(HANDOFF_WAITS):
+            waiting = detail[len(HANDOFF_WAITS) :]
+    return waiting
+
+
+def retryable(rollover: Rollover, events: Sequence[RolloverEvent]) -> bool:
+    """Whether Retry rollover may run `rollover` again from its own handoff (R11): a failed
+    workflow rollover whose `ready` was kept, that no session answered, and that no later
+    handoff of its predecessor has made stale."""
+    attempt = [event.detail for event in _this_attempt(events)]
+    return (
+        rollover.state is RolloverState.FAILED
+        and rollover.kind is RolloverKind.WORKFLOW
+        and rollover.handoff_id is not None
+        and HANDOFF_KEPT in attempt
+        and handoff_spent(events) is None
+        and handoff_waits(events) is None
+    )
+
+
+def attempts(events: Sequence[RolloverEvent]) -> int:
+    """How many times the owner retried this rollover: its launch key's suffix (R11)."""
+    return sum(1 for event in events if event.detail == OWNER_RETRIED)
+
+
 TRUST_HOLD = "trust-hold: successor on its folder-trust dialog"
 """The history detail that holds a rollover for its successor's folder trust (DEC-125). Its
 presence is the durable fact that nothing was typed at the launch, the one case a later pass may
@@ -267,6 +370,13 @@ class RolloverStore(Protocol):
         the same transaction; otherwise `IllegalRolloverMove` and nothing is written. That is
         what a record-before-act needs when another writer (the owner's cancel) may move the
         rollover between the caller's read and its record."""
+        ...
+
+    async def retry(self, rollover_id: str, *, at: datetime) -> Rollover | None:
+        """The owner's Retry rollover: a FAILED workflow rollover back to HANDOFF_READY, its
+        successor and failure cleared, history noting `OWNER_RETRIED` (R11). None when it is
+        no longer FAILED, is not a workflow's, or its predecessor has another open rollover.
+        The caller decides it is `retryable`; the store only makes the move once."""
         ...
 
     async def get(self, rollover_id: str) -> Rollover | None: ...

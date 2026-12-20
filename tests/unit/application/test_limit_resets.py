@@ -587,3 +587,46 @@ def test_a_scheduled_rollover_is_silent_whatever_the_grace_is_set_to(monkeypatch
         assert limit_resets.detect(before, after, now=observed) == (), (
             f"a scheduled rollover was reported with the grace at {grace}"
         )
+
+
+async def test_R7_limit_reset_reader_reads_the_profile_then_the_session() -> None:
+    """The rollover pass's limit read: a full, fresh window of the profile, still ahead;
+    else the session's undecided limit stop; else nothing."""
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from remote_agents.application.limit_stops import limit_reset_reader
+    from remote_agents.domain.models import ProfileId, SessionId
+    from remote_agents.ports.agent_activity import LimitHit
+    from remote_agents.ports.agent_usage import AgentLimits, UsageWindow
+
+    now = datetime(2026, 11, 22, 18, 32, tzinfo=UTC)
+    claude, codex = ProfileId("claude"), ProfileId("codex")
+    successor = SessionId.parse("00000000-0000-4000-8000-000000000001")
+    lifts = now + timedelta(hours=4)
+    readings: list[AgentLimits] = []
+    stops: list[object] = []
+
+    async def limits():
+        return readings
+
+    class Stops:
+        async def unresolved(self, ids):
+            return [s for s in stops if s.session_id in ids]
+
+    reset = limit_reset_reader(limits, Stops(), now=lambda: now)
+    assert await reset(claude, successor) is None
+
+    readings.append(
+        AgentLimits(claude, (UsageWindow("5h", 100.0, resets_at=lifts),), observed_at=now)
+    )
+    assert await reset(claude, None) == lifts
+    assert await reset(codex, None) is None
+
+    readings.clear()
+    stops.append(SimpleNamespace(session_id=str(successor), hit=LimitHit("5h", lifts)))
+    assert await reset(claude, successor) == lifts
+    assert await reset(claude, None) is None
+
+    stops[0] = SimpleNamespace(session_id=str(successor), hit=LimitHit("5h", now))
+    assert await reset(claude, successor) is None

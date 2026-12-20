@@ -63,6 +63,7 @@ from remote_agents.domain.models import (
 )
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlDefault, RemoteControlState
+from remote_agents.domain.rollover import OWNER_FRESH
 from remote_agents.domain.state_machine import LifecycleEvent, transition
 from remote_agents.domain.trust import TrustState
 from remote_agents.ports.agent_control import (
@@ -225,6 +226,10 @@ class LaunchOutcome:
     """The selected folder was refused before any pane was started."""
     server_hold: ServerHold | None = None
     """As `ResumeOutcome.server_hold`."""
+    refusal: str | None = None
+    """The code a launch was refused with before any pane started (`folder_unavailable`,
+    `worktree_removed`, `worktree_failed`, `invalid_intent`, `server_unavailable`), also stored
+    as its STARTUP_ERROR event's `error_code`; None when a pane was started (R12)."""
 
 
 #: The states a fresh capture of the pane can still change the answer for, and **only** those.
@@ -241,6 +246,19 @@ class LaunchOutcome:
 #: later retired, and caught at a gate by a strict double in
 #: `tests/integration/sqlite/test_session_rename.py`.)
 _READINESS_REREAD = frozenset({SessionState.FAILED, SessionState.UNTRUSTED})
+
+
+#: A worktree launch whose worktree git could not make (BL-116): the code its event and
+#: outcome carry, git's own reason staying on `LaunchOutcome.worktree_failed`.
+WORKTREE_FAILED = "worktree_failed"
+
+
+def _refusal_of(observation: TerminalObservation) -> str | None:
+    """The terminal's refusal code, when it started no pane; None otherwise. Only the known
+    codes, so nothing a capture said reaches the event row."""
+    if observation.live or observation.detail not in _BEFORE_ANY_PANE:
+        return None
+    return observation.detail
 
 
 def _event_for_launch(observation: TerminalObservation) -> LifecycleEvent:
@@ -319,8 +337,14 @@ class SessionService:
         project_paths: Mapping[ProjectId, Path] | None = None,
         after_launch: Callable[[SessionId, ProfileId], Awaitable[object]] | None = None,
         control: Mapping[ProfileId, AgentControl] | None = None,
+        cancel_rollover: Callable[[SessionId, str], Awaitable[bool]] | None = None,
     ) -> None:
         self._store = store
+        # Ends the session's open rollover, naming the owner, before Fresh launches or finds
+        # its replacement and again before it closes the original (R10,
+        # `RolloverBook.cancel_for_owner`). The owner's Stop and Force stop cancel in
+        # `stops.dispatch_stop`, where the result says so. None with no rollovers.
+        self._cancel_rollover = cancel_rollover
         # Which profiles' asks can be read and answered over their own server. Absent for every
         # agent that only draws a question in its pane, which is why a surface offers an answer
         # only where this mapping has an entry.
@@ -403,9 +427,30 @@ class SessionService:
             return _Bound.FAULT
         return _Bound.BOUND if bound else _Bound.REFUSED
 
+    def _own_root(self, project_id: ProjectId, folder: Path) -> bool:
+        """Whether `folder` is the project's own root, where a regular session starts.
+
+        Such a launch writes no outside binding: sessions of another project may have bound
+        the same folder, and a folder two projects share is neither offered, resumed nor
+        accepted by Fresh (R1, WF-CONT-003)."""
+        own = None if self._project_paths is None else self._project_paths.get(project_id)
+        return own is not None and os.path.realpath(own) == os.path.realpath(folder)
+
+    async def _release_folder(self, session_id: SessionId) -> None:
+        """Drop the outside binding of a launch that ended before any pane (R1). Never raises:
+        a row left behind costs a later launch into that folder, never this refusal."""
+        if self._folder_bindings is None:
+            return
+        try:
+            await self._folder_bindings.release(session_id)
+        except Exception:
+            _LOG.exception("the folder binding of refused launch %s was not released", session_id)
+
     async def _bind_launch_folder(
         self, session_id: SessionId, project_id: ProjectId, folder: Path
     ) -> _Bound:
+        if self._own_root(project_id, folder):
+            return _Bound.BOUND
         # Reusing a destination worktree must hold its cleanup binding as well as its cwd.
         # Otherwise cleanup could remove it once its previous session ends.
         if self._worktrees is not None:
@@ -435,6 +480,9 @@ class SessionService:
         session's project association, including legacy records. Never infer ownership
         from a supplied path or silently bind another project's worktree.
         """
+        if self._own_root(project_id, folder):
+            # A legacy own-root row offered it: the project's root needs no binding (R1).
+            return _Bound.BOUND
         try:
             if self._worktrees is not None:
                 for worktree in await self._worktrees.live_for_project(project_id):
@@ -458,12 +506,15 @@ class SessionService:
             return _Bound.FAULT
         return _Bound.GONE
 
-    async def _reuse_folder(self, session_id: SessionId, of: SessionId | None) -> _Bound:
+    async def _reuse_folder(
+        self, session_id: SessionId, project_id: ProjectId, of: SessionId | None
+    ) -> _Bound:
         """Bind a new session to the worktree `of` works in, or to the folder outside its
         project `of` is bound to (DEC-131), if it has either.
 
-        `BOUND` when there is nothing to reuse -- no session named, no rows, or `of` is a
-        regular session -- and when the binding was made; otherwise as `_bind_worktree` or
+        `BOUND` when there is nothing to reuse -- no session named, no rows, `of` is a
+        regular session, or its folder is this project's own root (`_own_root`) -- and when
+        the binding was made; otherwise as `_bind_worktree` or
         `_bind_folder`.
         """
         if of is None:
@@ -482,7 +533,7 @@ class SessionService:
             if live_folder(worktree) is None:
                 return _Bound.GONE
             return await self._bind_worktree(session_id, worktree.path)
-        if folder is not None:
+        if folder is not None and not self._own_root(project_id, folder):
             return await self._bind_folder(session_id, folder)
         return _Bound.BOUND
 
@@ -562,6 +613,14 @@ class SessionService:
             self._project_paths, self._worktrees, self._folder_bindings
         ).folder_for(source.session_id, source.project_id)
         if folder is None or not folder.is_dir():
+            raise ValueError("The original working folder is unavailable.")
+        # A folder another project's sessions also bound is still refused (DEC-168): the
+        # session works there, but a fresh conversation is not offered in it.
+        if (
+            self._folder_bindings is not None
+            and await self._folder_bindings.folder_for(source.session_id) == folder
+            and folder not in await self._folder_bindings.for_project(source.project_id)
+        ):
             raise ValueError("The original working folder is unavailable.")
         return FreshTarget(folder.resolve(strict=True))
 
@@ -646,6 +705,8 @@ class SessionService:
                 current.session_id
             ):
                 raise ValueError("The replacement needs an idle, empty composer.")
+            # Again at the close: a `ready` read since the replacement started opened one.
+            await self._owner_cancels_rollover(source.session_id, OWNER_FRESH)
             try:
                 observed = await self._graceful_stop_locked(
                     GracefulStopCommand(source.session_id, source.profile_id, only_if_idle=True)
@@ -670,6 +731,9 @@ class SessionService:
         """
         source = await self._require_session(predecessor)
         await self._verify_fresh_source(source)
+        # Before any replacement, new or found again: an open rollover would start a second
+        # successor beside it (R10).
+        await self._owner_cancels_rollover(source.session_id, OWNER_FRESH)
         if await self.fresh_folder(source) != folder:
             raise ValueError("The original working folder has changed.")
         origin = FreshOrigin(predecessor, folder, await self.continuation_permissions(source))
@@ -788,15 +852,18 @@ class SessionService:
                     if failed is not None:
                         return LaunchOutcome(
                             await self._store.record_event(
-                                session_id, LifecycleEvent.STARTUP_ERROR
+                                session_id, LifecycleEvent.STARTUP_ERROR, error_code=WORKTREE_FAILED
                             ),
                             False,
                             worktree_failed=failed,
+                            refusal=WORKTREE_FAILED,
                         )
                 bound = (
                     await self._bind_launch_folder(session_id, command.project_id, command.folder)
                     if command.folder is not None
-                    else await self._reuse_folder(session_id, command.reuse_folder_of)
+                    else await self._reuse_folder(
+                        session_id, command.project_id, command.reuse_folder_of
+                    )
                 )
                 if fresh_origin is not None and bound is _Bound.BOUND:
                     try:
@@ -806,11 +873,18 @@ class SessionService:
                     if confirmed_folder != fresh_origin.folder:
                         bound = _Bound.REFUSED
                 if bound is not _Bound.BOUND:
+                    # A binding a fresh launch made before its folder check refused it goes too.
+                    await self._release_folder(session_id)
+                    # A folder read that failed refuses as the runtime's own unreadable folder does.
+                    refusal = WORKTREE_REMOVED if bound is _Bound.GONE else FOLDER_UNAVAILABLE
                     return LaunchOutcome(
-                        await self._store.record_event(session_id, LifecycleEvent.STARTUP_ERROR),
+                        await self._store.record_event(
+                            session_id, LifecycleEvent.STARTUP_ERROR, error_code=refusal
+                        ),
                         False,
                         worktree_removed=bound is _Bound.GONE,
                         folder_unavailable=bound is _Bound.REFUSED,
+                        refusal=refusal,
                     )
                 remote_control = await self._remote_control_at_launch(command.profile_id)
                 await self.announce_sessions()
@@ -847,12 +921,22 @@ class SessionService:
                     else:
                         if left:
                             _LOG.warning("refused launch %s left behind: %s", session_id, left)
+                if observation.detail in _BEFORE_ANY_PANE and not observation.live:
+                    # Nothing ran in its folder, so the binding goes with the refusal (R1).
+                    await self._release_folder(session_id)
+                refusal = _refusal_of(observation)
+                event = _event_for_launch(observation)
                 return LaunchOutcome(
-                    await self._store.record_event(session_id, _event_for_launch(observation)),
+                    await (
+                        self._store.record_event(session_id, event, error_code=refusal)
+                        if refusal is not None
+                        else self._store.record_event(session_id, event)
+                    ),
                     remote_control,
                     worktree_removed=observation.detail == WORKTREE_REMOVED,
                     folder_unavailable=observation.detail == FOLDER_UNAVAILABLE,
                     server_hold=observation.server_hold,
+                    refusal=refusal,
                 )
 
     async def announce_sessions(self) -> None:
@@ -989,7 +1073,12 @@ class SessionService:
                 # Refused before any pane existed: the record stays FAILED, but lets go of the
                 # conversation, so the next press is a real attempt rather than this record
                 # handed back (`get_by_resume_source`) for good.
-                await self._store.record_event(session_id, LifecycleEvent.STARTUP_ERROR)
+                await self._release_folder(session_id)
+                await self._store.record_event(
+                    session_id,
+                    LifecycleEvent.STARTUP_ERROR,
+                    error_code=WORKTREE_REMOVED if bound is _Bound.GONE else FOLDER_UNAVAILABLE,
+                )
                 return ResumeOutcome(
                     await self._store.release_resume_source(session_id),
                     created=True,
@@ -1010,11 +1099,19 @@ class SessionService:
                     await self._after_launch(session_id, command.profile_id)
                 except Exception:
                     _LOG.exception("could not read what %s runs", session_id)
-            record = await self._store.record_event(session_id, _event_for_launch(observation))
+            refusal = _refusal_of(observation)
+            event = _event_for_launch(observation)
+            record = await (
+                self._store.record_event(session_id, event, error_code=refusal)
+                if refusal is not None
+                else self._store.record_event(session_id, event)
+            )
             if observation.detail in _BEFORE_ANY_PANE:
                 # Refused before a pane existed, as the bind refusal above is: let go of the
                 # conversation, or every later press hands back this record. Not after the
-                # terminal started anything -- a pane may be there to recover.
+                # terminal started anything -- a pane may be there to recover. Its folder
+                # binding goes too, as a refused launch's does (R1).
+                await self._release_folder(session_id)
                 record = await self._store.release_resume_source(session_id)
             return ResumeOutcome(
                 record,
@@ -1394,7 +1491,11 @@ class SessionService:
         await self._store.record_event(command.session_id, LifecycleEvent.GRACEFUL_STOP_REQUESTED)
         if command.only_if_idle:
             observation = await self._terminal.graceful_stop(
-                command.session_id, command.profile_id, only_if_idle=True
+                command.session_id,
+                command.profile_id,
+                only_if_idle=True,
+                turn_ended_at=command.turn_ended_at,
+                answer_exit_tasks=command.answer_exit_tasks,
             )
         else:
             observation = await self._terminal.graceful_stop(command.session_id, command.profile_id)
@@ -1513,6 +1614,10 @@ class SessionService:
             observation = await self._terminal.force_stop(command.session_id)
             await self._store.record_event(command.session_id, LifecycleEvent.VERIFIED_FORCE_STOP)
             return observation
+
+    async def _owner_cancels_rollover(self, session_id: SessionId, why: str) -> None:
+        if self._cancel_rollover is not None:
+            await self._cancel_rollover(session_id, why)
 
     async def _leave_the_console(self, session_id: SessionId) -> None:
         """Put the projects surface back if this session is the one being displayed.

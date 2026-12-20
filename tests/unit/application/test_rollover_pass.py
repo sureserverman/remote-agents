@@ -131,6 +131,8 @@ class Rig:
     sessions: dict[SessionId, SessionRecord] = field(default_factory=dict)
     switch: bool = True
     not_idle: set[SessionId] = field(default_factory=set)
+    turn_ended: datetime | None = None
+    """When the agent's own Stop hook last reported a finished turn (R8); None for none."""
     launches: list[LaunchCommand] = field(default_factory=list)
     launch_error: Exception | None = None
     launched_state: SessionState = SessionState.RUNNING
@@ -185,9 +187,17 @@ class Rig:
             raise OSError("tmux went away")
         return session_id not in self.not_idle
 
+    async def turn_ends(self, session_id: SessionId) -> datetime | None:
+        return self.turn_ended if session_id == self.predecessor else None
+
+    async def idle_after_turn(self, session_id: SessionId, turn_ended_at: datetime) -> bool:
+        # The screen reads busy and vetoes nothing: the hook's word decides.
+        return True
+
     async def launch(self, command: LaunchCommand) -> object:
         self.launches.append(command)
-        persisted = self._persisted(handoff_id=command.idempotency_key.removeprefix("rollover:"))
+        key = command.idempotency_key.removeprefix("rollover:").split(":retry-")[0]
+        persisted = self._persisted(handoff_id=key)
         if persisted is None or persisted.state is not RolloverState.SUCCESSOR_STARTING:
             self.out_of_order.append("launch")
         if self.launch_error is not None:
@@ -252,6 +262,8 @@ class Rig:
             handoff_root=lambda project: ROOT if project == PROJECT else None,
             enabled=self.enabled,
             idle=self.idle,
+            turn_ends=self.turn_ends,
+            idle_after_turn=self.idle_after_turn,
             launch=self.launch,
             send=self.send,
             graceful_stop=self.graceful_stop,
@@ -309,6 +321,43 @@ async def test_one_ready_across_five_passes_launches_exactly_once(rig: Rig) -> N
     assert rig.stops == []
 
 
+async def test_R8_a_predecessor_whose_hook_ended_its_turn_after_ready_is_stopped(
+    rig: Rig,
+) -> None:
+    """Its screen never reads idle. The Stop hook's end after `ready` lets the successor launch
+    and rides the stop, so the stop's own look under its key lock decides by it too."""
+    rig.ready()
+    ended = NOW + timedelta(seconds=19)
+    rig.turn_ended = ended
+    rig.not_idle.add(rig.predecessor)
+    rig.later(timedelta(seconds=30))
+    await rig.run()
+    rig.accepted_by(rig.successor)
+    await rig.run()
+
+    assert rig.stops == [
+        GracefulStopCommand(
+            rig.predecessor,
+            CLAUDE,
+            only_if_idle=True,
+            turn_ended_at=ended,
+            answer_exit_tasks=True,
+        )
+    ]
+    assert (await rig.rollover()).state is RolloverState.COMPLETED
+
+
+async def test_R8_a_turn_end_older_than_ready_decides_nothing(rig: Rig) -> None:
+    rig.ready()
+    rig.turn_ended = NOW - timedelta(seconds=30)
+    rig.not_idle.add(rig.predecessor)
+    rig.later(timedelta(seconds=30))
+    await rig.run()
+
+    assert rig.launches == []
+    assert (await rig.rollover()).state is RolloverState.HANDOFF_READY
+
+
 async def test_the_whole_rollover_stops_the_predecessor_only_after_its_successor_accepts(
     rig: Rig,
 ) -> None:
@@ -319,7 +368,9 @@ async def test_the_whole_rollover_stops_the_predecessor_only_after_its_successor
     rig.accepted_by(rig.successor)
     await rig.run()
 
-    assert rig.stops == [GracefulStopCommand(rig.predecessor, CLAUDE, only_if_idle=True)]
+    assert rig.stops == [
+        GracefulStopCommand(rig.predecessor, CLAUDE, only_if_idle=True, answer_exit_tasks=True)
+    ]
     rollover = await rig.rollover()
     assert rollover.state is RolloverState.COMPLETED
     assert rollover.successor_session_id == rig.successor
@@ -376,10 +427,45 @@ async def test_rollover_types_a_claude_successor_the_slash_form_beside_codex(
     assert rig.sends == [(rig.successor, TEMPLATE)]
 
 
+OPENCODE = ProfileId("opencode")
+
+
+def test_opencode_rolls_over() -> None:
+    """OpenCode's staged-planning host carries the handoff writer (staged-planning Sub-plan 4,
+    DEC-SP-039), so its vertical declares an adopt template and it joins the rollable set."""
+    from remote_agents.adapters.agents.registry import profiles_that_roll_over
+
+    assert OPENCODE in profiles_that_roll_over(), "red while OpenCode declares no adopt template"
+
+
+async def test_opencode_adopt_template_passes_guarded_send(tmp_path: Path) -> None:
+    """OpenCode's composer has no command menu, so its guarded send refuses text starting with
+    `/` (DEC-099): the template names the skill in plain text, and the cross-root suffix
+    `_type_template` appends keeps it a text the send accepts."""
+    from remote_agents.adapters.agents.opencode import descriptor as opencode_descriptor
+    from remote_agents.ports.prompt_rules import pre_paste_refusal
+
+    template = adopt_templates().get(OPENCODE)
+    assert template == "run the executing-plans skill with --adopt-handoff {handoff_id}"
+    rig = Rig(SQLiteRolloverStore(open_database(tmp_path / "sessions.sqlite3")))
+    rig._pass = _templated_pass(rig, {OPENCODE: template})
+    source = Path("/work/other root")
+    successor = SessionId("0191f2c2-0000-7000-8000-00000000c0de")
+    assert await rig._pass._type_template(successor, OPENCODE, HANDOFF, source_root=source) is None
+    ((_, text),) = rig.sends
+    assert text == (
+        f"run the executing-plans skill with --adopt-handoff {HANDOFF}"
+        " --handoff-root '/work/other root'"
+    )
+    assert not text.startswith("/"), "OpenCode's send refuses a `/` text as a menu command"
+    assert pre_paste_refusal(text, opencode_descriptor().composer) is None
+
+
 async def test_rollover_leaves_a_profile_with_no_adopt_template_alone(tmp_path: Path) -> None:
     rig = Rig(SQLiteRolloverStore(open_database(tmp_path / "sessions.sqlite3")))
-    rig.sessions[rig.predecessor] = _record(rig.predecessor, profile=ProfileId("opencode"))
-    rig._pass = _templated_pass(rig, TEMPLATES)
+    # Cursor declares no adopt template; OpenCode does since staged-planning ported the writer.
+    rig.sessions[rig.predecessor] = _record(rig.predecessor, profile=ProfileId("cursor"))
+    rig._pass = _templated_pass(rig, adopt_templates())
     rig.ready()
 
     await rig.run(passes=3)
@@ -556,7 +642,18 @@ async def test_every_failure_leaves_the_predecessor_unstopped(rig: Rig, case: st
     assert all(session != rig.predecessor for session, _ in rig.sends), "nothing typed into it"
     assert rig.sessions[rig.predecessor].state in (SessionState.RUNNING, SessionState.PRESERVED)
     assert len(rig.launches) <= 1
-    assert HANDOFF not in {e.handoff_id for e in rig.envelopes.files}
+    from remote_agents.ports.rollover_store import handoff_spent, retryable
+
+    events = await rig.store.events(rollover.id)
+    left = {e.event for e in rig.envelopes.files if e.handoff_id == HANDOFF}
+    if rollover.failure_code in ("launch-failed", "successor-unknown"):
+        # A session nobody recorded may run: never offered to run again (review I1).
+        assert not retryable(rollover, events), case
+    if retryable(rollover, events):
+        # R11: no session answered it, so its `ready` waits for the owner's Retry rollover.
+        assert left == {HandoffEvent.READY} and handoff_spent(events) is None, (left, events)
+    else:
+        assert left == set(), "a spent or vanished handoff leaves nothing"
 
 
 async def test_a_stop_that_does_not_verify_is_stop_failed_with_its_cause(rig: Rig) -> None:
@@ -1102,7 +1199,7 @@ class RootedEnvelopes(Envelopes):
         ]
 
 
-def _rooted_pass(rig: Rig, worktree_roots, reported_roots=None) -> RolloverPass:
+def _rooted_pass(rig: Rig, worktree_roots, reported_roots=None, **extra) -> RolloverPass:
     return RolloverPass(
         rig.store,
         rig.envelopes,
@@ -1118,6 +1215,7 @@ def _rooted_pass(rig: Rig, worktree_roots, reported_roots=None) -> RolloverPass:
         graceful_stop=rig.graceful_stop,
         now=lambda: rig.clock[0],
         sleep=rig.sleep,
+        **extra,
     )
 
 
@@ -1173,6 +1271,43 @@ async def test_a_session_whose_worktree_is_gone_is_never_rolled_over_from_the_ma
     await _rooted_pass(rooted, worktree_roots).run_once()
 
     assert rooted.store._select("1 = 1", ()) == ()
+    assert rooted.launches == []
+
+
+async def test_R8_a_ready_in_a_root_that_does_not_speak_for_the_session_moves_no_bar(
+    rooted: Rig,
+) -> None:
+    """The same handoff's `ready`, naming the predecessor but sitting in another session's
+    checkout and stamped earlier: it speaks for nobody (DEC-115), so it must not lower the time
+    the predecessor's turn has to have ended by. Only its own `ready` sets that."""
+    in_worktree = SessionId.new()
+    rooted.sessions[in_worktree] = _record(in_worktree)
+    envelopes = rooted.envelopes
+    assert isinstance(envelopes, RootedEnvelopes)
+    envelopes.by_root[ROOT] = [_envelope(HandoffEvent.READY, rooted.predecessor)]
+    envelopes.by_root[WORKTREE_ROOT] = [
+        HandoffEnvelope(
+            HandoffEvent.READY,
+            HANDOFF,
+            str(rooted.predecessor),
+            NOW - timedelta(minutes=4),
+            "/abs/plan.md",
+            None,
+        )
+    ]
+    rooted.turn_ended = NOW - timedelta(minutes=2)
+    rooted.not_idle.add(rooted.predecessor)
+
+    async def worktree_roots():
+        return {in_worktree: WORKTREE_ROOT}
+
+    await _rooted_pass(
+        rooted,
+        worktree_roots,
+        turn_ends=rooted.turn_ends,
+        idle_after_turn=rooted.idle_after_turn,
+    ).run_once()
+
     assert rooted.launches == []
 
 
@@ -1372,7 +1507,9 @@ async def test_a_trust_held_successor_is_typed_once_only_after_it_is_trusted(rig
     await rig.run()
 
     assert (await rig.rollover()).state is RolloverState.COMPLETED
-    assert rig.stops == [GracefulStopCommand(rig.predecessor, CLAUDE, only_if_idle=True)]
+    assert rig.stops == [
+        GracefulStopCommand(rig.predecessor, CLAUDE, only_if_idle=True, answer_exit_tasks=True)
+    ]
     assert len(rig.sends) == 1
 
 
@@ -1775,3 +1912,47 @@ async def test_a_hook_review_drawn_after_the_held_look_holds_instead_of_failing(
     rig._pass._owner_dialog = rig.owner_dialog  # type: ignore[union-attr]
     await rig.run(passes=2)
     assert rig.sends == [(rig.successor, TEMPLATE)]
+
+
+async def test_R10_an_owner_stop_while_the_successor_waits_on_trust_is_named(rig: Rig) -> None:
+    """Too late to cancel: a successor is up, held on its trust dialog. The owner stops the
+    predecessor; the rollover still fails `predecessor-gone`, and the failure names the owner."""
+    from remote_agents.application.rollover_book import RolloverBook
+
+    rig.ready()
+    rig.launched_state = SessionState.UNTRUSTED
+    await rig.run(passes=3)
+    assert (await rig.rollover()).state is RolloverState.SUCCESSOR_STARTING
+
+    book = RolloverBook(rig.store, now=lambda: NOW)
+    assert await book.cancel_for_owner(rig.predecessor, "owner stopped the session") is False
+    rig.sessions[rig.predecessor] = _record(rig.predecessor, SessionState.ENDED)
+    _trust(rig)
+    await rig.run(passes=2)
+
+    rollover = await rig.rollover()
+    assert (rollover.state, rollover.failure_code) == (RolloverState.FAILED, "predecessor-gone")
+    assert "owner stopped the session" in (rollover.failure_detail or ""), rollover.failure_detail
+    assert rig.sends == [], "the template never goes in"
+
+
+async def test_R11_a_retry_launches_under_a_key_of_its_own(rig: Rig) -> None:
+    """The first attempt launched a successor that never answered: its key is claimed for good
+    (DEC-114), so the owner's retry launches under `:retry-1`, and the pass types its new one."""
+    rig.ready()
+    await _adoption_timeout(rig)
+    await rig.run(passes=2)
+    failed = await rig.rollover()
+    assert (failed.state, failed.failure_code) == (RolloverState.FAILED, "adoption-timeout")
+
+    assert await rig.store.retry(failed.id, at=NOW) is not None
+    await rig.run(passes=2)
+
+    assert [c.idempotency_key for c in rig.launches] == [
+        f"rollover:{HANDOFF}",
+        f"rollover:{HANDOFF}:retry-1",
+    ]
+    again = await rig.rollover()
+    assert again.state is RolloverState.ADOPTING and again.successor_session_id is not None
+    assert again.successor_session_id != failed.successor_session_id
+    assert rig.out_of_order == []

@@ -654,6 +654,12 @@ def compose_backend(
         )
     )
 
+    # One book for the surfaces' rollover rows and the owner's stops, which cancel first (R10).
+    rollover_book = RolloverBook(
+        SQLiteRolloverStore(connection),
+        rollable=profiles_that_roll_over(descriptors),
+        note_rollable=profiles_that_roll_over_with_a_note(descriptors),
+    )
     return Backend(
         permission_presets=permission_settings,
         state_events=StoreWatch(watched_paths(paths.database_path)),
@@ -678,6 +684,7 @@ def compose_backend(
             # The same servers the launch used, so an answer reaches the session's own server
             # and a second owner never trusts a second record.
             control=controls,
+            cancel_rollover=rollover_book.cancel_for_owner,
             binding_verified=binding_verified,
             request_binding=_binding_requester(descriptors, paths.activity_directory),
             worktrees=worktrees.store if worktrees is not None else None,
@@ -791,11 +798,7 @@ def compose_backend(
             SQLitePermissionBindings(connection),
             lambda: backend_store.list(LIVE_STATES),
         ),
-        rollovers=RolloverBook(
-            SQLiteRolloverStore(connection),
-            rollable=profiles_that_roll_over(descriptors),
-            note_rollable=profiles_that_roll_over_with_a_note(descriptors),
-        ),
+        rollovers=rollover_book,
         max_label_length=config.max_label_length,
     )
 

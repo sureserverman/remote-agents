@@ -13,7 +13,12 @@ from remote_agents.adapters.agents.claude.sessions import ClaudeSessionCatalogue
 from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
 from remote_agents.adapters.agents.claude.usage_api import ClaudeUsageApiReader
 from remote_agents.domain.models import ProfileId, ProjectId
-from remote_agents.ports.provider_descriptor import ComposerScreen, ProviderDescriptor, TrustDialog
+from remote_agents.ports.provider_descriptor import (
+    ComposerScreen,
+    ExitTasks,
+    ProviderDescriptor,
+    TrustDialog,
+)
 from remote_agents.ports.screen_check import ScreenCheck
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
@@ -148,7 +153,30 @@ def descriptor(
             # box (`idle_under_plan_band.txt`, `busy_plan_status.txt`): a gear, a plan name,
             # then a progress bar. The bar is what makes it a band and not a transcript line.
             status_bands=(r"^\s*(?:└─\s*)?⚙ \S.*▐[█░]*▌",),
-            dialogs=(r"^ \S[^\n]*\bEsc to cancel\b", r"^ Do you want to proceed\?"),
+            # The same band once it has sub-plan rows: Claude boxes it, `├─ ` before a middle
+            # sub-plan and `└─ ` before the last (`idle_named_session.txt`, Claude 2.1.346). Only
+            # a rounded box holding a band row is removed, never a box of answer text.
+            status_panels=(
+                r"^╭─[─✕]*╮\n(?:│[^\n]*\n)*?│ (?:[├└]─ )?⚙ \S[^\n]*▐[█░]*▌[^\n]*\n"
+                r"(?:│[^\n]*\n)*╰─+╯$",
+            ),
+            # The exit's background-work question (`dialog_exit_background_task.txt`) is a dialog
+            # too: an `Enter` onto it confirms "Exit and stop tasks" (R9).
+            dialogs=(
+                r"^ \S[^\n]*\bEsc to cancel\b",
+                r"^ Do you want to proceed\?",
+                r"^  Background work is running\n  The following will stop when you exit:$",
+            ),
+            # `/exit` with background work running (`dialog_exit_background_task.txt`, 2.1.353,
+            # 2026-12-19): Enter on the resting first choice ended the program and its shell.
+            exit_tasks=ExitTasks(
+                dialog=(
+                    r"^  Background work is running\n  The following will stop when you exit:\n"
+                    r"(?:[^\n]*\n)*?  ❯ 1\. Exit and stop tasks\n    2\. Move to background and"
+                    r" exit\n    3\. Stay\n\n  enter to confirm · esc to cancel$"
+                ),
+                keys=("Enter",),
+            ),
             # A long paste folds to `[Pasted text #1]` (`composed_long.txt`).
             folded=(r"\[Pasted text #\d+[^\]]*\]",),
             # The command menu is drawn directly above the composer's top rule, the exact

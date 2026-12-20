@@ -718,11 +718,13 @@ class TmuxGateway:
         may_paste: Callable[[str, str], bool],
         may_enter: Callable[[str], bool],
         settle: float,
+        submitted: Callable[[str], bool] | None = None,
     ) -> PromptSteps:
         """Paste `text` into one managed pane and press `Enter`, each only if the caller agrees.
 
         Read the title and capture, then paste only if `may_paste` accepts the two; capture again,
-        then one `Enter` only if `may_enter` accepts that; capture once more. All of it under the
+        then one `Enter` only if `may_enter` accepts that; capture once more, and up to twice
+        again while `submitted` does not accept the capture. All of it under the
         session's key lock, so no other sender's keys land between the check and the keystroke
         (BL-056). The text reaches tmux on `load-buffer`'s stdin, into a buffer named for the
         session, and is pasted bracketed with its line feeds kept (`-p -r`) and the buffer deleted
@@ -774,10 +776,16 @@ class TmuxGateway:
                 else:
                     return PromptSteps(before, True, after_paste, title=title)
                 await self._runner.run(*self._base_argv(), "send-keys", "-t", target, "Enter")
-                await asyncio.sleep(settle)
-                after_enter = await self._runner.run(
-                    *self._base_argv(), "capture-pane", "-p", "-e", "-t", target
-                )
+                # Read up to three times, never pressing again: OpenCode 2.6.4 keeps a session's
+                # first message in its box for about 0.7 s after Enter (measured 2026-12-20,
+                # `opencode/composed_submitting.txt`), past one settle.
+                for _look in range(3):
+                    await asyncio.sleep(settle)
+                    after_enter = await self._runner.run(
+                        *self._base_argv(), "capture-pane", "-p", "-e", "-t", target
+                    )
+                    if submitted is None or submitted(after_enter):
+                        break
                 return PromptSteps(before, True, after_paste, True, after_enter, title=title)
             except RuntimeError as error:
                 retyped = _target_missing_or(error, f"ra-{session_id}")

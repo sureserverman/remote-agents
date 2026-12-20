@@ -85,7 +85,13 @@ class SessionStore(Protocol):
     async def list(
         self, states: Collection[SessionState] | None = None
     ) -> Sequence[SessionRecord]: ...
-    async def record_event(self, session_id: SessionId, event: LifecycleEvent) -> SessionRecord: ...
+    async def record_event(
+        self, session_id: SessionId, event: LifecycleEvent, *, error_code: str | None = None
+    ) -> SessionRecord:
+        """Append `event` and refresh the projection; `error_code`, a sanitized code such as a
+        launch refusal's, is stored on the event row."""
+        ...
+
     async def set_label(self, session_id: SessionId, label: str | None) -> SessionRecord: ...
     async def release_resume_source(self, session_id: SessionId) -> SessionRecord:
         """Let go of the conversation a resume was recorded for, when that resume was refused

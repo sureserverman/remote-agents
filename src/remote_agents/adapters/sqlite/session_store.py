@@ -247,7 +247,9 @@ class SQLiteSessionStore:
         rows = self._connection.execute(query, values).fetchall()
         return tuple(_record_from_row(row) for row in rows)
 
-    async def record_event(self, session_id: SessionId, event: LifecycleEvent) -> SessionRecord:
+    async def record_event(
+        self, session_id: SessionId, event: LifecycleEvent, *, error_code: str | None = None
+    ) -> SessionRecord:
         """Append a lifecycle event and atomically refresh its session projection."""
         current = await self.get(session_id)
         if current is None:
@@ -293,7 +295,7 @@ class SQLiteSessionStore:
             cli_generation=current.cli_generation,
         )
         with self._connection:
-            self._append_event(str(session_id), event)
+            self._append_event(str(session_id), event, error_code=error_code)
             self._connection.execute(
                 """
                 UPDATE sessions SET state = ?, terminal_reason = ?, orphan_provenance = ?

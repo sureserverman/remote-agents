@@ -137,6 +137,22 @@ one from column 1 above and below its composer). Anchored as `HORIZONTAL_RULE` i
 
 
 @dataclass(frozen=True, slots=True)
+class ExitTasks:
+    """The agent's question at its exit when background work is still running, and the keys that
+    answer it by ending that work with the agent (R9).
+
+    Only a workflow rollover's stop of an accepted predecessor answers it: that work was left
+    running past `ready` and is a leftover. A note rollover's stop, an owner's Stop and Fresh
+    leave the question to the owner, whose work it may be.
+    `dialog` (multiline) must match the whole question with the cursor resting on the answer
+    `keys` confirm, so a moved cursor or any other dialog is never answered. It is matched on
+    the unstyled screen with each row's trailing spaces removed."""
+
+    dialog: str
+    keys: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ComposerScreen:
     """How one agent draws its composer, busy state and dialogs, so a capture can be classified.
 
@@ -239,6 +255,18 @@ class ComposerScreen:
     hid the footer, so a marked idle pane was never seen ended, and a rollover against it failed
     `predecessor-not-idle` (2026-10-08). Each pattern names a band's shape, not just a glyph,
     so a transcript line that merely mentions one is still read."""
+    status_panels: tuple[str, ...] = ()
+    """Patterns for a whole box of lines the agent's terminal draws above the input box that is
+    **not** transcript, matched across lines and removed before `turn_ended` looks for the last
+    line.
+
+    Claude Code draws a plugin's band inside a rounded border once it has several rows: the
+    planning plugin's plan panel, `╭─…✕─╮` over `│ ⚙ <plan> ▐██░▌ … │` and its sub-plan rows,
+    closed by `╰──╯` (`idle_named_session.txt`). Its border then read as the last line, so a
+    marked predecessor whose turn had ended was never seen ended (R8: the one shape of the seven
+    `predecessor-not-idle` rollovers this project kept a screen of; the 2026-12-13 one). A
+    pattern names the box by a band row inside it, so a box with no such row -- an answer's
+    table, a dialog -- is still read."""
     interrupt: tuple[str, ...] = ()
     """Keys that end a running turn, sent before a stop's own keys when the pane reads BUSY, for
     an agent whose exit leaves its turn running. Codex 0.158.0 runs turns in a shared app server,
@@ -250,6 +278,9 @@ class ComposerScreen:
     onto a screen showing this. Grok Build's `Ctrl+D` twice: the first draws
     `Ctrl+d:press again to quit` for under a second (measured 2026-12-07). None for an agent whose
     exit is a command it submits."""
+    exit_tasks: ExitTasks | None = None
+    """The question its exit asks while background work runs, and its answer (`ExitTasks`).
+    None for an agent not measured asking one."""
 
 
 @dataclass(frozen=True, slots=True)

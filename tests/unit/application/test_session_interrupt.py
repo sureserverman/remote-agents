@@ -275,7 +275,7 @@ async def test_every_stop_says_when_the_turn_may_still_be_running(action: str, l
             return TerminalObservation(session_id, live=False, preserved=False, detail=left)
 
     class Store(_Store):
-        async def record_event(self, _session_id, event) -> None:  # noqa: ANN001
+        async def record_event(self, _session_id, event, *, error_code=None) -> None:  # noqa: ANN001
             self.record = replace(self.record, state=transition(self.record.state, event).to_state)
 
     state = SessionState.PRESERVED if action == "cleanup" else SessionState.RUNNING

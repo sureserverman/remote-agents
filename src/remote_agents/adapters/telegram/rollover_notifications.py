@@ -46,6 +46,7 @@ from remote_agents.application.rollover import (
 )
 from remote_agents.domain.rollover import RolloverKind, RolloverState
 from remote_agents.ports.expiring_notices import ExpiringNoticeStore
+from remote_agents.ports.rollover_store import TRUST_UNANSWERED
 
 _LOG = logging.getLogger(__name__)
 
@@ -83,6 +84,29 @@ _WHY = {
     "cwd-mismatch": "the successor started in another directory",
     "branch-mismatch": "the successor found the checkout on another branch",
     "plan-missing": "the successor could not find the plan",
+    # Every other refusal the planning writer publishes, at either envelope version (R6).
+    "manual-continuation": (
+        "the successor's planning tools cannot take this handoff over; continue it by hand"
+    ),
+    "destination-metadata": "the handoff's destination could not be read",
+    "destination-unavailable": "the destination checkout could not be opened",
+    "destination-root": "the destination folder is not the top of its checkout",
+    "master-metadata": "the master plan's details could not be read",
+    "pending-master-gate": "a master plan gate is still open before the next sub-plan",
+    "pending-subplan": "an earlier sub-plan is not finished yet",
+    "ambiguous-destination": "more than one sub-plan could come next",
+    "not-executable": "the chosen sub-plan cannot run now",
+    "no-executable-work": "the plan has no work left to hand over",
+    "run-not-runnable": "the plan's run is blocked, cancelled or failed",
+    "plan-unreadable": "the plan file could not be read",
+    "locator-mismatch": "the next task the handoff names is not an open task",
+    "current-subplan": "the handoff named the wrong current sub-plan",
+    "plan-metadata": "the plan's task details could not be read",
+    "plan-mismatch": "the handoff names a different plan",
+    "state-ownership": "the successor could not take over the plan's run",
+    "stale-destination": "the handoff or its destination changed after it was written",
+    "oversized-envelope": "the handoff file was too large to read",
+    "session-mismatch": "the handoff was taken by the session that wrote it",
     "not-rollable": "this agent cannot roll over",
     "no-handoff-root": "the project is not in a git checkout",
     "request-unwritten": "the request could not be handed to the workflow",
@@ -130,6 +154,18 @@ _PREDECESSOR_NOT_KEPT = frozenset({"predecessor-gone"})
 _STOP_MAY_HAVE_LANDED = frozenset({"stop-unconfirmed", "unknown_session"})
 
 
+def _adds(detail: str | None, code: str) -> bool:
+    """Whether a stored detail says more than its code's words: one naming only the code (a
+    stop refused `graceful_timeout`) does not."""
+    return bool(detail) and code not in (detail or "")
+
+
+def _dialog(detail: str | None) -> bool:
+    """Whether a `successor-untrusted` detail names a dialog only the owner may answer, rather
+    than folder trust left unanswered (BL-146)."""
+    return bool(detail) and detail != TRUST_UNANSWERED
+
+
 def rollover_message(report: RolloverReport, *, project_name: str) -> str:
     """The sentence for one ended rollover, or nothing for an end the policy does not tell."""
     rollover = report.rollover
@@ -141,6 +177,9 @@ def rollover_message(report: RolloverReport, *, project_name: str) -> str:
     code = rollover.failure_code or ""
     if rollover.state is RolloverState.STOP_FAILED:
         why = _WHY_STOP.get(code, escape(code) or "the stop was not confirmed")
+        if _adds(rollover.failure_detail, code):
+            # What the pass saw, stored with the ending (R12).
+            why = f"{why} ({escape(rollover.failure_detail or '')})"
         kept = "" if code in _STOP_MAY_HAVE_LANDED else "; predecessor preserved"
         return (
             f"Rollover stop failed: {session} — {why}{kept}. Its successor has taken over: "
@@ -150,9 +189,11 @@ def rollover_message(report: RolloverReport, *, project_name: str) -> str:
     asking = rollover.kind is RolloverKind.NOTE and rollover.successor_session_id is None
     words = _WHY_NOTE.get(code) if asking else None
     why = words or _WHY.get(code, escape(code) or "it did not complete")
-    if (code in ("not-typed", "permissions-failed") or words) and rollover.failure_detail:
+    if code != "successor-untrusted" and _adds(rollover.failure_detail, code):
+        # What the pass saw, stored with the ending (R12): the code's words say what kind of
+        # failure, the detail which one.
         why = f"{why} ({escape(rollover.failure_detail)})"
-    if code == "successor-untrusted" and rollover.failure_detail:
+    if code == "successor-untrusted" and _dialog(rollover.failure_detail):
         # Held on a dialog only the owner may answer, which the detail names (BL-146).
         # The rollover has ended, so answering resumes nothing; say what is left to do, in the
         # runbook's words (Stage 3 gate).

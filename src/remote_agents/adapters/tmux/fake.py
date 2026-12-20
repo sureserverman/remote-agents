@@ -11,6 +11,7 @@ from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.trust import TrustState
 from remote_agents.ports.terminal import (
+    PaneLook,
     PromptDelivery,
     PromptOutcome,
     PromptReason,
@@ -139,6 +140,14 @@ class FakeTerminal:
         observation = await self.inspect(session_id)
         return observation is not None and observation.live
 
+    async def pane_idle_after_turn(self, session_id: SessionId, turn_ended_at: datetime) -> bool:
+        del turn_ended_at
+        return await self.pane_idle(session_id)
+
+    async def pane_look(self, session_id: SessionId) -> PaneLook | None:
+        """As `pane_idle`, a live pane reads idle; its screen is empty, a fake drawing none."""
+        return PaneLook("idle", "") if await self.pane_idle(session_id) else None
+
     async def copy_attach(self, session_id: SessionId) -> str | None:
         """Follow the host, as the real adapter does — a fake that did not would model away
         the one thing DEC-039 changed about this command."""
@@ -215,7 +224,13 @@ class FakeTerminal:
         return TerminalObservation(session_id, live=False, preserved=False)
 
     async def graceful_stop(
-        self, session_id: SessionId, profile_id: ProfileId, *, only_if_idle: bool = False
+        self,
+        session_id: SessionId,
+        profile_id: ProfileId,
+        *,
+        only_if_idle: bool = False,
+        turn_ended_at: datetime | None = None,
+        answer_exit_tasks: bool = False,
     ) -> TerminalObservation:
         """End the fake process while retaining its inspectable session.
 
@@ -235,7 +250,7 @@ class FakeTerminal:
 
         This is the same reasoning `launch` records for recording them in the first place.
         """
-        del profile_id, only_if_idle
+        del profile_id, only_if_idle, turn_ended_at
         previous = self._observations.get(session_id)
         observation = TerminalObservation(
             session_id,

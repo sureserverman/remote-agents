@@ -272,6 +272,9 @@ def test_the_service_composition_runs_the_binding_pass_and_tells_the_owner(
     backend = bot_boundary(composition).backend
     assert isinstance(backend.unbound_watch, UnboundWatch)
     assert backend.sessions._request_binding is not None
+    # The owner's Stop, Force stop and Fresh cancel an open rollover first, through the same
+    # book the surfaces' rollover rows read (R10).
+    assert backend.sessions._cancel_rollover == backend.rollovers.cancel_for_owner
 
 
 async def test_the_permission_pass_is_wired_beside_the_binder(tmp_path, monkeypatch) -> None:

@@ -131,7 +131,7 @@ from remote_agents.application.session_views import (
     unnamed_projects,
     with_project_names,
 )
-from remote_agents.application.stops import dispatch_stop, resolve_stop
+from remote_agents.application.stops import ROLLOVER_CANCELLED, dispatch_stop, resolve_stop
 from remote_agents.application.thread_binding import unbound_notice
 from remote_agents.domain.conversations import ResolvedConversation
 from remote_agents.domain.models import (
@@ -2537,8 +2537,14 @@ class RemoteAgentsTui(App[AttachRequest | None]):
                     f"{_ACTION_LABELS[action]}: {record.display.rendered}"
                 )
             async with screen.awaiting(f"{_ACTION_LABELS[action]}…"):
-                outcome = await dispatch_stop(resolution, sessions=self._services.backend.sessions)
+                outcome = await dispatch_stop(
+                    resolution,
+                    sessions=self._services.backend.sessions,
+                    rollovers=self._services.backend.rollovers,
+                )
             failure = outcome.failure
+            # Said beside the result, whatever the stop did (R10, `ROLLOVER_CANCELLED`).
+            also = f" {ROLLOVER_CANCELLED}" if outcome.rollover_cancelled else ""
         except Exception as error:
             _LOG.exception("stop failed")
             # Move the cursor off the confirm button before reporting. A failed force
@@ -2570,7 +2576,8 @@ class RemoteAgentsTui(App[AttachRequest | None]):
                 # and agreeing about the failures while disagreeing about the successes is
                 # half of a shared vocabulary. Found by the Stage 2 gate evaluator.
                 screen.announce(
-                    f"{_ACTION_LABELS[action]}: the session has ended.", severity="information"
+                    f"{_ACTION_LABELS[action]}: the session has ended.{also}",
+                    severity="information",
                 )
             if failure is not None:
                 # After the re-read, not before it, for the reason `set_remote_control` gives:
@@ -2596,7 +2603,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
                     if action == FORCE or failure.ended
                     else f"{_ACTION_LABELS[action]} did not take effect."
                 )
-                screen.report_stop_result(f"{opening} {failure.summary}")
+                screen.report_stop_result(f"{opening} {failure.summary}{also}")
                 # The summary opens the notification too, rather than the remedy alone. A
                 # toast is read on its own and gone a few seconds later, so one that starts
                 # mid-explanation asks the owner to have been looking at the status line at

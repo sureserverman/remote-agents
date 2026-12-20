@@ -59,6 +59,14 @@ _TABLE: dict[Site, tuple[Kind, str]] = {
         "self._project_paths.get(record.project_id)",
     ): (Kind.PROJECT, "atomically snapshot the registered root; never answers a bound session cwd"),
     Site(
+        "application/services.py",
+        "SessionService._own_root",
+        "self._project_paths.get(project_id)",
+    ): (
+        Kind.PROJECT,
+        "whether a launch's requested folder is the registered root (R1); never a bound cwd",
+    ),
+    Site(
         "adapters/agents/catalogue.py",
         "unique_conversations",
         "project_paths.get(entry.summary.project_id)",

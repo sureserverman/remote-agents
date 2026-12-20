@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -258,6 +259,38 @@ class PromptReason(StrEnum):
     """tmux failed partway through; whether anything landed is unknown."""
 
 
+#: How much of a screen a reader keeps (R12): its last rows, and at most this many characters.
+PANE_EXCERPT_ROWS = 40
+PANE_EXCERPT_CHARS = 4000
+_SCREEN_ESCAPE = re.compile(
+    r"\x1b\[[0-?]*[ -/]*[@-~]"  # CSI, any parameters and final
+    r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"  # OSC, BEL- or ST-terminated
+    r"|\x1b[()*+-./][ -~]"  # charset designation
+    r"|\x1b[ -~]?"  # any other escape, and a lone ESC
+    r"|[\x00-\x08\x0b-\x1f\x7f-\x9f]"  # C0 and C1 controls but tab and newline
+)
+
+
+def screen_excerpt(capture: str) -> str:
+    """The last rows of a capture as a record may keep them: CSI and OSC sequences and any
+    other control character removed, trailing blanks and blank last rows dropped, at most
+    `PANE_EXCERPT_ROWS` rows and `PANE_EXCERPT_CHARS` characters (R12)."""
+    rows = [row.rstrip() for row in _SCREEN_ESCAPE.sub("", capture).splitlines()]
+    while rows and not rows[-1]:
+        rows.pop()
+    return "\n".join(rows[-PANE_EXCERPT_ROWS:])[-PANE_EXCERPT_CHARS:]
+
+
+@dataclass(frozen=True, slots=True)
+class PaneLook:
+    """What one look at a managed pane saw (R12): the state its screen classified as (`idle`,
+    `busy`, `composing`, `dialog`, `unknown`) and the screen itself, as `screen_excerpt` keeps
+    it. A look, never an act."""
+
+    state: str
+    screen: str
+
+
 @dataclass(frozen=True, slots=True)
 class PromptDelivery:
     """The outcome of one `send_prompt`, with its reason when it was not SENT."""
@@ -325,6 +358,17 @@ class TerminalPort(Protocol):
     async def answer_trust(self, session_id: SessionId) -> TrustAnswer: ...
     async def decline_trust(self, session_id: SessionId) -> TerminalObservation: ...
     async def pane_idle(self, session_id: SessionId) -> bool: ...
+    async def pane_idle_after_turn(self, session_id: SessionId, turn_ended_at: datetime) -> bool:
+        """`pane_idle`, once the agent's own Stop hook said its turn ended at `turn_ended_at`:
+        a screen read busy is idle unless a newer turn started since (R8). A dialog, a typed
+        draft (also under a busy line) or a screen nothing recognises is never idle, and a
+        provider whose hook is filed by folder and time (Codex) gets no say."""
+        ...
+
+    async def pane_look(self, session_id: SessionId) -> PaneLook | None:
+        """What `pane_idle` judged, with the screen it judged; None when there was no live pane
+        or no composer to read."""
+        ...
 
     async def shows_dialog(self, session_id: SessionId) -> bool | None: ...
 
@@ -337,7 +381,13 @@ class TerminalPort(Protocol):
         self, session_id: SessionId, profile_id: ProfileId
     ) -> TerminalObservation: ...
     async def graceful_stop(
-        self, session_id: SessionId, profile_id: ProfileId, *, only_if_idle: bool = False
+        self,
+        session_id: SessionId,
+        profile_id: ProfileId,
+        *,
+        only_if_idle: bool = False,
+        turn_ended_at: datetime | None = None,
+        answer_exit_tasks: bool = False,
     ) -> TerminalObservation: ...
     async def cleanup(self, session_id: SessionId) -> str: ...
     async def force_stop(self, session_id: SessionId) -> TerminalObservation: ...

@@ -26,7 +26,7 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.rollover import RolloverState
-from remote_agents.ports.handoff_envelopes import FAILURE_CODES
+from remote_agents.ports.handoff_envelopes import DESTINATION_FAILURE_CODES
 from remote_agents.ports.rollover_store import Rollover
 
 NOW = datetime(2026, 10, 5, 9, 0, tzinfo=UTC)
@@ -76,7 +76,7 @@ def _pass_failure_codes() -> set[str]:
         and _CODE.fullmatch(node.value.value)
     }
     domain = {domain_rollover.SUCCESSOR_UNKNOWN, domain_rollover.SUCCESSOR_FAILED}
-    return (own | domain | set(FAILURE_CODES)) - {"stop-unconfirmed"}
+    return (own | domain | set(DESTINATION_FAILURE_CODES)) - {"stop-unconfirmed"}
 
 
 #: Every code a STOP_FAILED row can carry: the pass's own two and every stop cause the services
@@ -119,9 +119,12 @@ def test_a_predecessor_that_was_gone_is_not_said_to_be_preserved() -> None:
 
 
 @pytest.mark.parametrize(
-    "code", ["not-typed", "successor-untrusted", "adoption-timeout", "branch-mismatch"]
+    "code",
+    ["not-typed", "successor-untrusted", "adoption-timeout", "branch-mismatch"]
+    + sorted(DESTINATION_FAILURE_CODES),
 )
 def test_a_failure_that_left_the_successor_open_says_so(code: str) -> None:
+    """Every code a successor's own `failed` can carry ends with that successor running (R6)."""
     text = rollover_message(
         _report(RolloverState.FAILED, code, successor=_record(4)), project_name="remote-agents"
     )

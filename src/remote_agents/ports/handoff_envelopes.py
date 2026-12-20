@@ -29,7 +29,9 @@ from typing import Protocol
 FAILURE_CODES = frozenset(
     {"id-mismatch", "no-ready", "cwd-mismatch", "branch-mismatch", "plan-missing"}
 )
-"""The closed set a `failed` envelope may name; anything else is not an envelope."""
+"""The v1 writer's own verify codes. A `failed` envelope of either version may name any of
+`DESTINATION_FAILURE_CODES` (R6): the writer's `fail` offers, and its refused `accept`
+publishes, every code in its FAILURE_CODES + handoff_v2.ERRORS whatever the version."""
 
 
 DESTINATION_FAILURE_CODES = FAILURE_CODES | frozenset(
@@ -83,7 +85,7 @@ class HandoffEnvelope:
     `plan` is the path the writer recorded, carried as an opaque string: nothing on this side
     opens or interprets it. It is None only on a `failed` envelope, whose writer may not have
     had a plan to name. `failure_code` is set exactly when `event` is FAILED, and is one of
-    `FAILURE_CODES`.
+    `DESTINATION_FAILURE_CODES`, at either version (R6).
     """
 
     event: HandoffEvent

@@ -1,4 +1,5 @@
-"""Opt-in live proof: "Rollover now" hands a real plan to a fresh session, on Claude and Codex.
+"""Opt-in live proof: "Rollover now" hands a real plan to a fresh session, on Claude, Codex and
+OpenCode.
 
 The master plan's gate runs this on a real host:
 
@@ -60,8 +61,9 @@ and the reconciler run on `serve`'s own loop functions (`_roll_over_periodically
   successor comes up trusted. With `REMOTE_AGENTS_LIVE_PROJECT_ROOT` set, the repository is made
   under that already-trusted root instead, and there is nothing to answer.
 
-**Owned state.** Both providers run with private HOME and a read-only host
-filesystem. Login credentials are mounted read-only; transcripts, folder trust,
+**Owned state.** Every provider runs with private HOME and a read-only host
+filesystem; for OpenCode the confinement wraps the whole test, as its paragraph below says.
+Login credentials are mounted read-only; transcripts, folder trust,
 activity and planning records stay in owned fixture storage. Missing credentials,
 provider support or explicit hook review remain BLOCKED. Fixture policy is
 independent of the normal profile, and no model/provider preference is selected.
@@ -76,6 +78,18 @@ The source filesystem and normal profile remain read-only. Owned daemon cleanup
 uses the retained-directory and pidfd helper even if a pane or test fails.
 Its panes share one daemon, as the owner's do, and the drill asserts that only one ever ran. The
 binding pass runs on `serve`'s own loop, so a fresh session is bound by the service's real line.
+
+**The OpenCode case** (`-k opencode`) runs the built OpenCode package of the checkout
+`RA_STAGED_PLANNING` names, the only plugin of a throwaway home beside the activity hook. It runs
+outside bwrap: the supervisor starts its own `opencode serve` and checks the process it launched
+answers with its own pid, which a PID namespace hides. So the test runs itself again inside
+bwrap with the host read-only and no PID namespace, only its own scratch root writable: the
+supervisor, its tmux and every OpenCode it starts share that confinement, and the server is the
+process the supervisor launched. The inner run first proves the owner's home is not writable.
+The login is copied, one provider's entry, into that home and deleted afterwards
+(rollover-root-causes Sub-plan 5 OD-3), and the model is ollama-cloud/deepseek-v4.1-flash
+(OD-2). The service's settings keep OpenCode's shared
+service off, so each session runs on a private server that carries its identity (DEC-163).
 
 **The binding cases** (`-k "each_preset or mangled"`) spend no model turn. They launch through the
 service under each permission preset, with the whole operator home under `~/.cache`, because the
@@ -116,7 +130,15 @@ from agent_panes import answer_hook_review
 from codex_home import managed_daemons, retire_codex_home, short_codex_home
 from cross_project_writer import WriterJourney
 from native_checks import NativeChecks
-from native_isolation import claude_command, codex_command, owner_codex_login, sharing_daemon
+from native_isolation import (
+    claude_command,
+    codex_command,
+    copy_opencode_login,
+    drop_opencode_login,
+    owner_codex_login,
+    owner_opencode_login,
+    sharing_daemon,
+)
 from owner_channels import channels_over
 
 from remote_agents.adapters.agents import codex as codex_provider
@@ -126,6 +148,7 @@ from remote_agents.adapters.agents.codex.thread_settings import CodexThreadPermi
 from remote_agents.adapters.agents.protocols import JsonRpcProcess
 from remote_agents.adapters.agents.registry import (
     adopt_templates,
+    install_agent_hooks,
     profiles_that_roll_over,
     provider_descriptors,
 )
@@ -635,6 +658,293 @@ async def test_rollover_now_hands_a_real_plan_to_a_fresh_codex_session(
                 for made in (repo_parent, tmux_directory):
                     if made is not None:
                         shutil.rmtree(made, ignore_errors=True)
+
+
+#: OD-2 of rollover-root-causes Sub-plan 5: the model the live OpenCode rollover runs on.
+_OPENCODE_MODEL = "ollama-cloud/deepseek-v4.1-flash"
+
+
+def _opencode_prerequisites(config: pytest.Config) -> tuple[Path, Path]:
+    """The real `opencode` 2.x and the built OpenCode package, or a failure naming the gap."""
+    if not _opted_in(config):
+        pytest.skip("BLOCKED: native acceptance was not requested")
+    for needed in ("tmux", "git"):
+        if shutil.which(needed) is None:
+            _blocked(f"executable_missing: {needed}")
+    opencode = _resolve_profile_executable("opencode", Path.home())
+    if opencode is None:
+        _blocked("executable_missing: opencode")
+    # In a throwaway home: OpenCode writes its log under HOME even for --version, and the
+    # owner's home is read-only in the confined run.
+    with tempfile.TemporaryDirectory(prefix="ra-ocv-") as scratch:
+        version = subprocess.run(
+            [str(opencode), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+            env={
+                **os.environ,
+                "HOME": scratch,
+                "XDG_DATA_HOME": f"{scratch}/data",
+                "XDG_STATE_HOME": f"{scratch}/state",
+                "XDG_CACHE_HOME": f"{scratch}/cache",
+                "XDG_CONFIG_HOME": f"{scratch}/config",
+            },
+        ).stdout.strip()
+    if not version.startswith("opencode v2."):
+        _blocked(f"OpenCode 2.x is needed for a private server per session, not {version!r}")
+    if not owner_opencode_login().is_file():
+        _blocked("OpenCode is not logged in")
+    checkout = os.environ.get("RA_STAGED_PLANNING")
+    package = Path(checkout or "") / "packages" / "opencode"
+    writer = package / "skills" / "executing-plans" / "scripts" / "handoff_v2.py"
+    if not checkout or not writer.is_file():
+        _blocked("RA_STAGED_PLANNING must name a checkout with the built OpenCode package")
+    return opencode, package.resolve()
+
+
+def _isolated_opencode_home(
+    root: Path, repo: Path, opencode: Path, package: Path
+) -> tuple[ProductionPaths, Path]:
+    """`_isolated_home` for OpenCode: XDG homes under `root` holding the package and the
+    activity hook, the shared service off, and one provider's login copied (OD-3).
+
+    Returns the paths and the copied login, which the caller deletes."""
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    config_home, data_home = root / ".config", root / ".local" / "share"
+    state_home = root / ".local" / "state"
+    paths = _isolated_home(
+        root,
+        repo,
+        {
+            # HOME too: OpenCode also reads skills from `~/.claude` and `~/.agents`, and the
+            # owner's would load beside the package under test.
+            "opencode": f"HOME={shlex.quote(str(root))} "
+            f"XDG_CONFIG_HOME={shlex.quote(str(config_home))} "
+            f"XDG_DATA_HOME={shlex.quote(str(data_home))} "
+            f"XDG_STATE_HOME={shlex.quote(str(state_home))} "
+            f'PATH={shlex.quote(str(root / ".local" / "bin"))}:"$PATH" '
+            f'exec {shlex.quote(str(opencode))} "$@"',
+            "remote-agents": f'exec {shlex.quote(sys.executable)} -m remote_agents "$@"',
+        },
+    )
+    settings = config_home / "opencode" / "opencode.json"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(
+        json.dumps(
+            {
+                "$schema": "https://opencode.ai/config.json",
+                "model": _OPENCODE_MODEL,
+                # No one answers an ask in this run; a web fetch is never the plan's work.
+                "permission": {"*": "allow", "webfetch": "deny"},
+                "plugin": [str(package)],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    # Read by the service at `paths.home`: off, so every session gets a private server.
+    (settings.parent / "service.json").write_text('{"disabled":true}', encoding="utf-8")
+    install_agent_hooks(
+        settings,
+        executable=Path(sys.executable),
+        activity_directory=paths.activity_directory,
+        provider="opencode",
+    )
+    plugins = json.loads(settings.read_text(encoding="utf-8"))["plugin"]
+    assert str(package) in plugins and len(plugins) == 2, plugins
+    # The planning skills' portfolio files under the wrapper's HOME, as the Codex case writes.
+    vault = repo.parent / "vault"
+    (vault / "Portfolio").mkdir(parents=True)
+    (root / ".claude").mkdir()
+    (root / ".claude" / "portfolio-config.yaml").write_text(
+        f"version: 1\nvault_dir: {json.dumps(str(vault))}\n", encoding="utf-8"
+    )
+    (root / ".claude" / "projects-registry.yaml").write_text(
+        "version: 1\nprojects: []\n", encoding="utf-8"
+    )
+    return paths, copy_opencode_login(data_home, _OPENCODE_MODEL.split("/", 1)[0])
+
+
+def _stop_processes_under(home: Path, seconds: float = 10.0, *, prefix: bool = False) -> list[int]:
+    """Stop every process whose environment names `home` as HOME -- the OpenCode servers this
+    run's wrapper started, which outlive their panes -- and answer the ones left. With
+    `prefix`, a HOME anywhere under `home` counts too."""
+    mark = f"\0HOME={home}".encode() + (b"/" if prefix else b"\0")
+
+    def ours() -> list[int]:
+        found = []
+        for name in filter(str.isdigit, os.listdir("/proc")):
+            if int(name) == os.getpid():
+                continue
+            with contextlib.suppress(OSError):
+                if mark in b"\0" + Path(f"/proc/{name}/environ").read_bytes():
+                    found.append(int(name))
+        return found
+
+    for pid in ours():
+        with contextlib.suppress(OSError):
+            os.kill(pid, 15)
+    deadline = time.monotonic() + seconds
+    while (left := ours()) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    for pid in left:
+        with contextlib.suppress(OSError):
+            os.kill(pid, 9)
+    return ours()
+
+
+@pytest.mark.live_acceptance
+async def test_opencode_rollover_live(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BL-123 for OpenCode: the same drive, on a real `opencode` 2.x (module docstring)."""
+    opencode, package = _opencode_prerequisites(request.config)
+    if os.environ.get(_CONFINED) != "1":
+        _run_confined(request)
+        return
+    _assert_confined()
+    scratch = os.environ["TMPDIR"]
+    login = owner_opencode_login()
+    tmux_directory: Path | None = None
+    repo_parent: Path | None = None
+    home: Path | None = None
+    copied: Path | None = None
+    connection = None
+    periodic: list[asyncio.Task] = []
+    owners_before = _owner_fingerprint()
+    login_before = _stat(login)
+    try:
+        tmux_directory = Path(tempfile.mkdtemp(prefix="ra-roll-", dir=scratch))
+        monkeypatch.setenv("TMUX_TMPDIR", str(tmux_directory))
+        socket = tmux_directory / f"tmux-{os.getuid()}" / "remote-agents"
+        repo_parent = Path(tempfile.mkdtemp(prefix="ra-roc-", dir=scratch))
+        repo = _fixture_repository(repo_parent)
+        home = tmp_path / "home"
+        paths, copied = _isolated_opencode_home(home, repo, opencode, package)
+        config = load_config(paths.config_path)
+        connection = open_database(paths.database_path, migrations=MIGRATIONS)
+        harness = _compose(config, connection, paths)
+        await _drive(
+            harness,
+            repo,
+            periodic,
+            ProfileId("opencode"),
+            "run the executing-plans skill on",
+            socket,
+        )
+        assert _owner_fingerprint() == owners_before, (
+            "the run changed the owner's project registry, Portfolio roll-ups or root reports"
+        )
+    finally:
+        try:
+            for task in periodic:
+                task.cancel()
+            await asyncio.gather(*periodic, return_exceptions=True)
+            if tmux_directory is not None:
+                _kill_server(tmux_directory / f"tmux-{os.getuid()}" / "remote-agents")
+            if connection is not None:
+                connection.close()
+        finally:
+            try:
+                # Before the copy goes: nothing of this run may still be able to write it.
+                left = [] if home is None else _stop_processes_under(home)
+                assert not left, f"processes of the throwaway home outlived the run: {left}"
+            finally:
+                try:
+                    if copied is not None:
+                        drop_opencode_login(copied)
+                        assert not copied.exists(), "the copied OpenCode login is still there"
+                    assert _stat(login) == login_before, (
+                        "the owner's OpenCode login changed during the run, by this run or the "
+                        "owner's own OpenCode"
+                    )
+                finally:
+                    for made in (repo_parent, tmux_directory):
+                        if made is not None:
+                            shutil.rmtree(made, ignore_errors=True)
+
+
+#: Set in the inner run of `test_opencode_rollover_live`, which `_run_confined` starts.
+_CONFINED = "RA_OPENCODE_LIVE_CONFINED"
+
+
+def _run_confined(request: pytest.FixtureRequest) -> None:
+    """Run this test again inside bwrap: the host read-only, only a private scratch root
+    writable, and no PID namespace, so the supervisor's own `opencode serve` is the process it
+    launched and answers with that pid. A model in this run can write nothing of the owner's,
+    as in the Claude and Codex cases. What the inner run leaves is stopped here, by its root."""
+    bwrap = shutil.which("bwrap")
+    if bwrap is None:
+        _blocked("read-only confinement of the OpenCode run requires Linux bwrap")
+    root = Path(tempfile.mkdtemp(prefix="ra-ocl-", dir="/tmp")).resolve()
+    (root / "tmp").mkdir(mode=0o700)
+    command = [
+        bwrap,
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--bind",
+        str(root),
+        str(root),
+        "--setenv",
+        "TMPDIR",
+        str(root / "tmp"),
+        "--setenv",
+        _CONFINED,
+        "1",
+        "--setenv",
+        "PYTHONDONTWRITEBYTECODE",
+        "1",
+        "--die-with-parent",
+        "--",
+        sys.executable,
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "--basetemp",
+        str(root / "pytest"),
+        "-m",
+        "live_acceptance",
+        request.node.nodeid,
+    ]
+    try:
+        run = subprocess.run(
+            command,
+            cwd=request.config.rootpath,
+            capture_output=True,
+            text=True,
+            timeout=1500,
+            check=False,
+        )
+    finally:
+        for socket in root.glob("tmp/*/tmux-*/remote-agents"):
+            _kill_server(socket)
+        left = _stop_processes_under(root, prefix=True)
+        shutil.rmtree(root, ignore_errors=True)
+    assert not left, f"processes of the confined run outlived it: {left}"
+    assert run.returncode == 0, (
+        "the confined OpenCode run failed:\n" + run.stdout[-12000:] + run.stderr[-4000:]
+    )
+
+
+def _assert_confined() -> None:
+    """The inner run proves its confinement before it spends a model turn."""
+    try:
+        made = tempfile.mkstemp(dir=Path.home())
+    except OSError:
+        return
+    os.close(made[0])
+    os.unlink(made[1])
+    pytest.fail("the OpenCode run is not confined: the owner's home is writable", pytrace=False)
 
 
 def _kill_server(socket: Path) -> None:

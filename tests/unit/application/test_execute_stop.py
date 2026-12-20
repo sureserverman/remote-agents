@@ -525,3 +525,72 @@ def test_no_adapter_builds_a_stop_command_of_its_own() -> None:
         if found
     }
     assert offenders == {}
+
+
+# R10: a Stop or Force stop ends the session's open rollover first, and says so ------------
+
+
+class _Rollovers:
+    def __init__(self, *, open_one: bool) -> None:
+        self.open_one = open_one
+        self.asked: list[tuple[SessionId, str]] = []
+
+    async def cancel_for_owner(self, session_id, why: str) -> bool:
+        self.asked.append((session_id, why))
+        return self.open_one
+
+
+@pytest.mark.parametrize(
+    ("action", "result", "kind"),
+    [
+        ("graceful", a_stop_that_did_not_take(GRACEFUL_TIMEOUT), "graceful"),
+        ("force", a_force_stop_that_found_nothing(), "force"),
+        ("graceful", a_clean_stop(), "graceful"),
+    ],
+    ids=["a Stop that did not take", "a Force stop that found nothing", "a Stop that worked"],
+)
+async def test_R10_the_rollover_is_cancelled_before_the_command_and_said_whatever_it_did(
+    action: str, result, kind: str
+) -> None:
+    """Cancelled first, so the pass never meets a stopped predecessor under an open rollover;
+    a stop that then did not take still reports it, because the rollover is gone either way."""
+    rollovers = _Rollovers(open_one=True)
+    use_case = _UseCase(**{kind: result})
+    order: list[str] = []
+    real = rollovers.cancel_for_owner
+
+    async def cancel(session_id, why):
+        order.append("cancel")
+        return await real(session_id, why)
+
+    rollovers.cancel_for_owner = cancel  # type: ignore[method-assign]
+    sent = getattr(use_case, f"{kind}_stop" if kind == "force" else "graceful_stop")
+
+    async def command(cmd):
+        order.append("command")
+        return await sent(cmd)
+
+    setattr(use_case, "force_stop" if kind == "force" else "graceful_stop", command)
+
+    outcome = await execute_stop(
+        action, SESSION, sessions=use_case, read_record=_Reader(a_record()), rollovers=rollovers
+    )
+
+    assert order == ["cancel", "command"]
+    assert rollovers.asked == [(SESSION, "owner stopped the session")]
+    assert outcome.rollover_cancelled is True
+
+
+async def test_R10_no_open_rollover_says_nothing() -> None:
+    rollovers = _Rollovers(open_one=False)
+
+    stopped = await execute_stop(
+        "graceful",
+        SESSION,
+        sessions=_UseCase(),
+        read_record=_Reader(a_record()),
+        rollovers=rollovers,
+    )
+
+    assert stopped.rollover_cancelled is False
+    assert len(rollovers.asked) == 1

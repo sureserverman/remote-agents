@@ -50,7 +50,9 @@ class InMemoryStore:
     async def list(self) -> tuple[SessionRecord, ...]:
         return tuple(self.records.values())
 
-    async def record_event(self, session_id: SessionId, event: LifecycleEvent) -> SessionRecord:
+    async def record_event(
+        self, session_id: SessionId, event: LifecycleEvent, *, error_code: str | None = None
+    ) -> SessionRecord:
         # `replace` rather than a positional rebuild: this fake used to reconstruct the record
         # from its first six fields and silently drop every later one, which is the same
         # defect Task 4.1 closed in the real store. A fake that loses a field the store keeps

@@ -74,6 +74,7 @@ from remote_agents.application.session_actions import (
     NOTE_ROLLOVER,
     RECONNECT_LABEL,
     REMOTE_CONTROL_LABELS,
+    RETRY_ROLLOVER,
     ROLLOVER,
     ROLLOVER_ACTION_LABELS,
     InterruptOutcome,
@@ -123,7 +124,7 @@ from remote_agents.application.session_views import (
     usage_lines,
     with_token,
 )
-from remote_agents.application.stops import execute_stop
+from remote_agents.application.stops import ROLLOVER_CANCELLED, execute_stop
 from remote_agents.domain.models import (
     OrphanProvenance,
     ProfileId,
@@ -296,13 +297,14 @@ _ROLLOVER_CALLBACKS: dict[str, str] = {
     ROLLOVER: "session.rollover",
     NOTE_ROLLOVER: "session.rollover.note",
     CANCEL_ROLLOVER: "session.rollover.cancel",
+    RETRY_ROLLOVER: "session.rollover.retry",
 }
 """The press each shared rollover action rides on (DEC-046). Under `session.` so the marker
 stays on the sessions tab, as every other press about one session does."""
 
 _ROLLOVER_OF_CALLBACK = {callback: action for action, callback in _ROLLOVER_CALLBACKS.items()}
 
-_ROLLOVER_MUTATIONS = frozenset({ROLLOVER, NOTE_ROLLOVER})
+_ROLLOVER_MUTATIONS = frozenset({ROLLOVER, NOTE_ROLLOVER, RETRY_ROLLOVER})
 """The rollover presses claimed once: each writes a request that later types, launches and
 stops sessions unattended. A cancel is not, for `session.unqueue`'s reason."""
 
@@ -2674,6 +2676,7 @@ class SessionScreens(ScreenActions):
             sessions=self.backend.sessions,
             read_record=lambda: self._record(str(request.session_id)),
             profile_id=request.profile_id,
+            rollovers=self.backend.rollovers,
         )
         if not outcome.dispatched:
             # Lands on the list like every other outcome. Covers all three halves of the
@@ -2693,7 +2696,12 @@ class SessionScreens(ScreenActions):
         # adapter-internal action name, and the outcome is reported in the domain's terms.
         # The record is the one `execute_stop` re-read, not a second read of the store.
         return _reply_arguments(
-            await self._stop_outcome_landing(request.action, outcome.record, outcome.failure)
+            await self._stop_outcome_landing(
+                request.action,
+                outcome.record,
+                outcome.failure,
+                also=f"\n{ROLLOVER_CANCELLED}" if outcome.rollover_cancelled else "",
+            )
         )
 
     async def _force_confirm_reply(self, token: str, message_id: int) -> RenderedMessage:
@@ -2768,7 +2776,12 @@ class SessionScreens(ScreenActions):
         )
 
     async def _stop_outcome_landing(
-        self, action: str, record: SessionRecord, failure: StopFailure | None = None
+        self,
+        action: str,
+        record: SessionRecord,
+        failure: StopFailure | None = None,
+        *,
+        also: str = "",
     ) -> RenderedMessage:
         """Report what the session actually did, named, as the lead line of the session list.
 
@@ -2824,7 +2837,7 @@ class SessionScreens(ScreenActions):
             # are about to land on. That is what replaced the "Open session" button this
             # branch used to carry: a list they can act from beats a screen about one session
             # they then have to leave.
-            return await self._sessions_reply(notice=f"{subject} is still running\n{said}")
+            return await self._sessions_reply(notice=f"{subject} is still running\n{said}{also}")
         if failure is not None:
             # The session has left the list and the stop still had something to report. Two
             # producers reach here and the wording has to be true of both, which is why it says
@@ -2848,7 +2861,7 @@ class SessionScreens(ScreenActions):
             # being shared. The `endings` table below keeps "Force stopped X" for the case where
             # a pane was actually found and killed, which is the only case that may claim it.
             return await self._sessions_reply(
-                notice=f"{subject} is no longer listed\n{failure.summary} {failure.remedy}"
+                notice=(f"{subject} is no longer listed\n{failure.summary} {failure.remedy}{also}")
             )
         endings = {
             "graceful": (
@@ -2859,7 +2872,7 @@ class SessionScreens(ScreenActions):
             "cleanup": f"Cleaned up {subject}\nThe session has ended and its pane is gone.",
             "force": f"Force stopped {subject}\nThe session has ended.",
         }
-        return await self._sessions_reply(notice=endings[action])
+        return await self._sessions_reply(notice=endings[action] + also)
 
     async def reply_for(
         self, action: str, entity_id: str, token: str, message_id: int
