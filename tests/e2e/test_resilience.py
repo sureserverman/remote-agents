@@ -345,7 +345,9 @@ class InMemoryStore:
     async def list(self) -> tuple[SessionRecord, ...]:
         return tuple(self.records.values())
 
-    async def record_event(self, session_id: SessionId, event) -> SessionRecord:
+    async def record_event(
+        self, session_id: SessionId, event, *, error_code: str | None = None
+    ) -> SessionRecord:
         from remote_agents.domain.state_machine import transition
 
         # `replace` rather than a positional rebuild — see the twin in test_reconcile.py: the

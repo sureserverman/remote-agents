@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
@@ -105,6 +106,15 @@ class GracefulStopCommand:
     only_if_idle: bool = False
     """Send the exit keys only onto an idle composer, never interrupting a turn -- the
     rollover's stop (DEC-115). An owner's stop leaves it off: it has to reach a running turn."""
+    turn_ended_at: datetime | None = None
+    """With `only_if_idle`: when the agent's own Stop hook said its turn ended after `ready`
+    (R8). A screen read busy then decides nothing; a dialog, a draft (also under a busy line),
+    an unread screen or a newer turn's marker still keeps the keys back, and a provider whose
+    hook is filed by folder and time (Codex) is judged by its screen alone."""
+    answer_exit_tasks: bool = False
+    """A workflow rollover's stop of an accepted predecessor: an exit that asks about background
+    work still running is answered by ending it (R9). Never a note rollover's stop, an owner's
+    Stop or Fresh, whose background work may be the owner's."""
 
 
 @dataclass(frozen=True, slots=True)

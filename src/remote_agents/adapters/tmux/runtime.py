@@ -22,6 +22,7 @@ from remote_agents.adapters.tmux.composer import (
     composer_draft,
     dialog_on_screen,
     enter_refusal,
+    idle_by_agent_word,
     in_shell_mode,
     marker_is_young,
     owner_dialog,
@@ -72,7 +73,7 @@ from remote_agents.ports.agent_server import AgentServerAddress, AgentServers, S
 from remote_agents.ports.hook_review import HookAnswer, HookReview
 from remote_agents.ports.private_directory import open_private_directory
 from remote_agents.ports.prompt_rules import pre_paste_refusal, prompt_text, text_refusal
-from remote_agents.ports.provider_descriptor import ProviderDescriptor, TrustDialog
+from remote_agents.ports.provider_descriptor import ExitTasks, ProviderDescriptor, TrustDialog
 from remote_agents.ports.terminal import (
     AGENT_ASKING,
     COMPOSER_HOLDS_TEXT,
@@ -90,6 +91,7 @@ from remote_agents.ports.terminal import (
     TURN_RUNNING,
     UNKNOWN_SESSION,
     WORKTREE_REMOVED,
+    PaneLook,
     PromptDelivery,
     PromptOutcome,
     PromptReason,
@@ -99,6 +101,7 @@ from remote_agents.ports.terminal import (
     TerminalObservation,
     TerminalTargetMissing,
     TrustAnswer,
+    screen_excerpt,
 )
 from remote_agents.ports.turn_markers import ConversationMarks, StartedMarks, TurnMarkers
 
@@ -137,6 +140,9 @@ _REMOTE_CONTROL_REFUSAL_FOR: dict[PaneState, RemoteControlRefusal] = {
 # to think. Shorter than every remote-control wait above because nothing is being started --
 # a keypress is being acknowledged.
 _TRUST_ANSWER_WAIT_SECONDS = 1
+_EXIT_TASKS_LOOK_SECONDS = 0.25
+"""How often a rollover's stop looks for the exit's background-work question (R9) while it
+waits for the pane to end: a capture each time, so not on every 10 ms poll."""
 # How long a declined agent is given to exit on its own before its pane is killed. Longer than
 # the answer wait above because this one is waiting for a *process* to finish, not for a pump
 # to repaint -- an agent told "no" runs its own shutdown. Bounded because the owner asked for
@@ -1050,9 +1056,20 @@ class TmuxTerminal:
             return None
 
     async def graceful_stop(
-        self, session_id: SessionId, profile_id: ProfileId, *, only_if_idle: bool = False
+        self,
+        session_id: SessionId,
+        profile_id: ProfileId,
+        *,
+        only_if_idle: bool = False,
+        turn_ended_at: datetime | None = None,
+        answer_exit_tasks: bool = False,
     ) -> TerminalObservation:
         """Send a known profile sequence only after rechecking current trusted ownership.
+
+        **`answer_exit_tasks` is the rollover's stop of an accepted predecessor (R9)**: when
+        the exit asks what to do with background work still running (`ExitTasks`), the keys
+        that end it go once, under the key lock, onto a screen still showing that exact
+        question. Any other screen, and every owner's stop, is left as it is.
 
         **`only_if_idle` is the rollover's stop (DEC-115)**: the keys go only onto an idle
         composer, judged under the key lock they are sent under, and a running turn is never
@@ -1160,7 +1177,13 @@ class TmuxTerminal:
             # Judged inside the hold the keys are sent under, so no turn can start between the
             # look and the first key.
             assert descriptor is not None
-            return self._judged(session_id, capture, descriptor, title) is PaneState.IDLE
+            # Read before `_judged`, which may end a marker the screen outlived: a newer
+            # prompt's marker is evidence the agent's word must meet.
+            started = self._turn_started(session_id)
+            state = self._judged(session_id, capture, descriptor, title)
+            # The agent's own word that its turn ended, after `ready` (R8): the screen then
+            # vetoes a dialog, a draft or an unread screen, and a newer turn's marker.
+            return idle_by_agent_word(capture, descriptor, state, turn_ended_at, started)
 
         # One send, whichever stop: the owner's takes any screen its keys cannot misfire on,
         # the rollover's an idle composer alone.
@@ -1217,13 +1240,47 @@ class TmuxTerminal:
                 preserved=False,
                 detail=AGENT_ASKING if asking else COMPOSER_HOLDS_TEXT,
             )
-        deadline = asyncio.get_running_loop().time() + self._startup_timeout
-        while asyncio.get_running_loop().time() < deadline:
+        exit_tasks = (
+            descriptor.composer.exit_tasks
+            if answer_exit_tasks and descriptor is not None and descriptor.composer is not None
+            else None
+        )
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._startup_timeout
+        look_at = loop.time()
+        while loop.time() < deadline:
             observation = await self.inspect(session_id)
             if observation is not None and observation.preserved:
                 return observation
+            if exit_tasks is not None and loop.time() >= look_at:
+                look_at = loop.time() + _EXIT_TASKS_LOOK_SECONDS
+                if await self._answered_exit_tasks(session_id, exit_tasks):
+                    exit_tasks = None
             await asyncio.sleep(0.01)
         return TerminalObservation(session_id, live=True, preserved=False, detail=GRACEFUL_TIMEOUT)
+
+    async def _answered_exit_tasks(self, session_id: SessionId, exit_tasks: ExitTasks) -> bool:
+        """Answer the exit's background-work question if the screen shows it (R9): True once
+        the keys went, False while it is not (yet) drawn. The question is matched again under
+        the key lock the answer is sent under, so a screen that changed in between gets none."""
+        question = re.compile(exit_tasks.dialog, re.MULTILINE)
+
+        def asking(capture: str) -> bool:
+            # Read as the key lock's styled capture gives it: escapes out, and each row's
+            # trailing padding with them (`stop_sequence/claude_exit_dialog_styled.txt`).
+            rows = (row.rstrip() for row in _plain(capture).split("\n"))
+            return question.search("\n".join(rows)) is not None
+
+        try:
+            if not asking(await self._gateway.capture(session_id)):
+                return False
+            refused = await self._gateway.send_keys_when(
+                session_id, exit_tasks.keys, asking, between=asking
+            )
+        except (TerminalTargetMissing, RuntimeError, KeysInterrupted, KeysBusy):
+            # The pane went, or the keys could not go: the wait reads which.
+            return False
+        return refused is None
 
     async def _confirmed_exit(
         self,
@@ -1242,6 +1299,10 @@ class TmuxTerminal:
         stop sends anything else: a running turn is not interrupted for it, because the key was
         never measured mid-turn, and a draft or dialog is the owner's. A refusal says which,
         so the owner's next step is plain: wait for the turn, or deal with the screen.
+
+        The agent's word that its turn ended (`turn_ended_at`, R8) is not read here: this stop
+        still needs a composer the screen reads idle. No such profile rolls over today (none
+        names an adopt template), so the rollover's stop never comes this way.
         """
         assert descriptor.composer is not None and descriptor.composer.exit_confirm is not None
         notice = re.compile(descriptor.composer.exit_confirm, re.MULTILINE)
@@ -1478,23 +1539,58 @@ class TmuxTerminal:
         stale one only under the key lock a send holds). False on any doubt -- no live pane, a
         profile with no composer to read, a screen nothing recognises (UNKNOWN is never idle).
         """
+        looked = await self._look(session_id)
+        return looked is not None and looked[0] is PaneState.IDLE
+
+    async def pane_idle_after_turn(self, session_id: SessionId, turn_ended_at: datetime) -> bool:
+        """`pane_idle`, once the agent's own Stop hook said its turn ended (R8): a screen read
+        busy is idle unless a turn marker started after that end, its composer holds a draft,
+        or the provider's hook does not name its session exactly (`idle_by_agent_word`). Same
+        look, same doubts: no live pane, no composer, a dialog or an unread screen is never
+        idle."""
+        looked = await self._look(session_id)
+        if looked is None:
+            return False
+        state, capture, descriptor = looked
+        return idle_by_agent_word(
+            capture, descriptor, state, turn_ended_at, self._turn_started(session_id)
+        )
+
+    def _turn_started(self, session_id: SessionId) -> datetime | None:
+        """When the session's running turn started, as its hook marked it; None without one."""
+        return (
+            None if self._turn_markers is None else self._turn_markers.started_at(str(session_id))
+        )
+
+    async def pane_look(self, session_id: SessionId) -> PaneLook | None:
+        """What `pane_idle` judged, and the screen it judged, unstyled and bounded (R12)."""
+        looked = await self._look(session_id)
+        if looked is None:
+            return None
+        state, capture, _descriptor = looked
+        return PaneLook(state.value, screen_excerpt(capture))
+
+    async def _look(
+        self, session_id: SessionId
+    ) -> tuple[PaneState, str, ProviderDescriptor] | None:
+        """One classified capture of a managed pane, or None for no live pane, no composer to
+        read, or a pane that went (or tmux failed) between the listing and the look."""
         observation = await self.inspect(session_id)
         if observation is None or not observation.live:
-            return False
+            return None
         descriptor = await self._screens(session_id, observation.profile_id)
         if descriptor is None or descriptor.composer is None:
-            return False
+            return None
         try:
             title = (await self._gateway.pane_title(session_id)).rstrip("\n")
             capture = await self._gateway.capture(session_id, styled=True)
         except (TerminalTargetMissing, RuntimeError):
-            # The pane went between the listing and the look, or tmux failed: not idle.
-            return False
+            return None
         started = (
             None if self._turn_markers is None else self._turn_markers.started_at(str(session_id))
         )
         state = classify(capture, descriptor, title, turn_started_at=started, now=datetime.now(UTC))
-        return state is PaneState.IDLE
+        return state, capture, descriptor
 
     async def send_prompt(self, session_id: SessionId, text: str) -> PromptDelivery:
         """Type an owner's message into one managed pane, only if it is sitting idle (DEC-099).
@@ -1541,6 +1637,7 @@ class TmuxTerminal:
                 may_paste=may_paste,
                 may_enter=lambda capture: enter_refusal(capture, descriptor, text) is None,
                 settle=self._waits.prompt_settle,
+                submitted=lambda capture: composer_draft(capture, descriptor) == "",
             )
         except TerminalTargetMissing:
             return PromptDelivery(PromptOutcome.REFUSED, PromptReason.NOT_RUNNING)

@@ -311,3 +311,42 @@ async def test_a_finished_turn_since_counts_only_reported_completions_at_or_afte
     whole_second = datetime(2026, 11, 20, 9, 1, tzinfo=UTC)  # stored with no fraction
     await store.append(AgentActivity("s1", ActivityKind.COMPLETED, "after", whole_second))
     assert await store.finished_turn_since("s1", typed)
+
+
+async def test_R8_the_newest_finished_turn_is_the_agent_s_own_and_newest_by_insertion(
+    store,
+) -> None:
+    """The rollover's idle look (R8): when the predecessor's agent last reported a finished
+    turn. Only its own `REPORTED` `COMPLETED` rows count; a guess, another kind or another
+    session's row says nothing about this turn."""
+    from datetime import UTC, datetime, timedelta
+
+    from remote_agents.ports.agent_activity import (
+        ActivityConfidence,
+        ActivityKind,
+        AgentActivity,
+    )
+
+    ended = datetime(2026, 12, 4, 12, 23, 35, tzinfo=UTC)
+    assert await store.newest_finished_turn("s1") is None
+    await store.append(
+        AgentActivity("s1", ActivityKind.COMPLETED, "earlier", ended - timedelta(minutes=8))
+    )
+    await store.append(AgentActivity("s1", ActivityKind.COMPLETED, "the end", ended))
+    await store.append(
+        AgentActivity(
+            "s1",
+            ActivityKind.COMPLETED,
+            "a guess",
+            ended + timedelta(minutes=1),
+            confidence=ActivityConfidence.INFERRED,
+        )
+    )
+    await store.append(
+        AgentActivity("s1", ActivityKind.NEEDS_ANSWER, "a question", ended + timedelta(minutes=2))
+    )
+    await store.append(
+        AgentActivity("s2", ActivityKind.COMPLETED, "another session", ended + timedelta(minutes=3))
+    )
+
+    assert await store.newest_finished_turn("s1") == ended

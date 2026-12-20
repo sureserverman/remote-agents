@@ -82,7 +82,7 @@ qualification remains an independent final gate.
 
 - **Entry:** `RolloverPass.run_once`, composed by `build_rollover_pass`; an owner's
   **Rollover now** request or a supported writer's ready envelope.
-- **Preconditions:** A running managed Claude/Codex predecessor, an enabled rollover
+- **Preconditions:** A running managed Claude/Codex/OpenCode predecessor, an enabled rollover
   setting, and a supported `planning-handoff` envelope. A Codex writer needs an exact
   independently recorded conversation binding; folder/time guesses, hook marks alone,
   reported roots and a shared daemon's inherited starter identity cannot establish it.
@@ -90,34 +90,101 @@ qualification remains an independent final gate.
 - **Steps:**
   1. Read v1 or negotiated v2. For v2, validate source identity and explicit destination
      root, branch, plan and task locator. External records directories do not select the
-     execution project. Resolve one registered project or its recorded worktree.
+     execution project. Resolve one registered project or its recorded worktree, else a
+     git worktree its repository's own `worktree list` names (a plan's worktree that no
+     session made); a `.git` file alone never makes a folder a worktree. A v1
+     root that one registered project owns this way (its root, a recorded worktree or
+     a listed git worktree) is that project's, also when the predecessor belongs to
+     another; a root several projects own stays the predecessor's when it is one of
+     them, else refuses `ambiguous-destination`; any other v1 root stays the
+     predecessor's project.
   2. Freeze source/destination roots and project identities, target branch/plan/locator
      and inherited preset before launch. Keep that request channel and target on retry;
      later registry edits or writer reports cannot redirect the transaction.
   3. Revalidate the frozen target. Removed, changed, unregistered or ambiguous roots and
      branch mismatches receive named refusals while the predecessor remains intact.
+     In another root than the source's, a frozen branch with no local ref there yet
+     passes when git could create it (a valid name colliding with no `a`/`a/b` ref):
+     the successor creates it before it initializes its run, and the frozen branch is
+     kept. An existing other branch, a detached HEAD and an absent branch in the
+     source's own root still refuse `branch-mismatch`. Revalidation stops once the
+     successor's `accepted` is read: from then on the destination is its own, and it
+     may switch to a new branch at once.
      A legacy transaction whose ownership cannot be uniquely reconstructed holds.
   4. Persist launch intent, session, folder and permission metadata before starting one
-     successor. A launch whose result was not recorded holds as `successor-unknown`;
-     recovery never creates another pane to guess what happened.
+     successor. A successor whose folder is its project's own registered root starts as a
+     regular session and binds no outside folder, also when it reuses a predecessor's
+     folder or resumes there: another project's sessions may have bound that root, and
+     a folder two projects share is neither offered, resumed nor accepted by Fresh. A
+     launch or resume refused before any pane leaves no folder binding. A launch whose result was not recorded holds
+     as `successor-unknown`; recovery never creates another pane to guess what happened.
   5. Wait on the destination's folder-trust dialog. Send the provider's adoption command
      only after trust and idle checks, with the explicit source-root locator. Acceptance
-     must match the frozen ready digest and destination-owned state.
+     must match the frozen ready digest and destination-owned state. While the
+     profile's usage limit is spent -- or the successor's own, when it answers the
+     adoption command with a limit stop -- the rollover holds, noted once with the
+     reset and shown on the session row; the launch and the adoption wait start
+     counting again at the reset, never `adoption-timeout` behind the limit.
+     Every idle check of the predecessor reads the screen first; when it reads busy, the
+     predecessor's own Stop hook decides: a `completed` it reported at or after its own
+     `ready` (the envelope's own time, from the root that speaks for it) makes it idle,
+     unless the composer holds a typed draft or a turn marker started after that end (a
+     newer prompt). A dialog or a screen nothing recognises is never idle. Only a hook that
+     names its session exactly counts -- not Codex's, filed by folder and time, where a
+     subagent's `completed` lands under its parent -- and a note rollover, which has no
+     `ready`, is read by its screen. A turn the agent starts by itself leaves no marker, so
+     a predecessor that handed off and then began one is stopped: what is left running after
+     `ready` is a leftover.
   6. A same-root stage successor resumes that run at the actual target task and proves its
      latest saved handoff receipt. A different root keeps independent owned state; never
      copy or reinitialize the predecessor's run to establish destination ownership.
-  7. Stop the predecessor gracefully only after acceptance and another idle check.
+  7. Stop the predecessor gracefully only after acceptance and another idle check, read
+     as in step 5; the Stop hook's end rides the stop, so the stop's own look under its
+     key lock judges by the same rule. When `/exit` then asks what to do with background
+     work still running (Claude's "Background work is running"), this stop answers "Exit and
+     stop tasks", once, under the key lock, onto that exact question with the cursor on that
+     answer: work left running past `ready` is a leftover. A note rollover's stop, and every
+     owner's Stop or Fresh, leaves the question to the owner.
      Restart after accepted-state persistence completes that ordering without relaunching.
+  An owner's Stop or Force stop on the predecessor, on either surface, first ends an open
+  rollover that has not started a successor (requested, or `ready` read) as cancelled, its
+  cause "owner stopped the session", and both surfaces say so beside the stop's own result;
+  Fresh does the same ("owner pressed Fresh") before it launches or finds its replacement and
+  again before it closes the original. From a starting successor on, the pass owns the
+  rollover and the cause is only noted: it completes over the stopped predecessor, or, while
+  its successor still waits on folder trust, fails `predecessor-gone` naming the owner.
+  A failed rollover whose handoff no session answered keeps its `ready` (history "handoff
+  kept for a retry"), and a re-published copy of it is left alone. Both surfaces then offer
+  **Retry rollover** (switch on, session running, nothing open): the press moves that same
+  row back to handoff-ready ("owner retried"), and the pass launches one fresh successor for
+  the same handoff id under the launch key `rollover:<id>:retry-<n>`. A failure after which a
+  session nobody recorded may run (`launch-failed`, `successor-unknown`) keeps nothing. A
+  handoff any session answered, even after the failure, is spent ("handoff spent: <code>"),
+  offers no retry, and its envelopes go; a retry pressed before the pass read that answer fails
+  before its launch (`successor-unknown`). An earlier attempt's successor is never stopped by a
+  retry. A later `ready` of a running predecessor that failure holds waits instead of expiring
+  ("a later handoff waits: <id>"), replacing the failed one's; Rollover now starts it at once.
+  Rollover now otherwise takes only a `ready` written after it asked: it never runs a kept
+  handoff (that is Retry rollover) or an older leftover.
 - **Postconditions:** At most one successor belongs to the selected destination project,
   folder and inherited preset. Both session surfaces retain source-to-destination lineage
   and a meaningful hold/failure reason. An unsuccessful adoption preserves the predecessor.
 - **Side effects:** Additive routing/session metadata, one owned pane, bounded handoff
   files and accepted-before-stop lifecycle events.
 - **Invariants:** No prose-based destination guessing, raw launch arguments, daemon-starter
-  fallback, force stop or automatic trust approval. Uncertainty never authorizes a second launch.
-- **Last verified:** 2026-10-29 against RA `902f2a9a` and writer `0f8af59`:
-  16 composed source cases and the wrong-project mutation (six expected failures).
-  Native five-project/identity/adoption/restart qualification remains open.
+  fallback, force stop or automatic trust approval. Uncertainty never authorizes a second launch;
+  only the owner's Retry rollover relaunches a handoff, and only one no session answered.
+- **Last verified:** 2026-12-20 against RA `fbae7032` (branch `rollover-root-causes`, Sub-plan 5
+  `2026-12-19-rollover-root-causes-sub-05-opencode-rollover-plan.md`): the OpenCode
+  predecessor and its plain-text adoption command (DEC-176), by
+  `tests/e2e/test_terminal_rollover.py -k opencode` (accept and `id-mismatch`) and the live
+  `tests/live/test_rollover_live.py -k opencode` on OpenCode 2.6.4. Before that, 2026-12-19
+  against RA `eaf8f366` (Sub-plan 3
+  `2026-12-19-rollover-root-causes-sub-03-predecessor-plan.md`): steps 5 and 7 and the owner-stop
+  and retry paragraphs, by `tests/integration/test_rollover_incidents.py` (R8, R9, R10, R11)
+  and `tests/contract/test_session_actions_parity.py` (both surfaces). Earlier: 2026-10-29
+  against RA `902f2a9a` and writer `0f8af59`, 16 composed source cases and the wrong-project
+  mutation. Native five-project/identity/adoption/restart qualification remains open.
 
 ## WF-CONT-004 — Resume in the surviving recorded folder
 
@@ -272,7 +339,8 @@ qualification remains an independent final gate.
   the pass first acted on after its patience: it was not running, or the session went idle
   only then), `note-unwritten` (no note within
   10 minutes of the asking), `note-refused` (something at the note's name that is not a note),
-  `not-typed`, `adoption-timeout` (no finished turn within 30 minutes). Each failure sends one
+  `not-typed`, `adoption-timeout` (no finished turn within 30 minutes, not counting time a
+  spent usage limit held it). Each failure sends one
   notice and keeps the old session running.
 - **Side effects:** One `rollovers` row and its history; the note's folder, removed at every
   terminal state and again on each later pass while the session runs (only its own names: a
@@ -302,6 +370,12 @@ instead. The fresh conversation then starts there. A recorded folder that still 
 fails the folder check, for example one replaced by a link, is still refused. So is a project
 whose registered folder changed. Resuming the same conversation still refuses a missing folder.
 
+Before the replacement starts or is found again, an open rollover of the original that has
+not started a successor yet (requested, or `ready` read) ends as cancelled, its cause "owner
+pressed Fresh": it would otherwise start a second successor beside the replacement. The same
+check runs again just before the original is closed, for a `ready` read since. One whose
+successor is already starting is left to finish, with the cause noted on its history.
+
 A stable replacement identity lets repeated confirmations recover a launch across console
 restarts. The console displays and focuses the replacement and checks for an empty ready
 prompt before requesting an idle-only graceful close of the named original. A changed
@@ -320,3 +394,9 @@ and reports that it already closed. The desktop keeps its current focus.
 Coverage lives in `tests/e2e/test_telegram_fake_backend.py`,
 `tests/integration/test_folder_bound_resume.py` and
 `tests/unit/adapters/tui/test_function_keys.py`.
+
+- **Last verified:** 2026-12-19 against RA `eaf8f366` (branch `rollover-root-causes`, Sub-plan 3
+  `2026-12-19-rollover-root-causes-sub-03-predecessor-plan.md`, Stage 2 gate): the cancel before
+  the replacement, and again before the close, by
+  `test_R10_fresh_cancels_an_open_rollover_before_its_replacement_starts` and
+  `test_R10_a_second_fresh_that_finds_its_replacement_still_cancels`.

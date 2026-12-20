@@ -180,11 +180,40 @@ def _harness(writer: Writer, tmp_path: Path) -> Harness:
     return harness
 
 
+#: One open task, so the writer's `checkpoint` has a next locator to resolve.
+_PLAN = """# Project Plan: Fixture
+Date: 2026-12-19
+
+## Stage 1: Work
+### Task 1.1: Work
+- **Status:** [ ]
+- **Test:** `true`
+"""
+
+
 def _git_repo(root: Path) -> Path:
     root.mkdir()
     subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=60)
-    (root / "plan.md").write_text("# a plan\n")
+    (root / "plan.md").write_text(_PLAN)
     return root
+
+
+def _checkpoint(harness: Harness, root: Path, handoff_id: str) -> None:
+    """Write the plan's RESUME HERE block with the writer's own `checkpoint`, as a session does
+    before `ready`: the writer refuses to publish a handoff its successor would refuse."""
+    result = harness.run(
+        root,
+        "checkpoint",
+        "--handoff-id",
+        handoff_id,
+        "--plan",
+        str(root / "plan.md"),
+        "--next",
+        "Task 1.1",
+        "--reason",
+        "contract fixture",
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
 
 
 @pytest.fixture
@@ -202,6 +231,7 @@ def _written(harness: Harness, root: Path) -> dict[str, tuple[str, str]]:
     """Run every writer subcommand once; return {kind: (handoff id, file name)}."""
     ready_id, failed_id = _new_id(harness, root), _new_id(harness, root)
     plan = str(root / "plan.md")
+    _checkpoint(harness, root, ready_id)
     for argv in (
         ("ready", "--handoff-id", ready_id, "--plan", plan),
         ("accept", "--handoff-id", ready_id, "--plan", plan),
@@ -407,6 +437,7 @@ def test_staged_planning_reported_root_reaches_the_command_with_nothing_appended
     link_b.symlink_to(repo_b)
     plan = str(repo_b / "plan.md")
     ready_id, failed_id = (_new_id(staged_harness, repo_b) for _ in range(2))
+    _checkpoint(staged_harness, repo_b, ready_id)
     assert FileHandoffEnvelopes().write_request(repo_b, SESSION) is True
 
     for argv in (
@@ -439,6 +470,7 @@ def test_staged_planning_reported_root_is_recorded_by_the_real_verb(
     folder_a = _git_repo(tmp_path / "a")
     repo_b = _git_repo(tmp_path / "b")
     handoff = _new_id(staged_harness, repo_b)
+    _checkpoint(staged_harness, repo_b, handoff)
 
     result = staged_harness.run(
         repo_b,
@@ -462,3 +494,41 @@ def test_staged_planning_reported_root_is_recorded_by_the_real_verb(
     assert ready.managed_session_id == session
     roots = FileReportedRoots(activity, accept=acceptable_root)
     assert roots.latest(session) == Path(os.path.realpath(repo_b))
+
+
+def _published_codes(harness: Harness, root: Path) -> list[str]:
+    """Every `--code` the writer's own `fail` offers, read off its refusal of a code it has
+    not: the list is the writer's, never one restated here."""
+    result = harness.run(root, "fail", "--handoff-id", _new_id(harness, root), "--code", "?")
+    assert result.returncode == 2, (result.stdout, result.stderr)
+    _, _, offered = result.stderr.partition("choose from ")
+    codes = [c.strip(" '\"\n") for c in offered.partition(")")[0].split(",")]
+    return [c for c in codes if c]
+
+
+def test_R6_every_refusal_code_the_writer_publishes_reads_back(
+    staged_harness: Harness, repo: Path
+) -> None:
+    """The reader takes every `failure_code` the writer can publish, at the version it
+    publishes: a code dropped here leaves the supervisor waiting out its adoption bound."""
+    from remote_agents.ports.handoff_envelopes import DESTINATION_FAILURE_CODES
+
+    codes = _published_codes(staged_harness, repo)
+    assert "state-ownership" in codes and "branch-mismatch" in codes, codes
+    assert set(codes) <= DESTINATION_FAILURE_CODES, set(codes) - DESTINATION_FAILURE_CODES
+    plan = str(repo / "plan.md")
+    unread = []
+    for code in codes:
+        handoff_id = _new_id(staged_harness, repo)
+        result = staged_harness.run(
+            repo, "fail", "--handoff-id", handoff_id, "--code", code, "--plan", plan
+        )
+        assert result.returncode == 0, (code, result.stdout, result.stderr)
+        read = [
+            e
+            for e in FileHandoffEnvelopes().events(repo)
+            if e.event is HandoffEvent.FAILED and e.handoff_id == handoff_id
+        ]
+        if [e.failure_code for e in read] != [code]:
+            unread.append(code)
+    assert unread == [], f"the reader drops these published codes: {unread}"

@@ -215,6 +215,25 @@ class SQLiteActivityStore:
                 continue
         return False
 
+    async def newest_finished_turn(self, session_id: str) -> datetime | None:
+        """When the agent itself last reported a finished turn of `session_id`, or None.
+
+        The rollover's idle look (R8): its predecessor's own Stop hook after `ready` decides
+        over a screen that reads busy. Only `REPORTED` `COMPLETED` rows count, as in
+        `finished_turn_since`; newest by insertion, since that is the order the hook wrote them.
+        """
+        row = self._connection.execute(
+            "SELECT observed_at FROM agent_activity WHERE session_id = ? AND kind = ?"
+            " AND confidence = ? ORDER BY activity_id DESC LIMIT 1",
+            (session_id, ActivityKind.COMPLETED.value, ActivityConfidence.REPORTED.value),
+        ).fetchone()
+        if row is None:
+            return None
+        try:
+            return _instant(row[0])
+        except (TypeError, ValueError):
+            return None
+
     async def newest_stop_detail(self, session_id: str) -> str | None:
         """The words of the session's newest recorded limit stop, or `None` with none."""
         row = self._connection.execute(

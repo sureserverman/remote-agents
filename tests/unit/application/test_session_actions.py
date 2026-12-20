@@ -17,6 +17,7 @@ from remote_agents.application.session_actions import (
     NOTE_ROLLOVER,
     OWNERSHIP_LOST,
     OWNERSHIP_LOST_TURN_MAY_CONTINUE,
+    RETRY_ROLLOVER,
     ROLLOVER,
     ROLLOVER_ACTION_LABELS,
     StopFailure,
@@ -558,8 +559,9 @@ def test_nothing_open_offers_no_cancel() -> None:
 
 
 def test_each_rollover_action_has_one_label_and_the_two_never_coincide() -> None:
-    assert set(ROLLOVER_ACTION_LABELS) == {ROLLOVER, NOTE_ROLLOVER, CANCEL_ROLLOVER}
+    assert set(ROLLOVER_ACTION_LABELS) == {ROLLOVER, NOTE_ROLLOVER, CANCEL_ROLLOVER, RETRY_ROLLOVER}
     assert ROLLOVER_ACTION_LABELS[ROLLOVER] == "Rollover now"
+    assert ROLLOVER_ACTION_LABELS[RETRY_ROLLOVER] == "Retry rollover"
     assert ROLLOVER_ACTION_LABELS[NOTE_ROLLOVER] == "Rollover with a note"
     assert ROLLOVER_ACTION_LABELS[CANCEL_ROLLOVER] == "Cancel rollover"
     # Disjoint from the stop labels, so the parity contract's stop decoder can never read a
@@ -644,10 +646,10 @@ def test_no_note_rollable_profiles_offers_no_note_rollover() -> None:
 def test_the_note_outcomes_are_their_own_sentences() -> None:
     words = {
         rollover_outcome(action, done=done)
-        for action in (ROLLOVER, NOTE_ROLLOVER, CANCEL_ROLLOVER)
+        for action in (ROLLOVER, NOTE_ROLLOVER, CANCEL_ROLLOVER, RETRY_ROLLOVER)
         for done in (True, False)
     }
-    assert len(words) == 5, "the two 'already open' sentences may coincide; nothing else may"
+    assert len(words) == 7, "the two 'already open' sentences may coincide; nothing else may"
     assert "note" in rollover_outcome(NOTE_ROLLOVER, done=True)
 
 

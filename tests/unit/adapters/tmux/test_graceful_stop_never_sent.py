@@ -132,7 +132,7 @@ def _claude_pane(name: str):
     return PromptPane([screen])
 
 
-def _composed_terminal(pane) -> TmuxTerminal:
+def _composed_terminal(pane, turn_markers=None) -> TmuxTerminal:
     from remote_agents.adapters.agents.registry import profile_composers
 
     profile = LaunchProfile(
@@ -144,6 +144,7 @@ def _composed_terminal(pane) -> TmuxTerminal:
         {_PROFILE: profile},
         startup_timeout=0.05,
         composers=profile_composers(),
+        turn_markers=turn_markers,
     )
 
 

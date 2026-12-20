@@ -57,9 +57,14 @@ from remote_agents.ports.rollover_store import (
     OWNER_HOLD,
     REQUEST_WRITTEN,
     TRUST_HOLD,
+    TRUST_UNANSWERED,
     TRUSTED_WAITING,
     Rollover,
     RolloverEvent,
+    handoff_spent,
+    handoff_waits,
+    held_until,
+    retryable,
 )
 from remote_agents.ports.schedules import Once, Repeat, Schedule, When
 
@@ -302,26 +307,45 @@ def rollover_note(mark: RolloverMark) -> str | None:
 
 
 def _rollover_failure_reason(code: str, detail: str | None = None) -> str:
-    if code == "successor-untrusted" and detail:
+    if code == "successor-untrusted" and detail and detail != TRUST_UNANSWERED:
         # It waited on a dialog only the owner may answer, which `detail` names (BL-146).
         return f"waiting on {detail} timed out"
-    return {
-        "successor-untrusted": "folder trust timed out",
-        "successor-failed": "successor exited before acceptance",
-        "adoption-timeout": "successor did not accept in time",
-        "predecessor-not-idle": "predecessor stayed busy",
-        "branch-mismatch": "destination branch changed",
-        "destination-unregistered": "destination project is not registered",
-        "ambiguous-destination": "destination matches several registrations",
-        "destination-root": "destination checkout is unavailable",
-        "stale-destination": "handoff or destination changed",
-        "id-mismatch": "handoff identity did not match",
-        "request-unanswered": "workflow did not answer the request in time",
-        "request-lost": "workflow request is no longer present",
-        "note-unwritten": "no handoff note was written in time",
-        "note-refused": "the handoff note was not a plain file",
-        "request-stale": "the press or its note went stale before it was acted on",
-    }.get(code, code.replace("-", " "))
+    words = _ROLLOVER_FAILURE_WORDS.get(code, code.replace("-", " "))
+    # What the pass saw, stored with the ending (R12), unless it names only the code.
+    if not detail or code in detail or code == "successor-untrusted":
+        return words
+    return f"{words} ({detail})"
+
+
+def _handoff_left(rollover: Rollover, events: Sequence[RolloverEvent]) -> str | None:
+    """What a failed workflow rollover left of its handoff, and the press that uses it (R11)."""
+    spent = handoff_spent(events)
+    if spent is not None:
+        return f"handoff spent: {spent}"
+    if handoff_waits(events) is not None:
+        return "a later handoff waits · Rollover now starts it"
+    if retryable(rollover, events):
+        return "handoff kept · Retry rollover runs it again"
+    return None
+
+
+_ROLLOVER_FAILURE_WORDS = {
+    "successor-untrusted": "folder trust timed out",
+    "successor-failed": "successor exited before acceptance",
+    "adoption-timeout": "successor did not accept in time",
+    "predecessor-not-idle": "predecessor stayed busy",
+    "branch-mismatch": "destination branch changed",
+    "destination-unregistered": "destination project is not registered",
+    "ambiguous-destination": "destination matches several registrations",
+    "destination-root": "destination checkout is unavailable",
+    "stale-destination": "handoff or destination changed",
+    "id-mismatch": "handoff identity did not match",
+    "request-unanswered": "workflow did not answer the request in time",
+    "request-lost": "workflow request is no longer present",
+    "note-unwritten": "no handoff note was written in time",
+    "note-refused": "the handoff note was not a plain file",
+    "request-stale": "the press or its note went stale before it was acted on",
+}
 
 
 class _RolloverReadings(Protocol):
@@ -354,6 +378,7 @@ async def rollover_marks(
     *,
     sessions: object | None = None,
     catalogue: Iterable[CatalogProject] = (),
+    now: datetime | None = None,
 ) -> dict[str, RolloverMark]:
     """Each record's rollover mark, keyed by session id as a string; only rows with one.
 
@@ -407,6 +432,11 @@ async def rollover_marks(
                 holds[key] = "rollover held · original destination needs owner resolution"
             if state in {RolloverState.FAILED, RolloverState.STOP_FAILED} and latest.failure_code:
                 failures[key] = _rollover_failure_reason(latest.failure_code, latest.failure_detail)
+            left = (
+                _handoff_left(latest, history(latest.id)) if state is RolloverState.FAILED else None
+            )
+            if left is not None:
+                failures[key] = " · ".join(filter(None, (failures.get(key), left)))
         if (
             state is RolloverState.REQUESTED
             and latest is not None
@@ -425,6 +455,11 @@ async def rollover_marks(
             details = [event.detail or "" for event in history(latest.id)]
             if any(d.startswith("waiting:") for d in details) and REQUEST_WRITTEN not in details:
                 waiting.add(str(record.session_id))
+        if state in {RolloverState.HANDOFF_READY, RolloverState.ADOPTING} and latest is not None:
+            reset = held_until(history(latest.id))
+            if reset is not None and reset > (now or datetime.now(UTC)):
+                # Held on a spent usage limit (R7): said with the instant it lifts.
+                holds[key] = f"rollover waits for the limit reset at {expiry_label(reset, True)}"
         if state is RolloverState.SUCCESSOR_STARTING and latest is not None:
             details = {event.detail for event in history(latest.id)}
             owner = sorted(d for d in details if d and d.startswith(OWNER_HOLD))

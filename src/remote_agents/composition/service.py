@@ -63,7 +63,11 @@ from remote_agents.adapters.tmux.screen_check import (
     TmuxScreenChecker,
     installed_agents,
 )
-from remote_agents.adapters.workflow.destinations import destination_branch
+from remote_agents.adapters.workflow.destinations import (
+    destination_branch,
+    destination_branch_creatable,
+    destination_repository,
+)
 from remote_agents.adapters.workflow.handoff_envelopes import FileHandoffEnvelopes
 from remote_agents.adapters.workflow.handoff_notes import FileHandoffNotes
 from remote_agents.adapters.workflow.roots import acceptable_root, handoff_root
@@ -84,7 +88,11 @@ from remote_agents.application.interrupted_resume import (
 )
 from remote_agents.application.limit_lifts import LimitLiftWatcher
 from remote_agents.application.limit_resume import LimitResume, prune_outcomes
-from remote_agents.application.limit_stops import LimitScreenWatcher, LimitStopClassifier
+from remote_agents.application.limit_stops import (
+    LimitScreenWatcher,
+    LimitStopClassifier,
+    limit_reset_reader,
+)
 from remote_agents.application.owner_channel import (
     BindingNotice,
     ChannelWatch,
@@ -1263,6 +1271,7 @@ def build_rollover_pass(
     folders: FolderBindings | None = None,
     refresh_projects: Callable[[], object] | None = None,
     store: SQLiteSessionStore | None = None,
+    limit_reset: Callable[[ProfileId, SessionId | None], Awaitable[datetime | None]] | None = None,
 ) -> RolloverPass:
     """The rollover pass `serve` runs, and only `serve` (DEC-115, DEC-015/070: built here,
     beside the loop that runs it, so no other composition has one to run).
@@ -1340,6 +1349,12 @@ def build_rollover_pass(
         ),
         enabled=enabled,
         idle=terminal.pane_idle,
+        # The predecessor's own Stop hook after `ready` decides over a busy-reading screen (R8).
+        turn_ends=_turn_ends(SQLiteActivityStore(connection)),
+        idle_after_turn=terminal.pane_idle_after_turn,
+        # What a not-idle verdict saw is kept on the rollover it fails (R12).
+        look=terminal.pane_look,
+        limit_reset=limit_reset,
         # A successor up on a dialog only the owner may answer is held, not typed (BL-146).
         owner_dialog=terminal.owner_dialog,
         launch=sessions.launch,
@@ -1354,9 +1369,11 @@ def build_rollover_pass(
             destination_branch,
             worktrees,
             refresh=None if gap is None else gap.read_for,
+            repository_of=destination_repository,
+            branch_creatable=destination_branch_creatable,
         ).resolve,
         resolve_legacy_destination=RolloverDestinations(
-            project_paths, destination_branch, worktrees
+            project_paths, destination_branch, worktrees, repository_of=destination_repository
         ).resolve_legacy,
         # The composition's one session store where it hands it over; a second over the same
         # connection otherwise, which holds nothing but that connection.
@@ -1376,6 +1393,17 @@ def _finished_turn(
         return await activity.finished_turn_since(str(session_id), since)
 
     return finished
+
+
+def _turn_ends(
+    activity: SQLiteActivityStore,
+) -> Callable[[SessionId], Awaitable[datetime | None]]:
+    """When the session's agent last reported a finished turn, keyed as the pass keys (R8)."""
+
+    async def ended(session_id: SessionId) -> datetime | None:
+        return await activity.newest_finished_turn(str(session_id))
+
+    return ended
 
 
 def reported_roots_reader(
@@ -2162,6 +2190,9 @@ def compose_service(
                 reported=FileReportedRoots(paths.activity_directory, accept=acceptable_root),
                 refresh_projects=projects.add_new_projects,
                 store=store,
+                # A spent usage limit holds the launch and the adoption wait until it lifts
+                # (R7): the shared limits read, and each session's undecided limit stop.
+                limit_reset=limit_reset_reader(backend.limits, limit_stops),
             )
         ),
         # The worktree cleanup (BL-116), here and nowhere else: `serve` alone removes folders,

@@ -17,6 +17,7 @@ from remote_agents.application.session_actions import (
     CANCEL_ROLLOVER,
     NOTE_ROLLOVER,
     NOTE_ROLLOVER_UNAVAILABLE,
+    RETRY_ROLLOVER,
     ROLLOVER,
     ROLLOVER_UNAVAILABLE,
     rollover_actions,
@@ -26,10 +27,13 @@ from remote_agents.domain.models import ProfileId, ProjectId, SessionId, Session
 from remote_agents.domain.rollover import RolloverKind, RolloverState
 from remote_agents.ports.rollover_setting import RolloverSettingPort
 from remote_agents.ports.rollover_store import (
+    HANDOFF_TAKES,
     IllegalRolloverMove,
     Rollover,
     RolloverEvent,
     RolloverStore,
+    handoff_waits,
+    retryable,
 )
 
 
@@ -46,6 +50,11 @@ class RolloverReadings:
     events: Mapping[str, Sequence[RolloverEvent]]
     continued_from: Mapping[SessionId, SessionId]
     continued_as: Mapping[SessionId, SessionId]
+
+
+_OWNER_CANCELLABLE = (RolloverState.REQUESTED, RolloverState.HANDOFF_READY)
+"""Where an owner's stop may end a rollover: before a successor is started. From
+SUCCESSOR_STARTING on a successor may exist, and only the pass ends the rollover."""
 
 
 class RolloverBook:
@@ -88,7 +97,15 @@ class RolloverBook:
             switch_on=await _switch_on(switch),
             open_state=None if rollover is None else rollover.state,
             note_rollable=self._note_rollable,
+            retryable=rollover is None and await self._retryable(record.session_id) is not None,
         )
+
+    async def _retryable(self, session_id: SessionId) -> Rollover | None:
+        """`session_id`'s failed rollover the owner may run again from its own handoff (R11)."""
+        latest = await self._store.latest_for(session_id)
+        if latest is None or not retryable(latest, await self._store.events(latest.id)):
+            return None
+        return latest
 
     async def press(
         self, action: str, record: SessionRecord, switch: RolloverSettingPort | None
@@ -131,16 +148,44 @@ class RolloverBook:
             return rollover_outcome(NOTE_ROLLOVER, done=asked is not None)
         if action == CANCEL_ROLLOVER:
             return rollover_outcome(CANCEL_ROLLOVER, done=await self.cancel(record.session_id))
+        if action == RETRY_ROLLOVER:
+            # Re-checked at the press (DEC-007): a button drawn before the switch went off, the
+            # session stopped, or its handoff was answered or replaced, runs nothing.
+            failed = await self._retryable(record.session_id)
+            if RETRY_ROLLOVER not in rollover_actions(
+                record.state,
+                record.profile_id,
+                self._rollable,
+                switch_on=await _switch_on(switch),
+                open_state=None,
+                retryable=failed is not None,
+            ):
+                return rollover_outcome(RETRY_ROLLOVER, done=False)
+            assert failed is not None
+            retried = await self._store.retry(failed.id, at=self._now())
+            return rollover_outcome(RETRY_ROLLOVER, done=retried is not None)
         raise ValueError(f"not a rollover action: {action!r}")
 
     async def request(
         self, session_id: SessionId, *, project_id: ProjectId, profile_id: ProfileId
     ) -> Rollover | None:
         """Ask for `session_id` to be rolled over at its workflow's next gate. None when it
-        already has an open rollover: one at a time per session, whoever opened it."""
-        return await self._store.request(
+        already has an open rollover: one at a time per session, whoever opened it.
+
+        When the failed rollover before it holds a later `ready` (R11), the request names that
+        one: it is the only `ready` written before the asking the request takes."""
+        before = await self._store.latest_for(session_id)
+        waiting = (
+            None
+            if before is None or before.state is not RolloverState.FAILED
+            else handoff_waits(await self._store.events(before.id))
+        )
+        requested = await self._store.request(
             session_id, project_id=project_id, profile_id=profile_id, at=self._now()
         )
+        if requested is not None and waiting is not None:
+            await self._store.note(requested.id, HANDOFF_TAKES + waiting, at=self._now())
+        return requested
 
     async def request_note(
         self, session_id: SessionId, *, project_id: ProjectId, profile_id: ProfileId
@@ -175,6 +220,40 @@ class RolloverBook:
             # cancel has nothing left to withdraw.
             return False
         return True
+
+    async def cancel_for_owner(self, session_id: SessionId, why: str) -> bool:
+        """End `session_id`'s open rollover as CANCELLED by the owner, with `why` as its cause,
+        before the owner's Stop, Force stop or Fresh acts on the session (R10). True when one
+        was cancelled.
+
+        Only before a successor is started (`_OWNER_CANCELLABLE`). The move is made only from
+        the state read, so a pass that moved the row in between wins and the row is read
+        again: REQUESTED becoming HANDOFF_READY is still cancelled, a successor starting is
+        not. Without this, the stop ended the pane under an open rollover, and the pass then
+        failed it `predecessor-gone` (2026-11-27 12:24).
+
+        A rollover already past that keeps going, its history noting `why`: from ADOPTING on
+        it completes over a stopped predecessor, and a successor still held on its trust
+        dialog fails `predecessor-gone` naming the owner (`RolloverPass`)."""
+        for _ in range(len(_OWNER_CANCELLABLE) + 1):
+            rollover = await self.open_for(session_id)
+            if rollover is None:
+                return False
+            if rollover.state not in _OWNER_CANCELLABLE:
+                await self._store.note(rollover.id, why, at=self._now())
+                return False
+            try:
+                await self._store.advance(
+                    rollover.id,
+                    RolloverState.CANCELLED,
+                    at=self._now(),
+                    detail=why,
+                    expected_from=rollover.state,
+                )
+            except IllegalRolloverMove:
+                continue
+            return True
+        return False
 
     async def open_for(self, session_id: SessionId) -> Rollover | None:
         """The open rollover whose predecessor is `session_id`, if any."""

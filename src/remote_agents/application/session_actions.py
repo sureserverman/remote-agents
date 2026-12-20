@@ -526,11 +526,13 @@ def message_available(
 ROLLOVER = "rollover"
 NOTE_ROLLOVER = "note-rollover"
 CANCEL_ROLLOVER = "cancel-rollover"
+RETRY_ROLLOVER = "retry-rollover"
 
 ROLLOVER_ACTION_LABELS: dict[str, str] = {
     ROLLOVER: "Rollover now",
     NOTE_ROLLOVER: "Rollover with a note",
     CANCEL_ROLLOVER: "Cancel rollover",
+    RETRY_ROLLOVER: "Retry rollover",
 }
 """What the three rollover actions are called on both surfaces (DEC-046), as `ACTION_LABELS`
 names the stops. Disjoint from those labels, so neither vocabulary can decode as the other."""
@@ -550,6 +552,8 @@ _ROLLOVER_OUTCOMES: dict[tuple[str, bool], str] = {
     (NOTE_ROLLOVER, False): "A rollover is already open for this session.",
     (CANCEL_ROLLOVER, True): "Rollover request cancelled.",
     (CANCEL_ROLLOVER, False): "Nothing to cancel — the rollover is already under way or over.",
+    (RETRY_ROLLOVER, True): "Rollover retried — a fresh successor starts from the same handoff.",
+    (RETRY_ROLLOVER, False): "Nothing to retry — the handoff is spent, or a rollover is open.",
 }
 
 
@@ -561,6 +565,7 @@ def rollover_actions(
     switch_on: bool,
     open_state: RolloverState | None,
     note_rollable: Collection[ProfileId] = (),
+    retryable: bool = False,
 ) -> tuple[str, ...]:
     """The rollover actions a surface offers on one session: Rollover now and Rollover with a
     note, Cancel, or none.
@@ -581,17 +586,25 @@ def rollover_actions(
     is the owner's consent for this one rollover (OD-2, BL-119). It writes a REQUESTED row of
     kind `note`; the pass asks the idle agent for a note and hands it to a fresh session.
 
+    **Retry rollover** first, on a RUNNING session of a `rollable` profile with the switch on
+    and no rollover open, when its latest rollover failed with a handoff no session answered
+    (`retryable`, read by `RolloverBook.offered`). Pressing it moves that rollover back to
+    HANDOFF_READY, and the pass launches a fresh successor for the same handoff id (R11).
+
     **Cancel rollover** only while the open rollover is REQUESTED, whatever the switch or the
     session's state: withdrawing a request is harmless, and one asked while the switch was on
     must stay withdrawable after it is turned off. Narrower than the rollover matrix, which also
-    lets HANDOFF_READY reach CANCELLED -- from there a successor may be starting, and only the
-    pass ends the rollover (`RolloverBook.cancel`).
+    lets HANDOFF_READY reach CANCELLED: there the workflow has already answered with its
+    handoff, and the owner's Stop, Force stop or Fresh is what ends that rollover
+    (`RolloverBook.cancel_for_owner`), not this button (`RolloverBook.cancel`).
     """
     if open_state is RolloverState.REQUESTED:
         return (CANCEL_ROLLOVER,)
     if open_state is not None or state is not SessionState.RUNNING:
         return ()
     offered: list[str] = []
+    if switch_on and profile_id in rollable and retryable:
+        offered.append(RETRY_ROLLOVER)
     if switch_on and profile_id in rollable:
         offered.append(ROLLOVER)
     if profile_id in note_rollable:

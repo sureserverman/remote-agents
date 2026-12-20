@@ -234,12 +234,33 @@ def test_an_idle_composer_reads_back_an_empty_draft(agent: str) -> None:
 
 @pytest.mark.parametrize(
     ("agent", "folded"),
-    [("claude", "[Pasted text #1]"), ("codex", "[Pasted Content 2969 chars]")],
+    [
+        ("claude", "[Pasted text #1]"),
+        ("codex", "[Pasted Content 2969 chars]"),
+        ("opencode", "[Pasted ~1 lines]"),
+    ],
 )
 def test_a_folded_long_paste_is_read_back_as_its_placeholder(agent: str, folded: str) -> None:
     screen = (_PANES / agent / "composed_long.txt").read_text(encoding="utf-8")
 
     assert composer_draft(screen, _descriptor(agent)) == folded
+
+
+def test_opencode_folds_a_long_cross_root_adopt_request_and_enter_may_be_pressed() -> None:
+    """OpenCode 2.6.4 folds a bracketed paste of 167 characters into `[Pasted ~1 lines]`
+    (measured 2026-12-20 on a 120-column pane: 150 characters stayed whole, 167 and 200
+    folded). A cross-root adopt request with a worktree root is that long, so without the
+    fold declared every such rollover failed `not-typed` with a stranded draft."""
+    from remote_agents.adapters.tmux.composer import enter_refusal
+
+    screen = (_PANES / "opencode" / "composed_long.txt").read_text(encoding="utf-8")
+    text = (
+        "run the executing-plans skill with --adopt-handoff h-0123456789abcdef0123"
+        " --handoff-root /home/user/dev/ai-tools/staged-planning/.claude/worktrees/"
+        "rollover-root-causes"
+    )
+
+    assert enter_refusal(screen, _descriptor("opencode"), text) is None
 
 
 def test_codex_is_busy_whatever_its_working_line_is_headed() -> None:
@@ -331,6 +352,51 @@ def test_a_named_claude_session_is_read_through_the_name_in_its_top_rule() -> No
     assert composer_draft(typed, _descriptor("claude")) == "a draft I typed myself"
     assert in_shell_mode(shell, _descriptor("claude"))
     assert classify(shell, _descriptor("claude")) is PaneState.UNKNOWN
+
+
+# --- R8: the planning plugin's boxed plan panel is not transcript ---------------------------------
+
+_NAMED_FOOTER = "\x1b[38;5;246m✻\x1b[39m \x1b[38;5;246mBaked for 35s · done 5:59 PM\x1b[39m"
+_MARKED = datetime(2026, 12, 4, 12, 23, 0, tzinfo=UTC)
+_AFTER_MARK = _MARKED + timedelta(minutes=1)
+
+
+def test_R8_boxed_panel_reads_idle() -> None:
+    """A session whose hook marked a turn reads idle only once the screen shows that turn over:
+    the last transcript line above the input box must be Claude's `✻ … · done` footer. Under the
+    planning plugin's boxed panel (`╭─ ⚙ <plan> ▐██░▌ … ─╯`) that last line was the panel's
+    bottom border, so a marked predecessor whose turn had ended read busy -- the one shape of
+    the seven `predecessor-not-idle` rollovers that left a screen. The panel is skipped whole;
+    a running turn above it, or an answer with no footer, still reads busy."""
+    claude = _descriptor("claude")
+    assert _NAMED.count(_NAMED_FOOTER) == 1, "the named fixture's footer moved"
+    busy = (_PANES / "claude" / "busy_under_plan_panel.txt").read_text(encoding="utf-8")
+    unended = _NAMED.replace(_NAMED_FOOTER, "● An answer still being written")
+
+    assert classify(_NAMED, claude, turn_started_at=_MARKED, now=_AFTER_MARK) is PaneState.IDLE
+    assert classify(busy, claude, turn_started_at=_MARKED, now=_AFTER_MARK) is PaneState.BUSY
+    assert classify(busy, claude) is PaneState.BUSY
+    assert classify(unended, claude, turn_started_at=_MARKED, now=_AFTER_MARK) is PaneState.BUSY
+    # A rounded box with no band row in it is answer text, read like any other line.
+    unbanded = _NAMED.replace("⚙", "-")
+    assert classify(unbanded, claude, turn_started_at=_MARKED, now=_AFTER_MARK) is PaneState.BUSY
+
+
+def test_R8_only_a_session_exact_hook_s_word_overrides_a_busy_screen() -> None:
+    """Codex files a hook event by folder and time (`hook_identity`, DEC-126): a subagent's or a
+    hand-started Codex's `completed` lands under the session, so its word is no proof that the
+    session's own turn ended. Claude's hook runs in the pane and names its session exactly."""
+    from remote_agents.adapters.tmux.composer import idle_by_agent_word
+    from remote_agents.ports.provider_descriptor import HookIdentity
+
+    busy = (_PANES / "claude" / "busy.txt").read_text(encoding="utf-8")
+    codex_busy = (_PANES / "codex" / "busy_tool.txt").read_text(encoding="utf-8")
+    claude, codex = _descriptor("claude"), _descriptor("codex")
+    assert codex.activity is not None and codex.activity.identity is HookIdentity.PAYLOAD_THREAD
+    assert classify(codex_busy, codex) is PaneState.BUSY
+
+    assert idle_by_agent_word(busy, claude, PaneState.BUSY, _MARKED, None) is True
+    assert idle_by_agent_word(codex_busy, codex, PaneState.BUSY, _MARKED, None) is False
 
 
 def test_a_draft_in_a_truecolour_is_still_a_draft() -> None:

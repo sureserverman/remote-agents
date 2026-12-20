@@ -118,6 +118,12 @@ _GUARDED: dict[tuple[str, str], tuple[str, str, str]] = {
         "anything but an idle composer judged under the lock (Grok Build's `Ctrl+D`, never onto "
         "a turn, a draft or a dialog); between keys, any screen without the exit notice",
     ),
+    ("_answered_exit_tasks", "exit_tasks.keys"): (
+        "asking",
+        "asking",
+        "anything but the exit's background-work question with the cursor on the answer that "
+        "ends that work (R9, the rollover's stop only); the same before each later key",
+    ),
     ("_deliver_binding_line", "_CLEAR_DRAFT_KEYS"): (
         "only_line",
         "only_line",

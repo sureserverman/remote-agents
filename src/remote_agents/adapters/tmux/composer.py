@@ -15,7 +15,12 @@ from enum import Enum
 
 from remote_agents.adapters.tmux.trust import classify_trust_capture
 from remote_agents.domain.trust import TrustState
-from remote_agents.ports.provider_descriptor import ComposerScreen, OwnerDialog, ProviderDescriptor
+from remote_agents.ports.provider_descriptor import (
+    ComposerScreen,
+    HookIdentity,
+    OwnerDialog,
+    ProviderDescriptor,
+)
 from remote_agents.ports.terminal import PromptReason
 
 
@@ -289,6 +294,38 @@ def classify(
     return PaneState.COMPOSING if draft else PaneState.IDLE
 
 
+def idle_by_agent_word(
+    capture: str,
+    descriptor: ProviderDescriptor,
+    state: PaneState,
+    turn_ended_at: datetime | None,
+    turn_started_at: datetime | None,
+) -> bool:
+    """Whether a pane is idle for the rollover's look and stop, once the agent's own Stop hook
+    said its turn ended at `turn_ended_at`, after `ready` (R8). IDLE stays IDLE.
+
+    The hook decides over a screen that reads BUSY: a busy reading is patterns over a screen
+    that keeps changing, and the one predecessor-not-idle screen this project captured read
+    busy that way (the boxed plan panel; the other six left no screen). It never decides over
+    what keys must never go into: a dialog (DEC-099), a screen nothing recognises, or a typed
+    draft -- looked for in the composer itself, since `classify` reads BUSY before it looks at
+    a draft. A turn marker started after the hook's end is a newer prompt, whose turn is
+    running. And only a hook that names its session exactly counts: one filed by folder and
+    time (`HookIdentity.PAYLOAD_THREAD`, Codex) files a subagent's or a hand-started agent's
+    `completed` under the session too (DEC-126).
+    """
+    if state is PaneState.IDLE:
+        return True
+    if turn_ended_at is None or state is not PaneState.BUSY:
+        return False
+    licence = descriptor.activity
+    if licence is None or licence.identity is HookIdentity.PAYLOAD_THREAD:
+        return False
+    if composer_draft(capture, descriptor):
+        return False
+    return turn_started_at is None or turn_started_at <= turn_ended_at
+
+
 def marker_is_young(turn_started_at: datetime, now: datetime | None = None) -> bool:
     """Whether a turn marker is still inside `TURN_GRACE_SECONDS`, when the hook outranks the
     screen.
@@ -355,9 +392,12 @@ def turn_ended(capture: str, descriptor: ProviderDescriptor, title: str = "") ->
             _found(declared.busy, screen)
             or any(re.search(pattern, title) for pattern in declared.busy_title)
         )
+    transcript = screen[: box.start()]
+    for panel in declared.status_panels:
+        transcript = re.sub(panel, "", transcript, flags=re.MULTILINE)
     above = [
         line
-        for line in screen[: box.start()].splitlines()
+        for line in transcript.splitlines()
         if line.strip()
         and len(line) - len(line.lstrip()) < _RIGHT_ALIGNED
         and not any(re.search(band, line) for band in declared.status_bands)

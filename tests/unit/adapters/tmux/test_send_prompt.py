@@ -303,6 +303,34 @@ def test_a_submit_that_is_not_seen_is_unconfirmed_and_never_repeated() -> None:
     assert len(pane.stdin) == 1, "one paste, never a second"
 
 
+#: The message measured in `opencode/composed_submitting.txt` and `opencode/busy_submitted.txt`.
+_OPENCODE_SENT = "Reply with exactly the word PONG and nothing else. Do not use tools."
+
+
+def test_a_submit_drawn_late_is_read_again_and_sent_with_one_enter() -> None:
+    """OpenCode 2.6.4 keeps a session's first message in its box for about 0.7 s after `Enter`
+    (measured 2026-12-20 on a real pane, 0.1 s apart: `composed_submitting.txt` until 0.64 s, then
+    `busy_submitted.txt`), longer than the half-second settle. One read after `Enter` reported every
+    such delivery unconfirmed, the live rollover's plan command among them. The read is repeated;
+    the key never is."""
+    submitting = _screen("opencode", "composed_submitting")
+    pane = PromptPane(
+        [
+            _screen("opencode", "idle"),
+            submitting,
+            submitting,
+            _screen("opencode", "busy_submitted"),
+        ],
+        profile="opencode",
+    )
+
+    delivery = _send(pane, _OPENCODE_SENT)
+
+    assert delivery.outcome is PromptOutcome.SENT, delivery
+    assert pane.keys == ["Enter"], "one Enter, never a second"
+    assert len(pane.stdin) == 1, "one paste, never a second"
+
+
 def test_a_slash_command_is_submitted_only_when_the_menu_offers_exactly_it() -> None:
     menu = _screen("claude", "composed_slash")
     sent = PromptPane([_screen("claude", "idle"), menu, _screen("claude", "idle")])

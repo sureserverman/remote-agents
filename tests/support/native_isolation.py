@@ -180,6 +180,48 @@ def opencode_command(
     return (*confinement, "--setenv", "XDG_DATA_HOME", str(data_home), last, separator, program)
 
 
+def copy_opencode_login(data_home: Path, provider: str) -> Path:
+    """One provider's entry of the owner's OpenCode login, copied into a disposable data home.
+
+    For a drill whose OpenCode cannot run inside `confined_command`: the supervisor starts its
+    own `opencode serve` and checks that the process it launched answers `/api/info` with its
+    own pid, which a bwrap PID namespace, or the bwrap parent in front of the server, can never
+    do. The owner allowed a copy for the live OpenCode rollover (rollover-root-causes Sub-plan 5
+    OD-3: "yes, copy"): read-only from the owner's file, one provider only, mode 600, never
+    logged, and removed by `drop_opencode_login` however the drill ends. Measured on 2.6.4
+    (2026-12-20): `auth.json` alone carries a provider's login into a fresh data home.
+
+    Never a link (BL-135): a token refresh writes the copy, and the owner's file is not touched.
+    """
+    source = owner_opencode_login()
+    owner_data, data = source.parent.parent.resolve(), data_home.resolve()
+    if data.is_relative_to(owner_data) or owner_data.is_relative_to(data):
+        raise RuntimeError("BLOCKED: OpenCode's data home must not be the owner's")
+    details = source.lstat()
+    if not stat.S_ISREG(details.st_mode) or details.st_uid != os.getuid():
+        raise RuntimeError("BLOCKED: the OpenCode login must be an owned regular file")
+    entry = json.loads(source.read_text(encoding="utf-8")).get(provider)
+    if entry is None:
+        raise RuntimeError(f"BLOCKED: OpenCode has no login for {provider}")
+    target = data / "opencode" / "auth.json"
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump({provider: entry}, handle)
+    except BaseException:
+        target.unlink(missing_ok=True)  # never a partial login left in a retained tmp_path
+        raise
+    return target
+
+
+def drop_opencode_login(copy: Path) -> None:
+    """Remove a `copy_opencode_login` copy, and fail when it is still there."""
+    copy.unlink(missing_ok=True)
+    if copy.exists() or copy.is_symlink():
+        raise RuntimeError(f"the copied OpenCode login is still at {copy}")
+
+
 def claude_first_run_approved() -> bool:
     """The owner's approval to pass Claude's first run in a disposable home, never a default."""
     return os.environ.get("REMOTE_AGENTS_LIVE_CLAUDE_FIRST_RUN") == "owner-approved"

@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.85.1"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.86.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -190,7 +190,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.85.1 bash
+  | REMOTE_AGENTS_VERSION=v0.86.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -898,7 +898,7 @@ server, run alone.
 
 ## Session rollover
 
-A plan-executing session -- Claude or Codex -- that hands off at a gate is replaced by one fresh
+A plan-executing session -- Claude, Codex or OpenCode -- that hands off at a gate is replaced by one fresh
 session of the same agent that takes over its work. The old session is stopped only after that
 successor says it accepted
 (DEC-115). Only the bot's service does this, on its own 30-second pass; the console panes show
@@ -912,7 +912,7 @@ it and ask for it but never act.
   true or false`). Each pass reads the file afresh, so a flip needs no restart, and an edit that
   breaks the value while running reads as off until it is fixed. With it off, no workflow rollover is opened, launched,
   typed or stopped, and an open one waits where it stands. Its patience counts from its last
-  move, so one left waiting long may end `adoption-timeout` or `predecessor-not-idle` when the
+  move (or from the reset a spent usage limit held it for), so one left waiting long may end `adoption-timeout` or `predecessor-not-idle` when the
   switch comes back on. **A rollover with a note is not governed by the switch**: it runs only
   on your own press, and it runs whatever the switch says
   ([Rollover with a note](#rollover-with-a-note)). Rolling back to 0.58.0 or earlier needs the table deleted first; see
@@ -924,20 +924,23 @@ it and ask for it but never act.
   outside 50-99, a non-integer or an unknown profile is refused when `serve` or the terminal
   starts, naming `rollover.mark_at` and the range. A profile left out, or a session whose
   context limit is unknown, is never marked. It is not a Settings row.
-- **What starts one.** Only `claude` and `codex` sessions take part: each runs a planning plugin
-  that writes handoff envelopes. On both that is staged-planning's planning plugin, which stamps
+- **What starts one.** Only `claude`, `codex` and `opencode` sessions take part: each runs a
+  planning plugin that writes handoff envelopes. On all three that is staged-planning's planning
+  plugin, which stamps
   `planning-handoff` and learns who it is by running `PLANNING_SUPERVISOR_ID_CMD`. Envelopes
   under the older `remote-agents-handoff` id, from the retired coder-plugins and
   engineering-skills copies, are not read since 0.67.1.
-  Which agents roll over is each one's own declaration (its adopt command); OpenCode and Cursor
-  declare none. A `ready` envelope from a running one, under `.claude/handoffs/` at the
-  session's handoff root (staged-planning's planning plugin, 1.0.0 or later), opens a rollover -- if it is
-  seen within five minutes of being written. One written while the switch was off or `serve` was
+  Which agents roll over is each one's own declaration (its adopt command); Cursor declares
+  none. OpenCode's is plain text (`run the executing-plans skill with --adopt-handoff <id>`): its
+  composer has no command menu, so a `/` command would be refused.
+  A `ready` envelope from a running one, under `.claude/handoffs/` at the session's handoff
+  root (staged-planning's planning plugin, 1.0.0 or later), opens a rollover -- if it is seen
+  within five minutes of being written. One written while the switch was off or `serve` was
   down is cleared, never acted on: the plugin has already told you to resume by hand. So does the
   owner's **Rollover now**: the button on the bot's session screen, or `l` on the terminal's
   sessions list. It writes `request.json` for the workflow, which hands off at its next gate.
   The press says *Rollover asked for — it happens at the workflow's next handoff.* It is offered
-  on a running `claude` or `codex` session with the switch on and no rollover open.
+  on a running `claude`, `codex` or `opencode` session with the switch on and no rollover open.
   **Cancel rollover**
   withdraws a request while it is still only requested, on either surface (in the terminal it is
   a row of the session's detail). Once the workflow has answered, only the pass ends the
@@ -1061,7 +1064,8 @@ Its own failure codes (the old session is kept running in every one, and one not
 - **`note-refused`** — what the session left at the note's name is not a note (a link, a
   directory, an empty file, over 32 KiB, another user's). Remove it and press again.
 - **`not-typed`** — the request, or the fresh session's first message, was not confirmed typed.
-- **`adoption-timeout`** — the fresh session did not finish a turn within 30 minutes. It is left
+- **`adoption-timeout`** — the fresh session did not finish a turn within 30 minutes, not
+  counting time its spent usage limit held the rollover. It is left
   open: look at its pane, and stop whichever session you do not want.
 
 ### Failure codes and what to do next
@@ -1123,7 +1127,9 @@ closes out instead, so cancel the pending rollover then.
   left open; for any other cause it may hold the half-typed command. Stop it, then ask
   again. A successor you trusted that then shows a second question (a permission or MCP
   prompt) ends here at once rather than waiting again.
-- **`adoption-timeout`** — no `accepted` within 30 minutes. The successor is left open. Its
+- **`adoption-timeout`** — no `accepted` within 30 minutes, not counting time a spent usage
+  limit held the rollover (the session row then says it waits for the limit reset). The
+  successor is left open. Its
   envelopes are cleared, so look at its pane: if it says it adopted the handoff and is working
   the plan, it took the work over late -- stop the old session yourself; otherwise stop the
   successor.
@@ -1131,8 +1137,13 @@ closes out instead, so cancel the pending rollover then.
   **`plan-missing`** — the successor refused the handoff and wrote its own `failed`: the wrong
   handoff, no handoff found, another directory, the checkout on another branch, or the plan not
   found. It is left open. Fix what it names, stop it, then ask again.
-- **`not-rollable`** — the session's agent writes no envelopes. Only `claude` and `codex`
-  sessions roll over.
+- **Any other refusal the planning writer publishes** -- `state-ownership`,
+  `run-not-runnable`, `locator-mismatch`, `pending-subplan` and the rest of its closed set --
+  ends the rollover at once, in words, at either envelope version; the successor is left open
+  as above. On 2026-12-10 a refused `accept` wrote nothing and the rollover waited out its
+  30 minutes instead.
+- **`not-rollable`** — the session's agent writes no envelopes. Only `claude`, `codex` and
+  `opencode` sessions roll over.
 - **`no-handoff-root`** — the project is in no git checkout and the session's writer never
   reported a root, so there is nowhere for envelopes. Rollover needs the project inside a git
   repository, or a planning writer that reports where it works.
@@ -3043,6 +3054,9 @@ same reason. The *Early limits reset notice* choice adds it on first use. Messag
 the rollback stop deleting themselves; remove those by hand. The database needs nothing either: an older version
 opens it, and its `doctor` reports `database_ready` false, as after any release that migrated.
 **Rolling back below 0.71.0: delete `mark_at` from `[rollover]` first**, for the same reason as the keys above. **And let every note rollover end first** (or cancel it while it waits for its note): an older version reads a `note` row as a workflow rollover, so a requested one could be answered by a plan's handoff and one past it is never carried on. Its `rollovers.kind` column stays, and an older version ignores it. A note folder left behind, `.remote-agents-note-<id>/`, is git-ignored; delete it by hand.
+**Rolling back below 0.86.0 also turns OpenCode rollover off.** 0.85.1 names no OpenCode adopt template, so an
+OpenCode session's `ready` is never acted on and a requested OpenCode rollover fails `not-rollable`. Let an open
+OpenCode rollover finish first: one left open is never carried on.
 **Rolling back below 0.65.0 also turns Codex rollover off.** 0.64.1 rolls over Claude sessions only and has no
 `remote-agents session-id`, so a Codex session's handoff writer writes nothing there. Let an open Codex
 rollover finish first: one left open is never carried on. A requested one fails `not-rollable`.

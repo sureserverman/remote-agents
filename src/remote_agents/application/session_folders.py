@@ -101,7 +101,12 @@ class SessionFolders:
         """In order: the worktree when bound (None when it is gone); the folder outside the
         project when bound; else the project's folder. An unknown project or unavailable
         outside-folder binding raises `KeyError`; neither falls back to the project's folder.
-        Only a removed worktree returns None, preserving its distinct refusal reason."""
+        Only a removed worktree returns None, preserving its distinct refusal reason.
+
+        The session's own outside binding answers also when sessions of another project bound
+        the same folder (R1): the one-project rule decides what is offered and resumed
+        (`worktree_folders`, `SessionService._bind_resume_folder`) and what Fresh accepts
+        (`SessionService.fresh_folder`, DEC-168), never where a bound session already works."""
         worktree = None if self._store is None else await self._store.folder_for(session_id)
         if worktree is not None:
             folder = live_folder(worktree)
@@ -110,8 +115,7 @@ class SessionFolders:
             return folder
         folder = None if self._folders is None else await self._folders.folder_for(session_id)
         if folder is not None:
-            associated = await self._folders.for_project(project_id)
-            if folder not in associated or not self._folders.available(folder):
+            if not self._folders.available(folder):
                 raise KeyError("saved folder unavailable")
             return folder
         return self._project_paths[project_id]

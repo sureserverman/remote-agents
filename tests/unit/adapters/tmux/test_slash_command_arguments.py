@@ -124,6 +124,7 @@ _SWEEP = {
     "busy_plan_status.txt": PromptReason.DRAFT_NOT_SEEN,
     "busy_starting.txt": PromptReason.DRAFT_NOT_SEEN,
     "busy_tool.txt": PromptReason.DRAFT_NOT_SEEN,
+    "busy_under_plan_panel.txt": PromptReason.DRAFT_NOT_SEEN,
     "composed.txt": None,
     "composed_long.txt": None,
     "composed_shell_mode.txt": PromptReason.DRAFT_NOT_SEEN,

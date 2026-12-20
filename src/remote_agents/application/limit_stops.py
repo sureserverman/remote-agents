@@ -46,7 +46,7 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 from remote_agents.application.session_views import _STALE_READING_AGE
-from remote_agents.domain.models import SessionId, SessionState
+from remote_agents.domain.models import ProfileId, SessionId, SessionState
 from remote_agents.ports.agent_activity import (
     ActivityConfidence,
     ActivityKind,
@@ -105,6 +105,48 @@ def classify(
     if hint is not None:
         return hint
     return LimitHit(None, None)
+
+
+class _UnresolvedStops(Protocol):
+    async def unresolved(self, session_ids: Sequence[str]) -> Sequence[object]: ...
+
+
+def limit_reset_reader(
+    limits: Callable[[], Awaitable[Sequence[AgentLimits]]] | None,
+    stops: _UnresolvedStops | None,
+    *,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> Callable[[ProfileId, SessionId | None], Awaitable[datetime | None]]:
+    """When a spent usage limit lifts, for the rollover pass to wait on (R7).
+
+    The profile's own reading first, by the same rule the stop classifier uses (`_saturated`):
+    a full, fresh window, still ahead. Then, given a session, its recorded limit stop that
+    is still undecided -- a successor that answered its adopt command with a limit names its
+    reset there. None when neither says anything is spent.
+
+    The classifier's rule, kept with its limits: a reading older than its staleness bound,
+    or a full window whose provider published no reset, names nothing, so a hold can end
+    before the reset when the limits poll stops refreshing. The adoption wait still counts
+    from the reset a hold noted; only an un-noted early launch can meet the limit, and the
+    successor's own stop then holds its adoption."""
+
+    async def reset(profile_id: ProfileId, session_id: SessionId | None) -> datetime | None:
+        moment = now()
+        if limits is not None:
+            for reading in await limits():
+                if reading.profile_id != profile_id:
+                    continue
+                window = _saturated(reading, now=moment)
+                if window is not None and window.resets_at is not None:
+                    return window.resets_at
+        if stops is not None and session_id is not None:
+            for stop in await stops.unresolved([str(session_id)]):
+                lifts = stop.hit.resets_at  # type: ignore[attr-defined]
+                if lifts is not None and lifts > moment:
+                    return lifts
+        return None
+
+    return reset
 
 
 def _datable(hit: LimitHit, reading: AgentLimits | None) -> bool:

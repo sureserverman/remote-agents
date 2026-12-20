@@ -42,7 +42,7 @@ class Store:
     async def save(self, record):
         self.records.append(record)
 
-    async def record_event(self, session_id, _event):
+    async def record_event(self, session_id, _event, *, error_code=None):
         return await self.get(session_id)
 
     async def get(self, session_id):
