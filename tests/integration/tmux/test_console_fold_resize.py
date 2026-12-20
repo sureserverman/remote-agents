@@ -17,7 +17,12 @@ import pytest
 from remote_agents.adapters.tmux.codec import console_target
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner
-from remote_agents.application.console import CONSOLE_LAYOUT, ConsoleComposer, _column_resizes
+from remote_agents.application.console import (
+    CONSOLE_LAYOUT,
+    ConsoleComposer,
+    _column_resizes,
+    _projects_width,
+)
 from remote_agents.ports.console import ConsolePaneSlot
 
 
@@ -96,17 +101,26 @@ async def test_an_unfold_after_a_folded_resize_gives_the_column_its_new_rows(con
     await composer.show_panes()
 
     assert await _window(runner, socket) == "140x60 0"
+    left = dict(await gateway.console_pane_geometry())
+    surface = next(
+        p.pane_id
+        for p in await gateway.pane_arrangement()
+        if p.console_slot == ConsolePaneSlot.PROJECTS.value
+    )
+    assert left[surface] == _projects_width(140), "the layout moved the slide's endpoint"
     unfolded = await _heights(gateway)
     assert set(unfolded) >= {ConsolePaneSlot.SESSIONS.value, ConsolePaneSlot.FEED.value}
     assert unfolded == await _as_the_layout_gives(gateway)
 
 
-async def test_an_unfold_with_no_resize_between_changes_nothing(console) -> None:
+@pytest.mark.parametrize("size", [(183, 44), (140, 60)])
+async def test_an_unfold_with_no_resize_between_changes_nothing(console, size) -> None:
     composer, gateway, runner, socket = console
+    await _resize(runner, socket, *size)
     before = (await _heights(gateway), await gateway.console_pane_geometry())
 
     await composer.hide_panes()
     await composer.show_panes()
 
-    assert await _window(runner, socket) == "183x44 0"
+    assert await _window(runner, socket) == f"{size[0]}x{size[1]} 0"
     assert (await _heights(gateway), await gateway.console_pane_geometry()) == before

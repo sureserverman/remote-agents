@@ -881,6 +881,9 @@ async def test_showing_unzooms_before_it_slides_back() -> None:
 
     names = [call[0] for call in gateway.calls]
     assert names.index("zoom_console_pane") < names.index("resize_console_pane")
+    # The column's rows last, after the slide has landed (BL-148).
+    last_slide = len(names) - 1 - names[::-1].index("resize_console_pane")
+    assert "normalize_console_layout" in names[last_slide:], names
 
 
 async def test_a_fold_whose_zoom_fails_records_the_state_the_next_exchange_will_reach() -> None:
@@ -1315,6 +1318,7 @@ async def test_a_show_whose_unzoom_fails_leaves_the_record_saying_folded() -> No
     assert console.options["@remote_agents_panes_hidden"] == "1", (
         "the window is still folded, so the record must still say folded"
     )
+    assert "normalize_console_layout" not in [call[0] for call in console.calls]
 
 
 async def test_ensure_turns_the_mouse_on_and_survives_a_server_that_refuses() -> None:

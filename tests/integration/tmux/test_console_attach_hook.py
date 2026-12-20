@@ -73,11 +73,16 @@ def _client(socket: str) -> Iterator[subprocess.Popen[bytes]]:
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", _CLIENT_ROWS, _CLIENT_COLUMNS, 0, 0))
     environment = {key: value for key, value in os.environ.items() if key != "TMUX"}
     environment["TERM"] = "xterm-256color"
-    client = subprocess.Popen(
-        ["tmux", "-L", socket, "attach-session", "-t", "ra-console:"],
-        stdin=slave, stdout=slave, stderr=slave, env=environment, start_new_session=True,
-    )  # fmt: skip
-    os.close(slave)
+    try:
+        client = subprocess.Popen(
+            ["tmux", "-L", socket, "attach-session", "-t", "ra-console:"],
+            stdin=slave, stdout=slave, stderr=slave, env=environment, start_new_session=True,
+        )  # fmt: skip
+    except BaseException:
+        os.close(master)
+        raise
+    finally:
+        os.close(slave)
     try:
         yield client
     finally:
