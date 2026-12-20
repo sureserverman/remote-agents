@@ -33,6 +33,7 @@ from remote_agents.ports.provider_descriptor import (
     ProviderDescriptor,
     TrustDialog,
 )
+from remote_agents.ports.screen_check import ScreenCheck
 
 GROK_TRUST_DIALOG = TrustDialog(
     question="Do you trust the contents of this directory?",
@@ -71,6 +72,14 @@ GROK_COMPOSER = ComposerScreen(
 )
 
 
+#: The hourly screen check, in a throwaway home with no login (BL-155). Grok Build opens on
+#: its sign-in chooser; `Esc` ("Continue signed out") leaves it for the composer under the
+#: signed-out notice, and a typed line there shows as a draft
+#: (`tests/fixtures/grok_migration/throwaway_home/`, Grok 2.0.15 at 120 columns, 2026-12-20).
+#: No shell mode: Grok's `!` line is unmeasured.
+GROK_SCREEN_CHECK = ScreenCheck(opening_keys=("Escape",), idle_dialog=_SIGNED_OUT)
+
+
 def grok_screens(cursor: ProviderDescriptor) -> ProviderDescriptor:
     """The `cursor-agent` descriptor as a Grok Build pane is typed into: Grok's composer and
     trust dialog. No limit screen here; the limit watcher still reads every `cursor-agent`
@@ -82,4 +91,5 @@ def grok_screens(cursor: ProviderDescriptor) -> ProviderDescriptor:
         composer=GROK_COMPOSER,
         trust_dialog=GROK_TRUST_DIALOG,
         limit_screen=None,
+        screen_check=GROK_SCREEN_CHECK,
     )

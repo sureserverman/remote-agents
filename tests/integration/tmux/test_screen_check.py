@@ -30,7 +30,11 @@ from remote_agents.adapters.tmux.screen_check import (
     TmuxScreenChecker,
 )
 from remote_agents.domain.models import ProfileId
-from remote_agents.ports.provider_descriptor import ComposerScreen, ProviderDescriptor
+from remote_agents.ports.provider_descriptor import (
+    ComposerScreen,
+    OwnerDialog,
+    ProviderDescriptor,
+)
 from remote_agents.ports.screen_check import ScreenCheck, ScreenCheckOutcome
 
 pytestmark = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is not installed")
@@ -68,6 +72,37 @@ def _descriptor(mode: str) -> ProviderDescriptor:
         ),
         screen_check=ScreenCheck(arguments=(str(_FAKE), mode), shell_mode=True),
     )
+
+
+_SIGN_IN = OwnerDialog(r"CHOOSE A SIGN-IN METHOD", "the fake's sign-in screen")
+_SIGNED_OUT = OwnerDialog(r"^SIGNED OUT:", "a signed-out fake")
+
+
+def _signed_out_descriptor(
+    mode: str, *, opening_keys=("Escape",), idle_dialog=_SIGNED_OUT
+) -> ProviderDescriptor:
+    """A fake that opens on a sign-in screen, as Grok Build does in a throwaway home."""
+    return ProviderDescriptor(
+        ProfileId("fake"),
+        glyph="F",
+        name="Fake",
+        composer=ComposerScreen(
+            composer=r"^> (?P<draft>[^\n]*)\n-- fake agent --\Z",
+            placeholders=(r"Type here",),
+            dialogs=(_SIGN_IN.marker, _SIGNED_OUT.marker),
+            owner_dialogs=(_SIGN_IN, _SIGNED_OUT),
+        ),
+        screen_check=ScreenCheck(
+            arguments=(str(_FAKE), mode),
+            opening_keys=opening_keys,
+            idle_dialog=idle_dialog,
+        ),
+    )
+
+
+def _check_signed_out(root: Path, mode: str, **recipe):
+    descriptor = _signed_out_descriptor(mode, **recipe)
+    return _checker(root).check(descriptor, Path(sys.executable), "1.0")
 
 
 def _checker(root: Path, **overrides) -> TmuxScreenChecker:
@@ -122,6 +157,43 @@ def test_an_unreadable_agent_fails_at_the_idle_step_and_keeps_its_capture(tmp_pa
     assert "step: idle" in (result.captures / "result.txt").read_text()
     assert not any(tmp_path.glob("run-*"))
     assert _sockets(prefix) == []
+
+
+def test_a_sign_in_screen_is_passed_by_its_opening_keys_to_a_signed_out_composer(
+    tmp_path, prefix
+) -> None:
+    result = _check_signed_out(tmp_path, "signin")
+    assert result.outcome is ScreenCheckOutcome.PASS, result
+    assert _sockets(prefix) == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_signed_out_notice_with_no_composer_fails_at_idle(tmp_path, prefix) -> None:
+    result = _check_signed_out(tmp_path, "signin-stuck")
+    assert result.outcome is ScreenCheckOutcome.FAIL, result
+    assert result.step == "idle"
+    kept = "".join(path.read_text() for path in sorted(result.captures.glob("*.txt")))
+    assert "nothing to type into" in kept
+
+
+def test_a_signed_out_composer_that_shows_no_draft_fails_at_draft(tmp_path, prefix) -> None:
+    result = _check_signed_out(tmp_path, "signin-nodraft")
+    assert result.outcome is ScreenCheckOutcome.FAIL, result
+    assert result.step == "draft"
+
+
+def test_with_no_opening_keys_a_sign_in_screen_never_reads_idle(tmp_path, prefix) -> None:
+    result = _check_signed_out(tmp_path, "signin", opening_keys=())
+    assert result.outcome is ScreenCheckOutcome.FAIL, result
+    assert result.step == "idle"
+
+
+def test_only_the_dialog_the_recipe_names_stands_in_for_idle(tmp_path, prefix) -> None:
+    unnamed = _check_signed_out(tmp_path / "none", "signin", idle_dialog=None)
+    assert unnamed.outcome is ScreenCheckOutcome.FAIL and unnamed.step == "idle", unnamed
+    another = OwnerDialog(r"^A DIALOG NEVER DRAWN", "another dialog")
+    other = _check_signed_out(tmp_path / "other", "signin", idle_dialog=another)
+    assert other.outcome is ScreenCheckOutcome.FAIL and other.step == "idle", other
 
 
 def test_a_pass_retires_the_captures_an_earlier_failure_kept(tmp_path, prefix) -> None:

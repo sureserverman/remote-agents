@@ -18,7 +18,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from remote_agents.ports.provider_descriptor import ProviderDescriptor
+    from remote_agents.ports.provider_descriptor import OwnerDialog, ProviderDescriptor
 
 _NOTHING: Mapping[str, str] = MappingProxyType({})
 
@@ -47,6 +47,13 @@ class ScreenCheck:
     """Arguments after the agent's executable."""
     shell_mode: bool = False
     """Whether to check shell mode too: `!` and a pasted line read back as a shell command."""
+    opening_keys: tuple[str, ...] = ()
+    """tmux key names pressed once, after the agent draws an opening screen only the owner may
+    answer and before the idle step: Grok Build's `Escape` leaves its sign-in screen signed out.
+    Never a key that submits a line; the check never sends one."""
+    idle_dialog: OwnerDialog | None = None
+    """The one owner dialog that may stand in for idle, and only over an empty composer: Grok
+    Build's signed-out notice. Any other dialog still fails the idle step."""
 
 
 @dataclass(frozen=True, slots=True)

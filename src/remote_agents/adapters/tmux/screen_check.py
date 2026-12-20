@@ -46,7 +46,9 @@ from pathlib import Path
 from remote_agents.adapters.tmux.composer import (
     PaneState,
     classify,
+    composer_draft,
     enter_refusal,
+    owner_dialog,
     shell_line_refusal,
     unstyled,
 )
@@ -204,12 +206,13 @@ class TmuxScreenChecker:
         captures: Path,
     ) -> None:
         server = self._start(run, servers, argv, project)
+        self._open(server, captures, descriptor, recipe, "open")
         self._await(
             server,
             captures,
             "idle",
             self._idle_seconds,
-            lambda capture, title: classify(capture, descriptor, title) is PaneState.IDLE,
+            lambda capture, title: reads_idle(capture, title, descriptor, recipe),
             "never showed an empty composer",
         )
         for key in DRAFT_TEXT:
@@ -229,12 +232,13 @@ class TmuxScreenChecker:
             return
         server.remove()
         server = self._start(run, servers, argv, project)
+        self._open(server, captures, descriptor, recipe, "shell-open")
         self._await(
             server,
             captures,
             "shell-start",
             self._idle_seconds,
-            lambda capture, title: classify(capture, descriptor, title) is PaneState.IDLE,
+            lambda capture, title: reads_idle(capture, title, descriptor, recipe),
             "never showed an empty composer on its second start",
         )
         server.paste(SHELL_LINE)
@@ -246,6 +250,37 @@ class TmuxScreenChecker:
             lambda capture, _title: shell_line_refusal(capture, descriptor, SHELL_LINE) is None,
             "did not show the pasted `!` line in shell mode",
         )
+
+    def _open(
+        self,
+        server: _Server,
+        captures: Path,
+        descriptor: ProviderDescriptor,
+        recipe: ScreenCheck,
+        step: str,
+    ) -> None:
+        """Wait for the opening screen the recipe's keys answer, then press them, once each.
+
+        A recipe with no opening keys does nothing here, as every agent did before Grok Build.
+        The keys go only to an owner dialog other than the one standing in for idle -- the
+        sign-in screen -- so the step proves the agent still opens on the screen they answer."""
+        if not recipe.opening_keys:
+            return
+        self._await(
+            server,
+            captures,
+            step,
+            self._idle_seconds,
+            lambda capture, _title: (
+                owner_dialog(capture, descriptor) not in (None, recipe.idle_dialog)
+            ),
+            "never showed the opening screen its keys answer",
+        )
+        for key in recipe.opening_keys:
+            if self._cancelled.is_set():
+                raise _Cancelled
+            server.tmux("send-keys", "-t", _SESSION, key)
+            time.sleep(self._key_seconds)
 
     def _await(
         self,
@@ -439,6 +474,23 @@ def _agent_argv(recipe: ScreenCheck, executable: Path, home: Path, project: Path
         str(executable),
         *(_fill(argument, home, project) for argument in recipe.arguments),
     ]
+
+
+def reads_idle(
+    capture: str, title: str, descriptor: ProviderDescriptor, recipe: ScreenCheck
+) -> bool:
+    """An empty composer with no dialog and no turn -- or, where the recipe names one, an empty
+    composer under that one owner dialog (Grok Build's signed-out notice). A dialog alone, with
+    no composer drawn, never reads idle."""
+    state = classify(capture, descriptor, title)
+    if state is PaneState.IDLE:
+        return True
+    return (
+        state is PaneState.DIALOG
+        and recipe.idle_dialog is not None
+        and owner_dialog(capture, descriptor) == recipe.idle_dialog
+        and composer_draft(capture, descriptor) == ""
+    )
 
 
 def _save(captures: Path, step: str, capture: str) -> None:
