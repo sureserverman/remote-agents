@@ -493,6 +493,7 @@ class OpenCodeServer:
         current = self._identity(record.pid)
         if (
             current is None
+            or current.executable is None
             or record.start_time is None
             or record.owner is None
             or current.created != record.start_time
@@ -983,6 +984,9 @@ class OpenCodeServer:
             return None
         finally:
             if not published:
+                # A shim that has exec'd by now is OpenCode, not the shell the spawn-time
+                # record names; stopping by that record would orphan a server for good.
+                record = self._settled(record)
                 if process.returncode is not None or await self._terminate(record):
                     self._forget(session_id)
                     self._children.pop(session_id.value.hex, None)

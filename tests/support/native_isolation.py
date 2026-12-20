@@ -206,8 +206,12 @@ def copy_opencode_login(data_home: Path, provider: str) -> Path:
     target = data / "opencode" / "auth.json"
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-        json.dump({provider: entry}, handle)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump({provider: entry}, handle)
+    except BaseException:
+        target.unlink(missing_ok=True)  # never a partial login left in a retained tmp_path
+        raise
     return target
 
 

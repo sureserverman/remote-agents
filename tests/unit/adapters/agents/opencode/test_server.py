@@ -994,6 +994,48 @@ def test_a_launcher_that_execs_opencode_is_still_the_server_it_started(
 def test_an_answering_process_with_another_start_or_owner_is_not_adopted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, created: float, owner: str
 ) -> None:
-    server, _world = _launched_through_a_shim(tmp_path, monkeypatch, created=created, owner=owner)
+    server, world = _launched_through_a_shim(tmp_path, monkeypatch, created=created, owner=owner)
 
     assert asyncio.run(server.ensure(SessionId.new(), tmp_path)) is None
+    assert not world.killed, "a process this service did not start is never signalled"
+
+
+def test_a_launcher_that_execd_and_never_answered_is_still_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cold start that outlasts the startup timeout: the shim has already become OpenCode,
+    so the spawn-time record (naming the shell) no longer matches the process. Stopping it by
+    that record would leave a password-bearing server nobody could ever signal."""
+    server, world = _server(tmp_path, answers=0)
+    server.startup_timeout = 0.2
+    monkeypatch.setattr(server_module.os, "kill", world.kill)
+    spawn = server.spawn
+
+    async def through_a_shim(argv, folder, environment, log_path):  # noqa: ANN001
+        process = await spawn(argv, folder, environment, log_path)
+        world.processes[_PID] = ProcessIdentity(_PID, 100.0, "/usr/bin/dash", _OWNER)
+        return process
+
+    probe = server.probe
+
+    async def execd_but_silent(port, password):  # noqa: ANN001
+        world.processes[_PID] = ProcessIdentity(_PID, 100.0, "/usr/bin/opencode", _OWNER)
+        return await probe(port, password)
+
+    server.spawn, server.probe = through_a_shim, execd_but_silent
+    session = SessionId.new()
+
+    assert asyncio.run(server.ensure(session, tmp_path)) is None
+    assert world.killed and world.killed[0][0] == _PID, "the server it started is stopped"
+    assert not server._path(session).exists()
+
+
+def test_an_unreadable_executable_keeps_the_recorded_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, world = _server(tmp_path)
+    session = SessionId.new()
+    record = _record(server, session, world)
+    world.processes[_PID] = ProcessIdentity(_PID, record.start_time, None, record.owner)
+
+    assert server._settled(record) == record, "an unreadable executable is not written over"
