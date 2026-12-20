@@ -2119,10 +2119,21 @@ _TYPABLE_PATH = 512
 bounded as well as its characters."""
 
 
+_PLAIN_PATH_CHARACTERS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-+@~"
+)
+
+
 def _typable(text: str) -> bool:
-    """Whether `text` can sit inside the typed request as it is: printable, one line, no backtick
-    to close the request's own quoting, and at most `_TYPABLE_PATH` characters."""
-    return len(text) <= _TYPABLE_PATH and text.isprintable() and "`" not in text
+    """Whether `text` can sit inside the typed request as it is: at most `_TYPABLE_PATH`
+    characters, each an ASCII letter or digit, one of `/ . _ - + @ ~`, or a letter outside
+    ASCII. An allow-list, not a deny-list: the agent reads the request as a line it may hand to
+    a shell, so a space, a quote, `$`, a backslash, `; & | < >`, a bracket, a backtick, a
+    newline or any control character is never typed; such a folder fails `no-handoff-root`."""
+    return len(text) <= _TYPABLE_PATH and all(
+        character in _PLAIN_PATH_CHARACTERS or (not character.isascii() and character.isalpha())
+        for character in text
+    )
 
 
 def _note_first_message(path: Path) -> str:

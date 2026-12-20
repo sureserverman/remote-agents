@@ -31,6 +31,7 @@ from remote_agents.application.rollover import (
     NOTE_UNWRITTEN,
     PREDECESSOR_NOT_IDLE,
     RolloverPass,
+    _typable,
 )
 from remote_agents.domain.models import (
     ProfileId,
@@ -501,7 +502,32 @@ async def test_a_cancelled_note_rollover_of_a_note_only_profile_loses_its_note(
     assert not rig.note_folder(asked).exists()
 
 
-@pytest.mark.parametrize("name", ["tv`set", "tv\x1bset", "tv\nset"])
+_UNSAFE = [
+    "tv set",
+    "tv'set",
+    'tv"set',
+    "tv$set",
+    "tv\\set",
+    "tv;set",
+    "tv&set",
+    "tv|set",
+    "tv<set",
+    "tv>set",
+    "tv(set",
+    "tv)set",
+    "tv[set",
+    "tv]set",
+    "tv{set",
+    "tv}set",
+    "tv`set",
+    "tv\nset",
+    "tv\x1bset",
+    "tv\x7fset",
+    "tv\tset",
+]
+
+
+@pytest.mark.parametrize("name", _UNSAFE)
 async def test_a_root_whose_name_cannot_be_typed_safely_is_refused(
     tmp_path: Path, name: str
 ) -> None:
@@ -1047,3 +1073,28 @@ async def test_the_successor_is_typed_the_note_in_the_working_folder(
         rig.successor,
         NOTE_FIRST_MESSAGE.format(path=rig.note_path(asked, folder)),
     )
+
+
+# -- only a plainly named folder is typed (Task 2.3) ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/home/owner/tv-set/.remote-agents-note-x/note.md",
+        "/srv/a_b/c.d/e+f/g@h/~i/0123",
+        "/home/owner/café/Привет/日本",
+        "/" + "a" * 511,
+    ],
+)
+def test_a_plain_path_is_typable(path: str) -> None:
+    assert _typable(path)
+
+
+@pytest.mark.parametrize("name", _UNSAFE)
+def test_a_path_holding_a_shell_or_control_character_is_not_typable(name: str) -> None:
+    assert not _typable(f"/home/owner/{name}/note.md")
+
+
+def test_a_path_past_512_characters_is_not_typable() -> None:
+    assert not _typable("/" + "a" * 512)
