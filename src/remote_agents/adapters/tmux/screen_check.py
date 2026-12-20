@@ -16,7 +16,9 @@ step that ran and did not read is a FAIL, and keeps its captures in `<root>/<pro
 for the owner to read. A tmux that failed, or a check stopped with the service, is NOT_CHECKED:
 nothing was learned about the screen. Every tmux call is bounded; the servers, their socket files
 and the run folder are removed at the end, and what a killed service left behind is removed
-before the next check.
+before the next check. An agent that ignores the hangup is killed through a handle opened while
+it was known to be the pane's, so a number since given to another process is never signalled; a
+run folder names the process that owns it, and the sweep leaves one whose owner still runs.
 
 **Linux only.** `env -i` hides the owner's logins there: Claude and Codex keep them in files under
 the home this replaces, and with no `DBUS_SESSION_BUS_ADDRESS` no keyring is reachable. On macOS
@@ -26,13 +28,16 @@ the check does not run.
 
 from __future__ import annotations
 
+import ctypes
 import json
 import logging
 import os
 import re
 import secrets
+import select
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -88,6 +93,11 @@ _SERVER_PREFIX = "ra-screen-check-"
 _TMUX_CONF = "set -g remain-on-exit on\nset -g status off\n"
 #: The run folder's list of the servers it started, read by the next check's sweep.
 _SERVERS = "servers"
+#: The run folder's owner: the pid and start time of the process running the check.
+_OWNER = "owner"
+#: Linux's `pidfd_open` and `pidfd_send_signal`: the same numbers on every architecture but alpha.
+#: A Python built without `os.pidfd_open` (uv's 3.14) reaches them through `syscall`.
+_SYS_PIDFD_OPEN, _SYS_PIDFD_SEND_SIGNAL = 434, 424
 _SAFE_VERSION = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -153,6 +163,7 @@ class TmuxScreenChecker:
         run = Path(tempfile.mkdtemp(prefix="run-", dir=self._root))
         servers: list[_Server] = []
         try:
+            _write_owner(run, os.getpid())
             home, project, captures = run / "home", run / "project", run / "captures"
             for folder in (home, project, captures):
                 folder.mkdir(mode=0o700)
@@ -343,8 +354,11 @@ class TmuxScreenChecker:
 
         A service stopped harder than its stop budget never reaches a check's `finally`. Only
         run folders under this root are swept, and only the servers they list, so a second
-        checker on another root (a test beside the service) is never touched."""
+        checker on another root (a test beside the service) is never touched, and a folder
+        whose recorded owner still runs is a check in progress, never a leftover."""
         for run in self._root.glob("run-*"):
+            if _owner_runs(run):
+                continue
             listed = run / _SERVERS
             names = listed.read_text(encoding="utf-8").split() if listed.is_file() else []
             for name in names:
@@ -361,7 +375,7 @@ class _Server:
         self._tmux = tmux
         self.name = name
         self._conf = run / "tmux.conf"
-        self._pane_pid: int | None = None
+        self._agent: _AgentHandle | None = None
         # The client never inherits the caller's tmux: a `TMUX` variable would point it at the
         # server the caller runs in.
         self._environment = {
@@ -391,9 +405,23 @@ class _Server:
             "-c", str(project), *argv,
         )  # fmt: skip
         try:
-            self._pane_pid = int(self.tmux("display-message", "-p", "#{pane_pid}").strip())
+            pid = int(self.tmux("display-message", "-p", "#{pane_pid}").strip())
         except ValueError:
-            self._pane_pid = None
+            return
+        agent = _AgentHandle.open(pid)
+        if agent is None:
+            return
+        try:
+            # Opened while tmux still holds that number as its live pane: the agent's, not a
+            # later process's.
+            held = self.tmux("display-message", "-p", "#{pane_pid} #{pane_dead}").split()
+        except _Unavailable:
+            agent.close()
+            raise
+        if held != [str(pid), "0"]:
+            agent.close()
+            return
+        self._agent = agent
 
     def paste(self, text: str) -> None:
         buffer = "ra-screen-check"
@@ -401,7 +429,8 @@ class _Server:
         self.tmux("paste-buffer", "-d", "-p", "-r", "-b", buffer, "-t", _SESSION)
 
     def remove(self) -> None:
-        """Stop the server, wait for its agent to go, and unlink the socket tmux 3.4 leaves.
+        """Stop the server, wait for its agent to go, kill it if it ignored the hangup, and
+        unlink the socket tmux 3.4 leaves.
 
         Ending its one session stops the server: tmux exits when no session is left. (The way
         `feature_probe` ends its own private server; this module names no command that could
@@ -416,9 +445,16 @@ class _Server:
             )
         except (OSError, subprocess.SubprocessError):
             _LOG.exception("could not stop the screen-check tmux server %s", self.name)
-        if self._pane_pid is not None and not _exited(self._pane_pid, _EXIT_SECONDS):
-            _LOG.warning("the screen-check agent %d outlived its server", self._pane_pid)
-        self._pane_pid = None
+        agent, self._agent = self._agent, None
+        if agent is not None:
+            try:
+                if not agent.exited_within(_EXIT_SECONDS):
+                    _LOG.warning("the screen-check agent %d ignored the hangup; killed", agent.pid)
+                    agent.kill()
+                    if not agent.exited_within(_EXIT_SECONDS):
+                        _LOG.warning("the screen-check agent %d outlived its kill", agent.pid)
+            finally:
+                agent.close()
         _socket_path(self.name).unlink(missing_ok=True)
 
 
@@ -427,17 +463,122 @@ def _socket_path(name: str) -> Path:
     return Path(os.environ.get("TMUX_TMPDIR") or "/tmp") / f"tmux-{os.getuid()}" / name
 
 
-def _exited(pid: int, seconds: float) -> bool:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
+class _AgentHandle:
+    """A check's agent, held so a signal reaches that process and never a later one given its
+    number: a pidfd on Linux; elsewhere its start time, compared before the signal."""
+
+    def __init__(self, pid: int, fd: int | None, started: str | None) -> None:
+        self.pid = pid
+        self._fd = fd
+        self._started = started
+
+    @classmethod
+    def open(cls, pid: int) -> _AgentHandle | None:
+        """A handle on the process `pid` names now; None if it has already gone."""
+        fd = _pidfd_open(pid)
+        if fd is not None:
+            return cls(pid, fd, None)
+        started = _started(pid)
+        return None if started is None else cls(pid, None, started)
+
+    def exited_within(self, seconds: float) -> bool:
+        if self._fd is not None:
+            readable, _, _ = select.select([self._fd], [], [], seconds)
+            return bool(readable)
+        deadline = time.monotonic() + seconds
+        while _started(self.pid) == self._started:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+        return True
+
+    def kill(self) -> None:
+        if self._fd is not None:
+            _pidfd_kill(self._fd)
+            return
+        if _started(self.pid) != self._started:
+            return
         try:
-            os.kill(pid, 0)
+            os.kill(self.pid, signal.SIGKILL)
         except ProcessLookupError:
-            return True
-        except PermissionError:
-            return False
-        time.sleep(0.05)
-    return False
+            pass
+
+    def close(self) -> None:
+        if self._fd is not None:
+            os.close(self._fd)
+            self._fd = None
+
+
+def _pidfd_open(pid: int) -> int | None:
+    """A pidfd for `pid`, or None where the platform has none or the process has gone."""
+    if not sys.platform.startswith("linux"):
+        return None
+    opener = getattr(os, "pidfd_open", None)
+    if opener is not None:
+        try:
+            return opener(pid)
+        except OSError:
+            return None
+    fd = ctypes.CDLL(None, use_errno=True).syscall(
+        _SYS_PIDFD_OPEN, ctypes.c_int(pid), ctypes.c_uint(0)
+    )
+    return None if fd < 0 else fd
+
+
+def _pidfd_kill(fd: int) -> None:
+    """SIGKILL through the pidfd; a process already gone is left alone."""
+    sender = getattr(signal, "pidfd_send_signal", None)
+    if sender is not None:
+        try:
+            sender(fd, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        return
+    ctypes.CDLL(None, use_errno=True).syscall(
+        _SYS_PIDFD_SEND_SIGNAL,
+        ctypes.c_int(fd),
+        ctypes.c_int(signal.SIGKILL),
+        None,
+        ctypes.c_uint(0),
+    )
+
+
+def _started(pid: int) -> str | None:
+    """When `pid` started, telling it from a later process given the same number; None once it
+    has exited (a zombie included)."""
+    if sys.platform.startswith("linux"):
+        try:
+            fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
+        except (OSError, IndexError):
+            return None
+        # After the command come field 3 (the state) onwards; field 22 is the start time.
+        return None if fields[0] == "Z" else fields[19]
+    try:
+        completed = subprocess.run(
+            ["ps", "-o", "lstart=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=_TMUX_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return completed.stdout.strip() or None
+
+
+def _write_owner(run: Path, pid: int) -> None:
+    (run / _OWNER).write_text(json.dumps({"pid": pid, "started": _started(pid)}), encoding="utf-8")
+
+
+def _owner_runs(run: Path) -> bool:
+    """Whether the process `run` names as its owner still runs; a folder naming none (left by
+    an older version) has no owner."""
+    try:
+        owner = json.loads((run / _OWNER).read_text(encoding="utf-8"))
+        pid, started = int(owner["pid"]), owner["started"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return started is not None and _started(pid) == started
 
 
 def _fill(text: str, home: Path, project: Path) -> str:

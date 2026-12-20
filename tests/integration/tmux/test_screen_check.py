@@ -12,9 +12,11 @@ sockets is about its own checks and never about another worker's running beside 
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -357,3 +359,113 @@ def test_an_installed_agent_is_known_by_its_version_number(printed, version) -> 
         lambda name: Path(f"/bin/{name}"), run_version=lambda argv: printed + "\n"
     )
     assert {agent.version for agent in found.values()} == {version}
+
+
+# -- the agent is killed through its own handle; a run folder names its owner (Task 4.3) ----
+
+
+def _running(pid: int) -> bool:
+    """A zombie has exited: only its parent's wait is left."""
+    stat = Path(f"/proc/{pid}/stat")
+    if stat.parent.parent.is_dir() and Path("/proc/self").exists():
+        try:
+            return stat.read_text().rsplit(")", 1)[1].split()[0] != "Z"
+        except (FileNotFoundError, ProcessLookupError):
+            return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_an_agent_that_ignores_the_hangup_is_killed_and_its_folder_removed(
+    tmp_path, prefix
+) -> None:
+    root = tmp_path / "root"
+    pidfile = tmp_path / "deaf.pid"
+    descriptor = ProviderDescriptor(
+        ProfileId("fake"),
+        glyph="F",
+        name="Fake",
+        composer=_descriptor("readable").composer,
+        screen_check=ScreenCheck(arguments=(str(_FAKE), "deaf", str(pidfile))),
+    )
+    pid = None
+    try:
+        result = _checker(root).check(descriptor, Path(sys.executable), "1.0")
+        assert result.outcome is ScreenCheckOutcome.PASS, result
+        pid = int(pidfile.read_text())
+        deadline = time.monotonic() + 2.0
+        while _running(pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not _running(pid), "the agent that ignored the hangup is still running"
+        assert list(root.iterdir()) == []
+        assert _sockets(prefix) == []
+    finally:
+        if pid is not None and _running(pid):
+            os.kill(pid, signal.SIGKILL)
+
+
+@pytest.mark.parametrize("mechanism", ["pidfd", "start time"])
+def test_a_pid_since_reused_by_another_process_is_not_signalled(monkeypatch, mechanism) -> None:
+    if mechanism == "pidfd" and screen_check._pidfd_open(os.getpid()) is None:
+        pytest.skip("no pidfd on this platform")
+    if mechanism == "start time":
+        monkeypatch.setattr(screen_check, "_pidfd_open", lambda pid: None)
+    first = subprocess.Popen(["sleep", "30"])
+    handle = screen_check._AgentHandle.open(first.pid)
+    assert handle is not None
+    assert (handle._fd is not None) is (mechanism == "pidfd")
+    first.kill()
+    first.wait(timeout=5)
+    # A number is reused only after the pid space wraps; a start time differs by far more than
+    # the clock's 10 ms tick.
+    time.sleep(0.05)
+    second = subprocess.Popen(["sleep", "30"])
+    try:
+        # The number the handle was opened for now names another process.
+        handle.pid = second.pid
+        handle.kill()
+        time.sleep(0.2)
+        assert second.poll() is None, "a reused pid was signalled"
+    finally:
+        handle.close()
+        second.kill()
+        second.wait(timeout=5)
+
+
+def test_a_sweep_leaves_a_run_folder_whose_owner_is_alive(tmp_path, prefix) -> None:
+    owner = subprocess.Popen(["sleep", "30"])
+    alive = tmp_path / "run-alive"
+    gone = tmp_path / "run-gone"
+    try:
+        for run in (alive, gone):
+            run.mkdir()
+        screen_check._write_owner(alive, owner.pid)
+        ended = subprocess.Popen(["true"])
+        ended.wait(timeout=5)
+        screen_check._write_owner(gone, ended.pid)
+
+        assert _check(tmp_path, "readable").outcome is ScreenCheckOutcome.PASS
+
+        assert alive.is_dir(), "a running check's folder was swept"
+        assert not gone.exists()
+    finally:
+        owner.kill()
+        owner.wait(timeout=5)
+
+
+def test_a_run_folder_names_the_process_that_owns_it(tmp_path, prefix) -> None:
+    seen = []
+    real = screen_check._Server.start
+
+    def start(self, argv, project):
+        seen.append(json.loads((project.parent / "owner").read_text()))
+        return real(self, argv, project)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(screen_check._Server, "start", start)
+        assert _check(tmp_path, "readable").outcome is ScreenCheckOutcome.PASS
+    assert seen and seen[0]["pid"] == os.getpid()
+    assert seen[0]["started"] == screen_check._started(os.getpid())

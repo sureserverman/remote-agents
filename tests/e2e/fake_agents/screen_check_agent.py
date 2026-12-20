@@ -2,11 +2,14 @@
 pattern reads, `noshell` a composer with no shell mode, `exit` leaves at once. `signin` draws a
 sign-in screen first and, after Esc, a signed-out notice above an empty composer, as Grok Build
 does in a throwaway home; `signin-stuck` draws the notice with no composer after Esc, and
-`signin-nodraft` a composer that never shows what is typed. It never runs what
+`signin-nodraft` a composer that never shows what is typed. `deaf <pidfile>` draws a composer,
+writes its pid to `<pidfile>`, ignores the hangup and outlives its terminal, as a wedged agent
+can; only a kill ends it. It never runs what
 it is given; an `Enter` ends it with an error, because the check must never press one. It marks
 the home it was given (`$HOME/.screen-check-fake`), so a test can tell which home that was."""
 
 import os
+import signal
 import sys
 import time
 import tty
@@ -26,6 +29,10 @@ def main():
         return
     with open(os.path.join(os.environ["HOME"], ".screen-check-fake"), "w") as mark:
         mark.write(mode)
+    if mode == "deaf":
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        with open(sys.argv[2], "w") as pidfile:
+            pidfile.write(str(os.getpid()))
     tty.setraw(0)
     draft = ""
     signed_in_screen = mode.startswith("signin")
@@ -44,7 +51,13 @@ def main():
             paint("transcript\n\n! " + draft[1:] + "\n-- shell --")
         else:
             paint("transcript\n\n> " + (draft or "Type here") + "\n-- fake agent --")
-        key = os.read(0, 1)
+        try:
+            key = os.read(0, 1)
+        except OSError:
+            key = b""
+        if not key and mode == "deaf":
+            while True:
+                time.sleep(1)
         if not key:
             break
         if key in (b"\r", b"\n"):
