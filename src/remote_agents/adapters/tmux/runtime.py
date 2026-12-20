@@ -1314,8 +1314,9 @@ class TmuxTerminal:
         so the owner's next step is plain: wait for the turn, or deal with the screen.
 
         The agent's word that its turn ended (`turn_ended_at`, R8) is not read here: this stop
-        still needs a composer the screen reads idle. No such profile rolls over today (none
-        names an adopt template), so the rollover's stop never comes this way.
+        still needs a composer the screen reads idle. A Grok predecessor's rollover stop comes
+        this way (backlog-sweep Task 3.2 gave Grok an adopt line): it waits for the screen to
+        read idle, and a busy one is refused `not_idle` like any other.
         """
         assert descriptor.composer is not None and descriptor.composer.exit_confirm is not None
         notice = re.compile(descriptor.composer.exit_confirm, re.MULTILINE)
