@@ -120,8 +120,8 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             "no limit sentence measured for opencode; the registry declares None",
         ),
         "adopt_template": (
-            UNSUPPORTED,
-            "no handoff writer ported to opencode (BL-123); the registry declares None",
+            SUPPORTED,
+            "a plain-text request naming the executing-plans skill (staged-planning DEC-SP-039)",
         ),
         "thread_permissions": (UNSUPPORTED, "no permission presets; the registry declares None"),
         "daemon": (UNSUPPORTED, "turns run in the pane; the registry declares None"),

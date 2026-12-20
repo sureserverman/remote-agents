@@ -898,7 +898,7 @@ server, run alone.
 
 ## Session rollover
 
-A plan-executing session -- Claude or Codex -- that hands off at a gate is replaced by one fresh
+A plan-executing session -- Claude, Codex or OpenCode -- that hands off at a gate is replaced by one fresh
 session of the same agent that takes over its work. The old session is stopped only after that
 successor says it accepted
 (DEC-115). Only the bot's service does this, on its own 30-second pass; the console panes show
@@ -932,9 +932,10 @@ it and ask for it but never act.
   engineering-skills copies, are not read since 0.67.1.
   Which agents roll over is each one's own declaration (its adopt command); Cursor declares
   none. OpenCode's is plain text (`run the executing-plans skill with --adopt-handoff <id>`): its
-  composer has no command menu, so a `/` command would be refused. A `ready` envelope from a running one, under `.claude/handoffs/` at the
-  session's handoff root (staged-planning's planning plugin, 1.0.0 or later), opens a rollover -- if it is
-  seen within five minutes of being written. One written while the switch was off or `serve` was
+  composer has no command menu, so a `/` command would be refused.
+  A `ready` envelope from a running one, under `.claude/handoffs/` at the session's handoff
+  root (staged-planning's planning plugin, 1.0.0 or later), opens a rollover -- if it is seen
+  within five minutes of being written. One written while the switch was off or `serve` was
   down is cleared, never acted on: the plugin has already told you to resume by hand. So does the
   owner's **Rollover now**: the button on the bot's session screen, or `l` on the terminal's
   sessions list. It writes `request.json` for the workflow, which hands off at its next gate.
@@ -1141,8 +1142,8 @@ closes out instead, so cancel the pending rollover then.
   ends the rollover at once, in words, at either envelope version; the successor is left open
   as above. On 2026-12-10 a refused `accept` wrote nothing and the rollover waited out its
   30 minutes instead.
-- **`not-rollable`** — the session's agent writes no envelopes. Only `claude` and `codex`
-  sessions roll over.
+- **`not-rollable`** — the session's agent writes no envelopes. Only `claude`, `codex` and
+  `opencode` sessions roll over.
 - **`no-handoff-root`** — the project is in no git checkout and the session's writer never
   reported a root, so there is nowhere for envelopes. Rollover needs the project inside a git
   repository, or a planning writer that reports where it works.

@@ -934,7 +934,7 @@ and the [continuation contracts](docs/workflows/session-continuation.md).
 
 ## Session rollover
 
-A managed `claude` or `codex` session can hand work to a fresh session at a plan gate.
+A managed `claude`, `codex` or `opencode` session can hand work to a fresh session at a plan gate.
 Turn on *Roll over to a fresh session on handoff* in Settings to allow this. **Rollover now**
 asks the workflow to hand off at its next gate; it does not interrupt a turn.
 

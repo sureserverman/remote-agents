@@ -196,6 +196,10 @@ def descriptor(
                 r"Allow once +(?:Allow always|Always allow) +Reject",
             ),
             draft_line=r"^[ \t]*┃",
+            # A bracketed paste past about 150 characters is drawn folded (measured 2026-12-20 on
+            # 2.6.4, `composed_long.txt`: 150 stayed whole, 167 and 200 folded). A cross-root
+            # adopt request with a worktree root is that long.
+            folded=(r"\[Pasted ~\d+ lines?\]",),
             # None measured yet; declared so a rule added around the box changes no reading.
             decorations=(HORIZONTAL_RULE,),
         ),

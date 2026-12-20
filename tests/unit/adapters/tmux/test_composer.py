@@ -234,12 +234,33 @@ def test_an_idle_composer_reads_back_an_empty_draft(agent: str) -> None:
 
 @pytest.mark.parametrize(
     ("agent", "folded"),
-    [("claude", "[Pasted text #1]"), ("codex", "[Pasted Content 2969 chars]")],
+    [
+        ("claude", "[Pasted text #1]"),
+        ("codex", "[Pasted Content 2969 chars]"),
+        ("opencode", "[Pasted ~1 lines]"),
+    ],
 )
 def test_a_folded_long_paste_is_read_back_as_its_placeholder(agent: str, folded: str) -> None:
     screen = (_PANES / agent / "composed_long.txt").read_text(encoding="utf-8")
 
     assert composer_draft(screen, _descriptor(agent)) == folded
+
+
+def test_opencode_folds_a_long_cross_root_adopt_request_and_enter_may_be_pressed() -> None:
+    """OpenCode 2.6.4 folds a bracketed paste of 167 characters into `[Pasted ~1 lines]`
+    (measured 2026-12-20 on a 120-column pane: 150 characters stayed whole, 167 and 200
+    folded). A cross-root adopt request with a worktree root is that long, so without the
+    fold declared every such rollover failed `not-typed` with a stranded draft."""
+    from remote_agents.adapters.tmux.composer import enter_refusal
+
+    screen = (_PANES / "opencode" / "composed_long.txt").read_text(encoding="utf-8")
+    text = (
+        "run the executing-plans skill with --adopt-handoff h-0123456789abcdef0123"
+        " --handoff-root /home/user/dev/ai-tools/staged-planning/.claude/worktrees/"
+        "rollover-root-causes"
+    )
+
+    assert enter_refusal(screen, _descriptor("opencode"), text) is None
 
 
 def test_codex_is_busy_whatever_its_working_line_is_headed() -> None:
