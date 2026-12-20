@@ -153,6 +153,7 @@ from remote_agents.domain.models import (
 )
 from remote_agents.domain.rollover import RolloverState
 from remote_agents.ports.agent_activity import ActivityConfidence, ActivityKind, AgentActivity
+from remote_agents.ports.agent_control import guarded_send
 from remote_agents.ports.agent_usage import AgentLimits
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout
@@ -1351,13 +1352,16 @@ def build_rollover_pass(
         # The predecessor's own Stop hook after `ready` decides over a busy-reading screen (R8).
         turn_ends=_turn_ends(SQLiteActivityStore(connection)),
         idle_after_turn=terminal.pane_idle_after_turn,
+        # A provider's own control outweighs an idle-looking screen (BL-166).
+        turn_running=sessions.working,
         # What a not-idle verdict saw is kept on the rollover it fails (R12).
         look=terminal.pane_look,
         limit_reset=limit_reset,
         # A successor up on a dialog only the owner may answer is held, not typed (BL-146).
         owner_dialog=terminal.owner_dialog,
         launch=sessions.launch,
-        send=terminal.send_prompt,
+        # Typed into the successor only while its server says no turn runs (BL-166).
+        send=guarded_send(terminal.send_prompt, sessions.working),
         ready=ready if ready is not None else _binding_alone(binder),
         graceful_stop=sessions.graceful_stop,
         # Only failures are told (DEC-031); the notifier decides which, and words them.
@@ -2000,6 +2004,7 @@ def compose_service(
         queues_for=lambda profile: str(profile) in finishing,
         turn_markers=turn_markers,
         stuck=backend.pane_reconnect.stale,
+        turn_running=None if backend.sessions is None else backend.sessions.working,
     )
     parts = EngineParts(
         config=config,
@@ -2055,6 +2060,7 @@ def compose_service(
             ),
             limit_stopped=limit_stopped_in(store, limit_stops),
             working=still_working_in(store, turn_markers),
+            turn_running=backend.sessions.working,
             notify=channels.notice,
             zone=host_zone,
         )
@@ -2118,7 +2124,10 @@ def compose_service(
             # And, with the Settings switch on (its default), one nudge typed into the lifted
             # session through the terminal's guarded send -- never the owner's relay queue.
             resume=LimitResume(
-                send=terminal.send_prompt,
+                send=guarded_send(
+                    terminal.send_prompt,
+                    None if backend.sessions is None else backend.sessions.working,
+                ),
                 # A daemon that restarted while the session sat stopped has forgotten its
                 # preset; it is applied again before the session is told to carry on.
                 ready=permission_apply.wait_ready,

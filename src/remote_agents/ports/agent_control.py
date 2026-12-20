@@ -13,12 +13,55 @@ nothing pending rather than answering something that moved.
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Protocol
 
 from remote_agents.domain.models import SessionId
+from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptReason
+
+_LOG = logging.getLogger(__name__)
+
+TurnRunning = Callable[[SessionId], Awaitable[bool | None]]
+"""Whether a session's provider says a turn runs: `AgentControl.working` by session, answering
+False for a provider with no control (`SessionService.working`)."""
+
+
+async def says_running(turn_running: TurnRunning | None, session_id: SessionId) -> bool:
+    """True only when the provider's own control answered that a turn runs (BL-166).
+
+    Asked before an unattended path types into a screen that reads idle: OpenCode's footer
+    spinner is its only busy sign on screen, and a server that says a turn runs outweighs it.
+    Anything short of that answer -- no control, unknown, a raise -- leaves the screen to
+    decide, as before: the screen's own checks still refuse what they always refused.
+    """
+    if turn_running is None:
+        return False
+    try:
+        return await turn_running(session_id) is True
+    except Exception:
+        _LOG.exception("could not ask whether a turn runs on %s; the screen decides", session_id)
+        return False
+
+
+def guarded_send(
+    send: Callable[[SessionId, str], Awaitable[PromptDelivery]],
+    turn_running: TurnRunning | None,
+) -> Callable[[SessionId, str], Awaitable[PromptDelivery]]:
+    """`send`, refused as BUSY while the provider says a turn runs (`says_running`).
+
+    For an unattended path with no wait of its own: what it does with a busy screen it then
+    does with a busy server."""
+
+    async def send_unless_running(session_id: SessionId, text: str) -> PromptDelivery:
+        if await says_running(turn_running, session_id):
+            return PromptDelivery(PromptOutcome.REFUSED, PromptReason.BUSY)
+        return await send(session_id, text)
+
+    return send_unless_running
 
 
 class PermissionAnswer(Enum):

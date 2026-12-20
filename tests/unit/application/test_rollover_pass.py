@@ -154,6 +154,9 @@ class Rig:
     clock: list[datetime] = field(default_factory=lambda: [NOW])
     out_of_order: list[str] = field(default_factory=list)
     idle_raises: bool = False
+    server: dict[SessionId, bool | None | Exception] = field(default_factory=dict)
+    """What a provider's own control answers to "is a turn running" (BL-166): absent is a
+    provider with no control, the answer it gives as at v0.85.1."""
     reports: list = field(default_factory=list)
     locks: SessionLocks | None = None
     owner_dialogs: dict[SessionId, str] = field(default_factory=dict)
@@ -197,6 +200,12 @@ class Rig:
 
     async def turn_ends(self, session_id: SessionId) -> datetime | None:
         return self.turn_ended if session_id == self.predecessor else None
+
+    async def turn_running(self, session_id: SessionId) -> bool | None:
+        answer = self.server.get(session_id, False)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
     async def idle_after_turn(self, session_id: SessionId, turn_ended_at: datetime) -> bool:
         # The screen reads busy and vetoes nothing: the hook's word decides.
@@ -274,6 +283,7 @@ class Rig:
             idle=self.idle,
             turn_ends=self.turn_ends,
             idle_after_turn=self.idle_after_turn,
+            turn_running=self.turn_running,
             launch=self.launch,
             send=self.send,
             graceful_stop=self.graceful_stop,
@@ -2084,3 +2094,43 @@ async def test_an_owner_request_on_an_unverified_session_fails_not_rollable(rig:
     assert failed.failure_code == NOT_ROLLABLE
     assert "not verified" in (failed.failure_detail or "")
     assert rig.envelopes.requests == []
+
+
+async def test_a_predecessor_whose_server_says_a_turn_runs_is_not_idle_whatever_its_screen(
+    rig: Rig,
+) -> None:
+    """BL-166 (1): the screen reads idle, the provider's own control says a turn runs. The
+    rollover launches nothing and waits, as for any predecessor that is not idle."""
+    rig.ready()
+    rig.server[rig.predecessor] = True
+
+    await rig.run(passes=3)
+
+    assert rig.launches == [] and rig.sends == [] and rig.stops == []
+    assert (await rig.rollover()).state is RolloverState.HANDOFF_READY
+
+
+async def test_a_server_running_answer_also_outweighs_the_stop_hook(rig: Rig) -> None:
+    """The hook ended the turn after `ready`, but the server says one runs now: a later turn
+    started, so the predecessor is not idle (DEC-174's hook decides over the screen only)."""
+    rig.ready()
+    rig.turn_ended = NOW + timedelta(seconds=19)
+    rig.not_idle.add(rig.predecessor)
+    rig.server[rig.predecessor] = True
+    rig.later(timedelta(seconds=30))
+
+    await rig.run(passes=2)
+
+    assert rig.launches == [] and rig.stops == []
+
+
+@pytest.mark.parametrize("answer", [None, False, OSError("the server went away")])
+async def test_a_server_with_no_running_answer_leaves_the_screen_to_decide(
+    rig: Rig, answer
+) -> None:
+    rig.ready()
+    rig.server[rig.predecessor] = answer
+
+    await rig.run(passes=3)
+
+    assert len(rig.launches) == 1

@@ -290,3 +290,57 @@ def test_the_guarded_sweep_catches_a_blind_or_disguised_recheck() -> None:
             _between(call) is None or _constant(_between(call), where)
             for _method, _keys, call, where in extra
         )
+
+
+_COMPOSITION = Path(__file__).resolve().parents[2] / "src/remote_agents/composition/service.py"
+
+#: Wirings that hand an unattended path the terminal's send as it is, with the guard each relies
+#: on for a provider whose server says a turn runs (BL-166). Every other wiring wraps it in
+#: `guarded_send`.
+_BARE_SENDS: dict[str, str] = {
+    "build_restart_resume": "InterruptedResumePass asks `working` itself and types nothing "
+    "unless it answers False",
+    "compose_service": "SchedulePass asks `turn_running` itself before its first prompt",
+}
+
+
+def _bare_sends(source: str) -> Counter[str]:
+    """Every `terminal.send_prompt` in `source` not wrapped in `guarded_send`, by function."""
+    found: Counter[str] = Counter()
+    tree = ast.parse(source)
+    wrapped = {
+        id(node.args[0])
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "guarded_send" and node.args
+    }
+    for function in tree.body:
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for node in ast.walk(function):
+            if (
+                isinstance(node, ast.Attribute)
+                and ast.unparse(node) == "terminal.send_prompt"
+                and id(node) not in wrapped
+            ):
+                found[function.name] += 1
+    return found
+
+
+def test_every_unattended_send_asks_the_provider_whether_a_turn_runs() -> None:
+    found = _bare_sends(_COMPOSITION.read_text(encoding="utf-8"))
+
+    assert set(found) == set(_BARE_SENDS), dict(found)
+
+
+def test_the_bare_send_sweep_catches_an_unwrapped_wiring() -> None:
+    mutant = "def build_rollover_pass(terminal):\n    return dict(send=terminal.send_prompt)\n"
+
+    assert _bare_sends(mutant) == Counter({"build_rollover_pass": 1})
+    assert (
+        _bare_sends(
+            mutant.replace("send=terminal", "send=guarded_send(terminal").replace(
+                "send_prompt)", "send_prompt, None))"
+            )
+        )
+        == Counter()
+    )

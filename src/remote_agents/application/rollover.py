@@ -127,6 +127,7 @@ from remote_agents.domain.rollover import (
     may_stop_predecessor,
     recovery_action,
 )
+from remote_agents.ports.agent_control import TurnRunning, says_running
 from remote_agents.ports.handoff_envelopes import (
     DESTINATION_FAILURE_CODES,
     HandoffDestination,
@@ -343,6 +344,7 @@ class RolloverPass:
         #: them the screen alone decides, as it did before.
         turn_ends: Callable[[SessionId], Awaitable[datetime | None]] | None = None,
         idle_after_turn: Callable[[SessionId, datetime], Awaitable[bool]] | None = None,
+        turn_running: TurnRunning | None = None,
         launch: Callable[[LaunchCommand], Awaitable[object]],
         send: Callable[[SessionId, str], Awaitable[PromptDelivery]],
         ready: Callable[[SessionId, ProfileId], Awaitable[Readiness]] | None = None,
@@ -410,6 +412,7 @@ class RolloverPass:
         self._idle = idle
         self._turn_ends = turn_ends
         self._idle_after_turn = idle_after_turn
+        self._turn_running = turn_running
         #: Each open handoff's `ready`, as its writer stamped it, read with the envelopes at the
         #: start of every pass: the turn that wrote `ready` ends after it (R8).
         self._ready_at: dict[str, tuple[SessionId, datetime]] = {}
@@ -518,16 +521,18 @@ class RolloverPass:
         same fault.
 
         The screen first; when it does not read idle, the predecessor's own Stop hook after
-        `ready` decides, and the screen only vetoes (R8, `idle_by_agent_word`)."""
+        `ready` decides, and the screen only vetoes (R8, `idle_by_agent_word`). Either way a
+        provider control that says a turn runs vetoes too: a later turn started (BL-166)."""
         session_id = rollover.predecessor_session_id
         try:
             if await self._idle(session_id):
-                return True
+                return not await says_running(self._turn_running, session_id)
             ended = await self._turn_ended_after_ready(rollover)
             return (
                 ended is not None
                 and self._idle_after_turn is not None
                 and await self._idle_after_turn(session_id, ended)
+                and not await says_running(self._turn_running, session_id)
             )
         except Exception:
             _LOG.exception("could not look at %s; read as not idle", session_id)
