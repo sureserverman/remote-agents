@@ -725,6 +725,206 @@ async def test_a_codex_ready_rolls_over_to_a_codex_successor_typed_the_dollar_te
         connection.close()
 
 
+# -- OpenCode rolls over beside Codex (rollover-root-causes Sub-plan 5 Task 1.3) ---------------
+
+OPENCODE = ProfileId("opencode")
+#: What staged-planning's OpenCode host tells a session it is adopted by -- "a request to run
+#: `executing-plans` with `--adopt-handoff <id>`" -- spelled here apart from the vertical's
+#: `adopt_template`, as `CODEX_TEMPLATE` is, so a wrong vertical string is a rollover that never
+#: adopts.
+OPENCODE_TEMPLATE = f"run the executing-plans skill with --adopt-handoff {HANDOFF}"
+
+#: A fake OpenCode: it draws OpenCode 2.6.4's composer as `tests/fixtures/panes/opencode/idle.txt`
+#: and `composed.txt` show it -- the `┃` box with the placeholder while empty, the draft wrapped
+#: over `┃` rows while typed, the `Build · <model>` line, the `╹▀▀▀` bottom and the folder footer --
+#: and redraws the whole screen on every key, so the production OpenCode `ComposerScreen` reads
+#: it. Raw mode, so `Enter` arrives as `\r`. Its graceful stop is `C-c`, which leaves a mark in the
+#: exits folder named for the session, so a stop is shown to have arrived as the curated key.
+_OPENCODE_AGENT = """
+import json, os, sys, time, tty
+from pathlib import Path
+
+HANDOFF, MODE, FAIL_CODE, EXITS = sys.argv[1], Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4])
+me = os.environ["REMOTE_AGENTS_SESSION_ID"]
+handoffs = Path.cwd() / ".claude" / "handoffs"
+log = ["READY"]
+WIDTH = 56
+
+
+def envelope(event, suffix, **extra):
+    handoffs.mkdir(parents=True, exist_ok=True)
+    body = {
+        "protocol": "planning-handoff",
+        "version": 1,
+        "event": event,
+        "handoff_id": HANDOFF,
+        "managed_session_id": me,
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "plan": "/work/plan.md",
+        **extra,
+    }
+    (handoffs / f"{HANDOFF}.{suffix}.json").write_text(json.dumps(body))
+
+
+def draw(draft):
+    rows = log[-10:] + ["", "┃"]
+    if draft:
+        rows += ["┃  " + draft[i : i + WIDTH] for i in range(0, len(draft), WIDTH)]
+    else:
+        rows.append('┃  Ask anything… "What is the tech stack of this project?"')
+    rows += ["┃", "┃  Build · fake-model", "╹" + "▀" * 60, "", "  " + Path.cwd().name + ":main"]
+    os.write(1, ("\\033[2J\\033[H" + "\\r\\n".join(rows)).encode())
+
+
+tty.setraw(0)
+draft = ""
+draw(draft)
+while True:
+    data = os.read(0, 1024).decode(errors="replace")
+    if not data:
+        break
+    for key in data:
+        if key == "\\x03":
+            (EXITS / me).write_text("exit")
+            sys.exit(0)
+        if key in "\\r\\n":
+            line, draft = draft, ""
+            log.append("GOT: " + line)
+            if line == "handoff":
+                envelope("HANDOFF_READY", "ready")
+            elif line == "run the executing-plans skill with --adopt-handoff " + HANDOFF:
+                if MODE.read_text() == "accept":
+                    envelope("HANDOFF_ACCEPTED", "accepted")
+                else:
+                    envelope("HANDOFF_FAILED", "failed", failure_code=FAIL_CODE)
+        elif key == "\\x15":
+            draft = ""
+        elif key == "\\x7f":
+            draft = draft[:-1]
+        elif key.isprintable():
+            draft += key
+    draw(draft)
+"""
+
+
+@pytest.mark.parametrize("mode", ["accept", "id-mismatch"])
+async def test_an_opencode_ready_rolls_over_to_an_opencode_successor_typed_plain_text(
+    tmp_path: Path, mode: str
+) -> None:
+    """BL-123 for OpenCode: a fake OpenCode writes `ready`; the pass launches one OpenCode
+    successor and types it the OpenCode vertical's plain-text adopt request through the
+    production OpenCode composer rules; on `accepted` the predecessor gets its curated `C-c`
+    onto its idle composer, and on `failed: id-mismatch` it is left running."""
+    from remote_agents.adapters.agents.opencode import descriptor as opencode_descriptor
+
+    project = tmp_path / "opaque-editor"
+    _git_fixture(project)
+    agent, mode_file = tmp_path / "fake_opencode.py", tmp_path / "mode"
+    exits = tmp_path / "exits"
+    agent.write_text(_OPENCODE_AGENT, encoding="utf-8")
+    mode_file.write_text("accept" if mode == "accept" else "fail", encoding="utf-8")
+    exits.mkdir()
+    (opencode_profile,) = (p for p in closed_profiles() if p.profile_id == OPENCODE)
+    socket = f"remote-agents-test-{uuid4().hex}"
+    gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
+    terminal = TmuxTerminal(
+        gateway,
+        {PROJECT: project},
+        {},
+        startup_timeout=10.0,
+        profile_factories={
+            OPENCODE: lambda session_id, _remote_control, _server: LaunchProfile(
+                sys.executable,
+                (sys.executable, str(agent), HANDOFF, str(mode_file), mode, str(exits)),
+                {"PATH": os.environ["PATH"], SESSION_ID_VARIABLE: str(session_id)},
+                "READY",
+                opencode_profile.graceful_keys,
+            )
+        },
+        # OpenCode's own composer rules, so the guarded send and the idle stop are judged as
+        # they are on a real OpenCode pane.
+        composers={
+            "opencode": ProviderDescriptor(
+                OPENCODE, "O", "OpenCode", composer=opencode_descriptor().composer
+            )
+        },
+    )
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    sessions = SessionService(SQLiteSessionStore(connection), terminal)
+
+    async def on() -> bool:
+        return True
+
+    rollover_pass = build_rollover_pass(
+        connection=connection,
+        sessions=sessions,
+        terminal=terminal,
+        enabled=on,
+        project_paths={PROJECT: project},
+        adopt_templates=adopt_templates(),
+    )
+    rollovers = SQLiteRolloverStore(connection)
+    launched: list[SessionId] = []
+    try:
+        predecessor = (await sessions.launch(LaunchCommand(PROJECT, OPENCODE, "pred"))).record
+        launched.append(predecessor.session_id)
+        await _type(terminal, predecessor.session_id, "handoff")
+
+        want = RolloverState.COMPLETED if mode == "accept" else RolloverState.FAILED
+        row = None
+        for _ in range(60):
+            await rollover_pass.run_once()
+            launched.extend(
+                record.session_id
+                for record in await sessions.list_sessions()
+                if record.session_id not in launched
+            )
+            rows = rollovers._select("1 = 1", ())
+            row = rows[0] if rows else None
+            if row is not None and row.state is want:
+                break
+            await asyncio.sleep(0.2)
+
+        assert row is not None and row.state is want, (
+            None if row is None else (row.state, row.failure_code, row.failure_detail)
+        )
+        # First, so a failure for any other reason is told apart from the one this case drives.
+        assert row.failure_code == (None if mode == "accept" else "id-mismatch"), row
+        assert len(launched) == 2, "exactly one successor"
+        successor = row.successor_session_id
+        assert successor is not None and successor != predecessor.session_id
+        records = {record.session_id: record for record in await sessions.list_sessions()}
+        assert records[successor].profile_id == OPENCODE, "an OpenCode successor"
+        screen = await terminal.capture(successor)
+        assert f"GOT: {OPENCODE_TEMPLATE}" in screen, "the plain-text request was typed and sent"
+        assert "/planning:" not in screen and "$planning:" not in screen, "no other agent's form"
+        managed = {pane.session_id for pane in (await gateway.inventory()).managed}
+        if mode == "accept":
+            assert (exits / str(predecessor.session_id)).exists(), "stopped by its C-c"
+            assert predecessor.session_id not in managed, "the predecessor pane is gone"
+            assert records[predecessor.session_id].state is SessionState.ENDED
+            assert await rollovers.continued_as(predecessor.session_id) == successor
+        else:
+            assert not (exits / str(predecessor.session_id)).exists(), "never sent the stop"
+            assert predecessor.session_id in managed, "the predecessor pane is still alive"
+            assert records[predecessor.session_id].state is SessionState.RUNNING
+            assert await rollovers.continued_as(predecessor.session_id) is None
+        assert successor in managed
+        assert not (exits / str(successor)).exists()
+        assert not list((project / ".claude" / "handoffs").glob(f"{HANDOFF}.*.json"))
+    finally:
+        for session_id in launched:
+            try:
+                await gateway.destroy(session_id)
+            except RuntimeError:
+                pass
+        killing = await asyncio.create_subprocess_exec(
+            "tmux", "-L", socket, "kill-server", stderr=asyncio.subprocess.DEVNULL
+        )
+        await killing.wait()
+        connection.close()
+
+
 # -- a session whose writer works in another repo (DEC-131) ----------------------------------
 
 
