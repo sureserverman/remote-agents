@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.87.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.88.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -190,7 +190,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.87.0 bash
+  | REMOTE_AGENTS_VERSION=v0.88.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -3094,6 +3094,15 @@ same reason. The *Early limits reset notice* choice adds it on first use. Messag
 the rollback stop deleting themselves; remove those by hand. The database needs nothing either: an older version
 opens it, and its `doctor` reports `database_ready` false, as after any release that migrated.
 **Rolling back below 0.71.0: delete `mark_at` from `[rollover]` first**, for the same reason as the keys above. **And let every note rollover end first** (or cancel it while it waits for its note): an older version reads a `note` row as a workflow rollover, so a requested one could be answered by a plan's handoff and one past it is never carried on. Its `rollovers.kind` column stays, and an older version ignores it. A note folder left behind, `.remote-agents-note-<id>/`, is git-ignored; delete it by hand.
+**0.88.0 caps OpenCode's shared server (DEC-182), and the unit change needs onboarding.** Every
+5 s the service moves `opencode serve --service` and the commands it runs into
+`ra-opencode-shared-<pid>.scope` (12 GiB, no swap): past the cap the kernel kills the biggest
+command there, usually a Gradle daemon or an emulator, and nothing else. Check it with
+`systemctl --user status 'ra-opencode-shared-*'`. The service unit also gains
+`ManagedOOMPreference=avoid`; `upgrade` does not rewrite the unit, so run
+`remote-agents onboard --install-daemon --yes` once after upgrading. Rolling back below 0.88.0
+leaves a running server in its scope until it restarts; nothing moves the next one.
+
 **Rolling back below 0.87.0 also turns Grok rollover off.** 0.86.0 names no Grok adopt template, so a Grok
 session's `ready` is never acted on and a requested Grok rollover fails `not-rollable`. Let an open Grok rollover
 finish first: one left open is never carried on.

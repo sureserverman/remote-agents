@@ -808,7 +808,7 @@ def test_a_uv_installer_that_left_nothing_runnable_is_diagnosed_not_a_bare_127(
 
 
 def test_the_release_version_agrees_across_all_mirrors() -> None:
-    """0.87.0 is applied once across package, import, installer, docs and the lockfile.
+    """0.88.0 is applied once across package, import, installer, docs and the lockfile.
 
     The check reads each artifact instead of repeating the version in several places; the
     installer pin is parsed from `scripts/install.sh` the same way the README bootstrap is.
@@ -819,7 +819,7 @@ def test_the_release_version_agrees_across_all_mirrors() -> None:
     declared = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"][
         "version"
     ]
-    assert declared == "0.87.0"
+    assert declared == "0.88.0"
     assert __version__ == declared
 
     script = (root / "scripts" / "install.sh").read_text(encoding="utf-8")
