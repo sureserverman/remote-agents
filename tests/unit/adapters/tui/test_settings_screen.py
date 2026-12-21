@@ -678,7 +678,7 @@ async def test_failed_reads_around_a_change_keep_the_last_verified_value():
     ("port_name", "title", "value"),
     [
         ("claude_limits_source", "Claude limits source", "status-line"),
-        ("cursor_limits_source", "Cursor limits", "usage-api"),
+        ("cursor_limits_source", "Grok limits", "usage-api"),
         ("opencode_limits_source", "OpenCode limits", "usage-api"),
         ("resume_after_limit", "Resume after a limit lifts", True),
         ("early_reset_notice", "Early limits reset notice", "1h"),
@@ -1246,7 +1246,7 @@ async def test_one_handler_serves_every_limits_row_and_each_press_writes_its_own
         for name, title in (
             ("claude", "Claude limits source"),
             ("opencode", "OpenCode limits"),
-            ("cursor_agent", "Cursor limits"),
+            ("cursor_agent", "Grok limits"),
         ):
             before = {key: list(port.writes) for key, port in ports.items()}
             await _press_row(app, pilot, title)
@@ -1373,7 +1373,7 @@ def test_the_resume_switch_is_a_declared_backend_field() -> None:
     assert Backend(sessions=object(), projects=object()).resume_after_limit is None
 
 
-# --- The Cursor limits row --------------------------------------------------------------------
+# --- The Grok limits row ----------------------------------------------------------------------
 
 
 class FakeCursorLimitsSource:

@@ -1450,9 +1450,10 @@ def test_a_cursor_row_with_no_login_names_the_program_to_sign_in_to() -> None:
             ),
         ),
         (ProfileId("cursor-agent"),),
+        {"cursor-agent": "Grok"},
     )
 
-    assert row.absence == "sign in to cursor-agent"
+    assert row.absence == "sign in to grok"
 
 
 def test_a_cursor_read_that_failed_without_a_note_is_still_unreadable() -> None:

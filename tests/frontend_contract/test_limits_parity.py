@@ -37,6 +37,7 @@ from html import unescape
 import pytest
 from surfaces import surface_pairs
 
+from remote_agents.adapters.agents.registry import profile_names, provider_descriptors
 from remote_agents.adapters.telegram.limits_block import limits_block, limits_pages
 from remote_agents.adapters.tui.rows import limit_rows_content, limit_rows_lines, openable
 from remote_agents.application.session_views import (
@@ -744,6 +745,62 @@ def test_banked_inventory_groups_reach_both_surfaces_even_without_windows(monkey
     finally:
         monkeypatch.undo()
         time.tzset()
+
+
+def _every_state(profile: ProfileId) -> tuple[AgentLimits, ...]:
+    """One reading of each kind a limits row can be drawn from, for one profile."""
+    old = datetime.now(UTC) - timedelta(hours=2, minutes=5)
+    windows = (UsageWindow("5h", 34.0, _in(timedelta(hours=2))), _month(97.0, 62.0, 18.0))
+    return (
+        AgentLimits(profile, windows, stale_source="Cursor API"),
+        AgentLimits(profile, windows, stale_source="Cursor API", observed_at=old),
+        AgentLimits(profile, reports_reset_inventory=True, absence=LimitsAbsence.NO_READING),
+        AgentLimits(profile, absence=LimitsAbsence.NOT_REPORTED, note=LimitsNote.OFF),
+        AgentLimits(profile, absence=LimitsAbsence.UNREADABLE, note=LimitsNote.SIGN_IN),
+        *(
+            AgentLimits(profile, absence=absence)
+            for absence in LimitsAbsence
+            if absence is not LimitsAbsence.NOT_REPORTED
+        ),
+    )
+
+
+@pytest.mark.parametrize("profile", PROFILES, ids=str)
+def test_no_limits_text_calls_an_agent_by_its_stored_id_where_it_has_a_name(
+    profile: ProfileId,
+) -> None:
+    """Every state, every layout, both surfaces, with the names the providers declare (red if
+    either renderer prints `row.profile`). `cursor-agent` runs Grok, and the owner reads that."""
+    names = profile_names()
+    name = names[str(profile)].lower()
+    for reading in _every_state(profile):
+        rows = limit_rows((reading,), (profile,), names)
+        drawn = {
+            "terminal": "\n".join(_tui(rows, width) for width in WIDTHS),
+            "terminal, compact": "\n".join(_summary_lines(rows, "tui")),
+            "bot, /limits": _telegram(rows, 0),
+            "bot, summary": _plain(limits_block(rows)),
+        }
+        for surface, text in drawn.items():
+            assert name in text, (surface, text)
+            assert "cursor-agent" not in text, (surface, text)
+
+
+def test_a_lapsed_login_and_the_switch_beside_it_both_say_grok() -> None:
+    signed_out = AgentLimits(
+        ProfileId("cursor-agent"), absence=LimitsAbsence.UNREADABLE, note=LimitsNote.SIGN_IN
+    )
+    rows = limit_rows((signed_out,), (ProfileId("cursor-agent"),), profile_names())
+    (spec,) = (
+        descriptor.limits_source
+        for descriptor in provider_descriptors()
+        if str(descriptor.profile_id) == "cursor-agent"
+    )
+
+    assert "sign in to grok" in _tui(rows, 120)
+    assert "sign in to grok" in _telegram(rows, 0)
+    assert spec.title == "Grok limits"
+    assert "calls Cursor" in spec.labels["usage-api"], "the on label still names whose server"
 
 
 def test_the_bot_names_the_source_that_could_not_be_read() -> None:

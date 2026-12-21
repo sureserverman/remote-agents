@@ -727,7 +727,7 @@ def _fits_wide(rows: Sequence[LimitRow], columns: _LimitColumns, width: int) -> 
     """Whether the wide table fits `width`: from the columns and the names, not from a reading.
 
     A silent row is a name and a phrase, and a phrase too long for the pane stacks it too
-    (`sign in to cursor-agent` is the one that does at 70).
+    (`sign in to` and a long name is the one that did at 70).
     """
     if not any(row.windows for row in rows):
         return False

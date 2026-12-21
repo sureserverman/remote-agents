@@ -32,7 +32,7 @@ _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 #: the wrong row that way).
 _BOLD = re.compile(r"\x1b\[(?:[0-9;]*;)?1m")
 
-_ROWS = ("Claude Remote Control", "Claude limits source", "OpenCode limits", "Cursor limits")
+_ROWS = ("Claude Remote Control", "Claude limits source", "OpenCode limits", "Grok limits")
 
 _REGISTRY = """version: 1
 projects:

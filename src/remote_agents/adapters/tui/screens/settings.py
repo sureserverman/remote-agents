@@ -62,7 +62,7 @@ modal drawn correctly because the modal is the last thing it manages to draw. Th
 row is the one that most looks like it should confirm and deliberately does not -- turning it to
 the API makes this service read the owner's Claude credential and call Anthropic -- because that
 consequence needs to be *visible before the press*, not confirmed after it, so it is spelled
-into the row's own label. The Cursor limits row confirms turning on and asks nothing to turn
+into the row's own label. The Grok limits row confirms turning on and asks nothing to turn
 off: on reads a login this project does not own, and the owner ruled that switch opt-in
 (limit-lifecycle sub-plan 3). The two preference rows ask nothing and cost nothing outside this
 process, and they alone report a failure as "changed, but not remembered": for them the change

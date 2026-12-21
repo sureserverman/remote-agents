@@ -31,7 +31,9 @@ _V0842 = {
         "config": ("claude_limits_source", "status-line"),
     },
     "cursor-agent": {
-        "title": "Cursor limits",
+        # Renamed in 0.88.1: the program under `cursor-agent` is Grok, and every limits surface
+        # says so. The labels still name Cursor's login and server, which is what they read.
+        "title": "Grok limits",
         "labels": {
             "off": "off",
             "usage-api": "on (reads your Cursor login, calls Cursor; then Grok's usage command)",

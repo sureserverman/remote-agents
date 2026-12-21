@@ -1415,21 +1415,21 @@ OFF_IN_SETTINGS = "off in Settings"
 
 _NOTE_WORDS: dict[LimitsNote, str] = {
     LimitsNote.OFF: OFF_IN_SETTINGS,
-    LimitsNote.SIGN_IN: "sign in to {profile}",
+    LimitsNote.SIGN_IN: "sign in to {name}",
 }
 """The phrase a note puts in place of its absence's word, chosen once for both surfaces.
 
 In place of, not beside: the note is the more useful half. "unreadable" says a read failed and
-"sign in to cursor-agent" says which command ends it, and a row has room for one phrase.
+"sign in to grok" says whose login ends it, and a row has room for one phrase.
 """
 
 
-def _absence_phrase(entry: AgentLimits | None, profile: str) -> str:
+def _absence_phrase(entry: AgentLimits | None, name: str) -> str:
     """Why a row has no windows, in the words that say what would change it."""
     if entry is None or entry.absence is None:
         return NO_READING
     if entry.note is not None:
-        return _NOTE_WORDS[entry.note].format(profile=profile)
+        return _NOTE_WORDS[entry.note].format(name=name)
     return _ABSENCE_WORDS[entry.absence]
 
 
@@ -1516,7 +1516,8 @@ def limit_rows(
     for name in wanted:
         entry = entries.get(name)
         windows = entry.windows if entry is not None else ()
-        absence = None if windows else _absence_phrase(entry, name)
+        shown = named[name].lower() if name in named else None
+        absence = None if windows else _absence_phrase(entry, shown or name)
         stale_for = _stale_for(entry.observed_at) if entry is not None else None
         rows.append(
             LimitRow(
@@ -1544,7 +1545,7 @@ def limit_rows(
                 read=age_short(entry.observed_at)
                 if entry is not None and entry.observed_at is not None
                 else None,
-                name=named[name].lower() if name in named else None,
+                name=shown,
             )
         )
     return tuple(rows)
