@@ -31,7 +31,7 @@ from typing import Protocol
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.relative_time import age, age_short, until
 from remote_agents.application.session_actions import state_word
-from remote_agents.domain.cli_generation import generation_label
+from remote_agents.domain.cli_generation import generation_label, launch_token
 from remote_agents.domain.models import (
     OrphanProvenance,
     ProfileId,
@@ -1804,7 +1804,7 @@ def schedule_lines(
         else:
             state = "next " + fire_words(schedule.next_fire_at, zone, now)
         project = project_name(str(schedule.project_id), projects)
-        facts = f"{schedule.profile_id} · {project} · {when} · {state}"
+        facts = f"{launch_token(str(schedule.profile_id))} · {project} · {when} · {state}"
         first = " ".join(schedule.prompt.split())
         if len(first) > SCHEDULE_PREVIEW_WIDTH:
             first = first[: SCHEDULE_PREVIEW_WIDTH - 1] + "…"

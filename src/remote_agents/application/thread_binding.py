@@ -48,8 +48,8 @@ _WAIT_SECONDS = 1.0
 def unbound_notice(record: SessionRecord, project_name: str) -> str:
     """The one sentence both surfaces say about a session that could not bind (DEC-091)."""
     return (
-        f"{record.profile_id} in {project_name} #{record.display.sequence} could not bind its "
-        "thread. It keeps working, but its handoffs will refuse, so it cannot roll over."
+        f"{record.display.agent_label} in {project_name} #{record.display.sequence} could not "
+        "bind its thread. It keeps working, but its handoffs will refuse, so it cannot roll over."
     )
 
 

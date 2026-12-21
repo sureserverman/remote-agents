@@ -92,9 +92,9 @@ def permissions_notice(record: SessionRecord, project_name: str, reason: str) ->
     """The one sentence both surfaces say about a session whose preset was not applied
     (DEC-091). `reason` is the port's own: short, and holding no secret."""
     return (
-        f"{record.profile_id} in {project_name} #{record.display.sequence} could not be given "
-        f"its permissions: {reason}. It runs on the agent's own configuration, and nothing "
-        "automatic is typed into it."
+        f"{record.display.agent_label} in {project_name} #{record.display.sequence} could not "
+        f"be given its permissions: {reason}. It runs on the agent's own configuration, and "
+        "nothing automatic is typed into it."
     )
 
 

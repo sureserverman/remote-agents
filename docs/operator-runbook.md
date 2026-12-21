@@ -2808,7 +2808,7 @@ uv run --locked remote-agents tui
    the service reads the login token out of `~/.config/cursor/auth.json` and calls
    `https://api2.cursor.sh` for the month's figures, stamping them `Cursor API`. It never
    changes or refreshes that token, and it sends at most one request a minute from each
-   surface. `remote-agents doctor` reports it in its `cursor_limits_source` line. With the switch off, Cursor's row reads `off in Settings`.
+   surface. `remote-agents doctor` reports it in its `cursor_limits_source` line. With the switch off, the `grok` row reads `off in Settings`.
    After the switch to Grok Build nothing renews that login, so the reading lapses at the
    token's own expiry; a token past it is not sent. From then on, while `cursor-agent` runs
    Grok, the row comes from `cursor-agent usage --json`, Grok's own command with Grok's own
@@ -2817,7 +2817,7 @@ uv run --locked remote-agents tui
    only when that prints `grok <version>`. Grok's CLI may renew its own login while it runs,
    as it does when you run it; the service never touches `~/.grok/auth.json` itself.
    A network or server fault on the Cursor read does not switch sources. A signed-out Grok
-   reads "sign in to cursor-agent", which after the switch signs Grok in.
+   reads "sign in to grok": run `cursor-agent`, which after the switch signs Grok in.
    The bot's `Plan limits` block on `/sessions` carries the same rows and the same facts, one
    window per line: bar, percent, `↻` countdown, pace words, and each agent's source and age.
    The pane must never collapse to

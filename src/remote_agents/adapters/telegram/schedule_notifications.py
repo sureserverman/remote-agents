@@ -26,6 +26,7 @@ from remote_agents.application.notification_policy import schedule_told
 from remote_agents.application.permission_apply import PERMISSIONS_HELD
 from remote_agents.application.relative_time import span
 from remote_agents.application.schedules import STARTUP_PATIENCE, FireOutcome, FireReport
+from remote_agents.domain.cli_generation import launch_token
 
 _LOG = logging.getLogger(__name__)
 
@@ -61,7 +62,7 @@ def schedule_message(report: FireReport, *, project_name: str) -> str:
     """The sentence for one fire, or nothing for a fire the policy does not tell."""
     if not schedule_told(report.outcome):
         return ""
-    agent = escape(str(report.schedule.profile_id))
+    agent = escape(launch_token(str(report.schedule.profile_id)))
     head = f"Scheduled: {agent} in {escape(project_name)}"
     outcome = report.outcome
     if outcome is FireOutcome.STARTED:

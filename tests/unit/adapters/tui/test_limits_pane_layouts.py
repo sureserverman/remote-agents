@@ -123,6 +123,14 @@ def test_the_goldens_fit_the_pane_they_were_drawn_for(name: str) -> None:
     assert all(content.cell_length <= width for content in limit_rows_content(rows, width, **how))
 
 
+def test_the_compact_name_column_is_as_wide_as_the_name_drawn_not_the_id() -> None:
+    row = LimitRow("cursor-agent", (LimitWindow("week", 61, "3d", 53, 8),), None, None, name="grok")
+
+    (line,) = _drawn((row,), 60, compact=True)
+
+    assert line.startswith("grok  wk "), line
+
+
 def test_a_row_with_no_reading_draws_no_bar_in_any_layout() -> None:
     silent = LimitRow("opencode", (), None, None, absence="no reading yet")
     for width, how in ((96, {}), (38, {}), (28, {"compact": True})):

@@ -712,11 +712,12 @@ def _limit_columns(rows: Sequence[LimitRow], width: int | None = None) -> _Limit
         if fits_wide or plain_stacks:
             columns = wide
     # **A long name gives way before the table stacks.** The profile column is the widest name,
-    # and `cursor-agent` is twice `claude`: its six extra cells took a 76-cell pane from one
-    # line per agent to three. So where the table would fit with a narrower name column, the
-    # column narrows to what fits, never below `SUMMARY_SHORTEST_NAME`, and a longer name is
-    # ellipsised into it. From the names and the width alone, never from which rows have a
-    # reading, so the layout cannot flip as a reading ages.
+    # and `cursor-agent`, drawn until 0.88.1, was twice `claude`: its six extra cells took a
+    # 76-cell pane from one line per agent to three. So where the table would fit with a
+    # narrower name column, the column narrows to what fits, never below
+    # `SUMMARY_SHORTEST_NAME`, and a longer name is ellipsised into it. From the names and the
+    # width alone, never from which rows have a reading, so the layout cannot flip as a reading
+    # ages.
     rest = _table_width(columns)
     if width is not None and SUMMARY_SHORTEST_NAME + rest <= width < profile + rest:
         profile = width - rest

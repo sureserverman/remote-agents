@@ -178,7 +178,8 @@ def test_a_name_too_long_for_the_phone_is_cut_by_the_name_it_shows() -> None:
     short = LimitRow("cursor-agent", (LimitWindow("week", 61, "3d", 53, 8),), None, None)
 
     assert "cursor-…" in limits_block((short,))
-    assert "grok " in limits_block((replace(short, name="grok"),))
+    # The padding is the measure: a column sized on the id leaves `grok` ten cells wide.
+    assert "<code>grok  wk " in limits_block((replace(short, name="grok"),))
     assert "…" not in limits_block((replace(short, name="grok"),))
 
 

@@ -35,6 +35,7 @@ from remote_agents.application.conversations import ConversationCatalogueQuery, 
 from remote_agents.application.permission_presets import PERMISSION_TITLE, permission_label
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.resume_flow import RESUME_PAGE_SIZE, resume_capable_profiles
+from remote_agents.domain.cli_generation import launch_token
 from remote_agents.domain.conversations import (
     ConversationCataloguePage,
     ConversationReference,
@@ -218,7 +219,9 @@ class ResumeProfilesScreen(ChoiceScreen):
             return
         self.set_status("Choose the agent whose conversation you want to resume.")
         self.show_choices(
-            tuple((str(item.profile_id), str(item.profile_id)) for item in self.capable)
+            tuple(
+                (str(item.profile_id), launch_token(str(item.profile_id))) for item in self.capable
+            )
             + ((_BACK, "Back"),)
         )
 

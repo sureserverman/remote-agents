@@ -89,7 +89,7 @@ def restart_message(
     def label(report: ResumeReport) -> str:
         record = report.record
         project = escape(project_name(str(record.project_id)))
-        return f"{escape(str(record.profile_id))} in {project} #{record.display.sequence}"
+        return f"{escape(record.display.agent_label)} in {project} #{record.display.sequence}"
 
     resumed = [report for report in reports if report.outcome.startswith(f"{RESUMED}:")]
     lines: list[str] = []

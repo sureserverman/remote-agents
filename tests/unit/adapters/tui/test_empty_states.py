@@ -323,3 +323,22 @@ async def test_a_host_where_no_agent_can_resume_says_so() -> None:
 
     assert rows == [ResumeProfilesScreen.empty_state, "Back"]
     assert enabled == ["Back"]
+
+
+async def test_the_resume_picker_names_the_program_an_alias_runs() -> None:
+    """The launch picker says `grok` for the `cursor-agent` profile; this one said the id."""
+
+    class _Grok(_Conversations):
+        async def capabilities(self):
+            return (ProfileResumeCapability(ProfileId("cursor-agent"), True, True),)
+
+    app = RemoteAgentsTui(_context(conversations=_Grok()))
+
+    async with app.run_test() as pilot:
+        await app.action_resume()
+        await pilot.pause()
+        await app.screen.choose("opaque-existing")
+        await pilot.pause()
+        rows = _rows(app)
+
+    assert rows == ["grok", "Back"]

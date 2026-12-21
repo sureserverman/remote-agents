@@ -1109,7 +1109,10 @@ class RolloverPass:
             return
         if predecessor.profile_id not in self._note_rollable or self._notes is None:
             await self._fail(
-                rollover, seen, NOT_ROLLABLE, f"{predecessor.profile_id} takes no note rollover"
+                rollover,
+                seen,
+                NOT_ROLLABLE,
+                f"{predecessor.display.agent_label} takes no note rollover",
             )
             return
         root = seen.root_of(rollover)

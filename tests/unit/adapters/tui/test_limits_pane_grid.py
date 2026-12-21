@@ -1378,6 +1378,33 @@ async def test_the_pane_draws_the_agents_name_and_opens_its_row_by_its_id(
         opened = [text for _key, text in _drawn(app)]
         assert any("via Cursor API" in text for text in opened), opened
 
+        # The redraw between reads builds its rows anew, so it has to be handed the names too.
+        screen = app.screen
+        screen._limit_rows = None
+        screen._tick_limit_ages()
+        await pilot.pause()
+        redrawn = [text for _key, text in _drawn(app)]
+        assert any(text.startswith("grok") for text in redrawn), redrawn
+        assert not any("cursor-agent" in text for text in redrawn), redrawn
+
+
+async def test_a_first_read_that_fails_still_names_the_agent() -> None:
+    async def read() -> tuple[AgentLimits, ...]:
+        raise RuntimeError("the provider changed its layout under an upgrade")
+
+    context = replace(
+        _context(limits=read),
+        profiles=(ProfileAvailability("cursor-agent", True),),
+        names={"cursor-agent": "Grok"},
+    )
+    app = RemoteAgentsTui(context)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        drawn = [text for _key, text in _drawn(app)]
+        assert any(text.startswith("grok") for text in drawn), drawn
+        assert not any("cursor-agent" in text for text in drawn), drawn
+
 
 @pytest.mark.parametrize("size", [(200, 24), (240, 24), (300, 24)])
 async def test_a_wide_short_dashboard_keeps_the_wide_table(size: tuple[int, int]) -> None:
