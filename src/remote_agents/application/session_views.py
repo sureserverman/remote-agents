@@ -604,11 +604,10 @@ def session_row_parts(
 ) -> SessionRowParts:
     """Take one listed record apart for a two-line or columned row.
 
-    **A gauge is drawn only for a RUNNING session with a known ceiling.** The ceiling rule is
-    `context_gauge`'s (a bar with no denominator is DEC-061's forbidden inference drawn instead of
-    written); the state rule is new and is the redesign's: a preserved or failed session's context
-    is history, and a bar beside `failed` reads as a live figure. A ceilingless reading renders no
-    bar here and no count either -- the count belongs to the detail, where `usage_lines` words it.
+    **A gauge is drawn only for a RUNNING session.** That rule is the redesign's: a preserved or
+    failed session's context is history, and a bar beside `failed` reads as a live figure. What it
+    draws is `context_gauge`'s: a bar and a share where the ceiling is known, else the count alone
+    (a bar with no denominator is DEC-061's forbidden inference drawn instead of written).
 
     Raises on ENDED rather than inventing a group for it, because no list is allowed to hand one
     in (`listed_in_sessions`), and a row quietly filed under "preserved" would hide exactly the
@@ -625,11 +624,7 @@ def session_row_parts(
     if group is None:
         raise ValueError("an ENDED session has no row; filter with `only_listed` first")
     gauge = None
-    if (
-        record.state is SessionState.RUNNING
-        and context is not None
-        and context.used_fraction is not None
-    ):
+    if record.state is SessionState.RUNNING and context is not None:
         gauge = context_gauge(context)
     note = (
         ADOPTED_NOTE

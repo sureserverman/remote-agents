@@ -197,7 +197,7 @@ def session_glyph(group: StateGroup) -> Content:
 
 def gauge_content(gauge: str | None) -> Content:
     """The bar with its fill in `$primary` and its track in `$secondary`, then the share; or an
-    em dash, dim, where `session_row_parts` decided no bar is drawn."""
+    em dash, dim, where `session_row_parts` has no reading to draw."""
     if gauge is None:
         return text(NO_GAUGE, DIM)
     bar, _space, share = gauge.partition(" ")

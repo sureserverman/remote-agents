@@ -10,12 +10,15 @@ from __future__ import annotations
 import html
 import re
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for
+from opencode_models import FLASH, PRO, model_list, opencode_database, service_record
 from surfaces import surface_pairs
 from textual.widgets import OptionList
 
+from remote_agents.adapters.agents.opencode.usage import ModelWindows, OpenCodeUsageReader
 from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.domain.models import (
     ProfileId,
@@ -25,9 +28,13 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
-from remote_agents.ports.agent_usage import AgentUsage, ContextWindow
+from remote_agents.domain.profiles import closed_profiles
+from remote_agents.ports.agent_usage import AgentUsage, ContextWindow, UsageQuery
 
 MARK = "context 83% - roll over?"
+
+#: A token count against a million, or a reader's whole answer.
+Reading = int | AgentUsage | None
 
 
 def _record(slug: str = "opaque-editor", profile: str = "claude") -> SessionRecord:
@@ -61,8 +68,10 @@ class _Sessions(SessionUseCaseDouble):
         return None
 
 
-def _usage(used: int, limit: int | None = 1_000_000):
-    async def usage(_session_id: SessionId) -> AgentUsage:
+def _usage(used: Reading, limit: int | None = 1_000_000):
+    async def usage(_session_id: SessionId) -> AgentUsage | None:
+        if not isinstance(used, int):
+            return used
         return AgentUsage(context=ContextWindow(used, limit))
 
     return usage
@@ -72,7 +81,7 @@ def _plain(markup: str) -> str:
     return html.unescape(re.sub(r"<[^>]+>", "", markup))
 
 
-async def _telegram(record: SessionRecord, used: int, mark_at: dict[str, int]) -> str:
+async def _telegram(record: SessionRecord, used: Reading, mark_at: dict[str, int]) -> str:
     boundary = build_private_bot(
         7,
         11,
@@ -83,7 +92,7 @@ async def _telegram(record: SessionRecord, used: int, mark_at: dict[str, int]) -
     return page + "\n" + detail
 
 
-async def _tui(record: SessionRecord, used: int, mark_at: dict[str, int]) -> str:
+async def _tui(record: SessionRecord, used: Reading, mark_at: dict[str, int]) -> str:
     from remote_agents.adapters.tui.app import RemoteAgentsTui
     from remote_agents.adapters.tui.context import TuiContext
     from remote_agents.application.profiles import ProfileAvailability
@@ -104,7 +113,8 @@ async def _tui(record: SessionRecord, used: int, mark_at: dict[str, int]) -> str
     async with app.run_test(size=(160, 40)) as pilot:
         records = await app.read_sessions()
         await app.refresh_context_windows(records)
-        row = app.row_parts(record).note or ""
+        parts = app.row_parts(record)
+        row = f"{parts.gauge or '-'} {parts.note or ''}"
         await app.show_detail(str(record.session_id))
         await pilot.pause()
         choices = app.screen.query_one("#choices", OptionList)
@@ -139,3 +149,50 @@ async def test_no_threshold_marks_nothing(surface: str, render) -> None:
 @pytest.mark.parametrize("surface,render", SURFACES)
 async def test_another_profile_s_figure_does_not_mark_this_one(surface: str, render) -> None:
     assert "roll over?" not in await render(_record(), 990_000, {"codex": 50}), surface
+
+
+def _opencode_reading(home: Path, count: int, listed: dict) -> AgentUsage | None:
+    """What the shipped reader answers for a session of this count, with these models listed."""
+    service_record(home, "http://127.0.0.1:49374")
+    windows = ModelWindows(
+        home=home,
+        transport=lambda *_: (200, model_list(listed)),
+        listens=lambda *_: True,
+    )
+    return OpenCodeUsageReader(
+        database=opencode_database(home, (count, FLASH)), windows=windows
+    ).read(UsageQuery(ProfileId("opencode"), home, datetime.now(UTC), resume_source_id="ses_1"))
+
+
+@pytest.mark.parametrize("profile", [str(p.profile_id) for p in closed_profiles()])
+async def test_a_published_window_draws_the_same_percentage_on_both_surfaces(
+    tmp_path: Path, profile: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OpenCode's figure comes from its own reader, asked as the service asks it."""
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    reading: Reading = 830_000
+    if profile == "opencode":
+        reading = _opencode_reading(tmp_path, 830_000, {FLASH: 1_000_000})
+    record = _record(profile=profile)
+
+    row = (await _tui(record, reading, {profile: 80})).splitlines()[0]
+    bot = await _telegram(record, reading, {profile: 80})
+
+    assert row == f"███████░ 83% {MARK}"
+    assert "███████░ 83% · 830k / 1.0M" in bot
+    assert bot.count(MARK) == 2
+
+
+async def test_an_opencode_model_nobody_lists_draws_its_count_and_no_percentage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    reading = _opencode_reading(tmp_path, 830_000, {PRO: 1_000_000})
+    record = _record(profile="opencode")
+
+    row = (await _tui(record, reading, {"opencode": 80})).splitlines()[0]
+    bot = await _telegram(record, reading, {"opencode": 80})
+
+    assert row == "830k "
+    assert bot.count("830k") == 2, "the list row and the session's own screen"
+    assert "%" not in bot and "█" not in bot

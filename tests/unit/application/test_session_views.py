@@ -195,11 +195,11 @@ def test_the_compact_identity_drops_the_mode_and_keeps_the_owners_label() -> Non
     )
 
 
-def test_a_gauge_is_drawn_only_for_a_running_session_with_a_known_ceiling() -> None:
+def test_a_running_session_draws_its_gauge_or_its_count_alone() -> None:
     window = ContextWindow(250_000, 1_000_000)
 
     assert session_row_parts(_record(), window).gauge == context_gauge(window)
-    assert session_row_parts(_record(), ContextWindow(250_000)).gauge is None, "no ceiling"
+    assert session_row_parts(_record(), ContextWindow(250_000)).gauge == "250k", "no ceiling"
     assert session_row_parts(_record(SessionState.PRESERVED), window).gauge is None, "not live"
     assert session_row_parts(_record()).gauge is None
 
