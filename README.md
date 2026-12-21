@@ -297,7 +297,9 @@ The providers publish very different amounts, and the screen says which case it 
 than filling a gap: codex reports its context against a stated window and both its rate limits;
 claude's transcript records what a turn used and never the ceiling it used it out of, so its
 percentage is computed against a window you state as `limits.claude_context_window` and the line
-says `declared` where codex's says nothing; cursor-agent reports neither and the row says so.
+says `declared` where codex's says nothing; opencode's window is the one its shared background
+service lists for the model in use, asked on this host at most once in five minutes, and a model
+it does not list shows the count alone; cursor-agent reports neither and the row says so.
 A rate-limit window belongs to the whole agent rather than to any session, so it is rendered
 once per agent and never under a session, where the same figure read as that session's spend:
 a block on the bot's Sessions screen, and a limits pane on the `tui` dashboard between the
