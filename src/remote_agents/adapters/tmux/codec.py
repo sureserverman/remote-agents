@@ -1741,6 +1741,48 @@ def rejoin_console_pane_args(
     )
 
 
+def home_session_args(session_id: SessionId) -> tuple[str, ...]:
+    """Return the argv suffix that recreates an agent's own session around a placeholder.
+
+    The placeholder is `sleep 30`, so a rehome that fails between this call and the move
+    leaves nothing behind for long: the placeholder ends, and its session ends with it.
+    `-P -F '#{pane_id}'` names the placeholder, which the move and the kill both need.
+    """
+    return (
+        "new-session",
+        "-d",
+        "-s",
+        f"ra-{session_id}",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "sleep",
+        "30",
+    )
+
+
+def rehome_agent_pane_args(pane_id: str, placeholder_pane: str) -> tuple[str, ...]:
+    """Return the argv suffix that moves an agent's pane into its recreated home window.
+
+    The second `join-pane`, for the agent rather than for a console pane. Its case: the
+    agent is in the console window, and the window that was its home is gone, because the
+    console pane parked there ended and took the session with it (oomd, 2026-12-21). A
+    swap needs a partner, and the only partners in the console are the console's own
+    panes, so trading put the agent in the right-hand column. A move takes no partner.
+
+    The source window is the console's, which keeps its other panes, so the move empties
+    nothing. `application.console._rehome_plan` will not produce it otherwise.
+    """
+    return (
+        "join-pane",
+        "-d",
+        "-s",
+        exact_pane_target(pane_id),
+        "-t",
+        exact_pane_target(placeholder_pane),
+    )
+
+
 def list_arrangement_args(*, live_only: bool = False) -> tuple[str, ...]:
     """Return the argv suffix that lists every pane on the server with its position.
 

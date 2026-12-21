@@ -337,6 +337,19 @@ class _Reclaim:
     note: str
 
 
+@dataclass(frozen=True, slots=True)
+class _Rehome:
+    """One agent's pane, moved out of the console into its recreated home window.
+
+    The third kind of move. An `_Unwind` trades and a `_Reclaim` brings a console pane in;
+    this takes an agent out when its own window is gone, so there is nothing to trade with.
+    """
+
+    pane_id: str
+    session_id: SessionId
+    note: str
+
+
 #: The states whose session is still worth having on screen, for `sync`'s stale check.
 #:
 #: **UNTRUSTED is here for the reason the whole state exists.** DEC-047 splits the trust
@@ -812,6 +825,12 @@ class ConsoleComposer:
         """
         async with self._links:
             arrangement = await self._console.pane_arrangement()
+            # Before the live check, because it never touches the slot: an agent stranded in
+            # the column with no window of its own is wrong whatever the slot is showing.
+            rehome = _rehome_plan(arrangement)
+            if rehome is not None:
+                await self._rehome(rehome)
+                arrangement = await self._console.pane_arrangement()
             slot = _left_slot(arrangement)
             if slot is not None and slot.session_id is not None and slot.session_id in live:
                 return
@@ -917,6 +936,10 @@ class ConsoleComposer:
         # makes the click work rather than merely be refused: the owner pressed enter
         # on a row, and the console repairing itself on the way is the answer they
         # wanted.
+        rehome = _rehome_plan(arrangement)
+        if rehome is not None:
+            await self._rehome(rehome)
+            arrangement = await self._console.pane_arrangement()
         reclaim = _reclaim_plan(arrangement)
         if reclaim is not None:
             await self._reclaim(reclaim)
@@ -1419,10 +1442,35 @@ class ConsoleComposer:
         console's own window (reordering exiles nothing).
         """
         parked = _surface(arrangement)
-        if parked is not None and not (
-            parked.host == slot.session_id
-            or (parked.on_console and parked.window_index == slot.window_index)
+        if (
+            parked is not None
+            and slot.session_id is not None
+            and parked.on_console
+            and parked.window_index == slot.window_index
         ):
+            # The surface is in the console's own column, not in the agent's window. Trading
+            # the two would put the agent in the column -- what the owner saw on 2026-12-21,
+            # after oomd killed the surface parked in the agent's window and took that window
+            # with it, and a rebuild put a fresh surface in the column. With the home gone the
+            # agent is moved into a recreated one instead. With the home still there something
+            # else is parked in it, and choosing what to trade is a guess, so it is refused.
+            if _has_home(arrangement, slot.session_id):
+                _LOG.warning(
+                    "the projects surface is in the console's column while %s's own window "
+                    "holds another pane; nothing was moved",
+                    slot.session_id,
+                )
+                return False
+            await self._rehome(
+                _Rehome(
+                    slot.pane_id,
+                    slot.session_id,
+                    f"session {slot.session_id} had lost its own window and was moved into "
+                    "a recreated one",
+                )
+            )
+            return True
+        if parked is not None and parked.host != slot.session_id:
             _LOG.warning(
                 "the projects surface is parked in session %s's window, not %s's; exchanging "
                 "them would put the shown agent in a third session's window",
@@ -1463,6 +1511,31 @@ class ConsoleComposer:
         await self._normalize()
         # Reached from `show`'s early returns as well as from `sync`, and those return before
         # the caller's own reassert. A rejoin is a `split-window`, which unzooms.
+        await self._reassert_panes()
+
+    async def _rehome(self, plan: _Rehome) -> None:
+        """Move an agent home, then put the surface in the slot if it is in the column.
+
+        Called with `self._links` held. The second half is only the reorder `_slot_unwind`
+        already counts as safe -- surface and slot both in the console's window, the slot
+        holding no agent -- and nothing more, because `sync` calls this while the owner may
+        be reading a live agent in the slot, which must stay where it is.
+        """
+        await self._console.rehome_agent_pane(plan.session_id, plan.pane_id)
+        _LOG.info("console: %s", plan.note)
+        arrangement = await self._console.pane_arrangement()
+        slot = _left_slot(arrangement)
+        surface = _surface(arrangement)
+        if (
+            slot is not None
+            and surface is not None
+            and slot.session_id is None
+            and surface.on_console
+            and surface.window_index == slot.window_index
+            and surface.pane_id != slot.pane_id
+        ):
+            await self._console.swap_panes(surface.pane_id, slot.pane_id)
+        await self._normalize()
         await self._reassert_panes()
 
     async def _normalize(self) -> None:
@@ -1584,6 +1657,13 @@ class ConsoleComposer:
             async with self._links:
                 for _ in range(_RECOVERY_PASSES):
                     arrangement = await self._console.pane_arrangement()
+                    # At start nothing is legitimately displayed, so an agent in the slot whose
+                    # window is gone goes home too.
+                    rehome = _rehome_plan(arrangement, include_slot=True)
+                    if rehome is not None:
+                        await self._rehome(rehome)
+                        moved.append(rehome.note)
+                        continue
                     # Tried first, because a console short of a pane cannot be returned to
                     # rest around the gap: the slot every unwind is computed from is whichever
                     # pane tmux shifted into position 0.
@@ -1968,6 +2048,45 @@ def _column_resizes(arrangement: Iterable[HostedPane]) -> tuple[tuple[str, int],
     return tuple(
         (by_slot[slot.value], percent) for slot, percent in CONSOLE_COLUMN if slot.value in by_slot
     )
+
+
+def _has_home(arrangement: tuple[HostedPane, ...], session_id: SessionId) -> bool:
+    """Whether the agent's own session still has a window: any pane is hosted by it."""
+    return any(pane.host == session_id for pane in arrangement)
+
+
+def _rehome_plan(
+    arrangement: tuple[HostedPane, ...], *, include_slot: bool = False
+) -> _Rehome | None:
+    """An agent in the console window whose own window is gone, or None.
+
+    The left slot is skipped unless `include_slot`: an agent there may be the one the owner
+    is reading, and `_send_home` deals with it when it has to leave. Anywhere else in the
+    console window an agent is never meant to be.
+
+    The console window must keep at least one other pane, so the move empties nothing and
+    destroys no session -- the rule `test_the_session_destroying_verbs_stay_out` guards.
+    """
+    console = [pane for pane in arrangement if pane.on_console]
+    if not console:
+        return None
+    window = min(pane.window_index for pane in console)
+    in_window = [pane for pane in console if pane.window_index == window]
+    if len(in_window) < 2:
+        return None
+    slot = _left_slot(arrangement)
+    for pane in in_window:
+        if pane.session_id is None or _has_home(arrangement, pane.session_id):
+            continue
+        if not include_slot and slot is not None and pane.pane_id == slot.pane_id:
+            continue
+        return _Rehome(
+            pane.pane_id,
+            pane.session_id,
+            f"session {pane.session_id} was in the console with no window of its own and "
+            "was moved into a recreated one",
+        )
+    return None
 
 
 def _reclaim_plan(arrangement: tuple[HostedPane, ...]) -> _Reclaim | None:

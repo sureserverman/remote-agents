@@ -39,6 +39,7 @@ from remote_agents.adapters.tmux.codec import (
     exact_session_target,
     fit_ceiling,
     focus_pane_args,
+    home_session_args,
     is_console_view,
     list_arrangement_args,
     paint_client_args,
@@ -51,6 +52,7 @@ from remote_agents.adapters.tmux.codec import (
     parse_tagged_bindings,
     publish_selection_args,
     read_selection_args,
+    rehome_agent_pane_args,
     rejoin_console_pane_args,
     remote_control_words_args,
     session_selected_args,
@@ -1008,6 +1010,31 @@ class TmuxGateway:
         would be a second, weaker answer to a question this already answers absolutely.
         """
         await self._runner.run(*self._base_argv(), *console_server_option_args(name, value))
+
+    async def rehome_agent_pane(self, session_id: SessionId, pane_id: str) -> None:
+        """Recreate an agent's own session around a placeholder, move the agent in, end it.
+
+        Three calls. The placeholder exists only because `new-session` needs a pane to start
+        with; once the agent has joined it, killing it leaves the agent alone in its window,
+        which is the shape `launch` makes. If the move fails, the placeholder is killed so no
+        empty session is left claiming the agent's name; it would end in 30 s anyway.
+        """
+        placeholder = (
+            await self._runner.run(*self._base_argv(), *home_session_args(session_id))
+        ).strip()
+        try:
+            await self._runner.run(
+                *self._base_argv(), *rehome_agent_pane_args(pane_id, placeholder)
+            )
+        except RuntimeError as error:
+            with contextlib.suppress(RuntimeError):
+                await self._runner.run(
+                    *self._base_argv(), "kill-pane", "-t", exact_pane_target(placeholder)
+                )
+            raise _target_missing_or(error, pane_id) from error
+        await self._runner.run(
+            *self._base_argv(), "kill-pane", "-t", exact_pane_target(placeholder)
+        )
 
     async def rejoin_console_pane(
         self,

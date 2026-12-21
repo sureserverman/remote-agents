@@ -425,6 +425,14 @@ class ConsolePort(Protocol):
         """
         ...
 
+    async def rehome_agent_pane(self, session_id: SessionId, pane_id: str) -> None:
+        """Recreate an agent's own session and move its pane there from the console window.
+
+        For an agent whose home window is gone, so there is nothing to swap it with. The
+        caller guarantees the console window keeps other panes, so the move empties nothing.
+        """
+        ...
+
     async def rejoin_console_pane(
         self,
         pane_id: str,

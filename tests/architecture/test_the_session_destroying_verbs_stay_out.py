@@ -58,7 +58,16 @@ _SESSION_DESTROYING_VERBS = frozenset({"join-pane", "move-pane", "break-pane"})
 #: A pair rather than a bare verb name, because "the codec may say `join-pane` somewhere" is
 #: not the rule that was argued for — "this one function moves the console's own pane home" is.
 #: `move-pane` and `break-pane` keep no exemption at all.
-_PERMITTED = frozenset({("rejoin_console_pane_args", "join-pane")})
+#:
+#: The second pair (2026-12-21) moves an *agent* out of the console window into its recreated
+#: home, for an agent whose window is gone (oomd killed the console pane parked there, and the
+#: window went with it). It is the same argument from the other side: the window it empties a
+#: pane from is the console's, which keeps its other panes, and the window it fills is new.
+#: `application.console._rehome_plan` will not produce the move from a window of fewer than
+#: two panes -- check that it still holds.
+_PERMITTED = frozenset(
+    {("rejoin_console_pane_args", "join-pane"), ("rehome_agent_pane_args", "join-pane")}
+)
 
 #: The tab mechanism, retired with the swap model (Sub-plan 3, Task 2.4).
 #:
