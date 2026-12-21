@@ -642,8 +642,9 @@ def _name(row: LimitRow, room: int) -> str:
 
 
 def openable(row: LimitRow) -> bool:
-    """Whether Enter has anything to open on this row: a reading or an inventory (R12)."""
-    return bool(row.windows) or row.banked is not None
+    """Whether Enter has anything to open on this row: a reading or an inventory (R12), or the
+    switch that would give it one."""
+    return bool(row.windows) or row.banked is not None or row.switch is not None
 
 
 # --- the column set -----------------------------------------------------------------------
@@ -814,6 +815,10 @@ def _opened(row: LimitRow, width: int) -> list[_Segments]:
             (f"{paced.percent}% used · {paced.expected_percent}% of the {span} gone · ", None),
             (words, pace_style(delta)),
         )
+    if row.switch is not None:
+        fact("switch", (f"{row.switch.title}, in Settings, can be:", None))
+        for label in row.switch.others:
+            fact("", (label, None))
     if row.read or row.borrowed:
         said = " · ".join(
             part

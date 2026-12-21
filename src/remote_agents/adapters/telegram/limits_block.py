@@ -227,6 +227,9 @@ def _section(row: LimitRow) -> list[_Entry]:
     text = " · ".join(notes)
     name = f"<b>{escape(row.shown)}</b>"
     entries: list[_Entry] = [(name + (" · " if text else ""), text, "")]
+    if row.switch is not None:
+        entries.append(("", f"{row.switch.title}, in Settings, can be:", ""))
+        entries.extend(("• ", label, "") for label in row.switch.others)
     label_width = max((len(_cell_label(window)) for window in row.windows), default=0)
     for window in row.windows:
         entries.append(("<code>", _gauge_line(row, window, label_width), "</code>"))

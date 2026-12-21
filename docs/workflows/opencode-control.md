@@ -399,12 +399,15 @@ failure alert remains unclaimed.
   OpenCode stores, calls ollama.com)` and reads the Ollama Cloud plan in place of OpenCode's
   own account; one press from `usage-api` sets it, and the next press sets `off`.
 - **Steps:**
-  1. While the switch is `off`, the service reads no OpenCode shared-service state and makes
-     no account request; the OpenCode row still appears reading `off in Settings` beside other
-     providers' rows. Session context stays a separate local read: the newest counted assistant
-     token total from `opencode.db`'s `session_message`/`session` tables, opened read-only.
+  1. While the switch is `off`, the service makes no account request; the OpenCode row still
+     appears reading `OpenCode limits: off in Settings` beside other providers' rows. Session
+     context is a separate local read, whatever the switch says: the newest counted assistant
+     token total from `opencode.db`'s `session_message`/`session` tables, opened read-only, and
+     that row's model's window from the running shared service's `GET /api/model`, asked at most
+     once in five minutes. With no service, or a model it does not list, the count stands alone.
   2. While the switch is on but the metered shape is unqualified, the product route returns
-     `LimitsAbsence.UNQUALIFIED` (`unqualified` on both surfaces) and makes zero account
+     `LimitsAbsence.UNQUALIFIED` (`OpenCode limits: withheld, see Settings` on both surfaces,
+     with the switch's other values on the opened row and `/limits`) and makes zero account
      requests. Turning the switch off again restores the off row and leaves other providers
      untouched.
   3. Once a separately authorized measured sample qualifies the shape, the account reader
@@ -443,7 +446,7 @@ failure alert remains unclaimed.
      marked `via Ollama API` and is not live. No stop and no lift is inferred from an Ollama
      reading: it is shown, never acted on.
 - **Postconditions:** Off makes no account call; on without a qualified sample reports
-  `unqualified` and makes no account call; no account identifier, credential or invented reset
+  `withheld, see Settings` and makes no account call; no account identifier, credential or invented reset
   reaches a surface or fixture; other providers' rows/decisions are unaffected.
 - **Side effects:** One preference write in `config.toml` on first Settings use; no provider
   setting, login or credential write; bounded loopback read only when the shape is qualified;

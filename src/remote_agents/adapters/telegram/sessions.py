@@ -2138,7 +2138,12 @@ class SessionScreens(ScreenActions):
             return ()
         profiles = tuple(ProfileId(profile.profile_id) for profile in self.profiles)
         try:
-            rows = limit_rows(await self.backend.limits(), profiles, self.names)
+            rows = limit_rows(
+                await self.backend.limits(),
+                profiles,
+                self.names,
+                switches=self.backend.limits_sources,
+            )
         except Exception:
             logging.getLogger(__name__).debug("account limits read failed", exc_info=True)
             rows = limit_rows(

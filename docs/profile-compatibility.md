@@ -455,7 +455,7 @@ pairing. The acceptance records are `docs/acceptance-2026-12-14-opencode-events.
   (OD-3).
 - **Opt-in account limits.** `limits.opencode_limits_source` is `off` by default and closed to
   `off|usage-api|ollama-cloud`, with a shared Settings row that acts on one press and says
-  first what the press sets (DEC-169). Off reads no service state and
+  first what the press sets (DEC-169). Off asks the service for no limits and
   makes no request; on currently reports `unqualified` and still makes no account request
   because `METERED_SHAPE_QUALIFIED = False` — the OD-10 metered sample is blocked/unqualified.
   The local session context reader stays read-only on `opencode.db`; a qualified account reader

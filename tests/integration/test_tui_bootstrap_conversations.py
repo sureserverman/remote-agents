@@ -153,6 +153,9 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         "profiles",
         # DEC-039: deliberately not host-following, unlike the bot's.
         "attach_argv",
+        # What each provider calls itself, for the limits rows (0.88.1): a fact, not a
+        # capability. The root folds it from the descriptors, as it does for the bot.
+        "names",
         # A parameter of `backend.capture`, not a capability of its own.
         "capture_redactions",
         # Added by the 2026-09-17 plan's Task 1.1 (BL-097), and listed here because this test

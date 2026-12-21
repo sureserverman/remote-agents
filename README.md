@@ -307,9 +307,11 @@ sessions and notifications panes. The three-pane console does not carry that pan
 are separate processes and the dashboard is not one of them.
 
 **The terminal's pane carries one row per agent it has a limits reader for** — today Claude,
-Codex, Cursor and OpenCode. Cursor's and OpenCode's rows read *off in Settings* until their
-Settings switches are on; OpenCode's switch then reports *unqualified* and withholds account
-figures while its declared shape has no authorized measured sample. OpenCode's per-session
+Codex, Cursor and OpenCode. Until their switches are on, Cursor's and OpenCode's rows name the
+switch: *Grok limits: off in Settings*, *OpenCode limits: off in Settings*. With OpenCode's switch
+on its own account the row reads *OpenCode limits: withheld, see Settings* while that shape has no
+authorized measured sample. Enter on such a row, or `/limits` in the bot, lists what else the
+switch can be. OpenCode's per-session
 context still comes from local token accounting, not the account route. Cursor meters its month as two pools, each a percent of its own pool. Its row
 gets a header line of its own, `Cursor pool` and `other pool`, and the month's one countdown is
 drawn once. The month's total is not drawn. Every other window is keyed by its kind, so a weekly

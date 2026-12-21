@@ -774,8 +774,10 @@ section is the operator summary.
   ollama.com refused it (run `opencode auth login` for Ollama Cloud). To turn it off, press the row until it reads `off`, or set the key to
   `"off"`. Before rolling back below 0.86.0, turn it off or delete the key if it reads
   `ollama-cloud`: older versions refuse that value and the service would not start. Off
-  reads no service state and makes zero account requests; the row reads `off in Settings`.
-  `On` currently reports `unqualified` and still makes zero account requests because no
+  makes zero account requests; the row reads `OpenCode limits: off in Settings`. (Whatever the
+  switch says, the shared service is asked for its model list, on this host, at most once in
+  five minutes: that is where a session's context window comes from.)
+  `On` currently reads `OpenCode limits: withheld, see Settings` and still makes zero account requests because no
   authorized measured sample qualifies the shape (`METERED_SHAPE_QUALIFIED = False`). A
   qualified reader would only ask the already-running shared service's loopback read-only
   limits route, using its own existing login; it never starts the service, copies the Console
@@ -2775,10 +2777,11 @@ uv run --locked remote-agents tui
 
 1. Check the `Plan limits` pane before anything else: it shows one row per agent with a
    limits reader — Claude, Codex, Cursor and OpenCode — with the window columns aligned by
-   kind. Cursor's and OpenCode's rows read `off in Settings` until their opt-in switches are
-   on; OpenCode's switch then reports `unqualified` while no measured sample qualifies its
-   account shape. Each row shows its gauges or says which silence it is, `no reading yet`,
-   `unavailable`/`unqualified` or `unreadable`. Codex's figure is asked of `codex app-server` and falls
+   kind. Until their opt-in switches are on, Cursor's and OpenCode's rows read `Grok limits: off
+   in Settings` and `OpenCode limits: off in Settings`; OpenCode's then reads `OpenCode limits:
+   withheld, see Settings` while no measured sample qualifies its account shape. Enter on
+   either row lists the switch's other values. Each row shows its gauges or says which silence it is, `no reading yet`,
+   `unavailable` or `unreadable`. Codex's figure is asked of `codex app-server` and falls
    back to the rollout file, stamped, when the child cannot answer. Claude's comes from the
    **status-line hop**: `install-agent-hooks --provider claude` wraps the owner's Claude Code
    `statusLine` command in `remote-agents statusline --then <previous>`, which records the
@@ -2806,7 +2809,7 @@ uv run --locked remote-agents tui
    the service reads the login token out of `~/.config/cursor/auth.json` and calls
    `https://api2.cursor.sh` for the month's figures, stamping them `Cursor API`. It never
    changes or refreshes that token, and it sends at most one request a minute from each
-   surface. `remote-agents doctor` reports it in its `cursor_limits_source` line. With the switch off, the `grok` row reads `off in Settings`.
+   surface. `remote-agents doctor` reports it in its `cursor_limits_source` line. With the switch off, the `grok` row reads `Grok limits: off in Settings`.
    After the switch to Grok Build nothing renews that login, so the reading lapses at the
    token's own expiry; a token past it is not sent. From then on, while `cursor-agent` runs
    Grok, the row comes from `cursor-agent usage --json`, Grok's own command with Grok's own

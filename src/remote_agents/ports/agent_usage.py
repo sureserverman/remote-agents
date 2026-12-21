@@ -334,6 +334,10 @@ class AgentLimits:
     note: LimitsNote | None = None
     """What would mend `absence`, or `None` when the reader has nothing to add."""
 
+    setting: str | None = None
+    """The value of the provider's limits switch this answer was read under, where the reader
+    is not on the switch's default; the row lists the others when the switch could fill it."""
+
     live: bool = False
     """Whether a rule may treat these figures as measured at `observed_at`.
 

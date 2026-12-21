@@ -8,6 +8,7 @@ import os
 import sqlite3
 import threading
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
@@ -355,8 +356,9 @@ class OpenCodeLimitsSource:
                     self.limits_profile,
                     absence=LimitsAbsence.UNQUALIFIED,
                     stale_source=answer.stale_source,
+                    setting=USAGE_API,
                 )
-            return answer
+            return replace(answer, setting=USAGE_API)
         return AgentLimits(
             self.limits_profile,
             absence=LimitsAbsence.NOT_REPORTED,
