@@ -3099,8 +3099,9 @@ opens it, and its `doctor` reports `database_ready` false, as after any release 
 `ra-opencode-shared-<pid>.scope` (12 GiB, no swap): past the cap the kernel kills the biggest
 command there, usually a Gradle daemon or an emulator, and nothing else. Check it with
 `systemctl --user status 'ra-opencode-shared-*'`. The service unit also gains
-`ManagedOOMPreference=avoid`; `upgrade` does not rewrite the unit, so run
-`remote-agents onboard --install-daemon --yes` once after upgrading. Rolling back below 0.88.0
+`ManagedOOMPreference=avoid`, which `upgrade` installs (it re-onboards). A daemon an OpenCode
+command detached *before* the server was moved -- a Gradle or Kotlin daemon -- is not a
+descendant any more and stays where it was until it exits. Rolling back below 0.88.0
 leaves a running server in its scope until it restarts; nothing moves the next one.
 
 **Rolling back below 0.87.0 also turns Grok rollover off.** 0.86.0 names no Grok adopt template, so a Grok
