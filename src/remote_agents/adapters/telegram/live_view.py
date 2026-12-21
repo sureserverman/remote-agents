@@ -344,7 +344,8 @@ class LiveView:
         return moved
 
     async def ensure_keyboard(self, bot, *, can_resume: bool, restore: bool = False) -> None:
-        """Reinstall on first use after restart, capability changes, or an explicit /start."""
+        """Install it at service start, or on the next press if that send did not happen;
+        again when the capability changes or the owner asks with /start."""
         async with self._publication:
             if self._keyboard_resume == can_resume and not restore:
                 return

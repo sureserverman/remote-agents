@@ -1066,11 +1066,15 @@ class PrivateBotBoundary:
             return
         if not entry.suspended:
             return
-        # Drawn before it is saved as open: if the screen cannot be drawn, "Return to input"
-        # still works.
+        # Saved as open first, since `_message` adds "Return to input" to every screen drawn
+        # while it is not. Put back if the screen cannot be drawn, so that button still works.
         opened = replace(entry, input_message_id=0, suspended=False)
-        await self._render(query, _reply_arguments(self._entry_screen(opened)))
         self._save_entry(opened)
+        try:
+            await self._render(query, _reply_arguments(self._entry_screen(opened)))
+        except Exception:
+            self._save_entry(entry)
+            raise
 
     async def _abandon_entry(self, bot, *, suspended_too: bool = False) -> None:
         """Close an unanswered step when the owner moves on.
@@ -1632,6 +1636,20 @@ class PrivateBotBoundary:
     def attach_bot(self, bot: Bot) -> None:
         """Hand it the application's Telegram handle, which arrives long after construction."""
         self._bot = bot
+
+    async def open_chat(self, bot: Bot) -> None:
+        """Put the navigation keyboard in the chat before the owner presses anything.
+
+        A refused or held send is not retried here and never stops the start: the keyboard's
+        flag stays unset, so the next press sends it.
+        """
+        entry = self._awaiting_text.get(self._entry_key)
+        if entry and entry.input_message_id and not entry.suspended:
+            # A step 0.88.0 left open still has its input box in the chat, and a client shows
+            # that in the keyboard's place. The box goes; the step stays open.
+            self.anchors.enqueue_cleanup(self.owner_chat_id, entry.input_message_id, "input")
+            self._save_entry(replace(entry, input_message_id=0))
+        await self.view.ensure_keyboard(bot, can_resume=self.backend.conversations is not None)
 
     async def _redraw_trust_anchor(self, bot: Bot, message_id: int, revision: int) -> bool:
         if self._handling_press or self.flood.held():
@@ -2481,9 +2499,7 @@ class PrivateBotBoundary:
             )
         text = escape(words) if notice is None else f"{escape(notice)}\n\n{escape(words)}"
         cancel = Button("Cancel", self._callback("entry.cancel", _entry_identity(entry)))
-        # Not through `_message`: this screen is also drawn while the entry is still stored as
-        # suspended, and that one would add "Return to input" to the step being returned to.
-        return render_message(text, ((cancel,),))
+        return self._message(text, ((cancel,),))
 
 
 def build_private_bot(
@@ -2710,6 +2726,7 @@ async def run_private_bot(
         webhook = await application.bot.get_webhook_info()
         if webhook.url:
             raise RuntimeError("Telegram webhook is configured; refusing concurrent polling")
+        await boundary.open_chat(application.bot)
         await application.start()
         if application.updater is None:
             raise RuntimeError("Telegram updater is unavailable")

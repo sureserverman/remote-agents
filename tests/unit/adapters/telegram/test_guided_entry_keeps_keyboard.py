@@ -19,7 +19,11 @@ from telegram import InlineKeyboardMarkup, ReplyKeyboardMarkup
 from telegram.error import BadRequest
 
 from remote_agents.adapters.telegram.presenters import unpadded
-from remote_agents.adapters.telegram.service import _GUIDED_TEXT_ENTRY, build_private_bot
+from remote_agents.adapters.telegram.service import (
+    _GUIDED_TEXT_ENTRY,
+    _entry_identity,
+    build_private_bot,
+)
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.domain.models import (
@@ -217,6 +221,25 @@ async def test_returning_to_a_suspended_step_draws_its_instruction_again() -> No
     assert _only_the_keyboard_and_screens(chat)
     await bot.text(chat.message_update("=Limits"), None)
     assert launcher.renames == ["Limits"]
+
+
+async def test_a_return_telegram_refuses_can_be_pressed_again() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    bot, _ = _bot()
+    anchor = await _open(chat, bot)
+    await bot.text(chat.message_update("Limits"), None)
+    entry = bot._awaiting_text[(OWNER, CHAT)]
+    query = chat.press("c1_pressed_directly", on=anchor).callback_query
+    chat.bot.edit_error = BadRequest("Too Many Requests")
+
+    with pytest.raises(BadRequest):
+        await bot._recover_entry(query, "entry.resume", _entry_identity(entry))
+
+    assert bot.anchors.entry(OWNER, CHAT).suspended
+    chat.bot.edit_error = None
+    await bot._recover_entry(query, "entry.resume", _entry_identity(entry))
+    assert chat.messages[anchor].text.startswith("Reply with a name for this session.")
+    assert "Return to input" not in _labels(chat.messages[anchor])
 
 
 class TestAStepSavedBy0880:
