@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -44,6 +44,9 @@ class TuiContext:
     """
     profiles: tuple[ProfileAvailability, ...]
     attach_argv: Callable[[str], tuple[str, ...]]
+    #: Each curated profile's display name, folded from the providers' own descriptors by the
+    #: composition root, as the bot is handed its own: this surface imports no provider.
+    names: Mapping[str, str] = field(default_factory=dict)
     # `capture_redactions` is not a capability but a parameter of one: it tunes
     # `backend.capture`, can only remove text from what is rendered, and is inert when
     # capture is None. Nothing sources it today; the bot passes no redactions either.

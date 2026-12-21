@@ -57,6 +57,7 @@ ROWS = (
         "Cursor API",
         None,
         read="40s",
+        name="grok",
     ),
     LimitRow("opencode", (), None, None, absence="no reading yet"),
 )
@@ -77,7 +78,7 @@ STATES = (
         read="12s",
         banked=BankedView(total=None, unavailable=True),
     ),
-    LimitRow("cursor-agent", (), None, None, absence="off in Settings"),
+    LimitRow("cursor-agent", (), None, None, absence="off in Settings", name="grok"),
     LimitRow("opencode", (LimitWindow("week", 22, "5d", 30, -8),), None, None, read="12s"),
 )
 
@@ -151,7 +152,8 @@ def test_each_layout_keys_the_first_line_of_an_agent() -> None:
         lines = limit_rows_lines(ROWS, width)
         keyed = [(line.profile, line.content.plain) for line in lines if line.profile]
         assert [profile for profile, _plain in keyed] == ["claude", "codex", "cursor-agent"]
-        assert all(plain.startswith(profile) for profile, plain in keyed)
+        # Keyed by the stored id, drawn under the provider's name.
+        assert [plain.split()[0] for _profile, plain in keyed] == ["claude", "codex", "grok"]
 
 
 def test_an_opened_row_adds_lines_beneath_its_own_and_no_summary_line() -> None:

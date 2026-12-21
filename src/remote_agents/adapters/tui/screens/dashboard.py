@@ -504,10 +504,13 @@ class LimitsRegion:
                             for profile in self._agent_profiles()
                         ),
                         self._agent_profiles(),
+                        self.services.names,
                     )
             else:
                 self._limit_entries = tuple(entries)
-                self._limit_rows = limit_rows(self._limit_entries, self._agent_profiles())
+                self._limit_rows = limit_rows(
+                    self._limit_entries, self._agent_profiles(), self.services.names
+                )
                 # Only a read that succeeded dates the figures (R5): a reload that raises
                 # leaves the drawn figures and, with them, the time they were read.
                 self._limits_read_at = _read_clock()
@@ -667,7 +670,7 @@ class LimitsRegion:
         """
         if self._limit_entries is None:
             return
-        rows = limit_rows(self._limit_entries, self._agent_profiles())
+        rows = limit_rows(self._limit_entries, self._agent_profiles(), self.services.names)
         if rows != self._limit_rows:
             self._limit_rows = rows
             self._draw_limits()

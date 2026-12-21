@@ -1267,16 +1267,17 @@ class LimitRow:
     states for a live reading too.
     """
 
-    name: str = ""
-    """What a surface calls the agent; `profile` stays the key an open row is remembered by.
+    name: str | None = None
+    """What the provider calls itself, lower-cased; None when no provider named the profile."""
 
-    The two differ where a profile id is not what the owner calls the program: `cursor-agent`
-    runs Grok. Left empty it is the profile id, so a row nobody named still has a name.
-    """
+    @property
+    def shown(self) -> str:
+        """What a surface calls the agent; `profile` stays the key an open row is remembered by.
 
-    def __post_init__(self) -> None:
-        if not self.name:
-            object.__setattr__(self, "name", self.profile)
+        The two differ where a profile id is not what the owner calls the program:
+        `cursor-agent` runs Grok.
+        """
+        return self.name or self.profile
 
 
 @dataclass(frozen=True, slots=True)
@@ -1543,7 +1544,7 @@ def limit_rows(
                 read=age_short(entry.observed_at)
                 if entry is not None and entry.observed_at is not None
                 else None,
-                name=named[name].lower() if name in named else name,
+                name=named[name].lower() if name in named else None,
             )
         )
     return tuple(rows)

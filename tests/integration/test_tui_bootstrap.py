@@ -357,6 +357,27 @@ def test_the_local_context_wires_the_two_stage_four_capabilities(
         connection.close()
 
 
+def test_the_local_context_carries_every_agents_own_name(
+    home: Path, paths: ProductionPaths, tmp_path: Path
+) -> None:
+    """What the limits pane calls each agent; left unwired, the pane falls back to the ids."""
+    from remote_agents.config import load_config
+
+    config = load_config(_config_file(home, paths))
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        context = local_context(config, connection, paths)
+
+        assert context.names == {
+            "claude": "Claude",
+            "codex": "Codex",
+            "opencode": "OpenCode",
+            "cursor-agent": "Grok",
+        }
+    finally:
+        connection.close()
+
+
 def test_the_local_context_wires_the_preference_the_surface_remembers(
     home: Path, paths: ProductionPaths, tmp_path: Path
 ) -> None:

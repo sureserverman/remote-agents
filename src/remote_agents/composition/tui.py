@@ -14,6 +14,7 @@ from pathlib import Path
 from remote_agents.adapters.agents.executables import resolve_profile_executable
 from remote_agents.adapters.agents.registry import (
     profile_composers,
+    profile_names,
     profile_pairing,
     profile_servers,
     profile_trust_dialogs,
@@ -625,6 +626,8 @@ def local_context(config, connection, paths: ProductionPaths):
         ),
     )
     return TuiContext(
+        # What each agent is called, from the one descriptor set built above.
+        names=profile_names(descriptors),
         # The whole backend, as `compose_service` hands the bot the same object. What used
         # to be eight arguments taken out of it one at a time -- launcher, creator,
         # refresh_catalogue, catalogue, capture, conversations, activity_feed,

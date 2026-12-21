@@ -16,7 +16,7 @@ codex                         ▲ 14 over
                   5 hr)   unusable now
                   1 more without
                   details
-cursor-agent                   ▲ 2 over
+grok                           ▲ 2 over
   Cursor █████┃░░  62%
   other  ██░░░┃░░  18%  ↻ 12d
 opencode                 no reading yet
