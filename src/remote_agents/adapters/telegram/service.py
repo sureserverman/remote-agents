@@ -876,7 +876,7 @@ class PrivateBotBoundary:
             try:
                 await sessions.rename(SessionId.parse(entry.entity_id), label)
             except (SessionNotFoundError, KeyError):
-                # The session ended under the owner while the box was open. Its detail screen
+                # The session ended under the owner while the step was open. Its detail screen
                 # is gone too, so the list is the only honest place to land.
                 #
                 # Both types, and neither is redundant: `SessionService.rename` raises
@@ -918,7 +918,7 @@ class PrivateBotBoundary:
             try:
                 result = await self.message_relay.submit(SessionId.parse(entry.entity_id), value)
             except Exception:
-                # Raising here would leave the box open and every later reply raising again --
+                # Raising here would leave the step open and every later reply raising again --
                 # Stage 2's Critical, for rename. Nothing can say whether the text reached the
                 # pane (a failed queue write after a send would look the same), so the answer
                 # sends the owner to look rather than claiming either way.
@@ -1061,8 +1061,17 @@ class PrivateBotBoundary:
         if entry.suspended and entry.schedule:
             self._schedule_state.restore(entry.schedule)
         if action == "entry.cancel":
-            await self._abandon_entry(query.get_bot(), suspended_too=True)
-            await self._render(query, await self._entry_landing(entry))
+            # Closed first, since `_message` adds the step's buttons to every screen drawn while
+            # it is suspended. Put back if the screen cannot be drawn: the question is then
+            # still what the owner sees.
+            self._save_entry(None)
+            try:
+                await self._render(query, await self._entry_landing(entry))
+            except Exception:
+                self._save_entry(entry)
+                raise
+            if entry.input_message_id and not entry.suspended:
+                await self.view.discard(query.get_bot(), entry.input_message_id)
             return
         if not entry.suspended:
             return
@@ -1076,7 +1085,7 @@ class PrivateBotBoundary:
             self._save_entry(entry)
             raise
 
-    async def _abandon_entry(self, bot, *, suspended_too: bool = False) -> None:
+    async def _abandon_entry(self, bot) -> None:
         """Close an unanswered step when the owner moves on.
 
         A step has no message of its own, so the next screen replaces it. The exception is one
@@ -1084,10 +1093,10 @@ class PrivateBotBoundary:
         entry is the only record of it.
         """
         entry = self._awaiting_text.get(self._entry_key)
-        if entry and entry.suspended and not suspended_too:
+        if entry and entry.suspended:
             return
         self._save_entry(None)
-        if entry is not None and entry.input_message_id and not entry.suspended:
+        if entry is not None and entry.input_message_id:
             await self.view.discard(bot, entry.input_message_id)
 
     async def _clear_entry(self, bot, entry: _TextEntry, message) -> None:
@@ -1646,9 +1655,9 @@ class PrivateBotBoundary:
         entry = self._awaiting_text.get(self._entry_key)
         if entry and entry.input_message_id and not entry.suspended:
             # A step 0.88.0 left open still has its input box in the chat, and a client shows
-            # that in the keyboard's place. The box goes; the step stays open.
+            # that in the keyboard's place. The box goes; the step stays open. It keeps the
+            # box's id, because a box Telegram has not deleted yet is what the answer quotes.
             self.anchors.enqueue_cleanup(self.owner_chat_id, entry.input_message_id, "input")
-            self._save_entry(replace(entry, input_message_id=0))
         await self.view.ensure_keyboard(bot, can_resume=self.backend.conversations is not None)
 
     async def _redraw_trust_anchor(self, bot: Bot, message_id: int, revision: int) -> bool:
@@ -2849,8 +2858,10 @@ def _expiry_phrase(expires_at) -> str:
 
 
 def _entry_identity(entry: _TextEntry) -> str:
-    """What a step's own buttons name, so one drawn for an earlier step cannot act on this one.
+    """What a step's own buttons name, so one drawn for another question cannot act on this one.
 
-    A step 0.88.0 suspended is named by its box's id, as the buttons it drew still say.
+    Asking the same question about the same thing again gives the same name; a button left from
+    the first time then does what it says to the second. A step 0.88.0 suspended is named by its
+    box's id, as the buttons it drew still say.
     """
     return str(entry.input_message_id or f"{entry.action}|{entry.entity_id}")

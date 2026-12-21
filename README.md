@@ -261,8 +261,8 @@ press sets, so turning one on names the login it reads and where it calls.
 **Codex launch permissions** opens the default picker directly. Launch and Resume also offer
 one-session overrides. Where supported, `/remote` opens Codex host controls directly.
 `/help` describes the controls this deployment offers. Search, renaming, and
-project creation use Telegram reply prompts: send `Skip`, `Cancel`, or `Back` instead of
-leaving an input step stranded. Choosing an agent launches the session immediately — there is no
+project creation ask their question on the screen, with a Cancel button: type the answer, or
+send `Skip`, `Cancel`, or `Back`. Choosing an agent launches the session immediately — there is no
 review step and no label to supply first — and a session is named afterwards, or never, with
 `Rename` on its own detail screen. Ended records remain in local SQLite history but do not clutter the Telegram list.
 Ending a session returns to the session list with the outcome as its lead line, rather than to a
@@ -374,7 +374,7 @@ forced, and both surfaces use the same words for them. Apart from Send message, 
 types nothing into a pane: no keystrokes, no shell commands, and no approval responses.
 
 **Send message** (DEC-099) sits on a running session's screen when its agent has a composer
-the project can read — Claude, Codex, OpenCode and Cursor Agent today. Reply in the box it opens,
+the project can read — Claude, Codex, OpenCode and Cursor Agent today. Type the message when it asks,
 and the bot answers with one of four outcomes. *Sent* means the agent was idle, the text showed
 in its input, and `Enter` cleared it. *Queued* means the agent was working or asking a question:
 the message waits, one per session with a newer one replacing it, and is typed in after that
@@ -1078,7 +1078,7 @@ uv run --locked remote-agents add-project --area infra --name new-thing
 
 In Telegram, Add Project offers the area as a choice between the existing directories the server
 enumerates under the configured development root; a free-form area is never accepted. The project
-name is entered through a reply prompt and is validated before anything is created or written, and
+name is typed when the screen asks for it and is validated before anything is created or written, and
 Review names the area and the name before the mutation happens. Cancel returns to the launch
 project list — the screen Add Project is offered from — without a mutation.
 

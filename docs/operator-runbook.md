@@ -526,7 +526,7 @@ on arrival. `/launch`, `/resume`, `/sessions`, and `/help` offer the same owner-
 points from Telegram's command menu; `/start` stays registered but is not listed, because it
 lands where `/sessions` lands.
 
-1. Open Launch and use Search to find a project by name. The reply prompt names the expected
+1. Open Launch and use Search to find a project by name. The screen names the expected
    input; use Cancel or Back to leave it, and retry an empty or unmatched search.
 2. Select an agent. The session starts on that press — there is no review screen and no label
    step in front of it — and the screen shows "Launching…" until the agent reports ready.

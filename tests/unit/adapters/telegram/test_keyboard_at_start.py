@@ -6,15 +6,17 @@ Waiting for a press left the owner a chat with no keyboard after every upgrade o
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from backends import backend_for
-from fake_telegram import FakeChat
+from fake_telegram import FakeChat, Sent
 from telegram import ReplyKeyboardMarkup
 from telegram.error import NetworkError, RetryAfter
 from test_run_private_bot import CHAT, OWNER, SECRETS, _FakeBot, _harness
 
+from remote_agents.adapters.telegram.callbacks import CallbackStateStore
 from remote_agents.adapters.telegram.live_view import ChatViewStore
 from remote_agents.adapters.telegram.service import build_private_bot, run_private_bot
 from remote_agents.ports.chat_view import GuidedEntry
@@ -41,14 +43,14 @@ class _ChatBot(_FakeBot):
         return await self.chat.bot.delete_message(**kwargs)
 
 
-async def _started(monkeypatch: pytest.MonkeyPatch, *, anchors=None, on_send=None, webhook=""):
+async def _started(monkeypatch: pytest.MonkeyPatch, *, anchors=None, on_send=None, **stores):
     harness = _harness(monkeypatch)
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     bot = _ChatBot(harness.log, chat)
-    bot.on_send, bot.webhook_url = on_send, webhook
+    bot.on_send = on_send
     harness.application.bot = bot
     boundary = build_private_bot(
-        OWNER, CHAT, backend=backend_for(), anchors=anchors or ChatViewStore()
+        OWNER, CHAT, backend=backend_for(), anchors=anchors or ChatViewStore(), **stores
     )
     await run_private_bot(SECRETS, boundary)
     return boundary, chat, bot
@@ -144,5 +146,52 @@ async def test_a_box_0880_left_in_the_chat_goes_at_start_and_its_step_stays_open
 
     assert "bot.delete_message 4242" in bot.log
     entry = anchors.entry(OWNER, CHAT)
-    assert entry is not None and entry.input_message_id == 0 and not entry.suspended
+    assert entry is not None and not entry.suspended
     assert boundary._awaiting_text[(OWNER, CHAT)] == entry
+
+
+async def test_an_answer_quoting_a_box_that_is_still_there_is_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The box makes the client quote it. A held keyboard send leaves the box standing, so the
+    step must still know it."""
+    anchors = ChatViewStore()
+    anchors.save_entry(OWNER, CHAT, GuidedEntry("launch.search", "search", 4242))
+
+    def refuse() -> None:
+        raise RetryAfter(30)
+
+    boundary, chat, bot = await _started(monkeypatch, anchors=anchors, on_send=refuse)
+    assert "bot.delete_message 4242" not in bot.log
+    bot.on_send, boundary.flood._until = None, 0.0
+    answer = chat.message_update("nothing-like-this")
+    answer.effective_message.reply_to_message = SimpleNamespace(message_id=4242)
+
+    await boundary.text(answer, None)
+
+    drawn = chat.messages[boundary.view.anchor()].text
+    assert drawn.startswith("No projects found."), drawn
+
+
+@pytest.mark.parametrize("button", ["entry.resume", "entry.cancel"])
+async def test_a_button_0880_drew_for_a_suspended_step_works_after_the_start(
+    monkeypatch: pytest.MonkeyPatch, button: str
+) -> None:
+    """Such a button names the step by its box's id, which the start must leave alone."""
+    anchors, callbacks = ChatViewStore(), CallbackStateStore()
+    anchors.save_entry(OWNER, CHAT, GuidedEntry("launch.search", "search", 4242, suspended=True))
+    anchors.record_anchor(CHAT, 50)
+    drawn = callbacks.create(button, "4242", OWNER, CHAT, message_id=50)
+
+    boundary, chat, bot = await _started(monkeypatch, anchors=anchors, callbacks=callbacks)
+    chat.messages[50] = Sent(50, "bot", "Sessions")
+    await boundary.callback(chat.press(drawn, on=50), None)
+
+    assert "bot.delete_message 4242" not in bot.log, "0.88.0 deleted that box when it suspended it"
+    entry = anchors.entry(OWNER, CHAT)
+    if button == "entry.resume":
+        assert entry is not None and not entry.suspended
+        assert chat.messages[50].text.startswith("Reply with a project name.")
+    else:
+        assert entry is None
+        assert chat.messages[50].text.startswith("<b>Launch")

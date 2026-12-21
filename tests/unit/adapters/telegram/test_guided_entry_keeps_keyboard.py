@@ -205,6 +205,38 @@ async def test_the_cancel_button_closes_the_step_and_draws_the_screen_it_came_fr
     assert launcher.renames == [], "no step is open"
 
 
+async def test_a_cancel_telegram_refuses_to_draw_can_be_pressed_again() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    bot, _ = _bot()
+    anchor = await _open(chat, bot)
+    query = chat.press("c1_pressed_directly", on=anchor).callback_query
+    identity = _entry_identity(bot._awaiting_text[(OWNER, CHAT)])
+    chat.bot.edit_error = BadRequest("Too Many Requests")
+
+    with pytest.raises(BadRequest):
+        await bot._recover_entry(query, "entry.cancel", identity)
+
+    assert bot.anchors.entry(OWNER, CHAT) is not None, "the question is still on screen"
+    chat.bot.edit_error = None
+    await bot._recover_entry(query, "entry.cancel", identity)
+    assert bot.anchors.entry(OWNER, CHAT) is None
+
+
+@pytest.mark.parametrize("action", ["entry.resume", "entry.cancel"])
+async def test_a_button_drawn_for_another_step_does_nothing(action: str) -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    bot, _ = _bot()
+    anchor = await _open(chat, bot)
+    await bot.text(chat.message_update("Limits"), None)
+    before, entry = chat.messages[anchor].text, bot.anchors.entry(OWNER, CHAT)
+    query = chat.press("c1_pressed_directly", on=anchor).callback_query
+
+    await bot._recover_entry(query, action, "launch.search|search")
+
+    assert bot.anchors.entry(OWNER, CHAT) == entry
+    assert chat.messages[anchor].text == before
+
+
 async def test_returning_to_a_suspended_step_draws_its_instruction_again() -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     bot, launcher = _bot()
