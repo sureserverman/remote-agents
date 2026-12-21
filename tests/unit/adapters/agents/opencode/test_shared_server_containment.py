@@ -125,3 +125,44 @@ async def test_a_move_that_never_lands_is_reported_once_and_retried_later(caplog
     now["t"] = 400.0
     await containment.run_once()
     assert len(calls.argv) == 2, "a failed move was never asked for again"
+
+
+async def test_a_move_that_lands_late_still_brings_its_stragglers() -> None:
+    calls = _Calls()
+    now = {"t": 0.0}
+    state = {"processes": (_server(), _child(101, 100))}
+    containment = SharedServerContainment(
+        _HOME, processes=lambda: state["processes"], run=calls, clock=lambda: now["t"]
+    )
+    await containment.run_once()
+    now["t"] = 20.0
+    await containment.run_once()  # past the grace: reported as not landed
+
+    state["processes"] = (_server(_SCOPE), _child(101, 100, _SCOPE), _child(104, 101))
+    calls.argv.clear()
+    await containment.run_once()
+
+    (argv,) = calls.argv
+    assert "AttachProcessesToUnit" in argv and argv[-1] == "104"
+
+
+async def test_a_call_that_raises_waits_out_the_backoff() -> None:
+    attempts: list[tuple[str, ...]] = []
+    now = {"t": 0.0}
+
+    async def broken(argv) -> None:
+        attempts.append(tuple(argv))
+        raise RuntimeError("Failed to connect to bus")
+
+    processes = (_server(),)
+    containment = SharedServerContainment(
+        _HOME, processes=lambda: processes, run=broken, clock=lambda: now["t"]
+    )
+    for t in (0.0, 5.0, 20.0, 60.0):
+        now["t"] = t
+        try:
+            await containment.run_once()
+        except RuntimeError:
+            pass
+
+    assert len(attempts) == 1, "a failing call was retried every pass"

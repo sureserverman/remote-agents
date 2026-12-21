@@ -229,6 +229,8 @@ class SharedServerContainment:
         #: When a move was asked for, per server. `StartTransientUnit` answers once the job is
         #: queued, so success is only known when a later pass finds the server in the scope.
         self._asked: dict[int, float] = {}
+        #: Servers whose current attempt has already been reported as not landed.
+        self._warned: set[int] = set()
         self._clock = clock
 
     async def run_once(self) -> None:
@@ -243,9 +245,10 @@ class SharedServerContainment:
                     waited = self._clock() - asked
                     if waited < _MOVE_GRACE_SECONDS:
                         continue  # the queued job may still be landing
-                    if server.pid in self._origins:
-                        # Reported once per attempt: the origin is only kept for a live move.
-                        del self._origins[server.pid]
+                    if server.pid not in self._warned:
+                        # Once per attempt. The origin is kept: a move that lands late still
+                        # needs it to recognise stragglers.
+                        self._warned.add(server.pid)
                         _LOG.warning(
                             "OpenCode's shared server %d is still in %s, not %s; the move did "
                             "not land and is asked for again in %d s",
@@ -258,6 +261,11 @@ class SharedServerContainment:
                         continue
                 origin = server.cgroup
                 pids = [server.pid, *(p.pid for p in family if p.cgroup == origin)]
+                # Recorded before the call, so a call that raises waits out the backoff too
+                # rather than being retried, with a traceback, every pass.
+                self._origins[server.pid] = origin
+                self._asked[server.pid] = self._clock()
+                self._warned.discard(server.pid)
                 try:
                     await self._run(start_scope_argv(unit, pids, self._memory_max))
                 except RuntimeError as error:
@@ -266,8 +274,6 @@ class SharedServerContainment:
                     if "already exists" not in str(error):
                         raise
                     await self._run(attach_argv(unit, pids))
-                self._origins[server.pid] = origin
-                self._asked[server.pid] = self._clock()
                 _LOG.info(
                     "asked to move OpenCode's shared server %d and %d command(s) from %s into %s",
                     server.pid,
@@ -276,6 +282,7 @@ class SharedServerContainment:
                     unit,
                 )
                 continue
+            self._warned.discard(server.pid)
             origin = self._origins.get(server.pid)
             stragglers = [p.pid for p in family if origin is not None and p.cgroup == origin]
             if stragglers:
@@ -286,3 +293,4 @@ class SharedServerContainment:
             del self._origins[pid]
         for pid in [pid for pid in self._asked if pid not in live]:
             del self._asked[pid]
+        self._warned &= live
