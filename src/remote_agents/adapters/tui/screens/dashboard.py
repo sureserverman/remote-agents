@@ -1735,7 +1735,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
             pane.add_option(
                 Option(
                     # The gauge rides inside `session_row_parts`, drawn only for a running
-                    # session with a known ceiling; the id stays the record's, so DEC-007's
+                    # session; the id stays the record's, so DEC-007's
                     # cursor restoration is unaffected by what the row now says.
                     content,
                     id=f"{_SESSION_KEY_PREFIX}{record.session_id}",

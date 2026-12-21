@@ -775,8 +775,8 @@ section is the operator summary.
   `"off"`. Before rolling back below 0.86.0, turn it off or delete the key if it reads
   `ollama-cloud`: older versions refuse that value and the service would not start. Off
   makes zero account requests; the row reads `OpenCode limits: off in Settings`. (Whatever the
-  switch says, the shared service is asked for its model list, on this host, at most once in
-  five minutes: that is where a session's context window comes from.)
+  switch says, the shared service is asked for its model list, on this host, with its own password: that
+  is where a session's context window comes from. Each process keeps the list five minutes.)
   `On` currently reads `OpenCode limits: withheld, see Settings` and still makes zero account requests because no
   authorized measured sample qualifies the shape (`METERED_SHAPE_QUALIFIED = False`). A
   qualified reader would only ask the already-running shared service's loopback read-only

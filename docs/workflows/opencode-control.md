@@ -403,8 +403,8 @@ failure alert remains unclaimed.
      appears reading `OpenCode limits: off in Settings` beside other providers' rows. Session
      context is a separate local read, whatever the switch says: the newest counted assistant
      token total from `opencode.db`'s `session_message`/`session` tables, opened read-only, and
-     that row's model's window from the running shared service's `GET /api/model`, asked at most
-     once in five minutes. With no service, or a model it does not list, the count stands alone.
+     that row's model's window from the running shared service's `GET /api/model`. Each process
+     keeps that list five minutes, and asks a service with none yet again after ten seconds. With no service, or a model it does not list, the count stands alone.
   2. While the switch is on but the metered shape is unqualified, the product route returns
      `LimitsAbsence.UNQUALIFIED` (`OpenCode limits: withheld, see Settings` on both surfaces,
      with the switch's other values on the opened row and `/limits`) and makes zero account
@@ -449,7 +449,9 @@ failure alert remains unclaimed.
   `withheld, see Settings` and makes no account call; no account identifier, credential or invented reset
   reaches a surface or fixture; other providers' rows/decisions are unaffected.
 - **Side effects:** One preference write in `config.toml` on first Settings use; no provider
-  setting, login or credential write; bounded loopback read only when the shape is qualified;
+  setting, login or credential write; bounded loopback read of the limits route only when the
+  shape is qualified, and of the model list whatever the switch says, both with the service's
+  recorded password;
   with `ollama-cloud`, one bounded HTTPS request to ollama.com at most once a minute and a
   read-only open of OpenCode's login store, which is never written.
 - **Failure states and unavailable paths:** No measured sample/OD-10 blocked → unqualified and

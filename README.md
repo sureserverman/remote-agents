@@ -298,8 +298,9 @@ than filling a gap: codex reports its context against a stated window and both i
 claude's transcript records what a turn used and never the ceiling it used it out of, so its
 percentage is computed against a window you state as `limits.claude_context_window` and the line
 says `declared` where codex's says nothing; opencode's window is the one its shared background
-service lists for the model in use, asked on this host at most once in five minutes, and a model
-it does not list shows the count alone; cursor-agent reports neither and the row says so.
+service lists for the model in use, asked on this host and kept five minutes; a model it does
+not list shows the count alone, and a window a project's own `opencode.json` overrides is not
+seen; cursor-agent reports neither and the row says so.
 A rate-limit window belongs to the whole agent rather than to any session, so it is rendered
 once per agent and never under a session, where the same figure read as that session's spend:
 a block on the bot's Sessions screen, and a limits pane on the `tui` dashboard between the
@@ -308,7 +309,8 @@ are separate processes and the dashboard is not one of them.
 
 **The terminal's pane carries one row per agent it has a limits reader for** — today Claude,
 Codex, Cursor and OpenCode. Until their switches are on, Cursor's and OpenCode's rows name the
-switch: *Grok limits: off in Settings*, *OpenCode limits: off in Settings*. With OpenCode's switch
+switch: *Grok limits: off in Settings*, *OpenCode limits: off in Settings* (a one-line summary cuts the
+end). With OpenCode's switch
 on its own account the row reads *OpenCode limits: withheld, see Settings* while that shape has no
 authorized measured sample. Enter on such a row, or `/limits` in the bot, lists what else the
 switch can be. OpenCode's per-session

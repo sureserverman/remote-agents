@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -339,7 +340,8 @@ def request_sync(
     except urllib.error.HTTPError as error:
         with contextlib.closing(error):
             return error.code, None
-    except (urllib.error.URLError, OSError, ValueError):
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
+        # An answer that is not HTTP, or stops short, is an `HTTPException` and no `OSError`.
         return 0, None
     return status, _parsed(raw)
 

@@ -95,10 +95,15 @@ _Counted = tuple[int | None, tuple[str, str] | None]
 class ModelWindows:
     """Each model's context window, as the shared OpenCode service states it (DEC-061).
 
-    One list for every session, asked at most once in five minutes. A service that is absent,
-    wrong or slow gives no window, and the session's row keeps its count alone. A session on a
-    private server is answered from the same list, since both read the same model catalogue;
-    with no shared service on the host there is no list to ask for.
+    One list for every session, kept five minutes; a service that has none to give yet is asked
+    again after ten seconds. The last list given stands until another is: a service that is
+    restarting has not changed its models. Until there is one, a session's row keeps its count
+    alone. A session on a private server is answered from the same list, since both read the
+    same model catalogue; with no shared service on the host there is no list to ask for.
+
+    The list is the host's. A project whose own `opencode.json` gives a model another window is
+    measured against the host's figure (2.6.4 answers with the project's only when asked for
+    that folder, which would be a request per project).
     """
 
     def __init__(
@@ -116,20 +121,22 @@ class ModelWindows:
         self._listens = listens
         self._timeout = timeout
         self._windows: dict[tuple[str, str], int] = {}
-        self._keep_until: datetime | None = None
+        self._asked: tuple[datetime, timedelta] | None = None
         self._lock = threading.Lock()
 
     def of(self, model: tuple[str, str]) -> int | None:
         """This (provider, model)'s window, or None when the service does not state one."""
         with self._lock:
-            asked_at = _moment(self._now)
-            if self._keep_until is None or asked_at >= self._keep_until:
-                self._windows, keep = self._ask()
-                self._keep_until = asked_at + timedelta(seconds=keep)
+            now = _moment(self._now)
+            # Both ends, so a clock set back asks again rather than waiting out the difference.
+            if self._asked is None or not timedelta(0) <= now - self._asked[0] < self._asked[1]:
+                given, keep = self._ask()
+                self._windows = given or self._windows
+                self._asked = (now, timedelta(seconds=keep))
             return self._windows.get(model)
 
     def _ask(self) -> tuple[dict[tuple[str, str], int], float]:
-        """The list, and how long to keep it."""
+        """What the service lists now, empty when it gives nothing, and how long that stands."""
         record, _ = _read_service_record(_service_state_path(self._home))
         if record is None:
             return {}, _MODELS_NOT_READY_SECONDS
@@ -380,6 +387,7 @@ Transport = Callable[[AgentServerAddress, str, float], tuple[int, object]]
 def _loopback(url: str) -> bool:
     try:
         parsed = urlparse(url)
+        _ = parsed.port  # raises on one that is no port
     except ValueError:
         return False
     return (

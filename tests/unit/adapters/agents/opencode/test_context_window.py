@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import sqlite3
 import threading
 import time
@@ -18,6 +19,7 @@ import pytest
 from opencode_models import FLASH, PRO, model_list, opencode_database, service_record
 
 from remote_agents.adapters.agents import opencode
+from remote_agents.adapters.agents.opencode import pairing
 from remote_agents.adapters.agents.opencode.usage import ModelWindows, OpenCodeUsageReader
 from remote_agents.domain.models import ProfileId
 from remote_agents.ports.agent_usage import ContextWindow, UsageQuery
@@ -42,9 +44,11 @@ class Server:
     def __init__(self, status: int = 200, document: object = None) -> None:
         self.status, self.document = status, model_list() if document is None else document
         self.paths: list[str] = []
+        self.takes = 0.0
 
     def __call__(self, address, path: str, timeout: float) -> tuple[int, object]:
         self.paths.append(path)
+        time.sleep(self.takes)
         return self.status, self.document
 
 
@@ -159,6 +163,110 @@ def test_one_malformed_row_does_not_lose_the_others(home: Path) -> None:
     assert context == ContextWindow(100, 1_048_576)
 
 
+_CUT_SHORT = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n40\r\n{"
+
+
+@pytest.fixture(params=[b"not http at all\r\n\r\n", _CUT_SHORT], ids=["garbage", "cut-short"])
+def broken_listener(request: pytest.FixtureRequest):
+    """A real socket that takes requests and answers each with these bytes, then hangs up."""
+    asked: list[bytes] = []
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def serve() -> None:
+        while True:
+            try:
+                connection, _ = listener.accept()
+            except OSError:
+                return
+            with connection:
+                asked.append(connection.recv(4096))
+                connection.sendall(request.param)
+
+    serving = threading.Thread(target=serve)
+    serving.start()
+    yield listener.getsockname()[1], asked
+    listener.shutdown(socket.SHUT_RDWR)
+    listener.close()
+    serving.join()
+
+
+def test_an_answer_that_is_not_http_answers_the_count_alone_and_is_kept(
+    home: Path, broken_listener
+) -> None:
+    port, asked = broken_listener
+    service_record(home, f"http://127.0.0.1:{port}")
+    windows = ModelWindows(home=home, now=Clock(), listens=lambda *_: True)
+    database = opencode_database(home, (100, FLASH))
+
+    for _ in range(3):
+        assert _context(home, windows, database) == ContextWindow(100)
+
+    assert len(asked) == 1
+
+
+def test_a_broken_answer_leaves_the_pairing_probe_unreachable(broken_listener) -> None:
+    port, _ = broken_listener
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pairing, "holds_listener", lambda *_: True)
+        outcome = pairing._probe_identity_sync(
+            f"http://127.0.0.1:{port}", "not-real", 4242, "2.6.4", 2.0
+        )
+
+    assert outcome is pairing._ProbeOutcome.UNREACHABLE
+
+
+@pytest.mark.parametrize("port", ["99999", "abc"])
+def test_a_record_with_an_impossible_port_answers_the_count_alone(home: Path, port: str) -> None:
+    service_record(home, f"http://127.0.0.1:{port}")
+    server = Server()
+
+    context = _context(home, _windows(home, server), opencode_database(home, (100, FLASH)))
+
+    assert context == ContextWindow(100) and server.paths == []
+
+
+def test_a_service_that_comes_back_is_asked_within_ten_seconds(home: Path) -> None:
+    record = home / ".local" / "state" / "opencode" / "service.json"
+    written, clock, server, there = record.read_text(), Clock(), Server(), [False]
+    windows = ModelWindows(home=home, transport=server, now=clock, listens=lambda *_: there[0])
+    database = opencode_database(home, (100, FLASH))
+    record.unlink()
+    assert _context(home, windows, database) == ContextWindow(100), "no record"
+
+    record.write_text(written)
+    clock.forward(10)
+    assert _context(home, windows, database) == ContextWindow(100), "nobody listening yet"
+
+    there[0] = True
+    clock.forward(10)
+    assert _context(home, windows, database) == ContextWindow(100, 1_048_576)
+
+
+def test_a_list_once_given_stands_until_the_service_gives_another(home: Path) -> None:
+    server, clock = Server(), Clock()
+    windows, database = _windows(home, server, clock), opencode_database(home, (100, FLASH))
+    known = ContextWindow(100, 1_048_576)
+    assert _context(home, windows, database) == known
+
+    for status, document in ((0, None), (200, model_list({}))):
+        clock.forward(300)
+        server.status, server.document = status, document
+        assert _context(home, windows, database) == known, (status, document)
+    assert len(server.paths) == 3
+
+
+def test_a_clock_set_back_does_not_hold_an_empty_answer(home: Path) -> None:
+    server, clock = Server(document=model_list({})), Clock()
+    windows, database = _windows(home, server, clock), opencode_database(home, (100, FLASH))
+    assert _context(home, windows, database) == ContextWindow(100)
+
+    clock.forward(-3600)
+    server.document = model_list()
+
+    assert _context(home, windows, database) == ContextWindow(100, 1_048_576)
+
+
 def test_no_service_or_a_stranger_on_its_port_is_sent_nothing(home: Path) -> None:
     server, database = Server(), opencode_database(home, (100, FLASH))
 
@@ -172,6 +280,7 @@ def test_no_service_or_a_stranger_on_its_port_is_sent_nothing(home: Path) -> Non
 def test_the_list_is_asked_once_in_five_minutes_however_many_sessions_are_read(home: Path) -> None:
     server, clock, database = Server(), Clock(), opencode_database(home, (100, FLASH))
     windows = _windows(home, server, clock)
+    server.takes = 0.05  # long enough for every other reader to arrive while one is asking
     start = threading.Barrier(8)
 
     def read() -> None:

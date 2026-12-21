@@ -28,6 +28,7 @@ import asyncio
 import base64
 import contextlib
 import fcntl
+import http.client
 import json
 import os
 import re
@@ -797,7 +798,7 @@ def _probe_identity_sync(
         except (TypeError, ValueError):
             code = 500
         return _ProbeOutcome.UNREACHABLE if code >= 500 else _ProbeOutcome.REJECTED
-    except (urllib.error.URLError, OSError, ValueError):
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
         return _ProbeOutcome.UNREACHABLE
     try:
         document = json.loads(raw.decode("utf-8", "replace"))

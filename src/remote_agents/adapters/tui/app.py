@@ -2839,8 +2839,8 @@ class RemoteAgentsTui(App[AttachRequest | None]):
 
         Nothing, deliberately: an absent reading is not a zero one, and a row is not the place
         to explain the difference -- the session detail already words both absences. The row
-        renderer (`session_views.session_row_parts`) draws its dash for `None` and a bar only
-        for a running session whose ceiling is known.
+        renderer (`session_views.session_row_parts`) draws its dash for `None`, and for a
+        running session a bar where its ceiling is known and its count where it is not.
         """
         return self._context_windows.get(str(session_id))
 

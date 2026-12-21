@@ -196,16 +196,19 @@ def session_glyph(group: StateGroup) -> Content:
 
 
 def gauge_content(gauge: str | None) -> Content:
-    """The bar with its fill in `$primary` and its track in `$secondary`, then the share; or an
+    """The bar with its fill in `$primary` and its track in `$secondary`, then the share; the
+    count alone, uncoloured, where no window is known; or an
     em dash, dim, where `session_row_parts` has no reading to draw."""
     if gauge is None:
         return text(NO_GAUGE, DIM)
     bar, _space, share = gauge.partition(" ")
+    if not share:  # a bare count: no window is known, so nothing here is a bar
+        return text(f"{gauge} ")
     filled = bar.rstrip("░")
     empty = bar[len(filled) :]
     # Right-aligned, as the limits pane's percents are: a column of figures is compared down
-    # its right edge (BL-047). A bare count carries no share and is drawn as it always was.
-    tail = f" {share:>{SHARE_CELLS}}" if share else " "
+    # its right edge (BL-047).
+    tail = f" {share:>{SHARE_CELLS}}"
     return Content.assemble((filled, "$primary"), (empty, "$secondary"), (tail, None))
 
 
