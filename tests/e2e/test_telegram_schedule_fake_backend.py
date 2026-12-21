@@ -137,9 +137,8 @@ async def test_create_a_shell_message_is_refused_in_words_and_stays_on_the_messa
 
     await boundary.text(chat.message_update("!ls"), None)
 
-    box = [message for message in chat.content_messages if message.message_id != anchor]
-    assert len(box) == 1, chat.transcript()
-    assert "shell command" in box[0].text
+    assert [m.message_id for m in chat.content_messages] == [anchor], chat.transcript()
+    assert "shell command" in chat.messages[anchor].text
     await boundary.text(chat.message_update("list the files"), None)
     await _press(chat, boundary, anchor, "Confirm")
     (saved,) = await book.list()
@@ -155,9 +154,8 @@ async def test_create_a_typed_time_that_is_not_one_is_refused_in_words() -> None
 
     await boundary.text(chat.message_update("25:00"), None)
 
-    box = [message for message in chat.content_messages if message.message_id != anchor]
-    assert len(box) == 1, chat.transcript()
-    assert "HH:MM" in box[0].text
+    assert [m.message_id for m in chat.content_messages] == [anchor], chat.transcript()
+    assert "HH:MM" in chat.messages[anchor].text
 
 
 @pytest.mark.asyncio

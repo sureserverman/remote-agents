@@ -1,6 +1,6 @@
 """The bot's Send message flow: from a session's screen, one message typed into its agent.
 
-DEC-099. The owner taps Send message, replies in the input box, and the message goes to the relay:
+DEC-099. The owner taps Send message, answers in the chat, and the message goes to the relay:
 sent now if the agent is idle, queued (one per session, newest wins) if it is busy or at a dialog,
 refused with a reason otherwise. A queued message shows on the session's screen with a Cancel,
 and its later delivery is announced. The relay itself is doubled here -- its rules are pinned in
@@ -113,12 +113,9 @@ def _token(message, label: str) -> str:
     raise AssertionError(f"no {label!r} button in {_labels(message)}")
 
 
-def _open_boxes(chat: FakeChat) -> list[object]:
-    return [
-        message
-        for message in chat.messages.values()
-        if type(getattr(message, "reply_markup", None)).__name__ == "ForceReply"
-    ]
+def _beside(chat: FakeChat, anchor: int) -> list[object]:
+    """What the chat holds beside the live view and the navigation keyboard."""
+    return [message for message in chat.content_messages if message.message_id != anchor]
 
 
 async def _detail(chat: FakeChat, boundary) -> int:
@@ -162,26 +159,28 @@ async def test_send_message_is_not_offered_where_it_cannot_work(wiring) -> None:
 
 
 @pytest.mark.asyncio
-async def test_tapping_send_message_opens_the_input_box_as_its_own_message() -> None:
+async def test_tapping_send_message_asks_in_the_live_view() -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     boundary = _boundary(_Relay())
     anchor = await _detail(chat, boundary)
 
     await boundary.callback(chat.press(_token(chat.messages[anchor], "Send message")), None)
 
-    boxes = _open_boxes(chat)
-    assert len(boxes) == 1 and boxes[0].message_id != anchor
+    assert _beside(chat, anchor) == [], chat.transcript()
+    assert chat.messages[anchor].text.startswith("Reply with the message to type")
 
 
 @pytest.mark.asyncio
-async def test_the_reply_reaches_the_relay_and_the_box_is_removed() -> None:
+async def test_the_reply_reaches_the_relay_and_the_step_closes() -> None:
     relay = _Relay()
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
 
-    anchor = await _send(chat, _boundary(relay), "Please run the tests")
+    boundary = _boundary(relay)
+
+    anchor = await _send(chat, boundary, "Please run the tests")
 
     assert relay.submitted == [(_SESSION, "Please run the tests")]
-    assert _open_boxes(chat) == []
+    assert boundary._awaiting_text == {} and _beside(chat, anchor) == []
     assert "Sent" in chat.messages[anchor].text
 
 
@@ -289,7 +288,7 @@ async def test_a_message_still_waiting_after_a_retry_is_not_news() -> None:
 
 @pytest.mark.asyncio
 async def test_a_relay_that_raises_closes_the_step_and_says_to_look() -> None:
-    """Raising mid-step would leave the box open and every later reply raising again."""
+    """Raising mid-step would leave the step open and every later reply raising again."""
 
     class _Broken(_Relay):
         async def submit(self, session_id, text):
@@ -297,9 +296,11 @@ async def test_a_relay_that_raises_closes_the_step_and_says_to_look() -> None:
 
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
 
-    anchor = await _send(chat, _boundary(_Broken()), "hello")
+    boundary = _boundary(_Broken())
 
-    assert _open_boxes(chat) == []
+    anchor = await _send(chat, boundary, "hello")
+
+    assert boundary._awaiting_text == {} and _beside(chat, anchor) == []
     assert "Check the session" in chat.messages[anchor].text
 
 

@@ -271,8 +271,8 @@ and search results, put recently-used projects first, weighted so that recent la
 larger burst from long ago.
 
 The chat holds one bot message. Every screen is that message being re-rendered, a command is
-answered by redrawing it and deleting the command itself, and a reply prompt's input box is a
-second message that goes away once it is answered or abandoned. A button does not expire: its
+answered by redrawing it and deleting the command itself, and a step that waits for typing is
+asked on that same screen, with a Cancel button. A button does not expire: its
 token is stored in SQLite and is valid for the message it was drawn on rather than for a clock,
 so one drawn before a service restart still works after it. Replacing a screen prunes the tokens
 it drew, so a press that lands after a redraw says the screen has moved on and shows the

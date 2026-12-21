@@ -380,8 +380,8 @@ async def test_private_bot_boundary_searches_projects_and_launches_from_a_result
     search = projects.edits[0]["reply_markup"].inline_keyboard[2][0].callback_data
     awaiting_search = _Callback(search)
     await boundary.callback(_trusted_update(callback=awaiting_search), None)
-    assert awaiting_search.edits[0]["text"] == "Reply below with a project name."
-    assert awaiting_search.sends[0]["reply_markup"].input_field_placeholder == "Project name"
+    assert awaiting_search.edits[0]["text"].startswith("Reply with a project name.")
+    assert awaiting_search.sends == [], "the question is drawn, never sent beside the screen"
 
     result = _Message("verse")
     await boundary.text(_trusted_update(message=result), None)

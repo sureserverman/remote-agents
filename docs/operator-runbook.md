@@ -626,10 +626,8 @@ lands where `/sessions` lands.
     project is selectable from Launch without restarting the service, and that a second create
     with the same area and name is refused.
 
-The bot keeps one message in the chat and edits it, so a restart normally leaves nothing behind.
-One case does need the owner. If the service restarts between a reply prompt being sent and the
-owner answering it, that input box is a second message and nothing is left running to remove it;
-the Bot API cannot enumerate a chat, so it cannot be found afterwards either. Delete it by hand.
+The bot keeps one message in the chat and edits it, so a restart leaves nothing behind. A step
+that waits for typing is asked on that same message and is still open after a restart.
 Messages the owner sends unprompted are left in place rather than deleted, which is deliberate:
 only the command messages the bot answers are removed. Telegram also stops permitting an edit 48
 hours after a message was sent; when it refuses, the live view is re-sent as a new message and the
@@ -645,7 +643,7 @@ REMOTE_AGENTS_LIVE_ACCEPTANCE=1 \
 ## Sending a message to a session
 
 A running session's screen offers **✉️ Send message** when its agent declares a composer this
-project can read (DEC-099). Tap it, reply in the input box, and the bot answers on the same
+project can read (DEC-099). Tap it, send the message, and the bot answers on the same
 screen. Send Cancel or Back instead to leave the step without sending.
 
 - **Idle — sent.** The pane is captured fresh. Only an empty composer at rest counts as idle.

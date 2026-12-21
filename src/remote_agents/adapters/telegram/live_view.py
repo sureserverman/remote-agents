@@ -384,15 +384,13 @@ class LiveView:
     async def send_apart(self, bot, arguments: dict[str, object]) -> int:
         """Send a message that is deliberately *not* the live view, and answer its id.
 
-        Two things need this and nothing else should. A `ForceReply` cannot ride on an edit
-        of a message carrying an inline keyboard — Telegram answers `Inline keyboard
-        expected` — so a guided step's input box has to be its own message. And a captured
-        document is a document; it cannot be a screen.
+        For the navigation keyboard, whose markup cannot ride on an edit of a message carrying
+        an inline one, and for notices that must not replace the screen. Never for a typed
+        step: Telegram keeps one reply markup per chat, so any other one sent here takes the
+        navigation keyboard away.
 
-        It binds no tokens, which is the part worth being careful about: a `ForceReply` and
-        a document are the only two things sent this way and neither carries an inline
-        keyboard, so there is nothing of theirs to bind — while calling `bind_pending` here
-        would hand them the live view's freshly minted tokens instead.
+        It binds no tokens: `bind_pending` here would hand this message the live view's
+        freshly minted ones.
 
         Whatever this sends is the caller's to `discard` once it has served its purpose.
         """
@@ -446,11 +444,11 @@ class LiveView:
         irreversible thing this adapter does. A message may be discarded when it is a
         **superseded screen of ours**; an **input of the owner's that has been consumed** — a
         command that has been answered, a reply that has been read; a **question of ours
-        that nobody is going to answer**, an input box for a step the owner has walked away
-        from; or a **captured document of ours the owner has navigated away from**, released
-        when they leave the session it came out of. Nothing else: not a message the bot did
-        not send and the owner did not just send, and never anything the owner might still
-        be reading.
+        that nobody is going to answer**, the input box of a step 0.88.0 opened and the owner
+        has walked away from; or a **captured document of ours the owner has navigated away
+        from**, released when they leave the session it came out of. Nothing else: not a
+        message the bot did not send and the owner did not just send, and never anything the
+        owner might still be reading.
 
         The fourth was left out when this rule was first written, which made a docstring
         bounding an irreversible operation narrower than the operation — the released
