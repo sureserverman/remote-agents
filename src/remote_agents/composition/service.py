@@ -6,9 +6,7 @@ import asyncio
 import fcntl
 import logging
 import os
-import shutil
 import sqlite3
-import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
@@ -24,9 +22,10 @@ from functools import partial
 from pathlib import Path
 
 from remote_agents import __version__
-from remote_agents.adapters.agents.opencode.containment import SharedServerContainment
 from remote_agents.adapters.agents.registry import (
+    SharedServerContainment,
     adopt_templates,
+    opencode_server_containment,
     profile_limit_screens,
     profile_reported_kinds,
     profile_resume_checks,
@@ -2189,11 +2188,7 @@ def compose_service(
         thread_binder=thread_binder,
         # The screen check (2026-12-06): each new agent version is started in a throwaway home
         # with no login and its screens read; the alert is the bot's own notice.
-        opencode_containment=(
-            SharedServerContainment(paths.home)
-            if sys.platform.startswith("linux") and shutil.which("busctl") is not None
-            else None
-        ),
+        opencode_containment=opencode_server_containment(paths.home),
         screen_check_pass=ScreenCheckPass(
             descriptors=descriptors,
             installed=partial(

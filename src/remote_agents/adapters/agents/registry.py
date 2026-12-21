@@ -74,6 +74,7 @@ from __future__ import annotations
 import asyncio
 import os
 import shlex
+import shutil
 import sqlite3
 import stat
 import sys
@@ -113,6 +114,7 @@ from remote_agents.adapters.agents.hook_settings import (
     _write_plugin,
     read_settings_document,
 )
+from remote_agents.adapters.agents.opencode.containment import SharedServerContainment
 from remote_agents.adapters.agents.opencode.downgrade import (
     prepare_opencode_downgrade,
 )
@@ -1596,3 +1598,14 @@ def _publish_inventory_capability(reader: object, answer: AgentLimits) -> AgentL
     if getattr(reader, "reports_reset_inventory", False):
         return replace(answer, reports_reset_inventory=True)
     return answer
+
+
+def opencode_server_containment(home: Path) -> SharedServerContainment | None:
+    """OpenCode's shared-server containment (DEC-182), or None off Linux or without `busctl`.
+
+    Here rather than in the composition, because only this module may import a provider's
+    package (`test_a_provider_lives_in_one_package`).
+    """
+    if not sys.platform.startswith("linux") or shutil.which("busctl") is None:
+        return None
+    return SharedServerContainment(home)

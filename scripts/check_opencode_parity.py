@@ -53,6 +53,7 @@ RELEVANT_IMPLEMENTATION_PATHS: tuple[str, ...] = (
     "src/remote_agents/application/limit_resume.py",
     "src/remote_agents/adapters/agents/opencode/__init__.py",
     "src/remote_agents/adapters/agents/opencode/api.py",
+    "src/remote_agents/adapters/agents/opencode/containment.py",
     "src/remote_agents/adapters/agents/opencode/control.py",
     "src/remote_agents/adapters/agents/opencode/engines.py",
     "src/remote_agents/adapters/agents/opencode/hooks.py",
