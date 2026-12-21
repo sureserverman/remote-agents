@@ -16,6 +16,9 @@ descendants, into `ra-opencode-shared-<pid>.scope`:
   rejected: it throttled a 400 MB allocation in a 150 MB scope for minutes without a kill.
 - `OOMPolicy=continue`: one killed command does not stop the server. systemd's default,
   `stop`, would end the scope and every agent's work with it.
+- The cap bounds what the scope charges *after* the move. Memory a process already holds stays
+  charged to the cgroup it came from until it is freed (cgroup v2 does not migrate charges),
+  so a server moved while already large is fully capped only once that memory turns over.
 - `Delegate=yes`: without it systemd refuses `AttachProcessesToUnit` ("Process migration not
   available on non-delegated units"), which a straggler needs -- a child forked between the
   listing and the move stays in the old cgroup.
@@ -33,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,6 +49,10 @@ MEMORY_MAX_BYTES = 12 * 1024**3
 UNIT_PREFIX = "ra-opencode-shared-"
 
 _BUSCTL_TIMEOUT_SECONDS = 10.0
+#: How long a requested move may take to land before it is reported as failed and left alone.
+_MOVE_GRACE_SECONDS = 15.0
+#: How long a failed move is left before it is asked for again.
+_RETRY_SECONDS = 300.0
 _SERVER_NAMES = frozenset({"opencode", "opencode.exe"})
 
 Runner = Callable[[Sequence[str]], Awaitable[None]]
@@ -209,6 +217,7 @@ class SharedServerContainment:
         memory_max: int = MEMORY_MAX_BYTES,
         processes: Callable[[], Sequence[ProcessInfo]] = read_processes,
         run: Runner = _run_busctl,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._home = home
         self._memory_max = memory_max
@@ -217,13 +226,36 @@ class SharedServerContainment:
         #: The cgroup each adopted server came from, so a straggler forked there during the
         #: move is recognised -- and nothing an agent put in a scope of its own is pulled in.
         self._origins: dict[int, str] = {}
+        #: When a move was asked for, per server. `StartTransientUnit` answers once the job is
+        #: queued, so success is only known when a later pass finds the server in the scope.
+        self._asked: dict[int, float] = {}
+        self._clock = clock
 
     async def run_once(self) -> None:
-        processes = self._processes()
+        # Off the event loop: the scan reads three files per process of this user.
+        processes = await asyncio.to_thread(self._processes)
         for server in (p for p in processes if is_shared_server(p, self._home)):
             unit = unit_name(server.pid)
             family = descendants(processes, server.pid)
             if not contained(server, unit):
+                asked = self._asked.get(server.pid)
+                if asked is not None:
+                    waited = self._clock() - asked
+                    if waited < _MOVE_GRACE_SECONDS:
+                        continue  # the queued job may still be landing
+                    if server.pid in self._origins:
+                        # Reported once per attempt: the origin is only kept for a live move.
+                        del self._origins[server.pid]
+                        _LOG.warning(
+                            "OpenCode's shared server %d is still in %s, not %s; the move did "
+                            "not land and is asked for again in %d s",
+                            server.pid,
+                            server.cgroup,
+                            unit,
+                            int(_RETRY_SECONDS),
+                        )
+                    if waited < _MOVE_GRACE_SECONDS + _RETRY_SECONDS:
+                        continue
                 origin = server.cgroup
                 pids = [server.pid, *(p.pid for p in family if p.cgroup == origin)]
                 try:
@@ -235,8 +267,9 @@ class SharedServerContainment:
                         raise
                     await self._run(attach_argv(unit, pids))
                 self._origins[server.pid] = origin
+                self._asked[server.pid] = self._clock()
                 _LOG.info(
-                    "moved OpenCode's shared server %d and %d command(s) from %s into %s",
+                    "asked to move OpenCode's shared server %d and %d command(s) from %s into %s",
                     server.pid,
                     len(pids) - 1,
                     origin,
@@ -251,3 +284,5 @@ class SharedServerContainment:
         live = {p.pid for p in processes}
         for pid in [pid for pid in self._origins if pid not in live]:
             del self._origins[pid]
+        for pid in [pid for pid in self._asked if pid not in live]:
+            del self._asked[pid]

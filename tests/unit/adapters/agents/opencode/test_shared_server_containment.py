@@ -94,3 +94,34 @@ async def test_a_drill_server_in_a_private_home_is_never_touched() -> None:
     processes = (_server(home="/tmp/drill/home"),)
     await SharedServerContainment(_HOME, processes=lambda: processes, run=calls).run_once()
     assert calls.argv == []
+
+
+async def test_a_move_that_never_lands_is_reported_once_and_retried_later(caplog) -> None:
+    calls = _Calls()
+    now = {"t": 0.0}
+    processes = (_server(),)
+    containment = SharedServerContainment(
+        _HOME, processes=lambda: processes, run=calls, clock=lambda: now["t"]
+    )
+
+    await containment.run_once()
+    assert len(calls.argv) == 1
+
+    now["t"] = 5.0
+    with caplog.at_level("WARNING"):
+        await containment.run_once()
+    assert len(calls.argv) == 1, "asked again while the first job may still be landing"
+    assert not any("did not land" in record.message for record in caplog.records), (
+        "reported as failed while the job may still be landing"
+    )
+
+    now["t"] = 20.0
+    with caplog.at_level("WARNING"):
+        await containment.run_once()
+        await containment.run_once()
+    assert len(calls.argv) == 1
+    assert sum("did not land" in record.message for record in caplog.records) == 1
+
+    now["t"] = 400.0
+    await containment.run_once()
+    assert len(calls.argv) == 2, "a failed move was never asked for again"
