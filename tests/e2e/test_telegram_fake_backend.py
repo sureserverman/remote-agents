@@ -25,6 +25,7 @@ from stop_results import (
     a_reader_for,
     a_verified_force_stop,
 )
+from telegram import InlineKeyboardMarkup, ReplyKeyboardMarkup
 from telegram.error import BadRequest, RetryAfter
 
 from remote_agents.adapters.agents.registry import (
@@ -1240,6 +1241,36 @@ async def test_a_message_the_bot_never_asked_for_is_left_where_the_owner_put_it(
     )
     assert len(chat.content_messages) == 1, chat.transcript()
     assert chat.content_messages[0].message_id == anchor, "and it did not redraw over the silence"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answers", [["release review"], ["x" * 41, "release review"], ["Cancel"]])
+async def test_the_whole_journey_sends_one_keyboard_and_no_other_markup(answers) -> None:
+    """Telegram keeps one reply markup per chat, so any other one takes the keyboard's place
+    (owner, 2026-12-21). Every send is read, not what the chat is left holding: a box that was
+    sent and deleted again had already done the harm."""
+    boundary, launcher = _renameable(_a_running_session())
+    chat = FakeChat()
+    markups: list[object] = []
+    send = chat.bot.send_message
+
+    async def recorded(**arguments):
+        markups.append(arguments.get("reply_markup"))
+        return await send(**arguments)
+
+    chat.bot.send_message = recorded
+    await boundary.open_chat(chat.bot)
+
+    anchor = await _open_rename(chat, boundary)
+    for answer in answers:
+        await boundary.text(chat.message_update(answer), None)
+
+    keyboards = [markup for markup in markups if isinstance(markup, ReplyKeyboardMarkup)]
+    assert len(keyboards) == 1, markups
+    others = [markup for markup in markups if markup not in keyboards and markup is not None]
+    assert all(isinstance(markup, InlineKeyboardMarkup) for markup in others), others
+    assert launcher.renames == [answer for answer in answers if answer == "release review"]
+    assert [message.message_id for message in chat.content_messages] == [anchor]
 
 
 async def _open_a_search(chat: FakeChat, boundary: PrivateBotBoundary, anchor: int) -> None:
