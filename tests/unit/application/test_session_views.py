@@ -617,6 +617,30 @@ def test_limit_rows_without_a_profile_set_still_answers_the_way_the_bot_reads_it
     assert [row.profile for row in rows] == ["codex"]
 
 
+def test_a_limits_row_is_shown_under_the_providers_name_and_keyed_by_its_id() -> None:
+    """The stored id is a key (records, settings, the open row); the owner reads the name."""
+    rows = limit_rows(
+        (
+            _account("cursor-agent", UsageWindow("5h", 41.0)),
+            _account("opencode", UsageWindow("5h", 3.0)),
+        ),
+        (ProfileId("cursor-agent"), ProfileId("opencode")),
+        {"cursor-agent": "Grok", "opencode": "OpenCode"},
+    )
+
+    assert [(row.profile, row.name) for row in rows] == [
+        ("cursor-agent", "grok"),
+        ("opencode", "opencode"),
+    ]
+
+
+def test_a_limits_row_no_provider_names_keeps_its_id() -> None:
+    (named,) = limit_rows((_account("cursor-agent", UsageWindow("5h", 41.0)),), (), {"codex": "C"})
+    (bare,) = limit_rows((_account("cursor-agent", UsageWindow("5h", 41.0)),))
+
+    assert named.name == bare.name == "cursor-agent"
+
+
 def test_limit_lines_are_built_from_the_same_rows() -> None:
     limits = (_account("claude", UsageWindow("5h", 2.0), stale="status-line cache"),)
 

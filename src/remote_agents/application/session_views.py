@@ -1267,6 +1267,17 @@ class LimitRow:
     states for a live reading too.
     """
 
+    name: str = ""
+    """What a surface calls the agent; `profile` stays the key an open row is remembered by.
+
+    The two differ where a profile id is not what the owner calls the program: `cursor-agent`
+    runs Grok. Left empty it is the profile id, so a row nobody named still has a name.
+    """
+
+    def __post_init__(self) -> None:
+        if not self.name:
+            object.__setattr__(self, "name", self.profile)
+
 
 @dataclass(frozen=True, slots=True)
 class GrantView:
@@ -1431,7 +1442,9 @@ def _never_reports(entry: AgentLimits) -> bool:
 
 
 def limit_rows(
-    limits: Iterable[AgentLimits], profiles: Iterable[ProfileId] = ()
+    limits: Iterable[AgentLimits],
+    profiles: Iterable[ProfileId] = (),
+    names: Mapping[str, str] | None = None,
 ) -> tuple[LimitRow, ...]:
     """Each agent's windows as parts -- the decision half, shared by both surfaces.
 
@@ -1450,7 +1463,12 @@ def limit_rows(
     is the same answer a reader gives when it looked and found nothing, and it is deliberately
     not `NOT_REPORTED`, which is a claim about the provider that only the provider's own reader
     is in a position to make.
+
+    **`names` is what the providers call themselves** (`registry.profile_names`), handed in by
+    each surface and lower-cased here, because a row's name reads beside the lower-case agent
+    of a session's identity. A profile no provider names keeps its id.
     """
+    named = names or {}
     # Keyed by profile, which makes "one reading per profile" the contract where it used to be
     # "one row per reading". Every registered reader files under a distinct `limits_profile`, so
     # nothing collides today -- guaranteed by each reader naming the one profile its answer is
@@ -1525,6 +1543,7 @@ def limit_rows(
                 read=age_short(entry.observed_at)
                 if entry is not None and entry.observed_at is not None
                 else None,
+                name=named[name].lower() if name in named else name,
             )
         )
     return tuple(rows)
