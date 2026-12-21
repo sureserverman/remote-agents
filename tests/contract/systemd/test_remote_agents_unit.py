@@ -138,3 +138,19 @@ def test_the_shutdown_budget_fits_the_stop_timeout() -> None:
         homebrew_prefix=lambda: Path("/opt/homebrew"),
     ).artifacts()
     assert budget < plistlib.loads(artifact.content.encode("utf-8"))["ExitTimeOut"]
+
+
+def test_oomd_spares_the_unit_that_holds_the_tmux_server(tmp_path: Path) -> None:
+    """oomd kills a whole cgroup, and this one holds the tmux server and so every session.
+
+    On 2026-12-21 it killed the unit at 8.6 GB and every managed session ended. Both the
+    rendered template and the checked-in mirror are read.
+    """
+    from remote_agents.adapters.supervisor.systemd import SystemdSupervisor
+
+    (artifact,) = SystemdSupervisor(home=tmp_path).artifacts()
+    for name, contents in (
+        ("rendered template", artifact.content),
+        ("checked-in mirror", UNIT.read_text(encoding="utf-8")),
+    ):
+        assert "ManagedOOMPreference=avoid" in contents, name

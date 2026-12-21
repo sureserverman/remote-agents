@@ -1,0 +1,253 @@
+"""Keep OpenCode's shared server, and every command it runs, in one memory-capped scope.
+
+**Why.** OpenCode 2's shared background server runs every OpenCode agent's shell commands as
+its own descendants (`opencode-pty` -> `bash` -> `java`, `qemu`, `Xvfb` ...). It is started by
+whichever process first finds it missing -- a pane's client, this service's `service start`,
+the console's projects pane -- and a process stays in its parent's cgroup even after it
+detaches. So all of that work was charged to a random cgroup. On 2026-12-21 systemd-oomd
+killed whole cgroups five times: this service at 8.6 GB (and with it the tmux server and every
+session), two agent panes at about 9 GB, and the console's projects pane at 12.8 GB.
+
+**What this does.** Each pass finds the owner's shared server and moves it, with its
+descendants, into `ra-opencode-shared-<pid>.scope`:
+
+- `MemoryMax` with `MemorySwapMax=0`: past the cap the kernel kills the biggest process inside
+  the scope -- a runaway build -- and nothing outside it. `MemoryHigh` was measured and
+  rejected: it throttled a 400 MB allocation in a 150 MB scope for minutes without a kill.
+- `OOMPolicy=continue`: one killed command does not stop the server. systemd's default,
+  `stop`, would end the scope and every agent's work with it.
+- `Delegate=yes`: without it systemd refuses `AttachProcessesToUnit` ("Process migration not
+  available on non-delegated units"), which a straggler needs -- a child forked between the
+  listing and the move stays in the old cgroup.
+
+Measured on systemd 255 (2026-12-21): a running process moved into a new scope by
+`StartTransientUnit(PIDs=...)` keeps running, its later children are born in the scope, and an
+allocation past `MemoryMax` killed only the allocator while the scope and its neighbours stayed.
+
+Linux and the systemd user manager only. Only a server whose `HOME` is the owner's is touched,
+so a test or drill server in a private home is left alone.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+_LOG = logging.getLogger(__name__)
+
+#: The cap. The host has 30 GB, of which the desktop, browsers and VMs hold about 15.
+MEMORY_MAX_BYTES = 12 * 1024**3
+
+UNIT_PREFIX = "ra-opencode-shared-"
+
+_BUSCTL_TIMEOUT_SECONDS = 10.0
+_SERVER_NAMES = frozenset({"opencode", "opencode.exe"})
+
+Runner = Callable[[Sequence[str]], Awaitable[None]]
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessInfo:
+    pid: int
+    ppid: int
+    argv: tuple[str, ...]
+    cgroup: str
+    home: str | None
+
+
+def read_processes(proc: Path = Path("/proc"), uid: int | None = None) -> tuple[ProcessInfo, ...]:
+    """Every process of this user, with what containment needs. Vanishing ones are skipped."""
+    owner = os.getuid() if uid is None else uid
+    found: list[ProcessInfo] = []
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            if entry.stat().st_uid != owner:
+                continue
+            stat = (entry / "stat").read_text()
+            ppid = int(stat.rsplit(")", 1)[1].split()[1])
+            argv = tuple(
+                part
+                for part in (entry / "cmdline").read_bytes().decode(errors="replace").split("\0")
+                if part
+            )
+            cgroup = next(
+                (
+                    line[3:]
+                    for line in (entry / "cgroup").read_text().splitlines()
+                    if line.startswith("0::")
+                ),
+                "",
+            )
+            home = None
+            if argv and Path(argv[0]).name in _SERVER_NAMES:
+                for item in (entry / "environ").read_bytes().split(b"\0"):
+                    if item.startswith(b"HOME="):
+                        home = item[5:].decode(errors="replace")
+                        break
+        except (OSError, ValueError, IndexError):
+            continue
+        found.append(ProcessInfo(int(entry.name), ppid, argv, cgroup, home))
+    return tuple(found)
+
+
+def is_shared_server(process: ProcessInfo, home: Path) -> bool:
+    """The owner's shared background server: `opencode serve --service` with the owner's HOME."""
+    return (
+        len(process.argv) == 3
+        and Path(process.argv[0]).name in _SERVER_NAMES
+        and process.argv[1:] == ("serve", "--service")
+        and process.home == str(home)
+    )
+
+
+def descendants(processes: Sequence[ProcessInfo], root: int) -> tuple[ProcessInfo, ...]:
+    children: dict[int, list[ProcessInfo]] = {}
+    for process in processes:
+        children.setdefault(process.ppid, []).append(process)
+    out: list[ProcessInfo] = []
+    stack = [root]
+    while stack:
+        for child in children.get(stack.pop(), ()):
+            out.append(child)
+            stack.append(child.pid)
+    return tuple(out)
+
+
+def unit_name(server_pid: int) -> str:
+    return f"{UNIT_PREFIX}{server_pid}.scope"
+
+
+def contained(process: ProcessInfo, unit: str) -> bool:
+    return process.cgroup.endswith(f"/{unit}") or f"/{unit}/" in process.cgroup
+
+
+def start_scope_argv(unit: str, pids: Sequence[int], memory_max: int) -> tuple[str, ...]:
+    return (
+        "busctl",
+        "--user",
+        "call",
+        "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager",
+        "StartTransientUnit",
+        "ssa(sv)a(sa(sv))",
+        unit,
+        "fail",
+        "6",
+        "PIDs",
+        "au",
+        str(len(pids)),
+        *(str(pid) for pid in pids),
+        "MemoryMax",
+        "t",
+        str(memory_max),
+        "MemorySwapMax",
+        "t",
+        "0",
+        "OOMPolicy",
+        "s",
+        "continue",
+        "Delegate",
+        "b",
+        "true",
+        "Description",
+        "s",
+        "OpenCode shared server and its commands (remote-agents)",
+        "0",
+    )
+
+
+def attach_argv(unit: str, pids: Sequence[int]) -> tuple[str, ...]:
+    return (
+        "busctl",
+        "--user",
+        "call",
+        "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager",
+        "AttachProcessesToUnit",
+        "ssau",
+        unit,
+        "",
+        str(len(pids)),
+        *(str(pid) for pid in pids),
+    )
+
+
+async def _run_busctl(argv: Sequence[str]) -> None:
+    process = await asyncio.create_subprocess_exec(
+        *argv,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        _out, err = await asyncio.wait_for(process.communicate(), _BUSCTL_TIMEOUT_SECONDS)
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    if process.returncode != 0:
+        raise RuntimeError(
+            err.decode(errors="replace").strip() or f"busctl exited {process.returncode}"
+        )
+
+
+class SharedServerContainment:
+    """One pass: put the owner's shared server and its descendants in the capped scope."""
+
+    def __init__(
+        self,
+        home: Path,
+        *,
+        memory_max: int = MEMORY_MAX_BYTES,
+        processes: Callable[[], Sequence[ProcessInfo]] = read_processes,
+        run: Runner = _run_busctl,
+    ) -> None:
+        self._home = home
+        self._memory_max = memory_max
+        self._processes = processes
+        self._run = run
+        #: The cgroup each adopted server came from, so a straggler forked there during the
+        #: move is recognised -- and nothing an agent put in a scope of its own is pulled in.
+        self._origins: dict[int, str] = {}
+
+    async def run_once(self) -> None:
+        processes = self._processes()
+        for server in (p for p in processes if is_shared_server(p, self._home)):
+            unit = unit_name(server.pid)
+            family = descendants(processes, server.pid)
+            if not contained(server, unit):
+                origin = server.cgroup
+                pids = [server.pid, *(p.pid for p in family if p.cgroup == origin)]
+                try:
+                    await self._run(start_scope_argv(unit, pids, self._memory_max))
+                except RuntimeError as error:
+                    # `StartTransientUnit` queues a job and answers before the move lands, so
+                    # a pass can meet a scope it already asked for. Moving in is still right.
+                    if "already exists" not in str(error):
+                        raise
+                    await self._run(attach_argv(unit, pids))
+                self._origins[server.pid] = origin
+                _LOG.info(
+                    "moved OpenCode's shared server %d and %d command(s) from %s into %s",
+                    server.pid,
+                    len(pids) - 1,
+                    origin,
+                    unit,
+                )
+                continue
+            origin = self._origins.get(server.pid)
+            stragglers = [p.pid for p in family if origin is not None and p.cgroup == origin]
+            if stragglers:
+                await self._run(attach_argv(unit, stragglers))
+                _LOG.info("moved %d straggler(s) into %s", len(stragglers), unit)
+        live = {p.pid for p in processes}
+        for pid in [pid for pid in self._origins if pid not in live]:
+            del self._origins[pid]

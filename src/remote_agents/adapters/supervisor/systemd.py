@@ -112,6 +112,13 @@ delete on the strength of a claim that this project once installed it.
 #: work in a managed session, and `RestrictSUIDSGID` refused a `chmod` that sets a setgid bit.
 #: All three go together, because in a user unit each of the last two sets `NoNewPrivs` by
 #: itself (measured on systemd 255 with transient `systemd-run --user` units).
+#:
+#: `ManagedOOMPreference=avoid` because the dedicated tmux server lives in this unit's cgroup,
+#: and systemd-oomd kills a whole cgroup: on 2026-12-21 it killed this unit at 8.6 GB and every
+#: managed session went with the tmux server. oomd watches `user@1000.service`, which the same
+#: user owns, so it honours the preference there and picks this unit only when nothing else
+#: would relieve the pressure. Nothing here is inherited by the panes, which sit in scopes of
+#: their own.
 _UNIT_TEMPLATE = """\
 [Unit]
 Description=Remote Agents private Telegram control plane
@@ -127,6 +134,7 @@ RestartSec=5s
 TimeoutStopSec=30s
 KillMode=process
 UMask=0077
+ManagedOOMPreference=avoid
 
 [Install]
 WantedBy=default.target

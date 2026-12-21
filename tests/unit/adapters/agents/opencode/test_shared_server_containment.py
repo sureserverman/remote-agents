@@ -1,0 +1,96 @@
+"""Which processes the containment pass moves into the capped scope, and which it leaves."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from remote_agents.adapters.agents.opencode.containment import (
+    ProcessInfo,
+    SharedServerContainment,
+    is_shared_server,
+)
+
+_HOME = Path("/home/owner")
+_PANE = "/user.slice/user-1000.slice/user@1000.service/app.slice/tmux-spawn-aaaa.scope"
+_SCOPE = "/user.slice/user-1000.slice/user@1000.service/app.slice/ra-opencode-shared-100.scope"
+_OWN = "/user.slice/user-1000.slice/user@1000.service/app.slice/run-agent-own.scope"
+
+
+def _server(cgroup: str = _PANE, home: str = str(_HOME)) -> ProcessInfo:
+    return ProcessInfo(100, 50, ("/x/opencode.exe", "serve", "--service"), cgroup, home)
+
+
+def _child(pid: int, ppid: int, cgroup: str = _PANE) -> ProcessInfo:
+    return ProcessInfo(pid, ppid, ("bash",), cgroup, None)
+
+
+class _Calls:
+    def __init__(self) -> None:
+        self.argv: list[tuple[str, ...]] = []
+
+    async def __call__(self, argv) -> None:
+        self.argv.append(tuple(argv))
+
+
+def test_only_the_owners_shared_server_matches() -> None:
+    assert is_shared_server(_server(), _HOME)
+    assert not is_shared_server(_server(home="/tmp/drill/home"), _HOME)
+    standalone = ProcessInfo(
+        100, 50, ("/x/opencode.exe", "serve", "--port", "0"), _PANE, str(_HOME)
+    )
+    assert not is_shared_server(standalone, _HOME)
+    client = ProcessInfo(100, 50, ("/x/opencode", "--session", "s"), _PANE, str(_HOME))
+    assert not is_shared_server(client, _HOME)
+
+
+async def test_a_server_outside_the_scope_is_moved_with_the_commands_beside_it() -> None:
+    calls = _Calls()
+    processes = (_server(), _child(101, 100), _child(102, 101), _child(103, 101, _OWN))
+    containment = SharedServerContainment(_HOME, processes=lambda: processes, run=calls)
+
+    await containment.run_once()
+
+    (argv,) = calls.argv
+    assert "StartTransientUnit" in argv and "ra-opencode-shared-100.scope" in argv
+    at = argv.index("PIDs")
+    assert argv[at + 1 : at + 6] == ("au", "3", "100", "101", "102"), (
+        "a command an agent put in a scope of its own was pulled in"
+    )
+    for name, kind, value in (
+        ("MemorySwapMax", "t", "0"),
+        ("OOMPolicy", "s", "continue"),
+        ("Delegate", "b", "true"),
+    ):
+        at = argv.index(name)
+        assert argv[at + 1 : at + 3] == (kind, value), name
+
+
+async def test_a_contained_server_is_left_alone_and_only_stragglers_follow() -> None:
+    calls = _Calls()
+    state = {"processes": (_server(), _child(101, 100))}
+    containment = SharedServerContainment(_HOME, processes=lambda: state["processes"], run=calls)
+    await containment.run_once()
+    calls.argv.clear()
+
+    state["processes"] = (
+        _server(_SCOPE),
+        _child(101, 100, _SCOPE),
+        _child(104, 101),  # forked in the old cgroup during the move
+        _child(105, 101, _OWN),
+    )
+    await containment.run_once()
+
+    (argv,) = calls.argv
+    assert argv[-3:] == ("", "1", "104") and "AttachProcessesToUnit" in argv
+
+    calls.argv.clear()
+    state["processes"] = (_server(_SCOPE), _child(101, 100, _SCOPE), _child(104, 101, _SCOPE))
+    await containment.run_once()
+    assert calls.argv == []
+
+
+async def test_a_drill_server_in_a_private_home_is_never_touched() -> None:
+    calls = _Calls()
+    processes = (_server(home="/tmp/drill/home"),)
+    await SharedServerContainment(_HOME, processes=lambda: processes, run=calls).run_once()
+    assert calls.argv == []

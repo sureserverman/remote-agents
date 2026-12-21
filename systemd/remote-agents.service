@@ -12,6 +12,7 @@ RestartSec=5s
 TimeoutStopSec=30s
 KillMode=process
 UMask=0077
+ManagedOOMPreference=avoid
 
 [Install]
 WantedBy=default.target

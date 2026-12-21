@@ -6,7 +6,9 @@ import asyncio
 import fcntl
 import logging
 import os
+import shutil
 import sqlite3
+import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
@@ -22,6 +24,7 @@ from functools import partial
 from pathlib import Path
 
 from remote_agents import __version__
+from remote_agents.adapters.agents.opencode.containment import SharedServerContainment
 from remote_agents.adapters.agents.registry import (
     adopt_templates,
     profile_limit_screens,
@@ -207,6 +210,8 @@ _SCREEN_CHECK_POLL_SECONDS = 3600.0
 #: How often `serve` looks for a session worktree it may remove (BL-116). Nothing waits on a
 #: removal: a merged, ended folder that stays a minute longer costs disk, never work.
 _WORKTREE_POLL_SECONDS = 60.0
+#: Short, because a command the server forks before the move is charged to the old cgroup.
+_CONTAINMENT_POLL_SECONDS = 5.0
 
 _RESTART_NOTICE_POLL_SECONDS = 1.0
 """How often the held restart notice is retried: the bot attaches moments after the pass."""
@@ -363,6 +368,11 @@ class ServiceComposition:
     The bot's composition only, as `rollover_pass` is: the TUI never runs it, so one process
     per host removes folders, and its claims are given back by that process alone.
     """
+
+    opencode_containment: SharedServerContainment | None = None
+    """The pass that keeps OpenCode's shared server and its commands in a capped scope, or None.
+
+    Linux with `busctl` only. One process per host moves it, so the bot's composition only."""
 
     screen_check_pass: ScreenCheckPass | None = None
     """The pass that checks each new agent version's screens in a throwaway home, or None.
@@ -691,6 +701,12 @@ async def _serve_with_reconciliation(
                 _watch_worktrees_periodically(composition, worktree_interval, after=resuming)
             )
         )
+    if composition.opencode_containment is not None:
+        periodic.append(
+            asyncio.create_task(
+                _contain_opencode_periodically(composition, _CONTAINMENT_POLL_SECONDS)
+            )
+        )
     if composition.screen_check_pass is not None:
         # Its own task and clock: a check runs real agents for up to a minute or two, and that
         # must never hold up anything else.
@@ -937,6 +953,16 @@ async def _check_screens_periodically(
         except Exception:
             _LOG.exception("the screen-check pass failed; it will be retried")
         await _flush_channels(composition)
+        await asyncio.sleep(interval)
+
+
+async def _contain_opencode_periodically(composition: ServiceComposition, interval: float) -> None:
+    """Keep OpenCode's shared server in its capped scope, on a clock of its own -- never raising."""
+    while True:
+        try:
+            await composition.opencode_containment.run_once()
+        except Exception:
+            _LOG.exception("the OpenCode containment pass failed; it will be retried")
         await asyncio.sleep(interval)
 
 
@@ -2163,6 +2189,11 @@ def compose_service(
         thread_binder=thread_binder,
         # The screen check (2026-12-06): each new agent version is started in a throwaway home
         # with no login and its screens read; the alert is the bot's own notice.
+        opencode_containment=(
+            SharedServerContainment(paths.home)
+            if sys.platform.startswith("linux") and shutil.which("busctl") is not None
+            else None
+        ),
         screen_check_pass=ScreenCheckPass(
             descriptors=descriptors,
             installed=partial(
