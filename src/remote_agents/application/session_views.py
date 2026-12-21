@@ -26,10 +26,9 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from enum import Enum
 from math import ceil
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from remote_agents.application.project_catalog import CatalogProject
-from remote_agents.application.provider_settings import LimitsSourceSetting
 from remote_agents.application.relative_time import age, age_short, until
 from remote_agents.application.session_actions import state_word
 from remote_agents.domain.cli_generation import generation_label, launch_token
@@ -68,6 +67,9 @@ from remote_agents.ports.rollover_store import (
     retryable,
 )
 from remote_agents.ports.schedules import Once, Repeat, Schedule, When
+
+if TYPE_CHECKING:
+    from remote_agents.application.provider_settings import LimitsSourceSetting
 
 _LOG = logging.getLogger(__name__)
 
