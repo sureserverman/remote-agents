@@ -111,7 +111,7 @@ def _summary_lines(rows: Sequence[LimitRow]) -> list[str]:
     mark_w = max([0, *(len(mark) for mark in marks.values())])
     reset_w = max([0, *(len(text) for text in resets.values())])
     pct_w = max([0, *(len(_percent(shown[index])) for index in live)])
-    longest = max([0, *(len(row.profile) for row in rows)])
+    longest = max([0, *(len(row.shown) for row in rows)])
     fit = summary_fit(
         longest=longest,
         fixed=2 + 3 + _CELLS + 1 + pct_w + (1 + mark_w if mark_w else 0),
@@ -121,7 +121,7 @@ def _summary_lines(rows: Sequence[LimitRow]) -> list[str]:
     name_w, show_reset, show_label = fit.name_width, fit.show_reset, fit.show_label
     lines = []
     for index, row in enumerate(rows):
-        name = row.profile if len(row.profile) <= name_w else row.profile[: name_w - 1] + "…"
+        name = row.shown if len(row.shown) <= name_w else row.shown[: name_w - 1] + "…"
         name = name.ljust(name_w) + "  "
         window = shown.get(index)
         if window is None:
@@ -225,7 +225,7 @@ def _section(row: LimitRow) -> list[_Entry]:
     if is_pooled(row) and countdown(row, row.windows[0]) is not None:
         notes.append(f"resets in {row.windows[0].resets_in}")
     text = " · ".join(notes)
-    name = f"<b>{escape(row.profile)}</b>"
+    name = f"<b>{escape(row.shown)}</b>"
     entries: list[_Entry] = [(name + (" · " if text else ""), text, "")]
     label_width = max((len(_cell_label(window)) for window in row.windows), default=0)
     for window in row.windows:
@@ -266,7 +266,7 @@ def limits_pages(rows: Sequence[LimitRow], *, budget: int = 3950) -> tuple[str, 
     pages: list[str] = []
     lines: list[str] = []
     for row in rows:
-        repeat = f"<b>{escape(row.profile)}</b>"
+        repeat = f"<b>{escape(row.shown)}</b>"
         section = _section(row)
         drawn = []
         for position, entry in enumerate(section):

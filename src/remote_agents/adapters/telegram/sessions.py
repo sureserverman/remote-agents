@@ -375,6 +375,7 @@ class SessionScreens(ScreenActions):
     _named: Callable[[tuple[SessionRecord, ...]], Awaitable[tuple[SessionRecord, ...]]]
     _session_name: Callable[[str], Awaitable[str]]
     glyphs: Mapping[str, str]
+    names: Mapping[str, str]
     profiles: tuple[ProfileAvailability, ...]
     trust_dialogs: Mapping[str, object]
     message_relay: MessageRelay | None
@@ -2137,7 +2138,7 @@ class SessionScreens(ScreenActions):
             return ()
         profiles = tuple(ProfileId(profile.profile_id) for profile in self.profiles)
         try:
-            rows = limit_rows(await self.backend.limits(), profiles)
+            rows = limit_rows(await self.backend.limits(), profiles, self.names)
         except Exception:
             logging.getLogger(__name__).debug("account limits read failed", exc_info=True)
             rows = limit_rows(
@@ -2145,6 +2146,7 @@ class SessionScreens(ScreenActions):
                     AgentLimits(profile, absence=LimitsAbsence.UNREADABLE) for profile in profiles
                 ),
                 profiles,
+                self.names,
             )
         return rows
 

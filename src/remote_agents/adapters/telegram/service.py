@@ -1162,6 +1162,7 @@ class PrivateBotBoundary:
             _named=self._named,
             _session_name=self._session_name,
             glyphs=self.glyphs,
+            names=self.names,
             profiles=self.profiles,
             trust_dialogs=self.trust_dialogs,
             message_relay=self.message_relay,
