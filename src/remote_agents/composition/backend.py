@@ -32,6 +32,7 @@ from remote_agents.adapters.agents.registry import (
     usage_readers,
 )
 from remote_agents.adapters.agents.thread_binding import FileThreadBindings
+from remote_agents.adapters.agents.turn_markers import FileConversationMarks
 from remote_agents.adapters.git.checkout import GitCli
 from remote_agents.adapters.projects.registry import load_registry
 from remote_agents.adapters.projects.registry_writer import RegistryProjectRecorder
@@ -621,6 +622,7 @@ def compose_backend(
     )
     thread_hooks = profiles_bound_by_thread(descriptors)
     thread_bindings = FileThreadBindings(paths.activity_directory)
+    marks = FileConversationMarks(paths.activity_directory)
 
     def binding_verified(record):
         hook = thread_hooks.get(str(record.profile_id))
@@ -753,7 +755,9 @@ def compose_backend(
             descriptors,
             worktree_folders=folders.worktree_folders,
             versions={result.profile_id: result.version for result in runtime.compatibility},
+            installed={result.profile_id for result in runtime.compatibility if result.available},
         ),
+        conversation_of=lambda session_id: marks.latest(str(session_id)),
         catalogue=catalogue,
         refresh_catalogue=lambda: projects.refresh().catalogue,
         registry_error=lambda: projects.snapshot.registry_error,
@@ -847,14 +851,16 @@ def _host_remote_control(descriptors, *, store, locks, guard=None):
 
 
 def _conversation_service(
-    project_paths, descriptors, *, worktree_folders, versions=None
+    project_paths, descriptors, *, worktree_folders, installed, versions=None
 ) -> ConversationService:
     """The one conversation composition both surfaces use.
 
     Kept in a single function so the terminal cannot drift onto a different catalogue set
     than the service, which would let a conversation be resumable from one surface only.
     The per-provider sources come off the registry's descriptors (ARCH-04), so a provider
-    that declares no session source simply contributes no catalogue entry.
+    that declares no session source simply contributes no catalogue entry. Nor does one that is
+    not installed here: it could reopen nothing, and a project's history would say on every
+    opening that it did not answer.
     """
     return ConversationService(
         ProfileConversationCatalogue(
@@ -865,7 +871,7 @@ def _conversation_service(
                     version=(versions or {}).get(descriptor.profile_id),
                 )
                 for descriptor in descriptors
-                if descriptor.sessions is not None
+                if descriptor.sessions is not None and descriptor.profile_id in installed
             }
         )
     )

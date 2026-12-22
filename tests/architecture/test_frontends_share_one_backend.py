@@ -580,8 +580,10 @@ def test_the_backend_capability_set_is_read_from_the_dataclass() -> None:
     # Thirty-three since `registry_error` joined them (backlog-sweep Sub-plan 1, Stage 3 gate):
     # both project lists say the registry could not be read rather than drawing an empty list,
     # and a host that wires no catalogue provider leaves it `None`, read as a field, never probed.
-    assert len(fields) == 33, (
-        f"`Backend` now declares {len(fields)} fields, not 33. That is fine — but it widens "
+    # Thirty-four since `conversation_of` joined them (project-first Sub-plan 4, Task 1.4): a
+    # project's history leaves out the conversations its open sessions are in.
+    assert len(fields) == 34, (
+        f"`Backend` now declares {len(fields)} fields, not 34. That is fine — but it widens "
         "what Rule 2 forbids probing for, so confirm the new field is a capability an adapter "
         "should read as a declared field rather than discover."
     )

@@ -24,6 +24,9 @@ class ConversationCatalogueQuery:
     page_size: int
     profile_id: ProfileId | None = None
     project_id: ProjectId | None = None
+    held: frozenset[tuple[ProfileId, str]] = frozenset()
+    """Conversations to leave out, each by its agent and that agent's own id for it: the ones a
+    listed session is in. Only a query for every agent takes them."""
 
     def __post_init__(self) -> None:
         if self.page < 1 or not 1 <= self.page_size <= 50:
@@ -42,6 +45,8 @@ class ConversationService:
             project_id=query.project_id,
             page=query.page,
             page_size=query.page_size,
+            # The merged catalogue's own filter; one agent's catalogue has no such argument.
+            **({"held": query.held} if query.held else {}),
         )
 
     async def resolve_for_resume(

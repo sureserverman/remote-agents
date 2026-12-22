@@ -143,6 +143,10 @@ class Backend:
     conversations: ConversationService | None = None
     """Resume catalogue and resolution, or None on a host that offers no resume."""
 
+    conversation_of: Callable[[SessionId], str | None] | None = None
+    """The provider conversation a session is in now, as its agent's hook last named it, or None
+    when no hook has. A project's history leaves these out: they are already open."""
+
     catalogue: tuple[CatalogProject, ...] = ()
     """The catalogue snapshot this process started with."""
 

@@ -47,9 +47,10 @@ class ProfileConversationCatalogue:
         project_id: ProjectId | None,
         page: int,
         page_size: int,
+        held: frozenset[tuple[ProfileId, str]] = frozenset(),
     ) -> ConversationCataloguePage:
         if profile_id is None:
-            return await self._every_agent(project_id, page, page_size)
+            return await self._every_agent(project_id, page, page_size, held)
         catalogue = self._catalogues.get(profile_id)
         if catalogue is None:
             return ConversationCataloguePage((), page, 1, "profile_not_supported")
@@ -58,9 +59,13 @@ class ProfileConversationCatalogue:
         )
 
     async def _every_agent(
-        self, project_id: ProjectId | None, page: int, page_size: int
+        self,
+        project_id: ProjectId | None,
+        page: int,
+        page_size: int,
+        held: frozenset[tuple[ProfileId, str]],
     ) -> ConversationCataloguePage:
-        """One list of every agent's conversations, newest first.
+        """One list of every agent's conversations, newest first, without the `held` ones.
 
         All are asked at once, each under its own limit. One that fails or runs out of time is
         named in `unanswered` and costs its own rows only. A page past the end answers the last
@@ -69,7 +74,7 @@ class ProfileConversationCatalogue:
         if page < 1 or page_size < 1:
             raise ValueError("catalogue page bounds are invalid")
         profiles = tuple(self._catalogues)
-        answers = await asyncio.gather(*(self._ask(name, project_id) for name in profiles))
+        answers = await asyncio.gather(*(self._ask(name, project_id, held) for name in profiles))
         if any(
             answer is not None and answer.unavailable_reason == "project_not_available"
             for answer in answers
@@ -95,16 +100,30 @@ class ProfileConversationCatalogue:
         )
 
     async def _ask(
-        self, profile_id: ProfileId, project_id: ProjectId | None
+        self,
+        profile_id: ProfileId,
+        project_id: ProjectId | None,
+        held: frozenset[tuple[ProfileId, str]],
     ) -> ConversationCataloguePage | None:
+        catalogue = self._catalogues[profile_id]
+        mine = {conversation for owner, conversation in held if owner == profile_id}
         try:
             async with asyncio.timeout(self._answer_seconds):
-                return await self._catalogues[profile_id].list_conversations(
+                answer = await catalogue.list_conversations(
                     profile_id=profile_id,
                     project_id=project_id,
                     page=1,
                     page_size=_MAX_CATALOGUE_ITEMS,
                 )
+                if not mine:
+                    return answer
+                kept = []
+                for row in answer.conversations:
+                    # The page carries no provider id on purpose; its own catalogue knows it.
+                    known = await catalogue.resolve_conversation(row.reference)
+                    if known is None or known.provider_conversation_id.value not in mine:
+                        kept.append(row)
+                return replace(answer, conversations=tuple(kept))
         except TimeoutError:
             _LOG.warning("%s did not list its conversations in time", profile_id)
         except Exception:

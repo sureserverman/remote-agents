@@ -217,3 +217,23 @@ async def test_an_app_server_cut_short_while_starting_is_not_kept(tmp_path) -> N
         assert await client.request("thread/list", {}) == {"for": "thread/list"}
     finally:
         await client.close()
+
+
+async def test_a_conversation_a_session_holds_is_left_out_before_the_pages_are_cut() -> None:
+    claude, codex = Agent("claude", *range(0, 24, 2)), Agent("codex", 1)
+
+    async def resolve(reference):
+        row = next(row for row in claude.rows if row.reference == reference)
+        return ResolvedConversation(row, ProviderConversationId(f"id-{claude.rows.index(row)}"))
+
+    claude.resolve_conversation = resolve
+    page = await merged(claude, codex).list_conversations(
+        profile_id=None,
+        project_id=PROJECT,
+        page=1,
+        page_size=10,
+        held=frozenset({(ProfileId("claude"), "id-0"), (ProfileId("codex"), "id-1")}),
+    )
+
+    assert told(page)[:3] == ["codex 1", "claude 2", "claude 4"]
+    assert (len(page.conversations), page.page_count) == (10, 2)

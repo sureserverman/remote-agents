@@ -298,6 +298,8 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         "sessions",
         "projects",
         "conversations",
+        # A project's history leaves out what its open sessions hold (project-first 1.4).
+        "conversation_of",
         "catalogue",
         "refresh_catalogue",
         "profiles",

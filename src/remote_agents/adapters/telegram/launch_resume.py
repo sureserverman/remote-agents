@@ -26,6 +26,7 @@ from remote_agents.application.project_catalog import (
     paginate_catalogue,
     registry_problem,
 )
+from remote_agents.application.project_sessions import PROJECT_UNAVAILABLE
 from remote_agents.application.resume_flow import (
     RESUME_PAGE_SIZE,
     RESUME_PANE_UNAVAILABLE_MESSAGE,
@@ -173,7 +174,7 @@ class LaunchResumeScreens(ScreenActions):
         # time -- so claiming first would burn the one-shot on a project that has since left
         # the catalogue and leave a FAILED row behind with no way to retry.
         if not any(project.opaque_id == project_id for project in self.get_catalogue()):
-            return _reply_arguments(self._message("The project is no longer available."))
+            return _reply_arguments(self._message(PROJECT_UNAVAILABLE))
         if not any(
             profile.profile_id == profile_id and profile.available for profile in self.profiles
         ):
@@ -411,7 +412,7 @@ class LaunchResumeScreens(ScreenActions):
             project.opaque_id == str(resolved.summary.project_id)
             for project in self.get_catalogue()
         ):
-            return _reply_arguments(self._message("The project is no longer available."))
+            return _reply_arguments(self._message(PROJECT_UNAVAILABLE))
         # Re-checked at the *act*, not only where the row was drawn. This is the mitigation
         # `StopController.execute` already applies to every stop -- the rendered row is
         # re-tested against the shared policy before the command goes out -- and the resume
@@ -695,7 +696,7 @@ class LaunchResumeScreens(ScreenActions):
 
     async def _resume_profiles_reply(self, project_id: str) -> RenderedMessage:
         if not any(project.opaque_id == project_id for project in self.get_catalogue()):
-            return self._message("The project is no longer available.")
+            return self._message(PROJECT_UNAVAILABLE)
         if self.backend.conversations is None:
             return self._message("Resume is unavailable.")
         capabilities = {
@@ -749,7 +750,7 @@ class LaunchResumeScreens(ScreenActions):
         ):
             return self._message("Launch permissions are unavailable for this agent.")
         if not any(project.opaque_id == project_id for project in self.get_catalogue()):
-            return self._message("The project is no longer available.")
+            return self._message(PROJECT_UNAVAILABLE)
         try:
             result = await self.backend.conversations.catalogue(
                 ConversationCatalogueQuery(
@@ -859,7 +860,7 @@ class LaunchResumeScreens(ScreenActions):
         except ValueError:
             return self._message("That permission choice is no longer available.")
         if not any(project.opaque_id == project_id for project in self.get_catalogue()):
-            return self._message("The project is no longer available.")
+            return self._message(PROJECT_UNAVAILABLE)
         settings = self.backend.permission_presets
         if permissions is not None and (
             settings is None

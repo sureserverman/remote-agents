@@ -97,7 +97,12 @@ async def test_a_project_s_history_is_asked_for_with_no_agent() -> None:
     catalog = FakeConversationCatalog()
 
     await ConversationService(catalog).catalogue(
-        ConversationCatalogueQuery(2, 10, project_id=ProjectId("remote-agents"))
+        ConversationCatalogueQuery(
+            2,
+            10,
+            project_id=ProjectId("remote-agents"),
+            held=frozenset({(ProfileId("claude"), "source-1")}),
+        )
     )
 
     assert catalog.calls == [
@@ -106,5 +111,6 @@ async def test_a_project_s_history_is_asked_for_with_no_agent() -> None:
             "project_id": ProjectId("remote-agents"),
             "page": 2,
             "page_size": 10,
+            "held": frozenset({(ProfileId("claude"), "source-1")}),
         }
     ]
