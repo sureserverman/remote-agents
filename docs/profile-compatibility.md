@@ -17,8 +17,7 @@ local operator action.
 failing (DEC-016). The owner answers from the bot, which is where the pane is *not* visible;
 the local surface shows the word and hands over the dialog itself, because the console has the
 agent's pane on screen (DEC-047). Saying *yes* is confined to the agents whose dialog this
-project can read — `claude` and the declared Codex folder dialog — and is a keypress into that
-exact dialog. A new or unrecognised dialog holds rather than receiving guessed keys. Saying
+project can read — Claude's, Codex's and Grok Build's — and is a keypress into that exact dialog. A new or unrecognised dialog holds rather than receiving guessed keys. Saying
 *no* is available for every agent, because it ends a session that never started. It takes
 effect without a confirmation step (DEC-078) — not uniquely, since Stop and close and Clean up
 are unconfirmed too (DEC-018), but it is the only ending offered from a state whose stop policy
@@ -26,15 +25,15 @@ otherwise carries force alone.
 
 | Profile | Fixed launch argv | Availability/auth/trust | Resume catalogue / selection | Readiness evidence | Fixed graceful exit |
 | --- | --- | --- | --- | --- | --- |
-| `claude` | `claude`, or `claude --remote-control ra-<uuid>` when the stored Remote Control default reads *on* | executable must be present; local auth/trust stays local | documented UUID filenames/project directories plus a bounded generated title or stored resume description; enabled when the catalogue is available | `Claude Code`; a workspace-trust dialog answers the launch as `untrusted` | `/exit`, Enter |
-| `codex` | `codex` plus the selected curated permission flags below | executable must be present; local auth/trust stays local | feature-probed app-server `thread/list` with a bounded provider title or preview when supplied | `/exit` command selection and submit | `/exit`, Enter, Enter |
-| `opencode` | v2: `opencode --session <id>` on OpenCode's shared service, or `opencode --server http://127.0.0.1:<port> --session <id>` on a private server when that service is turned off; v1: `opencode` | executable must be present; local auth/trust stays local | bounded `session list --format json` in the registered project and worktree directories | `Ask anything...` interactive UI | Ctrl-C |
-| `cursor-agent` | `cursor-agent` | executable must be present; local auth/trust stays local | disabled: `ls` is interactive and has no structured safe identifier catalogue. Grok Build's `sessions list` has no `--json` either, so no picker is offered for either generation. After a lost tmux server, a Grok session reopens with `--resume <uuid>` only when the alias runs Grok and Grok's `~/.grok/agent-host/sessions/<uuid>/meta.json` names exactly one folder, absolute, and it is the session's folder (the alias is the file a launch runs, `~/.local/bin` first); legacy Cursor chats are never resumed | `/quit` command selection and submit | `/quit`, Enter, Enter |
+| `claude` | `claude`, or `claude --remote-control ra-<uuid>` when the stored Remote Control default reads *on* | executable must be present; sign-in stays local; asks `Is this a project you created or one you trust?`, answered yes on the row `Yes, I trust this folder` | documented UUID filenames/project directories plus a bounded generated title or stored resume description; enabled when the catalogue is available | `Claude Code` on the screen | `/exit`, Enter |
+| `codex` | `codex`, with no added argument; a permission preset is applied after launch | executable must be present; sign-in stays local; asks `Trust this folder?`, answered yes on the row `Trust and continue` | feature-probed app-server `thread/list` with a bounded provider title or preview when supplied | `Codex` on the screen | `/exit`, Enter, Enter |
+| `opencode` | v1: `opencode`; v2: `opencode --session <id>` on OpenCode's shared service, or `opencode --server http://127.0.0.1:<port> --session <id>` on a private server when that service is turned off, or `opencode --standalone --session <id>` when no server can be used | executable must be present; sign-in stays local; raises no folder-trust dialog | bounded `session list --format json` in the registered project and worktree directories | `Ask anything` on the screen | Ctrl-C |
+| `cursor-agent` | `cursor-agent` | executable must be present; sign-in stays local; asks `Do you trust the contents of this directory?`, answered yes with the key `y` | disabled: `ls` is interactive and has no structured safe identifier catalogue. Grok Build's `sessions list` has no `--json` either, so no picker is offered. After a lost tmux server, a Grok session reopens with `--resume <uuid>` only when the alias runs Grok and Grok's `~/.grok/agent-host/sessions/<uuid>/meta.json` names exactly one folder, absolute, and it is the session's folder (the alias is the file a launch runs, `~/.local/bin` first) | `Grok Build` on the screen | Ctrl-D, Ctrl-D |
 
 ### Cursor to Grok Build qualification, December 7, 2026
 
-Since 0.80.0 the service drives whichever program the `cursor-agent` alias runs, legacy Cursor
-or Grok Build, and verifies it per pane. It has a separate native Grok hook installer (`install-agent-hooks --provider grok`). It registers
+Since 0.89.0 the service drives Grok Build alone behind the `cursor-agent` alias, and verifies it
+per pane; 0.80.0 to 0.88.1 also drove the older Cursor program. It has a native Grok hook installer (`install-agent-hooks --provider grok`). It registers
 `SessionStart`, `UserPromptSubmit`, `Stop` and `StopCancelled`, and doctor's `grok_hook`
 reports `missing`, `installed` or `unusable` (an entry missing for any of the four is
 unusable). A completion is a `Stop` with `reason: end_turn` and a `promptId`, from the
@@ -52,7 +51,7 @@ the pane reads idle with an empty composer.
 | Grok Build `2.0.13` signed in, 100 and 50 columns | Captured: idle, draft, busy, permission, cancelled, plan approval and offline retry. The composer stays open during a turn. Busy screens show `Ctrl+c:cancel` and `[stop]`. One Ctrl+C on an empty prompt cancelled a running turn (`signed_in_cancelled_*.txt`). Observed live, with no replayable capture: one Esc does not clear a draft, while two Esc presses within 800 ms or one idle Ctrl+C do; the second Ctrl+D quit only when sent promptly after the "press again" notice; Shift+Tab cycled auto-review, always-approve, an unlabelled mode, plan and ask. | Identify idle by the final composer, no `Ctrl+c:cancel`, and no permission or plan-approval card (the plan card shows no cancel hint). An empty ❯ composer alone is not idle. Read the screen back between the two Ctrl+D presses. Task 2.2 must capture the keystroke cases before relying on them. |
 | Grok Build `2.0.15`, throwaway home, 120 columns (screen check, 2026-12-20) | With no login, the sign-in chooser shows first. Esc ("Continue signed out") leaves it for an empty composer under `Signed out: /feedback works, and /login signs in.` A typed line shows as a draft and the notice goes. Captures: `tests/fixtures/grok_migration/throwaway_home/`. | None. The hourly screen check presses Esc there and reads the signed-out composer and a draft; a Grok update that redraws them sends one "changed its screen" notice (BL-155). |
 | Grok idle quit, signed out | In the earlier signed-out drill (not in a fixture), three simultaneous roots in one workspace had distinct session IDs at startup. Exiting B, unmanaged U, then A produced Stop and SessionEnd for each root's own ID. Each Stop had a reason and lacked status. The signed-in trace below confirms this. | Withhold completion and queue release on these events. |
-| Native hook installation | Grok's inspector lists the four owned entries (`session_start`, `user_prompt_submit`, `stop`, `stop_cancelled`) alongside an enabled Claude Stop. It did not list the flat Cursor Stop in this configuration. Removing the Grok entry preserved both other files. | Install the Grok hook for Grok panes. Keep the legacy hooks for surviving Cursor panes. |
+| Native hook installation | Grok's inspector lists the four owned entries (`session_start`, `user_prompt_submit`, `stop`, `stop_cancelled`) alongside an enabled Claude Stop. It did not list the flat Cursor Stop in this configuration. Removing the Grok entry preserved both other files. | Install the Grok hook. Since 0.89.0 that also takes the flat Cursor entry out. |
 | Limits and rollback | This host enables Cursor's usage API. A disposable copy of the legacy CLI required sign-in before its channel updater would switch. On 2026-12-08 Grok 2.0.13's `usage --json` (Grok's own login) reported the same account's month and reset as the Cursor API, with no pool split. Grok does not renew `~/.config/cursor/auth.json` (expires 2027-01-13). Grok's limit screen is unobserved. | Preserve the enabled quota view. Rehearse the forward and inverse switch with the signed-in canary before live cutover. |
 
 #### Grok lifecycle decision table, signed in, December 7
@@ -194,7 +193,7 @@ successor's pane was read to run. Grok's is Claude Code's spelling,
 `/planning:executing-plans --adopt-handoff <id>`, measured adopting on Grok 2.0.25 with
 staged-planning 5.1.0 (`docs/acceptance-2026-12-18-grok-rollover.md`). It is typed as one
 bracketed paste, which opens no command menu on 2.0.25; typed one key at a time, Grok's fuzzy
-menu would replace the draft with its highlighted entry. Legacy Cursor declares none. A
+menu would replace the draft with its highlighted entry. A
 `cursor-agent` session whose program was never read is unverified: Rollover now is not
 offered on it, it is never typed into, and a request on it fails `not-rollable`. A Grok
 predecessor stops on `Ctrl+D` twice, onto a composer its screen reads idle.

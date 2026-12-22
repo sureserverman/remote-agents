@@ -260,7 +260,7 @@ _RELAY_REASON_WORDS: dict[PromptReason, str] = {
     PromptReason.NOT_RUNNING: "the session isn't running",
     PromptReason.NO_COMPOSER: "this agent's input can't be read",
     PromptReason.GENERATION_UNVERIFIED: (
-        "it isn't verified whether this session runs Cursor or Grok; attach to it to type there"
+        "it isn't verified that this session runs Grok; attach to it to type there"
     ),
     PromptReason.BUSY: "the agent is working",
     PromptReason.BUSY_ON_SCREEN: "the agent is working",

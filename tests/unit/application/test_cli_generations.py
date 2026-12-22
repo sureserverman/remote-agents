@@ -14,7 +14,6 @@ from datetime import UTC, datetime
 
 import pytest
 
-from remote_agents.adapters.agents.cursor.generation import CURSOR as CURSOR_PROGRAM
 from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.agents.registry import program_table
 from remote_agents.adapters.sqlite.cli_generations import SQLiteCliGenerations
@@ -90,14 +89,13 @@ async def test_a_launch_binds_what_the_pane_runs(parts) -> None:
     assert await generations.generation_of(session_id) == GROK_PROGRAM
 
 
-async def test_mixed_panes_keep_their_own_generation_across_a_restart(parts, tmp_path) -> None:
-    """A legacy pane survives the alias repoint; a second pane starts on Grok; restart."""
+async def test_a_bound_pane_keeps_its_reading_across_a_restart(parts, tmp_path) -> None:
+    """A bound pane is never read again; one that runs something else is never bound."""
     store, generations, host, binder = parts
-    legacy, grok = await _saved(store), await _saved(store)
-    host.pids |= {legacy: 100, grok: 200}
-    host.programs |= {100: CURSOR_PROGRAM, 200: GROK_PROGRAM}
-    await binder.bind_launched(legacy, ProfileId("cursor-agent"))
-    # The alias now points at Grok; the legacy pane's process is unchanged.
+    other, grok = await _saved(store), await _saved(store)
+    host.pids |= {other: 100, grok: 200}
+    host.programs |= {100: CliGeneration("cursor"), 200: GROK_PROGRAM}
+    await binder.bind_launched(other, ProfileId("cursor-agent"))
     await binder.bind_launched(grok, ProfileId("cursor-agent"))
 
     restarted = GenerationBinder(
@@ -107,12 +105,12 @@ async def test_mixed_panes_keep_their_own_generation_across_a_restart(parts, tmp
         programs=program_table(),
     )
     host.reads.clear()
-    await restarted.recover((_live(legacy), _live(grok)))
+    await restarted.recover((_live(other), _live(grok)))
 
-    assert host.reads == [], "a bound session is never read again"
+    assert host.reads == [100], "a bound session is never read again"
     records = {r.session_id: r for r in await store.list()}
-    assert records[legacy].profile_id == records[grok].profile_id == ProfileId("cursor-agent")
-    assert records[legacy].cli_generation == CURSOR_PROGRAM
+    assert records[other].profile_id == records[grok].profile_id == ProfileId("cursor-agent")
+    assert records[other].cli_generation is None
     assert records[grok].cli_generation == GROK_PROGRAM
 
 
@@ -120,11 +118,11 @@ async def test_recovery_binds_an_old_row_from_its_live_pane(parts) -> None:
     store, generations, host, binder = parts
     old = await _saved(store)
     host.pids[old] = 300
-    host.programs[300] = CURSOR_PROGRAM
+    host.programs[300] = GROK_PROGRAM
 
     await binder.recover((_live(old),))
 
-    assert await generations.generation_of(old) == CURSOR_PROGRAM
+    assert await generations.generation_of(old) == GROK_PROGRAM
 
 
 async def test_an_ambiguous_pane_stays_unverified_and_is_not_read_twice(parts) -> None:
@@ -231,12 +229,12 @@ async def test_an_unverified_pane_is_read_again_once_the_retry_time_has_passed(p
     await binder.recover((_live(pane),))
     assert host.reads == [500]
 
-    host.programs[500] = CURSOR_PROGRAM
+    host.programs[500] = GROK_PROGRAM
     clock[0] += 2.0
     await binder.recover((_live(pane),))
 
     assert host.reads == [500, 500]
-    assert await generations.generation_of(pane) == CURSOR_PROGRAM
+    assert await generations.generation_of(pane) == GROK_PROGRAM
 
 
 class _SlowHost(_Host):

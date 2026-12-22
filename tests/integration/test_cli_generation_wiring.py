@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 from owned_sockets import owned_socket
 
-from remote_agents.adapters.agents.cursor.generation import CURSOR as CURSOR_PROGRAM
 from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
@@ -165,7 +164,6 @@ def _record(profile: str, generation: CliGeneration | None) -> SessionRecord:
 def test_both_surfaces_name_the_generation_of_a_cursor_agent_session() -> None:
     # Named for the program the pane runs, not the profile id (owner's ruling, 2026-12-11).
     assert session_identity(_record("cursor-agent", GROK_PROGRAM)) == "editor · grok"
-    assert session_identity(_record("cursor-agent", CURSOR_PROGRAM)) == "editor · cursor"
     assert session_identity(_record("cursor-agent", None)) == ("editor · cursor-agent (unverified)")
     assert session_row(_record("cursor-agent", GROK_PROGRAM)).startswith(
         "editor · grok · regular · #1 · "
@@ -201,14 +199,14 @@ def _profile(name: str):
     return build_launch_profile(definition, Path(f"/usr/bin/{name}"), SessionId.new(), {})
 
 
-def test_a_grok_pane_counts_as_started_and_a_cursor_pane_still_does() -> None:
+def test_a_grok_pane_counts_as_started_and_another_program_s_does_not() -> None:
     profile = _profile("cursor-agent")
     grok_idle = (
         Path(__file__).parents[1] / "fixtures" / "grok_migration" / "signed_in_idle_100.txt"
     ).read_text()
 
     assert profile.shows_ready(grok_idle)
-    assert profile.shows_ready("  Cursor Agent\n  → Plan, search, build anything")
+    assert not profile.shows_ready("  Cursor Agent\n  → Plan, search, build anything")
     assert not profile.shows_ready("loading…")
 
 
@@ -298,8 +296,8 @@ def test_every_terminal_constructed_under_src_is_handed_a_lookup() -> None:
 
 
 def test_with_no_declared_table_a_terminal_and_a_stored_reading_refuse(monkeypatch) -> None:
-    """BL-151's other door: a table nobody declared read every profile as one program, so a
-    terminal composed before the declaration typed Cursor's keys into Grok. It raises now."""
+    """BL-151's other door: a table nobody declared verified no profile, so a terminal composed
+    before the declaration typed into a pane nobody had read. It raises now."""
     from remote_agents.adapters.sqlite.cli_generations import generation_from_row
     from remote_agents.adapters.tmux.gateway import TmuxGateway
     from remote_agents.adapters.tmux.runtime import TmuxTerminal
@@ -322,11 +320,11 @@ def test_the_command_line_root_declares_the_table_before_any_command(monkeypatch
     with pytest.raises(SystemExit):
         bootstrap.main(["--help"])
 
-    assert cli_generation.declared_programs().runs_several("cursor-agent")
+    assert cli_generation.declared_programs().verifies("cursor-agent")
 
 
 def test_a_trust_question_names_the_program_that_asks() -> None:
-    """The owner answers a dialog from this text, so it says Cursor or Grok (pass B, I3)."""
+    """The owner answers a dialog from this text, so it names Grok (pass B, I3)."""
     from remote_agents.application.session_views import rendered_with_generation
 
     record = _record("cursor-agent", GROK_PROGRAM)

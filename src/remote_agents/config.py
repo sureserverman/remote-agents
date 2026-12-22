@@ -268,8 +268,6 @@ class AppConfig:
     path on every account read, which is what lets a Settings flip land without a restart.
     """
 
-    codex_default_permissions: str = "approve_for_me"
-
     def worktree_copy_for(self, project_path: Path) -> tuple[str, ...]:
         """The copy list for a project: its own `[worktrees.projects]` entry, else the default.
 
@@ -561,7 +559,8 @@ def load_config(path: Path) -> AppConfig:
     _require_exact_keys(raw, _TOP_LEVEL_KEYS, "root", _OPTIONAL_TOP_LEVEL_KEYS)
     codex = _mapping(raw.get("codex", {}), "codex")
     _require_exact_keys(codex, _CODEX_KEYS, "codex", _OPTIONAL_CODEX_KEYS)
-    permissions = _permission_preset(codex.get("default_permissions", "approve_for_me"))
+    # Checked here so a bad value stops the start; a launch reads it by `read_codex_permissions`.
+    _permission_preset(codex.get("default_permissions", "approve_for_me"))
     paths = _mapping(raw["paths"], "paths")
     limits = _mapping(raw["limits"], "limits")
     rollover = _mapping(raw.get("rollover", {}), "rollover")
@@ -658,7 +657,6 @@ def load_config(path: Path) -> AppConfig:
         mark_at=mark_at,
         worktree_copy=worktree_copy,
         worktree_copy_by_project=worktree_copy_by_project,
-        codex_default_permissions=permissions,
     )
 
 

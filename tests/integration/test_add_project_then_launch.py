@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from backends import backend_for
 from fake_telegram import LoneMessageBot
+from fake_tmux import FakeTerminal
 
 from remote_agents.adapters.agents.registry import profile_names
 from remote_agents.adapters.projects.registry_writer import RegistryProjectRecorder
@@ -19,7 +20,6 @@ from remote_agents.adapters.telegram.service import (
     _TextEntry,
     build_private_bot,
 )
-from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_admin import ProjectCreationService
 from remote_agents.application.services import SessionService

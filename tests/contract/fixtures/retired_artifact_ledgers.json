@@ -8,6 +8,13 @@
     "UserPromptSubmit",
     "SessionStart"
   ],
+  "agent_hook_files": [
+    ".claude/settings.json",
+    ".codex/hooks.json",
+    ".config/opencode/opencode.json",
+    ".cursor/hooks.json",
+    ".grok/hooks/remote-agents.json"
+  ],
   "systemd_unit_paths": [
     ".config/systemd/user/remote-agents.service",
     ".config/systemd/user/default.target.wants/remote-agents.service"

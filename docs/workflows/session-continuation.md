@@ -85,7 +85,7 @@ qualification remains an independent final gate.
 - **Preconditions:** A running managed Claude/Codex/OpenCode predecessor, or a `cursor-agent`
   one whose pane was read to run Grok Build, an enabled rollover setting, and a supported
   `planning-handoff` envelope. Which program rolls over is the program's own declaration (its
-  adopt command), keyed as the pane's controls are: legacy Cursor declares none, and a
+  adopt command), keyed as the pane's controls are: a
   `cursor-agent` session whose program was never read is unverified and is never rolled over
   or typed into -- an owner's request on one fails `not-rollable`, naming it. A Codex writer needs an exact
   independently recorded conversation binding; folder/time guesses, hook marks alone,

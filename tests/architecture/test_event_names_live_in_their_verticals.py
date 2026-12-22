@@ -10,7 +10,7 @@ next door is: a hard-coded list would be a second copy of the thing this asserts
 **An AST check, not a grep.** A grep reads prose, and the shared modules explain at length what
 they no longer do. Docstrings are excluded; comments never reach the tree.
 
-**A name that is also an ordinary word** -- Cursor's `stop`, Claude's `Stop` and `Notification`
+**A name that is also an ordinary word** -- Claude's `Stop` and `Notification`
 -- is matched only where code decides by it: compared, tested for membership, looked up, used
 as a key, or held in a set literal. Anywhere else it is a word, such as a label or a sentence,
 and decides nothing.
@@ -145,7 +145,7 @@ def _shared_files() -> list[pathlib.Path]:
 
 def test_no_shared_module_spells_a_providers_event_name() -> None:
     names = _event_names()
-    assert {"Stop", "session.idle", "stop", "PermissionRequest"} <= names, (
+    assert {"Stop", "session.idle", "StopCancelled", "PermissionRequest"} <= names, (
         f"the licences declare {sorted(names)}; this check would pass vacuously"
     )
 
@@ -168,7 +168,7 @@ def test_the_rule_sees_a_name_put_back_into_the_drain() -> None:
 
     assert offenders_in('if event == "session.idle":\n    pass\n', names, "x")
     assert offenders_in('kind = {"Stop": 1}.get(event)\n', names, "x")
-    assert offenders_in('if event in ("stop", "other"):\n    pass\n', names, "x")
+    assert offenders_in('if event in ("Stop", "other"):\n    pass\n', names, "x")
     assert offenders_in('ENDED = frozenset({"Stop"})\n', names, "x")
     assert offenders_in('_STOP = "Stop"\nif event == _STOP:\n    pass\n', names, "x")
 

@@ -10,9 +10,9 @@ from datetime import UTC, datetime
 
 import pytest
 from backends import backend_for
+from fake_tmux import FakeTerminal
 
 from remote_agents.adapters.telegram.service import build_private_bot
-from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.adapters.tmux.runtime import _remote_control_state
 from remote_agents.application.services import SessionService
 from remote_agents.application.session_actions import remote_control_result

@@ -3,11 +3,11 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from fake_tmux import FakeTerminal
 from test_terminal_launch import STARTUP_BUDGET, make_terminal
 
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.application.commands import ForceStopCommand
 from remote_agents.application.errors import StopNotPermittedError
 from remote_agents.application.reconcile import ReconciliationService

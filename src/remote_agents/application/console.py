@@ -494,6 +494,14 @@ class ConsoleComposer:
                 else:
                     _LOG.info("unbound the retired console key %s (%s)", key, table.value)
 
+    async def exists(self) -> bool:
+        """Whether a console is standing now. A read that fails is no: `ensure` then says why."""
+        try:
+            return await self._console.console_exists()
+        except Exception:
+            _LOG.exception("could not read whether the console exists")
+            return False
+
     async def ensure(self) -> bool:
         """Make the console exist, with its panes and its keys; say whether it is usable.
 
@@ -877,10 +885,9 @@ class ConsoleComposer:
         **The return value is the whole point of this signature.** Everything here degrades to
         a log line by design (DEC-040), and the TUI process configures no logging at all —
         so a session that could not be displayed was a click that did nothing, with no
-        explanation on screen. The commonest cause is not a fault at all: a session launched
-        before identity moved to the pane (DEC-038) names no pane, so there is nothing to
-        exchange. It is still fully manageable; it just cannot be *shown*. Saying so, and
-        naming the repair, is worth more than the log line nobody reads.
+        explanation on screen. The commonest cause is not a fault at all: a session that has
+        just ended names no pane, so there is nothing to exchange. Saying so is worth more
+        than the log line nobody reads.
 
 
         **Two exchanges when an agent is already shown, never one.** Swapping the slot's
@@ -951,14 +958,12 @@ class ConsoleComposer:
             _LOG.debug("no console slot to show %s in", session_id)
             return "The console has no pane to show this in. Restart it."
         if agent is None:
-            # The one case worth telling the owner about by name, because it is not a
-            # fault and it has a repair: a session marked before identity moved to
-            # the pane names no pane, so there is nothing to exchange.
+            # Said rather than only logged, because the owner clicked a row: usually the
+            # session ended between the listing and the click, and the row goes with it.
             _LOG.debug("nothing to show for %s; the console is left as it is", session_id)
             return (
-                "This session started before the console could show sessions in a "
-                "pane, so it has nothing to swap in. Run: remote-agents "
-                "upgrade-sessions"
+                "This session has no pane the console can show. If it is still listed in a "
+                "moment, stop it and resume it."
             )
         if slot.pane_id == agent.pane_id:
             return None

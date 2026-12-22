@@ -1,7 +1,7 @@
 """Which usage window stopped a session, decided once for every place that records a stop.
 
 A limit stop reaches this project three ways -- Claude's `StopFailure` hook, and the limit screen
-Codex and Cursor Agent draw in their panes -- and each arrives knowing less than the owner wants
+Codex draws in its pane -- and each arrives knowing less than the owner wants
 told: the hook says "rate limit", the screen says the agent is out of usage, and only
 sometimes does the provider's own sentence name the window. So the window is decided here, from
 two pieces of evidence the caller hands over, and never re-decided by a notifier or a feed row
@@ -249,7 +249,7 @@ class LimitStopClassifier:
         account reading is remembered for a minute, so the reading taken in the stop's own pass
         usually predates the stop and shows the window just short of full. The next pass's
         reading names it. **So is one its screen named and nothing dated**, while a live reading
-        (`AgentLimits.live`) publishes that window: Cursor's screen says "month" and never when
+        (`AgentLimits.live`) publishes that window: a screen may say "month" and never when
         the month ends, and recorded that way the stop has no instant to lift on. Only a live
         reading, because only its next answer is sure to have been asked after the stop. One no
         reading shows full within the hold is released as its screen named it, undated, and
@@ -329,9 +329,9 @@ def _unclassified(activity: AgentActivity) -> bool:
 
 
 #: How much of the bottom of a pane counts as "what the agent said last". Codex prints its limit
-#: sentence just above its composer and Cursor draws it just below its status line, so both land
-#: within the last dozen written lines; an answer that merely quotes the sentence scrolls it
-#: above this window as soon as the answer is longer than a few lines.
+#: sentence just above its composer, so it lands within the last dozen written lines; an answer
+#: that merely quotes the sentence scrolls it above this window as soon as the answer is longer
+#: than a few lines.
 _LAST_OUTPUT_LINES = 12
 
 #: How many wrapped lines may continue a limit sentence. Codex's longest variant is about 150
@@ -358,8 +358,8 @@ class StopHistory(Protocol):
 class LimitScreenWatcher:
     """Find the limit stop an agent draws on its pane when it reports no limit event of its own.
 
-    Codex fires no hook on a failed turn and Cursor Agent's one installed hook, `stop`, says only
-    that a turn completed, so the only place either says a usage limit stopped it is its screen.
+    Codex fires no hook on a failed turn, so the only place it says a usage limit stopped it is
+    its screen.
     This watches exactly the running sessions whose provider declares a `limit_screen` and does
     **not** report `LIMIT_REACHED` itself -- Claude's `StopFailure` is the better evidence for
     Claude, and a second, inferred copy of it would be the redundancy DEC-066 retired `quiet` for.

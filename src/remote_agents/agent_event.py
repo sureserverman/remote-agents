@@ -38,13 +38,12 @@ if TYPE_CHECKING:
 #: handoff writer reads it as "unsupervised" and writes nothing; 2 stays argparse's usage error.
 NOT_MANAGED = 3
 
-HOOK_PROVIDERS = ("claude", "codex", "opencode", "cursor")
+HOOK_PROVIDERS = ("claude", "codex", "opencode", "grok")
 """Hook names on the currently launchable profile descriptors (including shell identity)."""
 
 
-# Every name a licence is declared for: each profile's own hook, and the hook of each other
-# program a profile declares (Grok's is no profile descriptor's: `cursor-agent` keeps Cursor's
-# licence). Read from the one door the hook may afford (`hook_licences`), never named here.
+# Every name a licence is declared for. Read from the one door the hook may afford
+# (`hook_licences`), never named here.
 HOOK_COMMAND_PROVIDERS = HOOK_NAMES
 
 

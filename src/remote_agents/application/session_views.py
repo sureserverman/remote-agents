@@ -189,8 +189,8 @@ def session_identity(record: SessionRecord) -> str:
     """
     display = record.display
     named = f"{display.project_slug} · {display.agent_label}"
-    # `cursor-agent` names two programs since the vendor's channel switch; which one this
-    # pane runs is said beside it on both surfaces, and an unread one says so (Stage 2).
+    # A `cursor-agent` pane not yet verified to run Grok says so beside its name, on both
+    # surfaces (DEC-177).
     generation = _generation_label(record)
     if generation is not None:
         named = f"{named} ({generation})"
@@ -586,8 +586,8 @@ def _generation_label(record: SessionRecord) -> str | None:
 
 
 def rendered_with_generation(record: SessionRecord) -> str:
-    """`display.rendered` with the program a `cursor-agent` session runs beside its agent, as
-    every list row draws it -- for a message that names the session where the owner decides
+    """`display.rendered` with `unverified` beside the agent of a pane not yet read, as every
+    list row draws it -- for a message that names the session where the owner decides
     something about it, such as a trust question."""
     rendered = record.display.rendered
     generation = _generation_label(record)
@@ -1524,7 +1524,7 @@ def limit_rows(
     if profiles:
         # **One row per provider that publishes rate limits at all**, in the profile set's
         # order. Narrowed here on 2026-09-09, from a row per curated profile, at the owner's
-        # instruction: two of the four providers publish no limits ever and say so with
+        # instruction: a provider that publishes no limits says so for ever with
         # `NOT_REPORTED`, and `claude-remote` -- retired in 0.41.0 -- had no reading of its own,
         # being the same account as `claude`. Both produced a permanent line of screen saying
         # nothing would ever appear there, and in `claude-remote`'s case saying it in the words

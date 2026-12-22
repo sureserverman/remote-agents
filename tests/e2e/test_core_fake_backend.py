@@ -5,9 +5,9 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from fake_tmux import FakeTerminal
 
 from remote_agents.adapters.projects.registry import RegisteredProject
-from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.application.commands import (
     GracefulStopCommand,
     InspectQuery,

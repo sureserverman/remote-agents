@@ -15,14 +15,19 @@ from __future__ import annotations
 
 import pathlib
 
-_CAPTURES = pathlib.Path(__file__).resolve().parents[1] / "fixtures" / "trust_dialogs"
+_FIXTURES = pathlib.Path(__file__).resolve().parents[1] / "fixtures"
+_CAPTURES = _FIXTURES / "trust_dialogs"
+
+#: Grok Build's dialog is kept with the rest of its captures (measured 2026-12-07).
+_ELSEWHERE = {"cursor-agent": _FIXTURES / "grok_migration" / "trust_100.txt"}
 
 
 def capture(profile: str) -> str:
     """One agent's real pane at the moment it asked (or, for the silent ones, did not)."""
-    return (_CAPTURES / f"{profile}.txt").read_text(encoding="utf-8")
+    path = _ELSEWHERE.get(profile, _CAPTURES / f"{profile}.txt")
+    return path.read_text(encoding="utf-8")
 
 
 def measured_profiles() -> tuple[str, ...]:
     """Every profile a capture was taken from, in a stable order."""
-    return tuple(sorted(path.stem for path in _CAPTURES.glob("*.txt")))
+    return tuple(sorted({path.stem for path in _CAPTURES.glob("*.txt")} | set(_ELSEWHERE)))

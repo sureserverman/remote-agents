@@ -7,8 +7,8 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from fake_tmux import FakeTerminal as OwnershipAwareTerminal
 
-from remote_agents.adapters.tmux.fake import FakeTerminal as OwnershipAwareTerminal
 from remote_agents.application.commands import (
     CleanupCommand,
     ForceStopCommand,

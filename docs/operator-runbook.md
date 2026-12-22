@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.88.1"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.89.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -173,6 +173,10 @@ on stdout, under `onboarding complete. Still to do, and not part of onboarding:`
 
 ### Upgrading (DEC-057)
 
+**0.80.0 is the oldest version you can upgrade from or roll back to** (DEC-185). On an older host,
+run `remote-agents upgrade --version v0.80.0` first, following that tag's own runbook, and let the
+service start once.
+
 `remote-agents upgrade` does all of this in one command (`--version vX.Y.Z` to name a tag). By
 hand: re-run the bootstrap at a newer tag, then re-run onboarding, which re-registers the daemon
 and restarts it if it is running:
@@ -190,7 +194,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.88.1 bash
+  | REMOTE_AGENTS_VERSION=v0.89.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -208,8 +212,6 @@ failed, the id did not change, no process is running — is reported with the co
 onboarding (and so `upgrade`) exits 1. A service that was stopped is started, not restarted. The
 managed agent sessions live on their own tmux server and keep running across the restart; the
 console's panes do not pick up the new code until `remote-agents console close` and re-entry.
-Rolling back to a tag before 0.48.0 runs *that* version's onboarding, which does not restart:
-`upgrade` says so and names the restart command to run.
 
 ### Uninstalling (DEC-051)
 
@@ -517,7 +519,7 @@ or restart, reopen the replacement in Sessions. Its card identifies the original
 tells you if it already closed. Retrying from an open original reuses the same live replacement.
 
 Each row's picker button reads `<state> <mark> #<sequence> <project>`, the mark being the agent's own — ✳️ Claude
-(both spellings), 🔷 Codex, 🔺 OpenCode, 🔶 Grok (the `cursor-agent` profile; a row says `grok` or `cursor` for the program its pane runs) — so two sessions of different
+(both spellings), 🔷 Codex, 🔺 OpenCode, 🔶 Grok (the `cursor-agent` profile; a row says `unverified` when its pane was not read to run Grok) — so two sessions of different
 agents in one project are told apart on the keyboard and not only in the row text above it.
 A profile that declares no mark renders the label without one, unchanged. There is no Home screen and
 no Refresh: every
@@ -654,7 +656,7 @@ screen. Send Cancel or Back instead to leave the step without sending.
 - **Busy — queued.** Working, or asking a question: the message waits in `ui.sqlite3`. Only
   these two are queued, because only they end in a "finished" event. There is one per session; a newer message replaces it, and the reply says so. It
   is typed after that session's next "finished" event (Claude and Codex `Stop`, OpenCode's
-  `session.execution.succeeded` on v2 or `session.idle` on v1, Cursor Agent `stop`), and the
+  `session.execution.succeeded` on v2 or `session.idle` on v1, Grok's `Stop`), and the
   pane is checked again first. Still busy means it keeps waiting. On
   Claude and Codex, since 0.49.0 and once the hooks are re-installed, a turn that is streaming
   its answer counts as busy too, and a message queued behind a turn stopped with Esc -- which
@@ -672,8 +674,8 @@ screen. Send Cancel or Back instead to leave the step without sending.
   not recognised, or another sender was typing into the pane. Those last three can sit on an idle
   agent indefinitely, so a message queued behind one would fire hours later, out of context. An
   agent this service has no "finished" event for refuses a busy send rather than queueing it,
-  because nothing would deliver it. Claude, Codex, OpenCode and Cursor Agent all have one once
-  their hooks are installed (Cursor's since 2026-10-09, BL-106); without the install, nothing
+  because nothing would deliver it. Claude, Codex, OpenCode and Grok all have one once
+  their hooks are installed; without the install, nothing
   arrives to deliver a queued message.
 - **Unconfirmed.** The text was pasted but the composer was not seen to take it or clear. The
   reply says *Typed, but not confirmed*: the text may still be in the agent's input, where the
@@ -847,15 +849,13 @@ replaces, and no keyring is reachable without the session's D-Bus address. On ma
 measured on 2026-12-20 ([`acceptance-2026-12-18-screen-check-macos.md`](acceptance-2026-12-18-screen-check-macos.md)):
 the throwaway home hides the login keychain file, but Claude Code queries the per-user
 data-protection keychain at every start, which no environment hides. So no agent is checked
-there; `doctor` shows `not checked: measured on Linux only`. Legacy Cursor is not checked anywhere: it
-needs a login (OD-1).
+there; `doctor` shows `not checked: measured on Linux only`.
 
-**The `cursor-agent` alias.** It runs legacy Cursor or, after the vendor's channel switch, Grok
-Build. The check tells which from the first line `--version` prints: `grok 2.0.15 (…)` is Grok,
-a build such as `2026.12.04-3564be9` is legacy Cursor. Grok is checked over its signed-out
+**The `cursor-agent` alias.** It runs Grok Build. The check confirms that from the first line
+`--version` prints, `grok 2.0.15 (…)`. Grok is checked over its signed-out
 screens, with no login: `open`, `idle` and `draft` above, no shell step. Only its composer and
 draft patterns are exercised that way; its signed-in idle, busy, permission and plan screens are
-not. Legacy Cursor is `not checked: needs a login`. A line neither prints is `not checked: the
+not. Any other line is `not checked: the
 program its alias runs could not be told from its --version`, never a failure, and sends no
 notice: a Grok whose `--version` line changes shape goes quiet here, so read `doctor` after a
 Grok update. Switching the alias away from a version that failed deletes that notice.
@@ -879,7 +879,7 @@ what changed, add it there as a fixture, and fix the agent's `ComposerScreen`.
 version, `PASS` or `FAIL at <step> (<why>); screens in <folder>`, and when it was checked. It
 names the program for `cursor-agent` (`Grok Build 2.0.15: PASS · …`). It also shows `not
 checked yet` before the first pass (for `cursor-agent` too, until the pass has read what its
-alias runs), `<build>: not checked: needs a login · checked …` for legacy Cursor, and
+alias runs), and
 `not checked: <why>` when tmux itself failed or the service stopped mid-check. A check stopped
 with the service runs again at the next start; a tmux failure is tried again after 6 hours, not
 every hour. `needs a login`, `measured on Linux only` and `declares no composer` are not tried
@@ -918,10 +918,6 @@ them, on its own 30-second pass; the console panes list and change them but neve
   symlink, or `UTC (fallback: /etc/localtime names no zone)`. The zone is read each time a next
   start is worked out, so changing it needs no restart; a next start already worked out keeps
   its instant until it fires.
-- **Rollback.** A build from before 0.58.0 never reads `schedules`, so nothing fires, and its
-  `doctor` reports the store not ready because the store is at a schema version it does not
-  know. Its rows are kept; upgrading again brings them back. Restoring the pre-migration backup
-  instead drops every schedule.
 
 To drill it: on the deployed service, schedule a one-shot for `claude` two minutes ahead with
 the message `reply with the word OK and nothing else`. Expect one session labelled `scheduled`,
@@ -950,8 +946,7 @@ it and ask for it but never act.
   move (or from the reset a spent usage limit held it for), so one left waiting long may end `adoption-timeout` or `predecessor-not-idle` when the
   switch comes back on. **A rollover with a note is not governed by the switch**: it runs only
   on your own press, and it runs whatever the switch says
-  ([Rollover with a note](#rollover-with-a-note)). Rolling back to 0.58.0 or earlier needs the table deleted first; see
-  [rollback](#rollback-and-local-recovery).
+  ([Rollover with a note](#rollover-with-a-note)).
 - **The mark.** `rollover.mark_at`, also in `[rollover]`, is optional: a table of profile to an
   integer from 50 to 99, such as `mark_at = { claude = 80, codex = 85 }`. A running session at
   or over its profile's figure reads `context 83% - roll over?` on both surfaces. It is only a
@@ -965,8 +960,8 @@ it and ask for it but never act.
   `planning-handoff` and learns who it is by running `PLANNING_SUPERVISOR_ID_CMD`. Envelopes
   under the older `remote-agents-handoff` id, from the retired coder-plugins and
   engineering-skills copies, are not read since 0.67.1.
-  Which agents roll over is each one's own declaration (its adopt command); legacy Cursor
-  declares none. OpenCode's is plain text (`run the executing-plans skill with --adopt-handoff
+  Which agents roll over is each one's own declaration (its adopt command).
+  OpenCode's is plain text (`run the executing-plans skill with --adopt-handoff
   <id>`): its composer has no command menu, so a `/` command would be refused. A `cursor-agent`
   session rolls over only when its pane was read to run Grok Build, with Grok's own line
   (`/planning:executing-plans --adopt-handoff <id>`, typed as one paste, which opens no command
@@ -1070,7 +1065,7 @@ for a plan that never comes (`request-unanswered`). **Rollover with a note** mov
 the button on the bot's session screen, or the row of the same name in the terminal's session
 detail. It is offered on a running `claude` or `codex` session with no rollover open, **whatever
 the auto-rollover switch says**: your press is the consent for this one rollover. OpenCode and
-Cursor sessions do not offer it.
+Grok sessions do not offer it.
 
 1. Once the session is idle, the service makes a folder for this one rollover in the
    session's folder, `.remote-agents-note-<id>/` (git ignores it), and types one fixed
@@ -1230,8 +1225,8 @@ A second session on a git project can run in its own worktree (BL-116). The READ
   git's state or a secret is refused at load, naming the key (`worktrees.copy` or
   `worktrees.projects`). Only untracked regular files are copied, never through a symlink.
 - **Trust.** Nothing is pre-written (DEC-016). Codex and Claude inherit the main repository's
-  trust; Cursor shows *Workspace Trust Required* for every new worktree — answer it as usual.
-  Measured on 2026-10-09: [acceptance record](acceptance-2026-10-09-worktree-trust.md).
+  trust, measured on 2026-10-09: [acceptance record](acceptance-2026-10-09-worktree-trust.md).
+  Grok has not been measured there; if it asks, answer it as usual.
 - **A failed creation** leaves nothing: the launch fails with git's one-line reason, and any
   branch, folder or copy made so far is undone with git's unforced verbs. If even that undo was
   refused, the reason names what was left and the command that clears it.
@@ -1290,12 +1285,6 @@ this. The terminal never does.
   back, and one that never ran does not. Restarting only the service
   leaves the panes alive, so nothing is resumed. Killing one pane while its server runs is not a
   restart either. The record ends as before, and nothing comes back.
-  **Before you run `upgrade` to 0.68.0, look for old `failed` rows.** `upgrade` restarts the
-  service, so afterwards is too late. A row from before it, with a mark, whose server has
-  restarted since, comes back at that start, even if only the service restarted. List the rows with
-  `sqlite3 ~/.local/state/remote-agents/sessions.sqlite3 "select session_id from sessions where state='failed'"`,
-  and compare them with `ls ~/.local/state/remote-agents/activity/conversations/`. A row with a
-  file there will come back. Force stop any you do not want.
 - **What comes back.** Each interrupted session is resumed with `--resume <id>` /
   `resume <id>` / `--session <id>` of its last conversation, in its worktree if it had one,
   labelled *resumed after restart*. The conversation is the agent's own id, which the hook writes
@@ -1328,13 +1317,12 @@ this. The terminal never does.
   If you interrupt a turn, run `/clear`, or submit a new prompt before the old turn's marker has
   ended, the older conversation can stay marked. A restart then resumes and nudges that one.
 - **What is skipped, and why.** Each skip is listed in the notice:
-  - `not-resumable`: the agent has no resume (`cursor-agent` while its alias runs legacy Cursor).
+  - `not-resumable`: the agent has no resume (`cursor-agent` while its alias does not run Grok).
   - `no-conversation`: no mark and no `resume_source_id`. For example, an OpenCode session that
     never started a turn, or one whose plugin predates the build that writes a turn's start mark.
   - `not-held` (0.80.0 and later): a conversation was recorded, but the program the profile now
     runs does not hold it in that folder: a Grok conversation Grok no longer has, or keeps for
-    another folder. Legacy Cursor sessions record no conversation, so after the switch they
-    read `no-conversation`; Grok never reopens Cursor's chats.
+    another folder.
   - `handed-off`: a rollover's successor had already accepted the work.
   - `not-adopted`: it was a rollover's successor that had not accepted the work yet. The
     session it was taking over comes back instead, and the rollover then fails.
@@ -1481,35 +1469,16 @@ way to re-register a changed definition; neither `launchctl load` nor `launchctl
 in that procedure, for the reasons under [health checks](#health-checks--macos). Record the
 result as `docs/acceptance-<ISO date>-launchd-lifecycle.md` to the standard the Linux drill sets:
 a real reading per step, the actual pids, and a step you did not perform marked unperformed
-rather than folded into a blanket confirmation.
+rather than folded into a blanket confirmation. Name the file here or in the code it supports: a
+test refuses a record nothing points at.
 
 ## Agent activity notifications
 
-> **Upgrading an existing host: edit the config before you upgrade.** Since 0.48.0 onboarding
-> checks the config against the new version before it touches the daemon, and refuses (exit 1)
-> leaving the old service running; before that, the new service's start refused it.
-> This feature added `activity_poll_seconds` to `[limits]`, and `config.py` validates that table
-> against an *exact* key set — unknown keys **and** missing ones are refused. So a config written
-> before this release makes the new service exit 1 on startup, and `Restart=on-failure` turns that
-> into a crash-loop:
->
-> ```text
-> remote_agents.config.ConfigError: limits has unknown or missing keys:
-> ['activity_poll_seconds']
-> ```
->
-> Add it to `~/.config/remote-agents/config.toml` under `[limits]` first — the shipped default is
-> in `config/remote-agents.example.toml`:
->
-> ```toml
-> activity_poll_seconds = 30
-> ```
->
-> It is deliberately required rather than defaulted, which is the same rule that rejects a typo'd
-> key: this file is small, exact and hand-edited, and a silently defaulted knob is one the owner
-> never learns they have. The cost is this upgrade step, and the error names the key.
-> Found by the acceptance run on 2026-08-11 rather than by any test, because every test builds its
-> own config and so can never be out of date with the code.
+> **`activity_poll_seconds` under `[limits]` is required, not defaulted.** `config.py` checks that
+> table against an exact key set, and refuses unknown keys and missing ones. It is the same rule
+> that rejects a typo'd key: this file is small, exact and hand-edited, and a silently defaulted
+> knob is one the owner never learns they have. The shipped value is in
+> `config/remote-agents.example.toml`, and the error names the key.
 >
 > **`activity_quiet_polls` is retired and needs no action.** It was required alongside
 > `activity_poll_seconds` until 2026-08-30, when the pane-digest watch it paced was removed. A
@@ -1544,9 +1513,8 @@ rather than folded into a blanket confirmation.
 > not exist, and the refusal of a file carrying a token or secret all land there too — as does a
 > file that is not valid UTF-8. Most name the setting at fault; the token refusal deliberately
 > names nothing, and reads only `TOML must not contain tokens or secrets`. `healthy` is `false`
-> for any of them. Naming the keys is the point: the fix above
-> is four lines of TOML, and a report that said only "the config is wrong" would send you back
-> here to work out which four.
+> for any of them. Naming the keys is the point: a report that said only "the config is wrong"
+> would send you back here to work out which one.
 
 The service sends unprompted messages when a managed agent stops working, one message per
 session per delivery pass, beside the live view rather than inside it. Two sources feed them and
@@ -1647,24 +1615,16 @@ succeeded completion; the spool's 240-character detail bound still applies. Neit
 is reported: OpenCode 1 has no event to read one from, and the OpenCode 2 handler subscribes to
 no limit event. A running OpenCode 2 server loads a reinstalled plugin by itself.
 
-`install-agent-hooks --provider cursor` adds one `stop` entry to the user-level
-`~/.cursor/hooks.json`, in Cursor's own shape (`{"version": 1, "hooks": {"stop": [{"command":
-…}]}}`), beside whatever entries are already there; `--remove` takes out only that entry and
-leaves the file. cursor-agent was measured reading that file, and its hook inheriting the
-session identifier, on 2026-10-09 (`docs/acceptance-2026-10-08-cursor-user-stop-hook.md`). Like
-Claude's hook it fires in every Cursor session on the host and spools nothing unless the
-environment carries the session identifier. It records a finished turn only when Cursor says the
-turn `completed`, and keeps no field of the payload — which carries the account's email address.
-Cursor reported nothing at all before that measurement; the sentence saying so stood for
-`opencode` too, and in both cases turned out to mean "nobody has looked" (DEC-076).
-
 `install-agent-hooks --provider grok` (0.80.0 and later) writes its own file,
 `~/.grok/hooks/remote-agents.json` (under `$GROK_HOME` when that is set), for Grok Build, which
-the `cursor-agent` alias runs once Cursor's channel switch repoints it. It registers
+the `cursor-agent` alias runs. It registers
 `SessionStart`, `UserPromptSubmit`, `Stop` and `StopCancelled`; the file is the installer's alone,
-and the installer refuses a symlink at the file, at `hooks/` or at the Grok root. The legacy Cursor
-entry above stays as it is, so both programs report while panes of both run. `doctor`'s
-`grok_hook` reports `missing`, `installed` or `unusable`. Install it before switching the aliases.
+and the installer refuses a symlink at the file, at `hooks/` or at the Grok root. `doctor`'s
+`grok_hook` reports `missing`, `installed` or `unusable`. Since 0.89.0 the same command, with or
+without `--remove`, also takes out the one `stop` entry an older release may have left in
+`~/.cursor/hooks.json`, once its work on Grok's own file has succeeded. It names the file when it
+changes it, and leaves every other entry alone. With `--settings` or `GROK_HOME` pointing
+elsewhere it does not touch that file.
 **Run it, and `doctor`, with `GROK_HOME` unset.** Managed panes never carry `GROK_HOME` (the pane
 environment is a fixed list, DEC-158), so managed Grok always reads `~/.grok`; a hook written under
 another `GROK_HOME` would never fire for them, and doctor would be checking that other file.
@@ -1679,7 +1639,6 @@ Install them once per host:
 uv run --locked remote-agents install-agent-hooks
 uv run --locked remote-agents install-agent-hooks --provider codex
 uv run --locked remote-agents install-agent-hooks --provider opencode
-uv run --locked remote-agents install-agent-hooks --provider cursor
 uv run --locked remote-agents install-agent-hooks --provider grok
 ```
 
@@ -1721,6 +1680,11 @@ uv run --locked remote-agents install-agent-hooks --provider grok
 > is recorded `failed` at 20 seconds, as before 0.68.0, and is promoted to `running` by the
 > repair pass after its first prompt. Agents read their hooks when a session starts, so sessions
 > already running pick the hook up only once they are relaunched.
+
+> **Upgrading to 0.89.0 or later: run the `grok` line if this host ever ran
+> `install-agent-hooks --provider cursor`.** That provider is gone, so the `stop` entry it wrote in
+> `~/.cursor/hooks.json` now fails (exit 2) each time the older Cursor program ends a turn. The
+> `grok` line takes the entry out. On a host without Grok, add `--remove`.
 
 `--remove` takes any of them back out. For opencode that deletes the generated plugin file as
 well as its entry, and it deletes only a file carrying this project's own generated-file marker:
@@ -1879,12 +1843,11 @@ rather than shown (DEC-031, DEC-126). If the store cannot be read, the event is 
 uv run --locked remote-agents install-agent-hooks --remove
 uv run --locked remote-agents install-agent-hooks --provider codex --remove
 uv run --locked remote-agents install-agent-hooks --provider opencode --remove
-uv run --locked remote-agents install-agent-hooks --provider cursor --remove
 uv run --locked remote-agents install-agent-hooks --provider grok --remove
 ```
 
 Use the first command for Claude (the default provider), the second for Codex, the third for
-OpenCode, and the last two for legacy Cursor and Grok Build; removal must name the same provider that installed the hooks. Each deletes only the
+OpenCode, and the last for Grok Build; removal must name the same provider that installed the hooks. Each deletes only the
 groups — for OpenCode, the one `plugin` entry — its installer wrote, and
 restores that provider settings file to its pre-install content **byte for byte** — the file's own
 indentation, separators and trailing newline are recovered from its original bytes rather than
@@ -2303,10 +2266,9 @@ Four facts that are easy to get wrong when a key appears not to work:
 - **The console takes these keys from every pane on its server.** A root binding is not
   scoped to our own panes; it is taken before any pane sees it, and then delivered to the
   console pane that owns the act.
-- **One exception is built in.** A curated provider that declares a function key it already
-  binds gets it passed through to its own pane. OpenCode is the only one — it binds `F2` to
-  `model_cycle_recent` — so `F2` at an OpenCode pane is the model switch, not Settings. Claude
-  Code, Codex and Cursor bind no function key.
+- **An agent that binds `F2` gets it behind the prefix.** OpenCode binds `F2` to
+  `model_cycle_recent`, and Grok Build binds `F2` too. At either pane, press the tmux prefix
+  (usually `Ctrl-b`), then `F2`. Claude Code and Codex bind no function key.
 - **`F2` is not forwarded to the pane you are in.** It always opens Settings in the projects
   pane and selects that pane. With an agent in the left slot it runs `console projects` first
   (F12's exchange), so the agent goes back to its own window. `,` and the palette in a
@@ -2331,7 +2293,7 @@ Four facts that are easy to get wrong when a key appears not to work:
 - **That covers the position you are in most often, and it is how BL-097 was closed.**
   While an agent is *displayed* in the left slot, `F10` is taken by the tmux **root** binding and
   forwarded: the active pane carries no console slot mark and no curated agent reserves `F10`
-  (only OpenCode reserves anything, and only `F2`), so the forwarding script's third branch
+  (OpenCode and Grok Build reserve `F2`, and nothing else is reserved), so the forwarding script's third branch
   delivers it **to the sessions pane** — exactly as if you had pressed it there, and that pane's
   quit is the console-aware one. The teardown's first step swaps the displayed agent back into
   its own window, so the agent survives a press made from inside it; if the verify that follows
@@ -2342,24 +2304,6 @@ Four facts that are easy to get wrong when a key appears not to work:
   asks nothing first — a global binding may not raise a modal (DEC-025, DEC-027), so the only
   question ever asked is the existing unsaved-work warning. Nothing is destroyed by it, no store
   is written, and one `remote-agents` restores the surface.
-
-### Upgrading from 0.41.0: what each old key became
-
-Spelled the way 0.41.0's own footer and hint rows drew them.
-
-| Was | Is now |
-|---|---|
-| `⌥i` Inspect output | `F3` |
-| `⌥d` the session detail | `F4` |
-| `⌥r` Rename | `F6` |
-| `⌥s` Stop and close | `F8` |
-| `⌥f` Force stop | `F9` |
-| `⌥a` Copy attach, `⌥c` Clean up, `⌥m` Claude Remote Control | no function key — the bare `a`, `c` and `m` on the sessions pane, and the command palette |
-| `prefix M-<key>`, the forwarding route from a displayed agent | nothing to press — the F-keys reach you there directly |
-| `^n` add project | `F7` |
-| `^s` sessions | no key — the command palette (`:` or `Ctrl+P`), entry "Sessions" |
-| `^o` resume | no key — the palette, entry "Resume" |
-| `^r` refresh, `^q` quit | still work, unchanged — but the footer now draws `F5` and `F10` for those acts, because one line cannot hold both spellings. Inside the console both quit keys close the whole console and the footer entry reads `close console` (see above) |
 
 ## Local terminal acceptance checklist
 
@@ -2525,12 +2469,12 @@ uv run --locked remote-agents
     the key before the agent sees it. The cost is that the console takes these keys from every
     pane on its server, which is what the fourth bullet of *The key row* is about.
 
-    **Then check the one pass-through.** Display an **OpenCode** session and press `F2` in it.
-    Confirm the model switch happens *in that pane* and that Settings does **not** open in the
-    projects pane: OpenCode declares `F2` (`model_cycle_recent`) on its own descriptor, and the
-    binding reads the pane's profile at press time and hands the key over. Press `F2` from any
-    other pane, or at a Claude Code, Codex or Cursor session, and confirm Settings opens in the
-    projects pane, with focus there — none of those three declares a function key.
+    **Then check the one pass-through.** Display an **OpenCode** session, press your tmux prefix
+    and then `F2` in it. Confirm the model switch happens *in that pane* and that Settings does
+    **not** open: OpenCode declares `F2` (`model_cycle_recent`) on its own descriptor, and the
+    prefix binding reads the pane's profile at press time and hands the key over. Then press `F2`
+    alone, from that pane and from any other, and confirm Settings opens in the projects pane,
+    with focus there.
 
 15. **The fold, and it is three presses rather than one.** With an agent displayed as in step
     3, press `Ctrl-b h` (or `h` under your own prefix). Confirm the sessions, limits and feed
@@ -2570,12 +2514,9 @@ uv run --locked remote-agents
 ## Terminal and service on one database
 
 The terminal and the service are separate processes writing one SQLite file — the **domain**
-store, `sessions.sqlite3`. Since the store split there is a second file beside it, `ui.sqlite3`,
-holding what the Telegram surface writes about itself; in steady state only `serve` opens that
-one, so nothing in this section is about it. One exception, during the single upgrade that
-creates it: whichever command runs first — `tui` and `pane` included — is what creates and
-migrates `ui.sqlite3`, because every one of them splits the surface tables out before opening
-the domain store. After that first run, `serve` is its only reader. Which tables are where, and why, is DEC-090. The terminal refuses
+store, `sessions.sqlite3`. A second file beside it, `ui.sqlite3`, holds what the Telegram surface
+writes about itself; only `serve` writes it in normal running, so nothing in this section is about it. Which
+tables are where, and why, is DEC-090. The terminal refuses
 any `database_path` outside the private state directory exactly as `serve` does, so sharing the
 store is not a configuration accident; two consequences of it must be understood before a second
 surface is used. The structure those processes share — the layers, which of them may depend on
@@ -2689,15 +2630,7 @@ remote-agents console close
 remote-agents
 ```
 
-From inside a console already running this version, `F10` is the same two seconds of work. Note
-the one-time asymmetry on the deploy that *ships* this: the panes in front of you are still the
-old build, so that console is closed from a shell holding the new binary rather than by pressing
-the key.
-
-On a host upgrading from the tab-model console the same commands apply, and the reason to run
-them is stronger: a left pane still running the combined dashboard, possibly with old linked
-windows attached, is *adopted* as the projects slot rather than rebuilt, because the composer
-cannot tell a surface it made from one an older version made.
+From inside the console, `F10` is the same two seconds of work.
 
 Managed sessions do not live in that session and survive it.
 
@@ -2837,15 +2770,14 @@ uv run --locked remote-agents tui
    `https://api2.cursor.sh` for the month's figures, stamping them `Cursor API`. It never
    changes or refreshes that token, and it sends at most one request a minute from each
    surface. `remote-agents doctor` reports it in its `cursor_limits_source` line. With the switch off, the `grok` row reads `Grok limits: off in Settings`.
-   After the switch to Grok Build nothing renews that login, so the reading lapses at the
-   token's own expiry; a token past it is not sent. From then on, while `cursor-agent` runs
-   Grok, the row comes from `cursor-agent usage --json`, Grok's own command with Grok's own
+   `cursor-agent` runs Grok Build and nothing renews that login, so the reading lapses at the
+   token's own expiry; a token past it is not sent. From then on the row comes from `cursor-agent usage --json`, Grok's own command with Grok's own
    login, stamped `Grok usage`: the month and its reset, with no `cursor`/`other` pool split.
    The service first runs `cursor-agent --version` (at most once a minute) and asks `usage`
    only when that prints `grok <version>`. Grok's CLI may renew its own login while it runs,
    as it does when you run it; the service never touches `~/.grok/auth.json` itself.
    A network or server fault on the Cursor read does not switch sources. A signed-out Grok
-   reads "sign in to grok": run `cursor-agent`, which after the switch signs Grok in.
+   reads "sign in to grok": run `cursor-agent`, which signs Grok in.
    The bot's `Plan limits` block on `/sessions` carries the same rows and the same facts, one
    window per line: bar, percent, `↻` countdown, pace words, and each agent's source and age.
    The pane must never collapse to
@@ -3053,15 +2985,13 @@ remote-agents onboard --install-daemon
 remote-agents doctor --json | python3 -m json.tool
 ```
 
-Rolling the *code* back is the upgrade path run at the earlier tag: re-run the installer with
-`REMOTE_AGENTS_VERSION` set to the tag you are returning to, then onboard again. **Rolling back below
-0.49.0: remove the agent hooks first, while 0.49.0 is still installed**
-(`remote-agents install-agent-hooks --remove` and `--provider codex --remove`), then roll back and
-re-install them with the older version. An older `--remove` does not know the `UserPromptSubmit`
-group, so it would stay behind. It would be harmless: the older hook records the event's name
-alone, which its drain discards, and never the prompt. Removing it first just leaves nothing
-behind. **Rolling back below 0.68.0: the same, for `SessionStart`.** Remove the hooks while 0.68.0
-is installed. Left behind, the older hook records that event's name and its drain discards it.
+Rolling the *code* back is the upgrade path run at the earlier tag, down to
+[the oldest supported one](#upgrading-dec-057): re-run the installer with
+`REMOTE_AGENTS_VERSION` set to the tag you are returning to, then onboard again. The database needs
+nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
+release that migrated. An older version refuses a config with a key it does not know, so delete
+the keys named below first.
+
 **Rolling back below 0.84.0**
 
 1. While 0.84.0 is running, finish and close managed OpenCode sessions. Allow the service
@@ -3084,44 +3014,8 @@ installed.** Run `remote-agents install-agent-hooks --provider opencode --remove
 opencode`. 0.80.0 recognises only its single-file entry
 (`remote-agents/activity-plugin.mjs` under `plugin`), so it cannot see or remove 0.81.0's package
 entry: installing over it adds a second entry, and its doctor reports the plugin missing. 0.80.0
-drives OpenCode 1 only. Session ids need nothing: they are ordinary `--session` values. Going
-below 0.80.0 from 0.81.0, remove the OpenCode plugin the same way first.
+drives OpenCode 1 only. Session ids need nothing: they are ordinary `--session` values.
 
-**Rolling back below 0.80.0: first switch the aliases back and remove the Grok hook, while 0.80.0
-is still installed.** Run `cursor-agent update --channel cursor`, stop or let finish every pane
-still running Grok Build, then `remote-agents install-agent-hooks --provider grok --remove`.
-An older release knows neither Grok's screens nor its exit keys, so it would type Cursor's
-`/quit` into a surviving Grok pane; and its `agent-event` has no `grok` provider, so the entry
-left behind would fail (exit 2) on every Grok hook event. 0.79.1 runs on the same database
-0.80.0 migrated (schema 29), so no restore is needed for the code rollback. Its `doctor` then
-reports the store as `database_unavailable` and `healthy: false`, and its kept-worktree,
-permission-failure and unbound-session counts read as unknown: 0.79.1 calls only schema 28
-current. That is expected after this rollback, not a reason to restore.
-
-**The live cutover, 2026-12-09.** Before: remote-agents 0.79.1; `cursor-agent` and `agent` ran
-Cursor 2026.12.04-3564be9; no `grok`. After: remote-agents 0.80.0 (`v0.80.0`, `0bd8b882`); `cursor-agent`,
-`agent` and `grok` run Grok Build 2.0.15 (the `cursor` shim is unchanged) (`f5c6f2a85b5a`, sha256 `20ffe0ce67642d8e…`), switched with
-`cursor-agent update --channel grok`. A backup taken just before the release is in
-`~/.local/state/remote-agents-cutover-2026-12-09`. Observed on the installed release: a legacy
-session launched, held on its trust dialog, and completed a turn; a Grok session did the same
-from the console and from Telegram, where a prompt sent mid-turn waited and went in 77 ms after
-the turn's completion; after `systemctl --user restart remote-agents` both panes kept their
-generation and each turn was credited to its own session only. Service and doctor healthy, Grok
-hook installed. **Rollback:** `cursor-agent update --channel cursor`; for the release too, the
-paragraph above, then `remote-agents upgrade --version v0.79.1`.
-**Rolling back below 0.55.0: delete `cursor_limits_source` and `resume_after_limit`
-from the `[limits]` table of `config.toml` first.** Either Settings switch writes its key there
-the first time it is used, and an older version refuses a config with a key it does not know,
-so `serve`, `tui` and `add-project` would all fail to start. A host that never touched either
-switch has neither key and needs nothing. **Rolling back to 0.58.0 or earlier: delete the `[rollover]`
-table first**, for the same reason. The auto-rollover Settings switch adds it on first use.
-**Rolling back to 0.64.1 or earlier: delete the `[restart]` table first** (`resume_interrupted`),
-for the same reason. The *Resume after restart* switch adds it on first use.
-**Rolling back to 0.65.8 or earlier: delete `early_reset_notice` from `[limits]` first**, for the
-same reason. The *Early limits reset notice* choice adds it on first use. Messages sent before
-the rollback stop deleting themselves; remove those by hand. The database needs nothing either: an older version
-opens it, and its `doctor` reports `database_ready` false, as after any release that migrated.
-**Rolling back below 0.71.0: delete `mark_at` from `[rollover]` first**, for the same reason as the keys above. **And let every note rollover end first** (or cancel it while it waits for its note): an older version reads a `note` row as a workflow rollover, so a requested one could be answered by a plan's handoff and one past it is never carried on. Its `rollovers.kind` column stays, and an older version ignores it. A note folder left behind, `.remote-agents-note-<id>/`, is git-ignored; delete it by hand.
 **0.88.0 caps OpenCode's shared server (DEC-182), and the unit change needs onboarding.** Every
 5 s the service moves `opencode serve --service` and the commands it runs into
 `ra-opencode-shared-<pid>.scope` (12 GiB, no swap): past the cap the kernel kills the biggest
@@ -3138,16 +3032,7 @@ finish first: one left open is never carried on.
 **Rolling back below 0.86.0 also turns OpenCode rollover off.** 0.85.1 names no OpenCode adopt template, so an
 OpenCode session's `ready` is never acted on and a requested OpenCode rollover fails `not-rollable`. Let an open
 OpenCode rollover finish first: one left open is never carried on.
-**Rolling back below 0.65.0 also turns Codex rollover off.** 0.64.1 rolls over Claude sessions only and has no
-`remote-agents session-id`, so a Codex session's handoff writer writes nothing there. Let an open Codex
-rollover finish first: one left open is never carried on. A requested one fails `not-rollable`.
-One whose handoff was ready launches a Codex successor, offers it the Claude `/` adopt form,
-which is refused before anything is typed, fails `not-typed`, and leaves that successor idle. One further along is not
-typed to again, except once you answer a trust question it was still waiting on, and it ends
-failed with its predecessor still running; the notice names why, most often
-`adoption-timeout`. One whose successor had already accepted stops its predecessor as it would
-have. A stop already sent is never sent again: the rollover completes if the predecessor
-stopped, or ends `stop-unconfirmed` for you to stop it.
+
 Do not remove a
 managed tmux session until its ownership and output have been inspected.
 

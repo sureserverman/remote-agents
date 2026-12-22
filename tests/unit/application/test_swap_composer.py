@@ -247,6 +247,18 @@ async def test_a_session_with_no_pane_of_its_own_is_not_shown_and_does_not_raise
     assert console.swaps == []
 
 
+async def test_a_session_with_no_pane_is_refused_with_its_reason_and_what_to_do() -> None:
+    """The row was clicked, so silence is the one wrong answer. The commonest cause is a
+    session that ended between the listing and the click, and no command repairs that."""
+    console = RecordingConsole((_slot("%0"), _feed("%5")))
+
+    assert await composer(console).show(_A) == (
+        "This session has no pane the console can show. If it is still listed in a moment, "
+        "stop it and resume it."
+    )
+    assert console.swaps == []
+
+
 async def test_a_hand_split_beside_the_parked_surface_no_longer_stops_the_exchange() -> None:
     """Two unmarked panes in the shown agent's window, and the surface is still exactly one.
 

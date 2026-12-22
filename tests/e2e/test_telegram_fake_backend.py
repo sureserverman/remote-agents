@@ -3191,8 +3191,9 @@ async def test_relay_queue_then_finished_sends(tmp_path) -> None:
     `PromptRelay`, the SQLite queue in the UI store, and the service's retry pass. The fake
     terminal answers BUSY once and then SENT, which is what a real pane does across a turn.
     """
+    from fake_tmux import FakeTerminal
+
     from remote_agents.adapters.sqlite.queued_prompt_store import SQLiteQueuedPromptStore
-    from remote_agents.adapters.tmux.fake import FakeTerminal
     from remote_agents.application.prompt_relay import PromptRelay
     from remote_agents.composition.service import _retry_waiting_messages
     from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptReason
@@ -3612,9 +3613,10 @@ async def test_fresh_reopens_the_confirmed_pair_after_interruption(tmp_path, int
     import asyncio
     from unittest.mock import AsyncMock
 
+    from fake_tmux import FakeTerminal
+
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-    from remote_agents.adapters.tmux.fake import FakeTerminal
     from remote_agents.application.commands import LaunchCommand
     from remote_agents.application.services import SessionService
 

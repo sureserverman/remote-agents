@@ -1,9 +1,8 @@
-"""Which CLI generation a live `cursor-agent` pane runs, read from the process itself.
+"""Whether a live `cursor-agent` pane runs Grok Build, read from the process itself.
 
-The shapes are the ones measured on 2026-12-07 (Stage 2 premise worksheet): a legacy Cursor
-pane is a non-dumpable node process whose `environ` and `exe` are root-owned, and whose
-cmdline names `…/cursor-agent/versions/<build>/index.js`. A Grok pane's argv[0] is the alias
-name, so only its executable can say what it is: `/proc/<pid>/exe --version`.
+Measured on 2026-12-07 (Stage 2 premise worksheet): a Grok pane's argv[0] is the alias name, so
+only its executable can say what it is: `/proc/<pid>/exe --version`. Anything else is
+unverified, and gets no keys (DEC-177).
 """
 
 from __future__ import annotations
@@ -14,11 +13,11 @@ from pathlib import Path
 
 import pytest
 
-from remote_agents.adapters.agents.cursor.generation import CURSOR as CURSOR_PROGRAM
 from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.agents.cursor.generation import read_process_generation
 
-_LEGACY_CMDLINE = (
+#: A pane of the program the alias ran before Grok: a node process whose `exe` is root-owned.
+_OTHER_CMDLINE = (
     "/home/owner/.local/bin/cursor-agent",
     "--disable-sigusr1",
     "--use-system-ca",
@@ -43,11 +42,11 @@ def _program(tmp_path: Path, name: str, body: str) -> Path:
     return program
 
 
-def test_a_legacy_cursor_pane_reads_as_cursor_from_its_cmdline_alone(tmp_path) -> None:
-    # No exe link at all: the real one is root-owned, so the reader must not need it.
-    _process(tmp_path / "proc", 41, _LEGACY_CMDLINE, exe=None)
+def test_a_pane_of_the_program_before_grok_is_unverified(tmp_path) -> None:
+    # No exe link: the real one is root-owned, and nothing may be read off its cmdline.
+    _process(tmp_path / "proc", 41, _OTHER_CMDLINE, exe=None)
 
-    assert read_process_generation(41, proc=tmp_path / "proc") == CURSOR_PROGRAM
+    assert read_process_generation(41, proc=tmp_path / "proc") is None
 
 
 def test_a_grok_pane_reads_as_grok_from_its_executable(tmp_path) -> None:
@@ -88,13 +87,6 @@ def test_an_executable_that_hangs_is_unverified_within_the_bound(tmp_path) -> No
     _process(tmp_path / "proc", 47, ("cursor-agent",), exe=stuck)
 
     assert read_process_generation(47, proc=tmp_path / "proc", timeout=0.5) is None
-
-
-def test_an_index_js_outside_cursor_versions_is_not_legacy_evidence(tmp_path) -> None:
-    other = _program(tmp_path, "node", 'echo "v22.11.0"')
-    _process(tmp_path / "proc", 48, ("node", "/srv/app/index.js"), exe=other)
-
-    assert read_process_generation(48, proc=tmp_path / "proc") is None
 
 
 @pytest.mark.parametrize("pid", [0, -1])

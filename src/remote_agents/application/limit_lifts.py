@@ -25,7 +25,7 @@ evidence, and the gate review of 2026-09-29 is why "positive" is the word:
 - **A reading must be taken more than a minute after the stop**, past the readers' memo.
 - **A stop whose window is unknown never lifts from a reading**, only on a published schedule:
   "nothing is full" is exactly the condition that left it unnamed. Nor does a named window with no
-  published reset (Cursor's month as its screen names it), which has no period to roll past.
+  published reset (a month a screen names without its end), which has no period to roll past.
 - **A live reading is the one exception to the first rule** (`AgentLimits.live`, DEC-118, which
   supersedes DEC-110 in part). Cursor's month and Claude's usage-API windows are asked of the
   provider's server when they are read, so their figures are as new as their stamp, and a stop's

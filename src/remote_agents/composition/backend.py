@@ -223,8 +223,8 @@ def _binding_requester(
 
 
 def generation_binder(connection, terminal, programs) -> GenerationBinder:
-    """Bind each session of a profile that runs several programs to the program its live pane
-    runs (Stage 2), by the verticals' declarations (`programs`, BL-154).
+    """Bind each session of a profile that declares a program to the program its live pane was
+    read to run (Stage 2), by the verticals' declarations (`ProviderDescriptor.program`).
 
     One per composition that launches or reconciles. Each keeps its own memory of which panes
     read as unverified; the binding itself is in the shared domain store.

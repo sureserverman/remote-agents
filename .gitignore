@@ -25,3 +25,6 @@ plans/
 # test fixtures are committed data, not local plan scratch
 !**/tests/fixtures/**/plans/
 build/
+
+# Images pasted into a Codex session
+.codex-attachments

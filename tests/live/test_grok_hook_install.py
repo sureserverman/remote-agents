@@ -31,13 +31,12 @@ def test_native_inspector_discovers_one_owned_hook_alongside_foreign_configs(tmp
     env = {"HOME": str(home), "PATH": os.defpath, "LANG": "C.UTF-8"}
     if override:
         env["GROK_HOME"] = str(tmp_path / "alternate grok home")
-    for provider in ("cursor", "claude", "grok"):
+    for provider in ("claude", "grok"):
         path = default_settings_path(home, provider=provider, environment=env)
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         install_agent_hooks(path, provider=provider)
-    legacy = default_settings_path(home, provider="cursor")
     claude = default_settings_path(home, provider="claude")
-    before = [p.read_bytes() for p in (legacy, claude)]
+    before = claude.read_bytes()
     native = default_settings_path(home, provider="grok", environment=env)
     expected = agent_event_command(Path(sys.executable), provider="grok")
 
@@ -67,4 +66,4 @@ def test_native_inspector_discovers_one_owned_hook_alongside_foreign_configs(tmp
     assert any(h.get("vendor") == "claude" for h in hooks)
     remove_agent_hooks(native, provider="grok")
     assert all(h["target"] != expected for h in entries())
-    assert [p.read_bytes() for p in (legacy, claude)] == before
+    assert claude.read_bytes() == before

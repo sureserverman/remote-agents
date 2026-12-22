@@ -78,7 +78,7 @@ find `uv`, verify it, and sequence what follows, not to install anything differe
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.88.1"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.89.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -130,10 +130,9 @@ It finds the newest release tag, installs it, and re-runs onboarding with the ne
 re-registers the daemon and **restarts the running service** — and proves it, printing
 `restarted: pid A -> B`. If it cannot show a new process it says so, names the command to run
 (`systemctl --user restart remote-agents.service`, or `launchctl kickstart -k …` on macOS), and
-exits non-zero; there is no restart to remember by hand. The one exception is a rollback to a
-tag before 0.48.0, whose own onboarding does not restart: `upgrade` says so and names the command. A service that was stopped is started,
+exits non-zero; there is no restart to remember by hand. A service that was stopped is started,
 not restarted. Managed agent sessions keep running across it. `--version vX.Y.Z` names a tag
-explicitly, which is also how you roll back off a bad release.
+explicitly, which is also how you roll back off a bad release, to 0.80.0 at the oldest.
 
 **Re-run the OpenCode plugin installer after upgrading**: `remote-agents install-agent-hooks
 --provider opencode`, then check the `opencode_plugin` line from `remote-agents doctor --json`.
@@ -380,7 +379,7 @@ forced, and both surfaces use the same words for them. Apart from Send message, 
 types nothing into a pane: no keystrokes, no shell commands, and no approval responses.
 
 **Send message** (DEC-099) sits on a running session's screen when its agent has a composer
-the project can read — Claude, Codex, OpenCode and Cursor Agent today. Type the message when it asks,
+the project can read — Claude, Codex, OpenCode and Grok today. Type the message when it asks,
 and the bot answers with one of four outcomes. *Sent* means the agent was idle, the text showed
 in its input, and `Enter` cleared it. *Queued* means the agent was working or asking a question:
 the message waits, one per session with a newer one replacing it, and is typed in after that
@@ -394,7 +393,7 @@ a dialog and never presses `Enter` on one. A message starting with `!` is refuse
 Claude and Codex would run it as a shell command. A `/` command is sent only to an agent whose
 command menu the project can read (Claude). An agent with no "finished" event refuses a busy
 send rather than queueing it, because nothing would ever deliver it; Claude, Codex, OpenCode and
-Cursor Agent each have one once their hooks are installed (Cursor's since 2026-10-09).
+Grok each have one once their hooks are installed.
 
 **OpenCode 2 adds a provider queue and an interrupt.** Its session screen lists the provider's
 own queued items separately from the local deferred message and offers **Interrupt** before the
@@ -432,8 +431,8 @@ finished, it hit a usage limit, one reply hit its output length limit, or it is 
 answer. Those are the kinds a provider can report about a session. The service's own messages —
 a scheduled run, a failed rollover, a provider resetting its limits early — are separate, and the
 operator runbook's *What each notification means* lists them. `claude`, `codex`, `opencode` and
-`cursor-agent` each report for themselves. Cursor Agent joined on 2026-10-09 and reports one of
-the four, through its `stop` hook: it has finished. OpenCode joined
+`cursor-agent` each report for themselves. Grok, which `cursor-agent` runs, reports one of
+the four, through its `Stop` hook: it has finished. OpenCode joined
 on 2026-09-06 through a generated plugin rather than a hook command. OpenCode 1 reports two of
 the four — it has finished, and it is waiting for an answer — and its completion carries no
 closing sentence, permanently, because its `session.idle` event has one field, its own session
@@ -506,12 +505,11 @@ since 0.84.1 by the owner's decision (DEC-164), before its disposable-host check
 client: route disablement and client revocation are separate actions, each on its own press. Re-run
 `remote-agents install-agent-hooks --provider opencode` after upgrading and check the
 `opencode_plugin` line from `remote-agents doctor --json`.
-Cursor Agent installs a `stop` entry into its user-level `~/.cursor/hooks.json` with
-`remote-agents install-agent-hooks --provider cursor`, beside any hooks already there; `--remove`
-takes out only that entry. It reports a finished turn, which is what lets the prompt relay queue a
-message for a busy Cursor session, and nothing else: no closing sentence, no approvals, and no
-limits (its limit screen is still read off the pane). The hook's payload carries the account's
-email address, and the hook keeps none of it.
+Grok's hooks go into a file of their own, `~/.grok/hooks/remote-agents.json`, with
+`remote-agents install-agent-hooks --provider grok`; `--remove` takes them out. They report a
+finished turn, which is what lets the prompt relay queue a message for a busy Grok session, and
+nothing else: no closing sentence, no approvals and no limits. The prompt, the
+answer and the transcript path never leave the hook.
 
 Two things the service says unprompted are not about a live session. One is a scheduled run
 that did not start (see **Scheduled sessions**, DEC-114). The other: when a provider clears a
@@ -611,8 +609,9 @@ an agent displayed in it at the time would go with it.
 **F11 is unbound on purpose.** It is the full-screen toggle in almost every emulator, and a
 binding of ours would be a key you lose without being able to tell which side took it.
 
-**OpenCode model selection.** F2 opens Settings in the left pane. With OpenCode focused,
-press the configured tmux prefix (usually Ctrl+B), then F2 to cycle its model.
+**An agent's own F2.** F2 opens Settings in the left pane. OpenCode and Grok Build bind F2
+themselves. With either focused, press the configured tmux prefix (usually Ctrl+B), then F2. In
+OpenCode that cycles the model.
 
 **F3 or prefix then lowercase h** hides Sessions, Limits and Feed together. Press either
 shortcut again to restore them.
@@ -702,8 +701,7 @@ you are on shows without leaving it, F7 adds a project, F10 quits — inside a c
 closing the console rather than this one pane, which is what the bar (or, in `remote-agents tui`,
 the footer) says — and F1 opens
 a panel naming every key. Sessions and Resume have no key of their own: they are entries in the command
-palette, which `:` and `Ctrl+P` both open. The whole row is *The function-key row* above, with
-what each of 0.41.0's keys became beneath it.
+palette, which `:` and `Ctrl+P` both open. The whole row is *The function-key row* above.
 
 The footer, F1's panel and the palette list only the keys that do something where you are, and
 they are one answer rather than three: each asks the position the same question. Refresh
@@ -975,8 +973,7 @@ consent. The service types only its two fixed sentences, never the note's words.
 All four hosts need a compatible staged-planning writer. Cross-project destinations require a
 reader advertising protocol v2; existing sessions keep the capability advertised at launch.
 The reader still supports v1 and rejects the retired protocol identity. Grok Build, behind
-`cursor-agent`, rolls over with staged-planning's Grok host; legacy Cursor has no supported
-rollover writer, and a `cursor-agent` session whose program was never verified does not roll
+`cursor-agent`, rolls over with staged-planning's Grok host; a `cursor-agent` session whose program was never verified does not roll
 over. A fresh Codex conversation without an independent managed
 conversation binding remains unsupervised, including its first cross-repo writer call; the
 service never falls back to the shared daemon's starter identity.
@@ -1024,9 +1021,9 @@ A project's own list replaces the default for that project only. Absolute paths,
 anything naming git's state or a secret (`.git`, `.env`, `.env.*`, `.envrc`, `.netrc`, `.npmrc`,
 `.pypirc`, `*.pem`, `.venv`) are refused when the file is loaded, and a symlinked file is never
 copied. Nothing is trusted on the agent's behalf (DEC-016): Codex and Claude inherit the main
-repository's folder trust in its worktree, while **Cursor asks again** — answer its
-*Workspace Trust Required* once, as for any new folder — the bot's trust row, or the dialog in
-the agent's own pane in the terminal.
+repository's folder trust in its worktree. **Grok has not been measured there**: if it asks,
+answer it once, as for any new folder — the bot's trust row, or the dialog in the agent's own
+pane in the terminal.
 
 **When it goes away.** The bot's service looks every minute and removes a worktree, and its
 branch, only when all of these hold:
@@ -1113,7 +1110,7 @@ already exists.
 
 ## Curated profiles and recovery
 
-This host enables only five fixed interactive profiles. Their installed versions are
+This host enables only four fixed interactive profiles. Their installed versions are
 operator-managed and reported for diagnosis, not used as a launch gate. Check the current
 machine's non-secret profile record with:
 

@@ -4,7 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from remote_agents.config import ConfigError, load_config, load_secrets
+from remote_agents.config import (
+    ConfigError,
+    load_config,
+    load_secrets,
+    read_codex_permissions,
+)
 
 
 def _read_cursor_source(path: Path) -> str:
@@ -1454,14 +1459,12 @@ def test_codex_permission_defaults_load_all_closed_values(tmp_path, value):
     path = write_config(
         tmp_path, example(tmp_path) + f'\n[codex]\ndefault_permissions = "{value}"\n'
     )
-    assert load_config(path).codex_default_permissions == value
+    load_config(path)
+    assert read_codex_permissions(path) == value
 
 
 def test_codex_permission_default_is_approve_for_me_when_absent(tmp_path):
-    assert (
-        load_config(write_config(tmp_path, example(tmp_path))).codex_default_permissions
-        == "approve_for_me"
-    )
+    assert read_codex_permissions(write_config(tmp_path, example(tmp_path))) == "approve_for_me"
 
 
 @pytest.mark.parametrize("value", ['"invented"', "true", "123"])
@@ -1618,10 +1621,7 @@ def test_a_waiting_writer_keeps_the_target_it_locked(tmp_path, monkeypatch):
 
 
 def test_codex_permission_configuration_uses_plain_strings(tmp_path):
-    from remote_agents.config import read_codex_permissions
-
     path = write_config(tmp_path, example(tmp_path))
-    assert type(load_config(path).codex_default_permissions) is str
     assert type(read_codex_permissions(path)) is str
 
 

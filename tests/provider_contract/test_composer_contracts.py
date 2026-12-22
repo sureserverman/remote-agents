@@ -16,17 +16,18 @@ from kit import drive_or_skip
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.tmux.composer import PaneState, classify
 
-_PANES = Path(__file__).resolve().parents[1] / "fixtures" / "panes"
-_DIRECTORY = {
-    "claude": "claude",
-    "codex": "codex",
-    "opencode": "opencode",
-    "cursor-agent": "cursor",
+_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+#: Each agent's captures by name; Grok Build's are kept apart, signed in at 100 columns.
+_CAPTURES = {
+    "claude": "panes/claude/{}.txt",
+    "codex": "panes/codex/{}.txt",
+    "opencode": "panes/opencode/{}.txt",
+    "cursor-agent": "grok_migration/signed_in_{}_100.txt",
 }
 
 
 def _screen(profile: str, name: str) -> str:
-    return (_PANES / _DIRECTORY[profile] / f"{name}.txt").read_text(encoding="utf-8")
+    return (_FIXTURES / _CAPTURES[profile].format(name)).read_text(encoding="utf-8")
 
 
 def test_a_declared_composer_reads_its_own_idle_and_busy_screens(descriptor) -> None:
@@ -42,5 +43,5 @@ def test_a_declared_composer_reads_no_other_agent_s_idle_screen_as_idle(descript
     profile = str(descriptor.profile_id)
 
     for other in (str(one.profile_id) for one in provider_descriptors()):
-        if other != profile and other in _DIRECTORY:
+        if other != profile and other in _CAPTURES:
             assert classify(_screen(other, "idle"), descriptor) is not PaneState.IDLE, other

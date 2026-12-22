@@ -1985,7 +1985,7 @@ async def test_R11_a_retry_launches_under_a_key_of_its_own(rig: Rig) -> None:
 
 CURSOR = ProfileId("cursor-agent")
 GROK = CliGeneration("grok")
-CURSOR_PROGRAM = CliGeneration("cursor")
+ANOTHER_PROGRAM = CliGeneration("cursor")
 
 
 def _program_rig(rig: Rig, predecessor, successor=None) -> Rig:
@@ -2006,16 +2006,13 @@ async def test_a_session_running_grok_rolls_over_typed_grok_s_own_line(rig: Rig)
 
     (command,) = rig.launches
     assert command.profile_id == CURSOR
-    assert rig.sends == [
-        (rig.successor, adopt_templates()["cursor-agent@grok"].format(handoff_id=HANDOFF))
-    ]
+    assert rig.sends == [(rig.successor, adopt_templates()[CURSOR].format(handoff_id=HANDOFF))]
     assert (await rig.rollover()).state is RolloverState.ADOPTING
 
 
-@pytest.mark.parametrize("program", [CURSOR_PROGRAM, None], ids=["legacy-cursor", "unverified"])
+@pytest.mark.parametrize("program", [ANOTHER_PROGRAM, None], ids=["another-program", "unverified"])
 async def test_a_session_not_running_grok_never_rolls_over(rig: Rig, program) -> None:
-    """The profile alone decides nothing: legacy Cursor writes no handoff, and an unverified
-    pane is typed nothing at all."""
+    """The profile alone decides nothing: a pane not verified to run Grok is typed nothing."""
     _program_rig(rig, program, GROK).ready()
 
     await rig.run(passes=3)
@@ -2024,7 +2021,7 @@ async def test_a_session_not_running_grok_never_rolls_over(rig: Rig, program) ->
     assert not rig.store._select("1 = 1", ())
 
 
-@pytest.mark.parametrize("program", [CURSOR_PROGRAM, None], ids=["legacy-cursor", "unverified"])
+@pytest.mark.parametrize("program", [ANOTHER_PROGRAM, None], ids=["another-program", "unverified"])
 async def test_a_successor_that_does_not_run_grok_is_typed_nothing(rig: Rig, program) -> None:
     """A Grok predecessor's successor must itself be read as Grok before its line is typed."""
     _program_rig(rig, GROK, program).ready()

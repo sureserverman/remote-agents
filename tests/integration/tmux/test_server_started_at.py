@@ -89,7 +89,7 @@ async def test_a_socket_that_never_existed_has_no_server(tmp_path: Path) -> None
 
 
 async def test_the_fake_terminal_answers_what_it_is_told() -> None:
-    from remote_agents.adapters.tmux.fake import FakeTerminal
+    from fake_tmux import FakeTerminal
 
     terminal = FakeTerminal()
     assert await terminal.server_started_at() is not None

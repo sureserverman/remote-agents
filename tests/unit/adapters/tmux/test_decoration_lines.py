@@ -21,7 +21,7 @@ from remote_agents.adapters.tmux.composer import classify, composer_draft, unsty
 _PANES = Path(__file__).resolve().parents[3] / "fixtures" / "panes"
 
 #: The fixture directory is named for the agent; the descriptor for its profile.
-_PROFILE = {"codex": "codex", "opencode": "opencode", "cursor": "cursor-agent"}
+_PROFILE = {"codex": "codex", "opencode": "opencode"}
 
 #: The capture names whose reading is pinned by `test_composer.py` (their name says it).
 _STATES = ("idle", "composed", "busy", "dialog")
@@ -31,7 +31,6 @@ _STATES = ("idle", "composed", "busy", "dialog")
 _BOTTOM_ROWS = 8
 
 _RULE = "─" * 80
-_BAND = "▄" * 80
 
 
 def _descriptor(profile: str):
@@ -72,13 +71,11 @@ def test_a_rule_anywhere_near_the_composer_changes_no_reading(agent: str, path: 
     descriptor = _descriptor(_PROFILE[agent])
     screen = path.read_text(encoding="utf-8")
     expected = _reading(screen, descriptor)
-    lines = [_RULE, _BAND] if agent == "cursor" else [_RULE]
 
-    for line in lines:
-        for index in range(_BOTTOM_ROWS + 1):
-            assert _reading(_with_line(screen, index, line), descriptor) == expected, (
-                f"{line[:3]} inserted at bottom row {index}"
-            )
+    for index in range(_BOTTOM_ROWS + 1):
+        assert _reading(_with_line(screen, index, _RULE), descriptor) == expected, (
+            f"a rule inserted at bottom row {index}"
+        )
 
 
 def test_a_line_holding_a_rule_and_text_is_kept() -> None:
@@ -186,7 +183,6 @@ def test_a_styled_codex_pane_with_coloured_rules_and_a_dim_placeholder_is_idle()
     ("agent", "name", "head", "line"),
     [
         ("codex", "composed_0174_wrapped", "› first line of a draft\n", "  ──────────"),
-        ("cursor", "composed", None, "    ▄▄▄▄▄▄▄▄"),
     ],
 )
 def test_a_typed_rule_line_stays_in_the_draft(agent, name, head, line) -> None:

@@ -1,8 +1,7 @@
-"""Generation-aware terminal controls for `cursor-agent` panes (Stage 2, Task 2.2).
+"""Grok Build's terminal controls for `cursor-agent` panes (Stage 2, Task 2.2).
 
-Each pane is read and typed into with the controls of the program it was verified to run
-(Task 2.1): legacy Cursor's, or Grok Build's, keyed `cursor-agent@grok`. A pane whose program
-is unverified gets none: no prompt, no stop keys, no trust answer.
+A pane is read and typed into only once it was verified to run Grok (Task 2.1, DEC-177). An
+unverified pane gets nothing: no prompt, no stop keys, no trust answer.
 
 Every capture replayed here was measured on a real pane (`tests/fixtures/grok_migration/`,
 Stage 1 Task 1.1 and the wrapped drafts of 2026-12-07). The expected state of each comes from
@@ -18,7 +17,6 @@ from pathlib import Path
 
 import pytest
 
-from remote_agents.adapters.agents.cursor.generation import CURSOR as CURSOR_PROGRAM
 from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.agents.registry import (
     profile_composers,
@@ -50,8 +48,7 @@ from remote_agents.ports.terminal import (
 from .test_send_prompt import PromptPane
 
 _FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "grok_migration"
-_GROK = "cursor-agent@grok"
-_CURSOR = "cursor-agent"
+_GROK = "cursor-agent"
 _PROFILE = ProfileId("cursor-agent")
 
 
@@ -75,14 +72,6 @@ _GROK_STATES = {
     "plan_approval": PaneState.DIALOG,  # withhold while the plan card holds the keyboard
     "connection_retry": PaneState.BUSY,  # offline turns retry while busy
 }
-_CURSOR_STATES = {
-    "trust": {"normal": PaneState.DIALOG, "narrow": PaneState.UNKNOWN},
-    "idle": PaneState.IDLE,
-    "draft": PaneState.COMPOSING,
-    "busy": PaneState.BUSY,
-    "permission": PaneState.DIALOG,
-    "quoted_prompt": PaneState.IDLE,
-}
 
 
 def _rows(generation: str) -> list[tuple[str, str, str]]:
@@ -105,26 +94,8 @@ def test_every_grok_capture_reads_as_its_recorded_action(width, case, name) -> N
     assert classify(_capture(name), profile_composers()[_GROK]) is _GROK_STATES[case]
 
 
-@pytest.mark.parametrize(("width", "case", "name"), _rows("cursor"))
-def test_every_legacy_capture_still_reads_as_before(width, case, name) -> None:
-    expected = _CURSOR_STATES.get(case)
-    if expected is None:
-        pytest.skip(f"{case}: recorded without a classifier state")
-    expected = expected[width] if isinstance(expected, dict) else expected
-    assert classify(_capture(name), profile_composers()[_CURSOR]) is expected
-
-
-@pytest.mark.parametrize("name", ["signed_in_idle_100.txt", "trust_100.txt"])
-def test_the_legacy_controls_never_read_a_grok_screen_as_idle_or_answerable(name) -> None:
-    capture = _capture(name)
-    assert classify(capture, profile_composers()[_CURSOR]) is not PaneState.IDLE
-    assert classify_trust_capture(capture, profile_trust_dialogs()[_CURSOR]) is not (
-        TrustState.AWAITING
-    )
-
-
 @pytest.mark.parametrize("name", ["current_idle_100.txt", "current_trust_100.txt"])
-def test_the_grok_controls_never_read_a_legacy_screen_as_idle_or_answerable(name) -> None:
+def test_the_grok_controls_never_read_another_program_s_screen_as_idle_or_answerable(name) -> None:
     capture = _capture(name)
     assert classify(capture, profile_composers()[_GROK]) is not PaneState.IDLE
     assert classify_trust_capture(capture, profile_trust_dialogs()[_GROK]) is not (
@@ -232,7 +203,7 @@ def test_no_trust_key_is_planned_off_a_screen_that_is_not_asking() -> None:
     assert plan_trust_keys(_capture("signed_in_idle_100.txt"), dialog) is None
 
 
-# --- terminal: each pane gets its own generation's controls -------------------------------
+# --- terminal: only a verified pane gets a key --------------------------------------------
 
 _WAITS = TerminalWaits(
     prompt_settle=0.0, trust_answer=0.0, trust_cursor=0.0, trust_hold=0.0, interrupt=0.0
@@ -248,8 +219,8 @@ def _terminal(pane: PromptPane, generation: CliGeneration | None, composers=None
         "/usr/bin/cursor-agent",
         ("/usr/bin/cursor-agent",),
         {},
-        "Cursor",
-        graceful_keys=("/quit", "Enter", "Enter"),
+        "Grok Build",
+        graceful_keys=("C-d", "C-d"),
     )
     return TmuxTerminal(
         TmuxGateway("remote-agents-test-grok-controls", pane),
@@ -325,14 +296,6 @@ def test_a_grok_pane_that_is_not_idle_gets_no_stop_key(name, detail) -> None:
         assert observation.detail == detail
 
 
-def test_a_legacy_pane_still_stops_with_its_own_keys() -> None:
-    pane = _pane("current_idle_100.txt")
-
-    asyncio.run(_terminal(pane, CURSOR_PROGRAM).graceful_stop(pane.session_id, _PROFILE))
-
-    assert pane.keys == ["/quit", "Enter", "Enter"]
-
-
 @pytest.mark.parametrize("name", ["signed_in_idle_100.txt", "current_idle_100.txt"])
 def test_an_unverified_pane_gets_no_key_from_any_control(name) -> None:
     pane = _pane(name)
@@ -352,8 +315,8 @@ def test_an_unverified_pane_gets_no_key_from_any_control(name) -> None:
 
 
 def test_a_bound_program_without_declared_screens_gets_no_stop_key() -> None:
-    """A Grok binding whose `cursor-agent@grok` screens are missing must not fall back to an
-    unguarded stop (Stage 2 review, pass A: `/quit Enter Enter` reached a busy Grok pane)."""
+    """A Grok binding whose declared screens are missing must not fall back to an unguarded
+    stop (Stage 2 review, pass A: `/quit Enter Enter` reached a busy Grok pane)."""
     pane = _pane("signed_in_busy_100.txt")
     composers = {k: v for k, v in profile_composers().items() if k != _GROK}
 
@@ -365,22 +328,18 @@ def test_a_bound_program_without_declared_screens_gets_no_stop_key() -> None:
     assert stop.detail == GENERATION_UNVERIFIED
 
 
-@pytest.mark.parametrize(
-    ("generation", "name"),
-    [
-        (CURSOR_PROGRAM, "signed_in_idle_100.txt"),
-        (CURSOR_PROGRAM, "signed_in_idle_50.txt"),
-        (GROK_PROGRAM, "current_idle_100.txt"),
-    ],
-)
-def test_a_stop_onto_the_other_programs_screen_types_nothing(generation, name) -> None:
-    """Bound one way, showing the other program: neither's exit keys go in (pass A, item 4)."""
-    pane = _pane(name)
+@pytest.mark.parametrize("generation", [CliGeneration("cursor"), CliGeneration("vim")])
+def test_a_pane_bound_to_another_program_gets_no_key(generation) -> None:
+    """A reading the profile does not declare is no licence, even over Grok's idle screen."""
+    pane = _pane("signed_in_idle_100.txt")
+    terminal = _terminal(pane, generation)
 
-    stop = asyncio.run(_terminal(pane, generation).graceful_stop(pane.session_id, _PROFILE))
+    stop = asyncio.run(terminal.graceful_stop(pane.session_id, _PROFILE))
+    prompt = asyncio.run(terminal.send_prompt(pane.session_id, "hello"))
 
-    assert pane.keys == []
-    assert stop.detail == GENERATION_UNVERIFIED
+    assert pane.typed == []
+    assert stop.detail == GENERATION_UNVERIFIED and stop.live
+    assert prompt.reason is PromptReason.GENERATION_UNVERIFIED
 
 
 def test_a_grok_trust_answer_presses_y_onto_its_own_dialog_only() -> None:
@@ -390,16 +349,6 @@ def test_a_grok_trust_answer_presses_y_onto_its_own_dialog_only() -> None:
 
     assert pane.keys == ["y"]
     assert answer.pressed
-
-
-def test_a_legacy_trust_answer_is_never_typed_onto_a_grok_dialog() -> None:
-    """A pane recorded as Cursor that shows Grok's dialog is not answered with Cursor's keys."""
-    pane = _pane("trust_100.txt")
-
-    answer = asyncio.run(_terminal(pane, CURSOR_PROGRAM).answer_trust(pane.session_id))
-
-    assert pane.keys == []
-    assert answer.pressed is False
 
 
 def test_a_screen_that_changes_after_the_look_refuses_the_prompt() -> None:
@@ -421,30 +370,25 @@ def test_cursor_agent_reserves_f2_for_grok() -> None:
 
 
 @pytest.mark.parametrize(
-    ("line", "checked_as", "unchecked"),
+    ("line", "checked"),
     [
-        ("grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]", "Grok Build", None),
-        ("grok 2.0.16", "Grok Build", None),
-        ("2026.12.04-3564be9", None, "needs a login"),
-        ("cursor-agent 9.9", None, "could not be told"),
-        ("", None, "could not be told"),
+        ("grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]", True),
+        ("grok 2.0.16", True),
+        ("2026.12.04-3564be9", False),
+        ("cursor-agent 9.9", False),
+        ("", False),
     ],
 )
-def test_the_screen_check_reads_the_program_the_alias_runs(line, checked_as, unchecked) -> None:
-    """DEC-155 as amended (BL-155): Grok Build is checked over its signed-out screens; legacy
-    Cursor still needs a login (OD-1); a line neither declares is never guessed."""
-    from remote_agents.application.screen_checks import installed_screens
+def test_the_screen_check_runs_only_while_the_alias_reads_as_grok(line, checked) -> None:
+    """Grok Build is checked over its signed-out screens (BL-155); any other line is never
+    guessed."""
+    from remote_agents.application.screen_checks import UNTOLD, unchecked_reason
     from remote_agents.ports.screen_check import InstalledAgent
 
     (cursor,) = [d for d in provider_descriptors() if str(d.profile_id) == "cursor-agent"]
-    assert cursor.screen_check is None
-    screens, reason = installed_screens(cursor, InstalledAgent(Path("/bin/x"), "v", line))
-    if checked_as is None:
-        assert screens is None and unchecked in reason
-    else:
-        assert reason is None and screens.name == checked_as
-        assert screens.screen_check is not None
-        assert screens.composer == profile_composers()[_GROK].composer
+    assert cursor.screen_check is not None
+    reason = unchecked_reason(cursor, InstalledAgent(Path("/bin/x"), "v", line))
+    assert reason == (None if checked else UNTOLD)
 
 
 def _terminal_without_lookup(pane: PromptPane, profiles=None) -> TmuxTerminal:
@@ -453,8 +397,8 @@ def _terminal_without_lookup(pane: PromptPane, profiles=None) -> TmuxTerminal:
         "/usr/bin/cursor-agent",
         ("/usr/bin/cursor-agent",),
         {},
-        "Cursor",
-        graceful_keys=("/quit", "Enter", "Enter"),
+        "Grok Build",
+        graceful_keys=("C-d", "C-d"),
     )
     return TmuxTerminal(
         TmuxGateway("remote-agents-test-grok-controls", pane),
@@ -468,8 +412,8 @@ def _terminal_without_lookup(pane: PromptPane, profiles=None) -> TmuxTerminal:
 
 
 @pytest.mark.parametrize("name", ["signed_in_idle_100.txt", "current_idle_100.txt"])
-def test_with_no_lookup_a_two_program_pane_gets_no_key(name) -> None:
-    """BL-151: no lookup used to read every pane as legacy Cursor, so a Grok pane got `/quit`."""
+def test_with_no_lookup_a_cursor_agent_pane_gets_no_key(name) -> None:
+    """BL-151: a terminal composed with no lookup has verified nothing, so it types nothing."""
     pane = _pane(name)
     terminal = _terminal_without_lookup(pane)
 
@@ -533,12 +477,16 @@ def test_a_pasted_bare_command_is_never_submitted_without_a_readable_menu() -> N
     assert enter_refusal(capture, descriptor, "/planning:exec") is PromptReason.MENU
 
 
+#: How the captures of the program the alias ran before Grok are named.
+_BEFORE_GROK = ("legacy_", "current_")
+
+
 def test_no_grok_screen_without_a_menu_reads_as_one() -> None:
     """Swept over every recorded Grok screen: only the two with the menu open read a menu, and
     every screen with a composer and no menu reads menu-free above its box."""
     descriptor = profile_composers()[_GROK]
     folder = Path(__file__).resolve().parents[3] / "fixtures" / "grok_migration"
-    names = sorted(p.name for p in folder.glob("*.txt") if not p.name.startswith("legacy_"))
+    names = sorted(p.name for p in folder.glob("*.txt") if not p.name.startswith(_BEFORE_GROK))
     menus = {"command_menu_open_120.txt", "command_menu_fuzzy_120.txt"}
     for name in names:
         capture = (folder / name).read_text(encoding="utf-8")

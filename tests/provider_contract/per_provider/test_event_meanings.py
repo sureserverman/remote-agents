@@ -10,7 +10,7 @@ from __future__ import annotations
 from remote_agents.adapters.agents.claude.hooks import AGENTS_VIEW
 from remote_agents.adapters.agents.claude.hooks import HOOK_LICENCE as CLAUDE
 from remote_agents.adapters.agents.codex.hooks import HOOK_LICENCE as CODEX
-from remote_agents.adapters.agents.cursor.hooks import HOOK_LICENCE as CURSOR
+from remote_agents.adapters.agents.cursor.grok_hooks import HOOK_LICENCE as GROK
 from remote_agents.adapters.agents.opencode.hooks import HOOK_LICENCE as OPENCODE
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.ports.agent_activity import ActivityKind
@@ -49,19 +49,27 @@ def test_codex_events_mean_what_the_drain_said_they_meant() -> None:
     assert CODEX.starts_turn_marker
 
 
-def test_opencode_and_cursor_events_mean_what_the_drain_said_they_meant() -> None:
+def test_opencode_events_mean_what_the_drain_said_they_meant() -> None:
     assert OPENCODE.events["session.idle"].kind is ActivityKind.COMPLETED
     assert OPENCODE.events["session.execution.succeeded"].kind is ActivityKind.COMPLETED
     assert OPENCODE.events["permission.asked"].kind is ActivityKind.NEEDS_ANSWER
     assert OPENCODE.events["form.created"].kind is ActivityKind.NEEDS_ANSWER
-    assert CURSOR.events["stop"].kind is ActivityKind.COMPLETED
-    # OpenCode marks turns since 2026-12-14 (its v2 stream has both edges); Cursor does not.
+    # OpenCode marks turns since 2026-12-14: its v2 stream has both edges.
     assert OPENCODE.starts_turn_marker
     assert OPENCODE.events["session.execution.started"].turn is TurnEdge.STARTS
     assert OPENCODE.events["session.execution.interrupted"].turn is TurnEdge.ENDS
     assert OPENCODE.events["session.execution.failed"].turn is TurnEdge.ENDS
-    assert not CURSOR.starts_turn_marker
-    assert all(event.turn is None for event in CURSOR.events.values())
+
+
+def test_grok_events_mean_what_was_measured() -> None:
+    """A cancelled turn ends the marker and is never told as a completion."""
+    assert GROK.events["Stop"].kind is ActivityKind.COMPLETED
+    assert GROK.events["Stop"].turn is TurnEdge.ENDS
+    assert GROK.events["StopCancelled"].kind is None
+    assert GROK.events["StopCancelled"].turn is TurnEdge.ENDS
+    assert GROK.events["UserPromptSubmit"].turn is TurnEdge.STARTS
+    assert GROK.events["SessionStart"].kind is None
+    assert GROK.starts_turn_marker
 
 
 def test_only_codex_draws_an_approval_title() -> None:

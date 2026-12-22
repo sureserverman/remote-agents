@@ -49,3 +49,23 @@ def test_a_busy_line_refusal_has_words_of_its_own() -> None:
     )
 
     assert reason not in text
+
+
+def test_an_unverified_pane_is_worded_as_one_program_everywhere() -> None:
+    """`cursor-agent` runs Grok alone, so no refusal offers a second program as the reason."""
+    from remote_agents.adapters.telegram.rollover_notifications import _WHY_STOP
+    from remote_agents.adapters.telegram.sessions import _RELAY_REASON_WORDS
+    from remote_agents.application.session_actions import _GRACEFUL_FAILURES
+
+    reason = PromptReason.GENERATION_UNVERIFIED
+    restart = restart_message(
+        (_report(f"resumed:n; not nudged:{reason.value}"),), unchecked=0, project_name=str
+    )
+
+    assert _RELAY_REASON_WORDS[reason] == (
+        "it isn't verified that this session runs Grok; attach to it to type there"
+    )
+    assert "it was not verified that it runs Grok" in restart
+    assert _WHY_STOP[reason.value] == "it was not verified that it runs Grok"
+    for text in (*_GRACEFUL_FAILURES[reason.value], restart):
+        assert "Cursor" not in text

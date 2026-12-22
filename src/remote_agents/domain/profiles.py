@@ -50,14 +50,9 @@ _GRACEFUL_KEYS = {
     "claude": ("/exit", "Enter"),
     "codex": ("/exit", "Enter", "Enter"),
     "opencode": ("C-c",),
-    "cursor-agent": ("/quit", "Enter", "Enter"),
-}
-#: The exit of the other program a profile's alias may run, keyed like the terminal's controls
-#: (`domain.cli_generation.controls_key`) and curated on the same authority as the table above.
-#: Grok Build quits on `Ctrl+D` twice, the second after its notice (measured 2026-12-07); the
-#: terminal sends it only from a verified idle composer (`ComposerScreen.exit_confirm`).
-GENERATION_GRACEFUL_KEYS: dict[str, tuple[str, ...]] = {
-    "cursor-agent@grok": ("C-d", "C-d"),
+    # Grok Build quits on `Ctrl+D` twice, the second after its notice (measured 2026-12-07); the
+    # terminal sends it only from a verified idle composer (`ComposerScreen.exit_confirm`).
+    "cursor-agent": ("C-d", "C-d"),
 }
 
 
@@ -81,7 +76,7 @@ class ProfileDefinition:
     read at launch, so what varies between two launches of the same agent is a flag and not
     an identity.
 
-    Defaulted to `None` because that is the correct value for four of the five profiles --
+    Defaulted to `None` because that is the correct value for every other profile --
     but **not** a value `claude` may take: `__post_init__` requires the curated variant there,
     so a definition that simply omitted it raises rather than launching unconnected while the
     Settings row reads *on*.

@@ -86,7 +86,10 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # BL-154). Only cursor-agent declares it; claude, codex and opencode declare it UNSUPPORTED,
     # and `test_program_contracts.py` drives it through `drive_or_skip`, so they add three
     # SKIPPED tests.
-    assert expected_skips() == 32, (
+    # 32 -> 31 on 2026-12-22: `cursor-agent` is Grok Build alone (project-first Sub-plan 3
+    # Task 1.2), and `programs` became `program`. Its `adopt_template` and `screen_check` became
+    # SUPPORTED and its `limit_screen` UNSUPPORTED (BL-112).
+    assert expected_skips() == 31, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

@@ -1,6 +1,6 @@
 """What each agent shows when a usage limit stops it, pinned as fixtures before anything reads it.
 
-The limit-stop watch (Codex, Cursor Agent) and the Claude text hint are built against these, so
+The limit-stop watch (Codex) and the Claude text hint are built against these, so
 a marker this project matches is one somebody saw on a real screen. A screen that could not be
 reached is recorded as unmeasured with its reason and the text already on record -- never
 invented (`docs/acceptance-2026-09-28-limit-screens.md`).
@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 _FIXTURES = Path(__file__).parent / "fixtures"
-_PROVIDERS = ("claude", "codex", "cursor")
+_PROVIDERS = ("claude", "codex")
 
 
 def _meta(provider: str) -> dict:

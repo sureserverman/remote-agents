@@ -85,11 +85,10 @@ _READINESS_MARKERS = {
     # Matched on the words alone so a vendor's choice between an ellipsis character and three
     # dots — or a change of the prompt that follows — costs nothing.
     "opencode": "Ask anything",
-    "cursor-agent": "Cursor",
+    "cursor-agent": "Grok Build",
 }
-#: The banners another program draws where a profile's own draws its readiness marker, and the
-#: fixed variables a profile's launch adds for the programs it may run, are declared by the
-#: profile's vertical (`ProfilePrograms`, BL-154) and read from the declared program table.
+#: The fixed variables a profile's launch adds for the program it declares are the vertical's
+#: (`VerifiedProgram.environment`), read from the declared program table.
 #: The one readiness blocker: claude's *pre-trust* line, spelled here as a readiness fact.
 #:
 #: A readiness blocker is a string whose presence alone **answers** the launch: an agent that
@@ -139,14 +138,10 @@ _PRE_TRUST_SCREENS = {
 #: the dialog is where to re-measure. (The measurement covered `claude-remote` too, which was
 #: the same binary under a second curated id and is retired as of 0.41.0.)
 #:
-#: `cursor-agent` **measured 2026-12-08 on Cursor 2026.12.04**: the first launch after its
-#: one-time `hasShownAgentCommandTip` flag is unset prints `Tip: You can start the Cursor CLI
-#: with \`agent\`...` -- which holds the `Cursor` marker -- 0.155-0.186 s before the trust
-#: dialog (16 bare launches into fresh git repos; `grok_migration/legacy_tip_before_trust_100.txt`)
-#: and 0.22 s once inside the live migration harness, which recorded that launch RUNNING over
-#: the question. Every other launch drew the dialog first (30 of 30). 0.35 s is Codex's rule,
-#: about 1.6x the worst gap. Grok Build, which the alias may run, raised no trust question in
-#: the copy measured, so its gap is unmeasured; the window covers both programs.
+#: `cursor-agent` runs Grok Build, which raised no trust question in the copy measured, so its
+#: gap is unmeasured. 0.35 s is kept from the program the alias ran before (0.22 s measured
+#: 2026-12-08, times about 1.6, Codex's rule): it costs a launch a third of a second, and a
+#: window too short would record a launch RUNNING over a question.
 #:
 #: `opencode` is absent rather than zero, because an unmeasured agent and an agent measured at
 #: zero are different things and the `.get` default is where the first belongs.
@@ -276,7 +271,6 @@ def build_launch_profile(
         _PRE_TRUST_SCREENS.get(str(definition.profile_id), ()),
         _TRUST_SETTLE_SECONDS.get(str(definition.profile_id), 0.0),
         _HANDSHAKE_MARKERS.get(str(definition.profile_id)),
-        declared_programs().other_banners(definition.profile_id),
     )
 
 

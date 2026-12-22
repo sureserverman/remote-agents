@@ -617,9 +617,9 @@ def rollover_actions(
     **Rollover now** on a RUNNING session of a `rollable` program (the composition's
     `profiles_that_roll_over`, handed in so this module names no provider), with the switch on
     and no rollover open. A session is matched by the program its pane was read to run
-    (`program`, keyed as `controls_key` keys it): a profile whose alias runs several programs is
-    offered it only on a pane verified to run one with an adopt template, never by its profile
-    alone, and an unverified pane, shown as such on both surfaces, is offered none (BL-154).
+    (`program`, keyed as `controls_key` keys it): a profile that declares a program is offered it
+    only on a pane verified to run it, never by its profile alone, and an unverified pane, shown
+    as such on both surfaces, is offered none.
     Pressing it writes a REQUESTED row and nothing else; the pass in `serve` acts on it at the
     workflow's own gate (brief §32).
 
@@ -790,10 +790,10 @@ _GRACEFUL_FAILURES: dict[str, tuple[str, str]] = {
     ),
     GENERATION_UNVERIFIED: (
         "The stop was not sent: this host could not tell which program the session runs.",
-        "The cursor-agent command now starts either Cursor or Grok Build, and the two take "
-        "different exit keys. Sending the wrong ones would type them into the input as a "
-        "message. Nothing was typed and the session is still running. Attach to it and exit "
-        "by hand, or force stop it.",
+        "The exit keys for this agent are Grok Build's, and the program in the session was not "
+        "verified to be Grok Build. Another program could take them as a message. Nothing was "
+        "typed and the session is still running. Attach to it and exit by hand, or force stop "
+        "it.",
     ),
     TURN_RUNNING: (
         "The stop was not sent: the agent is busy, or its screen could not be read.",

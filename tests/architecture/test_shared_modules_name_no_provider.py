@@ -20,7 +20,7 @@ The shapes, read from the AST so prose that *discusses* a provider is never a fi
   or a dict key, seen through one wrapping call -- since that is how a module says "this
   profile is special" and is then compared *through*: `GENERATIONAL_PROFILES =
   frozenset({"cursor-agent"})` and `PROFILE_LAUNCH_TOKENS = {"cursor-agent": "grok"}` were
-  (BL-154). A declared program's name (`ProviderDescriptor.programs`) is a name too.
+  (BL-154). A declared program's name (`ProviderDescriptor.program`) is a name too.
 
 Not caught, and said so rather than implied: a name bound to a module constant *inside a
 function* or on a class and compared through it, a constant built by an expression this
@@ -59,7 +59,7 @@ _VERTICALS = ("claude", "codex", "opencode", "cursor")
 #: today: OpenCode's private session, Claude's pre-trust line, Codex's handshake marker.
 #: Allowed by name, so a new one-row table there is a finding and is moved or listed here
 #: with its reason -- as Grok's banner and launch variable were moved into the cursor
-#: vertical's `programs` declaration (BL-154).
+#: vertical's `program` declaration (BL-154).
 _ALLOWED = frozenset(
     {
         ("agent_event.py", "HOOK_PROVIDERS"),
@@ -95,12 +95,8 @@ def _provider_names() -> frozenset[str]:
         names.add(str(descriptor.profile_id))
         if isinstance(descriptor.hooks, str):
             names.add(descriptor.hooks)
-        if descriptor.programs is not None:
-            names.add(descriptor.programs.own)
-            for program in descriptor.programs.others:
-                names.add(program.name)
-                if program.hook is not None:
-                    names.add(program.hook)
+        if descriptor.program is not None:
+            names.add(descriptor.program.name)
     return frozenset(names)
 
 
@@ -194,9 +190,9 @@ def test_no_shared_module_compares_or_lists_provider_names() -> None:
 
 
 def test_the_names_cover_every_hook_name_and_profile_id() -> None:
-    """Cursor's hook is `cursor` and its profile `cursor-agent`; both spellings are names."""
+    """Grok's hook is `grok` and its profile `cursor-agent`; both spellings are names."""
     names = _provider_names()
-    assert {"claude", "codex", "opencode", "cursor", "cursor-agent"} <= names
+    assert {"claude", "codex", "opencode", "grok", "cursor-agent"} <= names
 
 
 def test_the_allowed_tuple_is_still_there_to_allow() -> None:
@@ -312,8 +308,8 @@ def test_a_module_constant_naming_one_provider_or_program_is_reported(
 
 
 def test_the_names_cover_every_declared_program() -> None:
-    """Grok Build is no profile and no profile's hook, but `cursor-agent` declares it."""
-    assert {"grok", "cursor"} <= _provider_names()
+    """Grok Build is no profile, but `cursor-agent` declares it."""
+    assert "grok" in _provider_names()
 
 
 def test_the_sweep_fails_when_it_parsed_no_file(tmp_path: pathlib.Path) -> None:

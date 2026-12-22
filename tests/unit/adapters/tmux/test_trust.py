@@ -3,6 +3,7 @@ from trust_captures import capture
 
 from remote_agents.adapters.tmux.trust import classify_trust_capture, plan_trust_keys
 from remote_agents.domain.trust import TrustState
+from remote_agents.ports.provider_descriptor import TrustDialog
 
 # The dialog Claude Code 2.1.263 actually draws, captured from a real pane at 120 columns.
 # Kept whole rather than trimmed to the matched markers: a classifier tuned to a fragment of
@@ -262,7 +263,7 @@ def test_each_asking_agent_is_recognised_by_its_own_declaration(profile: str) ->
 def test_each_agents_capture_plans_nothing_under_every_other_agents_dialog(profile: str) -> None:
     """The measured cross-check, and the reason `identifies_by` exists at all.
 
-    codex and cursor-agent draw the same question word for word. If one agent's dialog matched
+    codex up to 0.155 and Grok drew the same question word for word. If one agent's dialog matched
     the other's screen, the keys would be computed from a row layout that is not on it — and
     since the two rest their cursors differently from claude's, the confirming keypress lands
     on the wrong option rather than merely missing.
@@ -283,13 +284,14 @@ def test_each_agents_capture_plans_nothing_under_every_other_agents_dialog(profi
 @pytest.mark.parametrize(
     ("profile", "accept", "expected"),
     (
-        # Both agents rest the cursor on the affirmative, so accepting is a bare confirm and
+        # codex rests the cursor on the affirmative, so accepting is a bare confirm and
         # declining is one row down — the mirror of claude's 2.1.263 layout, which is the whole
-        # argument for reading the rows instead of fixing the keys.
+        # argument for reading the rows instead of fixing the keys. Grok's rows are not
+        # movable: each answer is its own letter.
         ("codex", True, ("Enter",)),
         ("codex", False, ("Down", "Enter")),
-        ("cursor-agent", True, ("Enter",)),
-        ("cursor-agent", False, ("Down", "Enter")),
+        ("cursor-agent", True, ("y",)),
+        ("cursor-agent", False, ("n",)),
     ),
 )
 def test_the_keys_are_read_off_each_real_capture(profile, accept, expected) -> None:
@@ -310,38 +312,54 @@ def test_a_doubled_target_row_still_plans_nothing_for_the_new_dialogs() -> None:
     assert plan_trust_keys(doubled, _dialog("codex"), accept=False) is None
 
 
-def test_a_row_between_the_two_options_makes_the_count_a_refusal(capfd) -> None:
-    """cursor-agent's box has no blank line to delimit its options — so distance is checked.
+def test_a_row_between_the_two_options_makes_the_count_a_refusal() -> None:
+    """A boxed dialog has no blank line to delimit its options — so distance is checked.
 
     `_option_block` bounds the row count to a run of non-blank lines, which isolates the
-    options in claude's dialog and in codex's. It does **not** in cursor-agent's: every row of
-    that box carries a `│`, so the "block" is the whole box and the two options are adjacent by
-    luck rather than by delimiting. A release that put one description row between them would
-    leave a unique cursor and a unique target two rows apart — nothing this module's other
-    guards would notice — and the count would stop being the number of times the chooser moves.
+    options in claude's dialog and in codex's. It does **not** in a box whose every row
+    carries a `│`: the "block" is then the whole box, and the two options are adjacent by luck
+    rather than by delimiting. One description row between them would leave a unique cursor and
+    a unique target two rows apart, and the count would stop being the number of times the
+    chooser moves.
 
     So the distance itself is the check: every measured dialog answers 0 or 1 rows from the
     cursor, and anything else is a layout the arithmetic was never measured against. The owner
     answers by hand; nothing is pressed for them. Found by the Stage 1 Tier-1 review.
     """
-    perturbed = capture("cursor-agent").replace(
+    boxed = TrustDialog(
+        question="Do you trust the contents of this directory?",
+        affirmative="Trust this workspace",
+        negative="Quit",
+        cursor="▶",
+        identifies_by="Workspace Trust Required",
+    )
+    drawn = (
+        "  │  ⚠ Workspace Trust Required                    │\n"
+        "  │                                                │\n"
+        "  │  Do you trust the contents of this directory?  │\n"
+        "  │                                                │\n"
+        "  │  ▶ [a] Trust this workspace                    │\n"
+        "  │    [q] Quit                                    │\n"
+        "  │                                                │\n"
+    )
+    assert plan_trust_keys(drawn, boxed, accept=False) == ("Down", "Enter")
+    perturbed = drawn.replace(
         "  │    [q] Quit",
-        "  │    (this workspace was opened from a link)\n  │    [q] Quit",
+        "  │    (this workspace was opened from a link)     │\n  │    [q] Quit",
     )
 
-    assert "[q] Quit" in perturbed, "the fixture no longer has the row this perturbs"
-    assert plan_trust_keys(perturbed, _dialog("cursor-agent"), accept=False) is None, (
+    assert plan_trust_keys(perturbed, boxed, accept=False) is None, (
         "a row inserted between the options was counted as a step the chooser would take"
     )
     # The accept is unaffected: the cursor already rests on it, so no row is crossed at all.
-    assert plan_trust_keys(perturbed, _dialog("cursor-agent"), accept=True) == ("Enter",)
+    assert plan_trust_keys(perturbed, boxed, accept=True) == ("Enter",)
 
 
 def test_one_row_carrying_both_answers_plans_nothing() -> None:
     """*Decline* must never compute *accept*'s keys, and one row can make it do exactly that.
 
     A side-by-side chooser puts both option strings on one line, so `target` resolves to the
-    same index for either answer and the two plans become identical. On codex and cursor-agent
+    same index for either answer and the two plans become identical. On codex
     the cursor rests on the **affirmative**, so a bare confirm there grants the trust the owner
     had just refused — the worst outcome this module can produce, from a press that says no.
 

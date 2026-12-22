@@ -319,7 +319,7 @@ class ServiceComposition:
     limit_screen_watcher: LimitScreenWatcher | None = None
     """The pass that reads a limit stop off the pane of an agent that reports none, or None.
 
-    None where nothing wires it -- every composition but the bot's -- and then Codex and Cursor
+    None where nothing wires it -- every composition but the bot's -- and then Codex
     stops go unobserved, exactly as they did before it existed.
     """
 
@@ -602,10 +602,8 @@ async def _serve_with_reconciliation(
     the pass is skipped, because a service that stops polling is worse than one whose
     records are briefly stale.
 
-    RuntimeCoordinator composes the same three parts, but it treats polling returning as a
-    failure; a channel's `run` returns normally on SIGTERM (the bot's long-poll does), so
-    adopting it would mean moving signal handling out of the channel. That is a larger change
-    to the shutdown path than this repair warrants.
+    A channel's `run` returning is a normal stop, not a failure: the bot's long-poll returns on
+    SIGTERM, and the drain and the cancels below follow from it.
 
     Refuses a composition with no owner channel, before any pass starts: `serve` ends when its
     channels' `run` does, and with none it would end at once, run nothing and exit cleanly -- a
@@ -1652,7 +1650,7 @@ async def _retry_waiting_messages(
     """Deliver each finished session's waiting message, then drop those of ended sessions.
 
     Only a COMPLETED activity retries -- the one "finished" event (Claude and Codex `Stop`,
-    OpenCode `session.idle`, Cursor `stop`); a session waiting on an answer is exactly the one not
+    OpenCode `session.idle`, Grok `Stop`); a session waiting on an answer is exactly the one not
     to type into.
     The relay checks the pane again before typing (DEC-099), so a retry that finds it still busy
     leaves the message waiting for the next one. Guarded per session, like every step here: one
@@ -2132,7 +2130,7 @@ def compose_service(
             if backend.limits is None
             else LimitStopClassifier(store, backend.limits, profile_limit_screens(descriptors))
         ),
-        # Codex and Cursor Agent report no limit event, so their stop is read off the pane.
+        # Codex reports no limit event, so its stop is read off the pane.
         limit_screen_watcher=LimitScreenWatcher(
             store,
             terminal.capture,
@@ -2175,7 +2173,8 @@ def compose_service(
                     note=reason,
                 ),
             ),
-            # Cursor keeps the owner's draft at its stop, so its lift is retired, never nudged.
+            # A stop that keeps the owner's draft is retired at its lift, never nudged. No
+            # profile declares one now (BL-112).
             retire_only=profiles_keeping_a_draft(descriptors),
         ),
         schedule_pass=schedule_pass,

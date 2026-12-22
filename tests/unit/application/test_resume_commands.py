@@ -1,8 +1,8 @@
 from datetime import UTC, datetime
 
 import pytest
+from fake_tmux import FakeTerminal
 
-from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.application.commands import ResumeCommand
 from remote_agents.application.services import SessionService
 from remote_agents.domain.conversations import (

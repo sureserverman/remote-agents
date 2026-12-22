@@ -95,11 +95,7 @@ def _store(tmp_path: Path) -> SQLiteSessionStore:
 # --- the answer half -------------------------------------------------------------
 
 
-# Keyed by controls: `cursor-agent@grok` is the `cursor-agent` profile's second program, so it
-# is answered through that profile (`domain.cli_generation.controls_key`).
-@pytest.mark.parametrize(
-    "profile", sorted({key.split("@", 1)[0] for key in profile_trust_dialogs()})
-)
+@pytest.mark.parametrize("profile", sorted(profile_trust_dialogs()))
 async def test_every_answerable_profile_is_answerable_through_the_real_service(
     tmp_path: Path, profile: str
 ) -> None:

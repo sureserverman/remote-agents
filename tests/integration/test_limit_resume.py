@@ -759,11 +759,12 @@ async def test_a_profile_that_keeps_its_draft_is_retired_at_the_lift_and_never_t
     assert _outcomes(connection) == [LIFTED]
 
 
-def test_only_cursor_is_declared_to_keep_its_draft() -> None:
-    """The fold the service wires: read off each vertical's own limit screen (DEC-070)."""
+def test_no_agent_is_declared_to_keep_its_draft() -> None:
+    """The fold the service wires: read off each vertical's own limit screen (DEC-070). Grok's
+    exhaustion screen is unmeasured (BL-112), so nothing is declared about its draft."""
     from remote_agents.adapters.agents.registry import profiles_keeping_a_draft
 
-    assert profiles_keeping_a_draft() == frozenset({"cursor-agent"})
+    assert profiles_keeping_a_draft() == frozenset()
 
 
 async def test_an_opencode_live_account_reading_lifts_early_and_nudges_once(connection) -> None:

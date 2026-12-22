@@ -4,7 +4,7 @@ A descriptor is the provider-side counterpart of `application.backend.Backend`: 
 record of what one curated agent's integration wired, read by callers as declared fields
 rather than discovered by probing. Every capability field is `<something> | None`, and the
 `None` is a statement, not a gap (DEC-061): the providers genuinely disagree about what they
-publish — Cursor reports no usage at all, only Claude and Codex take hooks — so a host that
+publish — Codex has no limits switch, only Claude keeps a Remote Control default — so a host that
 wired nothing for a capability says so in a way a frontend can read with `is None` and
 render honestly, never invent.
 
@@ -58,14 +58,14 @@ class TrustDialog:
     so there rather than pretending to be a measurement.
 
     **`identifies_by` exists because the question does not identify the agent.** Two agents can
-    ask the same question **verbatim**: `cursor-agent` and `codex` 0.153.4-0.155.1 did. It is one of
-    three markers the classifier needs together, never a trigger on its own: an agent that merely
-    writes it is not stopped on it (BL-052). Answering one agent's dialog with another's row
-    arithmetic is not a near miss: codex rests its cursor on the affirmative and claude on the
-    negative, so the confirming keypress lands on exactly the wrong option and the owner who pressed
-    *Trust* watches the agent quit. So a dialog is recognised by a string only its own agent draws,
-    cross-checked in `tests/provider_contract` against every other agent's real capture rather than
-    against its siblings' declarations.
+    ask the same question **verbatim**: the older Cursor program and `codex` 0.153.4-0.155.1 did.
+    It is one of three markers the classifier needs together, never a trigger on its own: an agent
+    that merely writes it is not stopped on it (BL-052). Answering one agent's dialog with
+    another's row arithmetic is not a near miss: codex rests its cursor on the affirmative and
+    claude on the negative, so the confirming keypress lands on exactly the wrong option and the
+    owner who pressed *Trust* watches the agent quit. So a dialog is recognised by a string only
+    its own agent draws, cross-checked in `tests/provider_contract` against every other agent's
+    real capture rather than against its siblings' declarations.
 
     Short strings, deliberately. A pane capture wraps at the pane's width, so a long sentence
     can be split across two rows at a width nobody measured — and an identifier that wraps is
@@ -85,9 +85,9 @@ class TrustDialog:
     cursor: str
     """The one character this agent draws on the row its selection rests on.
 
-    One character, and not anchored to the start of a line: `cursor-agent` draws its dialog
-    inside a box, so its `▶` sits behind a `│` and two spaces. A parser that looked for a row
-    *starting* with the glyph would find nothing there.
+    One character, and not anchored to the start of a line: an agent may draw its dialog
+    inside a box, where the glyph sits behind a border and spaces. A parser that looked for a
+    row *starting* with the glyph would find nothing there.
     """
 
     identifies_by: str
@@ -123,17 +123,13 @@ class OwnerDialog:
 
 HORIZONTAL_RULE = r"^ ?[─━═]{3,}$"
 """A line that is nothing but a horizontal rule, at most one column in (Codex 0.174 draws one
-from column 0 above and below its composer; Cursor draws one above its approval dialog's
-heading). Matched on the normalised line, whose trailing spaces are gone.
+from column 0 above and below its composer). Matched on the normalised line, whose
+trailing spaces are gone.
 
 **Anchored to the margin on purpose.** A draft's later lines are indented (two columns in
-Codex, four in Cursor), so a line the owner typed that is nothing but rule characters is never
+Codex), so a line the owner typed that is nothing but rule characters is never
 taken for decoration: removed, it would read a held draft as empty, and a message holding such
 a line could never read back as pasted."""
-
-BLOCK_BAND = r"^ ?[▄▀]{3,}$"
-"""A line that is nothing but half blocks, at most one column in (Cursor Build2026.10.22 draws
-one from column 1 above and below its composer). Anchored as `HORIZONTAL_RULE` is."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,7 +217,7 @@ class ComposerScreen:
     draft_line: str = r"^\s*"
     """What is stripped from each draft line before the lines are compared: its margin
     (OpenCode draws its composer inside a `┃` box), and any hint the agent draws on the composer
-    line itself (Cursor's right-aligned `ctrl+c to stop`)."""
+    line itself."""
     decorations: tuple[str, ...] = ()
     """Patterns (one line each) for lines the agent draws only to decorate its layout -- a
     full-width rule, a block band -- removed from the screen before every pattern above is
@@ -387,7 +383,8 @@ class HookLicence:
 
     source: ActivitySource
     """How this provider's activity is observed: by its hook alone, or by its hook plus a pane
-    title watch for asks the hook cannot see (`ActivitySource.HYBRID`, Codex's, DEC-063)."""
+    title watch for asks an older build's hook can miss (`ActivitySource.HYBRID`, Codex's,
+    DEC-063)."""
 
     reports: frozenset[ActivityKind]
     """The activity kinds this hook reports without inference.
@@ -424,12 +421,12 @@ class HookLicence:
 
     admits: Callable[[Mapping[str, object]], bool] | None = None
     """A predicate over the whole payload, checked after the event is admitted; None admits
-    every listed event. Codex's reviewer rule (DEC-112) and Cursor's `status == "completed"`."""
+    every listed event. Codex's reviewer rule (DEC-112) and Grok's finished turn."""
 
     foreign: Callable[[Mapping[str, object]], bool] | None = None
     """A predicate naming a payload another agent sent through this provider's hook format, or
     None for none. Such a payload starts, ends and records nothing: it is dropped before the
-    turn marker is touched. Claude's alone: Grok Build runs the Claude-format hooks too.
+    turn marker is touched. Claude's and Codex's: Grok Build runs both formats' hooks too.
     """
 
     once_per_turn_field: str | None = None
@@ -556,17 +553,17 @@ class RuntimeContext:
     home: Path
     environment: Mapping[str, str]
     version: str | None
-    activity_directory: Path | None = None
-    """Where the provider's conversation marks are written, when the host keeps them.
-
-    A control that addresses a conversation reads the mark the agent's own plugin left, so it
-    asks the same question of the same record the launch did.
-    """
     """The probed CLI version, or None when nothing could be probed.
 
     A generation decides what it has: OpenCode 2 owns a server, answers asks through it and
     pairs this host; OpenCode 1 does none of the three, and a version nobody has measured
     answers the same way rather than guessing at the newer behaviour.
+    """
+    activity_directory: Path | None = None
+    """Where the provider's conversation marks are written, when the host keeps them.
+
+    A control that addresses a conversation reads the mark the agent's own plugin left, so it
+    asks the same question of the same record the launch did.
     """
 
 
@@ -638,44 +635,21 @@ class RemoteControlDefaultSpec:
 
 
 @dataclass(frozen=True, slots=True)
-class DeclaredProgram:
-    """A program a profile's alias may run besides the one its own fields describe (BL-154).
+class VerifiedProgram:
+    """The program a profile's pane must be verified to run before it gets any key (DEC-177).
 
-    `name` is the reading stored for a pane verified to run it and the agent token shown for
-    that pane; its controls are keyed `<profile>@<name>`. `screens` is the profile's descriptor
-    as such a pane is read and typed into. `hook` is the name its activity hook is installed
-    under (`remote-agents agent-event --provider`), or None for a program with no hook.
-    `banners` are what it draws where the profile's own program draws its readiness marker,
-    so a launch that comes up as it still counts as started. `version_line` is a pattern the
-    first line of its `--version` matches, so the screen check can tell it is what the alias
-    runs (BL-155); None for a program that cannot be told that way.
+    Declared by a vertical whose alias the vendor may repoint under a live pane. `name` is the
+    reading stored for a verified pane, and what the surfaces show in place of the profile id.
+    `label` is the program's full name, for the screen check's notice and `doctor`.
+    `version_line` is a pattern the first line of its `--version` matches, so the screen check
+    can tell that the alias still runs it. `environment` is what every launch of the profile
+    adds, never read from anywhere.
     """
 
     name: str
     label: str
-    screens: ProviderDescriptor
-    hook: str | None = None
-    banners: tuple[str, ...] = ()
-    version_line: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class ProfilePrograms:
-    """Every program one profile's alias may run, as its vertical declares them (BL-154).
-
-    `own` names the program the profile's own fields describe, read under the profile's id;
-    `others` are the rest. `launches` names the program a new launch runs today, which a
-    launch list shows in place of the profile id. `environment` is what every launch of the
-    profile adds because of a program it may run, never read from anywhere. `own_version_line`
-    is the pattern the first line of the own program's `--version` matches (BL-155).
-    """
-
-    own: str
-    own_label: str
-    others: tuple[DeclaredProgram, ...]
-    launches: str
+    version_line: str
     environment: Mapping[str, str] = field(default_factory=dict)
-    own_version_line: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -752,7 +726,7 @@ class ProviderDescriptor:
     prompt with no question on it. DEC-009 — the absence is declared by the vertical, never
     inferred from a missing entry somewhere else.
 
-    Typed, unlike its neighbours, because it carries no adapter: a `TrustDialog` is five
+    Typed, unlike its neighbours, because it carries no adapter: a `TrustDialog` is only
     strings, so naming it here pulls nothing into the ports layer that was not already here.
     """
 
@@ -788,11 +762,9 @@ class ProviderDescriptor:
     The planning plugin's plan executor is reached by a different spelling in each agent --
     Claude Code's `/` command, Codex's `$` skill mention -- and a `/` typed into an agent
     declaring no command menu is refused by the guarded send. So the template is the
-    vertical's fact. The rollable set is keyed by the program a pane was read to run
-    (`controls_key`): a profile that runs one program is keyed by itself, and one whose alias
-    runs several (cursor-agent) by each program, which declares its own template where it
-    rolls over (Grok, `grok_screens`). A `None` here, or an unverified pane, keeps a session
-    out of every rollover. Typed, like `trust_dialog`, because it is one string.
+    vertical's fact. The rollable set is keyed by profile (`controls_key`). A `None` here, or
+    a pane not verified to run the profile's `program`, keeps a session out of every rollover.
+    Typed, like `trust_dialog`, because it is one string.
     """
 
     remote_control: object | None = None
@@ -822,32 +794,34 @@ class ProviderDescriptor:
     action_required_title: Pattern[str] | None = None
     """The pane title the agent draws while an approval waits, or None for one that draws none.
 
-    Codex's alone (BL-034, DEC-063): its hooks see no native local approval, so the title watcher
-    infers the ask from this title. Matched from the start of the title. Terminal metadata, not
-    an upstream contract: a later release that drops it yields no inferred activity (BL-131)."""
+    Codex's alone (BL-034, DEC-063): before codex-cli 0.154 its hook missed some approvals, so
+    the title watcher infers the ask from this title; a hook's own report outranks it. Matched
+    from the start of the title. Terminal metadata, not an upstream contract: a later release
+    that drops it yields no inferred activity (BL-131)."""
 
     screen_check: ScreenCheck | None = None
     """How to start the agent with no login so a new version's screens can be checked, or None
     when it cannot reach its composer without one.
 
-    Codex, Claude and OpenCode reach it with a dummy key or none (measured 2026-12-06); Cursor
-    refuses a dummy key and asks for a login, so it declares None and is never checked (OD-1)."""
+    All four agents reach it: Codex, Claude and OpenCode with a dummy key or none (measured
+    2026-12-06), Grok Build signed out (2026-12-20)."""
 
     limits_source: LimitsSourceSpec | None = None
     """The switch that decides whether, or from where, this provider's account limits are
-    read, or None for a provider that has none (Codex's are read from the pane)."""
+    read, or None for a provider that has none (Codex's are always read, from its app server or
+    its rollouts)."""
 
     remote_control_default: RemoteControlDefaultSpec | None = None
     """The stored Remote Control default this provider's settings file keeps, or None for a
     provider that keeps none (Claude's alone today)."""
 
-    programs: ProfilePrograms | None = None
-    """The programs this profile's alias may run, when it may run more than one (BL-154), or
-    None for a profile that runs one: the program its own fields describe.
+    program: VerifiedProgram | None = None
+    """The program this profile's panes must be verified to run, or None for a profile whose
+    panes are read by its id alone.
 
-    `cursor-agent` declares legacy Cursor as its own program and Grok Build as the other, since
-    the vendor's channel switch repoints the alias. Shared code reads the declaration only
-    through the registry's `program_table` and `profile_composers`, never by profile name.
+    `cursor-agent` declares Grok Build, since the vendor has repointed that alias before. Shared
+    code reads the declaration only through the registry's `program_table`, never by profile
+    name.
     """
 
     reserved_keys: frozenset[str] = frozenset()
@@ -855,10 +829,11 @@ class ProviderDescriptor:
 
     The F-key console binds function keys as tmux **root** bindings on its socket, and a root
     binding takes that key from every pane on that server — including a pane whose agent had
-    already bound it. OpenCode binds `F2` (`model_cycle_recent`), so it reserves that one key and
-    the forwarding script hands `F2` to its panes rather than keeping it; the other three bind
-    no function key and declare the empty set. The console learns this here and nowhere else
-    (DEC-070): the provider that took the key is the one that knows it took it.
+    already bound it. OpenCode (`model_cycle_recent`) and Grok Build bind `F2`, so each reserves
+    that one key: plain `F2` opens Settings, and the prefix followed by `F2` reaches their panes
+    (DEC-178). The other two bind no function key and declare the empty set. The console learns
+    this here and nowhere else (DEC-070): the provider that took the key is the one that knows
+    it took it.
 
     **tmux's spelling, not Textual's.** `F1`…`F12`, capital `F`, because these values are
     handed to `tmux bind-key` and `send-keys`. The TUI writes the same keys `f1`…`f12`, and the
@@ -873,7 +848,7 @@ class ProviderDescriptor:
     two spellings of one answer; the argument is written out in full, with what it costs, in
     `tests/architecture/test_descriptor_fields_are_pinned.py`.
 
-    A `frozenset[str]` pulls nothing into the ports layer, exactly as `TrustDialog`'s five
+    A `frozenset[str]` pulls nothing into the ports layer, exactly as `TrustDialog`'s
     strings do, so it is typed rather than loose like its capability neighbours.
     """
 
@@ -894,7 +869,7 @@ def capability_fields() -> tuple[str, ...]:
     The predicate is structural rather than a list of names to keep updated: a capability
     is a field whose default is `None`, because DEC-061 is what makes it one — absence is a
     *declared* answer a frontend reads with `is None`, so a field with no such absence to
-    declare is identity (`profile_id`, `glyph`), required and always present.
+    declare is identity (`profile_id`, `glyph`, `name`), required and always present.
 
     It lives here, beside the dataclass, because it is a statement about this record and not
     about any one caller's use of it. Two test modules gate the provider-contract kit on

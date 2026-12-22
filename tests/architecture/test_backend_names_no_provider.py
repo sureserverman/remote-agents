@@ -46,7 +46,7 @@ def _named_for_a_provider(field_names, names: set[tuple[str, ...]]) -> list[str]
 
 def test_no_backend_field_is_named_for_a_provider() -> None:
     names = _provider_names(provider_descriptors())
-    assert {("claude",), ("codex",), ("opencode",), ("cursor", "agent"), ("cursor",)} <= names
+    assert {("claude",), ("codex",), ("opencode",), ("cursor", "agent"), ("grok",)} <= names
 
     named = _named_for_a_provider((field.name for field in fields(Backend)), names)
 

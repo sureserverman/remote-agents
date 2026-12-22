@@ -42,11 +42,13 @@ from typing import Any
 
 import pytest
 from backends import backend_for
+from fake_telegram import FakeChat
 from telegram.ext import CallbackQueryHandler, CommandHandler, MessageHandler
 
 from remote_agents.adapters.telegram import service
 from remote_agents.adapters.telegram.service import build_private_bot, run_private_bot
 from remote_agents.config import TelegramSecrets
+from remote_agents.ports.chat_view import GuidedEntry
 
 OWNER = 7
 CHAT = 11
@@ -301,6 +303,65 @@ async def test_each_command_routes_to_its_own_boundary_method(
     assert message.callback == boundary.text
 
 
+def _person(user_id: int | None) -> SimpleNamespace | None:
+    return None if user_id is None else SimpleNamespace(id=user_id)
+
+
+@pytest.mark.parametrize(
+    ("user", "chat_id", "chat_type"),
+    (
+        (_person(OWNER + 1), CHAT, "private"),
+        (_person(OWNER), CHAT + 1, "private"),
+        (_person(OWNER), CHAT, "group"),
+        (_person(None), CHAT, "private"),
+        (_person(OWNER), None, None),
+    ),
+    ids=("another sender", "another chat", "a group", "no sender", "no chat"),
+)
+async def test_no_registered_handler_serves_anyone_but_the_owner(
+    monkeypatch: pytest.MonkeyPatch, user: object, chat_id: int | None, chat_type: str | None
+) -> None:
+    """Swept over what is registered, so a new command without the check fails here.
+
+    Each handler is first run on the owner's own update, which must do something: a handler
+    that is silent for everyone would otherwise pass for the wrong reason.
+    """
+    harness = _harness(monkeypatch)
+    boundary = _boundary(harness.log)
+    await run_private_bot(SECRETS, boundary)
+    resolved: list[object] = []
+    resolve = boundary.callbacks.resolve
+    monkeypatch.setattr(
+        boundary.callbacks, "resolve", lambda *a, **k: resolved.append(a) or resolve(*a, **k)
+    )
+
+    def state(chat: FakeChat, update: SimpleNamespace) -> tuple[object, ...]:
+        answers = getattr(update.callback_query, "answers", ())
+        return repr(chat.messages), repr(answers), len(resolved), repr(boundary._awaiting_text)
+
+    assert harness.application.handlers
+    for handler in harness.application.handlers:
+        for served in (True, False):
+            chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+            if isinstance(handler, CallbackQueryHandler):
+                await boundary.start(chat.message_update("/start"), None)
+                update = chat.press("a-token")
+            else:
+                update = chat.message_update("Sessions")
+            if not served:
+                update.effective_user = user
+                update.effective_chat = (
+                    None if chat_id is None else SimpleNamespace(id=chat_id, type=chat_type)
+                )
+                # The owner is half-way through an entry, which a stranger must not end.
+                boundary._save_entry(GuidedEntry("rename", "a-session"))
+            before = state(chat, update)
+            await handler.callback(update, None)
+            assert (state(chat, update) != before) is served, (
+                f"{handler.callback.__name__} {'ignored the owner' if served else 'served it'}"
+            )
+
+
 async def test_the_notifier_is_attached_to_the_running_application_bot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -509,8 +570,6 @@ async def test_an_error_handler_is_registered_before_any_handler_that_can_raise(
 async def test_registered_handlers_reach_all_tabs_and_write_recovery_once(monkeypatch, tmp_path):
     from contextlib import closing
     from unittest.mock import AsyncMock
-
-    from fake_telegram import FakeChat
 
     from remote_agents.adapters.sqlite.callback_state_store import SQLiteCallbackStateStore
     from remote_agents.adapters.sqlite.chat_view_store import SQLiteChatViewStore

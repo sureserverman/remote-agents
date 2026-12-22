@@ -36,6 +36,7 @@ from remote_agents.adapters.tmux.codec import (
     parse_pane,
 )
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
+from remote_agents.domain.profiles import closed_profiles
 
 _SESSION = SessionId.parse("01234567-89ab-cdef-0123-456789abcdef")
 _EXACT = "ra-01234567-89ab-cdef-0123-456789abcdef:"
@@ -140,37 +141,24 @@ def test_a_pane_id_is_required_evidence() -> None:
         parse_pane(pane_line(pane=""))
 
 
-def test_a_pane_marked_with_the_retired_profile_decodes_as_the_agent_it_always_was() -> None:
-    """A live pane outlives the deploy that retired its profile, and must stay addressable.
+@pytest.mark.parametrize("profile", ("claude-remote", "never-curated"))
+def test_a_pane_marked_with_an_uncurated_profile_is_read_as_no_other_agent(profile: str) -> None:
+    """A mark is never translated: an id nothing curates names itself and owns no record.
 
-    `claude-remote` was `claude --remote-control {managed_name}` -- the same binary, under a
-    second curated id. Stage 4 retires the id; the panes carrying
-    `@remote_agents_profile=claude-remote` are still running, and their option is stamped on
-    the pane where nothing can rewrite it.
-
-    **What breaks without this, precisely.** Not reconciliation -- that matches on session id
-    alone (`application/reconcile.reconcile`), so a legacy pane keeps its record RUNNING
-    either way. It is **ownership**: `application/session_actions.pane_is_attachable` compares
-    the observed profile against the record's, and the migration has just rewritten the record
-    to `claude`. An untranslated pane therefore disagrees with its own record, and
-    `SessionService.copy_attach` refuses it -- so after the deploy the owner cannot reach any
-    session that was launched under the retired id, while the list still shows it running.
-
-    This is one of the two places in the codebase where the retired id survives as a *value*
-    (the other is the migration that rewrites the rows). Both are reads of history.
+    `claude-remote` was retired in 0.41.0 and read as `claude` until 0.89.0, whose floor is
+    0.80.0. It now gets what any unknown id gets. Every record names a curated profile, so
+    `pane_is_attachable` finds the two disagreeing and hands the pane to nobody.
     """
-    pane = parse_pane(pane_line(profile="claude-remote"))
+    pane = parse_pane(pane_line(profile=profile))
 
-    assert pane.profile_id == ProfileId("claude")
-    assert pane.session_id == _SESSION, "translating the profile must not disturb the identity"
+    assert pane.profile_id == ProfileId(profile)
+    assert pane.profile_id not in {curated.profile_id for curated in closed_profiles()}
 
 
 @pytest.mark.parametrize("profile", ("claude", "codex", "opencode", "cursor-agent"))
 def test_every_other_pane_mark_decodes_to_the_profile_it_names(profile: str) -> None:
-    """The legacy read is one id, not a rewriting pass over the field.
-
-    Asserted across the whole curated set so a translation table that grew a second entry --
-    or one that mapped everything to `claude` -- fails here rather than in production, where
-    the symptom is a codex pane answering as a Claude session.
+    """Asserted across the whole curated set, so a translation table that came back and mapped
+    one agent to another fails here rather than in production, where the symptom is a codex
+    pane answering as a Claude session.
     """
     assert parse_pane(pane_line(profile=profile)).profile_id == ProfileId(profile)
