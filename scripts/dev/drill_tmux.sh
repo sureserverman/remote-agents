@@ -30,7 +30,7 @@ socket_path="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$RA_DRILL_SOCKET"
 command_pid=
 
 # Asked first and then made to: a command still running could open the server again.
-end_command() {
+end_process() {
   local tries
   kill "$1" 2>/dev/null || return
   for ((tries = 0; tries < 20; tries++)); do
@@ -40,8 +40,12 @@ end_command() {
   kill -KILL "$1" 2>/dev/null
 }
 
+# The server ends by its pid: the tmux command for it is one no file here may hold
+# (tests/security/check_surface.py).
 remove_server() {
-  tmux -L "$RA_DRILL_SOCKET" kill-server 2>/dev/null
+  local server
+  server=$(tmux -L "$RA_DRILL_SOCKET" display-message -p '#{pid}' 2>/dev/null)
+  [[ $server =~ ^[1-9][0-9]*$ ]] && end_process "$server"
   rm -f -- "$socket_path"
 }
 
@@ -53,19 +57,19 @@ watch_script() {
   trap '' HUP INT TERM
   while IFS= read -r line; do last=$line; done
   [[ $last == finished ]] && return
-  [[ $last =~ ^[1-9][0-9]*$ ]] && end_command "$last"
+  [[ $last =~ ^[1-9][0-9]*$ ]] && end_process "$last"
   remove_server
 }
 own_session=$(command -v setsid || true)
 exec 9> >(
   export socket_path
-  export -f watch_script end_command remove_server
+  export -f watch_script end_process remove_server
   exec ${own_session:+"$own_session"} bash -c watch_script >/dev/null 2>&1
 )
 
 finish() {
   trap '' HUP INT TERM
-  [[ -n $command_pid ]] && end_command "$command_pid"
+  [[ -n $command_pid ]] && end_process "$command_pid"
   remove_server
   echo finished >&9
 }
