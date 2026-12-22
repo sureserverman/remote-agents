@@ -126,6 +126,17 @@ whatever the agent's own settings say. The absent-key default is `provider_defau
 | `full_access` | Full access | `--permission-mode bypassPermissions` |
 | `provider_default` | Agent's own configuration | None |
 
+OpenCode is told on its server, before its pane opens, by the session's own permission rules
+([measured on 2.6.4](acceptance-2026-12-21-opencode-permission-rules.md)). The absent-key default is
+`provider_default`. A launch whose rules cannot be read back is held, and no pane starts.
+
+| Persisted value | Rules on the session |
+| --- | --- |
+| `approve_for_me` | Not offered |
+| `ask` | `ask` for `edit`, `shell`, `webfetch`, `websearch` and `*_*` (MCP tools, paths outside the project) |
+| `full_access` | `allow` for `*`; it outranks every denial, the plan agent's on edits among them |
+| `provider_default` | None; rules left by an earlier launch from here are taken away |
+
 Codex is told on its daemon instead, after launch. Its absent-key default is `approve_for_me`.
 
 | Persisted value | Label | Launch arguments, fresh and selected resume |

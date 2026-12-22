@@ -52,6 +52,9 @@ SERVER_HOLD_SENTENCES = {
         "This conversation may still be running on another server or in another session. "
         "No pane was started."
     ),
+    ServerHold.PERMISSIONS: (
+        "This agent's server did not take the chosen permissions. No pane was started."
+    ),
 }
 """How both surfaces word a launch or resume refused with `SERVER_UNAVAILABLE`."""
 

@@ -8,6 +8,7 @@ from pathlib import Path
 from remote_agents.adapters.agents.opencode.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.opencode.limits_source import LIMITS_SOURCE
 from remote_agents.adapters.agents.opencode.ollama_usage import OllamaCloudBalanceReader
+from remote_agents.adapters.agents.opencode.permissions import OpenCodeSessionRules
 from remote_agents.adapters.agents.opencode.sessions import (
     OpenCodeCliRunner,
     OpenCodeSessionCatalogue,
@@ -19,6 +20,7 @@ from remote_agents.adapters.agents.opencode.usage import (
     OpenCodeUsageReader,
 )
 from remote_agents.domain.models import ProfileId, ProjectId
+from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.provider_descriptor import (
@@ -161,6 +163,13 @@ def descriptor(
         # colour is only the second signal (DEC-010).
         glyph="🔺",
         name="OpenCode",
+        # No `APPROVE_FOR_ME`: OpenCode has nothing that reviews a request for the owner.
+        permission_presets=(
+            PermissionPreset.ASK,
+            PermissionPreset.FULL_ACCESS,
+            PermissionPreset.PROVIDER_DEFAULT,
+        ),
+        server_permissions=OpenCodeSessionRules(),
         sessions=_sessions,
         usage=_usage(limits_switch, home),
         hooks="opencode",

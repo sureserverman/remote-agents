@@ -75,6 +75,7 @@ from remote_agents.ports.hook_review import HookAnswer, HookReview
 from remote_agents.ports.private_directory import open_private_directory
 from remote_agents.ports.prompt_rules import pre_paste_refusal, prompt_text, text_refusal
 from remote_agents.ports.provider_descriptor import ExitTasks, ProviderDescriptor, TrustDialog
+from remote_agents.ports.server_permissions import ServerPermissions
 from remote_agents.ports.terminal import (
     AGENT_ASKING,
     COMPOSER_HOLDS_TEXT,
@@ -387,6 +388,7 @@ class TmuxTerminal:
         generation_of: Callable[[SessionId], Awaitable[CliGeneration | None]] | None = None,
         programs: ProgramTable | None = None,
         launch_permissions: Mapping[ProfileId, LaunchPermissions] | None = None,
+        server_permissions: Mapping[ProfileId, ServerPermissions] | None = None,
     ) -> None:
         # Which program each profile's panes must be verified to run: the verticals'
         # declarations, folded by the registry and handed down like `composers`. None reads the
@@ -436,6 +438,8 @@ class TmuxTerminal:
         self._profiles = profiles
         #: How each agent that takes a preset at launch is told it, from the verticals.
         self._launch_permissions = dict(launch_permissions or {})
+        #: The same for an agent told on its server, before its pane opens.
+        self._server_permissions = dict(server_permissions or {})
         #: Called with the session being started and whether to use the agent's
         #: remote-control argv, so the second argv is resolved where the first one is.
         self._profile_factories = profile_factories or {}
@@ -494,6 +498,7 @@ class TmuxTerminal:
             resolve=lambda server: self._permitted(
                 factory(session_id, remote_control, server), profile_id, permissions
             ),
+            permissions=permissions,
         )
 
     async def resume(
@@ -522,6 +527,7 @@ class TmuxTerminal:
             resolve=lambda server: self._permitted(
                 factory(session_id, source_id, server), profile_id, permissions
             ),
+            permissions=permissions,
         )
 
     def _permitted(
@@ -531,6 +537,34 @@ class TmuxTerminal:
         declared = self._launch_permissions.get(profile_id)
         arguments = () if declared is None else declared.arguments(permissions)
         return replace(profile, argv=(*profile.argv, *arguments)) if arguments else profile
+
+    async def _permitted_on_server(
+        self,
+        session_id: SessionId,
+        profile_id: ProfileId,
+        address: AgentServerAddress | None,
+        folder: Path,
+        permissions: PermissionPreset | None,
+    ) -> bool:
+        """Whether the session's server holds `permissions`, for an agent told there.
+
+        True for an agent told another way, and when no preset was asked for. An agent with no
+        server (an unserved version) can be given none, so any but its own default is refused.
+        """
+        rules = self._server_permissions.get(profile_id)
+        if rules is None or permissions is None:
+            return True
+        servers = self._servers.get(str(profile_id))
+        if servers is None or address is None:
+            return permissions is PermissionPreset.PROVIDER_DEFAULT
+        try:
+            conversation = await servers.conversation(session_id)
+            return conversation is not None and await rules.set(
+                address, conversation, folder, permissions
+            )
+        except Exception:
+            _LOG.exception("the permissions of %s could not be set on its server", session_id)
+            return False
 
     async def reopen(
         self, session_id: SessionId, project_id: ProjectId, profile_id: ProfileId
@@ -598,13 +632,19 @@ class TmuxTerminal:
         profile: LaunchProfile | None,
         *,
         resolve: Callable[[AgentServerAddress | None], LaunchProfile] | None = None,
+        permissions: PermissionPreset | None = None,
     ) -> TerminalObservation:
         """Dispose of a failed server launch only when its pane is known to be absent."""
         previously_bound = session_id in self._server_sessions
         outcome = None
         try:
             outcome = await self._start_profile(
-                session_id, project_id, profile_id, profile, resolve=resolve
+                session_id,
+                project_id,
+                profile_id,
+                profile,
+                resolve=resolve,
+                permissions=permissions,
             )
             return outcome
         finally:
@@ -654,6 +694,7 @@ class TmuxTerminal:
         *,
         resolve: Callable[[AgentServerAddress | None], LaunchProfile] | None = None,
         start: Callable[[SessionId, ProjectId, ProfileId, Path], Awaitable[None]] | None = None,
+        permissions: PermissionPreset | None = None,
     ) -> TerminalObservation:
         """Persist and execute one already-curated profile through the fixed tmux runner."""
         try:
@@ -724,6 +765,16 @@ class TmuxTerminal:
                         server_hold=servers.held(session_id) or ServerHold.UNREADABLE,
                     )
                 self._server_sessions[session_id] = profile_id
+            if not await self._permitted_on_server(
+                session_id, profile_id, address, cwd, permissions
+            ):
+                return TerminalObservation(
+                    session_id,
+                    live=False,
+                    preserved=False,
+                    detail=SERVER_UNAVAILABLE,
+                    server_hold=ServerHold.PERMISSIONS,
+                )
             try:
                 profile = resolve(address)
             except (KeyError, ProfileError):

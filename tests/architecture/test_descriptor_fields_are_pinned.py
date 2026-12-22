@@ -101,14 +101,16 @@ import typing
 #: capability half: `context_screen` reads a session's context off the pane of an agent that
 #: draws the figures and writes them nowhere this project reads. A real `None`: an agent with
 #: files of its own is never captured for them.
-#: It moved 25 -> 26 on 2026-12-22 by the plan
+#: It moved 25 -> 27 on 2026-12-22 by the plan
 #: `2026-12-21-project-first-and-parity-sub-06-agent-controls-plan.md` (Task 1.1), which grew the
 #: capability half: `launch_permissions` is the argument each preset becomes at launch. A real
-#: `None`: Codex takes its preset on its daemon, after launch (`thread_permissions`).
+#: `None`: Codex takes its preset on its daemon, after launch (`thread_permissions`), and OpenCode
+#: on its server, before its pane (`server_permissions`, Task 1.3, the 27th).
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
     "launch_permissions",
+    "server_permissions",
     "sessions",
     "usage",
     "hooks",

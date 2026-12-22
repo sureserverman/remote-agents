@@ -32,6 +32,7 @@ from remote_agents.adapters.agents.registry import (
     provider_descriptors,
     read_cli_generation,
     remote_control_defaults,
+    server_permissions,
     usage_readers,
 )
 from remote_agents.adapters.agents.thread_binding import (
@@ -658,7 +659,7 @@ def compose_backend(
             if descriptor.permission_presets is not None
         },
         names={descriptor.profile_id: descriptor.name for descriptor in descriptors},
-        launch_only=launch_permissions(descriptors),
+        launch_only={**launch_permissions(descriptors), **server_permissions(descriptors)},
     )
     thread_hooks = profiles_bound_by_thread(descriptors)
     thread_bindings = FileThreadBindings(paths.activity_directory)

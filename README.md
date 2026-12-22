@@ -921,20 +921,20 @@ starts one.
 ## Launch permissions
 
 **Launch permissions** in Settings holds one default for each agent, shared by Telegram and the
-terminal. Codex starts with **Approve for me**; Claude and Grok start with **Agent's own
+terminal. Codex starts with **Approve for me**; the others start with **Agent's own
 configuration**, which launches them as before. Saving a choice affects future managed sessions of
 that agent, including scheduled starts; existing sessions keep their recorded launch preset.
 
-| Choice | Codex | Claude and Grok |
-| --- | --- | --- |
-| Approve for me | Workspace write with automatic approval review | `--permission-mode auto` |
-| Ask me | Workspace write with approval requests reviewed by you | `--permission-mode default` |
-| Full access | No sandbox or approval prompts; choose this option explicitly | `--permission-mode bypassPermissions` |
-| Agent's own configuration | No mode is sent; Codex uses its own configuration | No argument; the agent uses its own settings |
+| Choice | Codex | Claude and Grok | OpenCode |
+| --- | --- | --- | --- |
+| Approve for me | Workspace write with automatic approval review | `--permission-mode auto` | Not offered: nothing in OpenCode reviews a request for you |
+| Ask me | Workspace write with approval requests reviewed by you | `--permission-mode default` | Asks before edits, commands, web access, MCP tools and anything outside the project |
+| Full access | No sandbox or approval prompts; choose this option explicitly | `--permission-mode bypassPermissions` | Allows everything, including what your own rules or the plan agent deny |
+| Agent's own configuration | No mode is sent; Codex uses its own configuration | No argument; the agent uses its own settings | No rules are added |
 
 A choice an agent has no equivalent for is not offered, and its row says which. Codex is told by
-its daemon after launch, so a running Codex session can be changed from its detail. Claude and Grok
-are told once, when they start.
+its daemon after launch, so a running Codex session can be changed from its detail. The other
+agents are told once, when they start.
 
 The settings live in remote-agents' `config.toml`:
 

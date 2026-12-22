@@ -29,7 +29,9 @@ qualification remains an independent final gate.
   5. `SessionService` resolves the choice, then saves the session, its launch snapshot and a
      pending `session_permission_state` row in one SQLite transaction before starting a pane.
      For Claude and Grok the builder adds the one argument their vertical declares
-     (`LaunchPermissions`), and no state row is written: nothing would confirm it. For Codex it
+     (`LaunchPermissions`), and no state row is written: nothing would confirm it. For
+     OpenCode the rules are set on its server and read back before the pane opens
+     (`ServerPermissions`); a mismatch holds the launch. For Codex it
      adds none: any Codex config override runs the TUI on an
      embedded app server, off the shared daemon and out of Remote Control's reach. The
      `serve` pass (`PermissionApplyPass`) then sets the preset on the daemon with

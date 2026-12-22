@@ -65,6 +65,8 @@ class ServerHold(Enum):
     """The shared service's own state or settings cannot be read, so it is not used."""
     CONFLICT = "conflict"
     """Two servers, or two sessions, may hold this conversation."""
+    PERMISSIONS = "permissions"
+    """The server did not take the permissions the owner chose for this session."""
 
 
 class AgentServers(Protocol):

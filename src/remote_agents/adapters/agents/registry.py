@@ -151,6 +151,7 @@ from remote_agents.ports.provider_descriptor import (
 )
 from remote_agents.ports.provider_errors import ProviderUnavailable
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
+from remote_agents.ports.server_permissions import ServerPermissions
 
 ProjectPaths = Mapping[ProjectId, Path]
 
@@ -584,6 +585,17 @@ def launch_permissions(
         descriptor.profile_id: descriptor.launch_permissions
         for descriptor in descriptors
         if descriptor.launch_permissions is not None
+    }
+
+
+def server_permissions(
+    descriptors: tuple[ProviderDescriptor, ...],
+) -> dict[ProfileId, ServerPermissions]:
+    """How each agent that takes a permission preset on its server is told it."""
+    return {
+        descriptor.profile_id: descriptor.server_permissions
+        for descriptor in descriptors
+        if descriptor.server_permissions is not None
     }
 
 

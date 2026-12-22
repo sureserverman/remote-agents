@@ -21,6 +21,7 @@ from remote_agents.adapters.agents.registry import (
     profile_trust_dialogs,
     program_table,
     provider_descriptors,
+    server_permissions,
 )
 from remote_agents.adapters.agents.turn_markers import (
     FileConversationMarks,
@@ -257,6 +258,7 @@ def _local_runtime(
         servers=servers,
         trust_dialogs=profile_trust_dialogs(descriptors),
         launch_permissions=launch_permissions(descriptors),
+        server_permissions=server_permissions(descriptors),
         # The agents a relayed message may be typed into, and how each draws its composer
         # (DEC-099) -- from the same descriptor set, for the same reason.
         composers=profile_composers(descriptors),

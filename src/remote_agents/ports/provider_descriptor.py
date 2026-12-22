@@ -45,6 +45,7 @@ from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 from remote_agents.ports.screen_check import ScreenCheck
+from remote_agents.ports.server_permissions import ServerPermissions
 from remote_agents.ports.thread_permissions import ThreadPermissions
 
 
@@ -728,8 +729,12 @@ class ProviderDescriptor:
     launch_permissions: LaunchPermissions | None = None
     """How this agent takes a preset as a launch argument, or None when it takes none that way.
 
-    A provider that declares presets declares this or `thread_permissions`, never both: the one
-    is said once, before the agent starts, and the other can be changed on a running session."""
+    A provider that declares presets declares exactly one of this, `server_permissions` and
+    `thread_permissions`. The first two are said once, before the agent starts; the last can be
+    changed on a running session."""
+
+    server_permissions: ServerPermissions | None = None
+    """How a session's preset is set on its server before its pane opens, or None."""
 
     sessions: object | None = None
     """A factory over the live project-path mapping, and optionally each project's live
