@@ -81,108 +81,26 @@ If you need the cleared binding back, it is in the pre-migration backup, and the
 how to read it. Such a row is otherwise indistinguishable from a session that was never resumed;
 no host has produced one to date.
 
-## Undoing the store split
+## Two files, and a store from before 0.42.0
 
-**Read this first, before running anything.** Rolling back restores the surface's state *and*
-reinstates the reason the bot was flood-banned: its own writes go back into the file the change
-watcher fingerprints, so an open sessions page republishes its own change and redraws until
-Telegram stops it. This is a way to recover state, not a place to stay. It is also only half an
-undo — see "What this does not do" below.
+This host keeps two databases side by side in `~/.local/state/remote-agents/`:
 
-Once the split is live, this host keeps **two** databases side by side in
-`~/.local/state/remote-agents/`:
+- `sessions.sqlite3`: session state, and the file the change watcher fingerprints.
+- `ui.sqlite3`: what the bot writes about itself, such as button tokens, the live view's anchor and
+  standing notifications.
 
-- `sessions.sqlite3` — session state, and the file the change watcher fingerprints
-- `ui.sqlite3` — what the Telegram surface writes about itself: callback tokens, the live
-  view's anchor, standing and trust notifications
+Until 0.42.0 both lived in `sessions.sqlite3`. A store last opened by a version that old is refused
+before anything is written, because this version would drop the bot's rows in it. The service (in
+its journal), `tui`, each console pane and `doctor --history` say so in one sentence and exit:
 
-**When to reach for this.** The surface has lost state it should have — an empty sessions list
-that should not be, buttons that resolve to nothing, notifications that vanished — **and**
-`ui.sqlite3` exists. A missing `ui.sqlite3` means either the split never ran, or it ran and the
-file was lost afterwards; those are different problems and only the second is a data loss. Check
-for a pre-split backup before concluding which:
-
-```bash
-ls ~/.local/state/remote-agents/sessions.sqlite3.pre-split-*.bak
+```
+The service could not start: the session store was last opened by a version before 0.42.0 and this
+version cannot read it: run `remote-agents upgrade --version v0.80.0`, let it start once, then
+upgrade again; nothing was changed
 ```
 
-"No such file or directory" means the split never ran on this host.
+Do what it says. 0.80.0 copies the rows into `ui.sqlite3` on its first start, and takes a full
+snapshot first, `sessions.sqlite3.pre-split-<stamp>.bak`.
 
-**Stop the service first.** Up to five writers share these files across four processes.
-
-```bash
-systemctl --user stop remote-agents.service
-```
-
-**Put the surface tables back in the domain store:**
-
-```bash
-cd ~/dev/infra/remote-agents
-uv run --locked python -c "
-from pathlib import Path
-from remote_agents.adapters.sqlite.store_split import unsplit_stores
-print(unsplit_stores(Path.home() / '.local/state/remote-agents/sessions.sqlite3').restored)
-"
-```
-
-It prints a dict of **rows this run put back**, per table — `{}` means it found nothing to
-restore, not that it failed. It is safe to run twice; a second run prints zeros because the rows
-are already there.
-
-**It refuses, loudly, in two cases**, rather than guessing:
-
-- *"the domain store's columns … do not match the UI store's"* — a table of that name already
-  exists in `sessions.sqlite3` with a different shape, so copying positionally would put values
-  in the wrong columns. Rename or drop that table only if you know what wrote it.
-- *"… is not something this restore knows how to recreate"* — the UI store holds a schema object
-  this procedure does not handle. Do not work around it; capture the message.
-
-**Start the service again:**
-
-```bash
-systemctl --user start remote-agents.service
-```
-
-**What this does not do.** It copies rows; it does not change where the code *writes*. Once the
-split is live the surface stores still point at `ui.sqlite3`, so after a restart the bot writes
-there again and the restored rows go stale. A durable rollback is a **code** rollback — deploy
-the build from before the split — and this procedure is how you carry the rows back to it. It
-also leaves `ui.sqlite3` in place; keep it until the restored service has passed its health
-check, then it is yours to delete.
-
-**If the surface tables were dropped before anything copied them.** Symptom: `ui.sqlite3` is
-absent or empty, the surface has lost its state, and `sessions.sqlite3` is at schema version 14.
-That means migration 14 ran on a store the split had not been run against — every command opens
-the domain store through one function that splits first, so a build carrying that guard cannot
-produce this, but a build from before it could. The rows are in the snapshot `open_database`
-takes before any migration:
-
-```bash
-ls ~/.local/state/remote-agents/sessions.sqlite3.bak
-```
-
-Keep that file, but this release cannot restore it. It was taken before migration 14, at schema
-version 13, and a restore migrates a backup forward by one schema at most, so `restore-database`
-names both versions and refuses it. Its surface rows can only be recovered by the release that
-wrote it, and this document does not script that. Do not simply re-run the rollback: it copies
-*from* `ui.sqlite3`, which in this state has nothing in it.
-
-**If that is not enough**, the split wrote a full snapshot of the domain store before it moved
-anything. Restoring one needs `--backup`, because the default path is `sessions.sqlite3.bak` and
-not the snapshot you just listed:
-
-```bash
-uv run --locked remote-agents restore-database \
-  --database "$HOME/.local/state/remote-agents/sessions.sqlite3" \
-  --backup "$HOME/.local/state/remote-agents/sessions.sqlite3.pre-split-<stamp>.bak"
-```
-
-**That command refuses a healthy database on purpose**, and the case that sends you here — the
-surface lost state while session history is fine — is exactly a healthy one. It will say so and
-stop. That refusal is correct: reaching for a pre-split snapshot then would trade intact session
-history for surface rows you can get back with the restore above. Use it only when
-`sessions.sqlite3` is itself damaged, and note the version rule the procedure at the top of this
-file carries: a restore migrates a backup forward by one schema at most. A pre-split snapshot sits
-before migration 14, several schemas back, so this release names its version and refuses the
-snapshot. It never walks a snapshot across migration 14, which drops the surface tables
-`split_stores` copies out first.
+Such a snapshot may still be on a host that upgraded through 0.42.0. `restore-database` refuses it,
+like any backup two or more schemas behind. Keep or delete it as you wish: nothing reads it.

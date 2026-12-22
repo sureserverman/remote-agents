@@ -28,11 +28,11 @@ def test_the_ui_store_sits_beside_the_domain_store() -> None:
     assert ui_database_path(Path("/state/sessions.sqlite3")) == Path("/state/ui.sqlite3")
 
 
-def test_opening_a_fresh_ui_store_creates_every_table_in_the_moved_set(tmp_path: Path) -> None:
+def test_opening_a_fresh_ui_store_creates_every_ui_table(tmp_path: Path) -> None:
     """Swept over `UI_TABLES`, not spot-checked on one table.
 
-    `UI_TABLES` is the set both the migration and the split verifier read, so a table added to
-    one and forgotten in the other fails here rather than at a gate.
+    `UI_TABLES` is the set the wiring checks read, so a table named there and forgotten in
+    `UI_MIGRATIONS` fails here rather than at a gate.
     """
     connection = open_ui_database(tmp_path / "ui.sqlite3")
     try:
@@ -43,7 +43,7 @@ def test_opening_a_fresh_ui_store_creates_every_table_in_the_moved_set(tmp_path:
     finally:
         connection.close()
 
-    assert UI_TABLES, "the moved set is empty, so this test would pass having checked nothing"
+    assert UI_TABLES, "the set is empty, so this test would pass having checked nothing"
     assert set(UI_TABLES) <= present, f"missing: {sorted(set(UI_TABLES) - present)}"
 
 
@@ -138,29 +138,3 @@ def test_the_ui_store_is_owner_only(tmp_path: Path) -> None:
     open_ui_database(path).close()
 
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
-
-
-def test_the_ui_store_the_split_creates_is_owner_only(tmp_path: Path) -> None:
-    """The *other* creation path, which is the one a real host takes on upgrade.
-
-    `split_stores` opens the UI store itself the first time it copies. A permission fix that
-    covered only the direct call would leave every upgraded host world-readable.
-    """
-    from remote_agents.adapters.sqlite.migrations import MIGRATIONS
-    from remote_agents.adapters.sqlite.store_split import split_stores
-
-    domain = tmp_path / "sessions.sqlite3"
-    pre_split = [entry for entry in MIGRATIONS if entry[0] < 14]
-    connection = open_database(domain, migrations=pre_split)
-    try:
-        connection.execute(
-            "INSERT INTO callback_states VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            ("c1_tok", "session.detail", "e1", 7, 11, 100, 0, 0, "2026-09-14T00:00:00+00:00"),
-        )
-        connection.commit()
-    finally:
-        connection.close()
-
-    split_stores(domain)
-
-    assert stat.S_IMODE(ui_database_path(domain).stat().st_mode) == 0o600

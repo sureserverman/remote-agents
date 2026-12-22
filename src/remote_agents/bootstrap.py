@@ -32,9 +32,10 @@ from remote_agents.adapters.agents.registry import (
 from remote_agents.adapters.agents.thread_binding import FileThreadBindings
 from remote_agents.adapters.projects.registry import load_registry
 from remote_agents.adapters.sqlite.database import (
+    StoreBelowFloorError,
     database_is_ready,
     leased_connection,
-    open_database,
+    open_domain_database,
     open_ui_database,
     restore_database,
     ui_database_path,
@@ -61,7 +62,6 @@ if TYPE_CHECKING:
     # reach the bot — naming them here would undo that.
     from remote_agents.adapters.tui.context import TuiContext
     from remote_agents.adapters.tui.model import AttachRequest
-from remote_agents.adapters.sqlite.store_split import split_stores
 from remote_agents.agent_event import HOOK_COMMAND_PROVIDERS, run_session_id, spool_from_stdin
 from remote_agents.application.console import CloseOutcome
 from remote_agents.application.doctor import (
@@ -442,34 +442,21 @@ def main(
 
 
 def _open_domain_store(paths: ProductionPaths, **kwargs):
-    """Open the domain store — and split the surface tables out first, always.
+    """Open the domain store, through the opener that refuses one from before 0.42.0.
 
     **Every domain open goes through here, and that is the point.** Migration 14 drops the
-    surface's tables, and `open_database` applies pending migrations the moment it opens, so any
-    open that has not split first destroys rows nothing has copied. Worse, it destroys the split
-    itself: `split_stores` decides there is work to do by finding those tables in the domain
-    store, so once *any* path has dropped them every later call returns an empty report and does
-    nothing, silently and permanently.
-
-    That is not hypothetical — it was the shape of this code until a review found it. The split
-    lived in `_open_both_stores`, which only `serve` used, while `tui`, `pane` and `--history`
-    opened the domain store directly. An operator starting the console before the service, or a
-    pane winning the write lock first, lost the rows and disabled the split for good.
-
-    So the guard is structural rather than remembered: one function, and
-    `test_no_domain_open_bypasses_the_split` fails if a fourth call site appears.
+    tables such a store still keeps its bot rows in, and a plain `open_database` would apply it
+    and report success. `serve`, `tui`, `pane` and `--history` each open this store, so the
+    guard is structural rather than remembered: `test_no_domain_open_bypasses_the_floor` fails
+    if another call site appears.
     """
-    split_stores(paths.database_path)
-    return paths.open_database(open_database, migrations=MIGRATIONS, **kwargs)
+    return paths.open_database(open_domain_database, migrations=MIGRATIONS, **kwargs)
 
 
 def _open_both_stores(paths: ProductionPaths, wants_unit_directory: bool):
-    """Open the domain store and the surface store, in the one order that does not lose rows.
+    """Open the domain store and the surface store, the domain one first.
 
-    The ordering that makes this safe belongs to `_open_domain_store`, which every domain open
-    goes through — this function's own job is only to open the pair. An earlier version of this
-    docstring claimed the ordering here was "the whole of it", which was true of `serve` and
-    false of `tui`, `pane` and `--history`; a review found all three.
+    A domain store that is refused leaves no `ui.sqlite3` behind it.
     """
     connection = _open_domain_store(paths, include_unit_directory=wants_unit_directory)
     try:
@@ -525,7 +512,12 @@ def _serve(arguments, serve_runner) -> int:
     wants_unit_directory = _supervisor_for_host().kind is SupervisorKind.SYSTEMD
     paths.ensure_directories(include_unit_directory=wants_unit_directory)
     paths.require_private_environment()
-    connection, ui_connection = _open_both_stores(paths, wants_unit_directory)
+    try:
+        connection, ui_connection = _open_both_stores(paths, wants_unit_directory)
+    except StoreBelowFloorError as error:
+        # One line in the journal, not a traceback above it: it names the command to run.
+        print(f"The service could not start: {error}", file=sys.stderr)
+        return 1
     # Resolved **once** and threaded into both consumers. The duplicate call this
     # replaces was harmless while the only source was `os.environ`, which cannot change
     # inside a running process: two reads were the same read. The private-file fallback is
@@ -707,7 +699,7 @@ def _run_surface(
     reworded guarantee.
 
     Three pane processes start together and each runs this. They serialize on SQLite's write
-    lock under the busy timeout `open_database` sets, and a migration already applied is a
+    lock under the busy timeout `open_domain_database` sets, and a migration already applied is a
     version read — so the concurrency is the two-writer story the bot and the surface already
     told, at one more writer.
     """
@@ -723,9 +715,10 @@ def _run_surface(
     paths.ensure_directories(include_unit_directory=wants_unit_directory)
     try:
         _open_domain_store(paths, include_unit_directory=wants_unit_directory).close()
-    except TimeoutError as error:
-        # The panes start together, so a stuck set-up holder stops each one: one sentence
-        # naming the cause, not a traceback per pane (v0.70.1 release review).
+    except (TimeoutError, StoreBelowFloorError) as error:
+        # The panes start together, so a stuck set-up holder or a store from before the floor
+        # stops each one: one sentence naming the cause, not a traceback per pane (v0.70.1
+        # release review).
         print(f"{label.capitalize()} could not start: {error}", file=sys.stderr)
         return 1
     connection = leased_connection(config.database_path)
@@ -1263,7 +1256,11 @@ def _print_session_history(arguments) -> int:
     except (ConfigError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
-    connection = _open_domain_store(paths)
+    try:
+        connection = _open_domain_store(paths)
+    except StoreBelowFloorError as error:
+        print(f"The history could not be read: {error}", file=sys.stderr)
+        return 1
     try:
         store = SQLiteSessionStore(connection)
         record = asyncio.run(store.get(session_id))

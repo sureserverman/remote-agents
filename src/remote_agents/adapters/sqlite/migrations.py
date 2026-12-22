@@ -631,15 +631,11 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
 )
 """Migration 14 takes the surface's bookkeeping out of the watched store.
 
-**It must never be the first thing that runs.** `open_database` applies pending migrations the
-moment it opens, so a process that opened the domain store before calling
-`store_split.split_stores` would drop these tables with their rows still in them -- and report
-success. `bootstrap._open_domain_store` is the single function every domain open goes
-through, and it calls the split first for that reason. Three tests hold it, and they
-hold different halves:
-`test_the_rows_survive_a_domain_open_that_applies_the_drop` that the order matters,
-`test_the_stores_are_opened_split_first` that bootstrap honours it, and
-`test_no_domain_open_bypasses_the_split` that nothing opens the domain store around it.
+**It drops those tables with whatever is in them**, so a store that still keeps rows there must
+not reach it. Until 0.89.0 the rows were copied into `ui.sqlite3` first; the 0.80.0 floor removed
+that copy, and `database.open_domain_database` refuses such a store instead. On every store this
+version opens, the tables are either already gone or created empty by migrations 1-13 a moment
+earlier.
 
 `handoff_intents` is here as residue rather than as a move: no code reads it and the operator's
 store holds no rows in it. Its history is worth stating precisely, because `MIGRATIONS` no longer
@@ -669,21 +665,13 @@ honest.
 #: sessions page redrawing, minting and republishing its own change is what flood-banned the
 #: bot for six hours on 2026-09-13.
 #:
-#: Every table the UI store holds, read by the wiring and migration checks. `MOVED_TABLES` is the
-#: part of it the split moved, read by `scripts/verify-store-split.py` and by `store_split`, which
-#: copies the rows. `store_split` is deliberately not a migration; it says why.
-MOVED_TABLES: tuple[str, ...] = (
+#: Every table the UI store holds, read by the wiring and migration checks.
+UI_TABLES: tuple[str, ...] = (
+    # The first four were in the domain store until 0.42.0; migration 14 drops them there.
     "callback_states",
     "chat_views",
     "standing_notifications",
     "trust_notifications",
-)
-"""The tables the store split moved out of the domain store -- what `store_split` copies and
-restores, and what `scripts/verify-store-split.py` counts. A fixed, historical set: a table born
-in the UI store (below) was never in the domain store and has nothing to move."""
-
-UI_TABLES: tuple[str, ...] = (
-    *MOVED_TABLES,
     # The prompt relay's queue (DEC-099), UI migration 2: born here, never moved. The bot writes
     # it and its own service pass reads it; nothing else does.
     "queued_prompts",
@@ -833,27 +821,36 @@ def current_version(connection: sqlite3.Connection) -> int:
 def apply_migrations(
     connection: sqlite3.Connection, migrations: Iterable[tuple[int, str]] = MIGRATIONS
 ) -> None:
-    """Apply each next migration atomically and record only monotonic versions."""
+    """Apply each next migration atomically and record only monotonic versions.
+
+    A store at version 0 is set up in one transaction, not one per migration: a setup that stops
+    partway leaves version 0, never a version an old release would have left
+    (`database.FIRST_SPLIT_VERSION`).
+    """
     connection.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
     if connection.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 0:
         connection.execute("INSERT INTO schema_version(version) VALUES (0)")
     connection.commit()
     version = current_version(connection)
-    for target, sql in migrations:
-        if target <= version:
-            continue
-        if target != version + 1:
-            raise ValueError("migrations must be contiguous and monotonic")
-        try:
-            connection.execute("BEGIN")
+    first_setup = version == 0
+    try:
+        for target, sql in migrations:
+            if target <= version:
+                continue
+            if target != version + 1:
+                raise ValueError("migrations must be contiguous and monotonic")
+            if not connection.in_transaction:
+                connection.execute("BEGIN")
             for statement in _statements(sql):
                 connection.execute(statement)
             connection.execute("UPDATE schema_version SET version = ?", (target,))
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        version = target
+            if not first_setup:
+                connection.commit()
+            version = target
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
 
 
 def _statements(sql: str) -> Iterator[str]:
