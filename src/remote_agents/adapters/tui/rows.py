@@ -196,16 +196,19 @@ def session_glyph(group: StateGroup) -> Content:
 
 
 def gauge_content(gauge: str | None) -> Content:
-    """The bar with its fill in `$primary` and its track in `$secondary`, then the share; or an
-    em dash, dim, where `session_row_parts` decided no bar is drawn."""
+    """The bar with its fill in `$primary` and its track in `$secondary`, then the share; the
+    count alone, uncoloured, where no window is known; or an
+    em dash, dim, where `session_row_parts` has no reading to draw."""
     if gauge is None:
         return text(NO_GAUGE, DIM)
     bar, _space, share = gauge.partition(" ")
+    if not share:  # a bare count: no window is known, so nothing here is a bar
+        return text(f"{gauge} ")
     filled = bar.rstrip("░")
     empty = bar[len(filled) :]
     # Right-aligned, as the limits pane's percents are: a column of figures is compared down
-    # its right edge (BL-047). A bare count carries no share and is drawn as it always was.
-    tail = f" {share:>{SHARE_CELLS}}" if share else " "
+    # its right edge (BL-047).
+    tail = f" {share:>{SHARE_CELLS}}"
     return Content.assemble((filled, "$primary"), (empty, "$secondary"), (tail, None))
 
 
@@ -635,15 +638,16 @@ def _window_label(window: LimitWindow) -> str:
 
 
 def _name(row: LimitRow, room: int) -> str:
-    """The profile, ellipsised into `room` cells when the name is what does not fit."""
-    if cell_len(row.profile) <= room:
-        return row.profile
-    return row.profile[: max(room - 1, 0)] + "…"
+    """The agent's name, ellipsised into `room` cells when the name is what does not fit."""
+    if cell_len(row.shown) <= room:
+        return row.shown
+    return row.shown[: max(room - 1, 0)] + "…"
 
 
 def openable(row: LimitRow) -> bool:
-    """Whether Enter has anything to open on this row: a reading or an inventory (R12)."""
-    return bool(row.windows) or row.banked is not None
+    """Whether Enter has anything to open on this row: a reading or an inventory (R12), or the
+    switch that would give it one."""
+    return bool(row.windows) or row.banked is not None or row.switch is not None
 
 
 # --- the column set -----------------------------------------------------------------------
@@ -694,7 +698,7 @@ def _limit_columns(rows: Sequence[LimitRow], width: int | None = None) -> _Limit
     windows = [(row, window) for row in rows for window in row.windows]
     labels = _column_labels(window.label for _row, window in windows)
     reset = max([3, *(len(_reset(row, window)) for row, window in windows)])
-    profile = max((len(row.profile) for row in rows), default=0)
+    profile = max((len(row.shown) for row in rows), default=0)
     slot = max((_width(_slot(row)) for row in rows), default=0)
     columns = _LimitColumns(
         profile=0, reset=reset, labels=labels, slot=max(slot, len(_PACE_HEADING)) if slot else 0
@@ -712,11 +716,12 @@ def _limit_columns(rows: Sequence[LimitRow], width: int | None = None) -> _Limit
         if fits_wide or plain_stacks:
             columns = wide
     # **A long name gives way before the table stacks.** The profile column is the widest name,
-    # and `cursor-agent` is twice `claude`: its six extra cells took a 76-cell pane from one
-    # line per agent to three. So where the table would fit with a narrower name column, the
-    # column narrows to what fits, never below `SUMMARY_SHORTEST_NAME`, and a longer name is
-    # ellipsised into it. From the names and the width alone, never from which rows have a
-    # reading, so the layout cannot flip as a reading ages.
+    # and `cursor-agent`, drawn until 0.88.1, was twice `claude`: its six extra cells took a
+    # 76-cell pane from one line per agent to three. So where the table would fit with a
+    # narrower name column, the column narrows to what fits, never below
+    # `SUMMARY_SHORTEST_NAME`, and a longer name is ellipsised into it. From the names and the
+    # width alone, never from which rows have a reading, so the layout cannot flip as a reading
+    # ages.
     rest = _table_width(columns)
     if width is not None and SUMMARY_SHORTEST_NAME + rest <= width < profile + rest:
         profile = width - rest
@@ -727,7 +732,7 @@ def _fits_wide(rows: Sequence[LimitRow], columns: _LimitColumns, width: int) -> 
     """Whether the wide table fits `width`: from the columns and the names, not from a reading.
 
     A silent row is a name and a phrase, and a phrase too long for the pane stacks it too
-    (`sign in to cursor-agent` is the one that does at 70).
+    (`sign in to` and a long name is the one that did at 70).
     """
     if not any(row.windows for row in rows):
         return False
@@ -757,7 +762,7 @@ def _banked_lines(rows: Sequence[LimitRow], width: int, expanded: str | None) ->
         banked = row.banked
         if banked is None or row.profile == expanded or banked.total == 0:
             continue
-        name: tuple[str, str | None] = (row.profile, TEXT)
+        name: tuple[str, str | None] = (row.shown, TEXT)
         if banked.unavailable:
             forms = [
                 [name, (" · banked resets unavailable", MUTED)],
@@ -813,6 +818,10 @@ def _opened(row: LimitRow, width: int) -> list[_Segments]:
             (f"{paced.percent}% used · {paced.expected_percent}% of the {span} gone · ", None),
             (words, pace_style(delta)),
         )
+    if row.switch is not None:
+        fact("switch", (f"{row.switch.title}, in Settings, can be:", None))
+        for label in row.switch.others:
+            fact("", (label, None))
     if row.read or row.borrowed:
         said = " · ".join(
             part
@@ -1005,7 +1014,7 @@ def _stacked(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
     for row in rows:
         slot = _slot(row) if row.windows else [(row.absence or "", MUTED)]
         style = None if row.windows else MUTED
-        name = row.profile
+        name = row.shown
         if cell_len(name) + 1 + _width(slot) <= width:
             gap = width - cell_len(name) - _width(slot)
             sheet.add([(name, style), (" " * gap, None), *slot], row)
@@ -1059,7 +1068,7 @@ def _compact(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
     mark_w = max([0, *(len(mark[0]) for mark in marks.values() if mark)])
     reset_w = max([0, *(len(text) for text in resets.values())])
     pct_w = max([0, *(len(_percent_text(shown[row.profile])) for row in live)])
-    longest = max([0, *(len(row.profile) for row in rows)])
+    longest = max([0, *(len(row.shown) for row in rows)])
     fit = summary_fit(
         longest=longest,
         fixed=2 + 3 + _GAUGE_WIDTH + 1 + pct_w + (1 + mark_w if mark_w else 0),
@@ -1068,7 +1077,7 @@ def _compact(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
     )
     name_w, show_reset, show_label = fit.name_width, fit.show_reset, fit.show_label
     for row in rows:
-        name = row.profile if len(row.profile) <= name_w else row.profile[: name_w - 1] + "…"
+        name = row.shown if len(row.shown) <= name_w else row.shown[: name_w - 1] + "…"
         name = name.ljust(name_w) + "  "
         if not row.windows:
             sheet.add(_cut([(name + (row.absence or ""), MUTED)], width), row)

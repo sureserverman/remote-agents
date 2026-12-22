@@ -317,6 +317,9 @@ class AgentLimits:
     would take out the pane of a host whose provider merely changed its file format.
     """
 
+    login: str | None = None
+    """Whose login `LimitsNote.SIGN_IN` means, where it is not the agent's own account."""
+
     stale_source: str | None = None
     """Where these came from when they did not come from the provider's own accounting.
 
@@ -333,6 +336,10 @@ class AgentLimits:
 
     note: LimitsNote | None = None
     """What would mend `absence`, or `None` when the reader has nothing to add."""
+
+    setting: str | None = None
+    """The value of the provider's limits switch this answer was read under, where the reader
+    is not on the switch's default; the row lists the others when the switch could fill it."""
 
     live: bool = False
     """Whether a rule may treat these figures as measured at `observed_at`.

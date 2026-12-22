@@ -33,10 +33,19 @@ from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from html import unescape
+from pathlib import Path
 
 import pytest
+from backends import SessionUseCaseDouble, backend_for, declared_limits
 from surfaces import surface_pairs
+from textual.widgets import OptionList
 
+from remote_agents.adapters.agents.opencode.ollama_usage import OllamaCloudBalanceReader
+from remote_agents.adapters.agents.opencode.usage import (
+    OpenCodeAccountLimitsReader,
+    OpenCodeLimitsSource,
+)
+from remote_agents.adapters.agents.registry import profile_names, provider_descriptors
 from remote_agents.adapters.telegram.limits_block import limits_block, limits_pages
 from remote_agents.adapters.tui.rows import limit_rows_content, limit_rows_lines, openable
 from remote_agents.application.session_views import (
@@ -292,6 +301,35 @@ def _opencode_off_beside_unknown() -> tuple[LimitRow, ...]:
     )
 
 
+#: Each provider's declared limits switch, as `Backend.limits_sources` carries it.
+SWITCHES = declared_limits(claude=object(), cursor_agent=object(), opencode=object())
+
+
+def _switched_off() -> tuple[LimitRow, ...]:
+    """Every provider whose switch can be off, with it off."""
+    return limit_rows(
+        tuple(
+            AgentLimits(ProfileId(name), absence=LimitsAbsence.NOT_REPORTED, note=LimitsNote.OFF)
+            for name in ("cursor-agent", "opencode")
+        ),
+        (ProfileId("cursor-agent"), ProfileId("opencode")),
+        switches=SWITCHES,
+    )
+
+
+def _opencode_withheld() -> tuple[LimitRow, ...]:
+    """The switch on the value this host cannot read: what the shipped source answers."""
+
+    class Never:
+        def limits(self) -> AgentLimits:
+            return AgentLimits(ProfileId("opencode"), absence=LimitsAbsence.UNQUALIFIED)
+
+        def read(self, _query: object) -> None: ...
+
+    source = OpenCodeLimitsSource(lambda: "usage-api", OpenCodeAccountLimitsReader(), Never())
+    return limit_rows((source.limits(),), (ProfileId("opencode"),), switches=SWITCHES)
+
+
 def _ollama(*windows: UsageWindow) -> tuple[LimitRow, ...]:
     """OpenCode's row through its third value (DEC-170): the Ollama Cloud plan, not live."""
     return limit_rows(
@@ -409,6 +447,11 @@ def _tui_groups(rows: tuple[LimitRow, ...], width: int) -> dict[str, str]:
 SURFACES = surface_pairs(telegram=_telegram, tui=_tui)
 
 
+def _wrapped(words: str) -> str:
+    """The words, however a narrow pane broke its lines between them."""
+    return r"\s+".join(re.escape(word) for word in words.split())
+
+
 def _figure(window: LimitWindow) -> str:
     return "full" if window.percent >= 100 else rf"(?<!\d){window.percent}%"
 
@@ -425,7 +468,10 @@ def _facts(rows: tuple[LimitRow, ...]) -> Iterator[tuple[str, str, dict[str, str
 
     for row in rows:
         if row.absence:
-            yield row.profile, f"{row.absence!r}", both(re.escape(row.absence))
+            yield row.profile, f"{row.absence!r}", both(_wrapped(row.absence))
+        if row.switch is not None:
+            for label in row.switch.others:
+                yield row.profile, f"could be {label}", both(_wrapped(label))
         # DEC-061 names where a number came from; an absence has no number, and the terminal
         # opens only a row with a reading (R12). The bot may still name the failed source.
         if row.borrowed is not None and row.windows:
@@ -529,6 +575,8 @@ SCENARIOS = {
     "opencode account": _opencode_account,
     "opencode stale": _opencode_stale,
     "opencode off beside other": _opencode_off_beside_unknown,
+    "switched off": _switched_off,
+    "opencode withheld": _opencode_withheld,
     "opencode through ollama, legacy": _opencode_through_ollama_legacy,
     "opencode through ollama, monthly": _opencode_through_ollama_monthly,
 }
@@ -564,6 +612,9 @@ def test_limits_parity_the_scenarios_carry_every_kind_of_fact() -> None:
         "'no reading yet'",
         "'unreadable'",
         "'off in Settings'",
+        "'Grok limits: off in Settings'",
+        "'OpenCode limits: withheld, see Settings'",
+        "opencode: could be Ollama Cloud",
         "resets in",
         "week: pace ▲",
         "week: pace ▼",
@@ -744,6 +795,148 @@ def test_banked_inventory_groups_reach_both_surfaces_even_without_windows(monkey
     finally:
         monkeypatch.undo()
         time.tzset()
+
+
+def _every_state(profile: ProfileId) -> tuple[AgentLimits, ...]:
+    """One reading of each kind a limits row can be drawn from, for one profile."""
+    old = datetime.now(UTC) - timedelta(hours=2, minutes=5)
+    windows = (UsageWindow("5h", 34.0, _in(timedelta(hours=2))), _month(97.0, 62.0, 18.0))
+    return (
+        AgentLimits(profile, windows, stale_source="Cursor API"),
+        AgentLimits(profile, windows, stale_source="Cursor API", observed_at=old),
+        AgentLimits(profile, reports_reset_inventory=True, absence=LimitsAbsence.NO_READING),
+        AgentLimits(profile, absence=LimitsAbsence.NOT_REPORTED, note=LimitsNote.OFF),
+        AgentLimits(profile, absence=LimitsAbsence.UNREADABLE, note=LimitsNote.SIGN_IN),
+        *(
+            AgentLimits(profile, absence=absence)
+            for absence in LimitsAbsence
+            if absence is not LimitsAbsence.NOT_REPORTED
+        ),
+    )
+
+
+@pytest.mark.parametrize("profile", PROFILES, ids=str)
+def test_no_limits_text_calls_an_agent_by_its_stored_id_where_it_has_a_name(
+    profile: ProfileId,
+) -> None:
+    """Every state, every layout, both surfaces, with the names the providers declare (red if
+    either renderer prints `row.profile`). `cursor-agent` runs Grok, and the owner reads that."""
+    names = profile_names()
+    name = names[str(profile)].lower()
+    for reading in _every_state(profile):
+        rows = limit_rows((reading,), (profile,), names)
+        drawn = {
+            "terminal": "\n".join(_tui(rows, width) for width in WIDTHS),
+            "terminal, compact": "\n".join(_summary_lines(rows, "tui")),
+            "bot, /limits": _telegram(rows, 0),
+            "bot, summary": _plain(limits_block(rows)),
+        }
+        for surface, text in drawn.items():
+            assert name in text, (surface, text)
+            assert "cursor-agent" not in text, (surface, text)
+
+
+def test_a_lapsed_login_and_the_switch_beside_it_both_say_grok() -> None:
+    signed_out = AgentLimits(
+        ProfileId("cursor-agent"), absence=LimitsAbsence.UNREADABLE, note=LimitsNote.SIGN_IN
+    )
+    rows = limit_rows((signed_out,), (ProfileId("cursor-agent"),), profile_names())
+    (spec,) = (
+        descriptor.limits_source
+        for descriptor in provider_descriptors()
+        if str(descriptor.profile_id) == "cursor-agent"
+    )
+
+    assert "sign in to grok" in _tui(rows, 120)
+    assert "sign in to grok" in _telegram(rows, 0)
+    assert spec.title == "Grok limits"
+    assert "calls Cursor" in spec.labels["usage-api"], "the on label still names whose server"
+
+
+def test_a_missing_ollama_key_names_ollama_cloud_and_not_opencode(tmp_path: Path) -> None:
+    """The row is OpenCode's and the login is not: "sign in to opencode" sent the owner wrong."""
+    opencode = ProfileId("opencode")
+    missing = OllamaCloudBalanceReader(home=tmp_path).limits()
+    rows = limit_rows((missing,), (opencode,), profile_names())
+
+    for drawn in (_tui(rows, 120), _telegram(rows, 0)):
+        assert "sign in to Ollama Cloud" in drawn
+        assert "sign in to opencode" not in drawn
+
+
+@pytest.mark.parametrize("surface", ("telegram", "tui"))
+def test_a_row_a_switch_could_fill_names_that_switch_even_where_it_is_cut(surface: str) -> None:
+    """The one-line summaries cut a long phrase, so the switch's title comes first."""
+    lines = _summary_lines(_switched_off() + _opencode_withheld(), surface)
+
+    for line, title in zip(
+        lines, ("Grok limits", "OpenCode limits", "OpenCode limits"), strict=True
+    ):
+        assert title in line, line
+        assert "unqualified" not in line
+
+
+def test_the_opened_row_lists_what_else_the_switch_can_be_and_not_what_it_is() -> None:
+    labels = SWITCHES[ProfileId("opencode")].spec.labels
+    (withheld,) = _opencode_withheld()
+    off = _switched_off()[1]
+
+    assert withheld.switch is not None and off.switch is not None
+    assert withheld.switch.others == (labels["off"], labels["ollama-cloud"])
+    assert off.switch.others == (labels["usage-api"], labels["ollama-cloud"])
+
+
+@pytest.mark.parametrize(
+    "absence, note",
+    [
+        (LimitsAbsence.UNREADABLE, None),
+        (LimitsAbsence.NO_READING, None),
+        (LimitsAbsence.UNREADABLE, LimitsNote.SIGN_IN),
+    ],
+)
+def test_a_silence_no_switch_would_end_points_at_none(absence, note) -> None:
+    reading = AgentLimits(ProfileId("opencode"), absence=absence, note=note)
+    (row,) = limit_rows((reading,), (ProfileId("opencode"),), switches=SWITCHES)
+
+    assert row.switch is None and "Settings" not in (row.absence or "")
+
+
+async def test_both_surfaces_hand_their_switches_to_the_rows() -> None:
+    """Red if a surface builds its rows without them: the row then says only `off in Settings`."""
+    from remote_agents.adapters.telegram.service import build_private_bot
+    from remote_agents.adapters.tui.app import RemoteAgentsTui
+    from remote_agents.adapters.tui.context import TuiContext
+    from remote_agents.application.profiles import ProfileAvailability
+
+    async def limits() -> tuple[AgentLimits, ...]:
+        return (
+            AgentLimits(
+                ProfileId("opencode"), absence=LimitsAbsence.NOT_REPORTED, note=LimitsNote.OFF
+            ),
+        )
+
+    offered = (ProfileAvailability("opencode", True),)
+    wired = backend_for(
+        sessions=SessionUseCaseDouble(),
+        projects=object(),
+        refresh_catalogue=tuple,
+        limits=limits,
+        limits_sources=SWITCHES,
+    )
+    bot = build_private_bot(7, 11, backend=wired, profiles=offered)
+    app = RemoteAgentsTui(
+        TuiContext(backend=wired, profiles=offered, attach_argv=lambda _id: ("tmux",))
+    )
+
+    assert "OpenCode limits: off in Settings" in _plain((await bot.sessions.limits_reply()).text)
+    async with app.run_test(size=(160, 48)) as pilot:
+        await pilot.pause()
+        pane = app.screen.query_one("#limits-pane", OptionList)
+        await app.screen._reload_limits()
+        for redraw in (lambda: None, app.screen._tick_limit_ages):
+            redraw()
+            drawn = " ".join(" ".join(str(o.prompt) for o in pane.options).split())
+            assert "OpenCode limits: off in Settings" in drawn, drawn
 
 
 def test_the_bot_names_the_source_that_could_not_be_read() -> None:

@@ -57,6 +57,7 @@ ROWS = (
         "Cursor API",
         None,
         read="40s",
+        name="grok",
     ),
     LimitRow("opencode", (), None, None, absence="no reading yet"),
 )
@@ -77,7 +78,7 @@ STATES = (
         read="12s",
         banked=BankedView(total=None, unavailable=True),
     ),
-    LimitRow("cursor-agent", (), None, None, absence="off in Settings"),
+    LimitRow("cursor-agent", (), None, None, absence="off in Settings", name="grok"),
     LimitRow("opencode", (LimitWindow("week", 22, "5d", 30, -8),), None, None, read="12s"),
 )
 
@@ -122,6 +123,14 @@ def test_the_goldens_fit_the_pane_they_were_drawn_for(name: str) -> None:
     assert all(content.cell_length <= width for content in limit_rows_content(rows, width, **how))
 
 
+def test_the_compact_name_column_is_as_wide_as_the_name_drawn_not_the_id() -> None:
+    row = LimitRow("cursor-agent", (LimitWindow("week", 61, "3d", 53, 8),), None, None, name="grok")
+
+    (line,) = _drawn((row,), 60, compact=True)
+
+    assert line.startswith("grok  wk "), line
+
+
 def test_a_row_with_no_reading_draws_no_bar_in_any_layout() -> None:
     silent = LimitRow("opencode", (), None, None, absence="no reading yet")
     for width, how in ((96, {}), (38, {}), (28, {"compact": True})):
@@ -151,7 +160,8 @@ def test_each_layout_keys_the_first_line_of_an_agent() -> None:
         lines = limit_rows_lines(ROWS, width)
         keyed = [(line.profile, line.content.plain) for line in lines if line.profile]
         assert [profile for profile, _plain in keyed] == ["claude", "codex", "cursor-agent"]
-        assert all(plain.startswith(profile) for profile, plain in keyed)
+        # Keyed by the stored id, drawn under the provider's name.
+        assert [plain.split()[0] for _profile, plain in keyed] == ["claude", "codex", "grok"]
 
 
 def test_an_opened_row_adds_lines_beneath_its_own_and_no_summary_line() -> None:

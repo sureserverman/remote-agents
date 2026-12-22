@@ -54,16 +54,17 @@ disconnected when the measured behaviour is that they come up connected.
 **The rows are deliberately not symmetrical in what a press costs, and each argues its own
 case where it is declared.** The Claude row writes
 a key into a file and the next `claude` start reads it: reversible, three presses back to where
-it began, so it asks nothing. The Codex row changes a daemon this machine is enrolled with, so
-it confirms -- and its confirmation is raised from `choose`, a screen handler on this screen's
+it began. No row asks a yes-or-no question (DEC-169). The Codex row changes a daemon this
+machine is enrolled with, and asks only which direction, where the reading leaves more than
+one -- and that chooser is raised from `choose`, a screen handler on this screen's
 own message pump, never from a binding body (DEC-025 as DEC-068 extends it). An `await` on a
 modal from the App's pump stops the surface answering anything at all, quit included, with the
 modal drawn correctly because the modal is the last thing it manages to draw. The limits-source
 row is the one that most looks like it should confirm and deliberately does not -- turning it to
 the API makes this service read the owner's Claude credential and call Anthropic -- because that
 consequence needs to be *visible before the press*, not confirmed after it, so it is spelled
-into the row's own label. The Cursor limits row confirms turning on and asks nothing to turn
-off: on reads a login this project does not own, and the owner ruled that switch opt-in
+into the row's own label. The Grok limits row does the same:
+on reads a login this project does not own, so it is off until the owner turns it on
 (limit-lifecycle sub-plan 3). The two preference rows ask nothing and cost nothing outside this
 process, and they alone report a failure as "changed, but not remembered": for them the change
 is immediate and only the memory of it can fail.

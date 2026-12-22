@@ -191,7 +191,7 @@ class SessionPermissions:
         if record is None or record.state is SessionState.ENDED:
             return "the session has ended"
         if record.profile_id not in self.settings.profiles:
-            return f"{record.profile_id} sessions have no permission presets"
+            return f"{record.display.agent_label} sessions have no permission presets"
         if record.state is not SessionState.RUNNING:
             return "the session is not running"
         state = await self.bindings.state(session_id)

@@ -33,6 +33,7 @@ from remote_agents.application.session_views import (
     repeat_words,
     schedule_lines,
 )
+from remote_agents.domain.cli_generation import launch_token
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.ports.schedules import Weekday
 
@@ -303,7 +304,7 @@ class ScheduleScreens(ScreenActions):
 
     def _schedule_heading(self, draft: _ScheduleDraft) -> str:
         project = project_name(draft.project_id, self.catalogue)
-        return f"<b>Schedule</b> · {escape(draft.profile_id)} in {escape(project)}"
+        return f"<b>Schedule</b> · {escape(launch_token(draft.profile_id))} in {escape(project)}"
 
     def _schedule_time_reply(self, notice: str | None = None) -> RenderedMessage:
         draft = self.state.draft

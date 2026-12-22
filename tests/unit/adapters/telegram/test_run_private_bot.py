@@ -37,6 +37,7 @@ from __future__ import annotations
 import asyncio
 import signal
 from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -82,6 +83,11 @@ class _FakeBot:
     async def get_webhook_info(self) -> _Webhook:
         self.log.append("bot.get_webhook_info")
         return _Webhook(self.webhook_url)
+
+    async def send_message(self, **_arguments: Any) -> Any:
+        """The navigation keyboard; `test_keyboard_at_start.py` holds what it must be."""
+        self.log.append("bot.send_message")
+        return SimpleNamespace(message_id=900)
 
 
 @dataclass

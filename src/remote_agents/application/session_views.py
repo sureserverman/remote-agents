@@ -26,12 +26,12 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from enum import Enum
 from math import ceil
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.relative_time import age, age_short, until
 from remote_agents.application.session_actions import state_word
-from remote_agents.domain.cli_generation import generation_label
+from remote_agents.domain.cli_generation import generation_label, launch_token
 from remote_agents.domain.models import (
     OrphanProvenance,
     ProfileId,
@@ -67,6 +67,9 @@ from remote_agents.ports.rollover_store import (
     retryable,
 )
 from remote_agents.ports.schedules import Once, Repeat, Schedule, When
+
+if TYPE_CHECKING:
+    from remote_agents.application.provider_settings import LimitsSourceSetting
 
 _LOG = logging.getLogger(__name__)
 
@@ -604,11 +607,10 @@ def session_row_parts(
 ) -> SessionRowParts:
     """Take one listed record apart for a two-line or columned row.
 
-    **A gauge is drawn only for a RUNNING session with a known ceiling.** The ceiling rule is
-    `context_gauge`'s (a bar with no denominator is DEC-061's forbidden inference drawn instead of
-    written); the state rule is new and is the redesign's: a preserved or failed session's context
-    is history, and a bar beside `failed` reads as a live figure. A ceilingless reading renders no
-    bar here and no count either -- the count belongs to the detail, where `usage_lines` words it.
+    **A gauge is drawn only for a RUNNING session.** That rule is the redesign's: a preserved or
+    failed session's context is history, and a bar beside `failed` reads as a live figure. What it
+    draws is `context_gauge`'s: a bar and a share where the ceiling is known, else the count alone
+    (a bar with no denominator is DEC-061's forbidden inference drawn instead of written).
 
     Raises on ENDED rather than inventing a group for it, because no list is allowed to hand one
     in (`listed_in_sessions`), and a row quietly filed under "preserved" would hide exactly the
@@ -625,11 +627,7 @@ def session_row_parts(
     if group is None:
         raise ValueError("an ENDED session has no row; filter with `only_listed` first")
     gauge = None
-    if (
-        record.state is SessionState.RUNNING
-        and context is not None
-        and context.used_fraction is not None
-    ):
+    if record.state is SessionState.RUNNING and context is not None:
         gauge = context_gauge(context)
     note = (
         ADOPTED_NOTE
@@ -1238,6 +1236,15 @@ def _pace(window: UsageWindow, percent: int, live: bool) -> tuple[int | None, in
 
 
 @dataclass(frozen=True, slots=True)
+class SwitchView:
+    """The Settings switch a silent row is waiting on, for the view that opens the row."""
+
+    title: str
+    others: tuple[str, ...]
+    """The labels of the values it is not on now. Each says what it reads and whom it calls."""
+
+
+@dataclass(frozen=True, slots=True)
 class LimitRow:
     """One agent's account-wide windows, taken apart for a surface to lay out.
 
@@ -1266,6 +1273,21 @@ class LimitRow:
     `stale_for` still decides everything staleness decides; this is the age a detail view
     states for a live reading too.
     """
+
+    name: str | None = None
+    """What the provider calls itself, lower-cased; None when no provider named the profile."""
+
+    switch: SwitchView | None = None
+    """The Settings switch that would end `absence`; None when no switch would."""
+
+    @property
+    def shown(self) -> str:
+        """What a surface calls the agent; `profile` stays the key an open row is remembered by.
+
+        The two differ where a profile id is not what the owner calls the program:
+        `cursor-agent` runs Grok.
+        """
+        return self.name or self.profile
 
 
 @dataclass(frozen=True, slots=True)
@@ -1390,6 +1412,8 @@ _ABSENCE_WORDS: dict[LimitsAbsence, str] = {
 }
 """The word for each silence, chosen here once and rendered verbatim by both surfaces.
 
+One a Settings switch would end names the switch instead (`_absence_phrase`).
+
 DEC-043's split: the port decides *which* absence a reading is, presentation decides what it
 is called. Two surfaces choosing their own phrases would be two vocabularies for one
 condition, which is the failure `session_views` exists to prevent. DEC-010 is the other half:
@@ -1403,21 +1427,44 @@ OFF_IN_SETTINGS = "off in Settings"
 
 _NOTE_WORDS: dict[LimitsNote, str] = {
     LimitsNote.OFF: OFF_IN_SETTINGS,
-    LimitsNote.SIGN_IN: "sign in to {profile}",
+    LimitsNote.SIGN_IN: "sign in to {name}",
 }
 """The phrase a note puts in place of its absence's word, chosen once for both surfaces.
 
 In place of, not beside: the note is the more useful half. "unreadable" says a read failed and
-"sign in to cursor-agent" says which command ends it, and a row has room for one phrase.
+"sign in to grok" says whose login ends it, and a row has room for one phrase.
 """
 
 
-def _absence_phrase(entry: AgentLimits | None, profile: str) -> str:
-    """Why a row has no windows, in the words that say what would change it."""
+WITHHELD_IN_SETTINGS = "withheld, see Settings"
+"""What `UNQUALIFIED` reads as beside its switch's title: another of its values may answer."""
+
+
+def _switch(entry: AgentLimits | None, setting: LimitsSourceSetting | None) -> SwitchView | None:
+    """The switch that would fill this row: one that is off, or on a value that cannot answer."""
+    if entry is None or setting is None:
+        return None
+    if entry.note is not LimitsNote.OFF and entry.absence is not LimitsAbsence.UNQUALIFIED:
+        return None
+    spec = setting.spec
+    current = entry.setting or spec.default
+    return SwitchView(
+        spec.title, tuple(spec.labels[value] for value in spec.cycle if value != current)
+    )
+
+
+def _absence_phrase(entry: AgentLimits | None, name: str, switch: SwitchView | None = None) -> str:
+    """Why a row has no windows, in the words that say what would change it.
+
+    A switch's title comes first, because the one-line summaries cut the end of the phrase.
+    """
     if entry is None or entry.absence is None:
         return NO_READING
+    if switch is not None:
+        off = entry.note is LimitsNote.OFF
+        return f"{switch.title}: {OFF_IN_SETTINGS if off else WITHHELD_IN_SETTINGS}"
     if entry.note is not None:
-        return _NOTE_WORDS[entry.note].format(profile=profile)
+        return _NOTE_WORDS[entry.note].format(name=entry.login or name)
     return _ABSENCE_WORDS[entry.absence]
 
 
@@ -1431,7 +1478,11 @@ def _never_reports(entry: AgentLimits) -> bool:
 
 
 def limit_rows(
-    limits: Iterable[AgentLimits], profiles: Iterable[ProfileId] = ()
+    limits: Iterable[AgentLimits],
+    profiles: Iterable[ProfileId] = (),
+    names: Mapping[str, str] | None = None,
+    *,
+    switches: Mapping[ProfileId, LimitsSourceSetting] | None = None,
 ) -> tuple[LimitRow, ...]:
     """Each agent's windows as parts -- the decision half, shared by both surfaces.
 
@@ -1450,7 +1501,17 @@ def limit_rows(
     is the same answer a reader gives when it looked and found nothing, and it is deliberately
     not `NOT_REPORTED`, which is a claim about the provider that only the provider's own reader
     is in a position to make.
+
+    **`names` is what the providers call themselves** (`registry.profile_names`), handed in by
+    each surface and lower-cased here, because a row's name reads beside the lower-case agent
+    of a session's identity. A profile no provider names keeps its id.
+
+    **`switches` is `Backend.limits_sources`**: with it, a row that is silent because its
+    provider's switch is off, or on a value that cannot answer, names that switch by the title
+    Settings gives it.
     """
+    named = names or {}
+    settings = {str(profile): setting for profile, setting in (switches or {}).items()}
     # Keyed by profile, which makes "one reading per profile" the contract where it used to be
     # "one row per reading". Every registered reader files under a distinct `limits_profile`, so
     # nothing collides today -- guaranteed by each reader naming the one profile its answer is
@@ -1497,7 +1558,9 @@ def limit_rows(
     for name in wanted:
         entry = entries.get(name)
         windows = entry.windows if entry is not None else ()
-        absence = None if windows else _absence_phrase(entry, name)
+        shown = named[name].lower() if name in named else None
+        switch = None if windows else _switch(entry, settings.get(name))
+        absence = None if windows else _absence_phrase(entry, shown or name, switch)
         stale_for = _stale_for(entry.observed_at) if entry is not None else None
         rows.append(
             LimitRow(
@@ -1525,6 +1588,8 @@ def limit_rows(
                 read=age_short(entry.observed_at)
                 if entry is not None and entry.observed_at is not None
                 else None,
+                name=shown,
+                switch=switch,
             )
         )
     return tuple(rows)
@@ -1783,7 +1848,7 @@ def schedule_lines(
         else:
             state = "next " + fire_words(schedule.next_fire_at, zone, now)
         project = project_name(str(schedule.project_id), projects)
-        facts = f"{schedule.profile_id} · {project} · {when} · {state}"
+        facts = f"{launch_token(str(schedule.profile_id))} · {project} · {when} · {state}"
         first = " ".join(schedule.prompt.split())
         if len(first) > SCHEDULE_PREVIEW_WIDTH:
             first = first[: SCHEDULE_PREVIEW_WIDTH - 1] + "…"

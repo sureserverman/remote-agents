@@ -309,7 +309,7 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "actions.relay": {
         "telegram": (
             SESSION_CONTROLS,
-            "tests/unit/adapters/telegram/test_prompt_relay_flow.py::test_the_reply_reaches_the_relay_and_the_box_is_removed",
+            "tests/unit/adapters/telegram/test_prompt_relay_flow.py::test_the_reply_reaches_the_relay_and_the_step_closes",
             "tests/unit/adapters/telegram/test_prompt_relay_flow.py::test_a_second_message_replacing_the_waiting_one_says_so",
             "tests/unit/adapters/telegram/test_prompt_relay_flow.py::test_a_delivered_waiting_message_is_announced",
             f"{TG_E2E}::test_relay_queue_then_finished_sends",

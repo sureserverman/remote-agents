@@ -45,6 +45,7 @@ from remote_agents.application.rollover import (
     TRUST_PATIENCE,
     RolloverReport,
 )
+from remote_agents.domain.cli_generation import launch_token
 from remote_agents.domain.rollover import RolloverKind, RolloverState
 from remote_agents.ports.expiring_notices import ExpiringNoticeStore
 from remote_agents.ports.rollover_store import TRUST_UNANSWERED
@@ -184,7 +185,13 @@ def rollover_message(report: RolloverReport, *, project_name: str) -> str:
     rollover = report.rollover
     if not rollover_told(rollover.state):
         return ""
-    session = f"{escape(str(rollover.profile_id))} in {escape(project_name)}"
+    # The label the session's own screens show; a session no longer stored has only its profile.
+    agent = (
+        launch_token(str(rollover.profile_id))
+        if report.predecessor is None
+        else report.predecessor.display.agent_label
+    )
+    session = f"{escape(agent)} in {escape(project_name)}"
     if report.predecessor is not None:
         session = f"{session} #{report.predecessor.display.sequence}"
     code = rollover.failure_code or ""

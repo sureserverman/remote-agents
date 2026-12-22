@@ -522,7 +522,7 @@ async def test_a_token_minted_by_the_old_code_still_does_what_it_did() -> None:
     await press("settings.limits_source", "claude")
     assert switches["claude"].writes == ["usage-api"]
 
-    for name, title in (("cursor", "Cursor limits"), ("opencode", "OpenCode limits")):
+    for name, title in (("cursor", "Grok limits"), ("opencode", "OpenCode limits")):
         asked = await press(f"settings.{name}_limits.ask", name)
         # The question is gone (DEC-169): the old button shows the group and writes nothing.
         shown = [b.text for row in asked["reply_markup"].inline_keyboard for b in row]
@@ -539,7 +539,7 @@ async def test_one_handler_serves_every_limits_row_told_apart_by_its_profile() -
     """A press on one row writes that switch and no other."""
     boundary, switches, _ = _declared_bot(cursor="usage-api")
     screen = await boundary.settings.limits()
-    token = _drawn_row(screen, "Cursor limits")
+    token = _drawn_row(screen, "Grok limits")
     boundary.callbacks.bind_pending(11, 1)
 
     await boundary._reply_for("settings.cursor_limits.set", "off", token=token, message_id=1)

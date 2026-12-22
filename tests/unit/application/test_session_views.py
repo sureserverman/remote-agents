@@ -195,11 +195,11 @@ def test_the_compact_identity_drops_the_mode_and_keeps_the_owners_label() -> Non
     )
 
 
-def test_a_gauge_is_drawn_only_for_a_running_session_with_a_known_ceiling() -> None:
+def test_a_running_session_draws_its_gauge_or_its_count_alone() -> None:
     window = ContextWindow(250_000, 1_000_000)
 
     assert session_row_parts(_record(), window).gauge == context_gauge(window)
-    assert session_row_parts(_record(), ContextWindow(250_000)).gauge is None, "no ceiling"
+    assert session_row_parts(_record(), ContextWindow(250_000)).gauge == "250k", "no ceiling"
     assert session_row_parts(_record(SessionState.PRESERVED), window).gauge is None, "not live"
     assert session_row_parts(_record()).gauge is None
 
@@ -615,6 +615,30 @@ def test_limit_rows_without_a_profile_set_still_answers_the_way_the_bot_reads_it
     )
 
     assert [row.profile for row in rows] == ["codex"]
+
+
+def test_a_limits_row_is_shown_under_the_providers_name_and_keyed_by_its_id() -> None:
+    """The stored id is a key (records, settings, the open row); the owner reads the name."""
+    rows = limit_rows(
+        (
+            _account("cursor-agent", UsageWindow("5h", 41.0)),
+            _account("opencode", UsageWindow("5h", 3.0)),
+        ),
+        (ProfileId("cursor-agent"), ProfileId("opencode")),
+        {"cursor-agent": "Grok", "opencode": "OpenCode"},
+    )
+
+    assert [(row.profile, row.shown) for row in rows] == [
+        ("cursor-agent", "grok"),
+        ("opencode", "opencode"),
+    ]
+
+
+def test_a_limits_row_no_provider_names_keeps_its_id() -> None:
+    (named,) = limit_rows((_account("cursor-agent", UsageWindow("5h", 41.0)),), (), {"codex": "C"})
+    (bare,) = limit_rows((_account("cursor-agent", UsageWindow("5h", 41.0)),))
+
+    assert named.shown == bare.shown == "cursor-agent"
 
 
 def test_limit_lines_are_built_from_the_same_rows() -> None:
@@ -1426,9 +1450,10 @@ def test_a_cursor_row_with_no_login_names_the_program_to_sign_in_to() -> None:
             ),
         ),
         (ProfileId("cursor-agent"),),
+        {"cursor-agent": "Grok"},
     )
 
-    assert row.absence == "sign in to cursor-agent"
+    assert row.absence == "sign in to grok"
 
 
 def test_a_cursor_read_that_failed_without_a_note_is_still_unreadable() -> None:

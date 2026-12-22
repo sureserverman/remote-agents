@@ -13,6 +13,7 @@ from remote_agents.adapters.agents.opencode.sessions import (
     OpenCodeSessionCatalogue,
 )
 from remote_agents.adapters.agents.opencode.usage import (
+    ModelWindows,
     OpenCodeAccountLimitsReader,
     OpenCodeLimitsSource,
     OpenCodeUsageReader,
@@ -97,8 +98,12 @@ def _runtime() -> ProviderRuntime:
 def _usage(
     limits_switch: Callable[[], str] | None, home: Path | None
 ) -> OpenCodeUsageReader | OpenCodeLimitsSource:
-    """The local reader alone, or the owner's opt-in account readers in front of it."""
-    constant = OpenCodeUsageReader()
+    """The local reader alone, or the owner's opt-in account readers in front of it.
+
+    A caller that names no home gets no model windows: the reader would otherwise ask the
+    service of whoever runs it.
+    """
+    constant = OpenCodeUsageReader(windows=None if home is None else ModelWindows(home=home))
     if limits_switch is None:
         return constant
     return OpenCodeLimitsSource(

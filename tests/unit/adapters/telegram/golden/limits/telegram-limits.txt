@@ -13,7 +13,7 @@ No banked resets
 • 2 Jan — Full reset (Weekly + 5 hr), unusable now
 • 1 more, no details
 
-*cursor-agent* · via Cursor API · resets in 12d
+*grok* · via Cursor API · resets in 12d
 `Cursor █████░░░  62%  ▲ 2 over`
 `other  ██░░░░░░  18%  ▼ 42 under`
 

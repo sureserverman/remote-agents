@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -245,6 +246,42 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+#: What `GET /api/model` may answer with. 41 models were 30 KB on 2.6.4.
+_MAX_MODEL_BYTES = 4 * 1024 * 1024
+
+
+def model_windows_sync(
+    address: AgentServerAddress,
+    timeout: float,
+    get: Callable[[AgentServerAddress, str, float], tuple[int, object]] | None = None,
+) -> dict[tuple[str, str], int] | None:
+    """Each listed model's context window, by (provider, model). None when it cannot be read.
+
+    Measured on 2.6.4 (2026-12-21): `{"data": [{"id", "providerID", "limit": {"context"}, ...}]}`,
+    and an empty list for a moment after the server starts. A row also carries its provider's
+    settings, an `apiKey` among them, so only the ids and the window leave this function.
+    """
+    if get is None:
+        status, document = request_json_sync(
+            address, "/api/model", timeout, max_bytes=_MAX_MODEL_BYTES
+        )
+    else:
+        status, document = get(address, "/api/model", timeout)
+    rows = document.get("data") if isinstance(document, Mapping) else None
+    if status != 200 or not isinstance(rows, list):
+        return None
+    windows = {}
+    for row in rows:
+        limit = row.get("limit") if isinstance(row, Mapping) else None
+        window = limit.get("context") if isinstance(limit, Mapping) else None
+        if type(window) is not int or window < 1:
+            continue
+        provider, model = row.get("providerID"), row.get("id")
+        if isinstance(provider, str) and isinstance(model, str):
+            windows[provider, model] = window
+    return windows
+
+
 def request_json_sync(
     address: AgentServerAddress,
     path: str,
@@ -303,7 +340,8 @@ def request_sync(
     except urllib.error.HTTPError as error:
         with contextlib.closing(error):
             return error.code, None
-    except (urllib.error.URLError, OSError, ValueError):
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
+        # An answer that is not HTTP, or stops short, is an `HTTPException` and no `OSError`.
         return 0, None
     return status, _parsed(raw)
 

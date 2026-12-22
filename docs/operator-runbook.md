@@ -50,8 +50,8 @@ under DEC-061, and indistinguishable from an agent that genuinely publishes noth
 does not move `healthy` either way. Nothing else is outstanding for limits: Codex's are asked of
 `codex app-server` with its own rollout files as the stamped fallback, and OpenCode's and
 Cursor's account limits are opt-in Settings switches, off by default. OpenCode's declared
-account shape has no authorized measured sample yet, so its switch says *unqualified* and
-withholds the figures; `doctor` reports `opencode_limits_source` and `opencode_plugin` beside
+account shape has no authorized measured sample yet, so on its own
+account the row reads *withheld, see Settings*; `doctor` reports `opencode_limits_source` and `opencode_plugin` beside
 `claude_limits`, without moving `healthy`. The installer's own closing output names the Claude
 command for the same reason, so an operator who scrolls back has it without re-reading this
 page.
@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.88.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.88.1"
 remote-agents onboard --install-daemon
 ```
 
@@ -190,7 +190,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.88.0 bash
+  | REMOTE_AGENTS_VERSION=v0.88.1 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -526,7 +526,7 @@ on arrival. `/launch`, `/resume`, `/sessions`, and `/help` offer the same owner-
 points from Telegram's command menu; `/start` stays registered but is not listed, because it
 lands where `/sessions` lands.
 
-1. Open Launch and use Search to find a project by name. The reply prompt names the expected
+1. Open Launch and use Search to find a project by name. The screen names the expected
    input; use Cancel or Back to leave it, and retry an empty or unmatched search.
 2. Select an agent. The session starts on that press — there is no review screen and no label
    step in front of it — and the screen shows "Launching…" until the agent reports ready.
@@ -626,10 +626,8 @@ lands where `/sessions` lands.
     project is selectable from Launch without restarting the service, and that a second create
     with the same area and name is refused.
 
-The bot keeps one message in the chat and edits it, so a restart normally leaves nothing behind.
-One case does need the owner. If the service restarts between a reply prompt being sent and the
-owner answering it, that input box is a second message and nothing is left running to remove it;
-the Bot API cannot enumerate a chat, so it cannot be found afterwards either. Delete it by hand.
+The bot keeps one message in the chat and edits it, so a restart leaves nothing behind. A step
+that waits for typing is asked on that same message and is still open after a restart.
 Messages the owner sends unprompted are left in place rather than deleted, which is deliberate:
 only the command messages the bot answers are removed. Telegram also stops permitting an edit 48
 hours after a message was sent; when it refuses, the live view is re-sent as a new message and the
@@ -645,7 +643,7 @@ REMOTE_AGENTS_LIVE_ACCEPTANCE=1 \
 ## Sending a message to a session
 
 A running session's screen offers **✉️ Send message** when its agent declares a composer this
-project can read (DEC-099). Tap it, reply in the input box, and the bot answers on the same
+project can read (DEC-099). Tap it, send the message, and the bot answers on the same
 screen. Send Cancel or Back instead to leave the step without sending.
 
 - **Idle — sent.** The pane is captured fresh. Only an empty composer at rest counts as idle.
@@ -772,12 +770,14 @@ section is the operator summary.
   place and never copied, and asks `https://ollama.com/api/balance` at most once a minute in
   each process that shows limits (the service, and each open console, keeps its own minute); `doctor` reports it as `Ollama Cloud (reads the
   ollama-cloud key OpenCode keeps in ~/.local/share/opencode/auth.json and calls ollama.com)`.
-  `unreadable` with `sign in to opencode` means OpenCode holds no `ollama-cloud` key, or
+  `sign in to Ollama Cloud` means OpenCode holds no `ollama-cloud` key, or
   ollama.com refused it (run `opencode auth login` for Ollama Cloud). To turn it off, press the row until it reads `off`, or set the key to
   `"off"`. Before rolling back below 0.86.0, turn it off or delete the key if it reads
   `ollama-cloud`: older versions refuse that value and the service would not start. Off
-  reads no service state and makes zero account requests; the row reads `off in Settings`.
-  `On` currently reports `unqualified` and still makes zero account requests because no
+  makes zero account requests; the row reads `OpenCode limits: off in Settings`. (Whatever the
+  switch says, the shared service is asked for its model list, on this host, with its own password: that
+  is where a session's context window comes from. Each process keeps the list five minutes.)
+  `On` currently reads `OpenCode limits: withheld, see Settings` and still makes zero account requests because no
   authorized measured sample qualifies the shape (`METERED_SHAPE_QUALIFIED = False`). A
   qualified reader would only ask the already-running shared service's loopback read-only
   limits route, using its own existing login; it never starts the service, copies the Console
@@ -2776,11 +2776,12 @@ uv run --locked remote-agents tui
 ```
 
 1. Check the `Plan limits` pane before anything else: it shows one row per agent with a
-   limits reader — Claude, Codex, Cursor and OpenCode — with the window columns aligned by
-   kind. Cursor's and OpenCode's rows read `off in Settings` until their opt-in switches are
-   on; OpenCode's switch then reports `unqualified` while no measured sample qualifies its
-   account shape. Each row shows its gauges or says which silence it is, `no reading yet`,
-   `unavailable`/`unqualified` or `unreadable`. Codex's figure is asked of `codex app-server` and falls
+   limits reader — Claude, Codex, Grok and OpenCode — with the window columns aligned by
+   kind. Until their opt-in switches are on, Cursor's and OpenCode's rows read `Grok limits: off
+   in Settings` and `OpenCode limits: off in Settings`; OpenCode's then reads `OpenCode limits:
+   withheld, see Settings` while no measured sample qualifies its account shape. Enter on
+   either row lists the switch's other values. Each row shows its gauges or says which silence it is, `no reading yet`,
+   `unavailable` or `unreadable`. Codex's figure is asked of `codex app-server` and falls
    back to the rollout file, stamped, when the child cannot answer. Claude's comes from the
    **status-line hop**: `install-agent-hooks --provider claude` wraps the owner's Claude Code
    `statusLine` command in `remote-agents statusline --then <previous>`, which records the
@@ -2808,7 +2809,7 @@ uv run --locked remote-agents tui
    the service reads the login token out of `~/.config/cursor/auth.json` and calls
    `https://api2.cursor.sh` for the month's figures, stamping them `Cursor API`. It never
    changes or refreshes that token, and it sends at most one request a minute from each
-   surface. `remote-agents doctor` reports it in its `cursor_limits_source` line. With the switch off, Cursor's row reads `off in Settings`.
+   surface. `remote-agents doctor` reports it in its `cursor_limits_source` line. With the switch off, the `grok` row reads `Grok limits: off in Settings`.
    After the switch to Grok Build nothing renews that login, so the reading lapses at the
    token's own expiry; a token past it is not sent. From then on, while `cursor-agent` runs
    Grok, the row comes from `cursor-agent usage --json`, Grok's own command with Grok's own
@@ -2817,7 +2818,7 @@ uv run --locked remote-agents tui
    only when that prints `grok <version>`. Grok's CLI may renew its own login while it runs,
    as it does when you run it; the service never touches `~/.grok/auth.json` itself.
    A network or server fault on the Cursor read does not switch sources. A signed-out Grok
-   reads "sign in to cursor-agent", which after the switch signs Grok in.
+   reads "sign in to grok": run `cursor-agent`, which after the switch signs Grok in.
    The bot's `Plan limits` block on `/sessions` carries the same rows and the same facts, one
    window per line: bar, percent, `↻` countdown, pace words, and each agent's source and age.
    The pane must never collapse to

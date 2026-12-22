@@ -19,3 +19,10 @@ def test_shares_of_every_width_end_in_the_same_column() -> None:
 
 def test_a_bar_less_count_is_drawn_as_before() -> None:
     assert gauge_content("185k").plain == "185k "
+
+
+def test_a_bare_count_is_not_drawn_as_a_bar() -> None:
+    """A row whose window nobody states: the bar's colour on it would claim a share."""
+    drawn = gauge_content("830k")
+
+    assert not any("$primary" in str(span.style) for span in drawn.spans)

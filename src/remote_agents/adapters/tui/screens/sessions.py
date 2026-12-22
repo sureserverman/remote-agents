@@ -235,8 +235,8 @@ class OpeningAction(Message):
 #: screen's "That session is no longer available." above a lone Back row. See
 #: `action_row_action`, which carries the full account.
 #:
-#: That chain asks before `force` and before either Remote Control direction, and does **not**
-#: ask before Stop and close or Clean up. Stated precisely rather than as "the same
+#: That chain asks before `force` alone (DEC-169), and does **not** ask before a Remote Control
+#: direction, Stop and close or Clean up. Stated precisely rather than as "the same
 #: confirmations a row gets", which was the first version of this comment and was the sentence
 #: a later reader would have used to conclude this path was already safe for all six.
 #:

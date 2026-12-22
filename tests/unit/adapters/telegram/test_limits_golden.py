@@ -7,6 +7,7 @@ same rows the reference renderer drew, built as real `LimitRow`s (with `read` an
 from __future__ import annotations
 
 import itertools
+from dataclasses import replace
 from datetime import UTC, datetime
 from html import unescape
 from pathlib import Path
@@ -25,6 +26,8 @@ from remote_agents.application.session_views import (
     LimitRow,
     LimitWindow,
 )
+from remote_agents.domain.models import ProfileId
+from remote_agents.ports.agent_usage import AgentLimits, UsageWindow
 
 GOLDEN = Path(__file__).parent / "golden" / "limits"
 FULL_RESET = "Full reset (Weekly + 5 hr)"
@@ -64,6 +67,7 @@ ROWS = (
         "Cursor API",
         None,
         read="40s",
+        name="grok",
     ),
     LimitRow("opencode", (), None, None, absence="no reading yet"),
 )
@@ -83,7 +87,7 @@ STATES = (
         read="12s",
         banked=BankedView(total=None, unavailable=True),
     ),
-    LimitRow("cursor-agent", (), None, None, absence="off in Settings"),
+    LimitRow("cursor-agent", (), None, None, absence="off in Settings", name="grok"),
     LimitRow("opencode", (LimitWindow("week", 22, "5d", 30, -8),), None, None, read="12s"),
 )
 
@@ -141,6 +145,42 @@ async def test_the_limits_screen_is_the_golden_text(
     rendered = await _boundary(monkeypatch, rows).sessions.limits_reply()
 
     assert _starred(rendered.text) == _golden(name).rstrip("\n")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", [False, True], ids=["read", "failed-read"])
+async def test_both_limits_screens_call_the_agent_by_its_name(fails: bool) -> None:
+    """Through the bot's own read, so the names it was handed reach the rows (red if either
+    renderer prints the profile id, or the bot builds its rows without the names)."""
+
+    async def limits() -> tuple[AgentLimits, ...]:
+        if fails:
+            raise RuntimeError("the provider changed its file")
+        return (AgentLimits(ProfileId("cursor-agent"), (UsageWindow("5h", 41.0),)),)
+
+    bot = build_private_bot(
+        4242,
+        99,
+        backend=backend_for(sessions=SessionUseCaseDouble(), catalogue=(), limits=limits),
+        profiles=(ProfileAvailability("cursor-agent", True, None),),
+        names={"cursor-agent": "Grok"},
+    )
+
+    page = (await bot.sessions.limits_reply()).text
+    block = await bot.sessions._limit_block()
+
+    assert "<b>grok</b>" in page and "<code>grok" in block
+    assert "cursor-agent" not in page + block
+
+
+def test_a_name_too_long_for_the_phone_is_cut_by_the_name_it_shows() -> None:
+    """The column is measured on what is drawn: a short name needs no cut, however long its id."""
+    short = LimitRow("cursor-agent", (LimitWindow("week", 61, "3d", 53, 8),), None, None)
+
+    assert "cursor-…" in limits_block((short,))
+    # The padding is the measure: a column sized on the id leaves `grok` ten cells wide.
+    assert "<code>grok  wk " in limits_block((replace(short, name="grok"),))
+    assert "…" not in limits_block((replace(short, name="grok"),))
 
 
 def test_the_limits_pages_are_the_golden_sections_without_the_heading() -> None:

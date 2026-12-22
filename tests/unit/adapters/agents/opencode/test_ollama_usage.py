@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -25,6 +26,10 @@ from pathlib import Path
 import pytest
 
 from remote_agents.adapters.agents.opencode.ollama_usage import OllamaCloudBalanceReader
+from remote_agents.adapters.agents.opencode.usage import OLLAMA_CLOUD, OpenCodeLimitsSource
+from remote_agents.adapters.telegram.limits_block import limits_pages
+from remote_agents.adapters.tui.rows import limit_rows_content
+from remote_agents.application.session_views import limit_rows
 from remote_agents.domain.models import ProfileId
 from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence, LimitsNote, UsageWindow
 
@@ -42,7 +47,11 @@ URL = "https://ollama.com/api/balance"
 UNREADABLE = AgentLimits(OPENCODE, absence=LimitsAbsence.UNREADABLE, stale_source=STAMP)
 
 SIGN_IN = AgentLimits(
-    OPENCODE, absence=LimitsAbsence.UNREADABLE, stale_source=STAMP, note=LimitsNote.SIGN_IN
+    OPENCODE,
+    absence=LimitsAbsence.UNREADABLE,
+    stale_source=STAMP,
+    note=LimitsNote.SIGN_IN,
+    login="Ollama Cloud",
 )
 
 _FIXTURES = Path(__file__).resolve().parents[4] / "provider_contract" / "fixtures" / "opencode"
@@ -151,6 +160,29 @@ def test_a_plan_with_session_and_weekly_limits_fills_the_5h_and_week_columns(
         live=False,
     )
     assert len(opener.requests) == 1
+
+
+def test_the_plan_reaches_both_surfaces_through_the_switch(tmp_path: Path) -> None:
+    api, _ = reader(tmp_path)
+
+    class Unasked:
+        def limits(self) -> AgentLimits:
+            raise AssertionError("one account at a time (DEC-170)")
+
+        def read(self, _query: object) -> None: ...
+
+    source = OpenCodeLimitsSource(lambda: OLLAMA_CLOUD, Unasked(), Unasked(), ollama=api)
+    rows = limit_rows((source.limits(),), (OPENCODE,))
+    pane = "\n".join(content.plain for content in limit_rows_content(rows, 38))
+    opened = "\n".join(
+        content.plain for content in limit_rows_content(rows, 38, expanded="opencode")
+    )
+    bot = "\n".join(limits_pages(rows))
+
+    for drawn in (pane, bot):
+        assert re.search(r"5h +██░░░░░░ +25%", drawn), drawn
+        assert re.search(r"(?:wk|week) +█████░░░ +60%", drawn), drawn
+    assert "via Ollama API" in opened and "via Ollama API" in bot
 
 
 def test_a_monthly_allowance_draws_one_month_window_from_its_period(tmp_path: Path) -> None:

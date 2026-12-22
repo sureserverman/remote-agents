@@ -1336,6 +1336,76 @@ async def _drawn_at(
         return [text for _id, text in _drawn(app)]
 
 
+@pytest.mark.parametrize(
+    "size", [(160, 45), (90, 45), (240, 20)], ids=["wide", "stacked", "compact"]
+)
+async def test_the_pane_draws_the_agents_name_and_opens_its_row_by_its_id(
+    size: tuple[int, int],
+) -> None:
+    """The owner reads `grok`; what Enter opens is still remembered as `cursor-agent` (red if
+    the open-row key follows the shown name)."""
+    later = datetime.now(UTC) + timedelta(days=3)
+
+    async def read() -> tuple[AgentLimits, ...]:
+        return (
+            AgentLimits(
+                ProfileId("cursor-agent"),
+                (UsageWindow("5h", 41.0, resets_at=later),),
+                stale_source="Cursor API",
+            ),
+        )
+
+    context = replace(
+        _context(limits=read),
+        profiles=(ProfileAvailability("cursor-agent", True),),
+        names={"cursor-agent": "Grok"},
+    )
+    app = RemoteAgentsTui(context)
+    async with app.run_test(size=size) as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        drawn = _drawn(app)
+        named = [(key, text) for key, text in drawn if text.startswith("grok")]
+        assert len(named) == 1, drawn
+        assert named[0][0] == "limits:row:cursor-agent"
+        assert not any("cursor-agent" in text for _key, text in drawn), drawn
+
+        pane = app.screen.query_one("#limits-pane", OptionList)
+        pane.focus()
+        pane.highlighted = [key for key, _text in drawn].index("limits:row:cursor-agent")
+        await pilot.press("enter")
+        await pilot.pause()
+        opened = [text for _key, text in _drawn(app)]
+        assert any("via Cursor API" in text for text in opened), opened
+
+        # The redraw between reads builds its rows anew, so it has to be handed the names too.
+        screen = app.screen
+        screen._limit_rows = None
+        screen._tick_limit_ages()
+        await pilot.pause()
+        redrawn = [text for _key, text in _drawn(app)]
+        assert any(text.startswith("grok") for text in redrawn), redrawn
+        assert not any("cursor-agent" in text for text in redrawn), redrawn
+
+
+async def test_a_first_read_that_fails_still_names_the_agent() -> None:
+    async def read() -> tuple[AgentLimits, ...]:
+        raise RuntimeError("the provider changed its layout under an upgrade")
+
+    context = replace(
+        _context(limits=read),
+        profiles=(ProfileAvailability("cursor-agent", True),),
+        names={"cursor-agent": "Grok"},
+    )
+    app = RemoteAgentsTui(context)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        drawn = [text for _key, text in _drawn(app)]
+        assert any(text.startswith("grok") for text in drawn), drawn
+        assert not any("cursor-agent" in text for text in drawn), drawn
+
+
 @pytest.mark.parametrize("size", [(200, 24), (240, 24), (300, 24)])
 async def test_a_wide_short_dashboard_keeps_the_wide_table(size: tuple[int, int]) -> None:
     """The region has 9 rows and the wide table needs 8, so the table is drawn (red if it goes

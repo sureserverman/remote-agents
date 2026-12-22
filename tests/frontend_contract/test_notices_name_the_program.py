@@ -1,0 +1,117 @@
+"""An owner-facing sentence names the program an alias runs, never the id it is stored under.
+
+`cursor-agent` is the stored key and runs Grok. A session's sentence takes the label its own
+screens show (`display.agent_label`); a schedule, which has no session yet, takes the token the
+launch list shows (`launch_token`). Found at a gate: a schedule skipped for a limit still said
+`cursor-agent is at its usage limit` beside a limits block that said `grok`.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, time
+from types import SimpleNamespace
+
+import pytest
+
+from remote_agents.adapters.telegram.restart_notifications import restart_message
+from remote_agents.adapters.telegram.rollover_notifications import rollover_message
+from remote_agents.adapters.telegram.schedule_notifications import schedule_message
+from remote_agents.adapters.telegram.schedules import ScheduleScreens
+from remote_agents.application.permission_apply import permissions_notice
+from remote_agents.application.rollover import RolloverReport
+from remote_agents.application.schedules import FireOutcome, FireReport
+from remote_agents.application.session_views import schedule_lines
+from remote_agents.application.thread_binding import unbound_notice
+from remote_agents.domain.cli_generation import CliGeneration
+from remote_agents.domain.models import (
+    ProfileId,
+    ProjectId,
+    SessionDisplayIdentity,
+    SessionId,
+    SessionRecord,
+    SessionState,
+)
+from remote_agents.domain.rollover import RolloverState
+from remote_agents.ports.rollover_store import Rollover
+from remote_agents.ports.schedules import Repeat, Schedule
+
+NOW = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
+ID = "cursor-agent"
+
+
+def _record() -> SessionRecord:
+    record = SessionRecord(
+        SessionId("5c1d7bb0-3f0e-4c69-9f0a-0d6a5a1f0c11"),
+        ProjectId("p"),
+        ProfileId(ID),
+        SessionDisplayIdentity("p", ID, "regular", 3, None),
+        SessionState.RUNNING,
+        NOW,
+        cli_generation=CliGeneration("grok"),
+    )
+    assert record.display.agent_label == "grok"
+    return record
+
+
+def _schedule() -> Schedule:
+    return Schedule(
+        id="s1",
+        project_id=ProjectId("p"),
+        profile_id=ProfileId(ID),
+        prompt="reply with OK",
+        when=Repeat.daily(time(9, 0)),
+        paused=False,
+        next_fire_at=NOW,
+        created_at=NOW,
+    )
+
+
+def _rollover(predecessor: SessionRecord | None) -> str:
+    row = Rollover(
+        id="r1",
+        handoff_id="h-0123456789abcdef0123",
+        predecessor_session_id=_record().session_id,
+        successor_session_id=None,
+        project_id=ProjectId("p"),
+        profile_id=ProfileId(ID),
+        reason="workflow",
+        plan=None,
+        state=RolloverState.FAILED,
+        failure_code="not-typed",
+        failure_detail=None,
+        requested_at=NOW,
+        updated_at=NOW,
+    )
+    return rollover_message(RolloverReport(row, predecessor, None), project_name="demo")
+
+
+def _restart() -> str:
+    report = SimpleNamespace(record=_record(), outcome="skipped:not_ready")
+    return restart_message((report,), unchecked=0, project_name=lambda _id: "demo")  # type: ignore[arg-type]
+
+
+def _heading() -> str:
+    draft = SimpleNamespace(profile_id=ID, project_id="p")
+    return ScheduleScreens._schedule_heading(SimpleNamespace(catalogue=()), draft)  # type: ignore[arg-type]
+
+
+SENTENCES = {
+    "schedule skipped for a limit": lambda: schedule_message(
+        FireReport(_schedule(), FireOutcome.SKIPPED_LIMIT, NOW), project_name="demo"
+    ),
+    "schedule line": lambda: schedule_lines((_schedule(),), (), UTC, NOW)[0].facts,
+    "schedule heading": _heading,
+    "rollover": lambda: _rollover(_record()),
+    "rollover of a session no longer stored": lambda: _rollover(None),
+    "restart": _restart,
+    "unbound": lambda: unbound_notice(_record(), "demo"),
+    "permissions": lambda: permissions_notice(_record(), "demo", "refused"),
+}
+
+
+@pytest.mark.parametrize("sentence", SENTENCES)
+def test_an_owner_facing_sentence_names_the_program_not_the_stored_id(sentence: str) -> None:
+    text = SENTENCES[sentence]()
+
+    assert "grok" in text, text
+    assert ID not in text, text

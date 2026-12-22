@@ -197,7 +197,7 @@ class AppConfig:
 
     A permission, optional for `claude_limits_source`'s reason: a host that never granted it
     has not granted it. Written by the Settings row on either surface through
-    `write_limits_key`. The Cursor limits router reads it afresh through
+    `write_limits_key`. The Grok limits router reads it afresh through
     `read_limits_choice` on every account read rather than off this field, so a flip
     lands without a restart.
     """

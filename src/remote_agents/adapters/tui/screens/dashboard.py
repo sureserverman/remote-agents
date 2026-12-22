@@ -504,10 +504,11 @@ class LimitsRegion:
                             for profile in self._agent_profiles()
                         ),
                         self._agent_profiles(),
+                        self.services.names,
                     )
             else:
                 self._limit_entries = tuple(entries)
-                self._limit_rows = limit_rows(self._limit_entries, self._agent_profiles())
+                self._limit_rows = self._rows_of(self._limit_entries)
                 # Only a read that succeeded dates the figures (R5): a reload that raises
                 # leaves the drawn figures and, with them, the time they were read.
                 self._limits_read_at = _read_clock()
@@ -657,6 +658,14 @@ class LimitsRegion:
     #: block's line). Consumed by that draw.
     _limits_cursor: str | None = None
 
+    def _rows_of(self, entries: tuple[AgentLimits, ...]) -> tuple[LimitRow, ...]:
+        return limit_rows(
+            entries,
+            self._agent_profiles(),
+            self.services.names,
+            switches=self.services.backend.limits_sources,
+        )
+
     def _tick_limit_ages(self) -> None:
         """Rebuild the rows from the readings last read, and redraw them if their words changed.
 
@@ -667,7 +676,7 @@ class LimitsRegion:
         """
         if self._limit_entries is None:
             return
-        rows = limit_rows(self._limit_entries, self._agent_profiles())
+        rows = self._rows_of(self._limit_entries)
         if rows != self._limit_rows:
             self._limit_rows = rows
             self._draw_limits()
@@ -1726,7 +1735,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
             pane.add_option(
                 Option(
                     # The gauge rides inside `session_row_parts`, drawn only for a running
-                    # session with a known ceiling; the id stays the record's, so DEC-007's
+                    # session; the id stays the record's, so DEC-007's
                     # cursor restoration is unaffected by what the row now says.
                     content,
                     id=f"{_SESSION_KEY_PREFIX}{record.session_id}",

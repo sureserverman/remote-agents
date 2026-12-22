@@ -58,8 +58,8 @@ remote-agents install-agent-hooks --provider claude
 Nothing else on the host is waiting on you for this. Codex's limits are asked of `codex
 app-server` and fall back to its own rollout files, so no hook of ours stands behind them.
 OpenCode's account limits and Cursor's are both read only once you switch them on in Settings;
-OpenCode's declared shape has no authorized measured sample yet, so its switch currently says
-*unqualified* and withholds any figure. `remote-agents doctor` reports which state this host is
+OpenCode's declared shape has no authorized measured sample yet, so its own account
+currently reads *withheld, see Settings*. `remote-agents doctor` reports which state this host is
 in on its `claude_limits`, `opencode_plugin` and `opencode_limits_source` lines, without moving
 `healthy`.
 
@@ -78,7 +78,7 @@ find `uv`, verify it, and sequence what follows, not to install anything differe
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.88.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.88.1"
 remote-agents onboard --install-daemon
 ```
 
@@ -261,8 +261,8 @@ press sets, so turning one on names the login it reads and where it calls.
 **Codex launch permissions** opens the default picker directly. Launch and Resume also offer
 one-session overrides. Where supported, `/remote` opens Codex host controls directly.
 `/help` describes the controls this deployment offers. Search, renaming, and
-project creation use Telegram reply prompts: send `Skip`, `Cancel`, or `Back` instead of
-leaving an input step stranded. Choosing an agent launches the session immediately — there is no
+project creation ask their question on the screen, with a Cancel button: type the answer, or
+send `Skip`, `Cancel`, or `Back`. Choosing an agent launches the session immediately — there is no
 review step and no label to supply first — and a session is named afterwards, or never, with
 `Rename` on its own detail screen. Ended records remain in local SQLite history but do not clutter the Telegram list.
 Ending a session returns to the session list with the outcome as its lead line, rather than to a
@@ -271,8 +271,8 @@ and search results, put recently-used projects first, weighted so that recent la
 larger burst from long ago.
 
 The chat holds one bot message. Every screen is that message being re-rendered, a command is
-answered by redrawing it and deleting the command itself, and a reply prompt's input box is a
-second message that goes away once it is answered or abandoned. A button does not expire: its
+answered by redrawing it and deleting the command itself, and a step that waits for typing is
+asked on that same screen, with a Cancel button. A button does not expire: its
 token is stored in SQLite and is valid for the message it was drawn on rather than for a clock,
 so one drawn before a service restart still works after it. Replacing a screen prunes the tokens
 it drew, so a press that lands after a redraw says the screen has moved on and shows the
@@ -297,7 +297,10 @@ The providers publish very different amounts, and the screen says which case it 
 than filling a gap: codex reports its context against a stated window and both its rate limits;
 claude's transcript records what a turn used and never the ceiling it used it out of, so its
 percentage is computed against a window you state as `limits.claude_context_window` and the line
-says `declared` where codex's says nothing; cursor-agent reports neither and the row says so.
+says `declared` where codex's says nothing; opencode's window is the one its shared background
+service lists for the model in use, asked on this host and kept five minutes; a model it does
+not list shows the count alone, and a window a project's own `opencode.json` overrides is not
+seen; cursor-agent reports neither and the row says so.
 A rate-limit window belongs to the whole agent rather than to any session, so it is rendered
 once per agent and never under a session, where the same figure read as that session's spend:
 a block on the bot's Sessions screen, and a limits pane on the `tui` dashboard between the
@@ -305,10 +308,13 @@ sessions and notifications panes. The three-pane console does not carry that pan
 are separate processes and the dashboard is not one of them.
 
 **The terminal's pane carries one row per agent it has a limits reader for** — today Claude,
-Codex, Cursor and OpenCode. Cursor's and OpenCode's rows read *off in Settings* until their
-Settings switches are on; OpenCode's switch then reports *unqualified* and withholds account
-figures while its declared shape has no authorized measured sample. OpenCode's per-session
-context still comes from local token accounting, not the account route. Cursor meters its month as two pools, each a percent of its own pool. Its row
+Codex, Grok and OpenCode. Until their switches are on, Grok's and OpenCode's rows name the
+switch: *Grok limits: off in Settings*, *OpenCode limits: off in Settings* (a one-line summary cuts the
+end). With OpenCode's switch
+on its own account the row reads *OpenCode limits: withheld, see Settings* while that shape has no
+authorized measured sample. Enter on such a row, or `/limits` in the bot, lists what else the
+switch can be. OpenCode's per-session
+context still comes from local token accounting, not the account route. Cursor, whose account Grok spends, meters its month as two pools, each a percent of its own pool. Its row
 gets a header line of its own, `Cursor pool` and `other pool`, and the month's one countdown is
 drawn once. The month's total is not drawn. Every other window is keyed by its kind, so a weekly
 window is always under the weekly column. A window an agent did not publish is a dotted track,
@@ -374,7 +380,7 @@ forced, and both surfaces use the same words for them. Apart from Send message, 
 types nothing into a pane: no keystrokes, no shell commands, and no approval responses.
 
 **Send message** (DEC-099) sits on a running session's screen when its agent has a composer
-the project can read — Claude, Codex, OpenCode and Cursor Agent today. Reply in the box it opens,
+the project can read — Claude, Codex, OpenCode and Cursor Agent today. Type the message when it asks,
 and the bot answers with one of four outcomes. *Sent* means the agent was idle, the text showed
 in its input, and `Enter` cleared it. *Queued* means the agent was working or asking a question:
 the message waits, one per session with a newer one replacing it, and is typed in after that
@@ -1078,7 +1084,7 @@ uv run --locked remote-agents add-project --area infra --name new-thing
 
 In Telegram, Add Project offers the area as a choice between the existing directories the server
 enumerates under the configured development root; a free-form area is never accepted. The project
-name is entered through a reply prompt and is validated before anything is created or written, and
+name is typed when the screen asks for it and is validated before anything is created or written, and
 Review names the area and the name before the mutation happens. Cancel returns to the launch
 project list — the screen Add Project is offered from — without a mutation.
 

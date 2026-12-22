@@ -186,6 +186,7 @@ class OllamaCloudBalanceReader:
                 absence=LimitsAbsence.UNREADABLE,
                 stale_source=_STAMP,
                 note=LimitsNote.SIGN_IN if fault.sign_in else None,
+                login="Ollama Cloud" if fault.sign_in else None,
             )
             if not fault.asked:
                 return answer

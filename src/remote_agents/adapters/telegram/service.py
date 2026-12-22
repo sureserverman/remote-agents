@@ -17,7 +17,6 @@ from telegram import (
     BotCommand,
     BotCommandScopeChat,
     CopyTextButton,
-    ForceReply,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     LinkPreviewOptions,
@@ -199,56 +198,33 @@ def owner_commands(backend: Backend) -> tuple[BotCommand, ...]:
 
 
 _GUIDED_TEXT_ENTRY = {
-    "launch.search": (
-        "Reply with a project name. Send Cancel or Back to leave this step.",
-        "Project name",
-    ),
-    "resume.search": (
-        "Reply with a project name. Send Cancel or Back to leave this step.",
-        "Project name",
-    ),
-    "project.name": (
-        "Reply with the new project name. Send Cancel or Back to leave this step.",
-        "New project name",
-    ),
+    "launch.search": "Reply with a project name. Send Cancel or Back to leave this step.",
+    "resume.search": "Reply with a project name. Send Cancel or Back to leave this step.",
+    "project.name": "Reply with the new project name. Send Cancel or Back to leave this step.",
     "session.rename": (
-        "Reply with a name for this session. Send Skip to clear it, or Cancel to leave it.",
-        "Session name",
+        "Reply with a name for this session. Send Skip to clear it, or Cancel to leave it."
     ),
     "session.message": (
-        "Reply with the message to type into this session. Send Cancel or Back to leave it.",
-        "Message",
+        "Reply with the message to type into this session. Send Cancel or Back to leave it."
     ),
     "session.form.type": (
-        "Reply with your answer for this question. Send Cancel or Back to leave it unanswered.",
-        "Your answer",
+        "Reply with your answer for this question. Send Cancel or Back to leave it unanswered."
     ),
     "session.queue.replace": (
         "Reply with the message that should replace the queued one. Send Cancel or Back to "
-        "leave it queued.",
-        "Replacement message",
+        "leave it queued."
     ),
     "schedule.time": (
-        "Reply with a time: HH:MM, or YYYY-MM-DD HH:MM. Send Cancel or Back to leave this step.",
-        "HH:MM",
+        "Reply with a time: HH:MM, or YYYY-MM-DD HH:MM. Send Cancel or Back to leave this step."
     ),
     "schedule.message": (
         "Reply with the message to type when the session starts. Send Cancel or Back to leave "
-        "this step.",
-        "Message",
+        "this step."
     ),
 }
-_ENTRY_INSTRUCTIONS = {
-    "launch.search": "Reply below with a project name.",
-    "resume.search": "Reply below with a project name.",
-    "project.name": "Reply below with the new project name.",
-    "session.rename": "Reply below with a name for this session.",
-    "session.message": "Reply below with the message to type into this session.",
-    "session.form.type": "Reply below with your answer for this question.",
-    "session.queue.replace": "Reply below with the replacement message.",
-    "schedule.time": "Reply below with a time.",
-    "schedule.message": "Reply below with the message to type when the session starts.",
-}
+"""What each typed step asks. Drawn in the live view: a typed step sends no message of its own,
+because Telegram keeps one reply markup per chat and any other one takes the navigation
+keyboard's place."""
 _SEARCH_ACTIONS = {"launch.search": "launch", "resume.search": "resume"}
 _TEXT_ENTRY_ACTIONS = frozenset(
     {
@@ -263,7 +239,7 @@ _TEXT_ENTRY_ACTIONS = frozenset(
         "schedule.message",
     }
 )
-"""The actions that open a guided step, and so the only ones that may leave a box open."""
+"""The actions that open a guided step, and so the only ones that leave an open one alone."""
 
 
 #: Older standing trust questions share action names with the menu. Resolve their carrier
@@ -810,7 +786,13 @@ class PrivateBotBoundary:
             await self._navigate(message, value)
             return
         reply = getattr(message, "reply_to_message", None)
-        if reply and entry and reply.message_id != entry.input_message_id:
+        # A quoted answer is one when it quotes the question: the live view, or the input box a
+        # step opened by 0.88.0 still has. Quoting anything else is talking about something else.
+        if (
+            reply
+            and entry
+            and reply.message_id not in (self.view.anchor(), entry.input_message_id or None)
+        ):
             return
         if entry is None or entry.suspended:
             return
@@ -857,7 +839,7 @@ class PrivateBotBoundary:
             return
         if entry.action == "session.rename":
             # A host with no session use case cannot rename, and must say so rather than
-            # raise mid-step: raising here leaves the input box open and every later reply
+            # raise mid-step: raising here leaves the step open and every later reply
             # re-raising, which is exactly the failure Stage 2's Critical was. This used to
             # ask the launcher by name whether it could rename at all — a question that
             # could not distinguish that host from a composition root that forgot to wire
@@ -894,7 +876,7 @@ class PrivateBotBoundary:
             try:
                 await sessions.rename(SessionId.parse(entry.entity_id), label)
             except (SessionNotFoundError, KeyError):
-                # The session ended under the owner while the box was open. Its detail screen
+                # The session ended under the owner while the step was open. Its detail screen
                 # is gone too, so the list is the only honest place to land.
                 #
                 # Both types, and neither is redundant: `SessionService.rename` raises
@@ -936,7 +918,7 @@ class PrivateBotBoundary:
             try:
                 result = await self.message_relay.submit(SessionId.parse(entry.entity_id), value)
             except Exception:
-                # Raising here would leave the box open and every later reply raising again --
+                # Raising here would leave the step open and every later reply raising again --
                 # Stage 2's Critical, for rename. Nothing can say whether the text reached the
                 # pane (a failed queue write after a send would look the same), so the answer
                 # sends the owner to look rather than claiming either way.
@@ -1041,21 +1023,21 @@ class PrivateBotBoundary:
         await self._clear_entry(bot, entry, message)
 
     async def _ask_again(self, bot, entry: _TextEntry, message, notice: str) -> None:
-        """Refuse a value and ask again, without leaving the refusal or the old question.
+        """Refuse a value and ask again, without leaving the refused attempt in the chat.
 
-        A rejected attempt is still a consumed input — it was read, judged, and answered —
-        so it goes, and the box it replied to goes with it. What replaces them is one new
-        box, so three failed attempts cost the chat exactly what one does.
+        The live view says why and asks again, so three failed attempts cost the chat nothing.
 
-        Ask before clearing, the same order `_finish_entry` uses and for the same reason. If
-        the new box cannot be sent, the owner keeps the old one and what they typed, and can
-        try again; clearing first would leave them with no way to answer a step the service
-        still believes is open. The cost is that both boxes exist for one call, which nobody
-        can see.
+        Draw before clearing, the same order `_finish_entry` uses and for the same reason: if
+        the screen cannot be drawn, the owner keeps what they typed and the step stays open.
         """
-        asked = await self.view.send_apart(bot, self._guided_text_reply(entry.action, notice))
+        asked = replace(entry, input_message_id=0)
+        await self.view.render(
+            bot,
+            _reply_arguments(self._entry_screen(asked, notice)),
+            screen=self._take_drawing_screen(),
+        )
         await self._clear_entry(bot, entry, message)
-        self._save_entry(replace(entry, input_message_id=asked))
+        self._save_entry(asked)
 
     def _save_entry(self, entry: _TextEntry | None) -> None:
         self.anchors.save_entry(*self._entry_key, entry)
@@ -1072,28 +1054,43 @@ class PrivateBotBoundary:
                 await self.view.discard(bot, entry.input_message_id)
 
     async def _recover_entry(self, query, action: str, identity: str) -> None:
+        """Answer the step's own buttons: Cancel while it is open, and both once it is not."""
         entry = self._awaiting_text.get(self._entry_key)
-        if not entry or not entry.suspended or identity != str(entry.input_message_id):
+        if not entry or identity != _entry_identity(entry):
             return
-        if entry.schedule:
+        if entry.suspended and entry.schedule:
             self._schedule_state.restore(entry.schedule)
         if action == "entry.cancel":
+            # Closed first, since `_message` adds the step's buttons to every screen drawn while
+            # it is suspended. Put back if the screen cannot be drawn: the question is then
+            # still what the owner sees.
             self._save_entry(None)
-            await self._render(query, await self._entry_landing(entry))
+            try:
+                await self._render(query, await self._entry_landing(entry))
+            except Exception:
+                self._save_entry(entry)
+                raise
+            if entry.input_message_id and not entry.suspended:
+                await self.view.discard(query.get_bot(), entry.input_message_id)
             return
-        asked = await self.view.send_apart(query.get_bot(), self._guided_text_reply(entry.action))
-        self._save_entry(replace(entry, input_message_id=asked, suspended=False))
-        await self._render(query, _reply_arguments(self._message(_entry_instruction(entry.action))))
+        if not entry.suspended:
+            return
+        # Saved as open first, since `_message` adds "Return to input" to every screen drawn
+        # while it is not. Put back if the screen cannot be drawn, so that button still works.
+        opened = replace(entry, input_message_id=0, suspended=False)
+        self._save_entry(opened)
+        try:
+            await self._render(query, _reply_arguments(self._entry_screen(opened)))
+        except Exception:
+            self._save_entry(entry)
+            raise
 
     async def _abandon_entry(self, bot) -> None:
-        """Take an unanswered question out of the chat when the owner moves on.
+        """Close an unanswered step when the owner moves on.
 
-        The input box is the one bot message deliberately outside the live view, so it is
-        the one thing a redraw cannot replace: navigating away used to leave it sitting
-        under the new screen, still accepting input for a step nobody was in — and its only
-        record, a single slot, was then overwritten by the next step or cleared by the next
-        command, so nothing could ever remove it again. Two abandoned searches and the chat
-        is a transcript, which is the state this stage exists to remove.
+        A step has no message of its own, so the next screen replaces it. The exception is one
+        opened by 0.88.0, whose input box is still in the chat: it is deleted here, since this
+        entry is the only record of it.
         """
         entry = self._awaiting_text.get(self._entry_key)
         if entry and entry.suspended:
@@ -1103,7 +1100,7 @@ class PrivateBotBoundary:
             await self.view.discard(bot, entry.input_message_id)
 
     async def _clear_entry(self, bot, entry: _TextEntry, message) -> None:
-        """Take the owner's answer, and the box it replied to, back out of the chat."""
+        """Take the owner's answer back out of the chat, and a 0.88.0 step's box with it."""
         await self.view.discard(bot, message.message_id)
         if entry.input_message_id:
             await self.view.discard(bot, entry.input_message_id)
@@ -1162,6 +1159,7 @@ class PrivateBotBoundary:
             _named=self._named,
             _session_name=self._session_name,
             glyphs=self.glyphs,
+            names=self.names,
             profiles=self.profiles,
             trust_dialogs=self.trust_dialogs,
             message_relay=self.message_relay,
@@ -1647,6 +1645,20 @@ class PrivateBotBoundary:
     def attach_bot(self, bot: Bot) -> None:
         """Hand it the application's Telegram handle, which arrives long after construction."""
         self._bot = bot
+
+    async def open_chat(self, bot: Bot) -> None:
+        """Put the navigation keyboard in the chat before the owner presses anything.
+
+        A refused or held send is not retried here and never stops the start: the keyboard's
+        flag stays unset, so the next press sends it.
+        """
+        entry = self._awaiting_text.get(self._entry_key)
+        if entry and entry.input_message_id and not entry.suspended:
+            # A step 0.88.0 left open still has its input box in the chat, and a client shows
+            # that in the keyboard's place. The box goes; the step stays open. It keeps the
+            # box's id, because a box Telegram has not deleted yet is what the answer quotes.
+            self.anchors.enqueue_cleanup(self.owner_chat_id, entry.input_message_id, "input")
+        await self.view.ensure_keyboard(bot, can_resume=self.backend.conversations is not None)
 
     async def _redraw_trust_anchor(self, bot: Bot, message_id: int, revision: int) -> bool:
         if self._handling_press or self.flood.held():
@@ -2277,12 +2289,10 @@ class PrivateBotBoundary:
         return inspect_capture(captured.encode())
 
     async def _begin_guided_text_entry(self, query, action: str, entity_id: str) -> None:
-        """Ask for a value: the instruction in the live view, the input box beside it.
+        """Ask for a value, in the live view and nowhere else.
 
-        The split is not a style choice. `ForceReply` cannot be attached to a message being
-        *edited* while it carries an inline keyboard — Telegram answers `Inline keyboard
-        expected` — so the input box has to be its own message, and its id is remembered so it
-        can be taken back out once it has been answered.
+        It used to send an input box beside the live view as well. That box was a second reply
+        markup, so the client dropped the navigation keyboard for it and never brought it back.
         """
         # A str, unlike the `_TextEntry` that `entry` names everywhere else in this class.
         pending = self._awaiting_text.get(self._entry_key)
@@ -2294,12 +2304,12 @@ class PrivateBotBoundary:
         entry_action = "project.name" if action == "project.area" else action
         bot = query.get_bot()
         # A step opened while another is still open would otherwise overwrite the only
-        # record of the first one's box.
+        # record of the first one's box, if 0.88.0 opened it.
         await self._abandon_entry(bot)
-        await self._render(query, _reply_arguments(self._message(_entry_instruction(entry_action))))
-        asked = await self.view.send_apart(bot, self._guided_text_reply(entry_action))
         schedule = self._schedule_state.snapshot() if entry_action.startswith("schedule.") else None
-        self._save_entry(_TextEntry(entry_action, entity_id, asked, schedule=schedule))
+        entry = _TextEntry(entry_action, entity_id, schedule=schedule)
+        await self._render(query, _reply_arguments(self._entry_screen(entry)))
+        self._save_entry(entry)
 
     def _pending_notice(self, action: str) -> str | None:
         """What to show while `action` runs, or None when it answers fast enough not to.
@@ -2461,7 +2471,7 @@ class PrivateBotBoundary:
             rows.append((Button(back_label, back),))
         entry = self._awaiting_text.get(self._entry_key)
         if entry and entry.suspended:
-            identity = str(entry.input_message_id)
+            identity = _entry_identity(entry)
             rows.append(
                 (
                     Button("Return to input", self._callback("entry.resume", identity)),
@@ -2484,22 +2494,21 @@ class PrivateBotBoundary:
             mutation=mutation,
         )
 
-    def _guided_text_reply(self, action: str, text: str | None = None) -> dict[str, object]:
-        instruction, placeholder = _GUIDED_TEXT_ENTRY.get(
-            action, ("Reply with a label, or send Skip, Cancel, or Back.", "Optional session label")
+    def _entry_screen(self, entry: _TextEntry, notice: str | None = None) -> RenderedMessage:
+        """The screen of an open step: why the last answer was refused, the question, Cancel."""
+        words = _GUIDED_TEXT_ENTRY.get(
+            entry.action, "Reply with a label, or send Skip, Cancel, or Back."
         )
-        words = text or instruction
-        if action not in {"session.form.type", "session.queue.replace"}:
+        if entry.action not in {"session.form.type", "session.queue.replace"}:
             # The literal-prefix escape belongs to the steps that read a navigation label. An
             # answer to a question is data, and telling the owner to prefix it with `=` would
             # invite them to alter the very sentence the agent is waiting for.
             words += (
                 " To enter a navigation label literally, prefix it with = (for example, =Limits)."
             )
-        return {
-            "text": words,
-            "reply_markup": ForceReply(input_field_placeholder=placeholder),
-        }
+        text = escape(words) if notice is None else f"{escape(notice)}\n\n{escape(words)}"
+        cancel = Button("Cancel", self._callback("entry.cancel", _entry_identity(entry)))
+        return self._message(text, ((cancel,),))
 
 
 def build_private_bot(
@@ -2726,6 +2735,7 @@ async def run_private_bot(
         webhook = await application.bot.get_webhook_info()
         if webhook.url:
             raise RuntimeError("Telegram webhook is configured; refusing concurrent polling")
+        await boundary.open_chat(application.bot)
         await application.start()
         if application.updater is None:
             raise RuntimeError("Telegram updater is unavailable")
@@ -2847,5 +2857,11 @@ def _expiry_phrase(expires_at) -> str:
     return f"Valid for about {minutes} more {unit}, until {clock}"
 
 
-def _entry_instruction(action: str) -> str:
-    return _ENTRY_INSTRUCTIONS.get(action, "Reply below with an optional session label.")
+def _entry_identity(entry: _TextEntry) -> str:
+    """What a step's own buttons name, so one drawn for another question cannot act on this one.
+
+    Asking the same question about the same thing again gives the same name; a button left from
+    the first time then does what it says to the second. A step 0.88.0 suspended is named by its
+    box's id, as the buttons it drew still say.
+    """
+    return str(entry.input_message_id or f"{entry.action}|{entry.entity_id}")

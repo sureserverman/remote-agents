@@ -25,6 +25,7 @@ from stop_results import (
     a_reader_for,
     a_verified_force_stop,
 )
+from telegram import InlineKeyboardMarkup, ReplyKeyboardMarkup
 from telegram.error import BadRequest, RetryAfter
 
 from remote_agents.adapters.agents.registry import (
@@ -69,6 +70,7 @@ from remote_agents.domain.remote_control import HostConnection, RemoteControlDef
 from remote_agents.domain.trust import TrustState
 from remote_agents.ports.agent_activity import ActivityKind, AgentActivity
 from remote_agents.ports.agent_usage import AgentLimits, UsagePart, UsageWindow
+from remote_agents.ports.chat_view import GuidedEntry
 from remote_agents.ports.terminal import TerminalObservation, TrustAnswer
 
 
@@ -275,27 +277,21 @@ async def _open_rename(chat: FakeChat, boundary: PrivateBotBoundary) -> int:
 
 
 @pytest.mark.asyncio
-async def test_rename_asks_in_a_box_beside_the_live_view_not_on_it() -> None:
-    """Sub-plan 1's rule, and the gotcha behind it.
-
-    `ForceReply` cannot ride on a message being edited while it carries an inline keyboard —
-    Telegram answers `Inline keyboard expected` — so the instruction goes into the live view
-    and the input box is a second message.
-    """
+async def test_rename_asks_in_the_live_view_and_sends_nothing_beside_it() -> None:
+    """An input box beside it would be a second reply markup, which takes the navigation
+    keyboard off the owner's screen (owner, 2026-12-21)."""
     boundary, _ = _renameable(_a_running_session())
     chat = FakeChat()
 
     anchor = await _open_rename(chat, boundary)
 
-    assert chat.messages[anchor].text == "Reply below with a name for this session."
-    box = [message for message in chat.content_messages if message.message_id != anchor]
-    assert len(box) == 1, chat.transcript()
-    assert box[0].reply_markup.input_field_placeholder == "Session name"
+    assert chat.messages[anchor].text.startswith("Reply with a name for this session.")
+    assert [m.message_id for m in chat.content_messages] == [anchor], chat.transcript()
 
 
 @pytest.mark.asyncio
 async def test_rename_applies_the_new_name_and_redraws_the_detail() -> None:
-    """The answer is consumed: the box and the owner's reply both leave with it."""
+    """The answer is consumed: the question and the owner's reply both leave with it."""
     boundary, launcher = _renameable(_a_running_session())
     chat = FakeChat()
     anchor = await _open_rename(chat, boundary)
@@ -323,9 +319,9 @@ async def test_rename_refuses_a_name_the_rule_rejects_without_calling_the_store(
     await boundary.text(chat.message_update("x" * 41), None)
 
     assert launcher.renames == [], "nothing invalid reaches the store"
-    box = [message for message in chat.content_messages if message.message_id != anchor]
-    assert len(box) == 1, "still exactly one box open"
-    assert "up to 40 characters" in box[0].text
+    assert [m.message_id for m in chat.content_messages] == [anchor], chat.transcript()
+    assert "up to 40 characters" in chat.messages[anchor].text
+    assert "Reply with a name for this session." in chat.messages[anchor].text
     assert chat.owner_messages == [], chat.transcript()
 
 
@@ -349,7 +345,7 @@ async def test_rename_skipped_leaves_the_session_exactly_as_it_was() -> None:
 
 
 @pytest.mark.asyncio
-async def test_rename_cancelled_leaves_the_session_and_takes_the_box_with_it() -> None:
+async def test_rename_cancelled_leaves_the_session_as_it_was() -> None:
     boundary, launcher = _renameable(_a_running_session())
     chat = FakeChat()
     await _open_rename(chat, boundary)
@@ -363,7 +359,7 @@ async def test_rename_cancelled_leaves_the_session_and_takes_the_box_with_it() -
 
 @pytest.mark.asyncio
 async def test_rename_of_a_session_that_ended_under_the_owner_lands_on_the_list() -> None:
-    """The box outlives the session it was opened for; the detail behind it does not."""
+    """The step outlives the session it was opened for; the detail behind it does not."""
     boundary, launcher = _renameable(_a_running_session())
     chat = FakeChat()
     anchor = await _open_rename(chat, boundary)
@@ -534,12 +530,7 @@ async def test_a_command_screens_buttons_work_after_its_anchor_was_re_sent() -> 
 
 @pytest.mark.asyncio
 async def test_guided_entry_leaves_the_live_view_and_nothing_else() -> None:
-    """A search costs the chat one prompt while it is open, and nothing once it is answered.
-
-    Both halves matter. The prompt has to be its own message — a `ForceReply` cannot ride
-    on an edit of a message carrying an inline keyboard — and it has to leave again, or the
-    chat keeps an input box for a question already answered.
-    """
+    """A search costs the chat nothing: not while it is open, and not once it is answered."""
     chat = FakeChat()
     boundary = _boundary()
     await boundary.start(chat.message_update("/start"), None)
@@ -549,10 +540,8 @@ async def test_guided_entry_leaves_the_live_view_and_nothing_else() -> None:
 
     await boundary.callback(chat.press(search), None)
 
-    prompts = [message for message in chat.content_messages if message.message_id != anchor]
-    assert len(prompts) == 1, "the input box is one extra message, sent rather than edited in"
-    assert prompts[0].reply_markup.input_field_placeholder == "Project name"
-    assert chat.messages[anchor].text == "Reply below with a project name."
+    assert [m.message_id for m in chat.content_messages] == [anchor], chat.transcript()
+    assert chat.messages[anchor].text.startswith("Reply with a project name.")
 
     await boundary.text(chat.message_update("Demo"), None)
 
@@ -575,16 +564,15 @@ async def test_guided_entry_that_is_refused_re_asks_without_accumulating() -> No
 
     for attempt in ("nothing-like-this", "still-nothing", "nope"):
         await boundary.text(chat.message_update(attempt), None)
-        assert len(chat.content_messages) == 2, chat.transcript()
+        assert [m.message_id for m in chat.content_messages] == [anchor], chat.transcript()
         assert chat.owner_messages == [], chat.transcript()
 
-    box = next(message for message in chat.content_messages if message.message_id != anchor)
-    assert "No projects found" in box.text
-    # The placeholder is the only thing that carries *which* step is being re-asked: the
-    # notice text is the same string whatever action produced it, so without this a wrong
-    # action threaded into the retry would serve a session-label box for a project search
-    # and every other assertion here would still pass.
-    assert box.reply_markup.input_field_placeholder == "Project name"
+    assert "No projects found" in chat.messages[anchor].text
+    # The question is the only thing that carries *which* step is being re-asked: the notice
+    # is the same string whatever action produced it, so without this a wrong action threaded
+    # into the retry would ask for a session name after a project search and every other
+    # assertion here would still pass.
+    assert "Reply with a project name." in chat.messages[anchor].text
 
     await boundary.text(chat.message_update("Demo"), None)
 
@@ -593,7 +581,7 @@ async def test_guided_entry_that_is_refused_re_asks_without_accumulating() -> No
 
 
 @pytest.mark.asyncio
-async def test_guided_entry_cancelled_returns_to_its_picker_and_clears_the_box() -> None:
+async def test_guided_entry_cancelled_returns_to_its_picker() -> None:
     chat = FakeChat()
     boundary = _boundary()
     await boundary.start(chat.message_update("/start"), None)
@@ -611,13 +599,11 @@ async def test_guided_entry_cancelled_returns_to_its_picker_and_clears_the_box()
 
 
 @pytest.mark.asyncio
-async def test_a_re_ask_that_cannot_be_sent_leaves_the_owner_a_way_to_answer() -> None:
-    """The reason the new box is sent before the old one is taken away.
+async def test_a_re_ask_that_cannot_be_drawn_leaves_the_owner_a_way_to_answer() -> None:
+    """The reason the question is redrawn before the refused answer is taken away.
 
-    If Telegram refuses the send — a rate limit, a 5xx — clearing first would leave the
-    owner with no input box, nothing they typed, and a step the service still believes is
-    open: no way forward except a command. Asking first costs one duplicated box for the
-    length of a call and nothing if it succeeds.
+    If Telegram refuses the edit — a rate limit, a 5xx — clearing first would lose what the
+    owner typed with nothing on screen to say why. The step stays open either way.
     """
     chat = FakeChat()
     boundary = _boundary()
@@ -625,17 +611,17 @@ async def test_a_re_ask_that_cannot_be_sent_leaves_the_owner_a_way_to_answer() -
     anchor = chat.content_messages[0].message_id
     await boundary.text(chat.message_update("Launch"), None)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Search")), None)
-    box = next(message for message in chat.content_messages if message.message_id != anchor)
-    chat.bot.send_error = BadRequest("Too Many Requests")
+    asked = chat.messages[anchor].text
+    chat.bot.edit_error = BadRequest("Too Many Requests")
 
     with pytest.raises(BadRequest):
         await boundary.text(chat.message_update("nothing-like-this"), None)
 
-    assert box.message_id in chat.messages, "the owner still has an input box to answer"
+    assert chat.messages[anchor].text == asked, "the owner still has the question to answer"
     assert [message.text for message in chat.owner_messages] == ["nothing-like-this"], (
         "and still has what they typed, rather than losing both to a failed re-ask"
     )
-    assert boundary._awaiting_text[(7, 11)].input_message_id == box.message_id
+    assert boundary._awaiting_text[(7, 11)].action == "launch.search"
 
 
 def _inspectable_boundary(record: SessionRecord, output: str) -> PrivateBotBoundary:
@@ -1257,6 +1243,36 @@ async def test_a_message_the_bot_never_asked_for_is_left_where_the_owner_put_it(
     assert chat.content_messages[0].message_id == anchor, "and it did not redraw over the silence"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answers", [["release review"], ["x" * 41, "release review"], ["Cancel"]])
+async def test_the_whole_journey_sends_one_keyboard_and_no_other_markup(answers) -> None:
+    """Telegram keeps one reply markup per chat, so any other one takes the keyboard's place
+    (owner, 2026-12-21). Every send is read, not what the chat is left holding: a box that was
+    sent and deleted again had already done the harm."""
+    boundary, launcher = _renameable(_a_running_session())
+    chat = FakeChat()
+    markups: list[object] = []
+    send = chat.bot.send_message
+
+    async def recorded(**arguments):
+        markups.append(arguments.get("reply_markup"))
+        return await send(**arguments)
+
+    chat.bot.send_message = recorded
+    await boundary.open_chat(chat.bot)
+
+    anchor = await _open_rename(chat, boundary)
+    for answer in answers:
+        await boundary.text(chat.message_update(answer), None)
+
+    keyboards = [markup for markup in markups if isinstance(markup, ReplyKeyboardMarkup)]
+    assert len(keyboards) == 1, markups
+    others = [markup for markup in markups if markup not in keyboards and markup is not None]
+    assert all(isinstance(markup, InlineKeyboardMarkup) for markup in others), others
+    assert launcher.renames == [answer for answer in answers if answer == "release review"]
+    assert [message.message_id for message in chat.content_messages] == [anchor]
+
+
 async def _open_a_search(chat: FakeChat, boundary: PrivateBotBoundary, anchor: int) -> None:
     await boundary.text(chat.message_update("Launch"), None)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Search")), None)
@@ -1265,12 +1281,8 @@ async def _open_a_search(chat: FakeChat, boundary: PrivateBotBoundary, anchor: i
 @pytest.mark.asyncio
 @pytest.mark.parametrize("command", ["/start", "/launch", "/sessions", "/limits", "/help"])
 async def test_a_command_takes_an_unanswered_question_with_it(command: str) -> None:
-    """Abandoning a guided step is the ordinary way to leave it, and the box has to go too.
-
-    The input box is the one bot message outside the live view, so a redraw cannot replace
-    it — and its only record is a single slot that the command then clears, after which
-    nothing can ever remove it.
-    """
+    """Leaving a guided step by a command suspends it: the command's screen replaces the
+    question and offers the way back."""
     chat = FakeChat()
     boundary = _boundary()
     handlers = {
@@ -1283,7 +1295,7 @@ async def test_a_command_takes_an_unanswered_question_with_it(command: str) -> N
     await boundary.start(chat.message_update("/start"), None)
     anchor = chat.content_messages[0].message_id
     await _open_a_search(chat, boundary, anchor)
-    assert len(chat.content_messages) == 2, "the box is open at this point"
+    assert chat.messages[anchor].text.startswith("Reply with a project name."), "it is open"
 
     await handlers[command](chat.message_update(command), None)
     assert _button(chat.messages[anchor], "Return to input")
@@ -1294,10 +1306,7 @@ async def test_a_command_takes_an_unanswered_question_with_it(command: str) -> N
 
 @pytest.mark.asyncio
 async def test_navigating_away_by_button_takes_the_unanswered_question_with_it() -> None:
-    """No typing at all: Launch → Search → Home, twice, used to leave two dead boxes.
-
-    Each one still accepted input for a step nobody was in, and each was permanent.
-    """
+    """Launch → Search → Sessions, three times, leaves one screen and no open question."""
     chat = FakeChat()
     boundary = _boundary()
     await boundary.start(chat.message_update("/start"), None)
@@ -1313,8 +1322,9 @@ async def test_navigating_away_by_button_takes_the_unanswered_question_with_it()
 
 
 @pytest.mark.asyncio
-async def test_opening_a_second_question_does_not_orphan_the_first_ones_box() -> None:
-    """The slot holding the box's id is about to be overwritten; the box must go first.
+async def test_opening_a_second_question_does_not_orphan_an_older_ones_box() -> None:
+    """A step 0.88.0 opened still has an input box in the chat, and the slot holding its id is
+    about to be overwritten; the box must go first.
 
     Driven directly rather than through the UI: today every route to a guided step passes
     through a screen that already abandons the open one, so no sequence of presses reaches
@@ -1328,12 +1338,13 @@ async def test_opening_a_second_question_does_not_orphan_the_first_ones_box() ->
     anchor = chat.content_messages[0].message_id
     query = chat.press("unused").callback_query
 
-    await boundary._begin_guided_text_entry(query, "launch.search", "search")
-    first_box = next(m for m in chat.content_messages if m.message_id != anchor)
+    box = await chat.bot.send_message(chat_id=11, text="Reply with a project name.")
+    boundary._save_entry(GuidedEntry("launch.search", "search", box.message_id))
     await boundary._begin_guided_text_entry(query, "resume.search", "search")
 
-    assert first_box.message_id not in chat.messages, chat.transcript()
-    assert len(chat.content_messages) == 2, "the live view and exactly one open question"
+    assert box.message_id not in chat.messages, chat.transcript()
+    assert [m.message_id for m in chat.content_messages] == [anchor], chat.transcript()
+    assert boundary._awaiting_text[(7, 11)].action == "resume.search"
 
 
 @pytest.mark.asyncio

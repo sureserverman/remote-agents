@@ -743,7 +743,7 @@ async def test_a_composition_with_no_resume_setting_says_so_rather_than_hiding_t
     assert not any(label.startswith(RESUME_TITLE) for label in _labels(screen))
 
 
-# --- The Cursor limits row --------------------------------------------------------------------
+# --- The Grok limits row ----------------------------------------------------------------------
 
 
 def _bot_with_cursor_limits(source: object | None) -> PrivateBotBoundary:

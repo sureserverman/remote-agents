@@ -399,12 +399,15 @@ failure alert remains unclaimed.
   OpenCode stores, calls ollama.com)` and reads the Ollama Cloud plan in place of OpenCode's
   own account; one press from `usage-api` sets it, and the next press sets `off`.
 - **Steps:**
-  1. While the switch is `off`, the service reads no OpenCode shared-service state and makes
-     no account request; the OpenCode row still appears reading `off in Settings` beside other
-     providers' rows. Session context stays a separate local read: the newest counted assistant
-     token total from `opencode.db`'s `session_message`/`session` tables, opened read-only.
+  1. While the switch is `off`, the service makes no account request; the OpenCode row still
+     appears reading `OpenCode limits: off in Settings` beside other providers' rows. Session
+     context is a separate local read, whatever the switch says: the newest counted assistant
+     token total from `opencode.db`'s `session_message`/`session` tables, opened read-only, and
+     that row's model's window from the running shared service's `GET /api/model`. Each process
+     keeps that list five minutes, and asks a service with none yet again after ten seconds. With no service, or a model it does not list, the count stands alone.
   2. While the switch is on but the metered shape is unqualified, the product route returns
-     `LimitsAbsence.UNQUALIFIED` (`unqualified` on both surfaces) and makes zero account
+     `LimitsAbsence.UNQUALIFIED` (`OpenCode limits: withheld, see Settings` on both surfaces,
+     with the switch's other values on the opened row and `/limits`) and makes zero account
      requests. Turning the switch off again restores the off row and leaves other providers
      untouched.
   3. Once a separately authorized measured sample qualifies the shape, the account reader
@@ -437,16 +440,18 @@ failure alert remains unclaimed.
      an hour). A store it cannot read is not remembered, so it is opened again at the next
      reading. The key is read in place,
      held only for that request and never copied, logged or written anywhere. A missing entry,
-     a store that is a link, or a `401` reads `unreadable` with `sign in to opencode`, and the
+     a store that is a link, or a `401` reads `sign in to Ollama Cloud`, and the
      first two send nothing; any other fault, or no answer in 5 seconds, reads `unreadable`. The legacy answer becomes `5h` and
      `week` windows, the monthly answer one `month` window with its period start; each is
      marked `via Ollama API` and is not live. No stop and no lift is inferred from an Ollama
      reading: it is shown, never acted on.
 - **Postconditions:** Off makes no account call; on without a qualified sample reports
-  `unqualified` and makes no account call; no account identifier, credential or invented reset
+  `withheld, see Settings` and makes no account call; no account identifier, credential or invented reset
   reaches a surface or fixture; other providers' rows/decisions are unaffected.
 - **Side effects:** One preference write in `config.toml` on first Settings use; no provider
-  setting, login or credential write; bounded loopback read only when the shape is qualified;
+  setting, login or credential write; bounded loopback read of the limits route only when the
+  shape is qualified, and of the model list whatever the switch says, both with the service's
+  recorded password;
   with `ollama-cloud`, one bounded HTTPS request to ollama.com at most once a minute and a
   read-only open of OpenCode's login store, which is never written.
 - **Failure states and unavailable paths:** No measured sample/OD-10 blocked → unqualified and
