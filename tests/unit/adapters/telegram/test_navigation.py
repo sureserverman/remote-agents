@@ -188,9 +188,9 @@ async def _every_screen(
     helper read as claims about every screen, so a family missing from here is a family
     those invariants silently exempt — which is how a resume-flow screen with no Back
     survived a stage. The families are: the sessions list, a session detail, a capture, the
-    launch picker, the resume picker, the Add Project wizard, a destructive confirmation,
-    and help. Screens still outside it: the launch/resume outcome screens and Copy Attach,
-    both of which need a launcher that answers, and the empty list, which needs a boundary
+    project list, a project's screen, its agent choice, the Add Project wizard, a destructive
+    confirmation, and help. Screens still outside it: the launch/resume outcome screens and Copy
+    Attach, both of which need a launcher that answers, and the empty list, which needs a boundary
     with no sessions — all three are covered by their own tests instead.
     """
     seen: list[tuple[str, list[list[str]]]] = []
@@ -220,9 +220,11 @@ async def _every_screen(
         await boundary.callback(chat.press(_button(chat.messages[anchor], "Add Project")), None)
         snapshot(anchor)
 
-    if boundary.backend.conversations is not None:
-        await boundary.text(chat.message_update("Resume"), None)
-        snapshot(anchor)
+    await boundary.projects_command(chat.message_update("/projects"), None)
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
+    snapshot(anchor)
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "New session")), None)
+    snapshot(anchor)
 
     await boundary.settings_command(chat.message_update("/settings"), None)
     snapshot(anchor)
@@ -299,6 +301,7 @@ async def test_the_pending_screen_stays_barless_while_it_waits() -> None:
     await boundary.launch_command(chat.message_update("/launch"), None)
     anchor = boundary.view.anchor()
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "New session")), None)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Claude")), None)
 
     pending = [markup for text, markup in rendered if "Launching" in text]
@@ -713,36 +716,23 @@ async def test_a_resume_refused_for_a_codex_remote_control_change_says_so() -> N
     assert "Nothing was started" in text
 
 
-async def _press_a_stored_resume(chat: FakeChat, boundary: PrivateBotBoundary) -> int:
-    """Press the Resume button of a message drawn before Projects replaced it."""
-    await boundary.sessions_command(chat.message_update("/sessions"), None)
-    anchor = boundary.view.anchor()
-    token = boundary.callbacks.create("resume.open", "projects", OWNER, CHAT, anchor)
-    await boundary.callback(chat.press(token, on=anchor), None)
-    return anchor
+async def _open_projects(chat: FakeChat, boundary: PrivateBotBoundary) -> int:
+    await boundary.projects_command(chat.message_update("/projects"), None)
+    return boundary.view.anchor()
 
 
 @pytest.mark.asyncio
 async def test_resume_without_review_makes_the_conversation_choice_the_act() -> None:
     """Launch stopped asking for a review when choosing the agent became the act. Choosing a
-    named conversation is a *more* specific choice than choosing an agent, so resume was
-    charging an extra press for less ambiguity.
-
-    **Renamed from `..._reaches_a_session_at_launch_s_depth`, which claimed a comparison
-    nothing here makes** — and one that is false as stated: resume is three presses
-    (project, profile, conversation) against launch's two, because it has one more thing to
-    choose. The plan's own residual records that. What is actually asserted, and what the
-    stage was about, is that no *review* stands between the terminal choice and the act; a
-    name that promises a tap count invites the next reader to trust an assertion that was
-    never written, which is the over-claiming DEC-019 exists to police.
+    named conversation is a *more* specific choice than choosing an agent, so no review
+    stands between that choice and the act.
     """
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     boundary, launcher = _resume_boundary()
 
-    anchor = await _press_a_stored_resume(chat, boundary)
+    anchor = await _open_projects(chat, boundary)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Claude")), None)
-    conversation = _rows(chat.messages[anchor])[0][0]
+    conversation = _rows(chat.messages[anchor])[1][0]
     await boundary.callback(chat.press(_button(chat.messages[anchor], conversation)), None)
 
     assert len(launcher.commands) == 1, "choosing the conversation is the act"
@@ -761,10 +751,9 @@ async def test_resume_without_review_drops_a_repeated_press(monkeypatch) -> None
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     boundary, launcher = _resume_boundary()
 
-    anchor = await _press_a_stored_resume(chat, boundary)
+    anchor = await _open_projects(chat, boundary)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Claude")), None)
-    conversation = _rows(chat.messages[anchor])[0][0]
+    conversation = _rows(chat.messages[anchor])[1][0]
     token = _button(chat.messages[anchor], conversation)
 
     await boundary.callback(chat.press(token, on=anchor), None)
@@ -781,10 +770,9 @@ async def test_resume_without_review_still_refuses_a_project_that_left_the_catal
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     boundary, launcher = _resume_boundary()
 
-    anchor = await _press_a_stored_resume(chat, boundary)
+    anchor = await _open_projects(chat, boundary)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Claude")), None)
-    conversation = _rows(chat.messages[anchor])[0][0]
+    conversation = _rows(chat.messages[anchor])[1][0]
     token = _button(chat.messages[anchor], conversation)
 
     boundary.catalogue = ()
@@ -1025,6 +1013,7 @@ async def test_a_launch_survives_a_notification_arriving_while_it_waits() -> Non
     await boundary.launch_command(chat.message_update("/launch"), None)
     anchor = boundary.view.anchor()
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "New session")), None)
 
     # The notification lands exactly where it hurts: after the token resolved, during the
     # pending render, before the claim.

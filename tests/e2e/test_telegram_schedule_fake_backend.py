@@ -83,6 +83,7 @@ async def _to_time_step(chat: FakeChat, boundary: PrivateBotBoundary) -> int:
     await boundary.launch_command(chat.message_update("/launch"), None)
     anchor = chat.content_messages[0].message_id
     await _press(chat, boundary, anchor, "remote-agents")
+    await _press(chat, boundary, anchor, "New session")
     await _press(chat, boundary, anchor, "Schedule")
     await _press(chat, boundary, anchor, "Claude")
     return anchor
@@ -211,6 +212,7 @@ async def test_create_offers_no_schedule_where_the_host_manages_none() -> None:
     await boundary.launch_command(chat.message_update("/launch"), None)
     anchor = chat.content_messages[0].message_id
     await _press(chat, boundary, anchor, "remote-agents")
+    await _press(chat, boundary, anchor, "New session")
 
     assert not any("Schedule" in label for label in _labels(chat.messages[anchor]))
 

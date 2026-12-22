@@ -221,7 +221,10 @@ async def test_private_bot_boundary_launches_on_the_agent_press_and_drops_a_repe
     projects = _Callback(launch)
     await boundary.callback(_trusted_update(callback=projects), None)
     project = projects.edits[0]["reply_markup"].inline_keyboard[0][0].callback_data
-    profiles = _Callback(project)
+    screen = _Callback(project)
+    await boundary.callback(_trusted_update(callback=screen), None)
+    new_session = screen.edits[0]["reply_markup"].inline_keyboard[0][0].callback_data
+    profiles = _Callback(new_session)
     await boundary.callback(_trusted_update(callback=profiles), None)
     profile = profiles.edits[0]["reply_markup"].inline_keyboard[0][0].callback_data
     launched = _Callback(profile)
@@ -387,7 +390,10 @@ async def test_private_bot_boundary_searches_projects_and_launches_from_a_result
     await boundary.text(_trusted_update(message=result), None)
 
     project = result.replies[0]["reply_markup"].inline_keyboard[0][0].callback_data
-    profiles = _Callback(project)
+    screen = _Callback(project)
+    await boundary.callback(_trusted_update(callback=screen), None)
+    new_session = screen.edits[0]["reply_markup"].inline_keyboard[0][0].callback_data
+    profiles = _Callback(new_session)
     await boundary.callback(_trusted_update(callback=profiles), None)
     profile = profiles.edits[0]["reply_markup"].inline_keyboard[0][0].callback_data
     launched = _Callback(profile)

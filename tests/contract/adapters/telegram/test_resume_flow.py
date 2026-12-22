@@ -57,6 +57,9 @@ class Launcher(SessionUseCaseDouble):
     async def list_sessions(self):
         return ()
 
+    async def refresh_readiness(self):
+        return ()
+
     async def resume(self, command):
         self.commands.append(command)
         return ResumeOutcome(
@@ -72,7 +75,7 @@ class Launcher(SessionUseCaseDouble):
         )
 
 
-async def test_resume_picker_is_opaque_paginated_and_is_a_single_mutating_press() -> None:
+async def test_a_history_row_is_opaque_and_is_a_single_mutating_press() -> None:
     project = CatalogProject("a" * 24, "opaque-editor", "writing", "Registered")
     summary = ConversationSummary(
         ConversationReference("c-0123456789abcdef"),
@@ -95,15 +98,12 @@ async def test_resume_picker_is_opaque_paginated_and_is_a_single_mutating_press(
         names=profile_names(),
     )
 
-    profiles = await boundary.launch_resume._resume_profiles_reply(project.opaque_id)
-    catalogue = await boundary.launch_resume._resume_catalogue_reply(
-        f"{project.opaque_id}|claude|1"
-    )
-    selection = catalogue.keyboard[0][0].callback_data
+    catalogue = await boundary.launch_resume._project_sessions_reply(project.opaque_id)
+    # `New session` first, then the history.
+    selection = catalogue.keyboard[1][0].callback_data
     boundary.callbacks.bind_pending(11, 1)
     selection_state = boundary.callbacks.resolve(selection, owner_id=7, chat_id=11, message_id=1)
 
-    assert "Grok (structured_catalogue_unavailable)" in profiles.text
     assert selection_state is not None and selection_state.action == "resume.confirm"
     assert "provider-private-id" not in catalogue.text + selection
 
@@ -118,7 +118,7 @@ async def test_resume_picker_is_opaque_paginated_and_is_a_single_mutating_press(
     assert replayed["text"] == "That action has already run."
 
 
-async def test_resume_picker_renders_a_bounded_provider_title_without_its_source_id() -> None:
+async def test_a_history_row_shows_a_bounded_title_without_its_source_id() -> None:
     project = CatalogProject("a" * 24, "opaque-editor", "writing", "Registered")
     summary = ConversationSummary(
         ConversationReference("c-0123456789abcdef"),
@@ -141,14 +141,48 @@ async def test_resume_picker_renders_a_bounded_provider_title_without_its_source
         names=profile_names(),
     )
 
-    catalogue = await boundary.launch_resume._resume_catalogue_reply(
-        f"{project.opaque_id}|claude|1"
-    )
+    catalogue = await boundary.launch_resume._project_sessions_reply(project.opaque_id)
 
-    assert catalogue.keyboard[0][0].text.startswith(
-        "A useful title that comfortably identifies this"
+    row = catalogue.keyboard[1][0].text
+    assert row.startswith("claude · ") and "A useful title that comfortably identifies" in row
+    assert "provider-private-id" not in row
+
+
+async def test_a_conversation_that_started_running_meanwhile_is_refused_in_words() -> None:
+    """The row was drawn while the conversation was free; the service answers with its session."""
+
+    class Bound(Launcher):
+        async def resume(self, command):
+            return ResumeOutcome((await super().resume(command)).record, created=False)
+
+    project = CatalogProject("a" * 24, "opaque-editor", "writing", "Registered")
+    summary = ConversationSummary(
+        ConversationReference("c-0123456789abcdef"),
+        ProfileId("claude"),
+        ProjectId(project.opaque_id),
+        ConversationState.RESUMABLE,
+        datetime(2026, 8, 2, 18, 30, tzinfo=UTC),
     )
-    assert "provider-private-id" not in catalogue.keyboard[0][0].text
+    resolved = ResolvedConversation(summary, ProviderConversationId("provider-private-id"))
+    boundary = build_private_bot(
+        7,
+        11,
+        backend=backend_for(
+            catalogue=(project,),
+            sessions=Bound(),
+            conversations=ConversationService(Catalogue(resolved)),
+        ),
+        profiles=(ProfileAvailability("claude", True),),
+        names=profile_names(),
+    )
+    drawn = await boundary.launch_resume._project_sessions_reply(project.opaque_id)
+    boundary.callbacks.bind_pending(11, 1)
+
+    row = drawn.keyboard[1][0].callback_data
+    reply = await boundary.launch_resume._resume_reply(str(summary.reference), row, 1)
+
+    assert "Not resumed" in reply["text"] and "Session resumed" not in reply["text"]
+    assert "This conversation is attached to that session" in reply["text"]
 
 
 async def test_an_existing_resume_without_a_verified_pane_reports_a_named_hold():

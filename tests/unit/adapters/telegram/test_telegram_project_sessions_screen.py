@@ -239,22 +239,20 @@ async def test_a_project_that_is_gone_says_so_and_offers_back() -> None:
     assert _labels(chat, bot) == [["Back"]]
 
 
-async def test_back_returns_to_the_page_of_projects_it_was_opened_from() -> None:
+async def test_new_session_offers_the_agents_and_back_returns_the_way_it_came() -> None:
     bot = _bot(catalogue=(*OTHERS, DEMO))
-    chat = await _open(bot)
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     await bot.projects_command(chat.message_update("/projects"), None)
     await _press(chat, bot, "Next")
     listed = _text(chat, bot)
     assert listed.startswith("<b>Projects 2/2</b>")
 
-    await _press_show(chat, bot)
+    await _press(chat, bot, "demo")
+    screen = _labels(chat, bot)
+    await _press(chat, bot, "New session")
+    assert _labels(chat, bot) == [["Claude"], ["Back"]]
+
     await _press(chat, bot, "Back")
-
+    assert _labels(chat, bot) == screen
+    await _press(chat, bot, "Back")
     assert _text(chat, bot) == listed
-
-
-async def _press_show(chat: FakeChat, bot: PrivateBotBoundary) -> None:
-    """Open the project the way its button will."""
-    anchor = bot.view.anchor()
-    token = bot.callbacks.create("projects.show", "p-demo", OWNER, CHAT, anchor)
-    await bot.callback(chat.press(token, on=anchor), None)

@@ -134,7 +134,7 @@ async def _telegram_offers(summaries: tuple[ConversationSummary, ...]) -> set[st
     boundary = build_private_bot(
         7, 11, backend=backend_for(catalogue=(_PROJECT,), conversations=_Conversations(summaries))
     )
-    reply = await boundary.launch_resume._resume_catalogue_reply(f"{_PROJECT_ID}|claude|1")
+    reply = await boundary.launch_resume._project_sessions_reply(_PROJECT_ID)
     # The tokens are minted unbound, exactly as a real render mints them; binding them to a
     # message is what a delivered screen does and what makes `resolve` answer.
     boundary.callbacks.bind_pending(11, 100)
@@ -186,7 +186,7 @@ async def _telegram_said(summaries: tuple[ConversationSummary, ...]) -> str:
     boundary = build_private_bot(
         7, 11, backend=backend_for(catalogue=(_PROJECT,), conversations=_Conversations(summaries))
     )
-    reply = await boundary.launch_resume._resume_catalogue_reply(f"{_PROJECT_ID}|claude|1")
+    reply = await boundary.launch_resume._project_sessions_reply(_PROJECT_ID)
     return unescape(str(reply.text))
 
 
@@ -224,7 +224,7 @@ async def _tui_said(summaries: tuple[ConversationSummary, ...]) -> str:
 #: — `cannot` contains `no`. A test for a *message* has to name the message, or it is only
 #: testing that some text exists. Caught by the Stage 3 gate's Tier-2 re-review.
 SAYING_SURFACES = surface_pairs(
-    telegram=(_telegram_said, "this agent has no resumable conversation for this project."),
+    telegram=(_telegram_said, "no earlier sessions"),
     tui=(_tui_said, "no earlier sessions"),
 )
 
@@ -375,11 +375,8 @@ def test_the_policy_is_what_both_surfaces_are_being_compared_against() -> None:
 
 
 async def test_both_surfaces_show_the_shared_number_of_rows_at_first() -> None:
-    """The bot asks for one page and the terminal asks once for all of it, then shows as many.
-
-    The number is one constant (`application/resume_flow.RESUME_PAGE_SIZE`), but a shared
-    constant is only worth what the call sites do with it. So this reads the bot's off the query
-    it sent, and the terminal's off the rows it drew.
+    """The number is one constant (`application/resume_flow.RESUME_PAGE_SIZE`), but a shared
+    constant is only worth what the call sites do with it. So this counts the rows each drew.
     """
     summaries = tuple(
         replace(
@@ -387,11 +384,5 @@ async def test_both_surfaces_show_the_shared_number_of_rows_at_first() -> None:
         )
         for n in range(RESUME_PAGE_SIZE + 5)
     )
-    telegram_port = _Conversations(summaries)
-    boundary = build_private_bot(
-        7, 11, backend=backend_for(catalogue=(_PROJECT,), conversations=telegram_port)
-    )
-    await boundary.launch_resume._resume_catalogue_reply(f"{_PROJECT_ID}|claude|1")
-
-    assert [query.page_size for query in telegram_port.asked] == [RESUME_PAGE_SIZE]
+    assert len(await _telegram_offers(summaries)) == RESUME_PAGE_SIZE
     assert len(await _tui_offers(summaries)) == RESUME_PAGE_SIZE

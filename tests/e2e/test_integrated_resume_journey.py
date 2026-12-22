@@ -109,13 +109,9 @@ async def test_integrated_resume_journey_uses_real_sqlite_and_an_isolated_tmux_s
         names=profile_names(),
     )
     try:
-        profiles = await boundary.launch_resume._resume_profiles_reply(project.opaque_id)
-        assert profiles.keyboard[0][0].text == "Claude"
-        catalogue = await boundary.launch_resume._resume_catalogue_reply(
-            f"{project.opaque_id}|claude|1"
-        )
+        catalogue = await boundary.launch_resume._project_sessions_reply(project.opaque_id)
         boundary.callbacks.bind_pending(11, 1)
-        selection = catalogue.keyboard[0][0].callback_data
+        selection = catalogue.keyboard[1][0].callback_data
         selected = boundary.callbacks.resolve(selection, owner_id=7, chat_id=11, message_id=1)
         assert selected is not None
         await boundary.launch_resume._resume_reply(selected.entity_id, selection, 1)

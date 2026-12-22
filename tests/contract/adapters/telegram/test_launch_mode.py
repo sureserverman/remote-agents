@@ -81,6 +81,7 @@ async def _press_agent(launcher: _Launcher) -> tuple[PrivateBotBoundary, FakeCha
     await boundary.launch_command(chat.message_update("/launch"), None)
     anchor = chat.content_messages[0].message_id
     await boundary.callback(chat.press(_buttons(chat.messages[anchor])["Demo"]), None)
+    await boundary.callback(chat.press(_buttons(chat.messages[anchor])["New session"]), None)
     await boundary.callback(chat.press(_buttons(chat.messages[anchor])["Claude"]), None)
     return boundary, chat, anchor
 

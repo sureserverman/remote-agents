@@ -88,7 +88,7 @@ class _ProjectPicker:
 
 _PROJECT_PICKERS = {
     "projects": _ProjectPicker(
-        select="launch.project",
+        select="projects.show",
         page="projects.page",
         search="projects.search",
         title="Projects",
@@ -778,10 +778,9 @@ class LaunchResumeScreens(ScreenActions):
             )
         if turns:
             rows.append(tuple(turns))
-        lines = [
-            f"<b>{escape(view.project.area)}/{escape(view.project.name)}</b>",
-            "Choosing an earlier session resumes it at once.",
-        ]
+        lines = [f"<b>{escape(view.project.area)}/{escape(view.project.name)}</b>"]
+        if shown:
+            lines.append("Choosing an earlier session resumes it at once.")
         if turns:
             lines.append(
                 f"Earlier sessions {start + 1}–{start + len(shown)} of {len(history.rows)}"
@@ -1025,7 +1024,7 @@ class LaunchResumeScreens(ScreenActions):
             _button_rows(buttons)
             + permission_row
             + schedule_row
-            + ((Button("Back", self._callback("projects.open", "projects")),),),
+            + ((Button("Back", self._callback("projects.show", project_id)),),),
         )
 
     async def reply_for(
@@ -1047,7 +1046,7 @@ class LaunchResumeScreens(ScreenActions):
         if action in {"projects.page", "launch.page"}:
             return _reply_arguments(self._project_page_reply(entity_id))
 
-        if action == "projects.show":
+        if action in {"projects.show", "launch.project"}:
             return _reply_arguments(await self._project_sessions_reply(entity_id))
 
         if action in {"projects.older", "projects.newer"}:
@@ -1058,7 +1057,7 @@ class LaunchResumeScreens(ScreenActions):
                 )
             )
 
-        if action in {"launch.agents", "launch.project"}:
+        if action == "launch.agents":
             return _reply_arguments(await self._profiles_reply(entity_id))
 
         if action in {"launch.permissions", "resume.permissions"}:
