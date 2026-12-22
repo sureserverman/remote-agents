@@ -193,7 +193,7 @@ async def test_private_bot_boundary_renders_and_refreshes_only_issued_owner_call
     await boundary.callback(_trusted_update(callback=callback), None)
 
     assert callback.answers == [None]
-    assert callback.edits[0]["text"] == "<b>Launch 1/1</b>\nSelect a project to launch."
+    assert callback.edits[0]["text"] == "<b>Projects 1/1</b>\nSelect a project."
 
     await boundary.callback(_trusted_update(callback=callback), None)
 
@@ -221,7 +221,10 @@ async def test_private_bot_boundary_launches_on_the_agent_press_and_drops_a_repe
     projects = _Callback(launch)
     await boundary.callback(_trusted_update(callback=projects), None)
     project = projects.edits[0]["reply_markup"].inline_keyboard[0][0].callback_data
-    profiles = _Callback(project)
+    screen = _Callback(project)
+    await boundary.callback(_trusted_update(callback=screen), None)
+    new_session = screen.edits[-1]["reply_markup"].inline_keyboard[0][0].callback_data
+    profiles = _Callback(new_session)
     await boundary.callback(_trusted_update(callback=profiles), None)
     profile = profiles.edits[0]["reply_markup"].inline_keyboard[0][0].callback_data
     launched = _Callback(profile)
@@ -387,7 +390,10 @@ async def test_private_bot_boundary_searches_projects_and_launches_from_a_result
     await boundary.text(_trusted_update(message=result), None)
 
     project = result.replies[0]["reply_markup"].inline_keyboard[0][0].callback_data
-    profiles = _Callback(project)
+    screen = _Callback(project)
+    await boundary.callback(_trusted_update(callback=screen), None)
+    new_session = screen.edits[-1]["reply_markup"].inline_keyboard[0][0].callback_data
+    profiles = _Callback(new_session)
     await boundary.callback(_trusted_update(callback=profiles), None)
     profile = profiles.edits[0]["reply_markup"].inline_keyboard[0][0].callback_data
     launched = _Callback(profile)
@@ -414,7 +420,7 @@ async def test_owner_commands_render_only_the_private_chat_surface() -> None:
     await boundary.sessions_command(_trusted_update(message=sessions), None)
     await boundary.help_command(_trusted_update(message=help_message), None)
 
-    assert launch.replies[0]["text"] == "<b>Launch 1/1</b>\nSelect a project to launch."
+    assert launch.replies[0]["text"] == "<b>Projects 1/1</b>\nSelect a project."
     assert sessions.replies[0]["text"] == ("<b>Sessions</b> · 0\nNothing is running.")
     assert not sessions.replies[0]["reply_markup"].inline_keyboard
     assert len(launch.carriers) == 1
@@ -524,7 +530,7 @@ async def test_private_bot_boundary_pages_through_the_entire_project_catalogue()
     await boundary.callback(_trusted_update(callback=first), None)
 
     first_page = first.edits[0]["reply_markup"].inline_keyboard
-    assert first.edits[0]["text"] == "<b>Launch 1/3</b>\nSelect a project to launch."
+    assert first.edits[0]["text"] == "<b>Projects 1/3</b>\nSelect a project."
     assert [row[0].text for row in first_page[:10]] == [f"Project {number}" for number in range(10)]
     second = _Callback(
         next(
@@ -991,58 +997,31 @@ def _catalogue(count: int) -> tuple[CatalogProject, ...]:
     )
 
 
-def test_resume_picks_a_project_the_same_way_launch_does() -> None:
-    """Resume rendered the whole catalogue as one button per project, unpaged.
-
-    At 94 projects that was 95 keyboard rows against launch's 14, and Telegram refuses a
-    keyboard past 100 buttons, so the screen was a few projects away from not rendering.
-    Both flows now share one renderer; only the action each button carries differs.
-    """
+def test_the_list_of_projects_is_paged() -> None:
+    """One button per project for the whole catalogue once stopped rendering: Telegram refuses
+    a keyboard past 100 buttons."""
     boundary = build_private_bot(7, 11, backend=backend_for(catalogue=_catalogue(94)))
 
-    resume = boundary.launch_resume._resume_projects_reply()
-    launch = boundary.launch_resume._projects_reply(boundary.catalogue, view_id="all")
+    listed = boundary.launch_resume._projects_reply(boundary.catalogue, view_id="all")
 
-    assert len(resume.keyboard) == len(launch.keyboard)
-    assert resume.text.startswith("<b>Resume 1/10</b>")
+    assert listed.text.startswith("<b>Projects 1/10</b>")
     # No Back: the picker is reachable in one press from every screen, so it has no single
     # parent for Back to name, and the bar is the way out.
-    assert [[unpadded(button.text) for button in row] for row in resume.keyboard[-2:]] == [
+    assert [[unpadded(button.text) for button in row] for row in listed.keyboard[-2:]] == [
         ["Next"],
         ["Search"],
     ]
 
 
-def test_a_resume_project_page_stays_inside_the_resume_flow() -> None:
-    """A project chosen after paging or searching must still resume, never launch."""
+def test_a_search_nobody_kept_is_refused_and_the_whole_list_is_not() -> None:
+    """A restart empties the stored views while the buttons that page them survive it."""
     boundary = build_private_bot(7, 11, backend=backend_for(catalogue=_catalogue(30)))
-    boundary.launch_resume._resume_projects_reply()
 
-    second = boundary.launch_resume._project_page_reply("all|2", flow="resume")
-
-    def _action(token: str) -> str | None:
-        boundary.callbacks.bind_pending(11, 1)
-        state = boundary.callbacks.resolve(token, owner_id=7, chat_id=11, message_id=1)
-        return None if state is None else state.action
-
-    assert second.text.startswith("<b>Resume 2/3</b>")
-    assert _action(second.keyboard[0][0].callback_data) == "resume.project"
-    assert _action(second.keyboard[-1][0].callback_data) == "resume.search"
-
-
-def test_the_two_flows_cannot_page_into_each_others_stored_views() -> None:
-    """Launch and resume both store a view called "all"; keying by flow keeps them apart."""
-    boundary = build_private_bot(7, 11, backend=backend_for(catalogue=_catalogue(30)))
-    boundary.launch_resume._projects_reply(_catalogue(30), view_id="search", flow="launch")
-
-    # Resume never stored a "search" view, so paging into one is refused rather than
-    # silently answered with the launch flow's results. Only a search is refused: an "all"
-    # view is reconstructible from the catalogue and re-renders instead.
-    assert boundary.launch_resume._project_page_reply("search|2", flow="resume").text == (
+    assert boundary.launch_resume._project_page_reply("search|2").text == (
         "That search is no longer open. Search again."
     )
-    assert boundary.launch_resume._project_page_reply("all|2", flow="resume").text.startswith(
-        "<b>Resume 2/3</b>"
+    assert boundary.launch_resume._project_page_reply("all|2").text.startswith(
+        "<b>Projects 2/3</b>"
     )
 
 
@@ -1253,6 +1232,10 @@ def test_only_the_actions_that_make_the_owner_wait_get_a_pending_notice() -> Non
     assert boundary._pending_notice("graceful") is not None
     # Selecting the agent is the launch now, so the wait it causes is announced there.
     assert boundary._pending_notice("launch.profile") is not None
+    # Opening a project asks every agent for its sessions, by today's button or an older one.
+    for opens in ("projects.show", "projects.older", "projects.newer", "launch.project"):
+        assert boundary._pending_notice(opens) is not None, opens
+    assert boundary._pending_notice("projects.open") is None
     assert boundary._pending_notice("launch.confirm") is None, "the review step is gone"
     assert boundary._pending_notice("session.detail") is None
     # A first press on force only opens the confirmation, so nothing is running yet — and

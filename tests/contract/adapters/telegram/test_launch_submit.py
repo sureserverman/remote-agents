@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from backends import SessionUseCaseDouble, backend_for
 from fake_telegram import FakeChat
 
 from remote_agents.adapters.agents.registry import profile_names
+from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import PrivateBotBoundary, build_private_bot
+from remote_agents.application.permission_presets import PERMISSION_TITLE, PermissionSettings
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
+from remote_agents.domain.models import ProfileId
+from remote_agents.domain.profiles import PermissionPreset
 
 _PROJECT = "a" * 24
 
@@ -48,6 +54,47 @@ def _boundary() -> tuple[PrivateBotBoundary, _RecordingLauncher]:
     )
 
 
+async def test_new_session_shows_every_agent_with_permissions_and_schedule_below() -> None:
+    names = ("claude", "codex", "cursor-agent", "opencode")
+    profiles = tuple(ProfileId(name) for name in names)
+
+    class Preset:
+        async def read(self):
+            return PermissionPreset.ASK
+
+    launcher = _RecordingLauncher()
+    backend = backend_for(
+        catalogue=(CatalogProject(_PROJECT, "Demo", "tests", "Registered"),),
+        sessions=launcher,
+        schedules=object(),
+    )
+    presets = PermissionSettings(Preset(), profiles={profiles[1]: tuple(PermissionPreset)})
+    boundary = build_private_bot(
+        7,
+        11,
+        backend=replace(backend, permission_presets=presets),
+        profiles=tuple(ProfileAvailability(name, True) for name in names),
+        names=profile_names(),
+    )
+    chat = FakeChat()
+    await boundary.projects_command(chat.message_update("/projects"), None)
+    anchor = chat.content_messages[0].message_id
+    for label in ("Demo", "New session"):
+        await boundary.callback(chat.press(_button(chat.messages[anchor], label)), None)
+
+    labels = [
+        unpadded(button.text)
+        for row in chat.messages[anchor].reply_markup.inline_keyboard
+        for button in row
+    ]
+    assert labels[:4] == [profile_names()[name] for name in names]
+    assert labels[4].startswith(f"{PERMISSION_TITLE}: ")
+    assert labels[5:] == ["⏰ Schedule", "Back"]
+
+    await boundary.callback(chat.press(_button(chat.messages[anchor], labels[3])), None)
+    assert [str(command.profile_id) for command in launcher.commands] == ["opencode"]
+
+
 def _button(message, label: str) -> str:
     buttons = [button for row in message.reply_markup.inline_keyboard for button in row]
     for button in buttons:
@@ -75,6 +122,7 @@ async def test_pressing_an_agent_issues_exactly_one_instant_launch() -> None:
     await boundary.launch_command(chat.message_update("/launch"), None)
     anchor = chat.content_messages[0].message_id
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "New session")), None)
 
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Claude")), None)
 
@@ -91,6 +139,7 @@ async def test_an_instant_launch_carries_no_label() -> None:
     await boundary.launch_command(chat.message_update("/launch"), None)
     anchor = chat.content_messages[0].message_id
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "New session")), None)
 
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Claude")), None)
 
@@ -111,6 +160,7 @@ async def test_a_second_instant_launch_press_is_dropped_not_serviced() -> None:
     await boundary.launch_command(chat.message_update("/launch"), None)
     anchor = chat.content_messages[0].message_id
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "New session")), None)
     agent = _button(chat.messages[anchor], "Claude")
 
     await boundary.callback(chat.press(agent, on=anchor), None)
@@ -156,6 +206,7 @@ async def test_the_instant_launch_button_carries_a_one_shot_mutation_token() -> 
     await boundary.launch_command(chat.message_update("/launch"), None)
     anchor = chat.content_messages[0].message_id
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "New session")), None)
     token = _button(chat.messages[anchor], "Claude")
 
     state = boundary.callbacks.resolve(token, owner_id=7, chat_id=11, message_id=anchor)

@@ -867,16 +867,16 @@ async def test_resume_checks_ask_only_profiles_that_declare_one(tmp_path: Path) 
 
 def test_a_restart_resume_needs_reopening_and_not_a_catalogue() -> None:
     """The pass reopens the session's own marked conversation; listing is for pickers."""
-    from remote_agents.application.resume_flow import restart_resumable, resume_capable
+    from remote_agents.application.resume_flow import restart_resumable
     from remote_agents.domain.conversations import ProfileResumeCapability
 
     grok = ProfileResumeCapability(CURSOR, False, True, "structured_catalogue_unavailable")
     legacy = ProfileResumeCapability(CURSOR, False, False, "structured_catalogue_unavailable")
     claude = ProfileResumeCapability(CLAUDE, True, True)
 
-    assert restart_resumable(grok) and not resume_capable(grok)
+    assert restart_resumable(grok)
     assert not restart_resumable(legacy)
-    assert restart_resumable(claude) and resume_capable(claude)
+    assert restart_resumable(claude)
 
 
 async def test_a_turn_that_survived_in_the_agents_server_is_not_nudged() -> None:

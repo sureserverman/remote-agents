@@ -2,16 +2,16 @@
 
 The combined dashboard put projects, sessions and the feed in one Textual app. Under the
 three-pane console the left pane is its own process, and what it must still be is the whole
-projects position — the catalogue, the filter and its debounce, the Launch/Resume chooser,
+projects position — the catalogue, the filter and its debounce, a project's sessions,
 and the flows those push. So this pane *subclasses* the projects picker and the dashboard
-subclasses the pane, which is what keeps one implementation of "choosing a project opens the
-chooser" rather than two that drift.
+subclasses the pane, which is what keeps one implementation of "choosing a project opens its
+sessions" rather than two that drift.
 
 What is pinned here is the pane's own shape: it rests on the projects position, it has no
-sessions or feed region, the filter narrows, the chooser opens, Launch reaches the agent
-list, its empty state is declared (DEC-009), and the cursor rests drawn on a non-mutating
-row with the keyboard in the filter, which is what `test_resting_cursor.py` requires of every
-list this surface shows.
+sessions or feed region, the filter narrows, a project opens its sessions, New session
+reaches the agent list, its empty state is declared (DEC-009), and the cursor rests drawn on
+a non-mutating row with the keyboard in the filter, which is what `test_resting_cursor.py`
+requires of every list this surface shows.
 """
 
 from __future__ import annotations
@@ -35,11 +35,9 @@ from remote_agents.adapters.tui.preferences import (
     read_project_order,
     write_project_order,
 )
-from remote_agents.adapters.tui.screens.dashboard import (
-    ProjectChooserScreen,
-    ProjectsPaneScreen,
-)
+from remote_agents.adapters.tui.screens.dashboard import ProjectsPaneScreen
 from remote_agents.adapters.tui.screens.launch import PROJECTS_HINT
+from remote_agents.adapters.tui.screens.project_sessions import ProjectSessionsScreen
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_admin import CreatedProject, CreateProjectCommand
 from remote_agents.application.project_catalog import CatalogProject
@@ -166,18 +164,18 @@ async def test_the_filter_narrows_the_catalogue() -> None:
         assert [option.id for option in choices.options] == ["opaque-tools"]
 
 
-async def test_choosing_a_project_opens_the_chooser() -> None:
-    """Not straight into the agent list: Launch and Resume are one question per project."""
+async def test_choosing_a_project_opens_its_sessions() -> None:
+    """Not straight into the agent list: what is running and what came before are shown first."""
     app = ProjectsPane(_context())
     async with app.run_test(size=(120, 30)) as pilot:
         await pilot.pause()
         await app.screen.choose("opaque-infra")
         await pilot.pause()
-        assert isinstance(app.screen, ProjectChooserScreen)
-        assert position(app) == "PROJECT_CHOOSER"
+        assert isinstance(app.screen, ProjectSessionsScreen)
+        assert position(app) == "PROJECT_SESSIONS"
 
 
-async def test_launch_from_the_chooser_reaches_the_agent_list() -> None:
+async def test_new_session_reaches_the_agent_list() -> None:
     app = ProjectsPane(_context())
     async with app.run_test(size=(120, 30)) as pilot:
         await pilot.pause()

@@ -39,8 +39,11 @@ def _finish(config, monkeypatch, tmp_path) -> list[list[str]]:
     socket = tmp_path / "remote-agents-test-live"
     monkeypatch.setattr(module, "_test_sockets", lambda: {socket})
     calls: list[list[str]] = []
-    # Every server here attests this run: `conftest` kills only a server that does.
-    attested = f"{module._SOCKET_OWNER_VARIABLE}={this_process()}\n"
+    # Every server here attests this run: `conftest` kills only a server that does. Asked once,
+    # before `run` is replaced: macOS answers it through `ps`.
+    owner = this_process()
+    attested = f"{module._SOCKET_OWNER_VARIABLE}={owner}\n"
+    monkeypatch.setattr(module.owned_sockets, "this_process", lambda: owner)
     monkeypatch.setattr(
         module.subprocess,
         "run",

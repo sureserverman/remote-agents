@@ -326,12 +326,11 @@ async def _ranked_boundary(dev_root: Path, registry_path: Path, usage) -> Privat
 async def test_ranked_catalogue_puts_the_recently_used_project_first_everywhere(
     dev_root: Path, registry_path: Path
 ) -> None:
-    """One ranking at the source reaches Launch, Resume and search alike.
+    """One ranking at the source reaches the list of projects and its search alike.
 
-    The two pickers share `_projects_reply` and search filters the same tuple, so ordering
-    `self.catalogue` on refresh is what makes all three agree — and is why no picker has to
-    know a ranking exists. Asserted on all three rather than on the tuple, because "the
-    catalogue is sorted" is not the claim the owner cares about.
+    Search filters the same tuple, so ordering `self.catalogue` on refresh is what makes the two
+    agree — and is why the picker need not know a ranking exists. Asserted on both rather than
+    on the tuple, because "the catalogue is sorted" is not the claim the owner cares about.
     """
     _service(dev_root, registry_path).create(CreateProjectCommand("infra", "new-project"))
     provider = ProjectCatalogueProvider(registry_path)
@@ -341,15 +340,12 @@ async def test_ranked_catalogue_puts_the_recently_used_project_first_everywhere(
 
     boundary = await _ranked_boundary(dev_root, registry_path, [_usage(newest.opaque_id, 3, 1)])
 
-    launch = boundary.launch_resume._projects_reply(boundary.catalogue, view_id="all")
-    resume = boundary.launch_resume._projects_reply(
-        boundary.catalogue, view_id="all", flow="resume"
-    )
+    listed = boundary.launch_resume._projects_reply(boundary.catalogue, view_id="all")
     found = boundary.launch_resume._projects_reply(
         search_catalogue(boundary.catalogue, "e"), view_id="search"
     )
     assert boundary.catalogue[0].name == "new-project"
-    for screen in (launch, resume, found):
+    for screen in (listed, found):
         assert screen.keyboard[0][0].text == "new-project", screen.text
 
 
@@ -442,18 +438,7 @@ async def test_opening_launch_picks_up_a_project_created_outside_the_bot(
     assert "new-project" not in {project.name for project in boundary.catalogue}
 
     _service(dev_root, registry_path).create(CreateProjectCommand("infra", "new-project"))
-    projects = await boundary._reply_for("launch.open", "projects")
-
-    assert "new-project" in {text for text, _ in _buttons(projects)}
-
-
-async def test_opening_resume_picks_up_a_project_created_outside_the_bot(
-    dev_root: Path, registry_path: Path
-) -> None:
-    boundary, _ = _picker_boundary(dev_root, registry_path)
-
-    _service(dev_root, registry_path).create(CreateProjectCommand("infra", "new-project"))
-    projects = await boundary._reply_for("resume.open", "projects")
+    projects = await boundary._reply_for("projects.open", "projects")
 
     assert "new-project" in {text for text, _ in _buttons(projects)}
 
@@ -469,10 +454,9 @@ async def test_paging_a_picker_does_not_re_read_the_catalogue(
     """
     boundary, source = _picker_boundary(dev_root, registry_path)
 
-    await boundary._reply_for("launch.open", "projects")
+    await boundary._reply_for("projects.open", "projects")
     assert source.reads == 1
-    await boundary._reply_for("launch.page", "all|1")
-    await boundary._reply_for("resume.projects", "all|1")
+    await boundary._reply_for("projects.page", "all|1")
 
     assert source.reads == 1
 

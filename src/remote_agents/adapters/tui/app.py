@@ -35,8 +35,6 @@ from remote_agents.adapters.tui.model import (
     AttachRequest,
     LaunchFailure,
     LaunchSelection,
-    age,
-    conversation_row,
     label_or_error,
     selectable_area,
     session_row,
@@ -55,7 +53,6 @@ from remote_agents.adapters.tui.screens import (
     AreasScreen,
     DashboardScreen,
     OpeningAction,
-    ResumeProjectsScreen,
     SessionDetailScreen,
     SessionsScreen,
 )
@@ -141,7 +138,6 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
-from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.ports.agent_usage import ContextWindow
 from remote_agents.ports.console import StatusBarPalette
@@ -183,8 +179,6 @@ __all__ = [
     "ProfileAvailability",
     "RemoteAgentsTui",
     "TuiContext",
-    "age",
-    "conversation_row",
     "label_or_error",
     "run_local_terminal",
     "selectable_area",
@@ -201,6 +195,8 @@ _FAILURE_TIMEOUT = 20.0
 #: sessions cursor resting on nothing is one condition however the position reached it
 #: (DEC-052, DEC-062: a vanished row rests on nothing rather than falling back to row 0).
 _NOTHING_SELECTED = "No session is selected."
+#: A row of a session with nothing to hand the terminal to. Its detail offers what is left.
+NO_PANE_TO_OPEN = "This session has no pane on this host, so there is nothing to open."
 
 
 #: Every key that means quit. The warning `action_quit` arms is disarmed by *any other* key,
@@ -408,8 +404,8 @@ class RemoteAgentsTui(App[AttachRequest | None]):
     # it is the only handle left on a pane that may still be live. Two rows hold it at 60.
     #
     # **It is no longer the longest, and the margin is narrower than the paragraph above
-    # implies.** The conversation list's status — which names the terminal handover as well as
-    # the page — is 109 characters, measured. Two rows hold 116 at 60 columns, so it still fits
+    # implies.** The longest was the old conversation list's, at 109 characters, measured.
+    # Two rows hold 116 at 60 columns, so it still fits
     # with about seven characters of slack and clips at roughly 50. The design point stands; what
     # changed is that the worked example is no longer the worst case, and a future line longer
     # than this one has less room than the 93-character figure suggests.
@@ -445,10 +441,10 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         Binding("ctrl+q", "quit", "quit", show=False, tooltip="Leave the terminal surface"),
         # **`ctrl+n`, `ctrl+s` and `ctrl+o` are gone**, and only one of the three is replaced by
         # a key. Add project is F7. Sessions and Resume have no F-key at all: the owner's key
-        # map spends the row on what acts on a *session*, and the two flows that start one are
-        # reached from the command palette (`:` or `ctrl+p`), where every navigation entry
-        # already lives. `ctrl+r`, `ctrl+q` and `ctrl+p` stay -- each is the key its act is
-        # called by everywhere else, and none of them was a flow jump.
+        # map spends the row on what acts on a *session*. Both are command palette entries (`:`
+        # or `ctrl+p`), where every navigation entry already lives. `ctrl+r`, `ctrl+q` and
+        # `ctrl+p` stay -- each is the key its act is called by everywhere else, and none of
+        # them was a flow jump.
         # Declared here rather than on `DashboardScreen`, which is where it lived until this
         # sub-plan. On a console the dashboard is one pane of four, so binding it there gave
         # three of the four panes no route to this screen at all (BL-057). An app binding is
@@ -1114,6 +1110,31 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         self._leaving = True
         self.exit(request)
 
+    async def open_session(self, session_id: str) -> None:
+        """Open the session behind a row the owner chose, or say it has no pane and stay.
+
+        A row can be of a session with no pane: a launch refused before one existed is listed
+        as failed. The console refuses that itself. A bare terminal hands itself over, which
+        cannot be taken back, so the pane is asked for first, by the rule the detail's Attach
+        asks (`copy_attach`, DEC-021).
+        """
+        if self._services.open_in_console is None:
+            self._busy = True
+            try:
+                command = await self._services.backend.sessions.copy_attach(
+                    SessionId.parse(session_id)
+                )
+            except Exception as error:
+                _LOG.exception("a session's pane could not be read before opening it")
+                self.announce(f"That session could not be opened: {error}")
+                return
+            finally:
+                self._busy = False
+            if command is None:
+                self.announce(NO_PANE_TO_OPEN, severity="warning")
+                return
+        await self._open_or_leave(session_id)
+
     async def _open_or_leave(self, session_id: str) -> None:
         """Open one ready session by the route the composition wired, in one place.
 
@@ -1401,8 +1422,8 @@ class RemoteAgentsTui(App[AttachRequest | None]):
                 await self.load_sessions()
                 message = "Refreshed the console session list."
             elif screen.can_refresh:
-                await screen.refresh_contents()
-                message = self._refresh_error or "Refresh finished."
+                said = await screen.refresh_contents()
+                message = self._refresh_error or said or "Refresh finished."
             else:
                 message = "This screen has no data to refresh."
         except Exception as error:
@@ -2093,10 +2114,13 @@ class RemoteAgentsTui(App[AttachRequest | None]):
     # Resume ---------------------------------------------------------------------
 
     async def action_resume(self) -> None:
-        """Open the resume flow, if this host wired a conversation service at all."""
+        """Back to the projects, if this host wired a conversation service at all: an earlier
+        session is resumed from its project's own screen."""
         if self.busy or not self.offers("resume") or self._services.backend.conversations is None:
             return
-        await self.switch_flow(ResumeProjectsScreen())
+        self.return_to_projects()
+        # Said because on the projects themselves nothing else would change.
+        self.announce("Choose a project to see its earlier sessions.", severity="information")
 
     async def issue_resume(
         self,
@@ -2104,8 +2128,6 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         project: CatalogProject,
         profile: str,
         resolved: ResolvedConversation,
-        *,
-        permissions: PermissionPreset | None = None,
     ) -> None:
         """Start the resumed session, and hand back the attach command if it is ready.
 
@@ -2122,7 +2144,6 @@ class RemoteAgentsTui(App[AttachRequest | None]):
                         ProfileId(profile),
                         resolved,
                         _idempotency_key(),
-                        permissions=permissions,
                     )
                 )
             # `outcome.created` says whether this call started anything, which the record
@@ -2151,24 +2172,24 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         except Exception as error:
             _LOG.exception("resume failed")
             await screen.redraw_after_failure()
-            screen.set_status("Nothing was started. Go back and try again.")
+            screen.set_status("Nothing was started.")
             screen.announce(f"The conversation was not resumed: {error}")
             return
         else:
             if record.state is SessionState.FAILED and folder_unavailable:
                 await screen.redraw_after_failure()
-                screen.set_status("Nothing was started. Go back and try again.")
+                screen.set_status("Nothing was started.")
                 screen.announce(FOLDER_UNAVAILABLE_SENTENCE)
                 return
             if record.state is SessionState.FAILED and worktree_removed:
                 # Refused before any pane existed: no attach command, nothing to reach (BL-116).
                 await screen.redraw_after_failure()
-                screen.set_status("Nothing was started. Go back and try again.")
+                screen.set_status("Nothing was started.")
                 screen.announce(WORKTREE_REMOVED_SENTENCE)
                 return
             if record.state is SessionState.FAILED and server_hold is not None:
                 await screen.redraw_after_failure()
-                screen.set_status("Nothing was started. Go back and try again.")
+                screen.set_status("Nothing was started.")
                 screen.announce(SERVER_HOLD_SENTENCES[server_hold])
                 return
             if record.state is SessionState.FAILED:

@@ -78,6 +78,27 @@ async def test_a_started_bot_sends_the_keyboard_once_silently_before_any_update(
     assert len(_keyboards(chat)) == 1, "the first press sends no second one"
 
 
+async def test_an_upgraded_bot_replaces_the_old_keyboard_once_at_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    anchors = ChatViewStore()
+    anchors.record_carrier(CHAT, 55)
+
+    boundary, chat, bot = await _started(monkeypatch, anchors=anchors)
+
+    (sent,) = _keyboards(chat)
+    keyboard = chat.messages[sent].reply_markup.keyboard
+    assert [[button.text for button in row] for row in keyboard] == [
+        ["Sessions", "Limits"],
+        ["Projects"],
+        ["Settings"],
+    ]
+    assert "bot.delete_message 55" in bot.log
+
+    await boundary.text(chat.message_update("Projects"), None)
+    assert _keyboards(chat) == [sent]
+
+
 async def test_a_bot_that_refuses_to_poll_sends_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     harness = _harness(monkeypatch, webhook_url="https://example.invalid/hook")
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
@@ -194,4 +215,4 @@ async def test_a_button_0880_drew_for_a_suspended_step_works_after_the_start(
         assert chat.messages[50].text.startswith("Reply with a project name.")
     else:
         assert entry is None
-        assert chat.messages[50].text.startswith("<b>Launch")
+        assert chat.messages[50].text.startswith("<b>Projects")

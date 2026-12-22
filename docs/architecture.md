@@ -226,7 +226,7 @@ screen, it does not mint or scope a callback token, and it reaches neither PTB n
 no module under `application/` imports either library, and every occurrence of "mint" or a
 callback-state name there is prose.
 
-The three modules the refactor created or consolidated under this shape:
+The modules of this shape:
 
 - `application/stops.py` — the one stop dispatch. Ending a session used to be written twice,
   in `adapters/telegram/stops.py` and `adapters/tui/app.py`, against the same vocabulary, and
@@ -247,10 +247,12 @@ The three modules the refactor created or consolidated under this shape:
   use case, so the boundary is asked once here and each surface keeps its own sentence and its
   own rendering (DEC-043). A field that takes several values is refused to the pane: the
   measured shape lets the owner choose several, and no single keyed value is an answer to it.
-- `application/resume_flow.py` — the page size and the capability filter, each of which
-  existed three times. The flow itself deliberately stays per-surface: the bot composes its
-  own unavailability wording and mints its own tokens (DEC-011), and the local surface keeps
-  its reads inside its navigation guard.
+- `application/project_sessions.py` — what a project opens on: its listed sessions, `New
+  session` and one history of every agent, with their order, a history row's words and the line
+  naming an agent that did not answer. How a surface shows a long history stays its own: the bot
+  turns pages and mints its own tokens (DEC-011), the local surface scrolls (DEC-050).
+- `application/resume_flow.py` — how many saved conversations a page holds, which agents a
+  restart may reopen, and the sentence for a resume whose existing pane cannot be verified.
 
 `tests/architecture/test_frontends_share_one_backend.py` rule 3 pins that these names are
 defined once, under `application/`, and that an adapter does not redefine one. That file also

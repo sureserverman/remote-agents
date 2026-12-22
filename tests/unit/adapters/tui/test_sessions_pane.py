@@ -68,6 +68,9 @@ class _Launcher(SessionUseCaseDouble):
         self.reads += 1
         return self.records
 
+    async def copy_attach(self, _session_id: SessionId) -> str:
+        return "tmux attach-session"
+
 
 def _record(session_id: SessionId = _SESSION, name: str = "existing") -> SessionRecord:
     return SessionRecord(

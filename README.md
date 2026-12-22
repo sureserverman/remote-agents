@@ -78,7 +78,7 @@ find `uv`, verify it, and sequence what follows, not to install anything differe
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.89.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.90.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -250,22 +250,25 @@ Check the result at any time:
 remote-agents doctor --json | python -m json.tool
 ```
 
-The owner’s Telegram menu includes `/sessions`, `/launch`, `/resume`, `/settings` and `/help`.
-`/start` opens Sessions, with counts of total, active and preserved sessions. Every navigable
-screen ends with **Sessions · Launch · Resume · Settings** and marks its current destination.
-Hosts without conversation support omit Resume from the row and explain its absence on `/resume`.
+The owner’s Telegram menu includes `/projects`, `/sessions`, `/limits`, `/settings` and `/help`.
+`/start` opens Sessions, with counts of total, active and preserved sessions. The keyboard under
+the message field stays in place and reads **Sessions · Limits / Projects / Settings**.
+**Projects** lists the projects, and a project opens on its sessions: the ones Sessions lists, then
+**New session**, then the earlier sessions of every agent, newest first. Pressing an earlier one
+resumes it at once. An agent that does not answer in time is named on a line of its own, and the
+rest is listed. `/launch` and `/resume` still work, and open Projects.
 Settings groups machine-wide controls under **Remote Control**, **Usage limits** and **Recovery**.
 Each acts on one press and says first what the press does (DEC-169): a limits row says what a
 press sets, so turning one on names the login it reads and where it calls.
-**Codex launch permissions** opens the default picker directly. Launch and Resume also offer
-one-session overrides. Where supported, `/remote` opens Codex host controls directly.
+**Codex launch permissions** opens the default picker directly. The agents under New session also
+offer a one-session override. Where supported, `/remote` opens Codex host controls directly.
 `/help` describes the controls this deployment offers. Search, renaming, and
 project creation ask their question on the screen, with a Cancel button: type the answer, or
 send `Skip`, `Cancel`, or `Back`. Choosing an agent launches the session immediately — there is no
 review step and no label to supply first — and a session is named afterwards, or never, with
 `Rename` on its own detail screen. Ended records remain in local SQLite history but do not clutter the Telegram list.
 Ending a session returns to the session list with the outcome as its lead line, rather than to a
-screen of its own — so the next thing the owner wants is already on screen. Both project pickers,
+screen of its own — so the next thing the owner wants is already on screen. The project list,
 and search results, put recently-used projects first, weighted so that recent launches outrank a
 larger burst from long ago.
 
@@ -278,8 +281,8 @@ it drew, so a press that lands after a redraw says the screen has moved on and s
 sessions list.
 
 Every screen closes with the navigation it is entitled to: `Back` to the screen that owns it,
-on its own row, above the fixed navigation bar. A screen reachable from
-everywhere has no parent, so both project pickers carry no `Back` at all. There is no
+on its own row. A screen reachable from
+everywhere has no parent, so the project list carries no `Back` at all. There is no
 `Refresh`: every screen re-derives what it shows on entry, so the view whose answer goes
 stale on its own — the sessions list, and the counts in its heading — is current whenever you
 arrive at it, and `Back` out of a session returns to the page of the list it was opened
@@ -403,7 +406,7 @@ cancel reports its uncertainty and a replacement is withheld with the owner's te
 command route is measured and deliberately not routed, so no surface offers command execution.
 See [OpenCode 2 control](docs/workflows/opencode-control.md).
 
-Resume uses a server-resolved catalogue selection. It may show a bounded provider-generated title
+A project's history is a server-resolved catalogue selection. It may show a bounded provider-generated title
 or provider resume description (Claude's stored last prompt and Codex's thread preview when no
 title is available); provider IDs and transcript output remain server-side. The bot does not scan,
 identify, terminate, or adopt arbitrary local agent processes. Only provider-catalogued
@@ -415,8 +418,9 @@ review for a while, and dropping it is what brought the two surfaces back into l
 conversation
 is attached to the session it starts and cannot be resumed again until that session has
 **ended** — not merely stopped, so a preserved, failed, orphaned or stopping session still
-holds it. Pressing it before then reports what it is attached to and what became of it, rather
-than claiming a resume, and closing that session releases the conversation. The ended record keeps the
+holds it. Until then the project's history leaves it out, since that session is a row of its own. A
+button drawn before it was attached says which session holds it, rather than claiming a resume.
+Closing that session puts the conversation back in the history. The ended record keeps the
 conversation it was resumed from, so the history still answers what was resumed.
 Copy Attach is offered only for a currently trusted live managed pane. Claude Remote Control is
 available only on a live managed Claude pane as one `📡 Remote Control` button. It acts on one press: it reads the pane first, turns it the direction that reading implies, and
@@ -683,19 +687,20 @@ itself, so none of what follows needs Telegram credentials or a running user ser
 resume, the session list, inspect, Copy Attach, rename, all three stops, and Claude Remote
 Control are available with the service stopped.
 
-The dashboard rests on the project list with the filter focused and reports how many projects
-are available. Type to narrow the list one character at a time, press enter to move into it,
-then use the arrows and enter to choose; the list holds the registered projects only, so a
-folder appears once it is in the projects registry. Choosing a project asks one question — launch a new session,
-or reopen a saved conversation — with the cursor resting on Launch, and Resume offered only on
-a host whose conversation service is wired. Launch opens the agent list, which names every
+The dashboard rests on the project list and reports how many projects
+are available. Use the arrows and enter to choose, or press `/` and type to narrow the list one
+character at a time, then enter to move back into it; the list holds the registered projects only, so a
+folder appears once it is in the projects registry. Choosing a project opens its sessions: the
+ones the sessions list has, then **New session**, then the earlier sessions of every agent, newest first, each
+with its agent, its age and what it was about. More of them are drawn as the cursor nears the
+end. The cursor rests on New session, which starts nothing by itself: it opens the agent list, which names every
 curated profile and shows the blocking reason beside one that cannot be launched here; choosing
 a blocked one is refused rather than attempted. Choosing an agent launches it, with no name
-asked for on the way and nothing asked afterwards. The agent list carries the project in its
+asked for on the way; only when another session is working in the project does it ask first whether to
+share the folder or use a worktree. The agent list carries the project in its
 breadcrumb and says what going through with it does: a ready launch hands this terminal to the
 session's pane, or prints how to reach it. It opens with Back highlighted rather than an agent,
-so a stray enter mutates nothing and reaching an agent is one arrow key — the same shape, and
-the same cost, as choosing a conversation to resume. Escape is
+so a stray enter mutates nothing and reaching an agent is one arrow key. Escape is
 Back, F5 re-reads whatever the screen
 you are on shows without leaving it, F7 adds a project, F10 quits — inside a console that means
 closing the console rather than this one pane, which is what the bar (or, in `remote-agents tui`,
@@ -848,25 +853,24 @@ that stored observation alone. Force stop alone moves to a step of its own befor
 is issued, with Cancel first and resting under the cursor, so going through with it means
 choosing a different row on purpose rather than repeating the keystroke that raised it (DEC-169).
 
-Resume, from the command palette, continues a saved conversation. It asks for the project, then the agent, offering only those
-whose provider reports itself resume-capable on this host; capability comes from the probe that
-asks each provider, never from a version allowlist. Then it pages that agent's conversations for
-that project, ten at a time. A row carries safe metadata only; the provider ID and the transcript
+A saved conversation is continued from its project's screen. The history there mixes every
+agent that was installed on this host when the program started. A conversation one of the project's listed
+sessions is known to be in is left out, since that session is a row of its own. A row carries
+safe metadata only; the provider ID and the transcript
 stay server-side exactly as they do in Telegram, and what the row holds is an opaque reference the
 server resolves, so a stale one resolves to nothing rather than to a path. Choosing a
 conversation starts it — there is no confirmation step, matching the bot, which retired its own.
 A ready resume hands this terminal
 to the new session's pane exactly as a launch does; one that never reaches readiness prints the
 command that reaches the pane instead. Resume has no key of its own: the function-key row is
-spent on what acts on a session that already exists, and the two flows that *start* one are
-reached from the palette, where every navigation entry already lives.
+spent on what acts on a session that already exists. The palette's Resume entry goes back to the
+project list, where the project to continue in is chosen.
 
 ## Scheduled sessions
 
 A schedule starts an agent in a project at a set time and types a message into it, with nobody
-at the keys (DEC-114). Make one on the bot from **Launch**: choose the project, then
-**⏰ Schedule** under the agents. On the local terminal, choose the project and then
-**Schedule a session**. Both ask the same questions in the same order:
+at the keys (DEC-114). Choose the project, then **New session**, then **⏰ Schedule** on the
+bot or **Schedule a session** on the local terminal, under the agents. Both ask the same questions in the same order:
 
 1. **The agent.**
 2. **The time** — *in 1h*, *tonight 03:00*, *tomorrow 09:00*, or a typed `HH:MM` (its next
@@ -897,7 +901,7 @@ remote-agents started*. Every run that does not happen is reported too (the runb
 A repeating schedule then waits for its next time; a missed run is never made up later. A
 schedule never starts twice for one time, even across a restart.
 
-**Schedules** on the bot's sessions page, and **All schedules** on any project's chooser in the
+**Schedules** on the bot's sessions page, and **All schedules** on any project's screen in the
 terminal, list every schedule with its next start, and pause, resume or delete it. Delete acts on
 one press, and the list it is pressed from names the schedule it deletes. Resuming
 starts from the next time after now. To change a schedule, delete it and make it again.
@@ -928,13 +932,14 @@ The other closed values are `ask`, `full_access` and `provider_default`. An abse
 `approve_for_me`; an invalid value is refused. Neither surface changes your Codex configuration
 or hook trust.
 
-Launch's agent list and Resume's conversation list have an optional permissions control.
-Choose there to override one new process, or leave the normal launch/resume flow unchanged.
-Cancel saves nothing. A continuation normally keeps the preset of its source managed session
-or conversation; a new Settings default does not replace that snapshot. A legacy session with
+The agent list under New session has an optional permissions control.
+Choose there to override one new session, or leave the normal launch unchanged.
+Cancel saves nothing. A project's history has no such control: a session resumed from it takes
+the current default. A restart or a rollover keeps the preset of its source session; a new
+Settings default does not replace that snapshot. A legacy session with
 no recorded preset uses the current default for its next process. Resuming an already running
 conversation attaches only after its live or preserved pane and ownership are verified. If the
-pane cannot be verified, Resume shows a hold and starts nothing; its existing preset stays intact.
+pane cannot be verified, resuming shows a hold and starts nothing; its existing preset stays intact.
 
 Session detail shows the **requested launch preset**. Native permission controls inside Codex
 remain available; remote-agents does not observe those later edits or claim that its snapshot
@@ -978,9 +983,9 @@ over. A fresh Codex conversation without an independent managed
 conversation binding remains unsupervised, including its first cross-repo writer call; the
 service never falls back to the shared daemon's starter identity.
 
-Resume includes appropriate persisted outside-folder conversations from ended sessions as
-well as the project and its surviving worktrees. It retains the original project association
-and folder; with no pick it takes the current permission default. Root changes or an unavailable existing pane produce a refusal or
+A project's history includes appropriate persisted outside-folder conversations from ended
+sessions as well as the project and its surviving worktrees. A resume retains the original project
+association and folder, and takes the current permission default. Root changes or an unavailable existing pane produce a refusal or
 visible hold. Source checks and the observed native Codex resume/hold route do not establish
 the full native-provider, restart or Telegram acceptance matrix. See the
 [continuation contracts](docs/workflows/session-continuation.md) and
@@ -1082,7 +1087,7 @@ uv run --locked remote-agents add-project --area infra --name new-thing
 In Telegram, Add Project offers the area as a choice between the existing directories the server
 enumerates under the configured development root; a free-form area is never accepted. The project
 name is typed when the screen asks for it and is validated before anything is created or written, and
-Review names the area and the name before the mutation happens. Cancel returns to the launch
+Review names the area and the name before the mutation happens. Cancel returns to the
 project list — the screen Add Project is offered from — without a mutation.
 
 Area and name must each be lowercase letters, digits, and single hyphens, 1 to 64 characters. The
@@ -1103,8 +1108,8 @@ removal that itself fails is reported rather than hidden, leaving an unregistere
 
 A project created from Telegram is selectable there immediately, because the bot re-reads the
 catalogue after the mutation. One created with the command line or the local terminal surface
-lands in a separate process, so a running bot does not see it until it re-reads: press Launch
-in the navigation bar, which re-reads the catalogue on entry. No registry field
+lands in a separate process, so a running bot does not see it until it re-reads: press Projects
+on the keyboard, which re-reads the catalogue on entry. No registry field
 outside that closed schema is written, and neither surface can edit or remove an entry that
 already exists.
 

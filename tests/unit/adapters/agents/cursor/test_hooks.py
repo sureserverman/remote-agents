@@ -254,7 +254,8 @@ def test_a_name_that_was_never_a_provider_is_not_told_that_grok_replaced_it(
 
     said = capsys.readouterr().err
     assert "replaced" not in said and "some-other" not in said
-    assert "choose from claude, codex, opencode, grok" in said
+    # argparse quotes the choices in some releases of 3.14 and not in others.
+    assert "choose from claude, codex, opencode, grok" in said.replace("'", "")
 
 
 def test_every_pin_of_the_closed_hook_provider_set_agrees() -> None:

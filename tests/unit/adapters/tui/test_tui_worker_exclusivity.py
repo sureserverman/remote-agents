@@ -53,7 +53,7 @@ from tui_positions import position
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
-from remote_agents.adapters.tui.screens import ResumeConversationsScreen
+from remote_agents.adapters.tui.screens import ProjectSessionsScreen
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_admin import CreatedProject
 from remote_agents.application.project_catalog import CatalogProject
@@ -183,7 +183,7 @@ class _SlowCreator:
 class _ResolvingConversations:
     """Resolves whatever reference it is handed, instantly.
 
-    Needed because the resume act moved onto the conversation list: the confirmation this test
+    Needed because the resume act moved onto the project's screen: the confirmation this test
     used to push already held its `ResolvedConversation`, so no service was reached. The resolve
     is deliberately *not* slow — what this test measures is two selections racing the launcher,
     and a slow resolve would move the contention somewhere else.
@@ -191,6 +191,9 @@ class _ResolvingConversations:
 
     def __init__(self, summary: ConversationSummary) -> None:
         self._summary = summary
+
+    async def catalogue(self, _query: object) -> ConversationCataloguePage:
+        return ConversationCataloguePage((self._summary,), 1, 1)
 
     async def resolve_for_resume(self, reference: ConversationReference) -> ResolvedConversation:
         assert reference == self._summary.reference
@@ -703,15 +706,12 @@ async def test_a_concurrent_second_resume_is_refused_by_the_handler_guard() -> N
     app = RemoteAgentsTui(_context(launcher, conversations=_ResolvingConversations(summary)))
     async with app.run_test(size=(100, 30)) as pilot:
         await pilot.pause()
-        # The resume act lives on the conversation list now — the confirmation that used to
+        # The resume act lives on the project's screen now — the confirmation that used to
         # stand after it is gone, so choosing a row *is* the command. Pushed with the real page
         # rather than walked to: the catalogue and its paging are not what is under test, and
         # the selection handler dispatches on whatever screen is on top, which is.
-        await app.push_screen(
-            ResumeConversationsScreen(
-                _PROJECT, "claude", ConversationCataloguePage((summary,), 1, 1)
-            )
-        )
+        await app.push_screen(ProjectSessionsScreen(_PROJECT))
+        await app.workers.wait_for_complete()
         await settle(app, pilot)
 
         first = asyncio.create_task(_select(app, str(summary.reference)))

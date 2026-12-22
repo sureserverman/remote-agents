@@ -86,3 +86,36 @@ async def test_capabilities_are_truthful_per_profile() -> None:
 def test_catalogue_query_bounds_page_size(page: int, page_size: int) -> None:
     with pytest.raises(ValueError, match="page bounds"):
         ConversationCatalogueQuery(page, page_size)
+
+
+def test_only_a_query_for_every_agent_may_ask_for_every_row() -> None:
+    with pytest.raises(ValueError, match="every agent"):
+        ConversationCatalogueQuery(1, 10, ProfileId("claude"), whole=True)
+
+
+def test_an_answered_page_names_no_agent_that_did_not_answer() -> None:
+    assert ConversationCataloguePage((), 1, 1).unanswered == ()
+
+
+@pytest.mark.asyncio
+async def test_a_project_s_history_is_asked_for_with_no_agent() -> None:
+    catalog = FakeConversationCatalog()
+
+    await ConversationService(catalog).catalogue(
+        ConversationCatalogueQuery(
+            2,
+            10,
+            project_id=ProjectId("remote-agents"),
+            held=frozenset({(ProfileId("claude"), "source-1")}),
+        )
+    )
+
+    assert catalog.calls == [
+        {
+            "profile_id": None,
+            "project_id": ProjectId("remote-agents"),
+            "page": 2,
+            "page_size": 10,
+            "held": frozenset({(ProfileId("claude"), "source-1")}),
+        }
+    ]

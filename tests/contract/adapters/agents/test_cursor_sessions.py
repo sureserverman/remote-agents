@@ -1,20 +1,28 @@
+import asyncio
+import subprocess
+from pathlib import Path
+
 import pytest
 
+from remote_agents.adapters.agents.cursor.grok_conversations import GrokConversations
 from remote_agents.adapters.agents.cursor.sessions import CursorSessionCatalogue
-from remote_agents.domain.models import ProfileId
+from remote_agents.domain.models import ProfileId, ProjectId
 
 
-@pytest.mark.asyncio
-async def test_cursor_reports_resume_as_unavailable_without_scraping_its_interactive_picker() -> (
-    None
-):
-    catalogue = CursorSessionCatalogue()
+async def test_grok_sessions_are_listed_without_running_its_interactive_picker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*arguments: object, **_: object) -> None:
+        raise AssertionError(f"the catalogue ran a program: {arguments}")
+
+    monkeypatch.setattr(subprocess, "Popen", refuse)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", refuse)
+    catalogue = CursorSessionCatalogue(
+        GrokConversations(tmp_path, alias_is_grok=lambda: True), {ProjectId("one"): tmp_path}
+    )
 
     page = await catalogue.list_conversations(
-        profile_id=ProfileId("cursor-agent"), project_id=None, page=1, page_size=20
+        profile_id=ProfileId("cursor-agent"), project_id=ProjectId("one"), page=1, page_size=20
     )
-    capability = (await catalogue.resume_capabilities())[0]
 
-    assert page.conversations == ()
-    assert page.unavailable_reason == "structured_catalogue_unavailable"
-    assert capability.selected_resume_available is False
+    assert (page.conversations, page.unavailable_reason) == ((), None)

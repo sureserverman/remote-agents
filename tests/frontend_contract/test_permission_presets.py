@@ -16,7 +16,7 @@ from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.model import LaunchSelection
 from remote_agents.adapters.tui.screens.launch import ProfilesScreen
-from remote_agents.adapters.tui.screens.resume import ResumeConversationsScreen
+from remote_agents.adapters.tui.screens.project_sessions import ProjectSessionsScreen
 from remote_agents.application.permission_apply import permission_state_line
 from remote_agents.application.permission_presets import (
     PERMISSION_CHOICES,
@@ -222,7 +222,10 @@ async def test_both_flows_carry_only_the_deliberate_override(settings, choice, r
     sessions = Sessions()
     bot, chat = bot_for(settings, sessions), FakeChat()
     if resume:
-        rendered = await bot.launch_resume._resume_catalogue_reply(f"{PROJECT.opaque_id}|codex|1")
+        # A history row carries no choice (OD-47). A button stored before 0.90.0 still does.
+        rendered = await bot.launch_resume._project_sessions_reply(PROJECT.opaque_id)
+        labels = [item.text for row in rendered.keyboard for item in row]
+        assert not any(label.startswith(PERMISSION_TITLE) for label in labels)
     else:
         rendered = await bot.launch_resume._profiles_reply(PROJECT.opaque_id)
     # Use a real message and bound callback state for the optional picker.
@@ -230,31 +233,41 @@ async def test_both_flows_carry_only_the_deliberate_override(settings, choice, r
 
     await chat.bot.send_message(chat_id=11, **_reply_arguments(rendered))
     bot.callbacks.bind_pending(11, chat.content_messages[-1].message_id)
-    await press(bot, chat, PERMISSION_TITLE)
-    await press(bot, chat, choice.label)
-    await press(bot, chat, "saved work" if resume else "Codex")
+    if resume:
+        anchor = chat.content_messages[-1].message_id
+        await press(bot, chat, "codex · ")
+        entity = f"pp1:{choice.value}:{SUMMARY.reference}"
+        stored = bot.callbacks.create("resume.confirm", entity, 7, 11, anchor, mutation=True)
+        await bot.callback(chat.press(stored, on=anchor), None)
+        assert sessions.commands.pop().permissions == choice.value
+    else:
+        await press(bot, chat, PERMISSION_TITLE)
+        await press(bot, chat, choice.label)
+        await press(bot, chat, "Codex")
     assert len(sessions.commands) == 1
-    assert sessions.commands[0].permissions == choice.value
+    assert sessions.commands[0].permissions == (None if resume else choice.value)
     assert await settings.read() == PermissionPreset.APPROVE_FOR_ME
 
     sessions = Sessions()
     app = app_for(settings, sessions)
     async with app.run_test() as pilot:
         if resume:
-            await app.push_screen(
-                ResumeConversationsScreen(
-                    PROJECT, "codex", ConversationCataloguePage((SUMMARY,), 1, 1)
-                )
-            )
+            # A project's history mixes the agents, so it carries no Permissions row and a
+            # resume from it takes the default (the owner, 2026-12-22).
+            await app.push_screen(ProjectSessionsScreen(PROJECT))
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            rows = app.screen.query_one("#choices", OptionList).options
+            assert "permissions" not in {row.id for row in rows}
         else:
             app.selection = LaunchSelection(project=PROJECT)
             await app.push_screen(ProfilesScreen())
-        await pilot.pause()
-        await select(app, pilot, "permissions")
-        await select(app, pilot, choice.value)
+            await pilot.pause()
+            await select(app, pilot, "permissions")
+            await select(app, pilot, choice.value)
         await select(app, pilot, str(SUMMARY.reference) if resume else "codex")
         assert len(sessions.commands) == 1
-        assert sessions.commands[0].permissions == choice.value
+        assert sessions.commands[0].permissions == (None if resume else choice.value)
         assert await settings.read() == PermissionPreset.APPROVE_FOR_ME
 
 
@@ -301,6 +314,7 @@ async def test_optional_picker_cancel_preserves_no_override(settings):
     bot, chat = bot_for(settings, bot_sessions), FakeChat()
     await bot.launch_command(chat.message_update("/launch"), None)
     await press(bot, chat, "fixture")
+    await press(bot, chat, "New session")
     await press(bot, chat, PERMISSION_TITLE)
     await press(bot, chat, "Cancel")
     await press(bot, chat, "Codex")
@@ -422,9 +436,8 @@ async def test_open_surfaces_refresh_after_another_process_saves(settings, tmp_p
 @pytest.mark.parametrize(
     "action,entity",
     [
-        ("launch.project", PROJECT.opaque_id),
+        ("launch.agents", PROJECT.opaque_id),
         ("launch.profile", f"{PROJECT.opaque_id}|codex"),
-        ("resume.page", f"{PROJECT.opaque_id}|codex|1"),
         ("resume.confirm", str(SUMMARY.reference)),
     ],
 )

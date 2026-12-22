@@ -51,6 +51,7 @@ from remote_agents.adapters.tmux.runtime import TmuxTerminal
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.model import _BACK, _EMPTY
 from remote_agents.adapters.tui.screens.dashboard import SETTINGS_KEY
+from remote_agents.adapters.tui.screens.project_sessions import ProjectSessionsScreen
 from remote_agents.adapters.tui.screens.settings import settings_rows
 from remote_agents.application.commands import ForceStopCommand, LaunchCommand
 from remote_agents.application.project_catalog import CatalogProject
@@ -375,16 +376,15 @@ async def test_the_terminal_offers_only_resume_capable_agents_without_resuming_a
     """Resume's read half is safe to drive; starting a real resumed agent is not.
 
     Resuming would create a second live pane against a real conversation. What the surface can
-    be held to unattended is which agents it *offers*: DEC-002 says that comes from a live
-    capability probe rather than from a table, so the rows this flow renders must be exactly the
-    profiles this host reports as resume-capable — and when none is, the screen has to say so
-    rather than show an empty rectangle. The resume itself stays an owner step, recorded in the
-    acceptance document.
+    be held to unattended is whose sessions it *offers*: DEC-002 says that comes from a live
+    capability probe rather than from a table, so every row of a project's history must belong
+    to an agent this host reports as resume-capable, and a project without any has to say so.
+    The resume itself stays an owner step, recorded in the acceptance document.
     """
     harness = _harness(tmp_path, monkeypatch)
     app = harness.app
     try:
-        conversations = app.services.conversations
+        conversations = app.services.backend.conversations
         assert conversations is not None, "the terminal composition wired no conversations"
         capabilities = await conversations.capabilities()
         assert capabilities, "no profile reported a resume capability on this host"
@@ -399,27 +399,27 @@ async def test_the_terminal_offers_only_resume_capable_agents_without_resuming_a
         }
 
         async with app.run_test() as pilot:
-            await app.action_resume()
             await _until(
                 pilot,
-                lambda: (
-                    position(app) == "RESUME_PROJECTS" and harness.project.opaque_id in _rows(app)
-                ),
-                "opened the resume flow on the real catalogue",
+                lambda: harness.project.opaque_id in _rows(app),
+                "drew the real catalogue",
             )
             await _choose(app, pilot, harness.project.opaque_id)
             await _until(
                 pilot,
-                lambda: position(app) == "RESUME_PROFILES" and _rows(app),
-                "asked this host which agents can resume",
+                lambda: (
+                    isinstance(app.screen, ProjectSessionsScreen) and app.screen.view is not None
+                ),
+                "asked this host's agents for the project's earlier sessions",
             )
+            history = app.screen.view.history
             rows = _rows(app)
 
-        assert {key for key in rows if key not in {_BACK, _EMPTY}} == capable, (
-            "the flow offers agents this host cannot resume with"
+        assert {str(row.summary.profile_id) for row in history.rows} <= capable, (
+            "the history offers agents this host cannot resume with"
         )
-        if not capable:
-            assert _EMPTY in rows, "an unresumable host must say so rather than render nothing"
+        if not history.rows:
+            assert _EMPTY in rows, "a project without a history must say so"
     finally:
         harness.close()
 

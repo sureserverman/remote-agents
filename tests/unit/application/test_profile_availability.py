@@ -106,30 +106,10 @@ class TestTheTriStateReason:
 class TestWhatEachSurfaceReads:
     """DEC-043: the decision is shared, the sentence stays the surface's.
 
-    The type carries machine tokens and each frontend words them. What is asserted here is
-    that the two reading *shapes* the frontends have are both expressible on this type — the
-    property that decided whether the merge could preserve their behaviour at all. That the
-    frontends genuinely read them is pinned elsewhere, end to end: `local_context` is driven
-    for real in `tests/integration/test_tui_bootstrap.py` and the two surfaces are asserted to
-    receive the same tuple there.
+    The type carries machine tokens and each frontend words them. The bot reads `available`
+    alone. That the frontends receive the same tuple is pinned in
+    `tests/integration/test_tui_bootstrap.py`, where `local_context` is driven for real.
     """
-
-    def test_the_bot_reads_any_reason_blocking_or_not(self) -> None:
-        """The bot's shape: one string for an unlaunchable row, blocking or not.
-
-        `adapters/telegram/service.py:2085` composes `profile.any_reason or <catalogue
-        fallback>`, reaching that branch with `available=True` whenever the catalogue is not
-        resume-capable — so it has always shown the probe note there. Before the split it read
-        a single `.reason`; `any_reason` is that same string, which is the point of the
-        property.
-        """
-        blocked = ProfileAvailability("codex", False, blocked_reason="executable_missing")
-        noted = ProfileAvailability("claude", True, note="version_probe_failed")
-        quiet = ProfileAvailability("opencode", True)
-
-        assert blocked.any_reason == "executable_missing"
-        assert noted.any_reason == "version_probe_failed"
-        assert quiet.any_reason is None
 
     def test_the_local_surface_reads_only_a_blocking_reason(self) -> None:
         """The local surface's shape: a reason only where it refuses.

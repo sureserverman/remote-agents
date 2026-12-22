@@ -458,9 +458,7 @@ class SessionScreens(ScreenActions):
             self.mark_screen("sessions")
         if not records:
             self.list_state.page = 1
-            # No body Launch. It was the way out before a permanent way out existed; the
-            # bar now carries the identical destination on the very next row, and a button
-            # duplicating the one directly beneath it reads as a bug.
+            # No way on in the body: the keyboard carries Projects.
             return self._message(
                 f"{notice_line(notice)}<b>Sessions</b>{heading_counts}\n"
                 f"Nothing is running.{spent}{host}{claude}",

@@ -145,7 +145,7 @@ class RestartSnapshot:
     """Each session's last conversation mark, by session id."""
     rollovers: tuple[Rollover, ...]
     resumable_profiles: frozenset[ProfileId]
-    """Profiles whose agent can reopen a chosen conversation (`resume_capable`)."""
+    """Profiles whose agent can reopen a chosen conversation (`restart_resumable`)."""
     pending: frozenset[str] = frozenset()
     """Sessions an earlier start left at `resuming`. They were judged interrupted then, and
     reconcile has ended them since, so they count whatever their state while no pane is

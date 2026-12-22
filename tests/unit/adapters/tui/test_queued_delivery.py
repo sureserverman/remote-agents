@@ -52,7 +52,7 @@ from tui_positions import position
 
 from remote_agents.adapters.tui.app import AttachRequest, RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
-from remote_agents.adapters.tui.screens import ResumeConversationsScreen
+from remote_agents.adapters.tui.screens import ProjectSessionsScreen
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.services import LaunchOutcome, ResumeOutcome
@@ -119,13 +119,16 @@ def _conversation() -> ResolvedConversation:
 
 
 class _Resolving:
-    """The one conversation-service method the resume act needs, and nothing else.
+    """The two conversation-service methods the resume act needs, and nothing else.
 
     The confirmation this file used to push already *held* its `ResolvedConversation`, so the
     context needed no conversation service at all. Choosing on the list resolves first, so the
     service is now part of reaching the act — wired here rather than in `_context`'s defaults
     because only the two resume tests need it.
     """
+
+    async def catalogue(self, _query: object) -> ConversationCataloguePage:
+        return _conversation_page()
 
     async def resolve_for_resume(self, reference: ConversationReference) -> ResolvedConversation:
         resolved = _conversation()
@@ -139,7 +142,7 @@ def _conversation_page() -> ConversationCataloguePage:
     """One page holding exactly the conversation `_conversation()` resolves to.
 
     The resume act used to live on a confirmation this file pushed directly; it lives on the
-    conversation list now, so reaching it means standing on a real page. Built from the same
+    project's screen now, so reaching it means standing on a real page. Built from the same
     summary the resolve answers with, so the row the test selects and the command it produces
     describe one conversation rather than two that happen to look alike.
     """
@@ -361,7 +364,7 @@ async def test_two_queued_enters_on_a_conversation_start_exactly_one_session() -
 
     **The screen this stands on changed and the defect did not.** It used to be the resume
     confirmation, pushed directly with its resolved conversation; that step is gone and
-    choosing a row on the conversation list is now the act itself, so this pushes the list
+    choosing a history row is now the act itself, so this pushes the project's screen
     instead. Pushed rather than walked to, for the same reason as before: the catalogue and its
     paging are not what is under test.
     """
@@ -369,9 +372,10 @@ async def test_two_queued_enters_on_a_conversation_start_exactly_one_session() -
     app = RemoteAgentsTui(_context(launcher, conversations=_Resolving()))
     async with app.run_test(size=(100, 30)) as pilot:
         await pilot.pause()
-        await app.push_screen(ResumeConversationsScreen(_PROJECT, "claude", _conversation_page()))
+        await app.push_screen(ProjectSessionsScreen(_PROJECT))
+        await app.workers.wait_for_complete()
         await settle(app, pilot)
-        assert position(app) == "RESUME_CONVERSATIONS", f"the push landed on {position(app)}"
+        assert position(app) == "PROJECT_SESSIONS", f"the push landed on {position(app)}"
 
         _queue_two(app, str(_conversation().summary.reference))
         await pilot.pause()
@@ -439,7 +443,7 @@ async def test_quit_during_the_leaving_window_keeps_the_attach_request() -> None
 async def test_quit_during_the_leaving_window_keeps_the_resumed_attach_request() -> None:
     """The resume half, which needs only one press because its screen holds no entry.
 
-    `ResumeConversationsScreen` neither sets `entry_is_a_commitment` nor overrides
+    `ProjectSessionsScreen` neither sets `entry_is_a_commitment` nor overrides
     `work_in_flight`, so the quit warning never arms and the very first `ctrl+q` goes straight
     through to `App.action_quit`. That was true of the resume confirmation this replaces, for
     the same reason and with the same consequence.
@@ -448,7 +452,8 @@ async def test_quit_during_the_leaving_window_keeps_the_resumed_attach_request()
     app = RemoteAgentsTui(_context(launcher, conversations=_Resolving()))
     async with app.run_test(size=(100, 30)) as pilot:
         await pilot.pause()
-        await app.push_screen(ResumeConversationsScreen(_PROJECT, "claude", _conversation_page()))
+        await app.push_screen(ProjectSessionsScreen(_PROJECT))
+        await app.workers.wait_for_complete()
         await settle(app, pilot)
         await app.screen.choose(str(_conversation().summary.reference))
         assert app._leaving, "the resume did not reach `_leave`"
@@ -545,9 +550,10 @@ async def test_two_queued_enters_on_a_failed_resume_start_exactly_one_session() 
     app = RemoteAgentsTui(_context(launcher, conversations=_Resolving()))
     async with app.run_test(size=(100, 30)) as pilot:
         await pilot.pause()
-        await app.push_screen(ResumeConversationsScreen(_PROJECT, "claude", _conversation_page()))
+        await app.push_screen(ProjectSessionsScreen(_PROJECT))
+        await app.workers.wait_for_complete()
         await settle(app, pilot)
-        assert position(app) == "RESUME_CONVERSATIONS", f"the push landed on {position(app)}"
+        assert position(app) == "PROJECT_SESSIONS", f"the push landed on {position(app)}"
 
         _queue_two(app, str(_conversation().summary.reference))
         await pilot.pause()
@@ -575,7 +581,8 @@ async def test_a_resume_refused_for_a_remote_control_change_says_so() -> None:
     app = RemoteAgentsTui(_context(launcher, conversations=_Resolving()))
     async with app.run_test(size=(100, 30)) as pilot:
         await pilot.pause()
-        await app.push_screen(ResumeConversationsScreen(_PROJECT, "claude", _conversation_page()))
+        await app.push_screen(ProjectSessionsScreen(_PROJECT))
+        await app.workers.wait_for_complete()
         await settle(app, pilot)
         screen = app.screen
         choices = screen.query_one("#choices", OptionList)

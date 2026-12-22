@@ -31,14 +31,12 @@ from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
 def _sessions(
     conversations: GrokConversations,
-    project_paths: Mapping[ProjectId, Path],  # noqa: ARG001
-    worktree_folders: ProjectWorktreeFolders | None = None,  # noqa: ARG001,
+    project_paths: Mapping[ProjectId, Path],
+    worktree_folders: ProjectWorktreeFolders | None = None,
     *,
-    version: str | None = None,
+    version: str | None = None,  # noqa: ARG001 -- one factory shape for every provider
 ) -> CursorSessionCatalogue:
-    # The catalogue is workspace-blind; the parameters keep the factory contract one shape for
-    # every provider. Grok's own session record answers the resume question.
-    return CursorSessionCatalogue(conversations)
+    return CursorSessionCatalogue(conversations, project_paths, worktree_folders=worktree_folders)
 
 
 def _usage(

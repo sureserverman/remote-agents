@@ -12,6 +12,12 @@
 # removed. Where there is no `setsid` (macOS), an outright kill of the whole process group is the
 # one end that leaves them. What the panes started and detached is not followed.
 #
+# remote-agents itself, started in the drill, does not act on this server. It acts on
+# `-L remote-agents`, the owner's, with the database of its HOME. Give such a drill a scratch HOME
+# and a scratch TMUX_TMPDIR, both: with one of them it pairs the owner's sessions with an empty
+# database, or their database with an empty server. The sessions it starts are then on
+# "$TMUX_TMPDIR/tmux-<uid>/remote-agents", which the drill ends itself.
+#
 # TMUX and REMOTE_AGENTS_SESSION_ID are cleared: started from a managed pane, a drill would
 # otherwise speak for that pane's session on the owner's console.
 # shellcheck disable=SC2329  # the functions run from traps and in the watcher
@@ -95,7 +101,10 @@ trap 'exit 143' TERM
 export RA_DRILL_SOCKET=$socket
 tmux -L "$socket" -f /dev/null new-session -d -s drill -x 200 -y 50 9>&- || exit 1
 # A background command starts deaf to an interrupt, with everything below it, unless told not to.
-(trap - INT QUIT; exec "$@") <&0 9>&- &
+# Not with `trap`: macOS's bash 3.2 cannot undo there what it was started with.
+# shellcheck disable=SC2016  # perl's own variables
+hearing='$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec {$ARGV[0]} @ARGV or print STDERR "$ARGV[0]: $!\n"; exit 127'
+(exec perl -e "$hearing" -- "$@") <&0 9>&- &
 command_pid=$!
 echo "$command_pid" >&9
 wait "$command_pid"

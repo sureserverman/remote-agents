@@ -247,8 +247,8 @@ async def test_settings_tab_and_command_open_the_same_screen_and_keep_one_anchor
     assert "Settings" in anchor.text
     await boundary.settings_command(chat.message_update("/settings"), None)
     assert chat.content_messages == [anchor] and anchor.text == root
-    await boundary.text(chat.message_update("Launch"), None)
-    assert "Launch" in anchor.text
+    await boundary.text(chat.message_update("Projects"), None)
+    assert "Projects" in anchor.text
 
 
 async def test_the_owner_switches_resume_after_limit_off_and_back_on_through_the_chat(
@@ -354,8 +354,8 @@ async def test_settings_tab_rebinds_buttons_after_an_uneditable_anchor() -> None
     assert current.message_id != old.message_id
     assert "Settings" in current.text
     chat.bot.edit_error = None
-    await boundary.text(chat.message_update("Launch"), None)
-    assert "Launch" in current.text
+    await boundary.text(chat.message_update("Projects"), None)
+    assert "Projects" in current.text
 
 
 async def test_two_settings_survive_recomposition_and_a_bound_button_still_works(tmp_path):

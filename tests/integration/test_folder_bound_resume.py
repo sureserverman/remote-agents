@@ -265,7 +265,7 @@ async def test_both_resume_surfaces_offer_the_real_folder_catalogue(rig, surface
         from remote_agents.adapters.telegram.service import build_private_bot
 
         boundary = build_private_bot(7, 11, backend=backend)
-        reply = await boundary.launch_resume._resume_catalogue_reply(f"{PROJECT}|codex|1")
+        reply = await boundary.launch_resume._project_sessions_reply(str(PROJECT))
         boundary.callbacks.bind_pending(11, 100)
         offered = set()
         for row in reply.keyboard:
@@ -274,7 +274,7 @@ async def test_both_resume_surfaces_offer_the_real_folder_catalogue(rig, surface
                     button.callback_data, owner_id=7, chat_id=11, message_id=100
                 )
                 if state is not None and state.action == "resume.confirm":
-                    offered.add(state.entity_id)
+                    offered.add(state.entity_id.partition("|")[0])
     else:
         from textual.widgets import OptionList
 
@@ -290,11 +290,9 @@ async def test_both_resume_surfaces_offer_the_real_folder_catalogue(rig, surface
             )
         )
         async with app.run_test() as pilot:
-            await app.action_resume()
             await pilot.pause()
             await app.screen.choose(str(PROJECT))
-            await pilot.pause()
-            await app.screen.choose("codex")
+            await app.workers.wait_for_complete()
             await pilot.pause()
             offered = {
                 option.id

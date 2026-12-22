@@ -89,12 +89,14 @@ def test_both_surfaces_render_an_age_through_the_same_function() -> None:
     and the bot's row *is* that builder. The claim in the name is if anything stronger than
     before — the two surfaces no longer merely call one function, one of them has no
     age-rendering code left to diverge.
+
+    The local surface's own pin went the same way: only its old conversation rows used it. A
+    history row's age is `application/project_sessions.py`'s now, for both surfaces.
     """
     from remote_agents.adapters.telegram import service as telegram_service
-    from remote_agents.adapters.tui import model as tui_model
-    from remote_agents.application import session_views
+    from remote_agents.application import project_sessions, session_views
 
-    assert tui_model.age is age, "the feed renders ages on this surface and must share it"
+    assert project_sessions.age_short is age_short
     assert session_views.age is age
     assert telegram_service.session_row is session_views.session_row
 

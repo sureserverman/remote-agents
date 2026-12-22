@@ -1,6 +1,7 @@
-"""The launch wizard: pick a project, pick an agent, go.
+"""The launch wizard's ends: the project list, and the agent choice that launches.
 
-Two screens for two wizard positions. Each owns the rows it renders and what a row means when
+Between them stands the project's own screen (`project_sessions.py`), whose `New session` row
+opens the agent choice. Each owns the rows it renders and what a row means when
 it is chosen, so the position an event belongs to is decided by which screen is on top of the
 stack rather than by an `if` chain re-reading a field.
 
@@ -14,8 +15,8 @@ belong to that entry now.
 
 **Then the review step went, and losing the label is why it could.** That position existed to
 protect a typed label from an escape that would clear it. Without one it held two list
-selections, re-pickable in two keystrokes, and guarded nothing at all — while the resume flow,
-which commits to the same kind of act, had no equivalent position. DEC-033 says a step the
+selections, re-pickable in two keystrokes, and guarded nothing at all — while a resume, which
+commits to the same kind of act, had no equivalent position. DEC-033 says a step the
 other surface does not have is a step to remove. `ProfilesScreen` inherited what actually
 belonged to the *act* rather than to the position: the sentence naming the consequence, the
 resting cursor that stops a repeated keypress committing, and the failure handling.
@@ -27,7 +28,7 @@ remaining subclass of `GatheredSelectionScreen` — the class stays because the 
 it needs it, not because two screens once shared it.
 
 **One back-path shortcut is deliberately gone**, and this is where the pair that `project.py`
-and `resume.py` both refer back to was removed. Back at the review used to jump straight to the
+refers back to was removed. Back at the review used to jump straight to the
 agent list; on a real stack it is one level. Its sibling — Escape at the label jumping past the
 agent choice to the project list — left with the label screen itself rather than being fixed.
 Both subjects have now outlived the positions they were about, which is why this paragraph
@@ -47,7 +48,7 @@ from textual.timer import Timer
 from textual.widgets import Input, OptionList
 from textual.widgets.option_list import OptionDoesNotExist
 
-from remote_agents.adapters.tui.model import _BACK, LaunchSelection
+from remote_agents.adapters.tui.model import _BACK
 from remote_agents.adapters.tui.preferences import (
     ALPHABETICAL,
     PROJECT_ORDER_LABELS,
@@ -461,18 +462,6 @@ class ProjectsScreen(ChoiceScreen):
             choices.highlighted = 0
             choices.focus()
 
-    async def choose(self, key: str) -> None:
-        project = next((item for item in self.tui.catalogue if item.opaque_id == key), None)
-        if project is None:
-            self.announce(
-                "That project is no longer available. Refresh and try again.", severity="warning"
-            )
-            return
-        # A fresh selection rather than a patched one: choosing a project restarts the
-        # wizard, so an agent left over from an abandoned pass must not survive it.
-        self.tui.selection = replace(LaunchSelection(), project=project)
-        await self.advance_to(ProfilesScreen())
-
 
 class ProfilesScreen(ChoiceScreen):
     """The curated agents, each named with the reason it cannot be launched here.
@@ -480,8 +469,8 @@ class ProfilesScreen(ChoiceScreen):
     **This is the launch flow's commit position**, and it became one when the review step
     between it and the launch was removed. That step guarded nothing: DEC-033 removed the
     label that gave it a reason to exist, and what was left was two list selections that
-    escape gives back in two keystrokes. The resume flow has no equivalent position — the
-    conversation list *is* its commit — which is the asymmetry DEC-033 says to resolve by
+    escape gives back in two keystrokes. A resume has no equivalent position — choosing
+    the conversation *is* its commit — which is the asymmetry DEC-033 says to resolve by
     removing the step the other surface does not have.
 
     Two things followed the act onto this screen rather than dying with the position that
@@ -522,18 +511,17 @@ class ProfilesScreen(ChoiceScreen):
     def crumb(self) -> str:
         """The project this wizard is launching into — unless the trail already names it.
 
-        The chooser now stands between the project list and this screen, and its crumb is
-        the project; repeating it here would make the trail say the same thing twice in a
+        The project's sessions stand between the project list and this screen, and their crumb
+        is the project; repeating it here would make the trail say the same thing twice in a
         row, which is the exact defect the label step's crumb was once removed for. So this
         yields the project only when nothing beneath it already did — which today means the
-        legacy path where this screen is pushed without a chooser (tests, and any future
-        direct entry).
+        path where this screen is pushed without them (tests, and any future direct entry).
         """
-        from remote_agents.adapters.tui.screens.dashboard import ProjectChooserScreen
+        from remote_agents.adapters.tui.screens.project_sessions import ProjectSessionsScreen
 
         stack = self.app.screen_stack
         index = stack.index(self) if self in stack else -1
-        if index >= 1 and isinstance(stack[index - 1], ProjectChooserScreen):
+        if index >= 1 and isinstance(stack[index - 1], ProjectSessionsScreen):
             return ""
         project = self.tui.selection.project
         return f"{project.area}/{project.name}" if project is not None else "Agent"
@@ -556,7 +544,7 @@ class ProfilesScreen(ChoiceScreen):
         """Draw the agents, resting the cursor on the row that commits nothing.
 
         **The resting row is the whole of DEC-007's mitigation at this position**, and it
-        arrived with the act. `ResumeConversationsScreen` went through the identical
+        arrived with the act. The old resume list went through the identical
         transformation when its own confirmation was removed, and its comment names the
         hazard in the words that apply here unchanged: two enters from the list before this
         one — one to arrive, one still queued — would otherwise start a session and exec this
@@ -594,6 +582,9 @@ class ProfilesScreen(ChoiceScreen):
                     + permission_label(self.tui.selection.permissions or self._permission_default),
                 ),
             )
+        if self.services.backend.schedules is not None and self.tui.selection.project is not None:
+            # Beside launching, not instead of it: the same agents, started later (DEC-114).
+            entries += (("schedule", "Schedule a session"),)
         self.show_choices(
             entries,
             highlight=len(entries) if resting else None,
@@ -661,6 +652,12 @@ class ProfilesScreen(ChoiceScreen):
                 self.tui.selection = replace(self.tui.selection, permissions=value)
 
             await self.advance_to(PermissionsScreen(current, save, allow_inherit=True))
+            return
+        if key == "schedule":
+            from remote_agents.adapters.tui.screens.schedule import ScheduleScreen
+
+            if self.tui.selection.project is not None:
+                await self.advance_to(ScheduleScreen(self.tui.selection.project))
             return
         profile = next((item for item in self.services.profiles if item.profile_id == key), None)
         if profile is None or not profile.available:

@@ -5,13 +5,13 @@
 was a plain attribute — so the migration converted "renders an ambiguous list" into "raises
 uncaught inside `_fill`".
 
-The exposure is not hypothetical at one call site: `ResumeConversationsScreen` keys its rows
+The exposure is not hypothetical at one call site: `ProjectSessionsScreen` keys its history
 on `ConversationReference`s that the agent adapters derive from on-disk provider state, and
-its `try/except` wraps the catalogue await, not the `_fill` beneath it. A provider reporting
+its `try/except` wraps the read, not the `_fill` beneath it. A provider reporting
 the same conversation twice on one page would have crashed the screen.
 
 These test `_fill`, not that one screen, because `_fill` is where the guard lives and the
-choke point every row set passes through. A test written against the resume screen alone
+choke point every row set passes through. A test written against that screen alone
 would pass just as well with the guard moved somewhere a future screen could forget it.
 """
 
@@ -31,7 +31,7 @@ async def test_a_repeated_key_renders_one_row_instead_of_raising() -> None:
     async with app.run_test(size=(100, 30)) as pilot:
         await settle(app, pilot)
         # Two rows claiming the same key, which is what a provider reporting one conversation
-        # twice produces after `ResumeConversationsScreen` maps it to `str(item.reference)`.
+        # twice produces after `ProjectSessionsScreen` maps it to `str(item.reference)`.
         app.screen.show_choices((("same", "First"), ("same", "Second"), ("other", "Third")))
         await pilot.pause()
         choices = app.screen.query_one("#choices", OptionList)

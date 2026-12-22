@@ -1613,7 +1613,7 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         if self.waiting:
             read = self.services.waiting_reason
             if read is not None and await read(SessionId.parse(key)):
-                await self.tui._open_or_leave(key)
+                await self.tui.open_session(key)
                 if self.services.console_focus_session is not None:
                     await self.services.console_focus_session(SessionId.parse(key))
             else:
@@ -1724,7 +1724,7 @@ class SessionsPaneScreen(SessionListingScreen):
         if key == _BACK:
             await self.tui.go_back()
             return
-        await self.tui._open_or_leave(key)
+        await self.tui.open_session(key)
 
     async def populate(self) -> None:
         await super().populate()

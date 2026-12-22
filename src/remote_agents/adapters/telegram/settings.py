@@ -705,8 +705,7 @@ class SettingsScreens(ScreenActions):
             return self._message(f"Launch permissions could not be read: {escape(str(error))}")
         back_action = {
             "settings": "settings.open",
-            "launch": "launch.project",
-            "resume": "resume.page",
+            "launch": "launch.agents",
         }[flow]
         choices = tuple(
             (

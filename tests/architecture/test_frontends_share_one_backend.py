@@ -107,7 +107,13 @@ _ADAPTERS = _SOURCE / "adapters"
 _APPLICATION = _SOURCE / "application"
 
 #: The modules whose public names both surfaces ask rather than restate.
-_SHARED_USE_CASE_MODULES = ("stops.py", "session_actions.py", "resume_flow.py")
+_SHARED_USE_CASE_MODULES = (
+    "stops.py",
+    "session_actions.py",
+    "session_form.py",
+    "project_sessions.py",
+    "resume_flow.py",
+)
 
 #: Commands that destroy or end a session. Named here rather than derived, because the rule
 #: is about *these* — the destructive ones — not about every command in the vocabulary.
@@ -580,8 +586,10 @@ def test_the_backend_capability_set_is_read_from_the_dataclass() -> None:
     # Thirty-three since `registry_error` joined them (backlog-sweep Sub-plan 1, Stage 3 gate):
     # both project lists say the registry could not be read rather than drawing an empty list,
     # and a host that wires no catalogue provider leaves it `None`, read as a field, never probed.
-    assert len(fields) == 33, (
-        f"`Backend` now declares {len(fields)} fields, not 33. That is fine — but it widens "
+    # Thirty-four since `conversation_of` joined them (project-first Sub-plan 4, Task 1.4): a
+    # project's history leaves out the conversations its open sessions are in.
+    assert len(fields) == 34, (
+        f"`Backend` now declares {len(fields)} fields, not 34. That is fine — but it widens "
         "what Rule 2 forbids probing for, so confirm the new field is a capability an adapter "
         "should read as a declared field rather than discover."
     )
@@ -660,8 +668,13 @@ def test_the_shared_use_case_set_is_read_from_its_modules() -> None:
     # outlives the session did not confirm that its turn stopped.
     # 31 -> 32 on 2026-12-18: `session_actions.remote_control_result`, what one press on the
     # pane toggle says it found and did, now that no question names the direction (DEC-169).
-    assert len(names) == 32, (
-        f"the shared use-case modules now define {len(names)} public names, not 32. Adding one "
+    # 32 -> 31 on 2026-12-22: `resume_flow.resume_capable_profiles` went with the terminal's
+    # Resume agent list, its one caller; a project's history asks every agent at once.
+    # 31 -> 30 the same day: `resume_flow.resume_capable` went with the phone's.
+    # 30 -> 39 the same day: `project_sessions.py`'s five and `session_form.py`'s four. The
+    # architecture page listed both modules as covered here while the tuple above did not.
+    assert len(names) == 39, (
+        f"the shared use-case modules now define {len(names)} public names, not 39. Adding one "
         "is ordinary; this assertion exists so that adding one is *noticed*, because every "
         "name here is a name no adapter may define."
     )

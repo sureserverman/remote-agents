@@ -143,7 +143,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
     "cursor-agent": {
         "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),
         "permission_presets": (UNSUPPORTED, "no curated permission preset mapping"),
-        "sessions": (SUPPORTED, "constant catalogue; workspace-blind by design"),
+        "sessions": (SUPPORTED, "Grok's own session records, `meta.json` only, 2.0.25, 2026-12-22"),
         "usage": (SUPPORTED, "no session figures (DEC-061); the account behind its limits switch"),
         "hooks": (
             SUPPORTED,

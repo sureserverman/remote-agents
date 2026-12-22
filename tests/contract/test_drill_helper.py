@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from remote_agents.ports.tmux_server import hosting_socket
+
 _SCRIPTS = Path(__file__).resolve().parents[2] / "scripts" / "dev"
 
 pytestmark = pytest.mark.skipif(shutil.which("tmux") is None, reason="BLOCKED: no tmux")
@@ -193,6 +195,15 @@ def test_a_name_that_is_no_file_name_is_refused(name: str) -> None:
     )
     assert asked.returncode == 2
     assert "usage" in asked.stderr
+
+
+@pytest.mark.parametrize("path", ["scripts/dev/drill_tmux.sh", "docs/operator-runbook.md"])
+def test_a_drill_of_the_program_is_told_what_keeps_it_off_the_owners_server(path: str) -> None:
+    """A drill's server is not one the program takes for its own, so a `remote-agents` started
+    there acts on `-L remote-agents`. If that ever changes, these words are wrong."""
+    assert hosting_socket({"TMUX": "/tmp/tmux-1000/ra-drill-1-console,1,0"}) is None
+    text = (Path(__file__).resolve().parents[2] / path).read_text("utf-8")
+    assert "a scratch `TMUX_TMPDIR`" in text or "a scratch TMUX_TMPDIR" in text
 
 
 @pytest.mark.skipif(not Path("/proc").is_dir(), reason="the reaper reads /proc")

@@ -240,7 +240,7 @@ async def test_every_handler_the_owner_can_reach_is_registered(
     await run_private_bot(SECRETS, _boundary(harness.log))
 
     handlers = harness.application.handlers
-    assert len(handlers) == 11, f"expected 11 handlers, found {len(handlers)}"
+    assert len(handlers) == 12, f"expected 12 handlers, found {len(handlers)}"
 
     commands = {
         next(iter(handler.commands)): handler.callback
@@ -252,6 +252,7 @@ async def test_every_handler_the_owner_can_reach_is_registered(
     # than silence.
     assert set(commands) == {
         "start",
+        "projects",
         "launch",
         "resume",
         "sessions",
@@ -287,6 +288,7 @@ async def test_each_command_routes_to_its_own_boundary_method(
     }
     assert routes == {
         "start": boundary.start,
+        "projects": boundary.projects_command,
         "launch": boundary.launch_command,
         "resume": boundary.resume_command,
         "sessions": boundary.sessions_command,
@@ -453,7 +455,7 @@ async def test_the_published_menu_is_the_one_this_composition_can_actually_serve
 
     `owner_commands` decides which entries a composition may publish, and this is the only
     place that decision reaches Telegram. Passing the module constant instead would compile,
-    run, and publish four commands on a host that can serve five -- which is invisible
+    run, and publish the shorter menu on a host that can serve more -- which is invisible
     everywhere except on the owner's phone.
     """
     from backends import FakeHostRemoteControl
@@ -466,8 +468,7 @@ async def test_the_published_menu_is_the_one_this_composition_can_actually_serve
     await run_private_bot(SECRETS, _boundary(bare.log))
 
     assert [command.command for command in wired.bot.commands_set] == [
-        "launch",
-        "resume",
+        "projects",
         "sessions",
         "limits",
         "settings",
@@ -544,7 +545,7 @@ async def test_the_default_boundary_is_a_wired_one(monkeypatch: pytest.MonkeyPat
 
     await run_private_bot(SECRETS)
 
-    assert harness.log.count("add_handler") == 11, "the default path wired no handlers"
+    assert harness.log.count("add_handler") == 12, "the default path wired no handlers"
     assert harness.log[-1] == "shutdown", "the default path did not complete"
     assert "initialize" in harness.log
 
@@ -611,7 +612,7 @@ async def test_registered_handlers_reach_all_tabs_and_write_recovery_once(monkey
             }
 
         text = next(h for h in handlers if type(h) is MessageHandler)
-        for tab in ("Limits", "Launch", "Resume", "Settings"):
+        for tab in ("Limits", "Projects", "Settings"):
             await text.callback(chat.message_update(tab), None)
             assert tab in anchor.text
         await presses.callback(chat.press(buttons()["Recovery"]), None)

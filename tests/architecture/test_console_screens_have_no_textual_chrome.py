@@ -43,14 +43,11 @@ from remote_agents.adapters.tui.screens import (
     LimitsPaneScreen,
     NameScreen,
     ProfilesScreen,
-    ProjectChooserScreen,
     ProjectReviewScreen,
+    ProjectSessionsScreen,
     ProjectsPaneScreen,
     QueueReplaceScreen,
     RenameScreen,
-    ResumeConversationsScreen,
-    ResumeProfilesScreen,
-    ResumeProjectsScreen,
     SessionDetailScreen,
     SessionFormScreen,
     SessionsPaneScreen,
@@ -82,11 +79,9 @@ from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.session_queue import QueueEntry
 from remote_agents.domain.conversations import (
-    ConversationCataloguePage,
     ConversationReference,
     ConversationState,
     ConversationSummary,
-    ProfileResumeCapability,
 )
 from remote_agents.domain.models import (
     ProfileId,
@@ -190,20 +185,13 @@ def _context(*, console_hosted: bool) -> TuiContext:
     )
 
 
-_CAPABLE = (
-    ProfileResumeCapability(
-        ProfileId("claude"), catalogue_available=True, selected_resume_available=True
-    ),
-)
-_PAGE = ConversationCataloguePage((_summary(),), 1, 1)
-
 #: Every screen, by how it is put on the stack. `None` is the app's own resting position.
 _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
     DashboardScreen: None,
     ProjectsScreen: ProjectsScreen,
     ProfilesScreen: ProfilesScreen,
     LaunchModeScreen: LaunchModeScreen,
-    ProjectChooserScreen: lambda: ProjectChooserScreen(_PROJECT),
+    ProjectSessionsScreen: lambda: ProjectSessionsScreen(_PROJECT),
     ScheduleScreen: lambda: ScheduleScreen(_PROJECT, "claude"),
     SchedulesScreen: lambda: SchedulesScreen(_PROJECT),
     AreasScreen: AreasScreen,
@@ -222,9 +210,6 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
     SettingsScreen: SettingsScreen,
     NavigationPalette: NavigationPalette,
     PermissionsScreen: lambda: PermissionsScreen(PermissionPreset.APPROVE_FOR_ME, _save_permission),
-    ResumeProjectsScreen: ResumeProjectsScreen,
-    ResumeProfilesScreen: lambda: ResumeProfilesScreen(_PROJECT, _CAPABLE),
-    ResumeConversationsScreen: lambda: ResumeConversationsScreen(_PROJECT, "claude", _PAGE),
     ConfirmScreen: lambda: ConfirmScreen("Stop it?", "Stop"),
     ForceConfirmModal: lambda: ForceConfirmModal.for_record(_record()),
     HostRemoteControlDirectionModal: lambda: HostRemoteControlDirectionModal(

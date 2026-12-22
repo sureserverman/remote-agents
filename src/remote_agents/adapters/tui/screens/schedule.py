@@ -20,6 +20,7 @@ from textual.widgets import Input
 
 from remote_agents.adapters.tui.model import _BACK
 from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
+from remote_agents.adapters.tui.screens.launch import ProfilesScreen
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.schedule_book import ScheduleRefusal, ScheduleRefused
 from remote_agents.application.schedule_times import (
@@ -303,15 +304,20 @@ class ScheduleScreen(ChoiceScreen):
             return
         (line,) = schedule_lines((added,), (self.project,), book.zone, book.now())
         self.announce(f"Scheduled: {line.facts}", severity="information")
-        await self.tui.go_back()
+        tui = self.tui
+        await tui.go_back()
+        if isinstance(tui.screen, ProfilesScreen):
+            # The agent choice this was opened from is answered too. On to the project, which
+            # offers `All schedules`.
+            await tui.go_back()
 
 
 class SchedulesScreen(ChoiceScreen):
     """Every schedule on this host, as the bot lists them, each with pause or resume and
-    delete -- reached from a project's chooser, and listing them all, so one whose project
+    delete -- reached from a project's sessions, and listing them all, so one whose project
     has left the catalogue can still be paused or deleted here."""
 
-    empty_state = "No schedules yet. Choose Schedule a session on a project to make one."
+    empty_state = "No schedules yet. A project's New session offers Schedule a session."
     position = "SCHEDULES"
     status = "Choose a schedule to pause, resume or delete it."
     can_refresh = True

@@ -43,7 +43,11 @@ from remote_agents.adapters.telegram.inspection import inspect_capture
 from remote_agents.adapters.telegram.labels import _MESSAGE_EMOJI
 from remote_agents.adapters.telegram.labels import action_button_label as action_button_label
 from remote_agents.adapters.telegram.labels import unmarked as unmarked
-from remote_agents.adapters.telegram.launch_resume import LaunchResumeScreens
+from remote_agents.adapters.telegram.launch_resume import (
+    LaunchResumeScreens,
+    ProjectListPlace,
+    as_drawn_now,
+)
 from remote_agents.adapters.telegram.limit_reset_notifications import (
     LimitResetNotifier,
 )
@@ -168,8 +172,7 @@ _BOT_DESCRIPTION = "Private control for curated local agent sessions."
 _BOT_SHORT_DESCRIPTION = "Private local agent-session control"
 _LOG = logging.getLogger(__name__)
 _OWNER_COMMANDS = (
-    BotCommand("launch", "Launch a curated agent"),
-    BotCommand("resume", "Resume a saved conversation"),
+    BotCommand("projects", "Open a project and its sessions"),
     BotCommand("sessions", "View managed sessions"),
     BotCommand("limits", "View account usage and banked resets"),
     BotCommand("settings", "Configure this machine and future sessions"),
@@ -183,10 +186,8 @@ The description is the shared title and not a literal, for the reason the direct
 are shared: an owner who already knows the pane toggle would read a bare "Remote Control" as
 that one, and the two must not be able to drift apart in this file (DEC-007).
 
-Conditional because `/resume`'s asymmetry does not apply. Resume is listed on every host and
-answers "unavailable" where it is not wired, which is a sentence rather than a dead end; this
-one is offered only where a provider declared the capability, because a host with no `codex`
-has no relay to enrol with, and an entry whose only possible answer is no is worse than none.
+Offered only where a provider declared the capability, because a host with no `codex` has no
+relay to enrol with, and an entry whose only possible answer is no is worse than none.
 """
 
 
@@ -198,6 +199,7 @@ def owner_commands(backend: Backend) -> tuple[BotCommand, ...]:
 
 
 _GUIDED_TEXT_ENTRY = {
+    "projects.search": "Reply with a project name. Send Cancel or Back to leave this step.",
     "launch.search": "Reply with a project name. Send Cancel or Back to leave this step.",
     "resume.search": "Reply with a project name. Send Cancel or Back to leave this step.",
     "project.name": "Reply with the new project name. Send Cancel or Back to leave this step.",
@@ -225,9 +227,11 @@ _GUIDED_TEXT_ENTRY = {
 """What each typed step asks. Drawn in the live view: a typed step sends no message of its own,
 because Telegram keeps one reply markup per chat and any other one takes the navigation
 keyboard's place."""
-_SEARCH_ACTIONS = {"launch.search": "launch", "resume.search": "resume"}
+#: The last two are what a search opened before 0.90.0 is stored as.
+_SEARCH_ACTIONS = frozenset({"projects.search", "launch.search", "resume.search"})
 _TEXT_ENTRY_ACTIONS = frozenset(
     {
+        "projects.search",
         "launch.search",
         "resume.search",
         "project.area",
@@ -245,6 +249,9 @@ _TEXT_ENTRY_ACTIONS = frozenset(
 #: Older standing trust questions share action names with the menu. Resolve their carrier
 #: against the durable trust question before adopting an otherwise unknown screen.
 _TRUST_MESSAGE_ACTIONS = frozenset({"session.trust", "session.decline", "session.detail"})
+
+#: The actions that draw a project's screen.
+_PROJECT_READS = frozenset({"projects.show", "projects.older", "projects.newer"})
 
 _PENDING_NOTICES = {
     "graceful": "Stopping the session — waiting for the agent to exit…",
@@ -280,10 +287,12 @@ _PENDING_NOTICES = {
     "host.remote.set": "Changing this machine's Remote Control — waiting for the daemon…",
     # The same press from a button an older bot drew under its question (DEC-169).
     "host.remote.confirm": "Changing this machine's Remote Control — waiting for the daemon…",
+    # A project's screen asks every agent for its sessions and waits up to five seconds for one.
+    **dict.fromkeys(_PROJECT_READS, "Reading the project's sessions…"),
 }
 """The actions that make the owner wait, and what to show them while they do.
 
-Each of these reaches a terminal and then polls it: a launch waits for its profile's
+All but a project's screen reach a terminal and then poll it: a launch waits for its profile's
 readiness marker, a graceful stop waits for the pane to exit, and both are bounded by the
 same startup timeout — twenty seconds in the deployed composition. Everything absent from
 this table answers from the store or from one tmux call, fast enough that a notice would
@@ -510,6 +519,7 @@ class PrivateBotBoundary:
     #: about no session and so has nothing to stay on screen for.
     _pairing_message: int | None = None
     _project_views: dict[str, tuple[CatalogProject, ...]] = field(default_factory=dict)
+    _project_place: ProjectListPlace = field(default_factory=ProjectListPlace)
     _catalogue_gap_read_at: float | None = None
     """When this process last re-read the catalogue because a session named an unknown project.
 
@@ -628,14 +638,14 @@ class PrivateBotBoundary:
         The read itself, and the ranking it applies, are `_reread_catalogue`'s — this is that
         read plus the one thing only a picker-open wants, below.
 
-        Called when a picker **opens** — `launch.open`, `resume.open`, `/launch` — and not on
-        a timer. `self.catalogue` is read by those two screens and by search, so re-reading it
+        Called when the list of projects **opens** — `projects.open`, `/projects` — and not on
+        a timer. `self.catalogue` is read by that screen and by search, so re-reading it
         where it is about to be rendered makes it fresh exactly when that matters, at a moment
         the owner is already waiting for a screen to draw. Before this it was refreshed only by
         `nav.refresh` and by the end of project creation, which left one real gap: a project
         created outside the bot stayed invisible until the owner thought to press Refresh.
 
-        Deliberately not called from `launch.page` or `resume.page`. Paging must not re-read —
+        Deliberately not called from `projects.page`. Paging must not re-read —
         this clears `_project_views` and re-ranks, so a refresh under a thumb would reshuffle
         the list being paged through. Opening is the boundary where a new order is expected.
         """
@@ -646,7 +656,7 @@ class PrivateBotBoundary:
         # the harm; `_close_catalogue_gap` re-reads on a path that is not a picker at all, and
         # would do exactly that harm if it cleared these too. A remembered view is a snapshot
         # of a message already sent, and a row in one that has since left the catalogue is
-        # caught where it is pressed -- `_resume_profiles_reply` checks membership before it
+        # caught where it is pressed -- `project_sessions` checks membership before it
         # offers anything.
         self._project_views.clear()
 
@@ -656,11 +666,10 @@ class PrivateBotBoundary:
         The registry read and development-root walk run on a thread, so refreshing never
         stalls unrelated Telegram interactions or tmux polling.
 
-        The recency ranking is applied **here**, once, rather than in either picker. Launch,
-        Resume and search all render `self.catalogue` -- the two pickers share
-        `_projects_reply` and search filters the same tuple -- so ordering it at the source
-        reaches all three without a ranking call per rendered row, and without either picker
-        knowing that a ranking exists. It is also why a session launched during the run
+        The recency ranking is applied **here**, once, rather than in the picker. The list
+        and its search both render `self.catalogue`, so ordering it at the source reaches both
+        without a ranking call per rendered row, and without the picker knowing that a ranking
+        exists. It is also why a session launched during the run
         changes the next render's order: the usage read happens on the refresh that follows it.
 
         Separated from `refresh_catalogue` so that the two things that want a fresh catalogue
@@ -682,10 +691,10 @@ class PrivateBotBoundary:
         """Re-read the catalogue when a session names a project this snapshot never had.
 
         **The same hole the console's sessions pane had, one surface over.** `self.catalogue`
-        is refreshed when a *picker* opens -- `launch.open`, `resume.open`, `/launch` -- and
+        is refreshed when the *list of projects* opens -- `projects.open`, `/projects` -- and
         the sessions list is not a picker. So a project registered while this service was
         running, whose sessions were launched from the local surface, rendered in Telegram as
-        the raw 24-character opaque id until the owner happened to open Launch. Milder than
+        the raw 24-character opaque id until the owner happened to open Projects. Milder than
         the pane's version, which could never recover at all, and the same defect.
 
         The gap test and the retry bound are `application/session_views`', shared with the
@@ -759,9 +768,7 @@ class PrivateBotBoundary:
         it, and a second check here would be a branch no test could ever reach.
         """
         bot = message.get_bot()
-        await self.view.ensure_keyboard(
-            bot, can_resume=self.backend.conversations is not None, restore=restore
-        )
+        await self.view.ensure_keyboard(bot, restore=restore)
         await self.view.render(bot, arguments, screen=self._take_drawing_screen())
         await self._release_attachment(bot, None)
         await self._release_pairing_code(bot)
@@ -811,17 +818,11 @@ class PrivateBotBoundary:
             if not projects:
                 await self._ask_again(bot, entry, message, "No projects found. Try another name.")
                 return
-            # The search returns to the flow it was opened from, so a project picked here
-            # resumes a conversation rather than silently starting a fresh session.
             await self._finish_entry(
                 bot,
                 entry,
                 message,
-                _reply_arguments(
-                    self.launch_resume._projects_reply(
-                        projects, view_id="search", flow=_SEARCH_ACTIONS[entry.action]
-                    )
-                ),
+                _reply_arguments(self.launch_resume._projects_reply(projects, view_id="search")),
             )
             return
         if entry.action == "project.name":
@@ -1005,9 +1006,6 @@ class PrivateBotBoundary:
             # `project.name` is what the *step* is called; `project.area` is the button that
             # opens it. Abandoning the name returns to the area picker that asked for it.
             return _reply_arguments(await self.launch_resume._project_areas_reply())
-        flow = _SEARCH_ACTIONS.get(entry.action, "launch")
-        if flow == "resume":
-            return _reply_arguments(self.launch_resume._resume_projects_reply())
         return _reply_arguments(self.launch_resume._projects_reply(self.catalogue, view_id="all"))
 
     async def _finish_entry(self, bot, entry: _TextEntry, message, arguments) -> None:
@@ -1105,11 +1103,14 @@ class PrivateBotBoundary:
         if entry.input_message_id:
             await self.view.discard(bot, entry.input_message_id)
 
+    async def projects_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await self._destination_command(update, "Projects")
+
     async def launch_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        await self._destination_command(update, "Launch")
+        await self._destination_command(update, "Projects")
 
     async def resume_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        await self._destination_command(update, "Resume")
+        await self._destination_command(update, "Projects")
 
     async def sessions_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await self._destination_command(update, "Sessions")
@@ -1180,6 +1181,8 @@ class PrivateBotBoundary:
             self._message,
             self._callback,
             _project_views=self._project_views,
+            _project_place=self._project_place,
+            glyphs=self.glyphs,
             get_catalogue=lambda: self.catalogue,
             profiles=self.profiles,
             project_page_size=self.project_page_size,
@@ -1235,10 +1238,9 @@ class PrivateBotBoundary:
         lines = [
             "<b>Remote agents</b>",
             "",
-            "<b>Launch</b> (/launch) starts a curated agent in a project.",
+            "<b>Projects</b> (/projects) opens a project on its sessions. Start a new one there"
+            + (", or resume an earlier one." if self.backend.conversations is not None else "."),
         ]
-        if self.backend.conversations is not None:
-            lines.append("<b>Resume</b> (/resume) continues a saved conversation in a new session.")
         lines.append(
             "<b>Sessions</b> (/sessions) lists what is running. Open one to read its output, "
             "copy an attach command, rename it, or stop it. Fresh session replaces a running "
@@ -1247,7 +1249,7 @@ class PrivateBotBoundary:
         )
         lines.append("<b>Limits</b> (/limits) lists account usage and banked reset expiries.")
         if self.backend.projects is not None:
-            lines.append("<b>Add Project</b> registers a new project to launch into.")
+            lines.append("<b>Add Project</b>, under Projects, registers a new one.")
         if self.backend.host_remote_control is not None:
             lines.append(
                 f"<b>{escape(HOST_REMOTE_CONTROL_TITLE)}</b> (/remote) shows enrollment status "
@@ -1335,11 +1337,9 @@ class PrivateBotBoundary:
         # Set once, before any branch below draws: inspect, a text step, the pending screen
         # and `_reply_for` all render, and a flow set inside only one of them would leave the
         # bar unmarked on the others.
-        pending = self._pending_notice(state.action)
+        pending = self._pending_notice(state.action, state.entity_id)
         await query.answer(pending)
-        await self.view.ensure_keyboard(
-            query.get_bot(), can_resume=self.backend.conversations is not None
-        )
+        await self.view.ensure_keyboard(query.get_bot())
         try:
             # Whatever this press draws, it answers "is that session still on screen". Inside
             # the try, so an unexpected failure lands on the recovery screen below rather
@@ -1353,7 +1353,7 @@ class PrivateBotBoundary:
             if (
                 apart
                 or state.action.startswith("session.fresh")
-                or (state.action, state.entity_id) in DESTINATIONS.values()
+                or as_drawn_now(state.action, state.entity_id) in DESTINATIONS.values()
             ):
                 await self._suspend_entry(query.get_bot())
             elif state.action not in _TEXT_ENTRY_ACTIONS:
@@ -1440,6 +1440,16 @@ class PrivateBotBoundary:
             # The pending screen carries no buttons, so failing after it is drawn would
             # strand the owner on a dead message. Put them back on something they can act on.
             _LOG.exception("callback action failed while its pending notice was on screen")
+            if as_drawn_now(state.action, state.entity_id)[0] in _PROJECT_READS:
+                await self._render(
+                    query,
+                    _reply_arguments(
+                        self._message(
+                            "That project could not be read.", self.launch_resume._projects_button()
+                        )
+                    ),
+                )
+                return
             await self._render(
                 query,
                 _reply_arguments(
@@ -1478,8 +1488,6 @@ class PrivateBotBoundary:
     async def _reply_for(
         self, action: str, entity_id: str, *, token: str = "", message_id: int = 0
     ) -> dict[str, object]:
-        if action == "resume.open" and self.backend.conversations is None:
-            return _reply_arguments(self._message("Resume is unavailable."))
         if action.startswith("pair."):
             return await self.settings.reply_for(action, entity_id, token, message_id)
         if action == "limits.page":
@@ -1495,7 +1503,7 @@ class PrivateBotBoundary:
         flow = _flow_of(action)
         if flow == "sessions":
             return await self.sessions.reply_for(action, entity_id, token, message_id)
-        if flow in {"resume", "launch"}:
+        if flow == "projects":
             return await self.launch_resume.reply_for(action, entity_id, token, message_id)
         if flow == "settings":
             return await self.settings.reply_for(action, entity_id, token, message_id)
@@ -1658,7 +1666,7 @@ class PrivateBotBoundary:
             # that in the keyboard's place. The box goes; the step stays open. It keeps the
             # box's id, because a box Telegram has not deleted yet is what the answer quotes.
             self.anchors.enqueue_cleanup(self.owner_chat_id, entry.input_message_id, "input")
-        await self.view.ensure_keyboard(bot, can_resume=self.backend.conversations is not None)
+        await self.view.ensure_keyboard(bot)
 
     async def _redraw_trust_anchor(self, bot: Bot, message_id: int, revision: int) -> bool:
         if self._handling_press or self.flood.held():
@@ -2311,7 +2319,7 @@ class PrivateBotBoundary:
         await self._render(query, _reply_arguments(self._entry_screen(entry)))
         self._save_entry(entry)
 
-    def _pending_notice(self, action: str) -> str | None:
+    def _pending_notice(self, action: str, entity_id: str = "") -> str | None:
         """What to show while `action` runs, or None when it answers fast enough not to.
 
         A bare `force` is absent from the table on purpose: the first press only opens the
@@ -2319,7 +2327,7 @@ class PrivateBotBoundary:
         action. That used to be a lookup of remembered confirmation state; it is now readable
         from the action alone.
         """
-        return _PENDING_NOTICES.get(action)
+        return _PENDING_NOTICES.get(as_drawn_now(action, entity_id)[0])
 
     async def _records(self) -> tuple[SessionRecord, ...]:
         """The listable records, without the readiness pass.
@@ -2677,6 +2685,7 @@ async def run_private_bot(
     # Before any handler, so nothing registered below can raise into the poll loop unanswered.
     application.add_error_handler(boundary.on_error)
     application.add_handler(CommandHandler("start", boundary.start))
+    application.add_handler(CommandHandler("projects", boundary.projects_command))
     application.add_handler(CommandHandler("launch", boundary.launch_command))
     application.add_handler(CommandHandler("resume", boundary.resume_command))
     application.add_handler(CommandHandler("sessions", boundary.sessions_command))

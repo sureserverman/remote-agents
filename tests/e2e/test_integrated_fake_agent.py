@@ -218,7 +218,7 @@ async def test_instant_launch_reaches_ready_over_real_sqlite_and_tmux(tmp_path: 
     try:
         # The agent button's own token, minted by the screen that draws it and claimed by the
         # press — the mutation that used to sit on the review screen.
-        profiles = await boundary._reply_for("launch.project", project.opaque_id)
+        profiles = await boundary._reply_for("launch.agents", project.opaque_id)
         token = next(
             button.callback_data
             for row in profiles["reply_markup"].inline_keyboard

@@ -42,8 +42,35 @@ worker's block. v0.88.0:
 v0.85.0, v0.85.1 and v0.86.0 were cancelled the same way; their logs were not read.
 
 **Not measured:** the lookup itself, on a runner. The logs show only dots, and the owner's own Mac
-answers it in 0.02 s. The macOS job of the next tag, v0.89.0, is the test of this record: it
-should take about as long as v0.81.2's.
+answers it in 0.02 s. The macOS job of the next tag is the test of this record: it should take
+about as long as v0.81.2's.
+
+**v0.89.0 did not answer it.** Its macOS job (run 51043680794) was cancelled twice on 2026-12-22
+after 15 minutes in the queue, before any step ran: "The job was not acquired by Runner of type
+hosted even after multiple attempts", with a notice about macOS arm64 capacity. That is GitHub's
+queue, not this fault and not our 30-minute limit. The fix stays unmeasured on a runner until a
+macOS job of v0.89.0 or later runs its tests.
+
+**The third attempt answered it (2026-12-22).** The job ran its tests in 13.5 minutes, close to
+v0.81.2's 11.6, with no long silence. The cause above holds.
+
+It ended red all the same, on faults the 30-minute stop had hidden: 5 failed, 4 errors, 13087
+passed. All are in tests or in a development script, none in what is installed.
+
+| What failed on macOS | Why | Now |
+|---|---|---|
+| 4 teardowns in `test_context_window.py` | macOS refuses to shut down a listening socket | a last connection ends the wait |
+| `test_hooks.py`, an unknown provider | argparse there quotes the choices | quotes are left out of the comparison |
+| `test_drill_helper.py`, the interrupt | bash 3.2 cannot undo an ignored signal with `trap` | `drill_tmux.sh` undoes it through `perl` |
+| `test_screen_check.py`, a reused pid | `ps` gives start times in whole seconds | the test waits longer than one |
+| `test_socket_cleanup_runs_once.py` | it replaced the `ps` call its own subject makes there | the owner is asked before |
+| `test_tui_host_remote_control.py`, starting the shared service | **not known** | see below |
+
+The first five rows were seen fixed on the owner's Mac (macOS 27.2.1). The last one was a
+300-second time limit. A console test that fails with a dialog open could not close its app, so it
+hung and its own message was lost. `tests/unit/adapters/tui/conftest.py` answers the dialog first
+now, so the next failure is shown. What failed there first is unknown: the file passed on the
+owner's Mac, also with 24 workers.
 
 ## What was changed
 

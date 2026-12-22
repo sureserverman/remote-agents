@@ -37,13 +37,14 @@ surface's own, and so is the sentence shown over an emptied page.
 `test_a_page_filtered_empty_says_so_rather_than_inviting_a_choice` is the case that has
 actually failed on one side and passed on the other.
 
-**And one claim it can newly check**, added by that task: both surfaces ask the catalogue for
-the same page size. Asserted off the query each one *sends* rather than off the constant they
-both import, because importing the same name is not evidence that either passes it.
+**And one claim it can newly check**, added by that task: both surfaces show the same number of
+rows at first. Asserted off the query the bot *sends* and the rows the terminal *draws*, because
+importing the same constant is not evidence that either uses it.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from html import unescape
@@ -120,12 +121,20 @@ class _Conversations:
         return (ProfileResumeCapability(ProfileId("claude"), True, True),)
 
 
+class _NoSessions(SessionUseCaseDouble):
+    async def refresh_readiness(self):
+        return ()
+
+    async def list_sessions(self):
+        return ()
+
+
 async def _telegram_offers(summaries: tuple[ConversationSummary, ...]) -> set[str]:
     """The conversation references the bot renders as choosable rows."""
     boundary = build_private_bot(
         7, 11, backend=backend_for(catalogue=(_PROJECT,), conversations=_Conversations(summaries))
     )
-    reply = await boundary.launch_resume._resume_catalogue_reply(f"{_PROJECT_ID}|claude|1")
+    reply = await boundary.launch_resume._project_sessions_reply(_PROJECT_ID)
     # The tokens are minted unbound, exactly as a real render mints them; binding them to a
     # message is what a delivered screen does and what makes `resolve` answer.
     boundary.callbacks.bind_pending(11, 100)
@@ -139,7 +148,7 @@ async def _telegram_offers(summaries: tuple[ConversationSummary, ...]) -> set[st
             # review screen between them was removed. What this contract compares -- which
             # conversations each surface offers -- is unchanged.
             if state is not None and state.action == "resume.confirm":
-                offered.add(state.entity_id)
+                offered.add(state.entity_id.partition("|")[0])
     return offered
 
 
@@ -152,7 +161,7 @@ async def _tui_offers(summaries: tuple[ConversationSummary, ...]) -> set[str]:
     app = RemoteAgentsTui(
         TuiContext(
             backend=backend_for(
-                sessions=object(),  # type: ignore[arg-type]
+                sessions=_NoSessions(),
                 projects=object(),  # type: ignore[arg-type]
                 refresh_catalogue=lambda: (_PROJECT,),
                 conversations=_Conversations(summaries),  # type: ignore[arg-type]
@@ -163,11 +172,9 @@ async def _tui_offers(summaries: tuple[ConversationSummary, ...]) -> set[str]:
         )
     )
     async with app.run_test() as pilot:
-        await app.action_resume()
         await pilot.pause()
         await app.screen.choose(_PROJECT_ID)
-        await pilot.pause()
-        await app.screen.choose("claude")
+        await app.workers.wait_for_complete()
         await pilot.pause()
         rows = app.screen.query_one("#choices", OptionList)
         references = {str(summary.reference) for summary in summaries}
@@ -179,7 +186,7 @@ async def _telegram_said(summaries: tuple[ConversationSummary, ...]) -> str:
     boundary = build_private_bot(
         7, 11, backend=backend_for(catalogue=(_PROJECT,), conversations=_Conversations(summaries))
     )
-    reply = await boundary.launch_resume._resume_catalogue_reply(f"{_PROJECT_ID}|claude|1")
+    reply = await boundary.launch_resume._project_sessions_reply(_PROJECT_ID)
     return unescape(str(reply.text))
 
 
@@ -192,7 +199,7 @@ async def _tui_said(summaries: tuple[ConversationSummary, ...]) -> str:
     app = RemoteAgentsTui(
         TuiContext(
             backend=backend_for(
-                sessions=object(),  # type: ignore[arg-type]
+                sessions=_NoSessions(),
                 projects=object(),  # type: ignore[arg-type]
                 refresh_catalogue=lambda: (_PROJECT,),
                 conversations=_Conversations(summaries),  # type: ignore[arg-type]
@@ -203,13 +210,12 @@ async def _tui_said(summaries: tuple[ConversationSummary, ...]) -> str:
         )
     )
     async with app.run_test() as pilot:
-        await app.action_resume()
         await pilot.pause()
         await app.screen.choose(_PROJECT_ID)
+        await app.workers.wait_for_complete()
         await pilot.pause()
-        await app.screen.choose("claude")
-        await pilot.pause()
-        return str(app.screen.query_one("#status").content)
+        rows = app.screen.query_one("#choices", OptionList).options
+        return "\n".join(str(row.prompt) for row in rows)
 
 
 #: Each surface with the sentence it must actually produce for an emptied page. Spelled out
@@ -218,8 +224,8 @@ async def _tui_said(summaries: tuple[ConversationSummary, ...]) -> str:
 #: — `cannot` contains `no`. A test for a *message* has to name the message, or it is only
 #: testing that some text exists. Caught by the Stage 3 gate's Tier-2 re-review.
 SAYING_SURFACES = surface_pairs(
-    telegram=(_telegram_said, "this agent has no resumable conversation for this project."),
-    tui=(_tui_said, "no saved conversations for this agent and project."),
+    telegram=(_telegram_said, "no earlier sessions"),
+    tui=(_tui_said, "no earlier sessions"),
 )
 
 
@@ -368,65 +374,15 @@ def test_the_policy_is_what_both_surfaces_are_being_compared_against() -> None:
     assert resume_available(_summary(_FutureConversationState.ARCHIVED)) is False
 
 
-async def test_both_surfaces_ask_the_catalogue_for_the_same_page_size() -> None:
-    """A conversation's address is which page it is on, and two surfaces must agree on it.
-
-    The bot passed a bare positional `10` into `ConversationCatalogueQuery` and the local
-    surface passed its own `_RESUME_PAGE_SIZE = 10`, with nothing keeping the two numbers
-    equal. They are one constant now (`application/resume_flow.RESUME_PAGE_SIZE`), but a
-    shared constant is only worth what the call sites do with it — so this reads the
-    `page_size` off the query each surface actually sent, and compares the two before
-    comparing either to the constant.
-
-    Driven through the same journeys as the offer comparison above: the bot's catalogue reply,
-    and the local surface's flow as far as the conversation list, which is where its first
-    page is fetched.
+async def test_both_surfaces_show_the_shared_number_of_rows_at_first() -> None:
+    """The number is one constant (`application/resume_flow.RESUME_PAGE_SIZE`), but a shared
+    constant is only worth what the call sites do with it. So this counts the rows each drew.
     """
-    resumable = _summary(ConversationState.RESUMABLE)
-
-    telegram_port = _Conversations((resumable,))
-    boundary = build_private_bot(
-        7, 11, backend=backend_for(catalogue=(_PROJECT,), conversations=telegram_port)
-    )
-    await boundary.launch_resume._resume_catalogue_reply(f"{_PROJECT_ID}|claude|1")
-
-    from remote_agents.adapters.tui.app import RemoteAgentsTui
-    from remote_agents.adapters.tui.context import TuiContext
-    from remote_agents.application.profiles import ProfileAvailability
-
-    tui_port = _Conversations((resumable,))
-    app = RemoteAgentsTui(
-        TuiContext(
-            backend=backend_for(
-                sessions=object(),  # type: ignore[arg-type]
-                projects=object(),  # type: ignore[arg-type]
-                refresh_catalogue=lambda: (_PROJECT,),
-                conversations=tui_port,  # type: ignore[arg-type]
-                catalogue=(_PROJECT,),
-            ),
-            profiles=(ProfileAvailability("claude", True),),
-            attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
+    summaries = tuple(
+        replace(
+            _summary(ConversationState.RESUMABLE), reference=ConversationReference(f"c-{n:016d}")
         )
+        for n in range(RESUME_PAGE_SIZE + 5)
     )
-    async with app.run_test() as pilot:
-        await app.action_resume()
-        await pilot.pause()
-        await app.screen.choose(_PROJECT_ID)
-        await pilot.pause()
-        await app.screen.choose("claude")
-        await pilot.pause()
-
-    assert telegram_port.asked and tui_port.asked, (
-        "a surface never asked the catalogue at all, so this comparison sees nothing: "
-        f"telegram={telegram_port.asked!r} tui={tui_port.asked!r}"
-    )
-    asked = {
-        "telegram": [query.page_size for query in telegram_port.asked],
-        "tui": [query.page_size for query in tui_port.asked],
-    }
-    assert asked["telegram"] == asked["tui"], (
-        f"the surfaces paged the same catalogue differently: {asked}"
-    )
-    assert asked["tui"] == [RESUME_PAGE_SIZE], (
-        f"a surface chose a page size that is not the shared one ({RESUME_PAGE_SIZE}): {asked}"
-    )
+    assert len(await _telegram_offers(summaries)) == RESUME_PAGE_SIZE
+    assert len(await _tui_offers(summaries)) == RESUME_PAGE_SIZE

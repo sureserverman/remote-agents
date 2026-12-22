@@ -224,8 +224,8 @@ async def _walk_to_the_agent_list(app: RemoteAgentsTui, pilot) -> None:
     launch — so the third step blocked on the gate this file deliberately holds open, inside
     the walk, before `_issue` had created the task that releases it. Nothing timed out,
     because the `wait_for` guards below are wrapped around `_opened` and `issued`, and neither
-    had been reached. The same shape as `_walk_to_the_conversation_list` beside it, which the
-    resume flow arrived at when *its* confirmation was removed.
+    had been reached. The same shape as `_walk_to_the_project` beside it, which the
+    resume arrived at when *its* confirmation was removed.
     """
     await app.screen.choose("opaque-existing")
     await pilot.pause()
@@ -233,13 +233,10 @@ async def _walk_to_the_agent_list(app: RemoteAgentsTui, pilot) -> None:
     await pilot.pause()
 
 
-async def _walk_to_the_conversation_list(app: RemoteAgentsTui, pilot) -> None:
-    """Stop on the list: choosing a row there is the resume, not a step toward it."""
-    await app.action_resume()
-    await pilot.pause()
+async def _walk_to_the_project(app: RemoteAgentsTui, pilot) -> None:
+    """Stop on its sessions: choosing a history row there is the resume, not a step toward it."""
     await app.screen.choose("opaque-existing")
-    await pilot.pause()
-    await app.screen.choose("claude")
+    await app.workers.wait_for_complete()
     await pilot.pause()
 
 
@@ -256,7 +253,7 @@ async def _walk_to_new_project_review(app: RemoteAgentsTui, pilot) -> None:
 # it the rest of the way; `walk` leaves the surface on the position the command is issued from.
 _FLOWS = {
     "launch": (_walk_to_the_agent_list, "claude"),
-    "resume": (_walk_to_the_conversation_list, str(_REFERENCE)),
+    "resume": (_walk_to_the_project, str(_REFERENCE)),
     "project-create": (_walk_to_new_project_review, "create"),
     "stop": (None, "graceful"),
     "remote-control": (None, "remote-control"),

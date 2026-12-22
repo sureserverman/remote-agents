@@ -74,7 +74,7 @@ _SENTENCES = {
     ),
     ReconnectOutcome.FAILED: (
         "The agent was started again, but its pane did not become ready. The conversation is kept. "
-        "Refresh the session; if its pane is gone, resume the conversation from the resume list."
+        "Refresh the session; if its pane is gone, resume the conversation from its project."
     ),
 }
 

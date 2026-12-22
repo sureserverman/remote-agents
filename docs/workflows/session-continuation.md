@@ -7,8 +7,8 @@ qualification remains an independent final gate.
 ## WF-CONT-001 — Default and one-session override
 
 - **Entry:** Telegram Settings tab or `/settings` → Codex launch permissions → `SettingsScreens._settings_permissions_reply` and
-  launch/resume selectors in `adapters/telegram/launch_resume.py`; terminal Settings →
-  `SettingsScreen.choose_permissions`, `ProfilesScreen` and `ResumeConversationsScreen`.
+  the agent choice in `adapters/telegram/launch_resume.py`; terminal Settings →
+  `SettingsScreen.choose_permissions` and `ProfilesScreen`.
 - **Preconditions:** A descriptor declares the provider's permission capability; the persisted
   setting can be read. The four values are `approve_for_me`, `ask`, `full_access` and
   `provider_default`.
@@ -17,7 +17,8 @@ qualification remains an independent final gate.
   2. Settings presents all four shared labels and explanations. Saving uses
      `PermissionSettings.set` → `ConfigPermissionSetting` → the atomic config writer,
      serialized with cooperating writers; re-read the result. A refused save reports failure.
-  3. Launch/resume offers an optional picker without a new required confirmation step.
+  3. A launch offers an optional picker without a new required confirmation step. A project's
+     history offers none: a resume takes the current default (WF-CONT-002).
      Cancel leaves the flow unchanged; an explicit choice overrides only the next new process.
   4. Keep a terminal override on its flow object; keep a Telegram override in opaque durable
      callback state. Re-check provider capability before acting; stale/unavailable choices
@@ -202,7 +203,7 @@ qualification remains an independent final gate.
 
 ## WF-CONT-004 — Resume in the surviving recorded folder
 
-- **Entry:** Both Resume catalogues → `ConversationService`/`SessionFolders` and
+- **Entry:** A project's history on either surface → `ConversationService`/`SessionFolders` and
   `SessionService.resume`; service startup → `InterruptedResumePass`.
 - **Preconditions:** A provider-catalogued conversation or attributable interrupted
   session, a surviving unambiguous folder and the relevant provider capability.
@@ -213,7 +214,7 @@ qualification remains an independent final gate.
   2. Resolve the selected conversation to its exact project and folder. Revalidate the
      canonical registered-root snapshot and folder ownership. A removed worktree cannot be
      revived through an outside-folder row; root moves and symlink retargets refuse.
-  3. Resolve the preset using WF-CONT-002 (the current default unless the owner picks one).
+  3. Resolve the preset using WF-CONT-002 (the current default).
      Save the new session, immutable registered
      root, folder and preset atomically before its pane starts.
   4. If the conversation already has a managed session, verify pane liveness/preservation

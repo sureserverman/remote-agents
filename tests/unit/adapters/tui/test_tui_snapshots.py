@@ -48,21 +48,12 @@ rendered colour under two themes that genuinely differ and requires them to diff
 hex literal cannot satisfy.
 
 The two gaps that stood beside it are what the state axis below closed, and they are the
-reason BL-010 was worth paying for. **Severity is now captured:** measured across all 30
-committed baselines, four render an error status at `#b93c5b` (`AREAS_UNREADABLE`,
-`SESSIONS_STORE_FAILURE`, `RESUME_PROFILES_UNAVAILABLE`, `RESUME_PROFILES_UNLISTABLE`),
-twenty-four render the informational default (`#e0e0e0`) and the two modals dim theirs
-(`#646464`) — so deleting the `-error` rule now moves four files, where before it moved none.
-`$warning` still reaches no status row in any capture, because the only warning-severity
-feedback on these paths is a toast and `run_test` leaves notifications disabled. **And the
-empty renders are covered:** `SESSIONS_EMPTY` and `RESUME_PROFILES_NONE_CAPABLE` baseline the
-empty-state rows that `test_empty_states.py` used to assert alone.
-
-The last two of those four error baselines were added at the Stage 2 gate, not by BL-010, and
-they are the sharpest argument for the whole axis: both renders were **already wrong** — a
-status that pointed at the exit without naming what had failed, at no severity — and nothing
-caught it because neither had a baseline. The net's value is not that it saw them break; it is
-that having to look at a render is what showed they were broken already.
+reason BL-010 was worth paying for. **Severity is captured:** `AREAS_UNREADABLE`,
+`SESSIONS_STORE_FAILURE` and `PROJECT_SESSIONS_GONE` render an error status, so deleting the
+`-error` rule moves them. `$warning` still reaches no status row in any capture, because the
+only warning-severity feedback on these paths is a toast and `run_test` leaves notifications
+disabled. **And the empty renders are covered:** `SESSIONS_EMPTY` baselines the empty-state row
+that `test_empty_states.py` used to assert alone.
 5. **The input cursor.** A focused `Input` runs a 0.5s wall-clock blink timer
    (`textual/widgets/_input.py:723`), so a capture taken more than half a second after
    focus renders the cursor in the opposite state. `_assert_snapshot` sets `cursor_blink =
@@ -208,11 +199,11 @@ _POSITIONS = (
     # the baseline is a picture of the screen rather than of five rows saying "unavailable".
     "SETTINGS",
     "PERMISSIONS",
-    "PROJECT_CHOOSER",
+    "PROJECT_SESSIONS",
     "PROFILES",
     # Between the agent and its launch, only on contention (BL-116).
     "MODE",
-    # A project's schedules and the making of one (DEC-114), both reached from its chooser.
+    # A project's schedules and the making of one (DEC-114), both reached from its sessions.
     "SCHEDULE",
     "SCHEDULES",
     "AREAS",
@@ -227,9 +218,6 @@ _POSITIONS = (
     "RENAME",
     "FORCE_MODAL",
     "INSPECT",
-    "RESUME_PROJECTS",
-    "RESUME_PROFILES",
-    "RESUME_CONVERSATIONS",
 )
 
 _PROJECT = CatalogProject("opaque-existing", "existing", "infra", "Registered")
@@ -851,18 +839,21 @@ async def _drive(app: RemoteAgentsTui, pilot, step: str) -> asyncio.Task[None] |
             await pilot.pause()
         return None
     if step in {"SCHEDULE", "SCHEDULES"}:
-        # Through the chooser's own rows, as the launch flow is reached above.
+        # Through the project screen's own rows, as the launch flow is reached above.
         await app.screen.choose("opaque-existing")
         await pilot.pause()
+        if step == "SCHEDULE":
+            await app.screen.choose("launch")
+            await pilot.pause()
         await app.screen.choose("schedule" if step == "SCHEDULE" else "schedules")
         await pilot.pause()
         return None
-    if step in {"PROJECT_CHOOSER", "PROFILES", "MODE"}:
+    if step in {"PROJECT_SESSIONS", "PROFILES", "MODE"}:
         # Through the screens' own handlers, so the baseline captures what the navigation
         # actually builds rather than a screen assembled directly by the test.
         await app.screen.choose("opaque-existing")
         await pilot.pause()
-        if step == "PROJECT_CHOOSER":
+        if step == "PROJECT_SESSIONS":
             return None
         await app.screen.choose("launch")
         await pilot.pause()
@@ -918,17 +909,7 @@ async def _drive(app: RemoteAgentsTui, pilot, step: str) -> asyncio.Task[None] |
         if step == "INSPECT":
             await app.screen.show_inspect()
         return None
-    # The three resume positions, each one step further into the same flow. It was four: the
-    # confirmation that stood after the conversation list is gone, and choosing a row there is
-    # now the act rather than a step toward it — so this driver must stop at the list.
-    await app.action_resume()
-    if step == "RESUME_PROJECTS":
-        return None
-    await app.screen.choose("opaque-existing")
-    if step == "RESUME_PROFILES":
-        return None
-    await app.screen.choose("claude")
-    return None
+    raise AssertionError(f"nothing drives to {step}")
 
 
 # --------------------------------------------------------------------------------------
@@ -938,14 +919,14 @@ async def _drive(app: RemoteAgentsTui, pilot, step: str) -> asyncio.Task[None] |
 # `test_every_position_has_a_baseline` calls deliberate — a name outliving its screen has to
 # fail. The renders below are not screens: the empty list, the unreadable store, the refused
 # capture, a detail rendered for a state whose action rows differ. Every one of them shares a
-# position with a baseline already committed under that name — all fifteen, across the five
-# positions SESSIONS, SESSION_DETAIL, INSPECT, AREAS and RESUME_PROFILES — so adding them to
+# position with a baseline already committed under that name, across the positions
+# SESSIONS, SESSION_DETAIL, INSPECT, AREAS and PROJECT_SESSIONS — so adding them to
 # `_POSITIONS` would break that equality instead of closing a gap. Hence a second axis, with
 # `test_every_state_names_a_live_position` as its own tie back to the registry.
 #
-# What these fifteen cannot show, stated because a green run here otherwise reads as more than
+# What these cannot show, stated because a green run here otherwise reads as more than
 # it is: `run_test` leaves notifications disabled, so no toast reaches `export_screenshot`.
-# Three of the fifteen put their explanation partly in a toast (the store failure, the
+# Three of them put their explanation partly in a toast (the store failure, the
 # unreadable root, the attach hand-off), and what is baselined is the part the owner sees on
 # the screen itself — the status line, its severity, and the rows that survive. The toast
 # text is asserted by `announcements()` in the sibling behaviour tests, and that division is
@@ -962,48 +943,11 @@ def _capturing(text: str):
     return capture
 
 
-class _NoneCapable(_Conversations):
-    """A host where every installed agent answers "I cannot resume"."""
-
-    async def capabilities(self):
-        return (
-            ProfileResumeCapability(
-                ProfileId("claude"),
-                catalogue_available=False,
-                selected_resume_available=False,
-            ),
-        )
-
-
-class _UnavailableResume(_Conversations):
-    """The capability probe fails on the **re**-ask, which is the only path that reaches it.
-
-    Failing the first ask would be caught one screen earlier, by `ResumeProjectsScreen.choose`,
-    and would never leave the project list — so a fake that always raises does not drive this
-    render at all. `ResumeProfilesScreen.on_reveal` re-asks only on the way back from the
-    conversation list, and that is the branch being baselined.
-    """
-
-    def __init__(self) -> None:
-        self.asked = 0
-
-    async def capabilities(self):
-        self.asked += 1
-        if self.asked > 1:
-            raise RuntimeError("the agent could not be asked")
-        return await super().capabilities()
-
-
-class _UnlistableCatalogue(_Conversations):
-    """Every agent can resume, but the page read fails.
-
-    `fetch_page` reports onto the screen that asked, and the first page is asked for by the
-    profile choice — so this render only appears once a profile has been chosen, not on
-    arriving at the profile list.
-    """
+class _SilentAgent(_Conversations):
+    """One agent answers and another does not."""
 
     async def catalogue(self, query):
-        raise RuntimeError("the catalogue could not be read")
+        return replace(await super().catalogue(query), unanswered=(ProfileId("cursor-agent"),))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1086,24 +1030,13 @@ async def _to_areas(app: RemoteAgentsTui, _pilot) -> None:
     await app.show_areas()
 
 
-async def _to_resume_profiles(app: RemoteAgentsTui, pilot) -> None:
-    await app.action_resume()
-    await pilot.pause()
+def _without_projects(context: TuiContext) -> TuiContext:
+    return replace(context, backend=replace(context.backend, refresh_catalogue=lambda: ()))
+
+
+async def _to_the_project(app: RemoteAgentsTui, _pilot) -> None:
     await app.screen.choose("opaque-existing")
-
-
-async def _to_resume_profiles_after_choosing(app: RemoteAgentsTui, pilot) -> None:
-    """One step further than the profile list: the choice that asks for the first page."""
-    await _to_resume_profiles(app, pilot)
-    await pilot.pause()
-    await app.screen.choose("claude")
-
-
-async def _to_resume_profiles_revealed(app: RemoteAgentsTui, pilot) -> None:
-    """Back onto the profile list from the conversation list, which is what re-asks."""
-    await _to_resume_profiles_after_choosing(app, pilot)
-    await pilot.pause()
-    await app.action_back()
+    await app.workers.wait_for_complete()
 
 
 def _stale_claude_paced_codex_reader():
@@ -1370,27 +1303,18 @@ _STATES = (
         _to_areas,
     ),
     _State(
-        "RESUME_PROFILES_NONE_CAPABLE",
-        "RESUME_PROFILES",
-        lambda: _context(conversations=_NoneCapable()),
-        _to_resume_profiles,
+        "PROJECT_SESSIONS_UNANSWERED",
+        "PROJECT_SESSIONS",
+        lambda: _context(conversations=_SilentAgent()),
+        _to_the_project,
     ),
-    # The last two were added by the Stage 2 gate rather than by BL-010, and the reason is
-    # worth keeping: the evaluator found both of these renders already defective — a status
-    # that pointed at the exit without saying what had failed, at no severity — and the
-    # reason nothing had caught it is precisely that neither had a baseline. Fixing the
-    # defect without baselining it would have left the next one just as invisible.
+    # The project left the registry between the list and the press. An error status, so its
+    # severity is in the net.
     _State(
-        "RESUME_PROFILES_UNAVAILABLE",
-        "RESUME_PROFILES",
-        lambda: _context(conversations=_UnavailableResume()),
-        _to_resume_profiles_revealed,
-    ),
-    _State(
-        "RESUME_PROFILES_UNLISTABLE",
-        "RESUME_PROFILES",
-        lambda: _context(conversations=_UnlistableCatalogue()),
-        _to_resume_profiles_after_choosing,
+        "PROJECT_SESSIONS_GONE",
+        "PROJECT_SESSIONS",
+        lambda: _without_projects(_context()),
+        _to_the_project,
     ),
 )
 

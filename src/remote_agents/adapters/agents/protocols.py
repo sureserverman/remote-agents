@@ -98,11 +98,18 @@ class JsonRpcProcess:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        await self._request(
-            "initialize",
-            {"clientInfo": {"name": "remote-agents", "version": "0.2.1"}, "capabilities": {}},
-        )
-        await self._notify("initialized", {})
+        try:
+            await self._request(
+                "initialize",
+                {"clientInfo": {"name": "remote-agents", "version": "0.2.1"}, "capabilities": {}},
+            )
+            await self._notify("initialized", {})
+        except BaseException:
+            # A timeout, or a caller that gave up: a child kept here would answer every later
+            # request as not initialised, for as long as the service runs.
+            process, self._process = self._process, None
+            _kill(process)
+            raise
 
     async def _request(self, method: str, params: Mapping[str, object]) -> Mapping[str, object]:
         process = self._require_process()

@@ -28,7 +28,7 @@ otherwise carries force alone.
 | `claude` | `claude`, or `claude --remote-control ra-<uuid>` when the stored Remote Control default reads *on* | executable must be present; sign-in stays local; asks `Is this a project you created or one you trust?`, answered yes on the row `Yes, I trust this folder` | documented UUID filenames/project directories plus a bounded generated title or stored resume description; enabled when the catalogue is available | `Claude Code` on the screen | `/exit`, Enter |
 | `codex` | `codex`, with no added argument; a permission preset is applied after launch | executable must be present; sign-in stays local; asks `Trust this folder?`, answered yes on the row `Trust and continue` | feature-probed app-server `thread/list` with a bounded provider title or preview when supplied | `Codex` on the screen | `/exit`, Enter, Enter |
 | `opencode` | v1: `opencode`; v2: `opencode --session <id>` on OpenCode's shared service, or `opencode --server http://127.0.0.1:<port> --session <id>` on a private server when that service is turned off, or `opencode --standalone --session <id>` when no server can be used | executable must be present; sign-in stays local; raises no folder-trust dialog | bounded `session list --format json` in the registered project and worktree directories | `Ask anything` on the screen | Ctrl-C |
-| `cursor-agent` | `cursor-agent` | executable must be present; sign-in stays local; asks `Do you trust the contents of this directory?`, answered yes with the key `y` | disabled: `ls` is interactive and has no structured safe identifier catalogue. Grok Build's `sessions list` has no `--json` either, so no picker is offered. After a lost tmux server, a Grok session reopens with `--resume <uuid>` only when the alias runs Grok and Grok's `~/.grok/agent-host/sessions/<uuid>/meta.json` names exactly one folder, absolute, and it is the session's folder (the alias is the file a launch runs, `~/.local/bin` first) | `Grok Build` on the screen | Ctrl-D, Ctrl-D |
+| `cursor-agent` | `cursor-agent` | executable must be present; sign-in stays local; asks `Do you trust the contents of this directory?`, answered yes with the key `y` | Grok's own record of each session, `~/.grok/agent-host/sessions/<uuid>/meta.json`: its id, its one folder, its title and the end of its last turn. A session with no finished turn, an archived one and one naming several folders are not listed; `session.sqlite` is never opened. Offered only while the alias runs Grok. After a lost tmux server, a Grok session reopens with `--resume <uuid>` only when the alias runs Grok and Grok's `~/.grok/agent-host/sessions/<uuid>/meta.json` names exactly one folder, absolute, and it is the session's folder (the alias is the file a launch runs, `~/.local/bin` first) | `Grok Build` on the screen | Ctrl-D, Ctrl-D |
 
 ### Cursor to Grok Build qualification, December 7, 2026
 
@@ -131,7 +131,7 @@ For each new process, precedence is:
 
 | Priority | Source |
 | --- | --- |
-| 1 | Explicit per-launch/resume override |
+| 1 | Explicit per-launch override (a resume button drawn before 0.90.0 may carry one; it counts when that button still finds its conversation) |
 | 2 | Inherited source session's confirmed mode, for restart/rollover (a live change may have moved it since launch; a pick still in flight is never inherited) |
 | 3 | Current persisted default, which a manual resume with no pick takes |
 

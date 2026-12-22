@@ -1,3 +1,4 @@
+import os
 from os import utime
 from pathlib import Path
 from uuid import uuid4
@@ -95,3 +96,30 @@ async def test_claude_catalogue_uses_claude_resume_description_when_no_generated
     )
 
     assert page.conversations[0].description == "Resume this useful local session"
+
+
+@pytest.mark.asyncio
+async def test_claude_catalogue_keeps_the_newest_250_and_skips_what_is_not_a_file(
+    tmp_path: Path,
+) -> None:
+    """A named pipe under a transcript's name would otherwise hold the whole service."""
+    project_id = ProjectId("remote-agents")
+    root = tmp_path / "claude-projects"
+    directory = root / _claude_project_directory(tmp_path / "project")
+    directory.mkdir(parents=True)
+    names = [str(uuid4()) for _ in range(252)]
+    for age, name in enumerate(names):
+        transcript = directory / f"{name}.jsonl"
+        transcript.write_text("{}", encoding="utf-8")
+        utime(transcript, (1000 - age, 1000 - age))
+    os.mkfifo(directory / f"{uuid4()}.jsonl")
+    (directory / f"{uuid4()}.jsonl").symlink_to(directory / "gone")
+
+    catalogue = ClaudeSessionCatalogue({project_id: tmp_path / "project"}, sessions_root=root)
+    page = await catalogue.list_conversations(
+        profile_id=ProfileId("claude"), project_id=project_id, page=1, page_size=250
+    )
+
+    found = [await catalogue.resolve_conversation(row.reference) for row in page.conversations]
+    assert [item.provider_conversation_id.value for item in found if item] == names[:250]
+    assert page.page_count == 1

@@ -117,7 +117,7 @@ async def test_the_boundary_drives_the_backend_it_was_given() -> None:
 
 @pytest.mark.parametrize(
     ("wired", "advertised"),
-    [("projects", "Add Project"), ("conversations", "Resume")],
+    [("projects", "Add Project"), ("conversations", "resume an earlier one")],
 )
 async def test_help_advertises_only_what_the_backend_carries(wired: str, advertised: str) -> None:
     """Capability independence, pinned rather than inferred.

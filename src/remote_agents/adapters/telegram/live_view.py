@@ -144,7 +144,7 @@ class LiveView:
         anchors: ChatViewPort,
         flood: FloodGate | None = None,
     ) -> None:
-        self._keyboard_resume: bool | None = None
+        self._keyboard_sent = False
         self._publication = asyncio.Lock()
         self._cleaning = asyncio.Lock()
         self._revision = 0
@@ -343,16 +343,16 @@ class LiveView:
         await self.sweep_cleanup(bot)
         return moved
 
-    async def ensure_keyboard(self, bot, *, can_resume: bool, restore: bool = False) -> None:
+    async def ensure_keyboard(self, bot, *, restore: bool = False) -> None:
         """Install it at service start, or on the next press if that send did not happen;
-        again when the capability changes or the owner asks with /start."""
+        again when the owner asks with /start."""
         async with self._publication:
-            if self._keyboard_resume == can_resume and not restore:
+            if self._keyboard_sent and not restore:
                 return
             if restore:
                 # /start says the keyboard is gone from the client, whatever the flag says. Forget
                 # it until a send succeeds, or a restore skipped or failed below is never retried.
-                self._keyboard_resume = None
+                self._keyboard_sent = False
             if self._flood.held():
                 # Telegram asked us to wait; a send now only earns a longer ban. The flag stays
                 # unset, so the first press after the hold sends the keyboard.
@@ -362,7 +362,7 @@ class LiveView:
                     bot,
                     {
                         "text": "Navigation · Use /start to restore the keyboard.",
-                        "reply_markup": navigation_keyboard(can_resume),
+                        "reply_markup": navigation_keyboard(),
                         "disable_notification": True,
                     },
                 )
@@ -379,7 +379,7 @@ class LiveView:
                 _LOG.warning("navigation keyboard was not sent: %s", error)
                 return
             self._anchors.record_carrier(self._chat_id, message_id)
-            self._keyboard_resume = can_resume
+            self._keyboard_sent = True
             await self.sweep_cleanup(bot)
 
     async def send_apart(self, bot, arguments: dict[str, object]) -> int:

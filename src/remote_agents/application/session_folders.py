@@ -1,7 +1,7 @@
 """Which folder a session works in: the one answer every session-meaning reader asks (BL-116).
 
 A regular session works in its project's folder. A session bound to a worktree works in that
-worktree -- for its pane, its usage, its resume list and its rollover root alike -- so the
+worktree -- for its pane, its usage, its history and its rollover root alike -- so the
 question is asked here and nowhere else. Reading the project mapping directly answers it for
 a regular session and silently answers it wrongly for a worktree one.
 

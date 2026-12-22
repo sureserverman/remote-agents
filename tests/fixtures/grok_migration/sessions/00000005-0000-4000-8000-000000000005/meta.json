@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "sessionId": "00000005-0000-4000-8000-000000000005",
+  "origin": "host-native",
+  "createdAtMs": 1797000000000,
+  "isArchived": false,
+  "workspacePaths": [
+    "/srv/work/alpha",
+    "/srv/work/beta"
+  ],
+  "latestRootBlobIdHex": "0000000000000000000000000000000000000000000000000000000000000000",
+  "title": "Two folders",
+  "updatedAtMs": 1797400000000
+}

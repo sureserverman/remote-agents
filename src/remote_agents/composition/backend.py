@@ -31,7 +31,12 @@ from remote_agents.adapters.agents.registry import (
     remote_control_defaults,
     usage_readers,
 )
-from remote_agents.adapters.agents.thread_binding import FileThreadBindings
+from remote_agents.adapters.agents.thread_binding import (
+    FileThreadBindings,
+    UntrustedBinding,
+    thread_of,
+)
+from remote_agents.adapters.agents.turn_markers import FileConversationMarks
 from remote_agents.adapters.git.checkout import GitCli
 from remote_agents.adapters.projects.registry import load_registry
 from remote_agents.adapters.projects.registry_writer import RegistryProjectRecorder
@@ -513,7 +518,7 @@ def compose_backend(
 
     **`worktrees` is a parameter for `store`'s reason**: the composition root builds one pair
     (`worktree_parts`) for the whole process, and every reader here gets that one pair rather
-    than building its own: the session-folder lookup (pane cwd, usage, the resume lists) and
+    than building its own: the session-folder lookup (pane cwd, usage, the histories) and
     the resume binding now; worktree creation, the cleanup pass and the git line as they are
     wired.
 
@@ -552,7 +557,7 @@ def compose_backend(
         opencode_home=paths.home,
     )
     # Which folder each session works in (BL-116), asked by the pane, the usage reader and the
-    # resume lists alike, over the one set of worktree rows this process was handed.
+    # histories alike, over the one set of worktree rows this process was handed.
     folders = SessionFolders(
         projects.paths,
         worktrees.store if worktrees is not None else None,
@@ -621,6 +626,16 @@ def compose_backend(
     )
     thread_hooks = profiles_bound_by_thread(descriptors)
     thread_bindings = FileThreadBindings(paths.activity_directory)
+    marks = FileConversationMarks(paths.activity_directory)
+
+    def conversation_of(session_id: SessionId) -> str | None:
+        latest = marks.latest(str(session_id))
+        if latest is not None:
+            return latest
+        try:
+            return thread_of(paths.activity_directory, str(session_id))
+        except (OSError, UntrustedBinding):
+            return None
 
     def binding_verified(record):
         hook = thread_hooks.get(str(record.profile_id))
@@ -753,7 +768,9 @@ def compose_backend(
             descriptors,
             worktree_folders=folders.worktree_folders,
             versions={result.profile_id: result.version for result in runtime.compatibility},
+            installed={result.profile_id for result in runtime.compatibility if result.available},
         ),
+        conversation_of=conversation_of,
         catalogue=catalogue,
         refresh_catalogue=lambda: projects.refresh().catalogue,
         registry_error=lambda: projects.snapshot.registry_error,
@@ -847,14 +864,16 @@ def _host_remote_control(descriptors, *, store, locks, guard=None):
 
 
 def _conversation_service(
-    project_paths, descriptors, *, worktree_folders, versions=None
+    project_paths, descriptors, *, worktree_folders, installed, versions=None
 ) -> ConversationService:
     """The one conversation composition both surfaces use.
 
     Kept in a single function so the terminal cannot drift onto a different catalogue set
     than the service, which would let a conversation be resumable from one surface only.
     The per-provider sources come off the registry's descriptors (ARCH-04), so a provider
-    that declares no session source simply contributes no catalogue entry.
+    that declares no session source simply contributes no catalogue entry. Nor does one that is
+    not installed here: it could reopen nothing, and a project's history would say on every
+    opening that it did not answer.
     """
     return ConversationService(
         ProfileConversationCatalogue(
@@ -865,7 +884,7 @@ def _conversation_service(
                     version=(versions or {}).get(descriptor.profile_id),
                 )
                 for descriptor in descriptors
-                if descriptor.sessions is not None
+                if descriptor.sessions is not None and descriptor.profile_id in installed
             }
         )
     )

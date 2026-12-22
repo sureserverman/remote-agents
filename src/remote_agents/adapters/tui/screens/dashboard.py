@@ -1,8 +1,8 @@
 """The resting position: projects on the left, sessions and notifications on the right.
 
-Two screens live here. `ProjectsPaneScreen` is the projects position with the Launch-or-Resume
-chooser in front of the wizard — the console's **left pane** in its entirety, and the base the
-dashboard builds on. `DashboardScreen` is that plus the two right-hand regions, which is what
+Two screens live here. `ProjectsPaneScreen` is the projects position whose rows open a
+project's sessions — the console's **left pane** in its entirety, and the base the dashboard
+builds on. `DashboardScreen` is that plus the two right-hand regions, which is what
 a bare terminal running `remote-agents tui` still shows.
 
 `DashboardScreen` subclasses the projects picker rather than replacing it, so the filter,
@@ -27,7 +27,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable, Iterable
-from dataclasses import replace
 from datetime import datetime
 
 from textual import events
@@ -41,7 +40,6 @@ from textual.timer import Timer
 from textual.widgets import Footer, Header, Input, OptionList, Static, TextArea
 from textual.widgets.option_list import Option, OptionDoesNotExist
 
-from remote_agents.adapters.tui.model import _BACK, LaunchSelection
 from remote_agents.adapters.tui.rows import (
     layout_height,
     limit_rows_lines,
@@ -51,7 +49,6 @@ from remote_agents.adapters.tui.rows import (
 )
 from remote_agents.adapters.tui.screens.base import (
     AGE_TICK_SECONDS,
-    NEVER_EMPTY,
     ChoiceScreen,
     held_option_id,
     restore_highlight_by_id,
@@ -59,8 +56,8 @@ from remote_agents.adapters.tui.screens.base import (
     status_classes,
 )
 from remote_agents.adapters.tui.screens.feed import FeedRegion
-from remote_agents.adapters.tui.screens.launch import ProfilesScreen, ProjectsScreen
-from remote_agents.adapters.tui.screens.resume import advance_to_resume_profiles
+from remote_agents.adapters.tui.screens.launch import ProjectsScreen
+from remote_agents.adapters.tui.screens.project_sessions import ProjectSessionsScreen
 from remote_agents.adapters.tui.screens.sessions import session_ages, sessions_title
 from remote_agents.adapters.tui.theme import status_bar_palette
 from remote_agents.application.host_remote_control import (
@@ -68,7 +65,6 @@ from remote_agents.application.host_remote_control import (
     host_remote_control_directions,
     pair_available,
 )
-from remote_agents.application.project_catalog import CatalogProject
 
 # The same word this pane's reading has always used, kept under its old private name so the
 # rest of this module reads unchanged. It is defined in `application/` because the settings
@@ -788,11 +784,10 @@ class LimitsRegion:
 
 
 class ProjectsPaneScreen(ProjectsScreen):
-    """The projects position with the chooser in front of the wizard — the console's left pane.
+    """The projects position that opens a project on its sessions — the console's left pane.
 
-    The projects picker on its own sends a chosen project straight into the agent list. This
-    screen is the one that asks the Launch-or-Resume question first (DEC-033: navigation over
-    flows both surfaces already have, never a new wizard step), and it exists as its own class
+    `ProjectsScreen` draws the list and leaves what choosing one does to its subclass. This
+    screen opens the project's sessions (master OD-36), and it exists as its own class
     because two surfaces need exactly that behavior: the console's **left pane**, which is its
     whole content, and the combined dashboard, which adds the two right-hand regions on top.
 
@@ -884,10 +879,10 @@ class ProjectsPaneScreen(ProjectsScreen):
     read_failure_route = "Ctrl+R re-reads this screen."
 
     async def choose(self, key: str) -> None:
-        """A project row opens the chooser.
+        """A project row opens the project's sessions.
 
-        The selection is deliberately not touched here: only Launch commits to a fresh one, so
-        backing out of the chooser must leave nothing behind. Opening is not a stop, so the
+        The selection is deliberately not touched here: only New session commits to a fresh one,
+        so backing out of that screen must leave nothing behind. Opening is not a stop, so the
         resting-cursor discipline (DEC-007) is untouched — no row here mutates anything.
         """
         project = next((item for item in self.tui.catalogue if item.opaque_id == key), None)
@@ -896,7 +891,7 @@ class ProjectsPaneScreen(ProjectsScreen):
                 "That project is no longer available. Refresh and try again.", severity="warning"
             )
             return
-        await self.advance_to(ProjectChooserScreen(project))
+        await self.advance_to(ProjectSessionsScreen(project))
 
 
 class LimitsPaneScreen(LimitsRegion, ChoiceScreen):
@@ -1376,7 +1371,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         console's left pane rather than copied into it.
         """
         if key.startswith(_SESSION_KEY_PREFIX):
-            await self.tui._open_or_leave(key.removeprefix(_SESSION_KEY_PREFIX))
+            await self.tui.open_session(key.removeprefix(_SESSION_KEY_PREFIX))
             return
         if key.startswith((_LIMITS_OPEN_PREFIX, _LIMITS_BLOCK_PREFIX)):
             await self.open_limits_row(key)
@@ -1822,65 +1817,3 @@ def _fit_to_content(
     # That is not a rare frame: it is the view the owner opens on, and it left the pane at its
     # `max-height` until the ten-second tick came round and re-measured it.
     pane.call_after_refresh(measure)
-
-
-class ProjectChooserScreen(ChoiceScreen):
-    """Launch new, or reopen saved — one question per project, then the existing flows.
-
-    Navigation over flows both surfaces already have, never a new wizard step (DEC-033):
-    Launch restarts the launch wizard with a fresh selection exactly as the projects
-    picker always did, and Resume enters the same guarded capability fetch the resume
-    flow's own project picker uses. A host with no conversations service never shows
-    Resume at all — a dead-end entry is worse than an absent one (DEC-009's spirit).
-    """
-
-    #: Launch is always offered, so this position cannot be empty by construction.
-    empty_state = NEVER_EMPTY
-    position = "PROJECT_CHOOSER"
-    status = "Launch a new session, or reopen a saved conversation."
-
-    def __init__(self, project: CatalogProject) -> None:
-        super().__init__()
-        self.project = project
-
-    @property
-    def crumb(self) -> str:
-        """The project just chosen — the one fact the trail cannot already carry."""
-        return f"{self.project.area}/{self.project.name}"
-
-    async def populate(self) -> None:
-        self.hide_entry()
-        entries: tuple[tuple[str, str], ...] = (("launch", "Launch a new session"),)
-        if self.services.backend.conversations is not None:
-            entries = (*entries, ("resume", "Resume a conversation"))
-        if self.services.backend.schedules is not None:
-            # Beside the two flows that begin with a project, as on the bot (DEC-114).
-            entries = (
-                *entries,
-                ("schedule", "Schedule a session"),
-                ("schedules", "All schedules"),
-            )
-        self.show_choices((*entries, (_BACK, "Back")))
-
-    async def choose(self, key: str) -> None:
-        if key == _BACK:
-            await self.tui.go_back()
-            return
-        if key == "launch":
-            # A fresh selection rather than a patched one, exactly as the projects picker
-            # committed it: an agent left from an abandoned pass must not survive.
-            self.tui.selection = replace(LaunchSelection(), project=self.project)
-            await self.advance_to(ProfilesScreen())
-            return
-        if key == "schedule":
-            from remote_agents.adapters.tui.screens.schedule import ScheduleScreen
-
-            await self.advance_to(ScheduleScreen(self.project))
-            return
-        if key == "schedules":
-            from remote_agents.adapters.tui.screens.schedule import SchedulesScreen
-
-            await self.advance_to(SchedulesScreen(self.project))
-            return
-        if key == "resume":
-            await advance_to_resume_profiles(self, self.project)
