@@ -11,6 +11,7 @@ from functools import partial
 from pathlib import Path
 
 from remote_agents.adapters.agents.cursor.generation import GROK, GROK_VERSION_LINE
+from remote_agents.adapters.agents.cursor.grok_context import header_context
 from remote_agents.adapters.agents.cursor.grok_conversations import GrokConversations
 from remote_agents.adapters.agents.cursor.grok_hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.cursor.grok_screens import (
@@ -69,10 +70,11 @@ def descriptor(
     `hooks` names Grok's native hook file (`grok_hooks.py`), which is what lets the prompt relay
     queue for it (DEC-099). `remote_control` stays a declared None.
     `usage` is deliberately NOT None:
-    a session read answers "I publish nothing", which renders as "not reported by this
-    agent"; a None here
+    its session read answers "nothing on disk", which renders as "not reported by this agent";
+    a None here
     would render "no conversation matched yet" forever (DEC-061 — the two must never
-    conflate; the fold regression test pins the consequence). The account read answers the
+    conflate; the fold regression test pins the consequence). A running session's context comes
+    from `context_screen` instead. The account read answers the
     same unless the owner's switch is wired and on (`_usage`).
 
     The two keyword arguments are the owner's switch for the account read and the home the
@@ -94,6 +96,8 @@ def descriptor(
         composer=GROK_COMPOSER,
         # Grok's exhaustion screen is unmeasured (BL-112).
         limit_screen=None,
+        # Grok writes its context nowhere this project reads, and draws it in its header.
+        context_screen=header_context,
         adopt_template=GROK_ADOPT_TEMPLATE,
         # Never measured writing a handoff note where asked (BL-119), so not offered.
         note_rollover=False,

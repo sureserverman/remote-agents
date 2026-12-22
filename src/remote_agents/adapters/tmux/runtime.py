@@ -68,6 +68,7 @@ from remote_agents.domain.profiles import (
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.trust import TrustState
 from remote_agents.ports.agent_server import AgentServerAddress, AgentServers, ServerHold
+from remote_agents.ports.agent_usage import ContextWindow
 from remote_agents.ports.hook_review import HookAnswer, HookReview
 from remote_agents.ports.private_directory import open_private_directory
 from remote_agents.ports.prompt_rules import pre_paste_refusal, prompt_text, text_refusal
@@ -2080,6 +2081,23 @@ class TmuxTerminal:
         if descriptor.action_required_title and descriptor.action_required_title.match(title):
             return "Approval requested"
         return "Waiting for your answer" if state is PaneState.DIALOG else None
+
+    async def screen_context(self, session_id: SessionId) -> ContextWindow | None:
+        """The context an agent draws on its own screen, from one capture; None when it draws none.
+
+        A look, never an act. No capture is taken of a pane that is gone, not verified to run its
+        program (DEC-177), or whose agent declares no `context_screen`.
+        """
+        observation = await self.inspect(session_id)
+        if observation is None or not observation.live:
+            return None
+        descriptor = await self._screens(session_id, observation.profile_id)
+        if descriptor is None or descriptor.context_screen is None:
+            return None
+        try:
+            return descriptor.context_screen(await self._gateway.capture(session_id))
+        except (TerminalTargetMissing, RuntimeError):
+            return None
 
     async def owner_dialog(self, session_id: SessionId) -> str | None:
         """What the dialog on this pane is called, when only the owner may answer it (BL-146).

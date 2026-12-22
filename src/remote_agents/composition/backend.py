@@ -6,7 +6,8 @@ import asyncio
 import logging
 import threading
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
@@ -23,6 +24,7 @@ from remote_agents.adapters.agents.registry import (
     profiles_bound_by_thread,
     profiles_conversation_roots,
     profiles_named_by_payload,
+    profiles_read_off_the_screen,
     profiles_that_roll_over,
     profiles_that_roll_over_with_a_note,
     program_table,
@@ -99,7 +101,7 @@ from remote_agents.domain.models import (
 from remote_agents.domain.profiles import ProfileCompatibility, closed_profiles
 from remote_agents.ports.agent_activity import AgentActivity
 from remote_agents.ports.agent_server import AgentServers
-from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, UsageQuery
+from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, ContextWindow, UsageQuery
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout, GitError, GitSummary
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
@@ -292,6 +294,9 @@ def _usage_reader(
     store: SQLiteSessionStore,
     folder_for: SessionFolderLookup,
     readers: ProfileUsageReaders,
+    *,
+    screen_context: Callable[[SessionId], Awaitable[ContextWindow | None]] | None = None,
+    on_screen: frozenset[str] = frozenset(),
 ) -> Callable[[SessionId], Awaitable[AgentUsage | None]]:
     """Bind the provider usage readers to the two things only the root knows.
 
@@ -306,7 +311,23 @@ def _usage_reader(
     `refresh_catalogue` states applies here: neither frontend may block its event loop on the
     disk during a render. The store lookup ahead of it is already `async` and stays on the
     loop, because that is how every other caller drives it and it is a single indexed row.
+
+    A profile `on_screen` draws its context and files none: a running session of it costs one
+    look at its pane per read. A look that finds no figures leaves the last ones standing with
+    the time they were seen, kept in this process only.
     """
+    seen: dict[SessionId, ContextWindow] = {}
+
+    async def drawn(session_id: SessionId) -> AgentUsage | None:
+        try:
+            context = None if screen_context is None else await screen_context(session_id)
+        except Exception:
+            _LOG.debug("a session's context could not be read off its pane", exc_info=True)
+            context = None
+        if context is not None:
+            seen[session_id] = replace(context, seen_at=datetime.now(UTC))
+        last = seen.get(session_id)
+        return None if last is None else AgentUsage(context=last, observed_at=last.seen_at)
 
     async def read(session_id: SessionId) -> AgentUsage | None:
         record = await store.get(session_id)
@@ -325,7 +346,13 @@ def _usage_reader(
             record.resume_source_id,
             session_id=str(record.session_id),
         )
-        return await asyncio.to_thread(readers.read, query)
+        usage = await asyncio.to_thread(readers.read, query)
+        if str(record.profile_id) not in on_screen:
+            return usage
+        if record.state is not SessionState.RUNNING:
+            seen.pop(session_id, None)
+            return usage
+        return await drawn(session_id)
 
     return read
 
@@ -781,7 +808,13 @@ def compose_backend(
         profiles=_narrow_profiles(runtime.compatibility),
         capture=runtime.terminal.capture,
         activity_feed=activity_feed,
-        usage=_usage_reader(backend_store, folders.folder_for, provider_usage),
+        usage=_usage_reader(
+            backend_store,
+            folders.folder_for,
+            provider_usage,
+            screen_context=runtime.terminal.screen_context,
+            on_screen=profiles_read_off_the_screen(descriptors),
+        ),
         git_summary=(
             None
             if worktrees is None

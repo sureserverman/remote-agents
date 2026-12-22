@@ -67,6 +67,14 @@ class ContextWindow:
     it, rather than a re-division of tokens derived from it.
     """
 
+    seen_at: datetime | None = None
+    """When this was read off the agent's own screen, or `None` for a figure it wrote down.
+
+    A screen reading is inferred (DEC-107): the agent drew the figures and never reported them,
+    and a screen that stops drawing them leaves the last ones standing. So it carries the moment
+    it was seen, and presentation says both.
+    """
+
     def __post_init__(self) -> None:
         if self.used_tokens < 0:
             raise ValueError("a context window cannot have used negative tokens")

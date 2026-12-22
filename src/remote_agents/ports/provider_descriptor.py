@@ -40,6 +40,7 @@ from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
 from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
+from remote_agents.ports.agent_usage import ContextWindow
 from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
@@ -752,6 +753,11 @@ class ProviderDescriptor:
     watched for a limit, and its stops -- if it reports any -- stay window-blind. Typed, like
     `composer`, because it carries strings and one pure function of a string.
     """
+
+    context_screen: Callable[[str], ContextWindow | None] | None = None
+    """Reads a session's context off one capture of its pane, or None for an agent whose `usage`
+    reader finds the figures in its own files. The function answers None for a screen that does
+    not draw them. A verified pane only (DEC-177); the reading is inferred (DEC-107)."""
 
     runtime: ProviderRuntime | None = None
     """The server, ask control and host pairing this provider declares, or None for none."""

@@ -1723,6 +1723,10 @@ def context_gauge(context: ContextWindow) -> str:
     return f"{_cells(fraction)} {round(fraction * 100)}%"
 
 
+SCREEN_READING = "read from the screen"
+"""What a detail says of a context the agent drew and never reported (DEC-107), before its age."""
+
+
 def _context_phrase(context: ContextWindow) -> str:
     """The session's context, saying which denominators this service did not measure.
 
@@ -1741,7 +1745,8 @@ def _context_phrase(context: ContextWindow) -> str:
     if context.limit_tokens is None or context.used_fraction is None:
         return used
     declared = " declared" if context.limit_declared else ""
-    return f"{context_gauge(context)} · {used} / {_tokens(context.limit_tokens)}{declared}"
+    seen = "" if context.seen_at is None else f" · {SCREEN_READING} {age(context.seen_at)}"
+    return f"{context_gauge(context)} · {used} / {_tokens(context.limit_tokens)}{declared}{seen}"
 
 
 def _window_phrase(window: UsageWindow) -> str:

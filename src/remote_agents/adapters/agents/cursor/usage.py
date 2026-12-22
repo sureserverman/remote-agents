@@ -26,7 +26,8 @@ class CursorUsageReader:
     owner already has.
 
     So the empty `AgentUsage` returned here is the accurate answer rather than a placeholder,
-    and presentation renders it as "not reported by this agent". Deleting this class in favour
+    and presentation renders it as "not reported by this agent". What Grok *draws* is another
+    source, read off a running session's pane (`grok_context`). Deleting this class in favour
     of no reader at all would render the *other* sentence — "no conversation matched" — which
     invites the owner to wait for a number that is never coming.
     """
