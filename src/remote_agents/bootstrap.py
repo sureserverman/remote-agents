@@ -178,10 +178,6 @@ def main(
     # inside the session it kills — and one that dies between "send the agent home" and "kill"
     # neither finishes nor reports.
     console_parser.add_argument("action", choices=("projects", "panes", "close"))
-    # A one-time repair for sessions launched before identity moved to the pane (DEC-038).
-    # They stayed manageable but gained no pane to exchange, so the console could not show
-    # them. Explicit rather than automatic: it writes onto a running agent's pane.
-    subcommands.add_parser("upgrade-sessions")
     agent_event_parser = subcommands.add_parser("agent-event")
     agent_event_parser.add_argument("--activity-dir", type=Path)
     agent_event_parser.add_argument("--provider", choices=HOOK_COMMAND_PROVIDERS, default="claude")
@@ -423,8 +419,6 @@ def main(
         return _enter_pane(arguments.name, arguments.config)
     if arguments.command == "console":
         return _console_arrange(arguments.action)
-    if arguments.command == "upgrade-sessions":
-        return _upgrade_sessions()
     if arguments.command == "serve":
         # **Deliberately unguarded, and the leak it was blamed for is closed elsewhere.** A
         # reviewer found `serve --config=<token>` printing `FileNotFoundError: … '<token>'`
@@ -690,30 +684,6 @@ def _console_close() -> int:
     return 1
 
 
-def _upgrade_sessions() -> int:
-    """Give every session still marked under the old scheme an identity on its own pane.
-
-    Says what it did, including when there was nothing to do, because "nothing happened" is
-    the failure mode this whole repair exists to end.
-    """
-    gateway = TmuxGateway(SOCKET_NAME, AsyncTmuxRunner())
-    try:
-        upgraded = asyncio.run(gateway.upgrade_pane_identity())
-    except Exception as error:  # noqa: BLE001 - reported, never a traceback at the terminal
-        print(f"The sessions could not be upgraded: {error}", file=sys.stderr)
-        return 1
-    if not upgraded:
-        print("Every managed session already carries its identity on its own pane.")
-        return 0
-    for session_id in upgraded:
-        print(f"upgraded ra-{session_id}")
-    print(
-        f"{len(upgraded)} session(s) upgraded. The console can show them now — no restart "
-        "needed, and nothing was interrupted."
-    )
-    return 0
-
-
 def _run_surface(
     config_path: Path | None,
     runner: Callable[[TuiContext], AttachRequest | None],
@@ -939,8 +909,6 @@ def _sandbox_labels(supervisor) -> tuple[SandboxReading, ...]:
     """
     from remote_agents.adapters.agents.registry import agent_daemons
     from remote_agents.adapters.supervisor.pane_confinement import read_confinement
-    from remote_agents.adapters.tmux.gateway import TmuxGateway
-    from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner
 
     def service() -> int | None:
         if supervisor.kind is not SupervisorKind.SYSTEMD:

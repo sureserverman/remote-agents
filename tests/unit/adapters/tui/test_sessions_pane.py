@@ -405,14 +405,12 @@ async def test_a_session_that_cannot_be_shown_says_why_instead_of_doing_nothing(
     """The bug an owner actually hit: click a row, watch nothing happen.
 
     `ConsoleComposer.show` degrades to a log line by contract (DEC-040) and nothing in
-    `src/` configures logging, so a session it declined to display was silence. The
-    commonest reason is not a fault: a session launched before identity moved to the pane
-    (DEC-038) names no pane, so there is nothing to exchange. It is still listed, stoppable
-    and inspectable — it just cannot be shown, and now it says so and names the repair.
+    `src/` configures logging, so a session it declined to display was silence. It now
+    answers with its reason, and the pane says that reason in the console's own words.
     """
 
     async def refuse(session_id: str) -> str:
-        return "This session started before ... Run: remote-agents upgrade-sessions"
+        return "This session has no pane the console can show."
 
     app = SessionsPane(_context((_record(),), open_in_console=refuse))
     async with app.run_test(size=(120, 30)) as pilot:
@@ -423,7 +421,7 @@ async def test_a_session_that_cannot_be_shown_says_why_instead_of_doing_nothing(
         await pilot.pause()
 
         said = [str(note.message) for note in app._notifications]
-        assert any("upgrade-sessions" in line for line in said), said
+        assert any("no pane the console can show" in line for line in said), said
         assert app.is_running, "a refusal is not a reason to lose the pane"
 
 

@@ -191,7 +191,7 @@ designed split, confirmed against the code rather than assumed: the sessions pan
 pane that owns a cursor and publishes the highlighted row to `@remote_agents_selected_session`,
 which the limits and feed panes *read* — so a new row takes the cursor and three surfaces
 follow it, while the left slot moves only on `Enter` through `show()`. Ruled out on the way:
-every live pane carries a schema-2 identity mark (so the `upgrade-sessions` refusal does not
+every live pane carries a schema-2 identity mark (so the refusal for an older mark does not
 apply), the `announce(refused)` fix has been in since 2026-08-22, and the console display path
 is byte-identical between the panes' Sep-10 build and HEAD.
 

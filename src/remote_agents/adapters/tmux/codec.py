@@ -255,17 +255,12 @@ def pane_mark_args(
     reads the schema alone to decide whether a pane owns its identity — so the schema *is*
     the commit record for the other three. Written first, it would be true the instant it
     landed: `raw_id` already reads non-empty on a schema-1 pane by tmux's pane -> session
-    fallback, so a run interrupted after the schema write would leave a pane reporting
-    `pane_scoped` with its project and profile still session-scoped, and
-    `upgrade_pane_identity` skips exactly those. The repair would then decline to repair it,
-    permanently, while the project mark resolved from whatever session the pane was later
-    displaced into — the crossing DEC-038 exists to prevent. (Named in prose rather than
-    spelled, because `test_the_mark_vocabulary_has_one_home` pins how many times each option
-    name appears here, and a mention is indistinguishable from a second vocabulary.)
-
-    Written last, a partial failure leaves the schema at 1, the pane is retried on the next
-    run, and the re-issued `set-option` calls are idempotent. Both callers get this: the
-    launch path and `upgrade_pane_identity`.
+    fallback, so a launch interrupted after the schema write would leave a pane reporting
+    `pane_scoped` with its project and profile still unset, and the project mark would resolve
+    from whatever session the pane was later displaced into — the crossing DEC-038 exists to
+    prevent. (Named in prose rather than spelled, because
+    `test_the_mark_vocabulary_has_one_home` pins how many times each option name appears here,
+    and a mention is indistinguishable from a second vocabulary.)
     """
     target = exact_session_target(f"ra-{session_id}")
     return tuple(

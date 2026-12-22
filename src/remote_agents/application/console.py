@@ -951,14 +951,12 @@ class ConsoleComposer:
             _LOG.debug("no console slot to show %s in", session_id)
             return "The console has no pane to show this in. Restart it."
         if agent is None:
-            # The one case worth telling the owner about by name, because it is not a
-            # fault and it has a repair: a session marked before identity moved to
-            # the pane names no pane, so there is nothing to exchange.
+            # Said rather than only logged, because the owner clicked a row: usually the
+            # session ended between the listing and the click, and the row goes with it.
             _LOG.debug("nothing to show for %s; the console is left as it is", session_id)
             return (
-                "This session started before the console could show sessions in a "
-                "pane, so it has nothing to swap in. Run: remote-agents "
-                "upgrade-sessions"
+                "This session has no pane the console can show. If it is still listed in a "
+                "moment, stop it and resume it."
             )
         if slot.pane_id == agent.pane_id:
             return None
