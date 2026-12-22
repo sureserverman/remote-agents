@@ -915,6 +915,12 @@ class ProviderDescriptor:
     neither surface offers the action on its sessions.
     """
 
+    @property
+    def interrupts(self) -> bool:
+        """Whether a running turn can be ended with its session kept, either way."""
+        controlled = self.runtime is not None and self.runtime.control is not None
+        return controlled or self.turn_interrupt is not None
+
 
 def capability_fields() -> tuple[str, ...]:
     """Which of this record's fields are capabilities, as opposed to identity.

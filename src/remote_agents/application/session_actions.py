@@ -165,8 +165,8 @@ def interrupt_offered(state: SessionState, turn_running: bool, started_at: objec
     """Whether a surface may offer Interrupt right now.
 
     Both facts are required. The session has to be RUNNING -- a stopped or preserved record has
-    no turn a provider could stop -- and the turn has to have been *verified* running, which is
-    `SessionService.working` answering `True` rather than `None`. An unknown answer offers
+    no turn a provider could stop -- and the turn has to have been *verified* running, by the
+    agent's server or by its hook's marker and its screen. An unknown answer offers
     nothing: a surface that guessed would be inviting the owner to interrupt whatever the
     provider happened to be doing next.
 

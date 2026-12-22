@@ -2,7 +2,7 @@
 
 The row shares the stops' row and comes first, because an interrupt keeps the session. A
 press calls the use case once and answers with the shared outcome sentence; nothing is
-stopped, and no key is typed into the pane.
+stopped.
 """
 
 from __future__ import annotations
