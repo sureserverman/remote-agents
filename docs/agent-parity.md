@@ -9,7 +9,7 @@ reasons are below the table.
 | | Claude | Codex | OpenCode | Grok |
 |---|---|---|---|---|
 | Start a session, and resume an earlier one | yes | yes | yes | yes |
-| Checked before a resume that the conversation still exists | **no** (DEC-177) | **no** (DEC-177) | **no** (DEC-177) | yes |
+| Checked before a restart resumes it that its conversation still exists | **no** (DEC-127) | **no** (DEC-127) | **no** (DEC-127) | yes |
 | Choose its permissions at launch | yes, as a launch argument | yes, set on its daemon after launch | yes, set on its server before the pane opens | yes, as a launch argument |
 | The "Approve for me" choice | yes | yes | **no** (BL-176) | yes |
 | An "edits without asking" choice | **no** (BL-177) | **no** (BL-177) | **no** (BL-177) | **no** (BL-177) |
@@ -33,13 +33,13 @@ reasons are below the table.
 
 ## Why not
 
-- **Checked before a resume that the conversation still exists** (Claude, Codex, OpenCode): The check exists because Grok took over the `cursor-agent` command, and an old id could belong to the program before it. No other agent's command changed hands. DEC-177.
+- **Checked before a restart resumes it that its conversation still exists** (Claude, Codex, OpenCode): The check exists because Grok took over the `cursor-agent` command, and an old id could belong to the program before it. No other agent's command changed hands. DEC-127.
 - **The "Approve for me" choice** (OpenCode): OpenCode has no rule that lets something review a request for you. BL-176.
 - **An "edits without asking" choice** (every agent): It would be a fifth choice, and the database holds four. BL-177.
 - **Change its permission mode mid-session** (Claude, OpenCode, Grok): Not built yet. Claude and Grok change theirs with a key that steps through the modes, so the mode has to be read first. BL-174.
 - **Set its model and effort** (every agent): Each agent starts on its own setting. BL-175.
 - **Send it a `/` command** (OpenCode): Its command menu cannot be read well enough to know what `Enter` would run. DEC-176.
-- **Answer its permission question from the bot** (Claude, Codex, Grok): The bot never types into a question on the screen. OpenCode is answered through its server. DEC-099.
+- **Answer its permission question from the bot** (Claude, Codex, Grok): The bot never types an answer to one. OpenCode is answered through its server. DEC-099.
 - **Answer its folder-trust question** (OpenCode): OpenCode asks no such question. DEC-079.
 - **A usage limit is read off its screen** (OpenCode): A limit is read only from words that were measured, and OpenCode's were not. DEC-107.
 - **A usage limit is read off its screen** (Grok): Grok's words at a limit have not been seen yet. BL-112.

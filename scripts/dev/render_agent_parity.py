@@ -108,7 +108,7 @@ def _nobody(_agent: ProviderDescriptor) -> None:
 ROWS = (
     Row("Start a session, and resume an earlier one", ("sessions",), _has("sessions")),
     Row(
-        "Checked before a resume that the conversation still exists",
+        "Checked before a restart resumes it that its conversation still exists",
         ("confirm_resume",),
         _has("confirm_resume"),
     ),
@@ -158,8 +158,8 @@ _ALL = ("claude", "codex", "opencode", "cursor-agent")
 
 #: (row, agents) -> the decision or open backlog entry that explains the "no", and its reason.
 GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
-    ("Checked before a resume that the conversation still exists", _ALL[:3]): (
-        "DEC-177",
+    ("Checked before a restart resumes it that its conversation still exists", _ALL[:3]): (
+        "DEC-127",
         "The check exists because Grok took over the `cursor-agent` command, and an old id could "
         "belong to the program before it. No other agent's command changed hands.",
     ),
@@ -191,8 +191,7 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     ),
     ("Answer its permission question from the bot", ("claude", "codex", "cursor-agent")): (
         "DEC-099",
-        "The bot never types into a question on the screen. OpenCode is answered through its "
-        "server.",
+        "The bot never types an answer to one. OpenCode is answered through its server.",
     ),
     ("Answer its folder-trust question", ("opencode",)): (
         "DEC-079",

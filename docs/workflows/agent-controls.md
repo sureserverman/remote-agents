@@ -1,7 +1,7 @@
 # Agent controls
 
-Contracts for the three controls every agent shares: its permissions at launch, Interrupt, and a `/`
-command. What each agent has and lacks is in [the parity page](../agent-parity.md). Human review is
+Contracts for three controls: an agent's permissions at launch and Interrupt, which all four agents
+have, and a `/` command, which OpenCode does not take. What each agent has and lacks is in [the parity page](../agent-parity.md). Human review is
 still required before these become canonical.
 
 ## WF-CTRL-001 — Choose an agent's permissions
@@ -39,23 +39,29 @@ still required before these become canonical.
 - **Entry:** The session's screen on the bot, or its detail on the terminal → `Interrupt`, above the
   stops.
 - **Preconditions:** The session is RUNNING, a turn is known to be running, and when it started is
-  known. Otherwise the button is not drawn. For Claude and Grok, that comes from their hook and their
-  screen; for Codex and OpenCode, from their daemon and server.
+  known. Otherwise the button is not drawn. For Codex both come from its daemon. For the others the
+  start comes from the agent's hook (OpenCode's plugin), so without their hooks installed there is no
+  button.
 - **Steps:**
   1. The button is bound to the turn it was drawn for.
   2. A press reads the turn again. Another turn, or none, is refused.
   3. One key (`Esc` for Claude, `Ctrl+C` for Grok) or one request (Codex, OpenCode) is sent.
-  4. The agent is watched until the turn is seen to have ended, and the answer says what happened.
+  4. Claude and Grok are watched until the screen or the hook shows that the turn ended. Codex's daemon
+     and OpenCode's server answer for themselves. The answer says what happened.
 - **Postconditions:** The turn has ended and the session is open, or the answer says why nothing was
   sent, or that it was sent and not confirmed.
 - **Side effects:** Claude starts a message queued in it at once. Claude interrupted before its first
-  output puts your message back in its input.
+  output puts your message back in its input. OpenCode ends the turn of the session's own conversation:
+  a subagent it started may work on (BL-179). A permission question that Codex or OpenCode was waiting
+  on ends with the turn.
 - **Invariants:**
   - Sent once, never repeated.
-  - It never ends a turn that started after the button was drawn.
-  - No key is sent to a pane whose program is not verified, onto a question or an open menu, or over a
-    draft the key would delete.
-  - "Interrupted" is said only when the agent was seen to stop.
+  - A press whose turn's start time has changed since the button was drawn is refused. A message queued
+    in Claude that starts under the same time cannot be told apart.
+  - No key is sent to a pane whose program is not verified, onto a question or the Remote Control
+    menu, or over a draft the key would delete. A `/` menu open in Claude is not looked for: the key
+    is expected to go to it, and the press is then answered "not confirmed".
+  - "Interrupted" is said only when the turn was seen to end, or its daemon or server said so.
 - **See also:** DEC-155, DEC-177, DEC-191; the runbook's "Interrupting a turn".
 - **Last verified:** 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Stage 2):
   `docs/acceptance-2026-12-21-claude-interrupt.md`, `docs/acceptance-2026-12-21-grok-interrupt.md` and
