@@ -138,13 +138,13 @@ def _bot(*, conversations=True) -> tuple[PrivateBotBoundary, _Sessions]:
 
 async def _press_stored(
     bot: PrivateBotBoundary, action: str, entity: str, *, mutation: bool = False
-) -> tuple[FakeChat, int]:
+) -> tuple[FakeChat, int, str]:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     await bot.sessions_command(chat.message_update("/sessions"), None)
     anchor = bot.view.anchor()
     token = bot.callbacks.create(action, entity, OWNER, CHAT, anchor, mutation=mutation)
     await bot.callback(chat.press(token, on=anchor), None)
-    return chat, bot.view.anchor()
+    return chat, bot.view.anchor(), token
 
 
 @pytest.mark.parametrize("conversations", [True, False], ids=["history", "no-history"])
@@ -154,7 +154,7 @@ async def test_a_stored_button_opens_projects_or_its_project(
 ) -> None:
     bot, sessions = _bot(conversations=conversations)
 
-    chat, anchor = await _press_stored(bot, action, entity)
+    chat, anchor, _ = await _press_stored(bot, action, entity)
 
     assert chat.messages[anchor].text.startswith(opens), chat.transcript()
     assert sessions.acts == []
@@ -163,7 +163,7 @@ async def test_a_stored_button_opens_projects_or_its_project(
 @pytest.mark.parametrize("action", ["launch.search", "resume.search"])
 async def test_a_stored_search_answers_with_projects(action: str) -> None:
     bot, _ = _bot()
-    chat, anchor = await _press_stored(bot, action, "search")
+    chat, anchor, _ = await _press_stored(bot, action, "search")
 
     await bot.text(chat.message_update("demo"), None)
 
@@ -185,8 +185,39 @@ async def test_a_stored_search_answers_with_projects(action: str) -> None:
 )
 async def test_a_kept_button_still_acts_once(action: str, entity: str, act: str) -> None:
     bot, sessions = _bot()
-    await _press_stored(bot, action, entity, mutation=True)
+    chat, anchor, token = await _press_stored(bot, action, entity, mutation=True)
     assert sessions.acts == [act]
+    await bot.callback(chat.press(token, on=anchor), None)
+    assert sessions.acts == [act], "a second press of the same button is dropped"
+
+
+async def test_an_old_row_for_a_conversation_nobody_lists_any_more_offers_projects() -> None:
+    """A row stored before 0.90.0 names no project, so there is nothing to read again."""
+    bot, sessions = _bot()
+
+    async def forgotten(_reference):
+        return None
+
+    bot.backend.conversations.resolve_for_resume = forgotten
+    chat, anchor, _ = await _press_stored(
+        bot, "resume.confirm", str(SUMMARY.reference), mutation=True
+    )
+
+    shown = chat.messages[anchor]
+    assert shown.text == "That conversation is no longer available."
+    assert [unpadded(row[0].text) for row in shown.reply_markup.inline_keyboard] == ["Projects"]
+    assert sessions.acts == []
+
+
+async def test_a_stored_way_to_projects_keeps_a_typed_step_open_as_projects_does() -> None:
+    bot, _ = _bot()
+    chat, anchor, _ = await _press_stored(bot, "launch.search", "search")
+    token = bot.callbacks.create("launch.open", "projects", OWNER, CHAT, anchor)
+
+    await bot.callback(chat.press(token, on=anchor), None)
+
+    entry = bot._awaiting_text[(OWNER, CHAT)]
+    assert entry.suspended
 
 
 def test_every_name_in_the_source_is_kept_or_retired_and_no_retired_one_is_drawn() -> None:

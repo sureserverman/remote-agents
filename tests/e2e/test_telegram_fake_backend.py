@@ -593,7 +593,7 @@ async def test_guided_entry_cancelled_returns_to_its_picker() -> None:
 
     assert len(chat.content_messages) == 1, chat.transcript()
     assert chat.owner_messages == []
-    # Back to the launch picker the search was opened from, not out of the flow.
+    # Back to the list of projects the search was opened from, not out of the flow.
     assert chat.messages[anchor].text.startswith("<b>Projects")
 
 
@@ -642,7 +642,7 @@ async def test_a_project_registered_since_the_service_started_is_named_in_the_se
     The bot refreshes its catalogue when a *picker* opens -- `projects.open`, `/projects`,
     `/launch` -- and the sessions list is not a picker. So a project registered while the
     service was running, launched into from the local surface, rendered here as the raw
-    24-character opaque id until the owner happened to open Launch.
+    24-character opaque id until the owner happened to open Projects.
 
     The snapshot starts empty and the registry has the project, which is the state this
     process is in the moment the owner registers something.

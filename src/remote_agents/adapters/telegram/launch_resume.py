@@ -77,7 +77,7 @@ _RETIRED_STEPS = frozenset(
 )
 
 
-def _as_drawn_now(action: str, entity_id: str) -> tuple[str, str]:
+def as_drawn_now(action: str, entity_id: str) -> tuple[str, str]:
     """The action and entity a retired button means today; any other passes through."""
     if action in _RETIRED_LISTS and entity_id.startswith("all|"):
         return "projects.page", entity_id
@@ -94,7 +94,8 @@ def _as_drawn_now(action: str, entity_id: str) -> tuple[str, str]:
 class ProjectListPlace:
     """The page of projects last drawn, which is the one a project's Back returns to.
 
-    Process-local, as the sessions list's is: after a restart Back opens the first page.
+    Process-local, as the sessions list's is: a project's screen drawn first thing after a
+    restart goes Back to the first page.
     """
 
     view_id: str = "all"
@@ -115,7 +116,7 @@ def _history_button_text(row: HistoryRow) -> str:
         kept = words[:_DESCRIPTION_LENGTH]
         whole_words = kept[:-1].rpartition(" ")[0]
         words = f"{whole_words or kept[:-1]}…"
-    return f"{row.agent} · {row.age} · {words}"
+    return row.line(words)
 
 
 def _with_remote_control(remote_control: bool) -> str:
@@ -295,9 +296,7 @@ class LaunchResumeScreens(ScreenActions):
                     f"<b>Session did not become ready</b>\n{escape(record.display.rendered)}\n"
                     "Its pane may still exist. Check this host, then open Sessions to "
                     "recheck.",
-                    # Details only. "Sessions" and "Launch another" were the ways on before
-                    # a permanent way on existed, and both now name a destination the bar
-                    # carries on the next row -- "Launch another" beside a *marked* Launch.
+                    # Details only: the keyboard carries Sessions and Projects.
                     (
                         (
                             Button(
@@ -394,9 +393,20 @@ class LaunchResumeScreens(ScreenActions):
             reference_value, permissions = split_permission_entity(reference_value)
         except ValueError:
             return _reply_arguments(self._message("That resume permission selection is invalid."))
+        reference_value, _, project_id = reference_value.partition("|")
         resolved = await self._resolve_resume(reference_value)
+        if resolved is None and project_id:
+            # An agent resolves only what this process listed, and the button outlives the
+            # process (DEC-011). Its reference is the same one after the project is read again.
+            try:
+                await project_sessions(self.backend, project_id)
+            except ProjectUnavailable as gone:
+                return _reply_arguments(self._message(str(gone), self._projects_button()))
+            resolved = await self._resolve_resume(reference_value)
         if resolved is None or resolved.summary.project_id is None:
-            return _reply_arguments(self._message("That conversation is no longer available."))
+            return _reply_arguments(
+                self._message("That conversation is no longer available.", self._projects_button())
+            )
         # The check the review screen used to carry. It moved to the act rather than leaving
         # with the screen -- a rendered row outlives the catalogue it was drawn from.
         if not any(
@@ -676,8 +686,13 @@ class LaunchResumeScreens(ScreenActions):
             # kept, has to send the owner back.
             projects = self.get_catalogue()
         if projects is None:
-            return self._message("That search is no longer open. Search again.")
+            return self._message(
+                "That search is no longer open. Search again.", self._projects_button()
+            )
         return self._projects_reply(projects, view_id=view_id, page=page)
+
+    def _projects_button(self) -> tuple[tuple[Button, ...], ...]:
+        return ((Button("Projects", self._callback("projects.open", "projects")),),)
 
     async def _project_sessions_reply(
         self, project_id: str, mark: str | None = None, *, older: bool = True
@@ -690,10 +705,11 @@ class LaunchResumeScreens(ScreenActions):
         back = self._callback("projects.page", f"{place.view_id}|{place.page}")
         try:
             view = await project_sessions(self.backend, project_id)
-            history = view.history
-            start = 0 if mark is None else history.turned(mark, older=older)
         except ProjectUnavailable as gone:
             return self._message(str(gone), back=back)
+        history = view.history
+        try:
+            start = 0 if mark is None else history.turned(mark, older=older)
         except ValueError:
             return self._message("That page of sessions is no longer open.", back=back)
         shown = history.rows[start : start + RESUME_PAGE_SIZE]
@@ -712,7 +728,9 @@ class LaunchResumeScreens(ScreenActions):
             # One press resumes (DEC-169); a second press of the same button is dropped (DEC-008).
             Button(
                 _history_button_text(row),
-                self._callback("resume.confirm", str(row.summary.reference), mutation=True),
+                self._callback(
+                    "resume.confirm", f"{row.summary.reference}|{project_id}", mutation=True
+                ),
             )
             for row in shown
         ]
@@ -833,7 +851,7 @@ class LaunchResumeScreens(ScreenActions):
         if action == "project.open":
             return _reply_arguments(await self._project_areas_reply())
 
-        action, entity_id = _as_drawn_now(action, entity_id)
+        action, entity_id = as_drawn_now(action, entity_id)
         if action == "projects.open":
             await self.refresh_catalogue()
             return _reply_arguments(self._projects_reply(self.get_catalogue(), view_id="all"))

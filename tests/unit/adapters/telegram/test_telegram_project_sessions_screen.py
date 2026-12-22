@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -11,13 +12,17 @@ from fake_telegram import FakeChat
 from remote_agents.adapters.agents.registry import profile_names
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import PrivateBotBoundary, build_private_bot
+from remote_agents.application.conversations import ConversationService
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
+from remote_agents.application.services import ResumeOutcome
 from remote_agents.domain.conversations import (
     ConversationCataloguePage,
     ConversationReference,
     ConversationState,
     ConversationSummary,
+    ProviderConversationId,
+    ResolvedConversation,
 )
 from remote_agents.domain.models import (
     ProfileId,
@@ -256,3 +261,40 @@ async def test_new_session_offers_the_agents_and_back_returns_the_way_it_came() 
     assert _labels(chat, bot) == screen
     await _press(chat, bot, "Back")
     assert _text(chat, bot) == listed
+
+
+async def test_a_history_row_drawn_before_a_restart_still_resumes() -> None:
+    """An agent resolves only what this process listed; the button outlives the process."""
+    past = _past("claude", 3, "saved work")
+
+    class Agent:
+        """Resolves what it has listed since it started, as every agent's catalogue does."""
+
+        listed = False
+
+        async def list_conversations(self, **_query):
+            self.listed = True
+            return ConversationCataloguePage((past,), 1, 1)
+
+        async def resolve_conversation(self, reference):
+            if self.listed and reference == past.reference:
+                return ResolvedConversation(past, ProviderConversationId("private"))
+            return None
+
+    class Sessions(_Sessions):
+        resumed = ()
+
+        async def resume(self, command):
+            self.resumed += (command.conversation.summary.reference,)
+            return ResumeOutcome(_session("claude", 9), created=True)
+
+    agent, sessions = Agent(), Sessions()
+    bot = _bot(conversations=ConversationService(agent))
+    bot.backend = replace(bot.backend, sessions=sessions)
+    chat = await _open(bot)
+    agent.listed = False
+
+    await _press(chat, bot, "saved work")
+
+    assert sessions.resumed == (past.reference,)
+    assert "Session resumed" in _text(chat, bot)

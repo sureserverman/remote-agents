@@ -43,7 +43,11 @@ from remote_agents.adapters.telegram.inspection import inspect_capture
 from remote_agents.adapters.telegram.labels import _MESSAGE_EMOJI
 from remote_agents.adapters.telegram.labels import action_button_label as action_button_label
 from remote_agents.adapters.telegram.labels import unmarked as unmarked
-from remote_agents.adapters.telegram.launch_resume import LaunchResumeScreens, ProjectListPlace
+from remote_agents.adapters.telegram.launch_resume import (
+    LaunchResumeScreens,
+    ProjectListPlace,
+    as_drawn_now,
+)
 from remote_agents.adapters.telegram.limit_reset_notifications import (
     LimitResetNotifier,
 )
@@ -1344,7 +1348,7 @@ class PrivateBotBoundary:
             if (
                 apart
                 or state.action.startswith("session.fresh")
-                or (state.action, state.entity_id) in DESTINATIONS.values()
+                or as_drawn_now(state.action, state.entity_id) in DESTINATIONS.values()
             ):
                 await self._suspend_entry(query.get_bot())
             elif state.action not in _TEXT_ENTRY_ACTIONS:

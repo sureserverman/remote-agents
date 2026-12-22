@@ -148,7 +148,7 @@ async def _telegram_offers(summaries: tuple[ConversationSummary, ...]) -> set[st
             # review screen between them was removed. What this contract compares -- which
             # conversations each surface offers -- is unchanged.
             if state is not None and state.action == "resume.confirm":
-                offered.add(state.entity_id)
+                offered.add(state.entity_id.partition("|")[0])
     return offered
 
 

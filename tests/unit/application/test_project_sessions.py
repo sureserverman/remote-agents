@@ -111,7 +111,7 @@ async def test_running_sessions_then_new_session_then_history() -> None:
     entries = view.entries
     assert [entry.session_id for entry in entries[:2]] == [first.session_id, second.session_id]
     assert entries[2] == NEW_SESSION == "New session"
-    assert [entry.line for entry in entries[3:]] == [
+    assert [entry.line() for entry in entries[3:]] == [
         "grok · 2h · Fix it",
         "opencode · 5h · Read the logs",
     ]
@@ -212,6 +212,18 @@ def test_a_page_turn_at_either_end_stays_on_the_list() -> None:
     assert _history().turned(history.rows[3].mark, older=True) == 0
 
 
+def test_newer_ends_just_above_a_row_whose_agent_has_gone_silent() -> None:
+    claude = [past("claude", 2 * n) for n in range(1, 21)]
+    alone = _history(*claude)
+    codex = _history(past("codex", 31)).rows[0]
+
+    start = alone.turned(codex.mark, older=False)
+
+    page = alone.rows[start : start + 10]
+    assert [row.summary for row in page] == claude[5:15]
+    assert claude[14].updated_at > codex.summary.updated_at > claude[15].updated_at
+
+
 def test_rows_of_one_instant_are_on_one_page_each() -> None:
     history = _history(*(past(name, 3) for name in ("claude", "codex", "opencode")))
     assert [history.turned(row.mark, older=True) for row in history.rows[:2]] == [1, 2]
@@ -283,7 +295,7 @@ async def test_agents_that_did_not_answer_are_one_line_by_their_shown_names(
 
 
 def test_a_row_with_no_title_says_so() -> None:
-    assert HistoryRow(past("claude", 3, None)).line == "claude · 3h · (no description)"
+    assert HistoryRow(past("claude", 3, None)).line() == "claude · 3h · (no description)"
 
 
 @pytest.mark.parametrize("catalogue", [(), (CatalogProject("p-beta", "b", "a", "Registered"),)])

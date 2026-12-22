@@ -274,7 +274,7 @@ async def test_both_resume_surfaces_offer_the_real_folder_catalogue(rig, surface
                     button.callback_data, owner_id=7, chat_id=11, message_id=100
                 )
                 if state is not None and state.action == "resume.confirm":
-                    offered.add(state.entity_id)
+                    offered.add(state.entity_id.partition("|")[0])
     else:
         from textual.widgets import OptionList
 

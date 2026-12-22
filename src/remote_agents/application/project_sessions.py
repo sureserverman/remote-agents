@@ -64,9 +64,9 @@ class HistoryRow:
     def described(self) -> str:
         return self.summary.description or "(no description)"
 
-    @property
-    def line(self) -> str:
-        return f"{self.agent} · {self.age} · {self.described}"
+    def line(self, described: str | None = None) -> str:
+        """`agent · age · description`; a surface with little room hands in a cut one."""
+        return f"{self.agent} · {self.age} · {described or self.described}"
 
     @property
     def mark(self) -> str:
