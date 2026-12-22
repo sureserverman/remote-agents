@@ -267,7 +267,7 @@ def test_what_accepts_connections_may_be_shared_since_whoever_started_it() -> No
 
     left = _process(400 + 90, "bash", environment=marked)
     held = _process(500, "codex", parent=490, environment=marked, serves=True)
-    assert _pids(left, held, worker) == {490}, "nor under what is a leftover itself"
+    assert _pids(left, held, worker) == set(), "nor what it runs under, which would end it"
 
     bot = _process(500, "python", environment=marked, arguments=("remote-agents", "serve"))
     assert _pids(bot) == {500}, "a drill's own bot, which accepts none"
@@ -276,7 +276,11 @@ def test_what_accepts_connections_may_be_shared_since_whoever_started_it() -> No
 def test_what_serves_inside_a_leftover_server_goes_with_it() -> None:
     server = _server(500, "ra-drill-400-limits", serves=True)
 
-    assert _pids(server, _process(501, "opencode", parent=500, serves=True)) == {500, 501}
+    pane = _process(501, "bash", parent=500)
+
+    agents = _process(502, "opencode", parent=501, serves=True)
+
+    assert _pids(server, pane, agents) == {500, 501, 502}
 
 
 def test_a_drill_inside_a_sandbox_is_never_called_gone() -> None:
@@ -419,6 +423,16 @@ def test_whether_a_process_accepts_connections_is_read_for_tcp_too(tmp_path: Pat
     assert table[7].serves
     assert not table[8].serves, "a connection it made is not one it accepts"
     assert table[9].serves, "what cannot be read is not called unshared"
+
+
+@pytest.mark.parametrize("table", ["unix", "tcp"])
+def test_a_socket_table_that_cannot_be_read_stops_the_tool(tmp_path: Path, table: str) -> None:
+    """Without it everything would look like it accepts nothing."""
+    _fake_proc(tmp_path, 7, environment=b"")
+    (tmp_path / "net" / table).mkdir(parents=True)  # opens as no file does
+
+    with pytest.raises(IsADirectoryError):
+        reap.read_processes(tmp_path)
 
 
 def test_an_unreadable_control_group_keeps_the_process_in_the_table(tmp_path: Path) -> None:

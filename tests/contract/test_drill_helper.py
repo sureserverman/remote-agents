@@ -136,6 +136,20 @@ def test_a_program_in_the_drill_that_ignores_the_closing_is_ended_with_it(drill)
     assert not _runs(program) and not _is_left(name)
 
 
+def test_what_was_typed_into_the_drills_shell_is_ended_with_it(drill, tmp_path: Path) -> None:
+    """The way a drill is mostly used: the program is a child of the pane's shell, not the pane."""
+    deaf = tmp_path / "deaf.sh"
+    said = tmp_path / "pids"
+    deaf.write_text(f"trap '' HUP TERM; echo $$ >> {said}; while :; do sleep 0.1; done\n")
+    typed = f"tmux -L $RA_DRILL_SOCKET send-keys -t drill 'bash {deaf} & bash {deaf}' Enter"
+    child = drill(f"{_SAY}; {typed}; until [ $(wc -l < {said}) = 2 ]; do sleep 0.1; done")
+    name = _name(child)
+
+    assert child.wait(20) == 0
+    assert [pid for pid in said.read_text().split() if _runs(int(pid))] == []
+    assert not _is_left(name)
+
+
 def _runs(pid: int) -> bool:
     shown = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
     return shown.stdout.strip()[:1] not in ("", "Z")

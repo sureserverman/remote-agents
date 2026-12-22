@@ -23,7 +23,7 @@ if [[ $# -lt 2 || ! $name =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then
   exit 2
 fi
 shift
-unset TMUX TMUX_PANE REMOTE_AGENTS_SESSION_ID
+unset TMUX TMUX_PANE REMOTE_AGENTS_SESSION_ID RA_DRILL_SOCKET
 
 socket="ra-drill-$$-$name"
 socket_path="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$socket"
@@ -44,9 +44,12 @@ end_process() {
 # The server ends by its pid: the tmux command for it is one no file here may hold
 # (tests/security/check_surface.py).
 remove_server() {
-  local server program programs ending=()
-  # A dead pane kept on screen still names its old pid, which may be another program's by now.
-  programs=$(tmux -L "$socket" list-panes -a -F '#{?pane_dead,,#{pane_pid}}' 2>/dev/null)
+  local server terminal program programs="" ending=()
+  # All that is attached to a pane's terminal, for what was typed into its shell too. A dead pane
+  # kept on screen still names its old terminal, which may be another program's by now.
+  for terminal in $(tmux -L "$socket" list-panes -a -F '#{?pane_dead,,#{pane_tty}}' 2>/dev/null); do
+    programs+=" $(ps -o pid= -t "$terminal")"
+  done
   server=$(tmux -L "$socket" display-message -p '#{pid}' 2>/dev/null)
   [[ $server =~ ^[1-9][0-9]*$ ]] && end_process "$server"
   # The closing tells each of them to end, which a program may ignore.

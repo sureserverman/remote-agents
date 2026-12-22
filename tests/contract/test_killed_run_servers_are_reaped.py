@@ -120,9 +120,10 @@ def test_a_run_removes_its_own_sockets_when_the_test_already_ended_the_server(ru
     assert not _socket(name).exists()
 
 
-def test_a_server_the_product_named_is_reaped_by_the_owner_it_inherited(run) -> None:
+@pytest.mark.parametrize("prefix", ["ra-screen-check-", "ra-drill-"])
+def test_a_server_the_product_named_is_reaped_by_the_owner_it_inherited(run, prefix: str) -> None:
     """The screen check names its own servers, `ra-screen-check-…`."""
-    name = f"ra-screen-check-{owned_socket()[-8:]}"
+    name = f"{prefix}{owned_socket()[-8:]}"
     child, _ = run("os.kill(os.getpid(), signal.SIGKILL)", name=name)
     child.communicate(timeout=60)
     assert _tmux(name, "has-session")

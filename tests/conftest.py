@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
+import pwd
 import socket as unix_socket
 import subprocess
 import sys
@@ -17,8 +18,9 @@ import owned_sockets
 import pytest
 from codex_home import reap_abandoned_homes
 
-#: The servers a test may start: its own, and the screen check's, which the product names.
-_SERVER_PREFIXES = (owned_sockets.PREFIX, "ra-screen-check-")
+#: The servers a test may start: its own, and those the product and the drill helper name. One of
+#: these that names no test run -- the owner's own drill -- is left alone.
+_SERVER_PREFIXES = (owned_sockets.PREFIX, "ra-screen-check-", "ra-drill-")
 
 #: Set by the one session that owns the test sockets, and inherited by everything it starts.
 #: A session that finds it set -- a pytest a test runs in a child -- neither reaps nor tears
@@ -96,7 +98,7 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     servers used to stay until somebody stopped them by hand. A server that names no owner, or
     whose owner cannot be told from here, is left alone. A socket no server answers on goes too.
 
-    The prefixes are the guard on blast radius: neither can match the bare `remote-agents`
+    The prefixes are the guard on blast radius: none can match the bare `remote-agents`
     socket the operator's own server uses.
 
     **Only the owning session does either half.** An xdist worker, or a pytest a test runs in a
@@ -231,9 +233,10 @@ def codex_home_scans_alone() -> Iterator[None]:
 
     That scan reads every process of this user and refuses after two seconds of one it cannot
     read. Some tests start such a process, so beside another xdist worker, or another checkout's
-    run, a home was kept that should have gone. The lock is on a folder, so it leaves no file.
+    run, a home was kept that should have gone. The lock is on the home folder: it leaves no file,
+    and nothing else waits for it, as systemd-tmpfiles would for one on /tmp.
     """
-    held = os.open("/tmp", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    held = os.open(pwd.getpwuid(os.getuid()).pw_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
         fcntl.flock(held, fcntl.LOCK_EX)
         yield
