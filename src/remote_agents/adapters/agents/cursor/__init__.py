@@ -26,6 +26,7 @@ from remote_agents.adapters.agents.cursor.sessions import CursorSessionCatalogue
 from remote_agents.adapters.agents.cursor.usage import CursorUsageReader
 from remote_agents.adapters.agents.cursor.usage_api import CursorUsageApiReader
 from remote_agents.domain.models import ProfileId, ProjectId
+from remote_agents.domain.profiles import LaunchPermissions, PermissionPreset
 from remote_agents.ports.provider_descriptor import ProviderDescriptor, VerifiedProgram
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
@@ -86,6 +87,16 @@ def descriptor(
         ProfileId("cursor-agent"),
         glyph="🔶",
         name="Grok",
+        # Measured 2026-12-22 on Grok 2.0.25: a launch with `--permission-mode` starts in the
+        # mode named, whatever its own settings say. A resume passes the same argument.
+        permission_presets=tuple(PermissionPreset),
+        launch_permissions=LaunchPermissions(
+            {
+                PermissionPreset.ASK: "default",
+                PermissionPreset.APPROVE_FOR_ME: "auto",
+                PermissionPreset.FULL_ACCESS: "bypassPermissions",
+            }
+        ),
         sessions=partial(_sessions, conversations),
         # A restart resume launches `--resume <id>` only for an id Grok's own record holds for
         # the session's folder (Task 4.2, measured 2026-12-08).

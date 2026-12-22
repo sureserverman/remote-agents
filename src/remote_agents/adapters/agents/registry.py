@@ -128,7 +128,7 @@ from remote_agents.adapters.agents.opencode.plugin import (
 from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
 from remote_agents.domain.cli_generation import ProgramTable
 from remote_agents.domain.models import ProfileId, ProjectId
-from remote_agents.domain.profiles import closed_profiles
+from remote_agents.domain.profiles import LaunchPermissions, closed_profiles
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
 from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
@@ -574,6 +574,17 @@ def profile_pairing(
             )
         found = built
     return found
+
+
+def launch_permissions(
+    descriptors: tuple[ProviderDescriptor, ...],
+) -> dict[ProfileId, LaunchPermissions]:
+    """How each agent that takes a permission preset at launch is told it."""
+    return {
+        descriptor.profile_id: descriptor.launch_permissions
+        for descriptor in descriptors
+        if descriptor.launch_permissions is not None
+    }
 
 
 def profile_trust_dialogs(

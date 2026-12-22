@@ -69,6 +69,7 @@ class SessionStore(Protocol):
         record: SessionRecord,
         *,
         permissions: PermissionPreset | None = None,
+        permissions_owed: bool = True,
         project_root: Path | None = None,
         fresh_origin: FreshOrigin | None = None,
         launch_claim: str | None = None,

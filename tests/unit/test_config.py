@@ -8,7 +8,7 @@ from remote_agents.config import (
     ConfigError,
     load_config,
     load_secrets,
-    read_codex_permissions,
+    read_permission_default,
 )
 
 
@@ -1460,11 +1460,14 @@ def test_codex_permission_defaults_load_all_closed_values(tmp_path, value):
         tmp_path, example(tmp_path) + f'\n[codex]\ndefault_permissions = "{value}"\n'
     )
     load_config(path)
-    assert read_codex_permissions(path) == value
+    assert read_permission_default(path, "codex") == value
 
 
 def test_codex_permission_default_is_approve_for_me_when_absent(tmp_path):
-    assert read_codex_permissions(write_config(tmp_path, example(tmp_path))) == "approve_for_me"
+    assert (
+        read_permission_default(write_config(tmp_path, example(tmp_path)), "codex")
+        == "approve_for_me"
+    )
 
 
 @pytest.mark.parametrize("value", ['"invented"', "true", "123"])
@@ -1622,7 +1625,7 @@ def test_a_waiting_writer_keeps_the_target_it_locked(tmp_path, monkeypatch):
 
 def test_codex_permission_configuration_uses_plain_strings(tmp_path):
     path = write_config(tmp_path, example(tmp_path))
-    assert type(read_codex_permissions(path)) is str
+    assert type(read_permission_default(path, "codex")) is str
 
 
 # --- Sub-plan 5 Task 1.5: `[rollover] mark_at`, the owner's per-profile threshold -------------

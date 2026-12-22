@@ -287,11 +287,11 @@ class AppConfig:
         return self.worktree_copy if own is None else own
 
 
-_TOP_LEVEL_KEYS = {"paths", "limits", "rollover", "restart", "worktrees", "codex"}
-_OPTIONAL_TOP_LEVEL_KEYS = frozenset({"rollover", "restart", "worktrees", "codex"})
+_TOP_LEVEL_KEYS = {"paths", "limits", "rollover", "restart", "worktrees", "codex", "permissions"}
+_OPTIONAL_TOP_LEVEL_KEYS = frozenset({"rollover", "restart", "worktrees", "codex", "permissions"})
 _CODEX_KEYS = {"default_permissions"}
 _OPTIONAL_CODEX_KEYS = frozenset(_CODEX_KEYS)
-CODEX_PERMISSION_PRESETS = ("approve_for_me", "ask", "full_access", "provider_default")
+PERMISSION_PRESETS = ("approve_for_me", "ask", "full_access", "provider_default")
 """Tables the schema accepts but does not require: a host written before one existed lacks it.
 
 DEC-058 for a whole table rather than a key. `[rollover]` holds only optional keys, so a file
@@ -559,8 +559,9 @@ def load_config(path: Path) -> AppConfig:
     _require_exact_keys(raw, _TOP_LEVEL_KEYS, "root", _OPTIONAL_TOP_LEVEL_KEYS)
     codex = _mapping(raw.get("codex", {}), "codex")
     _require_exact_keys(codex, _CODEX_KEYS, "codex", _OPTIONAL_CODEX_KEYS)
-    # Checked here so a bad value stops the start; a launch reads it by `read_codex_permissions`.
+    # Checked here so a bad value stops the start; a launch reads it by `read_permission_default`.
     _permission_preset(codex.get("default_permissions", "approve_for_me"))
+    _permission_defaults(raw)
     paths = _mapping(raw["paths"], "paths")
     limits = _mapping(raw["limits"], "limits")
     rollover = _mapping(raw.get("rollover", {}), "rollover")
@@ -1133,24 +1134,52 @@ def read_resume_interrupted(path: Path, *, when_unsure: bool = DEFAULT_RESUME_IN
     return value if isinstance(value, bool) else when_unsure
 
 
-def _permission_preset(value: object) -> str:
-    if not isinstance(value, str) or value not in CODEX_PERMISSION_PRESETS:
-        raise ConfigError("codex.default_permissions must name a supported permission preset")
+def _permission_preset(value: object, name: str = "codex.default_permissions") -> str:
+    if not isinstance(value, str) or value not in PERMISSION_PRESETS:
+        raise ConfigError(f"{name} must name a supported permission preset")
     return value
 
 
-def read_codex_permissions(path: Path) -> str:
-    """Read only this default; malformed or unavailable configuration refuses a launch."""
+def permission_key(profile: str) -> tuple[str, str]:
+    """The table and key that hold `profile`'s default launch preset.
+
+    An agent with a table of its own keeps it there, as that table did before `[permissions]`
+    existed; any other is a key of `[permissions]` under its profile id."""
+    if profile in _TOP_LEVEL_KEYS:
+        return profile, "default_permissions"
+    return "permissions", profile
+
+
+def _permission_defaults(raw: Mapping[str, object]) -> Mapping[str, object]:
+    """`[permissions]`, checked whole: a misspelled agent would otherwise start unasked."""
+    section = _mapping(raw.get("permissions", {}), "permissions")
+    keys = MARK_AT_PROFILES - _TOP_LEVEL_KEYS
+    _require_exact_keys(section, set(keys), "permissions", keys)
+    for key, value in section.items():
+        _permission_preset(value, f"permissions.{key}")
+    return section
+
+
+def read_permission_default(path: Path, profile: str) -> str:
+    """Read only this default; malformed or unavailable configuration refuses a launch.
+
+    An absent key means the agent's own configuration, so an agent launches as it did before it
+    had a preset. Codex's means `approve_for_me` (DEC-133)."""
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
-        raise ConfigError("cannot read Codex launch permissions") from error
-    section = _mapping(raw.get("codex", {}), "codex")
-    _require_exact_keys(section, _CODEX_KEYS, "codex", _OPTIONAL_CODEX_KEYS)
-    return _permission_preset(section.get("default_permissions", "approve_for_me"))
+        raise ConfigError("cannot read launch permissions") from error
+    table, key = permission_key(profile)
+    if table != profile:
+        return _permission_preset(_permission_defaults(raw).get(key, "provider_default"))
+    section = _mapping(raw.get(table, {}), table)
+    _require_exact_keys(section, _CODEX_KEYS, table, _OPTIONAL_CODEX_KEYS)
+    return _permission_preset(section.get(key, "approve_for_me"))
 
 
-_CONFIG_VALUE_VALIDATORS = {("codex", "default_permissions"): _permission_preset}
+_CONFIG_VALUE_VALIDATORS = {
+    permission_key(profile): _permission_preset for profile in MARK_AT_PROFILES
+}
 
 
 def write_limits_key(path: Path, key: str, value: bool | str | int) -> None:

@@ -10,7 +10,8 @@ from remote_agents.application.permission_presets import (
     permission_label,
 )
 from remote_agents.composition.limits_source import ConfigPermissionSetting
-from remote_agents.config import ConfigError, read_codex_permissions
+from remote_agents.config import ConfigError, read_permission_default
+from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import PermissionPreset
 
 
@@ -20,27 +21,33 @@ def setting_file(tmp_path: Path) -> Path:
     return path
 
 
+def _settings(path):
+    return PermissionSettings(
+        ConfigPermissionSetting(path), profiles={ProfileId("codex"): tuple(PermissionPreset)}
+    )
+
+
 @pytest.mark.parametrize("preset", list(PermissionPreset))
 async def test_each_choice_persists_and_is_reread_by_another_process(tmp_path, preset):
     path = setting_file(tmp_path)
-    first = PermissionSettings(ConfigPermissionSetting(path))
-    other = PermissionSettings(ConfigPermissionSetting(path))
-    await first.set(preset)
-    assert await other.read() == preset
-    assert isinstance(await other.read(), PermissionPreset)
-    assert read_codex_permissions(path) == preset
+    first = _settings(path)
+    other = _settings(path)
+    await first.set(ProfileId("codex"), preset)
+    assert await other.read(ProfileId("codex")) == preset
+    assert isinstance(await other.read(ProfileId("codex")), PermissionPreset)
+    assert read_permission_default(path, "codex") == preset
     assert "# keep this comment\n[limits]\nproject_page_size = 10\n" in path.read_text()
 
 
 async def test_an_absent_key_uses_the_approved_default(tmp_path):
-    settings = PermissionSettings(ConfigPermissionSetting(setting_file(tmp_path)))
-    assert await settings.read() == PermissionPreset.APPROVE_FOR_ME
+    settings = _settings(setting_file(tmp_path))
+    assert await settings.read(ProfileId("codex")) == PermissionPreset.APPROVE_FOR_ME
     assert {choice.value for choice in PERMISSION_CHOICES} == set(PermissionPreset)
     assert [choice.label for choice in PERMISSION_CHOICES] == [
         "Approve for me",
         "Ask me",
         "Full access",
-        "Use Codex configuration",
+        "Agent's own configuration",
     ]
 
 
@@ -48,9 +55,9 @@ async def test_an_absent_key_uses_the_approved_default(tmp_path):
 async def test_invalid_choices_refuse_without_changing_the_file(tmp_path, bad):
     path = setting_file(tmp_path)
     original = path.read_bytes()
-    settings = PermissionSettings(ConfigPermissionSetting(path))
+    settings = _settings(path)
     with pytest.raises(ValueError, match="permission preset"):
-        await settings.set(bad)
+        await settings.set(ProfileId("codex"), bad)
     assert path.read_bytes() == original
 
 
@@ -60,15 +67,15 @@ async def test_a_failed_save_is_reported_and_does_not_change_the_previous_choice
     from remote_agents.composition import limits_source
 
     path = setting_file(tmp_path)
-    settings = PermissionSettings(ConfigPermissionSetting(path))
+    settings = _settings(path)
 
     def refuse(*args):
         raise ConfigError("cannot write configuration: read-only file")
 
     monkeypatch.setattr(limits_source, "write_config_key", refuse)
     with pytest.raises(ConfigError, match="cannot write"):
-        await settings.set(PermissionPreset.ASK)
-    assert await settings.read() == PermissionPreset.APPROVE_FOR_ME
+        await settings.set(ProfileId("codex"), PermissionPreset.ASK)
+    assert await settings.read(ProfileId("codex")) == PermissionPreset.APPROVE_FOR_ME
 
 
 @pytest.mark.parametrize(
@@ -78,13 +85,13 @@ async def test_an_invalid_persisted_value_is_a_refusal_not_an_implicit_default(t
     path = setting_file(tmp_path)
     path.write_text(text)
     with pytest.raises(ConfigError):
-        await PermissionSettings(ConfigPermissionSetting(path)).read()
+        await _settings(path).read(ProfileId("codex"))
 
 
 def test_the_string_schema_and_typed_choices_have_the_same_closed_values():
-    from remote_agents.config import CODEX_PERMISSION_PRESETS
+    from remote_agents.config import PERMISSION_PRESETS
 
-    assert set(CODEX_PERMISSION_PRESETS) == {preset.value for preset in PermissionPreset}
+    assert set(PERMISSION_PRESETS) == {preset.value for preset in PermissionPreset}
 
 
 # --- Resume follows the current default (Task 3.1, supersedes part of DEC-133) ---------------
@@ -157,7 +164,7 @@ async def test_resume_without_a_pick_uses_the_current_default_not_the_conversati
         await store.record_event(
             earlier.record.session_id, LifecycleEvent.RECONCILED_TERMINAL_MISSING
         )
-        await settings.set(default)
+        await settings.set(ProfileId("codex"), default)
         again = await service.resume(ResumeCommand(project, codex, _conversation(), "again"))
         assert await bindings.for_session(again.record.session_id) == default
         picked = await service.resume(
@@ -184,7 +191,7 @@ async def test_a_rollover_from_a_full_access_predecessor_still_inherits_full_acc
         predecessor = await service.launch(
             LaunchCommand(project, codex, "pred", permissions=PermissionPreset.FULL_ACCESS)
         )
-        await settings.set(PermissionPreset.ASK)
+        await settings.set(ProfileId("codex"), PermissionPreset.ASK)
         successor = await service.launch(
             LaunchCommand(
                 project, codex, "succ", inherit_permissions_of=predecessor.record.session_id
@@ -343,7 +350,7 @@ async def test_change_refuses_the_provider_default_by_name(change_rig):
         change_rig.session, PermissionPreset.PROVIDER_DEFAULT
     )
     assert not outcome.changed
-    assert "Use Codex configuration" in outcome.reason
+    assert "Agent's own configuration" in outcome.reason
     assert (await change_rig.bindings.state(change_rig.session)).requested is PermissionPreset.ASK
     assert change_rig.waits == 0
 
@@ -427,7 +434,7 @@ async def test_a_rollover_after_a_change_inherits_the_changed_preset(change_rig)
     assert (
         await change_rig.permissions.change(change_rig.session, PermissionPreset.FULL_ACCESS)
     ).changed
-    await change_rig.settings.set(PermissionPreset.APPROVE_FOR_ME)
+    await change_rig.settings.set(ProfileId("codex"), PermissionPreset.APPROVE_FOR_ME)
     inherited = await change_rig.permissions.resolve(
         change_rig.record.profile_id, None, change_rig.session
     )
@@ -493,7 +500,7 @@ async def test_change_refuses_a_session_on_the_providers_own_configuration_by_na
     await change_rig.launch(PermissionPreset.PROVIDER_DEFAULT)
     outcome = await change_rig.permissions.change(change_rig.session, PermissionPreset.FULL_ACCESS)
     assert not outcome.changed
-    assert "Codex's own configuration" in outcome.reason and "relaunch" in outcome.reason
+    assert "agent's own configuration" in outcome.reason and "relaunch" in outcome.reason
     assert change_rig.waits == 0
     state = await change_rig.bindings.state(change_rig.session)
     assert state.requested is PermissionPreset.PROVIDER_DEFAULT
@@ -508,7 +515,7 @@ async def test_the_od12_refusal_says_the_owners_exact_sentence(change_rig):
     await change_rig.launch(PermissionPreset.PROVIDER_DEFAULT)
     outcome = await change_rig.permissions.change(change_rig.session, PermissionPreset.ASK)
     assert permission_change_sentence(outcome) == (
-        "not changed: uses Codex's own configuration; relaunch with a mode to change it live"
+        "not changed: uses the agent's own configuration; relaunch with a mode to change it live"
     )
 
 
@@ -629,9 +636,9 @@ async def test_a_session_that_can_never_change_is_refused_before_any_pick(change
 
     await change_rig.launch(PermissionPreset.PROVIDER_DEFAULT)
     reason = await change_rig.permissions.refusal(change_rig.session)
-    assert reason == "uses Codex's own configuration; relaunch with a mode to change it live"
+    assert reason == "uses the agent's own configuration; relaunch with a mode to change it live"
     assert permission_refusal_sentence(reason) == (
-        "cannot change permissions: uses Codex's own configuration; relaunch with a mode to "
+        "cannot change permissions: uses the agent's own configuration; relaunch with a mode to "
         "change it live"
     )
     picked = await change_rig.permissions.change(change_rig.session, PermissionPreset.ASK)

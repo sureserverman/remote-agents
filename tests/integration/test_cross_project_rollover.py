@@ -147,7 +147,7 @@ async def test_real_composition_persists_destination_and_preset_before_one_launc
     assert frozen.target.destination.root == rig.journey.destination
     assert frozen.target.permissions is PermissionPreset.ASK
     # Defaults and root reports after the transaction cannot retarget its destination or preset.
-    await rig.settings.set(PermissionPreset.FULL_ACCESS)
+    await rig.settings.set(ProfileId("codex"), PermissionPreset.FULL_ACCESS)
     third = rig.journey.repo("summit")
     assert rig.reported.record(str(rig.predecessor), third)
     rig.terminal.idle = True

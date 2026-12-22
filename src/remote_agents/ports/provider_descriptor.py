@@ -36,7 +36,7 @@ from re import Pattern
 from types import MappingProxyType
 
 from remote_agents.domain.models import ProfileId
-from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.domain.profiles import LaunchPermissions, PermissionPreset
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
 from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
@@ -725,6 +725,12 @@ class ProviderDescriptor:
     permission_presets: tuple[PermissionPreset, ...] | None = None
     """The closed launch policies this provider supports; None means unavailable."""
 
+    launch_permissions: LaunchPermissions | None = None
+    """How this agent takes a preset as a launch argument, or None when it takes none that way.
+
+    A provider that declares presets declares this or `thread_permissions`, never both: the one
+    is said once, before the agent starts, and the other can be changed on a running session."""
+
     sessions: object | None = None
     """A factory over the live project-path mapping, and optionally each project's live
     worktree folders (`ProjectWorktreeFolders`, BL-116), returning the provider's
@@ -818,7 +824,7 @@ class ProviderDescriptor:
     when the provider takes no preset after launch.
 
     Codex's alone (2026-11-12, v0.70.0). A preset passed as a launch flag runs Codex's TUI off
-    its shared daemon and so without Remote Control, so presets are applied here instead, once
+    its shared daemon and so without Remote Control, so its presets are applied here instead, once
     the service knows the session's thread. Typed, because the port is a ports-layer protocol."""
 
     daemon: AgentDaemon | None = None

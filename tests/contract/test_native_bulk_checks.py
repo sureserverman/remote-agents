@@ -221,10 +221,10 @@ def bulk_case(monkeypatch, tmp_path):
             return ()
 
     class Settings:
-        async def set(self, value):
+        async def set(self, profile_id, value):
             state.preset = value
 
-        async def read(self):
+        async def read(self, profile_id):
             return state.preset
 
     class Terminal:

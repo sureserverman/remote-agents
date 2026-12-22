@@ -63,6 +63,7 @@ from remote_agents.domain.cli_generation import (
 from remote_agents.domain.conversations import ProviderConversationId
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.profiles import (
+    LaunchPermissions,
     PermissionPreset,
     ProfileError,
 )
@@ -385,6 +386,7 @@ class TmuxTerminal:
         folder_for: SessionFolderLookup | None = None,
         generation_of: Callable[[SessionId], Awaitable[CliGeneration | None]] | None = None,
         programs: ProgramTable | None = None,
+        launch_permissions: Mapping[ProfileId, LaunchPermissions] | None = None,
     ) -> None:
         # Which program each profile's panes must be verified to run: the verticals'
         # declarations, folded by the registry and handed down like `composers`. None reads the
@@ -432,6 +434,8 @@ class TmuxTerminal:
         # regular sessions, whose folder is the project's.
         self._folder_for = folder_for or _project_folder(project_paths)
         self._profiles = profiles
+        #: How each agent that takes a preset at launch is told it, from the verticals.
+        self._launch_permissions = dict(launch_permissions or {})
         #: Called with the session being started and whether to use the agent's
         #: remote-control argv, so the second argv is resolved where the first one is.
         self._profile_factories = profile_factories or {}
@@ -459,8 +463,8 @@ class TmuxTerminal:
     ) -> TerminalObservation:
         """Persist a resolved intent, launch it, then require observed pane liveness.
 
-        `permissions` never changes the argv: no preset is a launch argument
-        (`domain.profiles.PermissionPreset`).
+        `permissions` adds the argument the agent's vertical declares for it (`LaunchPermissions`),
+        and nothing for an agent that is told after launch.
         """
         # A prebuilt profile holds one argv and so cannot answer a request for the
         # other one, for remote control, nor the one that names an owned server. Skipped
@@ -471,7 +475,13 @@ class TmuxTerminal:
         factory = self._profile_factories.get(profile_id)
         prebuilt = None if remote_control else self._profiles.get(profile_id)
         if prebuilt is not None and (factory is None or str(profile_id) not in self._servers):
-            return await self._launch_profile(session_id, project_id, profile_id, prebuilt)
+            return await self._launch_profile(
+                session_id,
+                project_id,
+                profile_id,
+                None,
+                resolve=lambda _: self._permitted(prebuilt, profile_id, permissions),
+            )
         if factory is None:
             return TerminalObservation(
                 session_id, live=False, preserved=False, detail="invalid_intent"
@@ -481,7 +491,9 @@ class TmuxTerminal:
             project_id,
             profile_id,
             None,
-            resolve=lambda server: factory(session_id, remote_control, server),
+            resolve=lambda server: self._permitted(
+                factory(session_id, remote_control, server), profile_id, permissions
+            ),
         )
 
     async def resume(
@@ -495,7 +507,7 @@ class TmuxTerminal:
     ) -> TerminalObservation:
         """Launch only a curated, adapter-resolved resume profile on the owned tmux server.
 
-        `permissions` never changes the argv, as in `launch`.
+        `permissions` is said again, as in `launch`: a resumed agent starts in its own default.
         """
         factory = self._resume_profile_factories.get(profile_id)
         if factory is None:
@@ -507,8 +519,18 @@ class TmuxTerminal:
             project_id,
             profile_id,
             None,
-            resolve=lambda server: factory(session_id, source_id, server),
+            resolve=lambda server: self._permitted(
+                factory(session_id, source_id, server), profile_id, permissions
+            ),
         )
+
+    def _permitted(
+        self, profile: LaunchProfile, profile_id: ProfileId, permissions: PermissionPreset | None
+    ) -> LaunchProfile:
+        """`profile` with the argument its agent takes for `permissions`, or as it is."""
+        declared = self._launch_permissions.get(profile_id)
+        arguments = () if declared is None else declared.arguments(permissions)
+        return replace(profile, argv=(*profile.argv, *arguments)) if arguments else profile
 
     async def reopen(
         self, session_id: SessionId, project_id: ProjectId, profile_id: ProfileId

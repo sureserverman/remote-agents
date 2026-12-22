@@ -19,6 +19,7 @@ from remote_agents.adapters.agents.hook_identity import FileHookRoster
 from remote_agents.adapters.agents.registry import (
     ProfileUsageReaders,
     codex_daemon_guard,
+    launch_permissions,
     profile_composers,
     profile_controls,
     profiles_bound_by_thread,
@@ -656,6 +657,8 @@ def compose_backend(
             for descriptor in descriptors
             if descriptor.permission_presets is not None
         },
+        names={descriptor.profile_id: descriptor.name for descriptor in descriptors},
+        launch_only=launch_permissions(descriptors),
     )
     thread_hooks = profiles_bound_by_thread(descriptors)
     thread_bindings = FileThreadBindings(paths.activity_directory)

@@ -39,15 +39,17 @@ from pathlib import Path
 
 from remote_agents.config import (
     ConfigError,
+    permission_key,
     read_auto_rollover,
-    read_codex_permissions,
     read_early_reset_notice,
     read_limits_choice,
+    read_permission_default,
     read_resume_after_limit,
     read_resume_interrupted,
     write_config_key,
     write_limits_key,
 )
+from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.provider_descriptor import LimitsSourceSpec
 
@@ -55,18 +57,19 @@ _LOG = logging.getLogger(__name__)
 
 
 class ConfigPermissionSetting:
-    """The launch default through the existing atomic config writer."""
+    """Each agent's launch default through the existing atomic config writer."""
 
     def __init__(self, path: Path) -> None:
         self._path = path
 
-    async def read(self) -> PermissionPreset:
-        return PermissionPreset(await asyncio.to_thread(read_codex_permissions, self._path))
-
-    async def write(self, value: PermissionPreset) -> None:
-        await asyncio.to_thread(
-            write_config_key, self._path, "codex", "default_permissions", value.value
+    async def read(self, profile_id: ProfileId) -> PermissionPreset:
+        return PermissionPreset(
+            await asyncio.to_thread(read_permission_default, self._path, str(profile_id))
         )
+
+    async def write(self, profile_id: ProfileId, value: PermissionPreset) -> None:
+        table, key = permission_key(str(profile_id))
+        await asyncio.to_thread(write_config_key, self._path, table, key, value.value)
 
 
 def limits_switch_from_config(path: Path) -> Callable[[LimitsSourceSpec], Callable[[], str]]:

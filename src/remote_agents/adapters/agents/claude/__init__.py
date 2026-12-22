@@ -13,6 +13,7 @@ from remote_agents.adapters.agents.claude.sessions import ClaudeSessionCatalogue
 from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
 from remote_agents.adapters.agents.claude.usage_api import ClaudeUsageApiReader
 from remote_agents.domain.models import ProfileId, ProjectId
+from remote_agents.domain.profiles import LaunchPermissions, PermissionPreset
 from remote_agents.ports.provider_descriptor import (
     ComposerScreen,
     ExitTasks,
@@ -79,6 +80,16 @@ def descriptor(
         # second spelling would reach a mark.
         glyph="✳️",
         name="Claude",
+        # Measured 2026-12-22 on 2.1.356: a launch with `--permission-mode` starts in the
+        # mode named, whatever its own settings say. A resume passes the same argument.
+        permission_presets=tuple(PermissionPreset),
+        launch_permissions=LaunchPermissions(
+            {
+                PermissionPreset.ASK: "default",
+                PermissionPreset.APPROVE_FOR_ME: "auto",
+                PermissionPreset.FULL_ACCESS: "bypassPermissions",
+            }
+        ),
         sessions=_sessions,
         usage=_usage(
             ClaudeUsageReader(

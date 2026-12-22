@@ -126,7 +126,7 @@ def rig(tmp_path):
 @pytest.mark.parametrize("preset", list(PermissionPreset))
 @pytest.mark.parametrize("resume", [False, True])
 async def test_every_preset_is_snapshotted_before_fresh_and_resumed_starts(rig, preset, resume):
-    await rig.settings.set(preset)
+    await rig.settings.set(CODEX, preset)
     command = (
         ResumeCommand(PROJECT, CODEX, conversation(), "resume")
         if resume
@@ -149,7 +149,7 @@ async def test_explicit_override_wins_without_changing_the_default(rig):
         )
     )
     assert await rig.bindings.for_session(result.record.session_id) == PermissionPreset.ASK
-    assert await rig.settings.read() == PermissionPreset.APPROVE_FOR_ME
+    assert await rig.settings.read(CODEX) == PermissionPreset.APPROVE_FOR_ME
 
 
 @pytest.mark.parametrize("preset", list(PermissionPreset))
@@ -168,9 +168,10 @@ async def test_continuation_keeps_its_snapshot_after_default_changes_and_databas
             )
         )
         await first.settings.set(
+            CODEX,
             PermissionPreset.FULL_ACCESS
             if preset != PermissionPreset.FULL_ACCESS
-            else PermissionPreset.ASK
+            else PermissionPreset.ASK,
         )
     finally:
         first.connection.close()
@@ -232,7 +233,7 @@ async def test_preset_and_session_save_roll_back_together(rig):
 async def test_replayed_resume_returns_the_original_snapshot_and_starts_no_second_pane(rig):
     command = ResumeCommand(PROJECT, CODEX, conversation(), "resume")
     original = await rig.service.resume(command)
-    await rig.settings.set(PermissionPreset.FULL_ACCESS)
+    await rig.settings.set(CODEX, PermissionPreset.FULL_ACCESS)
     replay = await rig.service.resume(command)
     assert replay.record.session_id == original.record.session_id
     assert not replay.created
@@ -260,7 +261,7 @@ async def test_manual_resume_without_a_pick_uses_the_current_default_not_the_con
     default = (
         PermissionPreset.ASK if preset != PermissionPreset.ASK else PermissionPreset.FULL_ACCESS
     )
-    await rig.settings.set(default)
+    await rig.settings.set(CODEX, default)
     resumed = await rig.service.resume(
         ResumeCommand(PROJECT, CODEX, conversation(), "resume-again")
     )
@@ -280,7 +281,7 @@ async def test_legacy_session_keeps_unknown_history_and_uses_the_next_process_de
     )
     await rig.store.save(legacy)
     assert await rig.service.permission_preset(legacy.session_id) is None
-    await rig.settings.set(PermissionPreset.ASK)
+    await rig.settings.set(CODEX, PermissionPreset.ASK)
     next_process = await rig.service.launch(
         LaunchCommand(
             PROJECT,
@@ -315,7 +316,7 @@ async def test_a_scheduled_fire_resolves_the_current_default_once(rig, preset):
     )
     schedules = SQLiteScheduleStore(rig.connection)
     await schedules.add(schedule)
-    await rig.settings.set(preset)
+    await rig.settings.set(CODEX, preset)
 
     async def no(*args):
         return False
@@ -371,9 +372,10 @@ async def test_the_restart_pass_inherits_the_snapshot_before_resuming_once(rig, 
         original.record.session_id, LifecycleEvent.RECONCILED_TERMINAL_MISSING
     )
     await rig.settings.set(
+        CODEX,
         PermissionPreset.FULL_ACCESS
         if preset != PermissionPreset.FULL_ACCESS
-        else PermissionPreset.ASK
+        else PermissionPreset.ASK,
     )
 
     async def folder(_session):
@@ -414,9 +416,10 @@ async def test_the_rollover_pass_inherits_the_snapshot_and_launches_one_successo
         )
     )
     await rig.settings.set(
+        CODEX,
         PermissionPreset.FULL_ACCESS
         if preset != PermissionPreset.FULL_ACCESS
-        else PermissionPreset.ASK
+        else PermissionPreset.ASK,
     )
     now = datetime.now(UTC) + timedelta(seconds=1)
     envelope = HandoffEnvelope(
@@ -531,8 +534,9 @@ async def test_real_composition_writes_the_selected_argv_to_the_terminal_intent(
             environment={},
         ),
     )
-    assert set(backend.permission_presets.profiles) == {CODEX}
-    await backend.permission_presets.set(preset)
+    assert CODEX in backend.permission_presets.profiles
+    assert backend.permission_presets.changes_live(CODEX)
+    await backend.permission_presets.set(CODEX, preset)
     command = (
         ResumeCommand(PROJECT, CODEX, conversation(), "composed-resume")
         if resume

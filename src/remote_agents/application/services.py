@@ -1146,6 +1146,8 @@ class SessionService:
             options.update(fresh_origin=fresh_origin, launch_claim=launch_claim)
         if preset is not None:
             options["permissions"] = preset
+            if not self._permissions.settings.changes_live(record.profile_id):
+                options["permissions_owed"] = False
         if self._project_paths is not None:
             root = self._project_paths.get(record.project_id)
             if root is not None:

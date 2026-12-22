@@ -46,7 +46,8 @@ CONDITIONAL_CAPABILITIES: frozenset[str] = frozenset()
 DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
     "claude": {
         "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),
-        "permission_presets": (UNSUPPORTED, "no curated permission preset mapping"),
+        "permission_presets": (SUPPORTED, "four closed permission presets, said at launch"),
+        "launch_permissions": (SUPPORTED, "`--permission-mode`, measured 2026-12-22"),
         "sessions": (SUPPORTED, "transcript catalogue over the workspace mapping"),
         "usage": (SUPPORTED, "transcript accounting plus the status-line hop's recording"),
         "hooks": (SUPPORTED, "settings.json hook groups (claude, flagless)"),
@@ -63,7 +64,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "limit_screen": (SUPPORTED, "limit sentence read from the 2.1.284 bundle, 2026-09-28"),
         "context_screen": (UNSUPPORTED, "its transcript and status line carry the figures"),
         "adopt_template": (SUPPORTED, "the `/` command of the planning plugin (staged-planning)"),
-        "thread_permissions": (UNSUPPORTED, "no permission presets; the registry declares None"),
+        "thread_permissions": (UNSUPPORTED, "takes its preset at launch; no server to ask"),
         "daemon": (UNSUPPORTED, "turns run in the pane; the registry declares None"),
         "confirm_resume": (UNSUPPORTED, "resumes its catalogued id; the registry declares None"),
         "action_required_title": (UNSUPPORTED, "its hooks see every ask; draws no approval title"),
@@ -75,6 +76,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
     "codex": {
         "runtime": (UNSUPPORTED, "the daemon predates this declaration; its toggle stays its own"),
         "permission_presets": (SUPPORTED, "four closed permission presets, applied after launch"),
+        "launch_permissions": (UNSUPPORTED, "a launch flag takes it off its daemon (DEC-139)"),
         "sessions": (SUPPORTED, "rollout catalogue via the app-server client"),
         "usage": (
             SUPPORTED,
@@ -106,6 +108,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             "the shared service or a private server, its asks, and host pairing on v2",
         ),
         "permission_presets": (UNSUPPORTED, "no curated permission preset mapping"),
+        "launch_permissions": (UNSUPPORTED, "takes no permission mode as a launch argument"),
         "sessions": (SUPPORTED, "opencode.db catalogue via the CLI runner"),
         "usage": (SUPPORTED, "opencode.db message-token accounting"),
         "hooks": (SUPPORTED, "opencode.json plugin entry plus a generated plugin (flagged)"),
@@ -145,7 +148,8 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
     },
     "cursor-agent": {
         "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),
-        "permission_presets": (UNSUPPORTED, "no curated permission preset mapping"),
+        "permission_presets": (SUPPORTED, "four closed permission presets, said at launch"),
+        "launch_permissions": (SUPPORTED, "`--permission-mode`, measured 2026-12-22"),
         "sessions": (SUPPORTED, "Grok's own session records, `meta.json` only, 2.0.25, 2026-12-22"),
         "usage": (
             SUPPORTED,
@@ -168,7 +172,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             SUPPORTED,
             "Claude Code's command spelling, measured adopting on 2.0.25, 2026-12-18",
         ),
-        "thread_permissions": (UNSUPPORTED, "no permission presets; the registry declares None"),
+        "thread_permissions": (UNSUPPORTED, "takes its preset at launch; no server to ask"),
         "daemon": (UNSUPPORTED, "turns run in the pane; the registry declares None"),
         "confirm_resume": (
             SUPPORTED,

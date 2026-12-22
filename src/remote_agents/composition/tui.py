@@ -13,6 +13,7 @@ from pathlib import Path
 
 from remote_agents.adapters.agents.executables import resolve_profile_executable
 from remote_agents.adapters.agents.registry import (
+    launch_permissions,
     profile_composers,
     profile_names,
     profile_pairing,
@@ -255,6 +256,7 @@ def _local_runtime(
         # them now is `test_every_production_composition_builds_one_descriptor_set`.
         servers=servers,
         trust_dialogs=profile_trust_dialogs(descriptors),
+        launch_permissions=launch_permissions(descriptors),
         # The agents a relayed message may be typed into, and how each draws its composer
         # (DEC-099) -- from the same descriptor set, for the same reason.
         composers=profile_composers(descriptors),

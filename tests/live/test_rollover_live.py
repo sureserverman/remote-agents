@@ -2316,11 +2316,12 @@ async def _collect_folder_native(native, checks, prompt_attempts, record, *, all
     await checks.run("folder.prepare", prepare)
     # These are independent of catalogue discovery and native startup.
     await checks.run(
-        "settings.write", lambda: harness.backend.permission_presets.set(PermissionPreset.ASK)
+        "settings.write",
+        lambda: harness.backend.permission_presets.set(ProfileId("codex"), PermissionPreset.ASK),
     )
     await checks.run(
         "settings.read",
-        harness.backend.permission_presets.read,
+        lambda: harness.backend.permission_presets.read(ProfileId("codex")),
         expect=lambda value: value is PermissionPreset.ASK,
     )
     launched = await checks.run(
