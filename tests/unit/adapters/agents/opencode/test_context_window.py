@@ -12,10 +12,11 @@ import sqlite3
 import threading
 import time
 from datetime import UTC, datetime, timedelta
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
+from loopback_http import LoopbackServer
 from opencode_models import FLASH, PRO, model_list, opencode_database, service_record
 
 from remote_agents.adapters.agents import opencode
@@ -336,7 +337,7 @@ def test_a_slow_server_costs_a_bounded_wait_and_answers_the_count_alone(home: Pa
 
         def log_message(self, *_args) -> None: ...
 
-    listener = HTTPServer(("127.0.0.1", 0), Slow)
+    listener = LoopbackServer(("127.0.0.1", 0), Slow)
     serving = threading.Thread(target=listener.handle_request)
     serving.start()
     service_record(home, f"http://127.0.0.1:{listener.server_port}")
@@ -383,7 +384,7 @@ def test_the_shipped_reader_asks_the_service_of_the_home_it_was_given(
 
         def log_message(self, *_args) -> None: ...
 
-    listener = HTTPServer(("127.0.0.1", 0), Listing)
+    listener = LoopbackServer(("127.0.0.1", 0), Listing)
     serving = threading.Thread(target=listener.serve_forever)
     serving.start()
     # This process really holds the port, so the reader's own check of that runs too.
