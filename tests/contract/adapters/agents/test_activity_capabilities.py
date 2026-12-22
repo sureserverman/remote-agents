@@ -59,17 +59,19 @@ def test_opencode_reports_through_its_own_plugin() -> None:
     assert ActivityKind.OUTPUT_LIMIT not in reported_kinds_of("opencode")
 
 
-def test_cursor_reports_a_finished_turn_and_nothing_else() -> None:
+def test_grok_reports_a_finished_turn_and_an_ask() -> None:
     """Observed by nothing from 2026-08-30, when the pane-digest watch retired, until 2026-10-09.
 
     That state was accepted on the footing OpenCode's had until somebody measured: nobody had
     looked. Then somebody did (`docs/acceptance-2026-10-08-cursor-user-stop-hook.md`): the
     user-level `stop` hook fires once per finished turn, so Cursor is hook-exclusive like
-    OpenCode. It claims COMPLETED alone -- its approvals and its limit screen fire no hook this
-    project installs, and the limit-screen watch reads the limit off the pane.
+    OpenCode. Grok Build took the alias over on 2026-12-09, and since 2026-12-22 its permission
+    prompts are read too. It claims no limit kind: its limit stop is unmeasured (BL-112).
     """
     assert activity_source_of("cursor-agent") is ActivitySource.HOOK_EXCLUSIVE
-    assert reported_kinds_of("cursor-agent") == frozenset({ActivityKind.COMPLETED})
+    assert reported_kinds_of("cursor-agent") == frozenset(
+        {ActivityKind.COMPLETED, ActivityKind.NEEDS_ANSWER}
+    )
 
 
 def test_the_title_watch_is_handed_exactly_the_hybrid_profiles() -> None:
@@ -102,5 +104,5 @@ def test_the_limit_watch_is_handed_each_profile_s_own_reported_kinds() -> None:
         "opencode": frozenset(
             {ActivityKind.COMPLETED, ActivityKind.INTERRUPTED, ActivityKind.NEEDS_ANSWER}
         ),
-        "cursor-agent": frozenset({ActivityKind.COMPLETED}),
+        "cursor-agent": frozenset({ActivityKind.COMPLETED, ActivityKind.NEEDS_ANSWER}),
     }

@@ -68,6 +68,12 @@ def test_grok_events_mean_what_was_measured() -> None:
     assert GROK.events["StopCancelled"].kind is None
     assert GROK.events["StopCancelled"].turn is TurnEdge.ENDS
     assert GROK.events["UserPromptSubmit"].turn is TurnEdge.STARTS
+    assert GROK.events["StopFailure"].kind is None
+    assert GROK.events["StopFailure"].turn is TurnEdge.ENDS
+    assert dict(GROK.events["Notification"].kinds_by_reason) == {
+        "permission_prompt": ActivityKind.NEEDS_ANSWER
+    }
+    assert GROK.events["Notification"].turn is None
     assert GROK.events["SessionStart"].kind is None
     assert GROK.starts_turn_marker
 

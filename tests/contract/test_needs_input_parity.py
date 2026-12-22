@@ -1,4 +1,6 @@
-"""A needs-input notice from the `claude agents` view says where it came from, on both surfaces.
+"""Every agent that asks is heard on both surfaces, and an ask is one kind of news for all.
+
+And a needs-input notice from the `claude agents` view says where it came from, on both surfaces.
 
 The view fires `Notification` / `agent_needs_input` for a background agent it lists, and the
 record lands on the session hosting the view, not on the agent that is blocked (BL-132). Its
@@ -16,15 +18,25 @@ from __future__ import annotations
 
 import io
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+import pytest
 
 from remote_agents.adapters.agents.activity_spool import spool_agent_event
 from remote_agents.adapters.agents.claude.hooks import HOOK_LICENCE
+from remote_agents.adapters.agents.hook_licences import hook_licence
+from remote_agents.adapters.agents.registry import provider_descriptors
+from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
 from remote_agents.adapters.telegram.notifications import render_activity
 from remote_agents.adapters.tui.screens.feed import feed_rows
 from remote_agents.application.activity import drain_activity
-from remote_agents.application.notification_policy import SessionGroup
-from remote_agents.ports.agent_activity import MAXIMUM_DETAIL_CHARACTERS, AgentActivity
+from remote_agents.application.notification_policy import SessionGroup, current
+from remote_agents.ports.agent_activity import (
+    MAXIMUM_DETAIL_CHARACTERS,
+    ActivityKind,
+    AgentActivity,
+)
 from remote_agents.ports.session_identity import SESSION_ID_VARIABLE
 
 _SESSION = "01234567-89ab-cdef-0123-456789abcdef"
@@ -96,3 +108,91 @@ def test_a_permission_request_line_is_unchanged(tmp_path: Path) -> None:
     assert activity.detail == "$ rm -rf build"
     assert "agents view" not in _bot(activity)
     assert "agents view" not in _console(activity)
+
+
+#: Each hook's measured ask, in the event and the field names its own agent sends.
+_TOOL = {"tool_name": "Bash", "tool_input": {"command": "rm -rf build"}}
+_ASKS: dict[str, dict[str, object]] = {
+    "claude": {"hook_event_name": "PermissionRequest", "session_id": "c", **_TOOL},
+    "codex": {"hook_event_name": "PermissionRequest", "session_id": "c", **_TOOL},
+    "opencode": {"hook_event_name": "permission.asked", "permission": "shell"},
+    "grok": {
+        "hookEventName": "notification",
+        "hook_event_name": "Notification",
+        "sessionId": "c",
+        "session_id": "c",
+        "promptId": "p1",
+        "notificationType": "permission_prompt",
+        "notification_type": "permission_prompt",
+    },
+}
+_AT = datetime(2026, 12, 22, tzinfo=UTC)
+
+
+def _heard(directory: Path, hook: str, *payloads: dict[str, object]) -> tuple[AgentActivity, ...]:
+    """What this hook's payloads, a second apart, leave for the drain."""
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for second, payload in enumerate(payloads):
+        spool_agent_event(
+            io.BytesIO(json.dumps(payload).encode("utf-8")),
+            activity_directory=directory,
+            licence=lambda: hook_licence(hook),
+            hook_name=hook,
+            environment={SESSION_ID_VARIABLE: _SESSION},
+            now=lambda second=second: _AT + timedelta(seconds=second),
+        )
+    return tuple(drain_activity(directory))
+
+
+@pytest.mark.parametrize("descriptor", provider_descriptors(), ids=lambda d: str(d.profile_id))
+def test_every_agent_with_a_hook_has_its_ask_heard_on_both_surfaces(
+    tmp_path: Path, descriptor
+) -> None:
+    """A later agent needs a measured ask here, or it fails instead of waiting in silence."""
+    assert descriptor.hooks in _ASKS, f"no measured ask for {descriptor.profile_id}"
+
+    (ask,) = _heard(tmp_path, descriptor.hooks, _ASKS[descriptor.hooks])
+
+    assert ask.kind is ActivityKind.NEEDS_ANSWER
+    assert "Waiting for an answer" in _bot(ask)
+    assert "needs answer" in _console(ask)
+
+
+_GROK = {"hookEventName": "x", "sessionId": "c", "session_id": "c", "promptId": "p1"}
+_GROK_TURN = (
+    {**_GROK, "hook_event_name": "SessionStart"},
+    {**_GROK, "hook_event_name": "UserPromptSubmit"},
+    _ASKS["grok"],
+)
+
+
+def test_a_finished_grok_turn_retires_its_question(tmp_path: Path) -> None:
+    heard = _heard(
+        tmp_path, "grok", *_GROK_TURN, {**_GROK, "hook_event_name": "Stop", "reason": "end_turn"}
+    )
+
+    assert [item.kind for item in heard] == [ActivityKind.NEEDS_ANSWER, ActivityKind.COMPLETED]
+    assert [item.kind for item in current(heard)] == [ActivityKind.COMPLETED]
+
+
+@pytest.mark.parametrize(
+    ("event", "running"),
+    [("StopCancelled", False), ("StopFailure", False), ("UserPromptSubmit", True)],
+)
+def test_what_follows_a_grok_question_moves_the_turn_and_asks_nothing_more(
+    tmp_path: Path, event: str, running: bool
+) -> None:
+    """The question itself holds the turn open: nothing may be typed into Grok's card."""
+    markers = FileTurnMarkers(tmp_path)
+    assert len(_heard(tmp_path, "grok", *_GROK_TURN)) == 1
+    assert markers.sessions() == (_SESSION,)
+
+    assert _heard(tmp_path, "grok", {**_GROK, "hook_event_name": event}) == ()
+    assert bool(markers.sessions()) is running
+
+
+@pytest.mark.parametrize("kind", ["idle_prompt", "task_complete", "something_new", None])
+def test_no_other_grok_notification_is_told(tmp_path: Path, kind: str | None) -> None:
+    payload = {**_ASKS["grok"], "notificationType": kind, "notification_type": kind}
+
+    assert _heard(tmp_path, "grok", *_GROK_TURN[:2], payload) == ()

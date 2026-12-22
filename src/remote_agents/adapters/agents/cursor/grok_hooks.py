@@ -1,11 +1,13 @@
-"""What Grok Build's native hook may record: one completed parent turn, and nothing else.
+"""What Grok Build's native hook may record: a completed parent turn, and a permission prompt.
 
 Measured on Grok 2.0.13 signed in (`tests/fixtures/grok_migration/lifecycle.json`, Stage 1 of
 the Grok migration plan). A parent turn starts with `UserPromptSubmit` and ends with `Stop`,
 `reason: end_turn` and that turn's `promptId`. An idle quit is `Stop` with `reason: shutdown`
 and no `promptId`. An interrupt and a rejected permission are `StopCancelled`. A child agent
-ends with `SubagentStop`. Each pane runs its own Grok process, and its hook inherits that pane's
-environment, so the session comes from the variable.
+ends with `SubagentStop`. A card that waits for the owner is a `Notification` of the type
+`permission_prompt`: a tool's permission, and by Grok's document a plan or a diff to approve. The
+other types say that a turn ended, which `Stop` already does. Each pane runs its own Grok process,
+and its hook inherits that pane's environment, so the session comes from the variable.
 
 A nested `grok` that a tool starts in the pane inherits that variable, and its `Stop` looks like
 its parent's. So a completion counts only from the session's conversation, which `SessionStart`
@@ -15,8 +17,8 @@ failed), completions are dropped until the next `SessionStart`: a queued message
 Known limit: a `grok` the owner starts by hand in the pane while no turn is running would take
 the conversation over.
 
-The record keeps the event, the session and the time, and no field of the payload: the prompt,
-answer, transcript path and tool input never leave the hook (DEC-013).
+The record keeps the event, the notification's type, the session and the time, and no other field
+of the payload: the prompt, answer, transcript path and tool input never leave the hook (DEC-013).
 """
 
 from __future__ import annotations
@@ -29,7 +31,9 @@ from remote_agents.ports.provider_descriptor import EventLicence, HookLicence, T
 
 
 def _finished_turn(document: Mapping[str, object]) -> bool:
-    """A `Stop` that ended a turn the agent was given, not a quit or a bare `end_turn`."""
+    """For a `Stop`: that it ended a turn the agent was given, not a quit or a bare `end_turn`."""
+    if document.get("hook_event_name") != "Stop":
+        return True
     prompt = document.get("promptId")
     return document.get("reason") == "end_turn" and isinstance(prompt, str) and bool(prompt)
 
@@ -79,11 +83,15 @@ HOOK_LICENCE = HookLicence(
             # Runs instead of `Stop` when an API error ended the turn (Grok's own hook document,
             # 2.0.25). Without it the turn read as running until the screen ended it.
             "StopFailure": EventLicence(turn=TurnEdge.ENDS),
-            "Notification": EventLicence(means_nothing=True),
+            # Moves no turn: the card holds the turn open, so nothing is typed into it.
+            "Notification": EventLicence(
+                kinds_by_reason=MappingProxyType({"permission_prompt": ActivityKind.NEEDS_ANSWER}),
+                discriminating_fields=("notification_type",),
+            ),
         }
     ),
     source=ActivitySource.HOOK_EXCLUSIVE,
-    reports=frozenset({ActivityKind.COMPLETED}),
+    reports=frozenset({ActivityKind.COMPLETED, ActivityKind.NEEDS_ANSWER}),
     admits=_finished_turn,
     once_per_turn_field="promptId",
     conversation_events=("SessionStart",),
