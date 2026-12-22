@@ -1,0 +1,86 @@
+# Agent controls
+
+Contracts for the three controls every agent shares: its permissions at launch, Interrupt, and a `/`
+command. What each agent has and lacks is in [the parity page](../agent-parity.md). Human review is
+still required before these become canonical.
+
+## WF-CTRL-001 — Choose an agent's permissions
+
+- **Entry:** Settings → Launch permissions → the agent, for its default. The agent choice behind
+  `New session`, for one launch. Both on the bot and on the terminal.
+- **Preconditions:** The agent's descriptor declares `permission_presets` and exactly one way to say
+  them: `launch_permissions`, `server_permissions` or `thread_permissions`.
+- **Steps:**
+  1. Settings draws one row per agent with its default. A choice the agent has no equivalent for is
+     not drawn, and the row names it (OpenCode has no "Approve for me").
+  2. The agent choice offers a permissions row for that agent. A pick is for the next launch of that
+     agent only. No pick means the default.
+  3. The choice is saved with the session before anything starts.
+  4. It reaches the agent its own way. Claude and Grok get one launch argument. OpenCode's session
+     gets its rules from the server, which are read back before the pane opens. Codex's thread is set
+     on its daemon once the session is known.
+- **Postconditions:** The session's detail names the choice it was started with. The default is as it
+  was.
+- **Side effects:** One write to `config.toml` for a default. The session's own record for a launch.
+- **Invariants:**
+  - Full access is picked by name, never reached by stepping through another setting.
+  - A pick for one agent never reaches another.
+  - OpenCode rules that do not read back as sent open no pane.
+  - Codex is given no permission argument at launch (DEC-139).
+  - The detail says what was asked for at launch. A change made inside the agent is not seen.
+- **See also:** WF-CONT-001 and WF-CONT-002 for storage and inheritance, WF-CONT-006 for a change on a
+  running Codex session, DEC-191.
+- **Last verified:** 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Stages 1 and 4),
+  by the tests of both surfaces and the records it cites:
+  `docs/acceptance-2026-12-21-opencode-permission-rules.md`.
+
+## WF-CTRL-002 — Interrupt a running turn
+
+- **Entry:** The session's screen on the bot, or its detail on the terminal → `Interrupt`, above the
+  stops.
+- **Preconditions:** The session is RUNNING, a turn is known to be running, and when it started is
+  known. Otherwise the button is not drawn. For Claude and Grok, that comes from their hook and their
+  screen; for Codex and OpenCode, from their daemon and server.
+- **Steps:**
+  1. The button is bound to the turn it was drawn for.
+  2. A press reads the turn again. Another turn, or none, is refused.
+  3. One key (`Esc` for Claude, `Ctrl+C` for Grok) or one request (Codex, OpenCode) is sent.
+  4. The agent is watched until the turn is seen to have ended, and the answer says what happened.
+- **Postconditions:** The turn has ended and the session is open, or the answer says why nothing was
+  sent, or that it was sent and not confirmed.
+- **Side effects:** Claude starts a message queued in it at once. Claude interrupted before its first
+  output puts your message back in its input.
+- **Invariants:**
+  - Sent once, never repeated.
+  - It never ends a turn that started after the button was drawn.
+  - No key is sent to a pane whose program is not verified, onto a question or an open menu, or over a
+    draft the key would delete.
+  - "Interrupted" is said only when the agent was seen to stop.
+- **See also:** DEC-155, DEC-177, DEC-191; the runbook's "Interrupting a turn".
+- **Last verified:** 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Stage 2):
+  `docs/acceptance-2026-12-21-claude-interrupt.md`, `docs/acceptance-2026-12-21-grok-interrupt.md` and
+  `docs/acceptance-2026-12-21-codex-interrupt.md`, and the tests of both surfaces.
+
+## WF-CTRL-003 — Send a `/` command
+
+- **Entry:** A message that starts with `/`, sent to a session from the bot; a schedule's message.
+- **Preconditions:** The session is RUNNING and idle, its input is empty, and its agent declares a
+  command menu that can be read (Claude, Codex, Grok). OpenCode declares none and refuses before
+  anything is typed.
+- **Steps:**
+  1. The text is pasted into the agent's input, whole.
+  2. The screen is read. `Enter` is pressed only when the menu's marked entry is exactly the command
+     that was typed, or when a command with arguments has closed the menu. Codex opens a second menu
+     for some arguments; its marked value has to be the one typed.
+  3. Otherwise nothing is run, and the answer says that the text is waiting in the session's input.
+- **Postconditions:** The command ran as typed, or it did not run.
+- **Side effects:** A command that opens a panel, such as Codex's `/status`, runs and is answered "not
+  confirmed". The panel stays open until `Esc` is pressed in the session.
+- **Invariants:**
+  - `Enter` never runs an entry the owner did not type.
+  - A menu that cannot be read counts as one that disagrees.
+  - A bare command with more lines under it is not run in Codex, which would drop those lines.
+  - A message that starts with `!` is always refused.
+- **See also:** DEC-099, DEC-103, DEC-176.
+- **Last verified:** 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Stage 3): on a
+  private Codex 0.179.0 with a stand-in model, and by the relay tests.

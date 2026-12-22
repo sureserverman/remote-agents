@@ -5,5 +5,7 @@
 - [Session continuation](session-continuation.md) — WF-CONT-001 through WF-CONT-008: permission
   defaults, inherited snapshots, frozen project routing/adoption, folder recovery,
   finished-request cleanup, live permissions, note rollover and fresh same-folder sessions.
+- [Agent controls](agent-controls.md) — WF-CTRL-001 through WF-CTRL-003: an agent's permissions,
+  Interrupt and a `/` command, for all four agents.
 - [Project sessions](project-sessions.md) — WF-PROJ-001 through WF-PROJ-004: what a project opens
   on, a new session, a resume from the history, and a typed step that keeps the bot's keyboard.
