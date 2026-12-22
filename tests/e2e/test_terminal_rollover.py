@@ -749,7 +749,8 @@ OPENCODE_TEMPLATE = f"run the executing-plans skill with --adopt-handoff {HANDOF
 #: it. Raw mode, so `Enter` arrives as `\r`. Its graceful stop is `C-c`, which leaves a mark in the
 #: exits folder named for the session, so a stop is shown to have arrived as the curated key.
 _OPENCODE_AGENT = """
-import json, os, sys, time, tty
+import json, os, re, sqlite3, sys, time, tty
+from datetime import datetime, timezone
 from pathlib import Path
 
 HANDOFF, MODE, FAIL_CODE, EXITS = sys.argv[1], Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4])
@@ -757,6 +758,17 @@ me = os.environ["REMOTE_AGENTS_SESSION_ID"]
 handoffs = Path.cwd() / ".claude" / "handoffs"
 log = ["READY"]
 WIDTH = 56
+ASK = re.compile(r"Write a handoff note for a fresh session to `([^`]+)`")
+READ = re.compile(r"Read `([^`]+)` and continue the work it describes")
+
+
+def finished_turn():
+    with sqlite3.connect(os.environ["FAKE_DATABASE"]) as store:
+        store.execute(
+            "INSERT INTO agent_activity(session_id, kind, detail, confidence, observed_at)"
+            " VALUES (?, 'completed', NULL, 'reported', ?)",
+            (me, datetime.now(timezone.utc).isoformat()),
+        )
 
 
 def envelope(event, suffix, **extra):
@@ -805,6 +817,12 @@ while True:
                     envelope("HANDOFF_ACCEPTED", "accepted")
                 else:
                     envelope("HANDOFF_FAILED", "failed", failure_code=FAIL_CODE)
+            elif ASK.search(line):
+                Path(ASK.search(line).group(1)).write_text("# Handoff\\nochre-42\\n")
+            elif READ.search(line):
+                note = Path(READ.search(line).group(1)).read_text().split("\\n")[1]
+                log.append("NOTE SAYS: " + note)
+                finished_turn()
         elif key == "\\x15":
             draft = ""
         elif key == "\\x7f":
@@ -815,14 +833,8 @@ while True:
 """
 
 
-@pytest.mark.parametrize("mode", ["accept", "id-mismatch"])
-async def test_an_opencode_ready_rolls_over_to_an_opencode_successor_typed_plain_text(
-    tmp_path: Path, mode: str
-) -> None:
-    """BL-123 for OpenCode: a fake OpenCode writes `ready`; the pass launches one OpenCode
-    successor and types it the OpenCode vertical's plain-text adopt request through the
-    production OpenCode composer rules; on `accepted` the predecessor gets its curated `C-c`
-    onto its idle composer, and on `failed: id-mismatch` it is left running."""
+async def _opencode_rig(tmp_path: Path, mode: str):
+    """An OpenCode predecessor over the production pass, terminal and OpenCode composer."""
     from remote_agents.adapters.agents.opencode import descriptor as opencode_descriptor
 
     project = tmp_path / "opaque-editor"
@@ -844,7 +856,11 @@ async def test_an_opencode_ready_rolls_over_to_an_opencode_successor_typed_plain
             OPENCODE: lambda session_id, _remote_control, _server: LaunchProfile(
                 sys.executable,
                 (sys.executable, str(agent), HANDOFF, str(mode_file), mode, str(exits)),
-                {"PATH": os.environ["PATH"], SESSION_ID_VARIABLE: str(session_id)},
+                {
+                    "PATH": os.environ["PATH"],
+                    SESSION_ID_VARIABLE: str(session_id),
+                    "FAKE_DATABASE": str(tmp_path / "sessions.sqlite3"),
+                },
                 "READY",
                 opencode_profile.graceful_keys,
             )
@@ -870,7 +886,29 @@ async def test_an_opencode_ready_rolls_over_to_an_opencode_successor_typed_plain
         enabled=on,
         project_paths={PROJECT: project},
         adopt_templates=adopt_templates(),
+        note_rollable=profiles_that_roll_over_with_a_note(),
     )
+    return project, exits, socket, gateway, connection, terminal, sessions, rollover_pass
+
+
+@pytest.mark.parametrize("mode", ["accept", "id-mismatch"])
+async def test_an_opencode_ready_rolls_over_to_an_opencode_successor_typed_plain_text(
+    tmp_path: Path, mode: str
+) -> None:
+    """BL-123 for OpenCode: a fake OpenCode writes `ready`; the pass launches one OpenCode
+    successor and types it the OpenCode vertical's plain-text adopt request through the
+    production OpenCode composer rules; on `accepted` the predecessor gets its curated `C-c`
+    onto its idle composer, and on `failed: id-mismatch` it is left running."""
+    (
+        project,
+        exits,
+        socket,
+        gateway,
+        connection,
+        terminal,
+        sessions,
+        rollover_pass,
+    ) = await _opencode_rig(tmp_path, mode)
     rollovers = SQLiteRolloverStore(connection)
     launched: list[SessionId] = []
     try:
@@ -1553,6 +1591,62 @@ async def test_a_note_rolls_a_grok_session_over_to_a_grok_successor(tmp_path: Pa
         assert "NOTE SAYS: ochre-42" in await terminal.capture(successor)
         assert records[predecessor.session_id].state is SessionState.ENDED
         assert (exits / str(predecessor.session_id)).exists(), "stopped by Ctrl+D, twice"
+        assert not (exits / str(successor)).exists()
+        assert not list(project.glob(".remote-agents-note-*")), "the note's folder is removed"
+    finally:
+        killing = await asyncio.create_subprocess_exec(
+            "tmux", "-L", socket, "kill-server", stderr=asyncio.subprocess.DEVNULL
+        )
+        await killing.wait()
+        connection.close()
+
+
+async def test_a_note_rolls_an_opencode_session_over_to_an_opencode_successor(
+    tmp_path: Path,
+) -> None:
+    """BL-170 for OpenCode, on its declared flag and its own composer: the request and the note's
+    path are each typed once over several box rows, and `Ctrl+C` ends the predecessor only after
+    the successor's finished turn."""
+    (
+        project,
+        exits,
+        socket,
+        _gateway,
+        connection,
+        terminal,
+        sessions,
+        rollover_pass,
+    ) = await _opencode_rig(tmp_path, "note")
+    rollovers = SQLiteRolloverStore(connection)
+    try:
+        predecessor = (await sessions.launch(LaunchCommand(PROJECT, OPENCODE, "pred"))).record
+        asked = await rollovers.request(
+            predecessor.session_id,
+            project_id=PROJECT,
+            profile_id=OPENCODE,
+            at=predecessor.created_at,
+            kind=RolloverKind.NOTE,
+        )
+        assert asked is not None
+        row = None
+        for _ in range(60):
+            await rollover_pass.run_once()
+            row = await rollovers.get(asked.id)
+            if row is not None and row.state in TERMINAL:
+                break
+            await asyncio.sleep(0.2)
+
+        assert row is not None and row.state is RolloverState.COMPLETED, (
+            row,
+            await terminal.capture(predecessor.session_id),
+        )
+        successor = row.successor_session_id
+        records = {record.session_id: record for record in await sessions.list_sessions()}
+        assert successor is not None and set(records) == {predecessor.session_id, successor}
+        assert records[successor].profile_id == OPENCODE
+        assert "NOTE SAYS: ochre-42" in await terminal.capture(successor)
+        assert records[predecessor.session_id].state is SessionState.ENDED
+        assert (exits / str(predecessor.session_id)).exists(), "stopped by its Ctrl+C"
         assert not (exits / str(successor)).exists()
         assert not list(project.glob(".remote-agents-note-*")), "the note's folder is removed"
     finally:
