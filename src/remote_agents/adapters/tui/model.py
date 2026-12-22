@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.session_views import selectable_area, session_lines, session_row
-from remote_agents.domain.models import normalize_label
+from remote_agents.domain.models import ProfileId, normalize_label
 from remote_agents.domain.profiles import PermissionPreset
 
 # Re-exported rather than re-implemented. Both of these used to be defined here *and* in
@@ -48,6 +48,8 @@ class LaunchSelection:
     project: CatalogProject | None = None
     profile: ProfileAvailability | None = None
     permissions: PermissionPreset | None = None
+    permissions_for: ProfileId | None = None
+    """The agent `permissions` was picked for: a pick for one never reaches another."""
 
 
 @dataclass(frozen=True, slots=True)

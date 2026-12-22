@@ -75,6 +75,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 
 from textual.widgets import OptionList
 
@@ -123,7 +124,7 @@ from remote_agents.application.host_remote_control import (
     opencode_pairing_result_text,
     opencode_pairing_state_key,
 )
-from remote_agents.application.permission_presets import PERMISSION_TITLE, permission_label
+from remote_agents.application.permission_presets import PermissionSettings
 from remote_agents.application.provider_settings import (
     LimitsSourceSetting,
     RemoteControlDefaultSetting,
@@ -154,7 +155,6 @@ _LOG = logging.getLogger(__name__)
 #: provider the day a third one is added.
 _CODEX_ROW = HOST_SETTINGS_ROW
 _OPENCODE_ROW = "settings:opencode-remote-control"
-_PERMISSIONS_ROW = "settings:codex-permissions"
 _RESUME_ROW = "settings:resume-after-limit"
 _EARLY_RESET_ROW = "settings:early-reset-notice"
 _ROLLOVER_ROW = "settings:auto-rollover"
@@ -176,24 +176,31 @@ def limits_row(setting: LimitsSourceSetting) -> str:
     return "settings:" + setting.spec.config_key.replace("_", "-")
 
 
+def permissions_row(profile_id: ProfileId) -> str:
+    """The row id of one agent's launch permissions: `settings:<profile id>-permissions`."""
+    return f"settings:{profile_id}-permissions"
+
+
 #: The rows that do not come from a vertical's declaration, by the group they sit in.
-_MACHINE_ROWS = (_CODEX_ROW, _OPENCODE_ROW, _PERMISSIONS_ROW)
+_MACHINE_ROWS = (_CODEX_ROW, _OPENCODE_ROW)
 _RECOVERY_ROWS = (_RESUME_ROW, _EARLY_RESET_ROW, _ROLLOVER_ROW, _RESTART_RESUME_ROW)
 _TERMINAL_ROWS = (_THEME_ROW, _ORDER_ROW)
 
 
 def settings_rows(backend: Backend) -> tuple[str, ...]:
     """The rows this screen draws for `backend`, in the order it draws them: each declared
-    stored default, the machine's other subjects, each declared limits switch in registry order
-    (ARCH-10), recovery, then the two the terminal keeps for itself.
+    stored default, the machine's other subjects, each agent's launch permissions, each declared
+    limits switch in registry order (ARCH-10), recovery, then the two the terminal keeps for itself.
 
     A function rather than a counted tuple, for the reason `ALL_SCREENS` gives next door -- a
     numeral written once is a numeral the list grows past in silence -- and because the
     declared rows are the backend's to say. The tests sweep this instead of counting a render.
     """
+    presets = backend.permission_presets
     return (
         *(remote_default_row(s) for s in backend.remote_control_defaults.values()),
         *_MACHINE_ROWS,
+        *map(permissions_row, presets.profiles if presets is not None else ()),
         *(limits_row(s) for s in backend.limits_sources.values()),
         *_RECOVERY_ROWS,
         *_TERMINAL_ROWS,
@@ -297,9 +304,14 @@ class _Reading[T]:
         return f"{title}{separator}{detail}"
 
 
-def _permissions_line(value: PermissionPreset | None) -> str:
-    word = UNAVAILABLE if value is None else permission_label(value)
-    return f"{PERMISSION_TITLE} · {word}"
+def _permissions_line(
+    settings: PermissionSettings, profile_id: ProfileId
+) -> Callable[[PermissionPreset | None], str]:
+    def line(value: PermissionPreset | None) -> str:
+        word = UNAVAILABLE if value is None else settings.value_label(profile_id, value)
+        return f"{settings.title(profile_id)} · {word}"
+
+    return line
 
 
 SETTINGS_INSTRUCTION = "Press enter on a row to change it."
@@ -347,7 +359,7 @@ class SettingsScreen(ChoiceScreen):
         self._limits: dict[ProfileId, _Reading[str]] = {}
         self._host_status = _Reading[HostRemoteControlStatus](host_remote_control_line)
         self._opencode_pairing = _Reading[PairingReading](opencode_pairing_line)
-        self._permissions = _Reading[PermissionPreset](_permissions_line)
+        self._permissions: dict[ProfileId, _Reading[PermissionPreset]] = {}
         self._resume = _Reading[bool](_resume_line)
         self._early_reset = _Reading[str](_early_reset_line)
         self._rollover = _Reading[bool](_rollover_line)
@@ -403,7 +415,11 @@ class SettingsScreen(ChoiceScreen):
         pairing = backend.host_pairing
         await self._opencode_pairing.refresh(pairing.reading if pairing is not None else None)
         permissions = backend.permission_presets
-        await self._permissions.refresh(permissions.read if permissions is not None else None)
+        for profile_id in permissions.profiles if permissions is not None else ():
+            preset = self._permissions.setdefault(
+                profile_id, _Reading(_permissions_line(permissions, profile_id))
+            )
+            await preset.refresh(partial(permissions.read, profile_id))
         for setting in backend.limits_sources.values():
             limits = self._limits.setdefault(setting.profile_id, _Reading(_limits_line(setting)))
             await limits.refresh(setting.port.read)
@@ -442,7 +458,15 @@ class SettingsScreen(ChoiceScreen):
             ),
             (_CODEX_ROW, self._codex_row_line()),
             (_OPENCODE_ROW, self._opencode_pairing.line()),
-            (_PERMISSIONS_ROW, self._permissions.line()),
+            *(
+                (permissions_row(profile_id), self._permissions[profile_id].line())
+                for profile_id in (
+                    backend.permission_presets.profiles
+                    if backend.permission_presets is not None
+                    else ()
+                )
+                if profile_id in self._permissions
+            ),
             *(
                 (limits_row(setting), self._limits[setting.profile_id].line())
                 for setting in backend.limits_sources.values()
@@ -482,9 +506,6 @@ class SettingsScreen(ChoiceScreen):
         return 0 if highlighted is None else highlighted
 
     async def choose(self, key: str) -> None:
-        if key == _PERMISSIONS_ROW:
-            await self.choose_permissions()
-            return
         """Act on the row the owner pressed.
 
         **This is the screen handler every chooser a row opens is raised from**, reached from
@@ -497,6 +518,11 @@ class SettingsScreen(ChoiceScreen):
         for remote_default in backend.remote_control_defaults.values():
             if key == remote_default_row(remote_default):
                 await self.advance_remote_control_default(remote_default.profile_id)
+                return
+        presets = backend.permission_presets
+        for profile_id in presets.profiles if presets is not None else ():
+            if key == permissions_row(profile_id):
+                await self.choose_permissions(profile_id)
                 return
         for setting in backend.limits_sources.values():
             if key == limits_row(setting):
@@ -526,14 +552,14 @@ class SettingsScreen(ChoiceScreen):
         if key == _ORDER_ROW:
             await self.advance_project_order()
 
-    async def choose_permissions(self) -> None:
+    async def choose_permissions(self, profile_id: ProfileId) -> None:
         from remote_agents.adapters.tui.screens.permissions import PermissionsScreen
 
         settings = self.services.backend.permission_presets
         if settings is None or self.tui.busy:
             return
         try:
-            current = await self._permissions.read(settings.read)
+            current = await self._permissions[profile_id].read(partial(settings.read, profile_id))
         except Exception as error:
             self._draw_settings_rows()
             self.announce(f"Launch permissions could not be read: {error}")
@@ -542,9 +568,17 @@ class SettingsScreen(ChoiceScreen):
         async def save(value: PermissionPreset | None) -> None:
             if value is None:
                 raise ValueError("choose a permission preset")
-            await settings.set(value)
+            await settings.set(profile_id, value)
 
-        await self.advance_to(PermissionsScreen(current, save))
+        await self.advance_to(
+            PermissionsScreen(
+                current,
+                save,
+                choices=settings.choices(profile_id),
+                title=settings.title(profile_id),
+                lacks=settings.lacks(profile_id),
+            )
+        )
 
     async def advance_declared_limits(self, profile_id: ProfileId) -> None:
         """One press on a limits row: read, write the next value, read back, say what it now

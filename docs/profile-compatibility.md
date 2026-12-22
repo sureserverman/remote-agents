@@ -108,19 +108,32 @@ controlled" was the misreading this paragraph now exists to prevent.
 
 The profile arguments are defined in the closed catalogue. Telegram can select a named
 permission preset; it does not accept an executable, path, raw argument or arbitrary keystroke
-as launch configuration. No preset is ever a launch argument.
+as launch configuration.
 
-## Codex permission presets
+## Permission presets
 
-Both surfaces use one closed catalogue and one persisted remote-agents default. The absent-key
-default is `approve_for_me`; the setting does not edit `~/.codex/config.toml`.
+Both surfaces use one closed catalogue and one persisted remote-agents default per agent. No
+setting edits an agent's own configuration.
+
+Claude and Grok are told by one launch argument, the same on a fresh start and a resume. Checked on
+2026-12-22 (Claude 2.1.356, Grok 2.0.25): a launch with each value starts in the mode it names,
+whatever the agent's own settings say. The absent-key default is `provider_default`.
+
+| Persisted value | Label | Claude and Grok |
+| --- | --- | --- |
+| `approve_for_me` | Approve for me | `--permission-mode auto` |
+| `ask` | Ask me | `--permission-mode default` |
+| `full_access` | Full access | `--permission-mode bypassPermissions` |
+| `provider_default` | Agent's own configuration | None |
+
+Codex is told on its daemon instead, after launch. Its absent-key default is `approve_for_me`.
 
 | Persisted value | Label | Launch arguments, fresh and selected resume |
 | --- | --- | --- |
 | `approve_for_me` | Approve for me | None |
 | `ask` | Ask me | None |
 | `full_access` | Full access | None |
-| `provider_default` | Use Codex configuration | None |
+| `provider_default` | Agent's own configuration | None |
 
 Every Codex session starts as plain `codex`, or `codex resume <provider-thread-id>`. Since
 v0.70.0 no preset adds a switch: Codex 0.167 runs a TUI started with any command-line config

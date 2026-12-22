@@ -97,10 +97,10 @@ class _Conversations:
 
 
 class _AskMe:
-    async def read(self) -> PermissionPreset:
+    async def read(self, profile_id) -> PermissionPreset:
         return PermissionPreset.ASK
 
-    async def write(self, value) -> None:
+    async def write(self, profile_id, value) -> None:
         raise AssertionError(f"nothing here chooses a permission, and {value} was written")
 
 
@@ -142,7 +142,12 @@ def _backend(
         schedules=object(),
     )
     every_agent = {ProfileId(name): tuple(PermissionPreset) for name in PROFILES}
-    return replace(backend, permission_presets=PermissionSettings(_AskMe(), profiles=every_agent))
+    presets = PermissionSettings(
+        _AskMe(),
+        profiles=every_agent,
+        names={ProfileId(name): shown.capitalize() for name, shown in SHOWN.items()},
+    )
+    return replace(backend, permission_presets=presets)
 
 
 #: Every agent is on this host but the last, so an agent that cannot start is in the choice too.
@@ -249,7 +254,7 @@ def _choice(labels: tuple[str, ...]) -> tuple[str, ...]:
     for label in labels:
         word = label.casefold().removeprefix("⏰ ")
         if "permissions" in word:
-            word = f"permissions {re.split(r': | · ', word)[-1]}"
+            word = re.sub(r": | · ", " ", word)
         kinds.append("schedule" if word.startswith("schedule") else word)
     return tuple(kinds)
 
@@ -284,7 +289,15 @@ async def test_new_session_offers_the_same_agents_and_the_same_rows_beside_them(
 ) -> None:
     drawn = await draw(_backend())
 
-    assert drawn.choice == ("claude", "codex", "grok", "permissions ask me", "schedule"), surface
+    assert drawn.choice == (
+        "claude",
+        "codex",
+        "grok",
+        "claude launch permissions ask me",
+        "codex launch permissions ask me",
+        "grok launch permissions ask me",
+        "schedule",
+    ), surface
 
 
 @pytest.mark.parametrize("silent", PROFILES)

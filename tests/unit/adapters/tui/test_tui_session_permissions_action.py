@@ -52,7 +52,7 @@ def _record(profile: str = "codex", state: SessionState = SessionState.RUNNING) 
 
 
 class _Setting:
-    async def read(self) -> PermissionPreset:
+    async def read(self, profile_id) -> PermissionPreset:
         return PermissionPreset.APPROVE_FOR_ME
 
     async def write(self, preset: PermissionPreset) -> None:
@@ -157,7 +157,7 @@ async def test_the_screens_choices_are_exactly_the_live_choices() -> None:
         keys = [key for key in _keys(app) if key in {p.value for p in PermissionPreset}]
         rows = _rows(app)
     assert keys == [choice.value.value for choice in LIVE_CHOICES]
-    assert not any("Use Codex configuration" in row for row in rows)
+    assert not any("own configuration" in row for row in rows)
     assert not any("default" in row.casefold() for row in rows)
 
 
@@ -210,7 +210,7 @@ async def test_a_session_that_can_never_change_is_refused_without_a_picker() -> 
     """The close-out demo: a "Use Codex configuration" session opened three modes and refused
     only after a pick. Now the row says why at once, and no picker opens."""
     record = _record()
-    reason = "uses Codex's own configuration; relaunch with a mode to change it live"
+    reason = "uses the agent's own configuration; relaunch with a mode to change it live"
     sessions = _Sessions((record,), refusal=reason)
     app = _app(sessions)
     async with app.run_test() as pilot:

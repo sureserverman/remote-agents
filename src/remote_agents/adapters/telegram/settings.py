@@ -41,7 +41,6 @@ from remote_agents.application.host_remote_control import (
     pair_available,
 )
 from remote_agents.application.permission_presets import (
-    PERMISSION_CHOICES,
     PERMISSION_EFFECT,
     PERMISSION_INHERIT_LABEL,
     PERMISSION_TITLE,
@@ -64,7 +63,6 @@ from remote_agents.application.restart_resume_setting import (
 from remote_agents.application.resume_setting import RESUME_LABELS, RESUME_TITLE
 from remote_agents.application.rollover_setting import ROLLOVER_LABELS, ROLLOVER_TITLE
 from remote_agents.domain.models import ProfileId
-from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import (
     HostConnection,
     HostRemoteControlStatus,
@@ -694,37 +692,58 @@ class SettingsScreens(ScreenActions):
             )
         return self._group(lines, rows)
 
+    async def _permission_agents(self, notice: str = "") -> RenderedMessage:
+        """One row for each agent that takes presets, with the default it starts with."""
+        settings = self.backend.permission_presets
+        if settings is None:
+            return self._message("Launch permissions are unavailable.")
+        lines, rows = [f"<b>{PERMISSION_TITLE}</b>", PERMISSION_EFFECT], []
+        if notice:
+            lines.append(escape(notice))
+        for profile_id in settings.profiles:
+            title = settings.title(profile_id)
+            try:
+                label = (
+                    f"{title}: {settings.value_label(profile_id, await settings.read(profile_id))}"
+                )
+            except Exception as error:
+                lines.append(f"{escape(title)} could not be read: {escape(str(error))}")
+                label = title
+            rows.append(
+                (Button(label, self._callback("settings.permissions.pick", str(profile_id))),)
+            )
+        return self._group(lines, rows)
+
     async def _permission_question(self, flow: str, entity_id: str) -> RenderedMessage:
+        """The presets of one agent: its default (`settings`), or for one launch (`launch`), where
+        the entity is `project|agent`, in the envelope of an earlier pick."""
         settings = self.backend.permission_presets
         if settings is None:
             return self._message("Launch permissions are unavailable.")
         try:
             entity, selected = split_permission_entity(entity_id)
-            current = selected or await settings.read()
+            profile_id = ProfileId(entity.rpartition("|")[2])
+            if profile_id not in settings.profiles:
+                return self._message("Launch permissions are unavailable for this agent.")
+            current = selected or await settings.read(profile_id)
         except Exception as error:
             return self._message(f"Launch permissions could not be read: {escape(str(error))}")
-        back_action = {
-            "settings": "settings.open",
-            "launch": "launch.agents",
-        }[flow]
+        for_default = flow == "settings"
+        offered = settings.choices(profile_id)
         choices = tuple(
             (
                 Button(
                     choice.label + (" ✓" if choice.value == current else ""),
                     self._callback(
-                        "settings.permissions.set"
-                        if flow == "settings"
-                        else f"{flow}.permissions.set",
-                        choice.value.value
-                        if flow == "settings"
-                        else permission_entity(entity, choice.value),
-                        mutation=flow == "settings",
+                        f"{flow}.permissions.set",
+                        permission_entity(entity, choice.value),
+                        mutation=for_default,
                     ),
                 ),
             )
-            for choice in PERMISSION_CHOICES
+            for choice in offered
         )
-        if flow != "settings":
+        if not for_default:
             choices += (
                 (
                     Button(
@@ -733,17 +752,24 @@ class SettingsScreens(ScreenActions):
                     ),
                 ),
             )
-        text = f"<b>{PERMISSION_TITLE}</b>\n" + (
+        lines = [
             PERMISSION_EFFECT
-            if flow == "settings"
+            if for_default
             else "Choose for this session only. The Settings default stays unchanged."
-        )
+        ]
+        lacks = settings.lacks(profile_id)
+        if lacks is not None:
+            lines.append(escape(lacks))
+        text = f"<b>{escape(settings.title(profile_id))}</b>\n" + "\n".join(lines)
         text += "\n\n" + "\n".join(
-            f"{escape(choice.label)}: {escape(choice.description)}" for choice in PERMISSION_CHOICES
+            f"{escape(choice.label)}: {escape(choice.description)}" for choice in offered
         )
-        return self._message(
-            text, choices, back=self._callback(back_action, entity_id), back_label="Cancel"
+        back = (
+            self._callback("settings.permissions.open", "default")
+            if for_default
+            else self._callback("launch.agents", entity_id)
         )
+        return self._message(text, choices, back=back, back_label="Cancel")
 
     async def _settings_permissions_reply(
         self,
@@ -755,8 +781,12 @@ class SettingsScreens(ScreenActions):
         if settings is None:
             return _reply_arguments(self._message("Launch permissions are unavailable."))
         try:
-            selected = PermissionPreset(value)
+            agent, selected = split_permission_entity(value)
+            profile_id = ProfileId(agent)
         except ValueError:
+            selected = None
+        # A button drawn before a choice named its agent carries the bare value, and is refused.
+        if selected is None or selected not in settings.profiles.get(profile_id, ()):
             return _reply_arguments(self._message("That permission choice is no longer available."))
         if not self.callbacks.claim_mutation(
             token,
@@ -766,7 +796,7 @@ class SettingsScreens(ScreenActions):
         ):
             return _reply_arguments(self._message("That action has already run."))
         try:
-            await settings.set(selected)
+            await settings.set(profile_id, selected)
         except Exception as error:
             return _reply_arguments(
                 self._message(
@@ -774,7 +804,11 @@ class SettingsScreens(ScreenActions):
                     back=self._callback("settings.open", "default"),
                 )
             )
-        return _reply_arguments(self.root(f"{PERMISSION_TITLE}: {permission_label(selected)}"))
+        return _reply_arguments(
+            await self._permission_agents(
+                f"{settings.title(profile_id)}: {permission_label(selected)}"
+            )
+        )
 
     async def _advance[T](
         self,
@@ -950,7 +984,9 @@ class SettingsScreens(ScreenActions):
         if action == "settings.open":
             return _reply_arguments(self.root())
         if action == "settings.permissions.open":
-            return _reply_arguments(await self._permission_question("settings", "default"))
+            return _reply_arguments(await self._permission_agents())
+        if action == "settings.permissions.pick":
+            return _reply_arguments(await self._permission_question("settings", entity_id))
         if action == "settings.permissions.set":
             return await self._settings_permissions_reply(entity_id, token, message_id)
         for remote_default in self.backend.remote_control_defaults.values():

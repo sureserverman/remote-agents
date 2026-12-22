@@ -681,10 +681,10 @@ def _settings_context() -> TuiContext:
     from remote_agents.domain.profiles import PermissionPreset
 
     class PermissionSetting:
-        async def read(self):
+        async def read(self, profile_id):
             return PermissionPreset.APPROVE_FOR_ME
 
-        async def write(self, value):
+        async def write(self, profile_id, value):
             pass
 
     return replace(
@@ -707,7 +707,16 @@ def _settings_context() -> TuiContext:
             auto_rollover=_Switch(False),
             resume_interrupted=_Switch(True),
             permission_presets=PermissionSettings(
-                PermissionSetting(), profiles={ProfileId("codex"): tuple(PermissionPreset)}
+                PermissionSetting(),
+                profiles={
+                    ProfileId(name): tuple(PermissionPreset)
+                    for name in ("claude", "codex", "cursor-agent")
+                },
+                names={
+                    ProfileId("claude"): "Claude",
+                    ProfileId("codex"): "Codex",
+                    ProfileId("cursor-agent"): "Grok",
+                },
             ),
         ),
     )

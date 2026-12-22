@@ -260,8 +260,8 @@ rest is listed. `/launch` and `/resume` still work, and open Projects.
 Settings groups machine-wide controls under **Remote Control**, **Usage limits** and **Recovery**.
 Each acts on one press and says first what the press does (DEC-169): a limits row says what a
 press sets, so turning one on names the login it reads and where it calls.
-**Codex launch permissions** opens the default picker directly. The agents under New session also
-offer a one-session override. Where supported, `/remote` opens Codex host controls directly.
+**Launch permissions** lists the agents, and each opens its default picker. The agents under New
+session also offer a one-session override. Where supported, `/remote` opens Codex host controls directly.
 `/help` describes the controls this deployment offers. Search, renaming, and
 project creation ask their question on the screen, with a Cancel button: type the answer, or
 send `Skip`, `Cancel`, or `Back`. Choosing an agent launches the session immediately — there is no
@@ -918,32 +918,42 @@ starts from the next time after now. To change a schedule, delete it and make it
 Nothing fires while the bot's service is stopped; the local terminal manages schedules but never
 starts one.
 
-## Codex launch permissions
+## Launch permissions
 
-**Codex launch permissions** in Settings is shared by Telegram and the terminal. Its initial
-default is **Approve for me**. Saving a choice affects future managed Codex processes,
-including scheduled starts; existing sessions keep their recorded launch preset.
+**Launch permissions** in Settings holds one default for each agent, shared by Telegram and the
+terminal. Codex starts with **Approve for me**; Claude and Grok start with **Agent's own
+configuration**, which launches them as before. Saving a choice affects future managed sessions of
+that agent, including scheduled starts; existing sessions keep their recorded launch preset.
 
-| Choice | Managed launch behavior |
-| --- | --- |
-| Approve for me | Workspace write with automatic approval review. |
-| Ask me | Workspace write with approval requests reviewed by you. |
-| Full access | No sandbox or approval prompts; choose this option explicitly. |
-| Use Codex configuration | No permission flags; Codex uses its own configuration. |
+| Choice | Codex | Claude and Grok |
+| --- | --- | --- |
+| Approve for me | Workspace write with automatic approval review | `--permission-mode auto` |
+| Ask me | Workspace write with approval requests reviewed by you | `--permission-mode default` |
+| Full access | No sandbox or approval prompts; choose this option explicitly | `--permission-mode bypassPermissions` |
+| Agent's own configuration | No mode is sent; Codex uses its own configuration | No argument; the agent uses its own settings |
 
-The setting lives in remote-agents' `config.toml`:
+A choice an agent has no equivalent for is not offered, and its row says which. Codex is told by
+its daemon after launch, so a running Codex session can be changed from its detail. Claude and Grok
+are told once, when they start.
+
+The settings live in remote-agents' `config.toml`:
 
 ```toml
 [codex]
 default_permissions = "approve_for_me"
+
+[permissions]
+claude = "ask"
+cursor-agent = "provider_default"
 ```
 
-The other closed values are `ask`, `full_access` and `provider_default`. An absent key uses
-`approve_for_me`; an invalid value is refused. Neither surface changes your Codex configuration
+The closed values are `approve_for_me`, `ask`, `full_access` and `provider_default`. An absent
+`[codex]` key uses `approve_for_me`; an absent `[permissions]` key uses `provider_default`; an
+invalid value or an unknown agent is refused. Neither surface changes an agent's own configuration
 or hook trust.
 
-The agent list under New session has an optional permissions control.
-Choose there to override one new session, or leave the normal launch unchanged.
+The agent list under New session has an optional permissions control for each agent.
+Choose there to override one new session of that agent, or leave the normal launch unchanged.
 Cancel saves nothing. A project's history has no such control: a session resumed from it takes
 the current default. A restart or a rollover keeps the preset of its source session; a new
 Settings default does not replace that snapshot. A legacy session with
@@ -951,9 +961,9 @@ no recorded preset uses the current default for its next process. Resuming an al
 conversation attaches only after its live or preserved pane and ownership are verified. If the
 pane cannot be verified, resuming shows a hold and starts nothing; its existing preset stays intact.
 
-Session detail shows the **requested launch preset**. Native permission controls inside Codex
+Session detail shows the **requested launch preset**. Native permission controls inside the agent
 remain available; remote-agents does not observe those later edits or claim that its snapshot
-is the current native policy. See [the exact mappings and qualification limits](docs/profile-compatibility.md#codex-permission-presets)
+is the current native policy. See [the exact mappings and qualification limits](docs/profile-compatibility.md#permission-presets)
 and the [continuation contracts](docs/workflows/session-continuation.md).
 
 ## Session rollover

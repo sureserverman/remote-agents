@@ -2122,7 +2122,9 @@ class SessionDetailScreen(ChoiceScreen):
                 )
                 # Whether the daemon confirmed it, in the sentence both surfaces share.
                 applied = permission_state_line(
-                    preset, await sessions.permission_state(record.session_id)
+                    preset,
+                    await sessions.permission_state(record.session_id),
+                    changes_live=settings.changes_live(record.profile_id),
                 )
             except Exception:
                 _LOG.exception("the launch permission snapshot could not be read")
@@ -2889,7 +2891,7 @@ class SessionDetailScreen(ChoiceScreen):
         return (
             record.state is SessionState.RUNNING
             and settings is not None
-            and record.profile_id in settings.profiles
+            and settings.changes_live(record.profile_id)
         )
 
     async def show_permissions(self) -> None:

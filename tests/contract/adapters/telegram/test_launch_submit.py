@@ -11,7 +11,7 @@ from fake_telegram import FakeChat
 from remote_agents.adapters.agents.registry import profile_names
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import PrivateBotBoundary, build_private_bot
-from remote_agents.application.permission_presets import PERMISSION_TITLE, PermissionSettings
+from remote_agents.application.permission_presets import PermissionSettings
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.domain.models import ProfileId
@@ -59,7 +59,7 @@ async def test_new_session_shows_every_agent_with_permissions_and_schedule_below
     profiles = tuple(ProfileId(name) for name in names)
 
     class Preset:
-        async def read(self):
+        async def read(self, profile_id):
             return PermissionPreset.ASK
 
     launcher = _RecordingLauncher()
@@ -68,7 +68,11 @@ async def test_new_session_shows_every_agent_with_permissions_and_schedule_below
         sessions=launcher,
         schedules=object(),
     )
-    presets = PermissionSettings(Preset(), profiles={profiles[1]: tuple(PermissionPreset)})
+    presets = PermissionSettings(
+        Preset(),
+        profiles={name: tuple(PermissionPreset) for name in profiles[:2]},
+        names={ProfileId(name): shown for name, shown in profile_names().items()},
+    )
     boundary = build_private_bot(
         7,
         11,
@@ -88,8 +92,12 @@ async def test_new_session_shows_every_agent_with_permissions_and_schedule_below
         for button in row
     ]
     assert labels[:4] == [profile_names()[name] for name in names]
-    assert labels[4].startswith(f"{PERMISSION_TITLE}: ")
-    assert labels[5:] == ["⏰ Schedule", "Back"]
+    assert labels[4:] == [
+        "Claude launch permissions: Ask me",
+        "Codex launch permissions: Ask me",
+        "⏰ Schedule",
+        "Back",
+    ]
 
     await boundary.callback(chat.press(_button(chat.messages[anchor], labels[3])), None)
     assert [str(command.profile_id) for command in launcher.commands] == ["opencode"]

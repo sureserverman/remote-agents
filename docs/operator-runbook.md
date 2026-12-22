@@ -3016,12 +3016,16 @@ nothing: an older version opens it, and its `doctor` reports `database_ready` fa
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
 
-**Rolling back below 0.91.0: take Grok's hooks out first, while the newer version is still
+**Rolling back below 0.92.0: remove the `[permissions]` table** from `config.toml`. An older version
+refuses the file while it is there.
+
+**Rolling back below 0.91.0: let every note rollover of a Grok session finish, or cancel it, and
+then take Grok's hooks out first, while the newer version is still
 installed.** Run `remote-agents install-agent-hooks --provider grok --remove`, roll back, then run
-it without `--remove`. An older version knows four of the six events. It leaves the other two in
-the file, where they record nothing and its own `--remove` misses them. Let a note rollover of a
-Grok session finish first, or cancel it: an older version refuses one that was only asked for, and
-may not manage to type the note's message into the new session.
+it without `--remove`. A note rollover needs the hooks, so it must end before they go; and an
+older version refuses one that was only asked for, or may not manage to type the note's message
+into the new session. An older version knows four of the six events. It leaves the other two in
+the file, where they record nothing and its own `--remove` misses them.
 
 **Rolling back below 0.84.0**
 
