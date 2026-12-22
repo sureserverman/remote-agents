@@ -234,8 +234,8 @@ class ComposerScreen:
     decorations: tuple[str, ...] = ()
     """Patterns (one line each) for lines the agent draws only to decorate its layout -- a
     full-width rule, a block band -- removed from the screen before every pattern above is
-    matched except `menu_absent`, which reads the unstyled capture with its blank rows (no agent
-    declaring decorations declares a menu). Codex 0.174 added a rule above and below its
+    matched except `menu_absent`, which reads the unstyled capture with its blank rows and these
+    lines in place. Codex 0.174 added a rule above and below its
     composer and no pane of it was read until each pattern learned it (v0.76.3); a declared
     decoration is one the next update may add, move or drop without changing a reading. Only
     for an agent none of whose patterns name such a line: Claude's composer is found by the

@@ -160,10 +160,19 @@ def descriptor() -> ProviderDescriptor:
             # a braille spinner for the whole turn (`⠋ Count to 150 | workspace`), dropped when
             # the turn ends (measured 2026-09-23).
             busy_title=(r"^[\u2800-\u28ff] ",),
-            # A long paste folds to `[Pasted Content 2969 chars]` (`composed_long.txt`). Its
-            # command menu is drawn *under* the composer, where it hides the model line, so a
-            # `/` message is refused before pasting (no `command_menu`).
+            # A long paste folds to `[Pasted Content 2969 chars]` (`composed_long.txt`).
             folded=(r"\[Pasted Content \d+ chars\]",),
+            # The command menu, directly above the composer, the entry `Enter` runs marked `›`
+            # and every description two or more spaces after its name (`composed_menu_*.txt`,
+            # 0.179.0, 2026-12-22). An older Codex drew it *under* the composer, where it hid the
+            # model line (`composed_slash.txt`): that screen shows no composer, so no `Enter`.
+            command_menu=(
+                r"^› (?P<first>/\S+) {2,}\S[^\n]*(?:\n {2,}\S[^\n]*)*"
+                r"\n› (?=/[^\n]*(?:\n  [^\n]*)*\Z)"
+            ),
+            # Arguments close the menu, and so does a command Codex does not have. Then the row
+            # above the composer's rule is blank (`composed_command_*.txt`).
+            menu_absent=r"\n[ \t\xa0]*\n[─━═]{3,}[^\n]*\n› ",
             dialogs=(
                 r"^  Press enter to (?:confirm|continue)",
                 r"^  Would you like to run the following command\?",
@@ -202,7 +211,7 @@ def descriptor() -> ProviderDescriptor:
         # by the limit-screen watch, because this agent reports no limit event of its own.
         limit_screen=LIMIT_SCREEN,
         # staged-planning's Codex planning plugin, reached as a `$` skill mention:
-        # Codex declares no command menu, so a `/` command would be refused unsent.
+        # Codex takes a skill by that name, not as a `/` command.
         adopt_template="$planning:executing-plans --adopt-handoff {handoff_id}",
         # Asked to write a handoff note at a path, then to read one (BL-119); measured by
         # Sub-plan 5 Task 2.6 on a real session.

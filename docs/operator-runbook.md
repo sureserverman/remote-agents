@@ -700,8 +700,11 @@ screen. Send Cancel or Back instead to leave the step without sending.
 
 What the relay never does: type into a dialog, press `Enter` on one, send a keystroke or a key
 name, run a `!` shell command, or answer an approval. Slash commands are reachable where the
-agent shows a command menu (Claude). So a compromised Telegram account can `/clear`, `/logout`
-or `/exit` a Claude session; that is the accepted cost recorded in DEC-099.
+agent shows a command menu this project reads (Claude, Codex and Grok). So a compromised Telegram
+account can `/clear`, `/logout` or `/exit` such a session; that is the accepted cost recorded in
+DEC-099. A command that opens a panel (Codex's `/status`) runs and is reported as not confirmed,
+because the input is no longer on the screen; until someone presses `Esc` in the pane, later
+messages wait or are refused.
 
 To drill it: send one message to an idle session and one to a busy one, and watch the busy one
 arrive after its turn ends. The automated drill is
