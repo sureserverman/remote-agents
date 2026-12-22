@@ -18,7 +18,8 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
   2. Read the project's listed sessions, by the same rule as the sessions list.
   3. Collect the conversations that listed sessions of any project are known to be in.
   4. Ask every agent installed when the process started for its conversations of this project,
-     all at once, each with five seconds (`ANSWER_SECONDS`).
+     all at once, each with five seconds (`ANSWER_SECONDS`). The bot shows "Reading the
+     project's sessions…" meanwhile. If the read fails it says so and offers Projects.
   5. Leave out the conversations of step 3 and those that cannot be resumed. Merge the rest,
      newest first.
   6. Draw the listed sessions, then **New session**, then the history. A history row reads
@@ -42,7 +43,7 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
     project it names, or Projects. An agent still launches. A conversation resumes if this
     process has listed it since it started; else the bot says it is no longer available and
     offers Projects, since that old button names no project to read again.
-- **Last verified:** 2026-12-22 against commit `f9e828b4`
+- **Last verified:** 2026-12-22 against commit `6383b632`
 
 ## WF-PROJ-002 — A new session starts from its project
 
@@ -76,7 +77,8 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
 - **Preconditions:** The conversation can still be resumed, by the agent its row names.
 - **Steps:**
   1. Resolve the row's opaque reference. After a restart the bot reads the project again and
-     resolves once more, since an agent resolves only what this process listed.
+     resolves once more, since an agent resolves only what this process listed. If that finds
+     nothing and an agent did not answer, it names the agent and offers **Try again**.
   2. Refuse in words a conversation that is gone or can no longer be resumed. The bot also
      checks the project and the agent.
   3. The bot claims the button. Both surfaces then send one `ResumeCommand`, with the row's own
@@ -96,7 +98,7 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
   - A second press of the same bot button is dropped.
   - The bot never says "Session resumed" about a session the press did not start.
   - A failed terminal resume is not repeated by a second enter.
-- **Last verified:** 2026-12-22 against commit `f9e828b4`
+- **Last verified:** 2026-12-22 against commit `6383b632`
 
 ## WF-PROJ-004 — A typed step keeps the keyboard
 
