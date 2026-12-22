@@ -30,6 +30,7 @@ from remote_agents.adapters.tmux.composer import (
     classify,
     composer_draft,
     enter_refusal,
+    main_area,
     owner_dialog,
     unstyled,
 )
@@ -537,9 +538,10 @@ def test_no_grok_screen_without_a_menu_reads_as_one() -> None:
         capture = (folder / name).read_text(encoding="utf-8")
         screen = _screen(capture, descriptor.composer)
         read = re.search(descriptor.composer.command_menu, screen, re.M) is not None
-        absent = re.search(descriptor.composer.menu_absent, unstyled(capture)) is not None
+        shown = unstyled(main_area(capture, descriptor))
+        absent = re.search(descriptor.composer.menu_absent, shown) is not None
         assert read is (name in menus), name
         if name in menus:
             assert not absent, name
-        elif re.search(r"^  │ ❯", capture, re.M):
+        elif re.search(r"^  │ ❯", shown, re.M):
             assert absent, name

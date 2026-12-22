@@ -17,6 +17,9 @@ measured on 2026-12-07 in a disposable, signed-out home.
   `Ctrl+D` draws. Sign-in and signed-out are the owner's alone: nothing is typed there.
 - **Trust.** The question alone is one other agents ask too; `Grok Build may run` is Grok's,
   and survives the 50-column wrap. No row is marked or movable; `y` trusts and `n` quits.
+- **Sidebar.** At 140 columns and wider, the owner's sessions down the left, 39 columns closed
+  by `│` on every row, with `+ New Agent` on its second (`wide_*_183.txt`, 2.0.25). The trust
+  question is drawn without it.
 - **Exit.** `Ctrl+D`, then `Ctrl+D` again while `Ctrl+d:press again to quit` is drawn (under a
   second). Only from an idle composer: the keys are not measured over a draft or a turn.
 """
@@ -47,6 +50,12 @@ GROK_COMPOSER = ComposerScreen(
     ),
     # The box's own border and margin, on the first row after `❯` and on every continuation.
     draft_line=r"^\s*│?\s*|\s*│$",
+    # A box shorter than its draft shows the draft's end and a bar: one row of it on an 80x24
+    # welcome screen, eight in a conversation (2.0.25, `draft_scrolled_*.txt`).
+    scrolled=r" █ *│$",
+    # Twelve lines pasted fold; three do not (`draft_folded_80.txt`).
+    folded=(r"\[Pasted: \d+ lines\]",),
+    side_panel=r"[ ▏]{2}\+ New Agent +(?=│)",
     busy=(r"\[stop\]$", r"Ctrl\+c:cancel"),
     dialogs=(
         r"^ *\d+/\d+:select",

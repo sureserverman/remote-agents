@@ -201,6 +201,16 @@ class ComposerScreen:
     folded: tuple[str, ...] = ()
     """Patterns for the placeholder a long paste is folded into (Claude: `[Pasted text #1]`),
     which stands for the pasted draft when the relay checks what it pasted."""
+    scrolled: str | None = None
+    """A pattern for the scroll bar at the end of a draft row, with the row's own right border,
+    for an agent whose composer scrolls a draft taller than its box. Under one the rows drawn are
+    the draft's end, and that much is checked against the pasted text. None when the agent draws
+    no bar: a draft that shows only its end is then refused."""
+    side_panel: str | None = None
+    """A pattern matching one row of a panel the agent draws down the left of its screen, from
+    the row's start up to the `│` that closes it. The panel is cut off before anything above is
+    matched (`composer.main_area`), and only when every row has that edge. None for an agent
+    that draws none."""
     command_menu: str | None = None
     """A pattern (multiline) whose group `first` is the entry a command menu will run on
     `Enter`, found directly above the composer. None when the menu cannot be read -- then a

@@ -24,6 +24,7 @@ from remote_agents.adapters.tmux.composer import (
     enter_refusal,
     idle_by_agent_word,
     in_shell_mode,
+    main_area,
     marker_is_young,
     owner_dialog,
     prompt_refusal,
@@ -2101,7 +2102,8 @@ class TmuxTerminal:
         if descriptor is None or descriptor.context_screen is None:
             return None
         try:
-            return descriptor.context_screen(await self._gateway.capture(session_id))
+            capture = await self._gateway.capture(session_id)
+            return descriptor.context_screen(main_area(capture, descriptor))
         except (TerminalTargetMissing, RuntimeError):
             return None
 

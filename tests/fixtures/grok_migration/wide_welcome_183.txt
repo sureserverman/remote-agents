@@ -1,0 +1,44 @@
+                                       │
+ ▏+ New Agent                          │  [Sidebar] /t/c/s/6/s/grokreal/wide-eba506
+                                       │
+  Projects                        [+]  │
+  ◇ Saved session 1               1mo  │
+                                       │
+  Sessions                             │
+  Today                                │
+  ◇ Saved session 2             …  4h  │                                                  Copies need this terminal to stay focused.
+  ◇ Saved session 3             …  5h  │                                                      Run /doctor for details and fixes.
+                                       │
+  This week                            │            ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  ◇ Saved session 4             …  4d  │            │                                                                                                                      │
+  ◇ Saved session 5             …  5d  │            │  ⠀⠀⠀⠀⢀⣠⣴⣦⣄⡀⠀⠀⠀⠀   Grok Build  2.0.25                                                                                 │
+  ◇ Saved session 6             …  6d  │            │  ⠀⣀⣤⣶⣿⣿⣿⣿⣿⣿⣶⣤⣀⠀                                                                                                      │
+                                       │            │  ⠀⣿⣶⣤⣀⠀⠀⠀⠀⠀⠀⢠⣿⠀   Welcome to the new Grok Build!                                                                     │
+  More                                 │            │  ⠀⣿⣿⣿⣿⣷⣦⠀⠀⠀⣰⣿⣿⠀   Check out all the new features in /changelog or https://docs.grok.com/build/whats-new              │
+  ◇ Saved session 7             …  6d  │            │  ⠀⣿⣿⣿⣿⣿⣿⠀⠀⣰⣿⣿⣿⠀                                                                                                      │
+  ◇ Saved session 8                7d  │            │  ⠀⠉⠛⠿⣿⣿⣿⠀⣼⣿⠿⠛⠉⠀   Resume session                                                                             ctrl+r  │
+  ◇ Saved session 9             …  8d  │            │  ⠀⠀⠀⠀⠈⠙⠻⠞⠋⠁⠀⠀⠀⠀   New worktree                                                                               ctrl+w  │
+  ◇ Saved session 10            …  8d  │            │                   Changelog                                                                                          │
+  ◇ Saved session 11            …  8d  │            │                   Quit                                                                                       ctrl+q  │
+  ◇ Saved session 12            …  8d  │            │                                                                                                                      │
+  ◇ Saved session 13            …  8d  │            ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  ◇ Saved session 14            …  8d  │
+  ◇ Saved session 15            …  8d  │
+  ◇ Saved session 16            …  8d  │
+  ◇ Saved session 17            …  8d  │
+  ◇ Saved session 18            …  8d  │
+  ◇ Saved session 19            …  8d  │
+  ◇ Saved session 20            …  8d  │
+  ◇ Saved session 21            …  8d  │
+  ◇ Saved session 22            …  8d  │
+  ◇ Saved session 23            …  8d  │
+  ◇ Saved session 24            …  8d  │
+  ◇ Saved session 25            …  8d  │
+  ◇ Saved session 26            …  8d  │   Tip: Use @! for hidden or ignored files: @!.github/workflows.
+  ◇ Saved session 27              13d  │
+  ◇ Saved session 28              13d  │  ╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+                                       │  │ ❯                                                                                                                                       │
+               Show More               │  ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Grok 4.7 (high) ─╯
+                                       │
+                                       │  wide-eba506 ▾  Local ▾                                                                                                            [unified]
+                                       │

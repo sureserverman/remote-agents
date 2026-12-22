@@ -1,0 +1,24 @@
+
+  /t/c/s/6/s/grokreal/scroll-be6062
+
+
+                   Copies need this terminal to stay focused.
+                       Run /doctor for details and fixes.
+
+
+
+
+
+
+
+
+
+
+   Tip: Press Ctrl+O to toggle auto-approve mode.
+
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ❯ w026 w027 w028 w029 w030 w0                                          █ │
+  ╰──────────────────────────────────────────────────────── Grok 4.7 (high) ─╯
+
+  scroll-be6062 ▾  Local ▾                        Grok Build  2.0.25 [unified]
+

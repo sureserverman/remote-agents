@@ -10,6 +10,7 @@ the verticals' (`ProviderDescriptor.composer`); nothing here names a provider.
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import UTC, datetime
 from enum import Enum
 
@@ -53,6 +54,59 @@ def unstyled(capture: str) -> str:
     return _ESCAPE.sub("", capture)
 
 
+_EDGE = "│"
+_EDGE_SLACK = 4
+"""How many columns a row's panel edge may be from the declared one: a title's emoji may be
+drawn wider or narrower than its Unicode width says."""
+
+
+def _columns(text: str) -> int:
+    """How many terminal columns `text` takes."""
+    return sum(
+        0
+        if unicodedata.combining(char) or unicodedata.category(char) in ("Cf", "Mn")
+        else 2
+        if unicodedata.east_asian_width(char) in ("W", "F")
+        else 1
+        for char in text
+    )
+
+
+def main_area(capture: str, descriptor: ProviderDescriptor) -> str:
+    """The capture, styled or not, without the panel the agent draws down its left side."""
+    declared = descriptor.composer
+    return capture if declared is None else _beside_panel(capture, declared)
+
+
+def _beside_panel(capture: str, declared: ComposerScreen) -> str:
+    """`main_area`. The panel lists the owner's other sessions, so its words are never this
+    session's screen. Cut only when every written row has the edge: a row without one means
+    something else is drawn there, and the screen is left whole to read as unrecognised."""
+    if declared.side_panel is None:
+        return capture
+    rows = capture.split("\n")
+    shown = [unstyled(row) for row in rows]
+    panel = next((found for row in shown if (found := re.match(declared.side_panel, row))), None)
+    if panel is None:
+        return capture
+    edge = _columns(panel.group(0))
+    kept: list[str] = []
+    for row, text in zip(rows, shown, strict=True):
+        if not text.strip():
+            kept.append(row)
+            continue
+        distances = [
+            abs(_columns(text[: found.start()]) - edge) for found in re.finditer(_EDGE, text)
+        ]
+        if not distances or min(distances) > _EDGE_SLACK:
+            return capture
+        nearest = distances.index(min(distances)) + 1
+        # The same `│` in the styled row; the panel's escapes stay, since a style may run on.
+        cut = [found.end() for found in re.finditer(_EDGE, row)][nearest - 1]
+        kept.append("".join(_ESCAPE.findall(row[:cut])) + row[cut:])
+    return "\n".join(kept)
+
+
 def _normalised(capture: str) -> str:
     """The capture without styling, trailing spaces or blank lines, so `\\Z` is the last drawn row.
 
@@ -68,7 +122,7 @@ def _normalised(capture: str) -> str:
 def _screen(capture: str, declared: ComposerScreen) -> str:
     """`_normalised`, less the lines the agent declares as decoration -- what every one of its
     patterns is matched against, so none can see a rule the agent may add, move or drop."""
-    screen = _normalised(capture)
+    screen = _normalised(_beside_panel(capture, declared))
     if not declared.decorations:
         return screen
     return "\n".join(
@@ -126,13 +180,18 @@ def _found(patterns: tuple[str, ...], screen: str) -> bool:
     return any(re.search(pattern, screen, re.MULTILINE) for pattern in patterns)
 
 
-def _draft(screen: str, declared: ComposerScreen) -> str | None:
+def _draft_rows(screen: str, declared: ComposerScreen) -> list[str] | None:
     match = re.search(declared.composer, screen, re.MULTILINE)
-    if match is None:
+    return None if match is None else match.group("draft").splitlines()
+
+
+def _draft(screen: str, declared: ComposerScreen) -> str | None:
+    rows = _draft_rows(screen, declared)
+    if rows is None:
         return None
-    lines = [
-        re.sub(declared.draft_line, "", line).strip() for line in match.group("draft").splitlines()
-    ]
+    if declared.scrolled is not None:
+        rows = [re.sub(declared.scrolled, "", row) for row in rows]
+    lines = [re.sub(declared.draft_line, "", row).strip() for row in rows]
     draft = "\n".join(line for line in lines if line)
     if any(re.fullmatch(pattern, draft) for pattern in declared.placeholders):
         return ""
@@ -141,6 +200,8 @@ def _draft(screen: str, declared: ComposerScreen) -> str | None:
 
 def _held(capture: str, declared: ComposerScreen) -> str | None:
     """The composer's draft, with a dim suggestion read as the empty composer it sits in."""
+    # Before the dim text goes: the panel's own is what its edge is counted across.
+    capture = _beside_panel(capture, declared)
     draft = _draft(_screen(capture, declared), declared)
     if draft and "\x1b[" in capture:
         unghosted = _draft(_screen(_without_ghost(capture), declared), declared)
@@ -224,7 +285,7 @@ def shell_line_refusal(
         return PromptReason.DRAFT_NOT_SEEN
     # A loose containment over the whole screen, decorations kept: a shell line that is itself
     # rule-like must still be found.
-    if "".join(line.split()) not in "".join(_normalised(capture).split()):
+    if "".join(line.split()) not in "".join(_normalised(main_area(capture, descriptor)).split()):
         return PromptReason.DRAFT_NOT_SEEN
     return None
 
@@ -438,14 +499,27 @@ def _same_text(draft: str, text: str) -> bool:
     return "".join(draft.split()) == "".join(text.split())
 
 
+def _ends_under_a_scroll_bar(screen: str, declared: ComposerScreen, draft: str, text: str) -> bool:
+    """Whether the composer has scrolled and what it shows is the end of the pasted text.
+
+    The start is out of sight, as it is behind a folded paste's placeholder; what vouches for it
+    is the same: the text was pasted whole onto a composer just seen empty."""
+    if declared.scrolled is None or not draft:
+        return False
+    rows = _draft_rows(screen, declared) or []
+    scrolled = any(re.search(declared.scrolled, row) for row in rows)
+    return scrolled and "".join(text.split()).endswith("".join(draft.split()))
+
+
 def enter_refusal(capture: str, descriptor: ProviderDescriptor, text: str) -> PromptReason | None:
     """Why `Enter` may not be pressed on this capture of a pasted `text`, or None if it may.
 
     Pressed only when the composer shows exactly the draft (or the placeholder a long paste
-    folds into) and no dialog: every measured approval dialog opens on its yes option, so an
-    `Enter` on a dialog that arrived after the idle check would approve it (DEC-099). A message
-    beginning with `/` needs one thing more -- a command menu whose first entry is the command
-    typed, because `Enter` runs the menu's entry rather than the text.
+    folds into, or the draft's end under a scroll bar) and no dialog: every measured approval
+    dialog opens on its yes option, so an `Enter` on a dialog that arrived after the idle check
+    would approve it (DEC-099). A message beginning with `/` needs one thing more -- a command
+    menu whose first entry is the command typed, because `Enter` runs the menu's
+    entry rather than the text.
     """
     declared = descriptor.composer
     if declared is None:
@@ -458,7 +532,9 @@ def enter_refusal(capture: str, descriptor: ProviderDescriptor, text: str) -> Pr
     screen = _screen(capture, declared)
     draft = _held(capture, declared) or ""
     folded = any(re.fullmatch(pattern, draft) for pattern in declared.folded)
-    if not (folded or _same_text(draft, text)):
+    if not (
+        folded or _same_text(draft, text) or _ends_under_a_scroll_bar(screen, declared, draft, text)
+    ):
         return PromptReason.DRAFT_NOT_SEEN
     if text.startswith("/"):
         if declared.command_menu is None:
@@ -483,4 +559,4 @@ def _no_menu_for_arguments(capture: str, declared: ComposerScreen, text: str) ->
     (`  /`) directly above the composer, which may be a menu this cannot read."""
     if declared.menu_absent is None or len(text.split()) < 2:
         return False
-    return re.search(declared.menu_absent, unstyled(capture)) is not None
+    return re.search(declared.menu_absent, unstyled(_beside_panel(capture, declared))) is not None
