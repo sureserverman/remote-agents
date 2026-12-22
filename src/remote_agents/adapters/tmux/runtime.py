@@ -207,6 +207,10 @@ class TerminalWaits:
     """The whole of one relayed delivery, every tmux call in it included. The bot handles one
     update at a time, so a tmux call that never returned would otherwise freeze it."""
 
+    cut_off_settle: float = 0.3
+    """Between an interrupted turn's line and the look that ends its marker: a message queued in
+    Claude 2.1.356 started in that time, under the same marker."""
+
     interrupt: float = 5.0
     """A turn being aborted before a stop's own keys. Codex 0.158.0 drew its interrupted line and
     dropped its title spinner within 1.5 s; a turn still running after this is stopped anyway."""
@@ -272,6 +276,11 @@ class AsyncTmuxRunner(TmuxRunner):
                 f"tmux command failed: {stderr.decode('utf-8', errors='replace').strip()}"
             )
         return stdout.decode("utf-8", errors="replace")
+
+
+def _count(pattern: str, capture: str) -> int:
+    """How many lines of the screen match `pattern`, its styling left out."""
+    return len(re.findall(pattern, _plain(capture), re.MULTILINE))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1404,8 +1413,13 @@ class TmuxTerminal:
 
         The marker and the screen are read under the key lock the key goes under. A dialog, an
         unread screen, an unverified pane (DEC-177), a turn that ended meanwhile and a draft the
-        key would delete each get nothing. It is over when the marker has gone or moved on (a
-        hook ended it, or the agent took its next queued message) or the screen shows it over.
+        key would delete each get nothing.
+
+        It is over when the marker has gone (the agent's hook ended it) or moved (it took its
+        next queued message; a nested agent's own submit in these seconds would look the same),
+        or when the agent's cut-off line is newly drawn. Claude fires no hook for it, so its
+        marker is ended here, once the screen has stayed ended: a message queued in Claude starts
+        at once under the same marker, which then belongs to that turn.
         """
         observation = await self.inspect(session_id)
         if observation is None or not observation.live:
@@ -1417,9 +1431,11 @@ class TmuxTerminal:
         if not isinstance(interrupt, InterruptKey):
             return InterruptOutcome.UNAVAILABLE
         refusal: InterruptOutcome | None = None
+        drawn = 0
 
         def running(capture: str) -> bool:
-            nonlocal refusal
+            nonlocal refusal, drawn
+            drawn = _count(interrupt.cut_off, capture)
             refusal = self._interrupt_refusal(
                 session_id, capture, descriptor, title, started, interrupt
             )
@@ -1437,6 +1453,7 @@ class TmuxTerminal:
         if refusal is not None:
             return refusal
         deadline = asyncio.get_running_loop().time() + self._waits.interrupt
+        cut_off = False
         while asyncio.get_running_loop().time() < deadline:
             await asyncio.sleep(0.1)
             if self._turn_started(session_id) != started:
@@ -1446,12 +1463,19 @@ class TmuxTerminal:
                 capture = await self._gateway.capture(session_id, styled=True)
             except RuntimeError:
                 break
-            if turn_ended(capture, descriptor, title):
-                if self._turn_markers is not None and self._turn_started(session_id) == started:
-                    # Claude fires no hook for it, and its marker would hold the session busy.
+            count = _count(interrupt.cut_off, capture)
+            over = turn_ended(capture, descriptor, title) and not dialog_on_screen(
+                capture, descriptor
+            )
+            if cut_off:
+                if over and self._turn_markers is not None:
                     self._turn_markers.end(str(session_id))
                 return InterruptOutcome.INTERRUPTED
-        return InterruptOutcome.UNAVAILABLE
+            # Or one already there, when an older one scrolled off as this one was drawn.
+            if count > drawn or (count and over):
+                cut_off = True
+                await asyncio.sleep(self._waits.cut_off_settle)
+        return InterruptOutcome.INTERRUPTED if cut_off else InterruptOutcome.UNAVAILABLE
 
     def _interrupt_refusal(
         self,
@@ -1476,6 +1500,10 @@ class TmuxTerminal:
                 PaneState.DIALOG: InterruptOutcome.ASKING,
                 PaneState.UNKNOWN: InterruptOutcome.UNKNOWN,
             }.get(state, InterruptOutcome.ALREADY_DONE)
+        if turn_ended(capture, descriptor, title):
+            # Only a marker still young reads BUSY here: a turn over before its hook said so, or
+            # one not drawn yet. Which of them cannot be told.
+            return InterruptOutcome.UNKNOWN
         if not interrupt.keeps_draft and composer_draft(capture, descriptor):
             return InterruptOutcome.HOLDS_TEXT
         return None
