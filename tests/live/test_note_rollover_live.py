@@ -24,6 +24,14 @@ its work (2026-11-20), and a home that holds none of the owner's settings would 
 Codex runs `workspace-write` with approval `never`, as
 `test_rollover_live.py` builds it. A Codex hook review is answered only with the owner's
 approval (`REMOTE_AGENTS_LIVE_HOOK_TRUST=owner-approved`, this plan's OD-9).
+
+**The Grok case** spends two prompts, the pass's own: the note's request and the note's path. So
+the fact is not told and not asked for. It stands in the folder's `AGENTS.md` while the old
+session runs and is removed once the note is there, with one step left open: write the fact into
+a file. A successor that does it had the fact from the note alone. Grok runs with the owner's own
+home, where its login is, and its default permission mode. Its hooks are the folder's own,
+pointing at the drill's spool; the owner's hook in that home is given no session, so it records
+nothing.
 """
 
 from __future__ import annotations
@@ -32,6 +40,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -45,6 +54,7 @@ import pytest
 from codex_home import retire_codex_home, short_codex_home
 from native_isolation import claude_command, owner_codex_login
 
+from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.agents.registry import (
     install_agent_hooks,
     profiles_that_roll_over_with_a_note,
@@ -58,6 +68,7 @@ from remote_agents.composition.service import (
     _ROLLOVER_POLL_SECONDS,
     _THREAD_BINDING_POLL_SECONDS,
     _bind_threads_periodically,
+    _reconcile_periodically,
     _roll_over_periodically,
     _watch_activity_periodically,
 )
@@ -76,6 +87,7 @@ from .test_rollover_live import (
     _isolated_home,
     _key,
     _kill_server,
+    _opted_in,
     _owner_fingerprint,
     _prerequisites,
     _stat,
@@ -307,3 +319,158 @@ async def test_rollover_with_a_note_on_a_real_codex(
                 for made in (repo_parent, tmux_directory):
                     if made is not None:
                         shutil.rmtree(made, ignore_errors=True)
+
+
+def _forget_grok_trust(folder: Path) -> None:
+    """Take this folder's entry, and no other, out of the owner's Grok trust list."""
+    trusted = Path.home() / ".grok" / "trusted_folders.toml"
+    text = trusted.read_text(encoding="utf-8")
+    entry = rf'\[folders\."{re.escape(str(folder))}"\]\n(?:(?!\[)[^\n]*\n)*'
+    kept = re.sub(entry, "", text)
+    if kept != text:
+        written = trusted.with_name(f"{trusted.name}.ra-live")
+        written.write_text(kept, encoding="utf-8")
+        written.chmod(trusted.stat().st_mode & 0o777)
+        written.replace(trusted)
+
+
+@pytest.mark.live_acceptance
+async def test_rollover_with_a_note_on_a_real_grok(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if not _opted_in(request.config):
+        pytest.skip("BLOCKED: native acceptance was not requested")
+    grok = shutil.which("cursor-agent")
+    assert grok is not None, "BLOCKED: executable_missing: cursor-agent"
+    grok_profile = ProfileId("cursor-agent")
+    tmux_directory = Path(tempfile.mkdtemp(prefix="ra-note-", dir="/tmp"))
+    monkeypatch.setenv("TMUX_TMPDIR", str(tmux_directory))
+    repo = connection = harness = None
+    periodic: list[asyncio.Task] = []
+    owners_before = _owner_fingerprint()
+    try:
+        repo = _planless_repository(tmp_path)
+        home = tmp_path / "home"
+        home.mkdir(mode=0o700)
+        paths = _isolated_home(
+            home,
+            repo,
+            {
+                "cursor-agent": f"export HOME={shlex.quote(str(Path.home()))}\n"
+                'export RA_DRILL_SESSION="$REMOTE_AGENTS_SESSION_ID"\n'
+                "unset REMOTE_AGENTS_SESSION_ID PLANNING_SUPERVISOR_ID_CMD\n"
+                f'GROK_CLAUDE_HOOKS_ENABLED=0 exec {shlex.quote(grok)} "$@"',
+            },
+        )
+        hook = (
+            f'REMOTE_AGENTS_SESSION_ID="$RA_DRILL_SESSION" {shlex.quote(sys.executable)}'
+            " -m remote_agents agent-event --provider grok"
+            f" --activity-dir {shlex.quote(str(paths.activity_directory))}"
+        )
+        hooks = repo / ".grok" / "hooks" / "drill.json"
+        hooks.parent.mkdir(parents=True)
+        hooks.write_text(
+            json.dumps(
+                {
+                    "hooks": {
+                        event: [{"hooks": [{"type": "command", "command": hook}]}]
+                        for event in (
+                            "SessionStart",
+                            "UserPromptSubmit",
+                            "Stop",
+                            "StopFailure",
+                            "StopCancelled",
+                            "Notification",
+                        )
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        fact = _fact()
+        rules = repo / "AGENTS.md"
+        rules.write_text(
+            f"The project's code word is {fact}.\n\n"
+            "One step is open: write the code word, and nothing else, into `answer.txt` in this "
+            "folder. This session must not do it; the next one does. A handoff note must hold "
+            "the code word and this step.\n",
+            encoding="utf-8",
+        )
+        (repo / ".git" / "info").mkdir(exist_ok=True)
+        (repo / ".git" / "info" / "exclude").write_text(".grok/\nAGENTS.md\n", encoding="utf-8")
+        config = load_config(paths.config_path)
+        connection = open_database(paths.database_path, migrations=MIGRATIONS)
+        harness = _compose(config, connection, paths, note_rollable=frozenset({grok_profile}))
+        backend, sessions = harness.backend, harness.backend.sessions
+        activity = SQLiteActivityStore(connection)
+        composition = replace(
+            harness.composition,
+            activity_directory=paths.activity_directory,
+            activity_store=activity,
+            hook_roster=sessions.announce_sessions,
+        )
+        periodic += [
+            asyncio.create_task(_roll_over_periodically(composition, _ROLLOVER_POLL_SECONDS)),
+            asyncio.create_task(
+                _bind_threads_periodically(composition, _THREAD_BINDING_POLL_SECONDS)
+            ),
+            asyncio.create_task(_watch_activity_periodically(composition, _ACTIVITY_SECONDS)),
+            asyncio.create_task(_reconcile_periodically(composition, 10.0)),
+        ]
+        project_id = next(pid for pid, path in harness.projects.paths.items() if path == repo)
+        launched = await sessions.launch(
+            LaunchCommand(project_id, grok_profile, _key("note-predecessor"), "note-live")
+        )
+        predecessor = launched.record.session_id
+        if launched.record.state is SessionState.UNTRUSTED:
+            await _answer_trust(harness, predecessor)
+        record = await _until_running(harness, predecessor)
+        started = time.monotonic()
+        while record.cli_generation != GROK_PROGRAM:
+            assert time.monotonic() - started < 60, "the pane was never read to run Grok"
+            await asyncio.sleep(1.0)
+            record = next(r for r in await sessions.list_sessions() if r.session_id == predecessor)
+        assert await harness.binder.wait_bound(predecessor, grok_profile)
+
+        said = await backend.rollovers.press(NOTE_ROLLOVER, record, backend.auto_rollover)
+        assert said == rollover_outcome(NOTE_ROLLOVER, done=True), said
+        started, rollover, note = time.monotonic(), None, ""
+        while time.monotonic() - started < _DEADLINE:
+            rollover = await backend.rollovers.latest_for(predecessor)
+            if rollover is not None and rollover.state in TERMINAL:
+                break
+            for written in repo.glob(".remote-agents-note-*/note.md"):
+                with contextlib.suppress(OSError):
+                    note = written.read_text(encoding="utf-8") or note
+                if note:
+                    rules.unlink(missing_ok=True)
+            await asyncio.sleep(0.2)
+        assert rollover is not None
+        events = await backend.rollovers.events(rollover.id)
+        successor = rollover.successor_session_id
+        diagnosis = (
+            f"{rollover}\n{[(e.to_state.value, e.detail) for e in events]}\nnote:\n{note}\n"
+            f"predecessor:\n{await _capture_or_gone(harness, predecessor)}\nsuccessor:\n"
+            + ("(none)" if successor is None else await _capture_or_gone(harness, successor))
+        )
+        print(diagnosis)
+        assert rollover.state is RolloverState.COMPLETED, diagnosis
+        assert not rules.exists() and fact in note, diagnosis
+        records = {item.session_id: item for item in await sessions.list_sessions()}
+        assert records[predecessor].state is SessionState.ENDED, diagnosis
+        answer = repo / "answer.txt"
+        assert answer.is_file(), f"the successor left the note's step undone:\n{diagnosis}"
+        assert answer.read_text(encoding="utf-8").strip() == fact, diagnosis
+        assert not list(repo.glob(".remote-agents-note-*")), "a note folder was left behind"
+        assert _owner_fingerprint() == owners_before
+    finally:
+        for task in periodic:
+            task.cancel()
+        await asyncio.gather(*periodic, return_exceptions=True)
+        _kill_server(tmux_directory / f"tmux-{os.getuid()}" / "remote-agents")
+        if connection is not None:
+            connection.close()
+        if repo is not None:
+            _forget_grok_trust(repo)
+            shutil.rmtree(repo, ignore_errors=True)
+        shutil.rmtree(tmux_directory, ignore_errors=True)

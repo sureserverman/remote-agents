@@ -100,8 +100,9 @@ def descriptor(
         # Grok writes its context nowhere this project reads, and draws it in its header.
         context_screen=header_context,
         adopt_template=GROK_ADOPT_TEMPLATE,
-        # Never measured writing a handoff note where asked (BL-119), so not offered.
-        note_rollover=False,
+        # Grok 2.0.25 wrote its note where asked, and a fresh one carried on from it
+        # (`docs/acceptance-2026-12-21-grok-note-rollover.md`).
+        note_rollover=True,
         limits_source=LIMITS_SOURCE,
         screen_check=GROK_SCREEN_CHECK,
         # Grok Build binds F2: the console's prefix-F2 forward must reach its pane.
