@@ -113,10 +113,11 @@ _GUARDED: dict[tuple[str, str], tuple[str, str, str]] = {
         "by its own letter (Grok Build's `y`/`n`), anything but that dialog still asking",
     ),
     ("_confirmed_exit", "keys"): (
-        "idle",
+        "stoppable",
         "noticed",
-        "anything but an idle composer judged under the lock (Grok Build's `Ctrl+D`, never onto "
-        "a turn, a draft or a dialog); between keys, any screen without the exit notice",
+        "anything but an idle composer judged under the lock, or for an owner's stop a running "
+        "turn where the exit was measured ending it (Grok Build's `Ctrl+D`, never onto a draft "
+        "or a dialog); between keys, any screen without the exit notice",
     ),
     ("_answered_exit_tasks", "exit_tasks.keys"): (
         "asking",

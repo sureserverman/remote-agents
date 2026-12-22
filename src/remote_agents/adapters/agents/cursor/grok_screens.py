@@ -60,6 +60,9 @@ GROK_COMPOSER = ComposerScreen(
     ),
     owner_dialogs=(_SIGN_IN, _SIGNED_OUT),
     exit_confirm=r"Ctrl\+d:press again to quit",
+    # The turn's command died with it and `StopCancelled` fired (2.0.25,
+    # `docs/acceptance-2026-12-21-grok-quit-mid-turn.md`).
+    exit_ends_turn=True,
     # The command menu, framed by two rules directly above the input box, its highlighted
     # entry first (`command_menu_open_120.txt`). Typed key by key it is fuzzy and replaces the
     # draft with that entry (`/p` became `/personas`, `command_menu_fuzzy_120.txt`); `Enter`

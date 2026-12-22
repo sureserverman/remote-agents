@@ -796,10 +796,10 @@ _GRACEFUL_FAILURES: dict[str, tuple[str, str]] = {
         "it.",
     ),
     TURN_RUNNING: (
-        "The stop was not sent: the agent is busy, or its screen could not be read.",
-        "Grok Build is stopped only from an empty input with no turn running, and never by "
-        "interrupting a turn. Nothing was typed and the session is still running. Stop it again "
-        "when the turn is done, or force stop it.",
+        "The stop was not sent: the agent's screen could not be read.",
+        "Grok Build's exit keys go only onto a screen this host recognises, and this one is not. "
+        "Nothing was typed and the session is still running. Look at the session, then stop it "
+        "again, or force stop it.",
     ),
 }
 """Deliberately worded so no two of them can be mistaken for each other.

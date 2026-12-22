@@ -1255,11 +1255,11 @@ class TmuxTerminal:
         """Stop an agent whose exit is a key pressed again on its own notice (Grok Build's
         `Ctrl+D` twice, `ComposerScreen.exit_confirm`).
 
-        The first key goes only onto a verified idle composer, judged under the key lock it is
-        sent under; every later key only onto a fresh screen still showing the notice. Neither
-        stop sends anything else: a running turn is not interrupted for it, because the key was
-        never measured mid-turn, and a draft or dialog is the owner's. A refusal says which,
-        so the owner's next step is plain: wait for the turn, or deal with the screen.
+        The first key goes onto a verified idle composer, judged under the key lock it is sent
+        under, and an owner's stop also into a running turn where the exit was measured ending
+        it (`ComposerScreen.exit_ends_turn`); every later key only onto a fresh screen still
+        showing the notice. Neither stop sends anything else: a draft or dialog is the owner's.
+        A refusal says which, so the owner's next step is plain.
 
         The agent's word that its turn ended (`turn_ended_at`, R8) is not read here: this stop
         still needs a composer the screen reads idle. A Grok predecessor's rollover stop comes
@@ -1269,14 +1269,20 @@ class TmuxTerminal:
         assert descriptor.composer is not None and descriptor.composer.exit_confirm is not None
         notice = re.compile(descriptor.composer.exit_confirm, re.MULTILINE)
 
-        def idle(capture: str) -> bool:
-            return self._judged(session_id, capture, descriptor, "") is PaneState.IDLE
+        takes = {PaneState.IDLE}
+        if descriptor.composer.exit_ends_turn and not only_if_idle:
+            takes.add(PaneState.BUSY)
+
+        def stoppable(capture: str) -> bool:
+            return self._judged(session_id, capture, descriptor, "") in takes
 
         def noticed(capture: str) -> bool:
             return notice.search(_plain(capture)) is not None
 
         try:
-            refused = await self._gateway.send_keys_when(session_id, keys, idle, between=noticed)
+            refused = await self._gateway.send_keys_when(
+                session_id, keys, stoppable, between=noticed
+            )
         except KeysInterrupted:
             # The first key landed and the notice never showed: nothing more is sent. The pane
             # may have quit on it; the wait below says.

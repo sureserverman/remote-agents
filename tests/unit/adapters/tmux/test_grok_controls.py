@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -40,6 +41,7 @@ from remote_agents.domain.models import ProfileId
 from remote_agents.domain.trust import TrustState
 from remote_agents.ports.terminal import (
     GENERATION_UNVERIFIED,
+    NOT_IDLE,
     TURN_RUNNING,
     PromptOutcome,
     PromptReason,
@@ -271,11 +273,54 @@ def test_a_grok_stop_without_the_notice_sends_no_second_key() -> None:
     assert pane.keys == ["C-d"]
 
 
+def test_the_owners_stop_ends_a_running_grok_turn() -> None:
+    """Measured on 2.0.25: the turn's command ends with it and the exit is clean
+    (`docs/acceptance-2026-12-21-grok-quit-mid-turn.md`)."""
+    pane = _pane("signed_in_busy_100.txt", "exit_confirm_100.txt", "exit_confirm_100.txt")
+
+    asyncio.run(_terminal(pane, GROK_PROGRAM).graceful_stop(pane.session_id, _PROFILE))
+
+    assert pane.keys == ["C-d", "C-d"]
+
+
+def test_a_rollover_s_stop_never_ends_a_running_grok_turn() -> None:
+    pane = _pane("signed_in_busy_100.txt", "exit_confirm_100.txt")
+
+    observation = asyncio.run(
+        _terminal(pane, GROK_PROGRAM).graceful_stop(pane.session_id, _PROFILE, only_if_idle=True)
+    )
+
+    assert pane.keys == []
+    assert observation.detail == NOT_IDLE
+
+
+def test_an_exit_not_measured_mid_turn_is_not_sent_into_one() -> None:
+    declared = profile_composers()[_GROK]
+    unmeasured = replace(declared, composer=replace(declared.composer, exit_ends_turn=False))
+    pane = _pane("signed_in_busy_100.txt", "exit_confirm_100.txt")
+
+    observation = asyncio.run(
+        _terminal(pane, GROK_PROGRAM, {_GROK: unmeasured}).graceful_stop(pane.session_id, _PROFILE)
+    )
+
+    assert pane.keys == []
+    assert observation.detail == TURN_RUNNING
+
+
+def test_the_declared_exit_is_the_recorded_verdict() -> None:
+    record = (
+        Path(__file__).resolve().parents[4] / "docs/acceptance-2026-12-21-grok-quit-mid-turn.md"
+    )
+    verdict = record.read_text(encoding="utf-8").split("\nVerdict: ")[1].split("\n")[0]
+    composer = profile_composers()[_GROK].composer
+
+    assert composer.exit_ends_turn is (verdict == "closes cleanly")
+    assert composer.interrupt == ()
+
+
 @pytest.mark.parametrize(
     ("name", "detail"),
     [
-        ("signed_in_busy_100.txt", TURN_RUNNING),
-        ("signed_in_connection_retry_50.txt", TURN_RUNNING),
         ("signed_in_draft_100.txt", None),
         ("signed_in_permission_100.txt", None),
         ("signed_in_plan_approval_50.txt", None),

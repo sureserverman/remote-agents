@@ -271,10 +271,14 @@ class ComposerScreen:
     aborts it. Empty for an agent whose exit takes the turn with it."""
     exit_confirm: str | None = None
     """A pattern (multiline) the agent draws after the first key of its exit, asking for the
-    next. When set, the exit goes only onto a verified idle composer, and each later key only
-    onto a screen showing this. Grok Build's `Ctrl+D` twice: the first draws
-    `Ctrl+d:press again to quit` for under a second (measured 2026-12-07). None for an agent whose
-    exit is a command it submits."""
+    next. When set, the exit goes only onto a verified idle composer, or a running turn where
+    `exit_ends_turn` says so, and each later key only onto a screen showing this. Grok Build's
+    `Ctrl+D` twice: the first draws `Ctrl+d:press again to quit` for under a second (measured
+    2026-12-07). None for an agent whose exit is a command it submits."""
+    exit_ends_turn: bool = False
+    """The `exit_confirm` keys were measured ending a running turn along with the agent, so an
+    owner's stop may send them into one. False until measured: a turn that outlived its pane
+    would go on unseen. Read only beside `exit_confirm`."""
     exit_tasks: ExitTasks | None = None
     """The question its exit asks while background work runs, and its answer (`ExitTasks`).
     None for an agent not measured asking one."""

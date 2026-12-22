@@ -109,9 +109,9 @@ GENERATION_UNVERIFIED = "generation_unverified"
 """No key was sent because the pane was never verified to run the program its profile declares
 (`cursor-agent`: Grok Build), and another program would take the keys otherwise (DEC-177)."""
 TURN_RUNNING = "turn_running"
-"""A stop was not sent because a turn was running or the screen read as nothing known, for an
-agent that may only be stopped from an idle composer (Grok Build's double `Ctrl+D`, which is not
-measured mid-turn)."""
+"""A stop was not sent because the screen read as nothing known, for an agent whose exit goes only
+onto a screen it was measured on (Grok Build's double `Ctrl+D`), or because a turn was running and
+that exit was not measured ending one (`ComposerScreen.exit_ends_turn`)."""
 OWNERSHIP_LOST = "ownership_lost"
 TURN_MAY_CONTINUE = "turn_may_continue"
 """The session ended, and the server that outlives it did not confirm that its turn stopped."""
