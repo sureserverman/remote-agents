@@ -160,7 +160,8 @@ def test_a_drill_killed_while_its_server_starts_leaves_nothing_and_harms_nobody(
     """There is no command to stop yet, and `kill 0` would be the caller's whole group."""
     real = shutil.which("tmux")
     slow = tmp_path / "tmux"
-    slow.write_text(f'#!/bin/sh\n{real} "$@"\ncase "$*" in *new-session*) sleep 5;; esac\n')
+    until_killed = "while kill -0 $PPID 2>/dev/null; do sleep 0.1; done"
+    slow.write_text(f'#!/bin/sh\n{real} "$@"\ncase "$*" in *new-session*) {until_killed};; esac\n')
     slow.chmod(0o755)
     child = drill(_SAY, env=os.environ | {"PATH": f"{tmp_path}:{os.environ['PATH']}"})
     name = "".join(("ra-drill-", str(child.pid), "-demo"))
