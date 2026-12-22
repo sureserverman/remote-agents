@@ -181,6 +181,17 @@ def _read_settings(path: Path, provider: _HookProvider | None) -> _Settings:
         return _Settings(path, None, {}, _DEFAULT_STYLE, 0o600)
     except OSError as error:
         raise HookInstallError(f"cannot read {path}: {error}") from error
+    document = _parsed_settings(path, content, provider)
+    return _Settings(
+        path,
+        content,
+        document,
+        _detected_style(path, document, content),
+        stat.S_IMODE(path.stat().st_mode),
+    )
+
+
+def _parsed_settings(path: Path, content: bytes, provider: _HookProvider | None) -> dict[str, Any]:
     try:
         document = json.loads(content)
     except ValueError as error:
@@ -191,13 +202,19 @@ def _read_settings(path: Path, provider: _HookProvider | None) -> _Settings:
         raise HookInstallError(f"{path} does not hold a JSON object; it has been left untouched")
     if provider is not None:
         _refuse_unmergeable_hooks(path, document, provider)
-    return _Settings(
-        path,
-        content,
-        document,
-        _detected_style(path, document, content),
-        stat.S_IMODE(path.stat().st_mode),
-    )
+    return document
+
+
+def read_hook_document(path: Path, provider: _HookProvider) -> dict[str, Any]:
+    """What a settings file says, for a report that will not write it back.
+
+    `_read_settings` also refuses a layout it could not reproduce, which says nothing about
+    whether the agent runs the hooks in it.
+    """
+    try:
+        return _parsed_settings(path, path.read_bytes(), provider)
+    except OSError as error:
+        raise HookInstallError(f"cannot read {path}: {error}") from error
 
 
 def _refuse_unmergeable_hooks(

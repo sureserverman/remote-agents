@@ -1068,12 +1068,15 @@ def _hooks_lines(paths: ProductionPaths) -> dict[str, str]:
         waiting = None
         try:
             state = hook_state(name, default_settings_path(paths.home, provider=name))
-            # Asked only of hooks that are there: an agent with none of ours has none to wait for.
-            if review is not None and state is HookState.INSTALLED:
-                waiting = asyncio.run(review.waiting(paths.home))
         except Exception:
             _LOG.exception("could not read the hooks of %s", descriptor.profile_id)
             state = HookState.UNREADABLE
+        # Asked only of hooks that are there: an agent with none of ours has none to wait for.
+        if review is not None and state is HookState.INSTALLED:
+            try:
+                waiting = asyncio.run(review.waiting(paths.home))
+            except Exception:
+                _LOG.exception("could not ask which hooks of %s wait", descriptor.profile_id)
         lines[str(descriptor.profile_id)] = hooks_line(
             name, state, review=None if review is None else review.title, waiting=waiting
         )

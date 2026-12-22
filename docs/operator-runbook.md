@@ -1918,9 +1918,10 @@ to, `--remove` reports `no agent hooks in <path>` or `no settings file at <path>
 | Line | Meaning | What to do |
 |---|---|---|
 | `installed` | This release's hooks are in the agent's settings. | Nothing. |
-| `missing` | None of ours are there, so the agent reports no activity. | Run the command the line names. |
+| `missing` | None of ours are there, or OpenCode's settings no longer name our plugin, so the agent reports no activity. | Run the command the line names. |
 | `stale` | Ours are there, but another release or another install wrote them. | Run the command the line names. |
-| `unreadable` | The settings file could not be read. | Run the command: it says why and changes nothing. |
+| `changed by hand` | Our command runs from an entry somebody has edited or wrapped. | Take that entry out first: the installer leaves it alone, so running the command alone would add a second and report each event twice. |
+| `unreadable` | The file is broken, is a link where ours must not be one, or is somebody else's file under our name. | Run the command: it says why and changes nothing. |
 | `installed, waiting for you` | Codex has new or changed hooks, ours or a plugin's, and runs none of those until you trust them. A new session opens on that question. | Open a Codex session and answer *Hooks need review*. |
 
 Codex is asked through its running daemon. With no daemon the line says that the review could not be

@@ -27,4 +27,5 @@ class HookState(StrEnum):
     INSTALLED = "installed"
     MISSING = "missing"
     STALE = "stale"
+    EDITED = "changed by hand"
     UNREADABLE = "unreadable"

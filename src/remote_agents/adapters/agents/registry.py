@@ -102,6 +102,7 @@ from remote_agents.adapters.agents.hook_settings import (
     _holds_our_status_line,
     _HookProvider,
     _is_our_group,
+    _is_our_plugin_entry,
     _mentions_our_subcommand,
     _read_settings,
     _refuse_a_planted_plugin_path,
@@ -113,6 +114,7 @@ from remote_agents.adapters.agents.hook_settings import (
     _without_ours,
     _write_atomically,
     _write_plugin,
+    read_hook_document,
     read_settings_document,
 )
 from remote_agents.adapters.agents.opencode.containment import SharedServerContainment
@@ -1368,7 +1370,7 @@ def grok_hook_state(path: Path) -> str:
         _check_dedicated_hook_path(path)
         if not path.exists():
             return "missing"
-        doc = _read_settings(path, GROK_PROVIDER).document
+        doc = read_hook_document(path, GROK_PROVIDER)
         declared = doc.get("hooks", {})
         owned = []
         for event in GROK_PROVIDER.installed_events:
@@ -1397,39 +1399,76 @@ def grok_hook_state(path: Path) -> str:
 
 def hook_state(provider: str, path: Path) -> HookState:
     """What is installed for `provider` at its settings file, for `doctor`, whichever shape it
-    takes. Stale is ours, and not what this build would write; installing again replaces it."""
+    takes. Stale is ours, and not what this build would write; installing again replaces it.
+    Edited runs our command in a group the installer does not claim: it would add a second."""
     selected = _provider(provider)
-    if selected.plugin is not None:
-        plugin = {None: HookState.MISSING, "current": HookState.INSTALLED}
-        return plugin.get(opencode_plugin_state(path), HookState.STALE)
-    if selected.dedicated_file:
-        dedicated = {"missing": HookState.MISSING, "installed": HookState.INSTALLED}
-        return dedicated.get(grok_hook_state(path), HookState.STALE)
-    if not path.exists():
-        return HookState.MISSING
     try:
-        declared = _read_settings(path, selected).document.get("hooks") or {}
-        ours = {
-            event: [group for group in groups if _is_our_group(group, selected)]
-            for event, groups in declared.items()
-            if isinstance(groups, list)
-        }
-    except HookInstallError:
+        if selected.dedicated_file:
+            _check_dedicated_hook_path(path)
+        if not path.exists():
+            return HookState.MISSING
+        document = read_hook_document(path, selected)
+    except (HookInstallError, OSError):
         return HookState.UNREADABLE
+    if selected.plugin is not None:
+        return _plugin_state(path, document, selected)
+    declared = {
+        event: groups
+        for event, groups in (document.get("hooks") or {}).items()
+        if isinstance(groups, list)
+    }
+    if any(
+        _runs_ours_unclaimed(group, selected) for groups in declared.values() for group in groups
+    ):
+        return HookState.EDITED
+    ours = {
+        event: [group for group in groups if _is_our_group(group, selected)]
+        for event, groups in declared.items()
+    }
     if not any(ours.values()):
         return HookState.MISSING
     if any(len(ours.get(event, ())) != 1 for event in selected.installed_events) or any(
         ours.get(event) for event in selected.retired_events
     ):
         return HookState.STALE
-    programs = {
-        Path(shlex.split(entry["command"])[0])
-        for groups in ours.values()
-        for group in groups
-        for entry in group["hooks"]
-    }
+    entries = [group["hooks"] for groups in ours.values() for group in groups]
+    if any(len(entry) != 1 for entry in entries):
+        return HookState.STALE
+    programs = {Path(shlex.split(entry[0]["command"])[0]) for entry in entries}
     runnable = programs == {Path(sys.executable)} and os.access(sys.executable, os.X_OK)
     return HookState.INSTALLED if runnable else HookState.STALE
+
+
+def _plugin_state(path: Path, document: Mapping[str, object], provider: _HookProvider) -> HookState:
+    """The plugin file and the entry that names it: a file nothing points at is not loaded."""
+    file = opencode_plugin_state(path)
+    if file == "not_ours":
+        return HookState.UNREADABLE
+    assert provider.plugin is not None
+    target = _plugin_path(path, provider)
+    entries = [
+        entry
+        for key in (provider.plugin.key, provider.plugin.native_key)
+        for entry in document.get(key) or ()
+    ]
+    named = [e for e in entries if _is_our_plugin_entry(e, provider, target)]
+    if file is None or not named:
+        return HookState.MISSING
+    current = file == "current" and named == [target.parent.as_uri()]
+    return HookState.INSTALLED if current else HookState.STALE
+
+
+def _runs_ours_unclaimed(group: object, provider: _HookProvider) -> bool:
+    """A group that runs our command and is not ours as written: narrowed, shared or wrapped."""
+    if _is_our_group(group, provider) or not isinstance(group, dict):
+        return False
+    entries = group.get("hooks")
+    commands = [
+        entry.get("command")
+        for entry in (entries if isinstance(entries, list) else ())
+        if isinstance(entry, dict)
+    ]
+    return any(isinstance(c, str) and "-m remote_agents agent-event" in c for c in commands)
 
 
 def install_agent_hooks(

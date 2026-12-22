@@ -34,8 +34,12 @@ def hooks_line(provider: str, state: HookState, *, review: str | None, waiting: 
     before it runs a new hook, None for an agent that asks none, and `waiting` how many wait for
     its answer now, None when that could not be read.
     """
+    run = f"run remote-agents install-agent-hooks --provider {provider}"
+    if state is HookState.EDITED:
+        entry = f"take the agent-event entry out of the {provider} settings"
+        return f"{state.value} ({entry}, then {run})"
     if state is not HookState.INSTALLED:
-        return f"{state.value} (run remote-agents install-agent-hooks --provider {provider})"
+        return f"{state.value} ({run})"
     if review is None or waiting == 0:
         return state.value
     if waiting is None:

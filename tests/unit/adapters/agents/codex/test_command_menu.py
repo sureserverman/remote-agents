@@ -77,7 +77,48 @@ def test_a_menu_row_it_cannot_read_holds_a_command_with_arguments() -> None:
     assert enter_refusal("\n".join(lines), CODEX, "/status now") is PromptReason.MENU
 
 
+@pytest.mark.parametrize("width", WIDTHS)
+def test_an_argument_menu_lets_through_only_the_value_it_marks(width) -> None:
+    """`Enter` was seen to run `/goal pause` as typed with this menu open (0.179.0)."""
+    capture = _capture("argument_menu", width)
+    assert _first(capture) is None
+    assert enter_refusal(capture, CODEX, "/goal pause") is None
+    lines = capture.splitlines()
+    (marked,) = (at for at, line in enumerate(lines) if unstyled(line).startswith("› pause"))
+    lines[marked] = "› clear"
+    assert enter_refusal("\n".join(lines), CODEX, "/goal pause") is PromptReason.MENU
+
+
+@pytest.mark.parametrize("width", WIDTHS)
+def test_a_bare_command_with_more_lines_under_it_is_not_entered(width) -> None:
+    """Codex runs `/status` and drops the second line."""
+    capture = _capture("command_lines", width)
+    assert composer_draft(capture, CODEX) is not None
+    assert enter_refusal(capture, CODEX, "/status\nplease") is PromptReason.MENU
+
+
+def test_a_usage_warning_above_the_composer_is_not_a_menu() -> None:
+    (warning,) = (line for line in IDLE.splitlines() if "⚠ weekly limit" in unstyled(line))
+    lines = _capture("command_arguments", 100).splitlines()
+    box = next(at for at, line in enumerate(lines) if unstyled(line).startswith("› /status now"))
+    assert not unstyled(lines[box - 2]).strip() and not unstyled(lines[box - 3]).strip()
+    lines[box - 2] = warning
+    assert enter_refusal("\n".join(lines), CODEX, "/status now") is None
+    lines[box - 3] = "  /status  something new"
+    assert enter_refusal("\n".join(lines), CODEX, "/status now") is PromptReason.MENU
+
+
+def test_a_menu_free_box_further_up_says_nothing_about_this_one() -> None:
+    lines = _capture("command_arguments", 100).splitlines()
+    box = next(at for at, line in enumerate(lines) if unstyled(line).startswith("› /status now"))
+    quoted = ["", lines[box - 1], "› /status now", ""]
+    lines[box - 2 : box - 1] = [*quoted, "  /status  something new"]
+    assert enter_refusal("\n".join(lines), CODEX, "/status now") is PromptReason.MENU
+
+
 def test_a_message_in_the_transcript_is_not_a_menu() -> None:
+    """One with two spaces after its first word would read as one, and `Enter` would then run the
+    very command that was typed."""
     lines = _capture("command_unknown", 100).splitlines()
     box = next(at for at, line in enumerate(lines) if line.startswith("› /zzz"))
     lines[box - 3 : box - 1] = ["› /zzz of mine", ""]

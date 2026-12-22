@@ -629,9 +629,12 @@ class AsyncCommandRunner:
         try:
             stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
         except TimeoutError:
-            process.kill()
-            await process.wait()
             raise ProtocolError("codex did not answer in time") from None
+        finally:
+            # A caller's own deadline cancels this wait first, and the child must not outlive it.
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
         return CommandResult(
             returncode=process.returncode or 0,
             stdout=stdout.decode("utf-8", errors="replace"),

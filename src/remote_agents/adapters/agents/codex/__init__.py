@@ -171,8 +171,17 @@ def descriptor() -> ProviderDescriptor:
                 r"\n› (?=/[^\n]*(?:\n  [^\n]*)*\Z)"
             ),
             # Arguments close the menu, and so does a command Codex does not have. Then the row
-            # above the composer's rule is blank (`composed_command_*.txt`).
-            menu_absent=r"\n[ \t\xa0]*\n[─━═]{3,}[^\n]*\n› ",
+            # above the composer's rule is blank (`composed_command_*.txt`), or is Codex's `⚠` usage
+            # warning under a blank one (`idle_0174.txt`). An argument it knows opens a menu of its
+            # own, whose marked value has to be the one typed (`composed_argument_menu_*.txt`). The
+            # argument is on the command's own row: Codex runs a bare first row and drops the rest
+            # (`composed_command_lines_*.txt`).
+            menu_absent=(
+                r"\n(?:[ \t\xa0]*(?:\n[ \xa0]*⚠ [^\n]*)?"
+                r"|› (?P<value>(?!/)\S+)(?: {2,}[^\n]*)?(?:\n {2,}\S[^\n]*)*)"
+                r"\n[─━═]{3,}[^\n]*\n› /\S+[ \xa0]+(?(value)(?P=value)[ \xa0]*\n|\S)"
+                r"(?![\s\S]*\n› )"
+            ),
             dialogs=(
                 r"^  Press enter to (?:confirm|continue)",
                 r"^  Would you like to run the following command\?",

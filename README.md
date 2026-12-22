@@ -399,7 +399,9 @@ stop it, and the bot says so. The bot never types into
 a dialog and never presses `Enter` on one. A message starting with `!` is refused, because
 Claude and Codex would run it as a shell command. A `/` command is sent only to an agent whose
 command menu the project can read (Claude, Codex and Grok), and only when the menu offers exactly
-that command. One that opens a panel, such as Codex's `/status`, runs and reads as *not confirmed*;
+that command, or when arguments after the command have closed the menu. For Codex the arguments
+start on the command's own line, because Codex would run a bare first line and drop the rest. One
+that opens a panel, such as Codex's `/status`, runs and reads as *not confirmed*;
 the panel stays open until you press `Esc` in the session. An agent with no "finished" event refuses a busy
 send rather than queueing it, because nothing would ever deliver it; Claude, Codex, OpenCode and
 Grok each have one once their hooks are installed.

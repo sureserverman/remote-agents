@@ -914,9 +914,9 @@ class ProviderDescriptor:
     handoff note and a fresh session is asked to read it (BL-119, DEC-122).
 
     A flag, not a capability: `False` is the declared answer, never DEC-061's absence, so it
-    admits no `None`, as `reserved_keys` admits none. Claude, Codex and Grok declare `True`;
-    a provider whose agent was never measured writing the note where asked declares `False`, and
-    neither surface offers the action on its sessions.
+    admits no `None`, as `reserved_keys` admits none. All four declare `True`; a provider whose
+    agent was never measured carrying on from a note declares `False`, and neither surface offers
+    the action on its sessions.
     """
 
     @property
