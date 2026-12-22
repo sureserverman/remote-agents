@@ -105,6 +105,7 @@ from remote_agents.ports.terminal import (
     TrustAnswer,
     screen_excerpt,
 )
+from remote_agents.ports.turn_interrupt import InterruptKey, InterruptOutcome
 from remote_agents.ports.turn_markers import ConversationMarks, StartedMarks, TurnMarkers
 
 _LOG = logging.getLogger(__name__)
@@ -1388,6 +1389,96 @@ class TmuxTerminal:
                 return observation
             await asyncio.sleep(0.01)
         return TerminalObservation(session_id, live=True, preserved=False, detail=GRACEFUL_TIMEOUT)
+
+    async def running_turn(self, session_id: SessionId) -> datetime | None:
+        """`TurnInterrupt.running_turn` for an agent ended with a key: its hook marked a turn
+        started, and the screen neither shows that turn over nor asks something (DEC-104)."""
+        started = self._turn_started(session_id)
+        if started is None:
+            return None
+        looked = await self._look(session_id)
+        return started if looked is not None and looked[0] is PaneState.BUSY else None
+
+    async def interrupt_turn(self, session_id: SessionId, started: datetime) -> InterruptOutcome:
+        """`TurnInterrupt.interrupt_turn`: the declared key, once, onto the marked turn it names.
+
+        The marker and the screen are read under the key lock the key goes under. A dialog, an
+        unread screen, an unverified pane (DEC-177), a turn that ended meanwhile and a draft the
+        key would delete each get nothing. It is over when the marker has gone or moved on (a
+        hook ended it, or the agent took its next queued message) or the screen shows it over.
+        """
+        observation = await self.inspect(session_id)
+        if observation is None or not observation.live:
+            return InterruptOutcome.NOT_RUNNING
+        descriptor = await self._screens(session_id, observation.profile_id)
+        if descriptor is None:
+            return InterruptOutcome.UNVERIFIED
+        interrupt = descriptor.turn_interrupt
+        if not isinstance(interrupt, InterruptKey):
+            return InterruptOutcome.UNAVAILABLE
+        refusal: InterruptOutcome | None = None
+
+        def running(capture: str) -> bool:
+            nonlocal refusal
+            refusal = self._interrupt_refusal(
+                session_id, capture, descriptor, title, started, interrupt
+            )
+            return refusal is None
+
+        try:
+            title = (await self._gateway.pane_title(session_id)).rstrip("\n")
+            await self._gateway.send_keys_when(
+                session_id, (interrupt.key,), running, between=running
+            )
+        except KeysBusy:
+            return InterruptOutcome.KEYS_BUSY
+        except TerminalTargetMissing:
+            return InterruptOutcome.NOT_RUNNING
+        if refusal is not None:
+            return refusal
+        deadline = asyncio.get_running_loop().time() + self._waits.interrupt
+        while asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.1)
+            if self._turn_started(session_id) != started:
+                return InterruptOutcome.INTERRUPTED
+            try:
+                title = (await self._gateway.pane_title(session_id)).rstrip("\n")
+                capture = await self._gateway.capture(session_id, styled=True)
+            except RuntimeError:
+                break
+            if turn_ended(capture, descriptor, title):
+                if self._turn_markers is not None and self._turn_started(session_id) == started:
+                    # Claude fires no hook for it, and its marker would hold the session busy.
+                    self._turn_markers.end(str(session_id))
+                return InterruptOutcome.INTERRUPTED
+        return InterruptOutcome.UNAVAILABLE
+
+    def _interrupt_refusal(
+        self,
+        session_id: SessionId,
+        capture: str,
+        descriptor: ProviderDescriptor,
+        title: str,
+        started: datetime,
+        interrupt: InterruptKey,
+    ) -> InterruptOutcome | None:
+        """Why the interrupt key may not go onto this screen, or None when it may."""
+        marked = self._turn_started(session_id)
+        if marked is None:
+            return InterruptOutcome.ALREADY_DONE
+        if marked != started:
+            return InterruptOutcome.STALE
+        if remote_control_menu_is_open(_plain(capture)):
+            return InterruptOutcome.ASKING
+        state = self._judged(session_id, capture, descriptor, title)
+        if state is not PaneState.BUSY:
+            return {
+                PaneState.DIALOG: InterruptOutcome.ASKING,
+                PaneState.UNKNOWN: InterruptOutcome.UNKNOWN,
+            }.get(state, InterruptOutcome.ALREADY_DONE)
+        if not interrupt.keeps_draft and composer_draft(capture, descriptor):
+            return InterruptOutcome.HOLDS_TEXT
+        return None
 
     async def _interrupt_running_turn(
         self, session_id: SessionId, descriptor: ProviderDescriptor

@@ -106,11 +106,14 @@ import typing
 #: capability half: `launch_permissions` is the argument each preset becomes at launch. A real
 #: `None`: Codex takes its preset on its daemon, after launch (`thread_permissions`), and OpenCode
 #: on its server, before its pane (`server_permissions`, Task 1.3, the 27th).
+#: It moved 27 -> 28 on 2026-12-22 by the same plan (Task 2.1): `turn_interrupt` is how a running
+#: turn is ended with its session kept. A real `None`: OpenCode's `runtime` control does it.
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
     "launch_permissions",
     "server_permissions",
+    "turn_interrupt",
     "sessions",
     "usage",
     "hooks",

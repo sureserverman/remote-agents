@@ -252,6 +252,36 @@ class CodexThreadPermissions:
             raise ThreadPermissionsError("unexpected reply from the Codex daemon")
         return Path(folder)
 
+    async def running_turn(self, thread_id: str) -> tuple[str, int] | None:
+        """The id and the start, in Unix seconds, of the turn `thread_id` is running, or None.
+
+        Its status is asked first: a thread nobody has written to yet refuses to list its turns."""
+        about = {"threadId": thread_id, "includeTurns": False}
+        (result,) = await self._session(thread_id, (("thread/read", about),))
+        thread = result.get("thread") if isinstance(result, dict) else None
+        status = thread.get("status") if isinstance(thread, dict) else None
+        if not isinstance(status, dict):
+            raise ThreadPermissionsError("unexpected reply from the Codex daemon")
+        if status.get("type") != "active":
+            return None
+        latest = {"threadId": thread_id, "limit": 1, "itemsView": "notLoaded"}
+        (result,) = await self._session(thread_id, (("thread/turns/list", latest),))
+        turns = result.get("data") if isinstance(result, dict) else None
+        if not isinstance(turns, list) or not all(isinstance(turn, dict) for turn in turns):
+            raise ThreadPermissionsError("unexpected reply from the Codex daemon")
+        if not turns or turns[0].get("status") != "inProgress":
+            return None
+        turn, started = turns[0].get("id"), turns[0].get("startedAt")
+        if not isinstance(turn, str) or not isinstance(started, int) or isinstance(started, bool):
+            raise ThreadPermissionsError("unexpected reply from the Codex daemon")
+        return turn, started
+
+    async def interrupt_turn(self, thread_id: str, turn_id: str) -> None:
+        """End `turn_id`. Answered once it has ended; any other turn's id is refused."""
+        await self._session(
+            thread_id, (("turn/interrupt", {"threadId": thread_id, "turnId": turn_id}),)
+        )
+
     async def _session(
         self, thread_id: str | None, calls: tuple[tuple[str, Mapping[str, object]], ...]
     ) -> list[object]:
@@ -649,7 +679,8 @@ def _excerpt(text: object, method: str) -> str | None:
 def _thread_not_found(error: object, thread_id: str | None) -> bool:
     """Whether the daemon refused because it does not have the caller's thread loaded."""
     text = error.get("message") if isinstance(error, dict) else None
-    return isinstance(text, str) and text.startswith("thread not found") and thread_id is not None
+    missing = ("thread not found", "thread not loaded")
+    return isinstance(text, str) and text.startswith(missing) and thread_id is not None
 
 
 def _refusal(error: object, method: str, thread_id: str | None) -> str:

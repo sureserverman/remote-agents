@@ -33,6 +33,7 @@ from remote_agents.adapters.agents.registry import (
     read_cli_generation,
     remote_control_defaults,
     server_permissions,
+    turn_interrupts,
     usage_readers,
 )
 from remote_agents.adapters.agents.thread_binding import (
@@ -744,6 +745,7 @@ def compose_backend(
             # The same servers the launch used, so an answer reaches the session's own server
             # and a second owner never trusts a second record.
             control=controls,
+            interrupts=turn_interrupts(runtime.terminal, paths.activity_directory, descriptors),
             cancel_rollover=rollover_book.cancel_for_owner,
             binding_verified=binding_verified,
             request_binding=_binding_requester(descriptors, paths.activity_directory),

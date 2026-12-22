@@ -96,7 +96,9 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # cursor-agent, and the three ways to say one are three capabilities, of which each provider
     # declares exactly one: `launch_permissions` adds two and `server_permissions` three (project-
     # first Sub-plan 6 Tasks 1.1 and 1.3). Their contracts drive them.
-    assert expected_skips() == 36, (
+    # 36 -> 39 the same day: `turn_interrupt` joined the capability set, declared by codex alone
+    # (project-first Sub-plan 6 Task 2.1). Its contract drives it.
+    assert expected_skips() == 39, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

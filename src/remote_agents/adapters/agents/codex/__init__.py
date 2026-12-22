@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import partial
 from pathlib import Path
 
 from remote_agents.adapters.agents.codex.account_limits import CodexAccountLimitsReader
@@ -16,6 +17,8 @@ from remote_agents.adapters.agents.codex.sessions import (
     CodexSessionCatalogue,
 )
 from remote_agents.adapters.agents.codex.thread_settings import CodexThreadPermissions, daemon_pid
+from remote_agents.adapters.agents.codex.turn_interrupt import CodexTurnInterrupt
+from remote_agents.adapters.agents.thread_binding import thread_of
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.provider_descriptor import (
@@ -67,6 +70,11 @@ def descriptor() -> ProviderDescriptor:
         # Presets are applied to the thread on the shared daemon, never passed as launch flags:
         # a flag runs the TUI off the daemon and so without Remote Control (v0.70.0).
         thread_permissions=daemon,
+        # Read each time a session's detail is drawn, so a daemon that hangs may hold it for less
+        # than a preset is given.
+        turn_interrupt=lambda activity: CodexTurnInterrupt(
+            CodexThreadPermissions(timeout=3.0), partial(thread_of, activity)
+        ),
         # The shared daemon runs every turn and outlives the tmux server, keeping the label of
         # the pane it started from; `doctor` reads it (BL-147, DEC-140).
         daemon=AgentDaemon(

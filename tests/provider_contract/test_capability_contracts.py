@@ -22,6 +22,7 @@ from kit import drive_or_skip
 
 from remote_agents.ports.agent_usage import AgentUsage, UsageQuery
 from remote_agents.ports.provider_descriptor import TurnEdge
+from remote_agents.ports.turn_interrupt import InterruptKey
 
 
 def test_sessions_contract(descriptor, tmp_path: Path) -> None:
@@ -277,3 +278,15 @@ async def test_remote_control_default_contract(descriptor, tmp_path: Path) -> No
     port = spec.port(tmp_path / "absent" / "settings.json")
     assert isinstance(await port.read(), RemoteControlDefault)
     assert not (tmp_path / "absent").exists(), "a read created the settings file"
+
+
+def test_turn_interrupt_contract(descriptor, tmp_path) -> None:
+    """One way to end a turn per provider: a key onto a screen it declares, or its own server."""
+    declared = drive_or_skip(descriptor, "turn_interrupt")
+    assert descriptor.runtime is None or descriptor.runtime.control is None
+    if isinstance(declared, InterruptKey):
+        assert descriptor.composer is not None, "a key is sent only onto a screen that is read"
+        assert descriptor.activity is not None, "the turn is named by its hook's marker"
+        return
+    built = declared(tmp_path)
+    assert callable(built.running_turn) and callable(built.interrupt_turn)

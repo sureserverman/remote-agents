@@ -799,7 +799,7 @@ class _WorkingLauncher(SessionUseCaseDouble):
     async def working(self, _session_id):
         return self.working_value
 
-    async def turn_started_at(self, _session_id):
+    async def running_turn(self, _session_id):
         return datetime(2026, 12, 16, 12, 0, tzinfo=UTC) if self.working_value is True else None
 
 

@@ -2676,28 +2676,22 @@ class SessionDetailScreen(ChoiceScreen):
             return ()
 
     async def _turn(self, record: SessionRecord) -> tuple[bool, object | None]:
-        """Whether a turn is verified running, and when it started.
+        """Whether work is known to run, and when the turn an interrupt would end started.
 
-        `True` only when the provider answered that one is, and the start time is what binds a
-        control to *that* turn: the provider's API has no turn identifier. A session that is
-        not running, a pane-only agent (whose turn ends with its pane), an unanswered read and
-        an absent marker all give the surface nothing to aim, so nothing is offered.
+        The start time is that turn's identity: a control that showed turn A must not stop turn B.
+        An agent with no interrupt, a failed read and an ended turn all give nothing to aim at,
+        so no interrupt is offered.
         """
         if record.state is not SessionState.RUNNING:
             return False, None
         sessions = self.services.backend.sessions
+        running, started = False, None
         try:
             running = await sessions.working(record.session_id) is True
+            started = await sessions.running_turn(record.session_id)
         except Exception:
             _LOG.debug("whether the session has a running turn could not be read", exc_info=True)
-            return False, None
-        if not running:
-            return False, None
-        try:
-            return True, await sessions.turn_started_at(record.session_id)
-        except Exception:
-            _LOG.debug("when the running turn started could not be read", exc_info=True)
-            return True, None
+        return running or started is not None, started
 
     async def show_interrupt(self) -> None:
         """Interrupt the running turn, keeping the session, its pane and its draft.

@@ -152,6 +152,7 @@ from remote_agents.ports.provider_descriptor import (
 from remote_agents.ports.provider_errors import ProviderUnavailable
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 from remote_agents.ports.server_permissions import ServerPermissions
+from remote_agents.ports.turn_interrupt import InterruptKey, TurnInterrupt
 
 ProjectPaths = Mapping[ProjectId, Path]
 
@@ -585,6 +586,23 @@ def launch_permissions(
         descriptor.profile_id: descriptor.launch_permissions
         for descriptor in descriptors
         if descriptor.launch_permissions is not None
+    }
+
+
+def turn_interrupts(
+    keyed: TurnInterrupt,
+    activity_directory: Path,
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[ProfileId, TurnInterrupt]:
+    """How each declaring profile's running turn is ended. `keyed` is the terminal, which sends an
+    `InterruptKey`; a profile with a server control is not here."""
+    built = provider_descriptors() if descriptors is None else descriptors
+    return {
+        descriptor.profile_id: keyed
+        if isinstance(descriptor.turn_interrupt, InterruptKey)
+        else descriptor.turn_interrupt(activity_directory)
+        for descriptor in built
+        if descriptor.turn_interrupt is not None
     }
 
 

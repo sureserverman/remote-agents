@@ -49,6 +49,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "permission_presets": (SUPPORTED, "four closed permission presets, said at launch"),
         "launch_permissions": (SUPPORTED, "`--permission-mode`, measured 2026-12-22"),
         "server_permissions": (UNSUPPORTED, "told by a launch argument"),
+        "turn_interrupt": (UNSUPPORTED, "no key measured yet"),
         "sessions": (SUPPORTED, "transcript catalogue over the workspace mapping"),
         "usage": (SUPPORTED, "transcript accounting plus the status-line hop's recording"),
         "hooks": (SUPPORTED, "settings.json hook groups (claude, flagless)"),
@@ -79,6 +80,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "permission_presets": (SUPPORTED, "four closed permission presets, applied after launch"),
         "launch_permissions": (UNSUPPORTED, "a launch flag takes it off its daemon (DEC-139)"),
         "server_permissions": (UNSUPPORTED, "told on its daemon, after launch"),
+        "turn_interrupt": (SUPPORTED, "`turn/interrupt` by the turn's id, measured 2026-12-22"),
         "sessions": (SUPPORTED, "rollout catalogue via the app-server client"),
         "usage": (
             SUPPORTED,
@@ -112,6 +114,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "permission_presets": (SUPPORTED, "three presets; nothing reviews a request for the owner"),
         "launch_permissions": (UNSUPPORTED, "takes no permission mode as a launch argument"),
         "server_permissions": (SUPPORTED, "session rules, measured 2026-12-22 on 2.6.4"),
+        "turn_interrupt": (UNSUPPORTED, "its runtime control interrupts (DEC-155)"),
         "sessions": (SUPPORTED, "opencode.db catalogue via the CLI runner"),
         "usage": (SUPPORTED, "opencode.db message-token accounting"),
         "hooks": (SUPPORTED, "opencode.json plugin entry plus a generated plugin (flagged)"),
@@ -154,6 +157,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "permission_presets": (SUPPORTED, "four closed permission presets, said at launch"),
         "launch_permissions": (SUPPORTED, "`--permission-mode`, measured 2026-12-22"),
         "server_permissions": (UNSUPPORTED, "told by a launch argument"),
+        "turn_interrupt": (UNSUPPORTED, "no key measured yet"),
         "sessions": (SUPPORTED, "Grok's own session records, `meta.json` only, 2.0.25, 2026-12-22"),
         "usage": (
             SUPPORTED,
