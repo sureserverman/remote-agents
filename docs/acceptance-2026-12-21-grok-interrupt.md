@@ -12,6 +12,7 @@ lines or asks for a `sleep 40`. No account was used, so no quota was spent. The 
 | A command is running | `Ctrl+C` once | The same, and the command ended. |
 | An answer is streaming, text in the box | `Ctrl+C` once | The text was deleted **and the turn went on**. |
 | An answer is streaming, a message queued | `Ctrl+C` once | The turn ended and Grok sent the queued message next. |
+| Nothing has been answered yet | `Ctrl+C` once | The turn ended, the message went back into the box, and `StopCancelled` fired. |
 | Any running turn | `Esc` | Nothing happened to the turn. |
 | Nothing is running | `Ctrl+C` once | Nothing. Grok stayed open. |
 | An answer is streaming | `Ctrl+C` twice, 0.4 s apart | The turn ended. Grok stayed open. |

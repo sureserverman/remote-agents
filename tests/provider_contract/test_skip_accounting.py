@@ -97,9 +97,9 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # declares exactly one: `launch_permissions` adds two and `server_permissions` three (project-
     # first Sub-plan 6 Tasks 1.1 and 1.3). Their contracts drive them.
     # 36 -> 39 the same day: `turn_interrupt` joined the capability set, declared by codex alone
-    # (project-first Sub-plan 6 Task 2.1), and 39 -> 38 with cursor-agent's key (Task 2.2). Its
-    # contract drives it.
-    assert expected_skips() == 38, (
+    # (project-first Sub-plan 6 Task 2.1), and 39 -> 37 with cursor-agent's key and claude's
+    # (Tasks 2.2, 2.3). Its contract drives it.
+    assert expected_skips() == 37, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

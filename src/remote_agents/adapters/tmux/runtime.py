@@ -1417,9 +1417,10 @@ class TmuxTerminal:
 
         It is over when the marker has gone (the agent's hook ended it) or moved (it took its
         next queued message; a nested agent's own submit in these seconds would look the same),
-        or when the agent's cut-off line is newly drawn. Claude fires no hook for it, so its
-        marker is ended here, once the screen has stayed ended: a message queued in Claude starts
-        at once under the same marker, which then belongs to that turn.
+        or when the agent's cut-off line is newly drawn, or the prompt stands in the box again
+        (Claude, before its first output). Claude fires no hook for it, so its marker is ended
+        here, once the screen has stayed ended. A screen not shown over keeps it, with a new
+        start: a message queued in Claude starts at once under the same marker.
         """
         observation = await self.inspect(session_id)
         if observation is None or not observation.live:
@@ -1431,11 +1432,12 @@ class TmuxTerminal:
         if not isinstance(interrupt, InterruptKey):
             return InterruptOutcome.UNAVAILABLE
         refusal: InterruptOutcome | None = None
-        drawn = 0
+        drawn, drafted = 0, ""
 
         def running(capture: str) -> bool:
-            nonlocal refusal, drawn
+            nonlocal refusal, drawn, drafted
             drawn = _count(interrupt.cut_off, capture)
+            drafted = composer_draft(capture, descriptor) or ""
             refusal = self._interrupt_refusal(
                 session_id, capture, descriptor, title, started, interrupt
             )
@@ -1452,30 +1454,46 @@ class TmuxTerminal:
             return InterruptOutcome.NOT_RUNNING
         if refusal is not None:
             return refusal
-        deadline = asyncio.get_running_loop().time() + self._waits.interrupt
-        cut_off = False
-        while asyncio.get_running_loop().time() < deadline:
-            await asyncio.sleep(0.1)
-            if self._turn_started(session_id) != started:
-                return InterruptOutcome.INTERRUPTED
-            try:
-                title = (await self._gateway.pane_title(session_id)).rstrip("\n")
-                capture = await self._gateway.capture(session_id, styled=True)
-            except RuntimeError:
-                break
-            count = _count(interrupt.cut_off, capture)
+
+        async def look() -> tuple[int, bool, str]:
+            """The cut-off lines drawn, whether the screen shows the turn over, and the prompt it
+            put back: one standing in a box that was empty, with nothing said to run."""
+            title = (await self._gateway.pane_title(session_id)).rstrip("\n")
+            capture = await self._gateway.capture(session_id, styled=True)
             over = turn_ended(capture, descriptor, title) and not dialog_on_screen(
                 capture, descriptor
             )
-            if cut_off:
-                if over and self._turn_markers is not None:
+            composing = classify(capture, descriptor, title) is PaneState.COMPOSING
+            back = composer_draft(capture, descriptor) if composing and not drafted else None
+            return _count(interrupt.cut_off, capture), over, back or ""
+
+        deadline = asyncio.get_running_loop().time() + self._waits.interrupt
+        returned = ""
+        try:
+            while asyncio.get_running_loop().time() < deadline:
+                await asyncio.sleep(0.1)
+                if self._turn_started(session_id) != started:
+                    return InterruptOutcome.INTERRUPTED
+                count, over, back = await look()
+                # Or one already there, when an older one scrolled off as this one was drawn.
+                if count > drawn or (count and over) or (back and back == returned):
+                    break
+                returned = back
+            else:
+                return InterruptOutcome.UNAVAILABLE
+        except RuntimeError:
+            return InterruptOutcome.UNAVAILABLE
+        await asyncio.sleep(self._waits.cut_off_settle)
+        if self._turn_markers is not None and self._turn_started(session_id) == started:
+            with contextlib.suppress(RuntimeError):
+                _count_now, over, back = await look()
+                if over or (back and back == returned):
                     self._turn_markers.end(str(session_id))
-                return InterruptOutcome.INTERRUPTED
-            # Or one already there, when an older one scrolled off as this one was drawn.
-            if count > drawn or (count and over):
-                cut_off = True
-                await asyncio.sleep(self._waits.cut_off_settle)
-        return InterruptOutcome.INTERRUPTED if cut_off else InterruptOutcome.UNAVAILABLE
+                else:
+                    # Not shown over, so kept as running, from now: a message queued in Claude
+                    # started, and a second press of the same control must not end it too.
+                    self._turn_markers.start(str(session_id))
+        return InterruptOutcome.INTERRUPTED
 
     def _interrupt_refusal(
         self,

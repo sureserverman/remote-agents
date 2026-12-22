@@ -21,6 +21,7 @@ from remote_agents.ports.provider_descriptor import (
     TrustDialog,
 )
 from remote_agents.ports.screen_check import ScreenCheck
+from remote_agents.ports.turn_interrupt import InterruptKey
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
 #: The composer's top rule. A session whose conversation carries a name draws it into this rule
@@ -89,6 +90,14 @@ def descriptor(
                 PermissionPreset.APPROVE_FOR_ME: "auto",
                 PermissionPreset.FULL_ACCESS: "bypassPermissions",
             }
+        ),
+        # One `Esc` ended an answer and a running command, and a typed draft stayed (2.1.356,
+        # 2026-12-22, `docs/acceptance-2026-12-21-claude-interrupt.md`). `Ctrl+C` did too, but
+        # Claude exits on a second one.
+        turn_interrupt=InterruptKey(
+            "Escape",
+            keeps_draft=True,
+            cut_off=r"^(?:\s+⎿\s+|∷ )Interrupted · What should Claude do instead\?$",
         ),
         sessions=_sessions,
         usage=_usage(
@@ -159,6 +168,9 @@ def descriptor(
             turn_ended=(
                 r"^✻ \S+ for (?:\d+[hm] )*\d+s · done\b",
                 r"^  ⎿\s+Interrupted · What should Claude do instead\?$",
+                # The same words after an answer was cut off, at column 0 (`interrupted_answer.txt`,
+                # Claude 2.1.356).
+                r"^∷ Interrupted · What should Claude do instead\?$",
             ),
             # The planning plugin's plan-progress band, drawn between the turn's footer and the
             # box (`idle_under_plan_band.txt`, `busy_plan_status.txt`): a gear, a plan name,
