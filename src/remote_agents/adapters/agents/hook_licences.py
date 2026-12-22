@@ -31,7 +31,6 @@ _LICENSING_MODULES = MappingProxyType(
         "claude": "remote_agents.adapters.agents.claude.hooks",
         "codex": "remote_agents.adapters.agents.codex.hooks",
         "opencode": "remote_agents.adapters.agents.opencode.hooks",
-        "cursor": "remote_agents.adapters.agents.cursor.hooks",
         "grok": "remote_agents.adapters.agents.cursor.grok_hooks",
     }
 )

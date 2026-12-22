@@ -92,12 +92,12 @@ from remote_agents.adapters.agents.codex.hooks import PROVIDER as _CODEX
 from remote_agents.adapters.agents.codex.launch_lock import CodexLaunchLock
 from remote_agents.adapters.agents.cursor.generation import read_process_generation
 from remote_agents.adapters.agents.cursor.hooks import GROK_PROVIDER
-from remote_agents.adapters.agents.cursor.hooks import PROVIDER as _CURSOR
 from remote_agents.adapters.agents.cursor.usage import CursorUsageReader
 from remote_agents.adapters.agents.hook_settings import (
     HookInstallError,
     _foreign_status_line_note,
     _foreign_variant_note,
+    _holds_our_groups,
     _holds_our_status_line,
     _HookProvider,
     _is_our_group,
@@ -1057,9 +1057,7 @@ see the comment on Claude's licence (``claude/hooks.py`` ``_RECORD``) for what t
 """
 
 
-_PROVIDERS = {
-    provider.name: provider for provider in (_CLAUDE, _CODEX, _OPENCODE, _CURSOR, GROK_PROVIDER)
-}
+_PROVIDERS = {provider.name: provider for provider in (_CLAUDE, _CODEX, _OPENCODE, GROK_PROVIDER)}
 
 
 def _provider(name: str) -> _HookProvider:
@@ -1462,7 +1460,32 @@ def remove_agent_hooks(settings_path: Path, *, provider: str = "claude") -> Hook
     same. DEC-076 names "removal deletes by marker without requiring the entry to exist" as the
     invariant that makes install's ordering safe; it is implemented here rather than assumed.
     """
-    selected = _provider(provider)
+    return _remove_hooks(settings_path, _provider(provider))
+
+
+def remove_retired_hook_files(home: Path, *, provider: str) -> str:
+    """Take our entry out of each file `provider` no longer installs into, and say what changed.
+
+    Takes the home and not a settings path, because the files are the operator's real ones: a
+    caller pointed at some other settings file has no business in them. A file holding nothing
+    of ours is not rewritten, and one that cannot be read or written is named and left alone --
+    the hooks the operator asked for do not depend on it.
+    """
+    notes = []
+    for file in _provider(provider).retired_files:
+        path = home / file.configuration_relative_path
+        if not path.exists():
+            continue
+        try:
+            if _holds_our_groups(_read_settings(path, file).document, file, None):
+                notes.append(_remove_hooks(path, file).summary)
+        except HookInstallError as error:
+            notes.append(f"could not look for a retired {file.name} hook: {error}")
+    return "".join(f"\n{note}" for note in notes)
+
+
+def _remove_hooks(settings_path: Path, selected: _HookProvider) -> HookInstallOutcome:
+    """`remove_agent_hooks`, for a provider value: a retired file's is in no table of names."""
     if selected.dedicated_file:
         _check_dedicated_hook_path(settings_path)
     our_plugin = _plugin_path(settings_path, selected) if selected.plugin is not None else None

@@ -107,16 +107,15 @@ class _HookProvider:
     flat: bool = False
     """Whether each event lists hook entries directly, `{"command": ...}`, rather than groups.
 
-    Claude's and Codex's files nest a `hooks` list inside each group; Cursor's puts the entry
-    itself under the event. Everything else -- which entry is ours, the round trip, the refusals
-    -- is the same rule applied one container in.
+    Read when finding our entry to remove it: the one file of this shape is a retired one, and
+    nothing is installed into it any more.
     """
 
-    fresh: tuple[tuple[str, Any], ...] = ()
-    """The keys a file created from nothing starts with, before our hooks are added.
+    retired_files: tuple[_HookProvider, ...] = ()
+    """Whole files an older release installed into, each with the shape its entry had there.
 
-    Cursor's file carries `"version": 1`. Treated as what a missing file holds, so removal
-    lands back on it and the round-trip check compares like with like.
+    What `retired_events` is for an event, for a file: installing or removing this provider's
+    hooks takes our entry out of each (DEC-051). A file leaves the installed set by moving here.
     """
 
 
@@ -177,11 +176,9 @@ def _read_settings(path: Path, provider: _HookProvider | None) -> _Settings:
                 "install into; refusing to create one"
             ) from None
         # A settings file is the agent's, and creating one holding only our own hooks is both
-        # valid and what a fresh machine needs. Removal later empties it back to `{}` (or the
-        # provider's `fresh` keys) rather than deleting it, because by then the file may hold
-        # settings we never saw.
-        document = {} if provider is None else dict(provider.fresh)
-        return _Settings(path, None, document, _DEFAULT_STYLE, 0o600)
+        # valid and what a fresh machine needs. Removal later empties it back to `{}` rather
+        # than deleting it, because by then the file may hold settings we never saw.
+        return _Settings(path, None, {}, _DEFAULT_STYLE, 0o600)
     except OSError as error:
         raise HookInstallError(f"cannot read {path}: {error}") from error
     try:
@@ -383,11 +380,7 @@ def _with_our_groups(
     command = ours
     hooks = dict(document.get("hooks") or {})
     for event in provider.installed_events:
-        group = (
-            {"command": command}
-            if provider.flat
-            else {"hooks": [{"type": "command", "command": command}]}
-        )
+        group = {"hooks": [{"type": "command", "command": command}]}
         # `or ()` rather than a `.get` default, because an explicit JSON null defeats the
         # default and unpacking it raised out through the CLI as a traceback. Reading null as
         # "no groups" is what the validator above already decided; the round-trip check then
@@ -526,7 +519,7 @@ def _mentions_our_subcommand(group: Any, provider: _HookProvider) -> bool:
     """Report a group running our subcommand that `_is_our_group` will not claim."""
     if _is_our_group(group, provider) or not isinstance(group, dict):
         return False
-    entries = [group] if provider.flat else group.get("hooks")
+    entries = group.get("hooks")
     if not isinstance(entries, list):
         return False
     for entry in entries:
@@ -895,7 +888,7 @@ def _holds_our_groups(document: dict[str, Any], provider: _HookProvider, ours: P
         return False
     return any(
         _is_our_group(group, provider)
-        for event in provider.installed_events
+        for event in (*provider.installed_events, *provider.retired_events)
         for group in hooks.get(event) or ()
     )
 

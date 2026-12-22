@@ -27,6 +27,7 @@ from remote_agents.adapters.agents.registry import (
     profiles_bound_by_thread,
     program_table,
     remove_agent_hooks,
+    remove_retired_hook_files,
 )
 from remote_agents.adapters.agents.thread_binding import FileThreadBindings
 from remote_agents.adapters.projects.registry import load_registry
@@ -293,10 +294,17 @@ def main(
                     provider=arguments.provider,
                 )
             )
+            # Only beside the owner's real file: `--settings` names another one for a drill,
+            # which must not reach into their home.
+            retired = (
+                ""
+                if arguments.settings
+                else remove_retired_hook_files(Path.home(), provider=arguments.provider)
+            )
         except (HookInstallError, ValueError) as error:
             print(error, file=sys.stderr)
             return 1
-        print(outcome.summary)
+        print(outcome.summary + retired)
         return 0
     if arguments.command == "onboard":
         try:

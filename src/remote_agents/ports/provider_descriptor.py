@@ -424,7 +424,7 @@ class HookLicence:
 
     admits: Callable[[Mapping[str, object]], bool] | None = None
     """A predicate over the whole payload, checked after the event is admitted; None admits
-    every listed event. Codex's reviewer rule (DEC-112) and Cursor's `status == "completed"`."""
+    every listed event. Codex's reviewer rule (DEC-112) and Grok's finished turn."""
 
     foreign: Callable[[Mapping[str, object]], bool] | None = None
     """A predicate naming a payload another agent sent through this provider's hook format, or
@@ -765,11 +765,9 @@ class ProviderDescriptor:
     The planning plugin's plan executor is reached by a different spelling in each agent --
     Claude Code's `/` command, Codex's `$` skill mention -- and a `/` typed into an agent
     declaring no command menu is refused by the guarded send. So the template is the
-    vertical's fact. The rollable set is keyed by the program a pane was read to run
-    (`controls_key`): a profile that runs one program is keyed by itself, and one whose alias
-    runs several (cursor-agent) by each program, which declares its own template where it
-    rolls over (Grok, `grok_screens`). A `None` here, or an unverified pane, keeps a session
-    out of every rollover. Typed, like `trust_dialog`, because it is one string.
+    vertical's fact. The rollable set is keyed by profile (`controls_key`). A `None` here, or
+    a pane not verified to run the profile's `program`, keeps a session out of every rollover.
+    Typed, like `trust_dialog`, because it is one string.
     """
 
     remote_control: object | None = None
