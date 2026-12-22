@@ -470,3 +470,31 @@ async def _opened(gate: _Gate, pilot, *, passes: int = 500) -> None:
             return
         await pilot.pause()
     raise AssertionError("the command never reached the gate")
+
+
+async def test_a_redraw_of_the_ages_leaves_a_sentence_on_the_status_line() -> None:
+    """The ages are redrawn on a one-second tick, from records already read. That redraw wrote
+    the counts over whatever the line said, so "Stopping…" or a refusal lasted until the next
+    age changed. Found as a test here that failed only on a loaded host."""
+    app = RemoteAgentsTui(_context(_Launcher()))
+
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        screen = app.screen
+        header = str(screen.query_one("#status").content)
+
+        async with screen.awaiting("Doing the thing…"):
+            screen._session_ages = ()  # as if an age had moved
+            screen._tick_ages()
+            assert screen._session_ages != (), "the tick redrew nothing"
+            assert str(screen.query_one("#status").content) == "Doing the thing…"
+        assert str(screen.query_one("#status").content) == header
+
+        screen.set_status("That session has ended.", severity="warning")
+        screen._session_ages = ()
+        screen._tick_ages()
+        assert str(screen.query_one("#status").content) == "That session has ended."
+        assert screen.query_one("#status").has_class("-warning")
+
+        await screen._reload_sessions_pane()
+        assert str(screen.query_one("#status").content) == header, "a fresh read says the counts"
