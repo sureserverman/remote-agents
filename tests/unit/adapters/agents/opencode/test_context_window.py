@@ -269,24 +269,26 @@ _CUT_SHORT = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n40\r\n{"
 def broken_listener(request: pytest.FixtureRequest):
     """A real socket that takes requests and answers each with these bytes, then hangs up."""
     asked: list[bytes] = []
+    done = threading.Event()
     listener = socket.create_server(("127.0.0.1", 0))
 
     def serve() -> None:
         while True:
-            try:
-                connection, _ = listener.accept()
-            except OSError:
-                return
+            connection, _ = listener.accept()
             with connection:
+                if done.is_set():
+                    return
                 asked.append(connection.recv(4096))
                 connection.sendall(request.param)
 
     serving = threading.Thread(target=serve)
     serving.start()
     yield listener.getsockname()[1], asked
-    listener.shutdown(socket.SHUT_RDWR)
-    listener.close()
+    # One last connection ends the wait; only Linux wakes it when the listener is shut down.
+    done.set()
+    socket.create_connection(listener.getsockname()).close()
     serving.join()
+    listener.close()
 
 
 def test_an_answer_that_is_not_http_answers_the_count_alone_and_is_kept(

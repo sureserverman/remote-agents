@@ -1394,6 +1394,21 @@ async def test_cancelling_the_opencode_action_chooser_mutates_nothing() -> None:
     assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
 
 
+async def test_a_failure_while_the_chooser_is_open_is_reported_and_not_waited_out() -> None:
+    """The guard in `conftest.py`: without it this file stops rather than fails."""
+
+    async def failing() -> None:
+        app = RemoteAgentsTui(_pairing_context(FakeHostPairingService(fake_pairing_reading())))
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await _open_settings(app, pilot)
+            await _open_opencode_actions(app, pilot)
+            raise AssertionError("the real failure")
+
+    with pytest.raises(AssertionError, match="the real failure"):
+        await asyncio.wait_for(failing(), timeout=15)
+
+
 async def test_starting_the_shared_service_runs_once_on_the_choice_the_list_explained() -> None:
     """DEC-169: the chooser says what Start does, and choosing it is the one press."""
     stopped = fake_pairing_reading(PairingState.STOPPED, availability=ServiceAvailability.STOPPED)

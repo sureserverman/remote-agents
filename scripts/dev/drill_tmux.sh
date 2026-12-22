@@ -95,7 +95,10 @@ trap 'exit 143' TERM
 export RA_DRILL_SOCKET=$socket
 tmux -L "$socket" -f /dev/null new-session -d -s drill -x 200 -y 50 9>&- || exit 1
 # A background command starts deaf to an interrupt, with everything below it, unless told not to.
-(trap - INT QUIT; exec "$@") <&0 9>&- &
+# Not with `trap`: macOS's bash 3.2 cannot undo there what it was started with.
+# shellcheck disable=SC2016  # perl's own variables
+hearing='$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec {$ARGV[0]} @ARGV or print STDERR "$ARGV[0]: $!\n"; exit 127'
+(exec perl -e "$hearing" -- "$@") <&0 9>&- &
 command_pid=$!
 echo "$command_pid" >&9
 wait "$command_pid"

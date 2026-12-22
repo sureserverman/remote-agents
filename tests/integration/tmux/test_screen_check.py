@@ -421,8 +421,8 @@ def test_a_pid_since_reused_by_another_process_is_not_signalled(monkeypatch, mec
     first.kill()
     first.wait(timeout=5)
     # A number is reused only after the pid space wraps; a start time differs by far more than
-    # the clock's 10 ms tick.
-    time.sleep(0.05)
+    # the clock's step: 10 ms on Linux, a second from macOS's `ps`.
+    time.sleep(0.05 if sys.platform.startswith("linux") else 1.1)
     second = subprocess.Popen(["sleep", "30"])
     try:
         # The number the handle was opened for now names another process.
