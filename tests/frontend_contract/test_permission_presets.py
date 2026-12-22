@@ -635,6 +635,30 @@ async def test_what_an_agent_says_about_its_choices_is_on_both_pickers(every):
         assert "Mind this." in status(app)
 
 
+@pytest.mark.parametrize("columns", [50, 90, 150])
+async def test_the_console_draws_all_of_what_an_agent_says_about_its_choices(every, columns):
+    """`#status` is one line elsewhere, which cut OpenCode's warning off before "Full access"."""
+    from remote_agents.adapters.agents.opencode.permissions import LIMITS
+
+    said = PermissionSettings(
+        every._setting, profiles=every.profiles, names=AGENTS, limits={CODEX: LIMITS}
+    )
+    app = _every_app(said, Sessions())
+    async with app.run_test(size=(columns, 40)) as pilot:
+        app.selection = LaunchSelection(project=PROJECT)
+        await app.push_screen(ProfilesScreen())
+        await pilot.pause()
+        await select(app, pilot, "permissions:codex")
+        await pilot.pause()
+        region = app.screen.query_one("#status").content_region
+        drawn = " ".join(
+            "".join(segment.text for segment in strip).strip()
+            for strip in app.screen._compositor.render_strips()[region.y : region.bottom]
+        )
+
+    assert LIMITS in " ".join(drawn.split())
+
+
 async def test_a_choice_drawn_before_it_named_its_agent_is_dropped(every):
     """`pp1:<preset>:<project>` from 0.91.0: it was Codex's, and the rows drawn say the default."""
     bot = _every_bot(every, Sessions())

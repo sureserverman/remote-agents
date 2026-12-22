@@ -294,6 +294,9 @@ class RemoteAgentsTui(App[AttachRequest | None]):
     ChoiceScreen #status {
         height: auto; max-height: 2; padding: 0 1; text-overflow: ellipsis; color: $foreground;
     }
+    /* What an agent's choices do there is read before one is picked, and OpenCode's takes
+       several lines: two of them ended before what Full access allows. */
+    PermissionsScreen #status { max-height: 12; }
     /* An empty status takes no rows (the console facelift): the region gives its rows back to
        the list rather than drawing a blank band. `set_status` and every compose site keep the
        class true. */

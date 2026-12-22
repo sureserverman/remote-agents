@@ -2067,8 +2067,11 @@ class SessionDetailScreen(ChoiceScreen):
         """
         await self.render_detail()
 
-    async def render_detail(self) -> None:
+    async def render_detail(self, *, resting: bool = True) -> None:
         """Show the session's state, re-read from the shared store.
+
+        `resting=False` after a press that acted here: its row may be gone, so a second quick
+        press must find no row under the cursor (`show_choices`, `highlight=None`).
 
         The record is looked up again rather than trusted from the list: the store has two
         writers, so a session can be stopped elsewhere while this list is on screen.
@@ -2156,7 +2159,7 @@ class SessionDetailScreen(ChoiceScreen):
         # The git and agent-said rows are facts: the cursor rests on the first row that does
         # something, so enter on a fresh detail copies the attach command as it always did.
         facts = sum(1 for key, _ in entries if key in FACT_ENTRIES)
-        self.show_choices(entries, highlight=facts)
+        self.show_choices(entries, highlight=facts if resting else None)
 
     async def _context_facts(self, record: SessionRecord) -> tuple[str | None, str | None]:
         """What this detail says of the context, from one read: that the figure was read off the
@@ -2472,7 +2475,7 @@ class SessionDetailScreen(ChoiceScreen):
             return
         done = said == rollover_outcome(action, done=True)
         self.announce(said, severity="information" if done else "warning")
-        await self.render_detail()
+        await self.render_detail(resting=False)
 
     async def confirm_force(self, session_value: str | None = None) -> None:
         """Re-read the record, ask the modal, and issue only on a `True`.
@@ -2722,7 +2725,7 @@ class SessionDetailScreen(ChoiceScreen):
             interrupt_sentence(outcome),
             severity="information" if outcome is InterruptOutcome.INTERRUPTED else "warning",
         )
-        await self.render_detail()
+        await self.render_detail(resting=False)
 
     async def confirm_reconnect(self) -> None:
         """Reopen the stuck pane on the press (DEC-169). The stuck notice already said that
@@ -2748,7 +2751,7 @@ class SessionDetailScreen(ChoiceScreen):
                 severity="information" if outcome is ReconnectOutcome.RECONNECTED else "warning",
             )
         if self.showing:
-            await self.render_detail()
+            await self.render_detail(resting=False)
 
     async def cancel_queued(self, entry: QueueEntry) -> None:
         """Cancel one queued item this detail showed, through the use case.
@@ -2773,7 +2776,7 @@ class SessionDetailScreen(ChoiceScreen):
             queue_sentence(receipt),
             severity="information" if receipt.mutation is QueueMutation.CANCELLED else "warning",
         )
-        await self.render_detail()
+        await self.render_detail(resting=False)
 
     async def show_queue_replace(self) -> None:
         """Open the typed step for the item a Replace row was drawn for."""
@@ -2835,7 +2838,7 @@ class SessionDetailScreen(ChoiceScreen):
             self.announce(f"Answered: {PERMISSION_LABELS[answer]}.", severity="information")
         else:
             self.announce(PERMISSION_UNCONFIRMED, severity="warning")
-        await self.render_detail()
+        await self.render_detail(resting=False)
 
     async def _pending_form(self, record: SessionRecord):
         """The form this session is blocked on, or None.

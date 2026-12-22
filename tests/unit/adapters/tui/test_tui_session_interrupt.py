@@ -7,6 +7,9 @@ and that the outcome it announces is the provider's own rather than an inference
 
 from __future__ import annotations
 
+import ast
+import inspect
+import textwrap
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -17,6 +20,7 @@ from tui_positions import position
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
+from remote_agents.adapters.tui.screens.sessions import SessionDetailScreen
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.session_actions import InterruptOutcome, interrupt_sentence
@@ -53,6 +57,7 @@ class _Sessions(SessionUseCaseDouble):
     outcome: InterruptOutcome = InterruptOutcome.INTERRUPTED
     interrupts: list[SessionId] = field(default_factory=list)
     bound_to: list[object | None] = field(default_factory=list)
+    attached: int = 0
 
     async def refresh_readiness(self):
         return (self.record,)
@@ -61,6 +66,7 @@ class _Sessions(SessionUseCaseDouble):
         return (self.record,)
 
     async def copy_attach(self, _session_id):
+        self.attached += 1
         return None
 
     async def working(self, _session_id):
@@ -165,3 +171,48 @@ async def test_interrupt_adds_no_global_key() -> None:
         for binding in RemoteAgentsTui.BINDINGS
     ]
     assert not any("interrupt" in str(action).casefold() for _key, action, *_ in bindings)
+
+
+async def test_a_second_press_of_interrupt_presses_no_other_row() -> None:
+    """The first press redraws the rows. The cursor used to rest on `Copy attach` then, so the
+    second of two quick presses overwrote the owner's clipboard."""
+    sessions = _Sessions()
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _detail(app, pilot)
+        choices = app.screen.query_one("#choices", OptionList)
+        choices.highlighted = _rows(app).index("Interrupt")
+        await pilot.press("enter")
+        await pilot.pause()
+        said = announcements(app)
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert choices.highlighted is None
+        assert announcements(app) == said
+        assert sessions.attached == 0
+        await pilot.press("down")
+        assert choices.highlighted is not None, "an arrow brings the cursor back"
+
+    assert len(sessions.interrupts) == 1
+
+
+def test_every_press_that_redraws_the_detail_leaves_the_cursor_on_no_row() -> None:
+    """The same for every action on this screen: only opening it and coming back to it rest the
+    cursor on a row."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(SessionDetailScreen)))
+    redraws = {
+        method.name: [keyword.arg for keyword in call.keywords]
+        for method in ast.walk(tree)
+        if isinstance(method, ast.AsyncFunctionDef)
+        for call in ast.walk(method)
+        if isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Attribute)
+        and call.func.attr == "render_detail"
+    }
+
+    assert {name for name, given in redraws.items() if "resting" not in given} == {
+        "populate",
+        "on_reveal",
+    }
+    assert len(redraws) >= 7
