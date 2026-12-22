@@ -1,0 +1,310 @@
+"""Both surfaces draw the same project's screen: its rows, their order, names and notes.
+
+Which rows there are is decided once (`application/project_sessions.py`, DEC-043). This file asks
+what each surface makes of it: every row is read back off what was drawn, the bot's buttons and
+the terminal's list, and compared with rows written out here. A surface that drops, reorders or
+renames one is red on its own.
+
+What is each surface's own is not compared: the bot turns pages where the terminal scrolls
+(DEC-050), the bot writes the note in the message where the terminal has a line in the list, and
+the agent choice's buttons are capitalised.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from html import unescape
+
+import pytest
+from backends import SessionUseCaseDouble, backend_for
+from fake_telegram import FakeChat
+from surfaces import surface_pairs
+from textual.widgets import OptionList
+
+from remote_agents.adapters.agents.registry import profile_names
+from remote_agents.adapters.telegram.presenters import unpadded
+from remote_agents.adapters.telegram.service import build_private_bot
+from remote_agents.adapters.tui.app import RemoteAgentsTui
+from remote_agents.adapters.tui.context import TuiContext
+from remote_agents.adapters.tui.screens.launch import ProfilesScreen
+from remote_agents.adapters.tui.screens.project_sessions import ProjectSessionsScreen
+from remote_agents.application.backend import Backend
+from remote_agents.application.permission_presets import PermissionSettings
+from remote_agents.application.profiles import ProfileAvailability
+from remote_agents.application.project_catalog import CatalogProject
+from remote_agents.application.project_sessions import NEW_SESSION
+from remote_agents.domain.cli_generation import CliGeneration
+from remote_agents.domain.conversations import (
+    ConversationCataloguePage,
+    ConversationReference,
+    ConversationState,
+    ConversationSummary,
+)
+from remote_agents.domain.models import (
+    ProfileId,
+    ProjectId,
+    SessionDisplayIdentity,
+    SessionId,
+    SessionRecord,
+    SessionState,
+)
+from remote_agents.domain.profiles import PermissionPreset, closed_profiles
+
+NOW = datetime.now(UTC)
+PROJECT = CatalogProject("p-demo", "demo", "infra", "Registered")
+
+#: Every curated profile by the name an owner knows it by, written out so that a surface showing
+#: a stored id is red.
+SHOWN = {"claude": "claude", "codex": "codex", "cursor-agent": "grok", "opencode": "opencode"}
+PROFILES = tuple(SHOWN)
+
+#: More than two of the bot's pages, so an order that only holds on the first one is seen.
+HISTORY = tuple((PROFILES[n % len(PROFILES)], n + 1, f"task number {n + 1}") for n in range(23))
+
+
+@dataclass(frozen=True, slots=True)
+class Drawn:
+    """What a surface shows for the project, with its own wording around the facts removed."""
+
+    rows: tuple[tuple[str, ...], ...]
+    note: str | None
+    #: What `New session` opens: the agents, then the rows beside them.
+    choice: tuple[str, ...]
+
+
+class _Sessions(SessionUseCaseDouble):
+    def __init__(self, records: tuple[SessionRecord, ...]) -> None:
+        self.records = records
+
+    async def list_sessions(self):
+        return self.records
+
+    async def refresh_readiness(self):
+        return self.records
+
+
+class _Conversations:
+    def __init__(self, rows: tuple[ConversationSummary, ...], unanswered: tuple[str, ...]) -> None:
+        self.page = ConversationCataloguePage(
+            rows, 1, 1, unanswered=tuple(ProfileId(name) for name in unanswered)
+        )
+
+    async def catalogue(self, _query) -> ConversationCataloguePage:
+        return self.page
+
+
+class _AskMe:
+    async def read(self) -> PermissionPreset:
+        return PermissionPreset.ASK
+
+    async def write(self, value) -> None:
+        raise AssertionError(f"nothing here chooses a permission, and {value} was written")
+
+
+def _session(profile: str, sequence: int) -> SessionRecord:
+    return SessionRecord(
+        SessionId.new(),
+        ProjectId(PROJECT.opaque_id),
+        ProfileId(profile),
+        SessionDisplayIdentity("demo", profile, "regular", sequence),
+        SessionState.RUNNING,
+        NOW,
+        # A pane verified to run Grok; one that is not shows the stored id on purpose (DEC-177).
+        cli_generation=CliGeneration("grok") if profile == "cursor-agent" else None,
+    )
+
+
+def _past(profile: str, hours: int, description: str) -> ConversationSummary:
+    return ConversationSummary(
+        ConversationReference(f"c-{hours:020d}"),
+        ProfileId(profile),
+        ProjectId(PROJECT.opaque_id),
+        ConversationState.RESUMABLE,
+        NOW - timedelta(hours=hours, minutes=1),
+        description,
+    )
+
+
+def _backend(
+    running: tuple[str, ...] = PROFILES,
+    history: tuple[tuple[str, int, str], ...] = HISTORY,
+    unanswered: tuple[str, ...] = (),
+) -> Backend:
+    backend = backend_for(
+        sessions=_Sessions(tuple(_session(name, n) for n, name in enumerate(running, 1))),
+        projects=object(),
+        conversations=_Conversations(tuple(_past(*row) for row in history), unanswered),
+        catalogue=(PROJECT,),
+        refresh_catalogue=lambda: (PROJECT,),
+        schedules=object(),
+    )
+    every_agent = {ProfileId(name): tuple(PermissionPreset) for name in PROFILES}
+    return replace(backend, permission_presets=PermissionSettings(_AskMe(), profiles=every_agent))
+
+
+#: Every agent is on this host but the last, so an agent that cannot start is in the choice too.
+AVAILABLE = tuple(
+    ProfileAvailability(name, name != "opencode", None if name != "opencode" else "not installed")
+    for name in PROFILES
+)
+
+
+def _session_row(text: str) -> tuple[str, ...]:
+    """`#sequence` and the agent, off a row that also carries marks each surface draws its way."""
+    number, agent = re.search(r"#(\d+)", text), re.search(r"demo · (\S+)", text)
+    assert number is not None and agent is not None, text
+    return ("session", number[1], agent[1])
+
+
+async def _telegram(backend: Backend) -> Drawn:
+    bot = build_private_bot(7, 11, backend=backend, profiles=AVAILABLE, names=profile_names())
+    chat = FakeChat(chat_id=11, owner_id=7)
+    await bot.projects_command(chat.message_update("/projects"), None)
+
+    def buttons() -> list[tuple[str, str]]:
+        keyboard = chat.messages[bot.view.anchor()].reply_markup.inline_keyboard
+        return [(unpadded(item.text), item.callback_data) for row in keyboard for item in row]
+
+    async def press(label: str) -> None:
+        token = next(data for text, data in buttons() if text == label)
+        await bot.callback(chat.press(token, on=bot.view.anchor()), None)
+
+    await press("demo")
+    rows: list[tuple[str, ...]] = []
+    turning = True
+    while turning:
+        labels = [text for text, _data in buttons()]
+        fixed = labels.index(NEW_SESSION)
+        if not rows:
+            rows += [*map(_session_row, labels[:fixed]), (NEW_SESSION,)]
+        rows += [
+            ("history", *text.split(" · ", 2))
+            for text in labels[fixed + 1 :]
+            if text not in {"Newer", "Older", "Back"}
+        ]
+        turning = "Older" in labels
+        if turning:
+            await press("Older")
+    last_line = unescape(chat.messages[bot.view.anchor()].text).splitlines()[-1]
+    said = re.search(r"did not answer$|^No earlier sessions$", last_line)
+
+    await press(NEW_SESSION)
+    choice = tuple(text for text, _data in buttons() if text != "Back")
+    return Drawn(tuple(rows), last_line if said else None, _choice(choice))
+
+
+async def _tui(backend: Backend) -> Drawn:
+    app = RemoteAgentsTui(
+        TuiContext(
+            backend=backend,
+            profiles=AVAILABLE,
+            attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
+        )
+    )
+    async with app.run_test(size=(160, 60)) as pilot:
+        await pilot.pause()
+        await app.screen.choose(PROJECT.opaque_id)
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert isinstance(app.screen, ProjectSessionsScreen)
+        choices = app.screen.query_one("#choices", OptionList)
+        shown = 0
+        while shown != choices.option_count:
+            shown = choices.option_count
+            await pilot.press("end")
+            await pilot.pause()
+
+        options = [(str(item.prompt).rstrip(), item.disabled) for item in choices.options]
+        texts = [text for text, _disabled in options]
+        fixed = texts.index(NEW_SESSION)
+        rows = [*map(_session_row, texts[:fixed]), (NEW_SESSION,)]
+        rows += [
+            ("history", *text.split(maxsplit=2))
+            for text, disabled in options[fixed + 1 :]
+            if not disabled and text not in {"All schedules", "Back"}
+        ]
+        notes = [text for text, disabled in options if disabled]
+        assert len(notes) <= 1, notes
+
+        await app.screen.choose("launch")
+        await pilot.pause()
+        assert isinstance(app.screen, ProfilesScreen)
+        listed = app.screen.query_one("#choices", OptionList).options
+        choice = tuple(str(item.prompt).rstrip() for item in listed)
+    return Drawn(
+        tuple(rows),
+        notes[0] if notes else None,
+        # The terminal names an agent that cannot start, with the reason; the bot leaves it out.
+        _choice(tuple(row for row in choice if row != "Back" and "(unavailable" not in row)),
+    )
+
+
+def _choice(labels: tuple[str, ...]) -> tuple[str, ...]:
+    """The rows by what they are for: `Grok` and `grok` are one agent, `⏰ Schedule` and
+    `Schedule a session` one row, and the permission in force is told by both."""
+    kinds = []
+    for label in labels:
+        word = label.casefold().removeprefix("⏰ ")
+        if "permissions" in word:
+            word = f"permissions {re.split(r': | · ', word)[-1]}"
+        kinds.append("schedule" if word.startswith("schedule") else word)
+    return tuple(kinds)
+
+
+Draw = Callable[[Backend], Awaitable[Drawn]]
+SURFACES = surface_pairs(telegram=_telegram, tui=_tui)
+
+
+def test_the_names_written_here_cover_every_curated_profile() -> None:
+    assert set(SHOWN) == {str(profile.profile_id) for profile in closed_profiles()}
+
+
+@pytest.mark.parametrize("surface,draw", SURFACES)
+async def test_the_same_rows_in_the_same_order_to_the_last_one(surface: str, draw: Draw) -> None:
+    drawn = await draw(_backend())
+
+    ages = {hours: "1d" if hours == 24 else f"{hours}h" for hours in range(1, 25)}
+    assert drawn.rows == (
+        ("session", "1", "claude"),
+        ("session", "2", "codex"),
+        ("session", "3", "grok"),
+        ("session", "4", "opencode"),
+        (NEW_SESSION,),
+        *(("history", SHOWN[name], ages[hours], said) for name, hours, said in HISTORY),
+    ), surface
+    assert drawn.note is None, surface
+
+
+@pytest.mark.parametrize("surface,draw", SURFACES)
+async def test_new_session_offers_the_same_agents_and_the_same_rows_beside_them(
+    surface: str, draw: Draw
+) -> None:
+    drawn = await draw(_backend())
+
+    assert drawn.choice == ("claude", "codex", "grok", "permissions ask me", "schedule"), surface
+
+
+@pytest.mark.parametrize("silent", PROFILES)
+@pytest.mark.parametrize("surface,draw", SURFACES)
+async def test_an_agent_that_does_not_answer_is_named_and_the_others_are_listed(
+    surface: str, draw: Draw, silent: str
+) -> None:
+    answered = tuple(row for row in HISTORY[:8] if row[0] != silent)
+
+    drawn = await draw(_backend((), answered, (silent,)))
+
+    assert drawn.note == f"{SHOWN[silent]} did not answer", surface
+    assert [row[1] for row in drawn.rows[1:]] == [SHOWN[name] for name, _, _ in answered], surface
+
+
+@pytest.mark.parametrize("surface,draw", SURFACES)
+async def test_a_project_with_no_sessions_says_so_and_offers_a_new_one(
+    surface: str, draw: Draw
+) -> None:
+    drawn = await draw(_backend((), ()))
+
+    assert drawn.rows == ((NEW_SESSION,),), surface
+    assert drawn.note == "No earlier sessions", surface
