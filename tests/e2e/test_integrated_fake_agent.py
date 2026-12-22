@@ -5,10 +5,10 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
 from backends import backend_for
+from owned_sockets import owned_socket
 from stop_results import a_reader_for
 from test_terminal_launch import STARTUP_BUDGET
 
@@ -125,7 +125,7 @@ def _terminal(tmp_path: Path, project_id: ProjectId) -> tuple[TmuxTerminal, Tmux
     agent = tmp_path / "fake_agent.py"
     agent.write_text("import time\nprint('READY', flush=True)\ntime.sleep(30)\n", encoding="utf-8")
     gateway = TmuxGateway(
-        f"remote-agents-test-{uuid4().hex}",
+        owned_socket(),
         AsyncTmuxRunner(),
         intent_directory=tmp_path / "intents",
     )

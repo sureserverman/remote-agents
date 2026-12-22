@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux import screen_check
 from remote_agents.adapters.tmux.screen_check import TmuxScreenChecker
@@ -316,7 +317,7 @@ def test_the_owner_server_and_logins_are_untouched(tmp_path, prefix, monkeypatch
     must neither reach nor change. The agent writes into the home it was given, which must not
     be the owner's. The real `remote-agents` server's sessions and the login files stay as
     they were."""
-    sentinel = f"remote-agents-test-{secrets.token_hex(4)}"
+    sentinel = owned_socket()
     environment = {key: value for key, value in os.environ.items() if key != "TMUX"}
     subprocess.run(
         ["tmux", "-L", sentinel, "-f", "/dev/null", "new-session", "-d", "-s", "owner"],

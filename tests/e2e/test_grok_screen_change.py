@@ -15,9 +15,9 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.agents.registry import profile_composers, profile_trust_dialogs
@@ -56,7 +56,7 @@ while True:
 
 class Rig:
     def __init__(self, tmp_path: Path) -> None:
-        self.socket = f"remote-agents-test-{uuid4().hex}"
+        self.socket = owned_socket()
         self.flag = tmp_path / "turn-started"
         self.typed = tmp_path / "typed.log"
         agent = tmp_path / "grok_screens.py"

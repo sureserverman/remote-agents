@@ -31,6 +31,7 @@ import pytest
 from agent_panes import CODEX_OPENING, CODEX_READY, open_to_composer
 from codex_home import retire_codex_home, short_codex_home
 from native_isolation import codex_command, owner_codex_login, sharing_daemon
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.hook_identity import FileHookRoster
 from remote_agents.adapters.agents.registry import install_agent_hooks
@@ -145,7 +146,7 @@ def test_a_turn_in_the_second_pane_is_filed_under_the_second_session(tmp_path: P
         pytest.skip("BLOCKED: codex is not logged in with ChatGPT")
     login_before = _stat(login)
 
-    socket = f"remote-agents-test-attribution-{SessionId.new().value.hex}"
+    socket = owned_socket("attribution")
     spool = tmp_path / "spool"
     spool.mkdir(mode=0o700)
     workspaces = {name: tmp_path / name for name in ("a", "b")}

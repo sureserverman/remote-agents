@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.cursor.generation import CURSOR as CURSOR_PROGRAM
 from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
@@ -307,9 +308,7 @@ def test_with_no_declared_table_a_terminal_and_a_stored_reading_refuse(monkeypat
     monkeypatch.setattr(cli_generation, "_DECLARED", [None])
 
     with pytest.raises(cli_generation.ProgramsUndeclared):
-        TmuxTerminal(
-            TmuxGateway("remote-agents-test-undeclared", object()), {}, {}, startup_timeout=1.0
-        )
+        TmuxTerminal(TmuxGateway(owned_socket(), object()), {}, {}, startup_timeout=1.0)
     with pytest.raises(cli_generation.ProgramsUndeclared):
         generation_from_row("grok", "cursor-agent")
 

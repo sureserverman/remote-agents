@@ -21,9 +21,9 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
+from owned_sockets import owned_socket
 from process_state import reaped
 
 from remote_agents.adapters.sqlite.database import open_database
@@ -85,7 +85,7 @@ async def test_either_terminal_can_stop_a_session_whose_pane_the_other_displaced
 ) -> None:
     # Unique per run: a socket named for the process would collide with a server a
     # crashed earlier run left behind, and the failure would look like a code defect.
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     runner = AsyncTmuxRunner()
     base = ("tmux", "-L", socket)
     launching_connection = open_database(database)
@@ -166,8 +166,9 @@ async def test_either_terminal_can_stop_a_session_whose_pane_the_other_displaced
 
 def test_the_two_compositions_share_only_the_database_and_the_server(tmp_path: Path) -> None:
     """Guards the premise: if these ever became one object the test above proves nothing."""
-    first = terminal("remote-agents-test-premise", tmp_path)
-    second = terminal("remote-agents-test-premise", tmp_path)
+    socket = owned_socket()
+    first = terminal(socket, tmp_path)
+    second = terminal(socket, tmp_path)
 
     assert first is not second
     assert first._gateway is not second._gateway

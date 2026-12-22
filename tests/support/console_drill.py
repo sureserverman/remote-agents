@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.codec import CONSOLE_SESSION_NAME, pane_mark_args
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
@@ -150,7 +151,7 @@ class Drill:
         self.root = root
         self.home = home
         self.session_id = session_id
-        self.outer = f"remote-agents-test-bar-{session_id.value.hex}"
+        self.outer = owned_socket("bar")
         # COLORTERM as the owner's own console server carries it (`show-environment -g`), so
         # the panes render truecolour here as they do there; without it Textual rounds every
         # theme colour to the 256-colour cube (the Stage 2 fidelity finding M2).

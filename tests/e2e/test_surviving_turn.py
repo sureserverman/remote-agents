@@ -22,10 +22,10 @@ import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import uuid4
 
 import fake_codex_screens
 import pytest
+from owned_sockets import owned_socket
 from owner_channels import channels_over, served
 
 from remote_agents.adapters.agents.registry import provider_descriptors
@@ -90,7 +90,7 @@ class Rig:
     def __init__(self, tmp_path: Path) -> None:
         agent = Path(fake_codex_screens.__file__)
         self.intents = tmp_path / "intents"
-        self.socket = f"remote-agents-test-{uuid4().hex}"
+        self.socket = owned_socket()
         gateway = TmuxGateway(self.socket, AsyncTmuxRunner(), intent_directory=self.intents)
         environment = {"PATH": os.environ["PATH"]}
 

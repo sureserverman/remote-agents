@@ -6,9 +6,9 @@ import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import uuid4
 
 from backends import backend_for
+from owned_sockets import owned_socket
 from test_terminal_launch import STARTUP_BUDGET
 
 from remote_agents.adapters.agents.registry import profile_names
@@ -69,7 +69,7 @@ async def test_integrated_resume_journey_uses_real_sqlite_and_an_isolated_tmux_s
     agent = tmp_path / "fake_agent.py"
     agent.write_text("import time\nprint('READY', flush=True)\ntime.sleep(30)\n", encoding="utf-8")
     gateway = TmuxGateway(
-        f"remote-agents-test-{uuid4().hex}",
+        owned_socket(),
         AsyncTmuxRunner(),
         intent_directory=tmp_path / "intents",
     )

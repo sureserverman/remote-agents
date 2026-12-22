@@ -10,14 +10,15 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from uuid import uuid4
+
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner
 
 
 def _socket() -> str:
-    return f"remote-agents-test-{uuid4().hex}"
+    return owned_socket()
 
 
 async def _stop(runner: AsyncTmuxRunner, socket: str) -> None:

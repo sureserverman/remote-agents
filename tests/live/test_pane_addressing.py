@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 from live_probe import MARKER, probe_profile, process_gone
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner, TmuxTerminal
@@ -57,7 +58,7 @@ async def test_every_pane_following_operation_reaches_a_displaced_agent(tmp_path
     if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1":
         pytest.skip("BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled")
 
-    socket = f"remote-agents-test-{SessionId.new().value.hex}"
+    socket = owned_socket()
     runner = AsyncTmuxRunner()
     base = ("tmux", "-L", socket)
     gateway = TmuxGateway(socket, runner, intent_directory=tmp_path / "intents")

@@ -36,7 +36,8 @@ import sys
 import textwrap
 import time
 from pathlib import Path
-from uuid import uuid4
+
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.codec import CONSOLE_SESSION_NAME, pane_mark_args
 from remote_agents.adapters.tmux.gateway import TmuxGateway
@@ -103,7 +104,7 @@ class _Server:
     """A disposable tmux server carrying a real console and one real managed session."""
 
     def __init__(self, cwd: Path) -> None:
-        self.socket = f"remote-agents-test-close-{uuid4().hex}"
+        self.socket = owned_socket("close")
         self.cwd = cwd
         self.session_id = SessionId.new()
         self._clients: list[int] = []

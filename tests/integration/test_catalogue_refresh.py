@@ -10,6 +10,7 @@ from unittest.mock import create_autospec
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.projects.registry_writer import RegistryProjectRecorder
 from remote_agents.adapters.projects.workspace import FilesystemProjectWorkspace
@@ -97,9 +98,7 @@ def test_a_terminal_built_before_creation_resolves_the_new_project(
     """The terminal keeps the mapping it was constructed with, so it must be mutated live."""
     provider = ProjectCatalogueProvider(registry_path)
     provider.refresh()
-    gateway = TmuxGateway(
-        "remote-agents-test-catalogue", _StubRunner(), intent_directory=tmp_path / "intents"
-    )
+    gateway = TmuxGateway(owned_socket(), _StubRunner(), intent_directory=tmp_path / "intents")
     terminal = TmuxTerminal(gateway, provider.paths, {}, startup_timeout=1)
 
     created = _service(dev_root, registry_path).create(CreateProjectCommand("infra", "new-project"))

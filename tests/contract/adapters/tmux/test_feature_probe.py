@@ -12,9 +12,9 @@ import os
 import signal
 import subprocess
 import time
-import uuid
 from pathlib import Path
 
+from owned_sockets import owned_socket
 from process_state import is_running, reaped
 
 from remote_agents.adapters.tmux.feature_probe import probe_features
@@ -82,7 +82,7 @@ def _reaped(pid: str, *, within: float = 10.0) -> bool:
 
 
 def test_the_codecs_verified_tmux_claims_hold_on_this_hosts_tmux(tmp_path: Path) -> None:
-    socket = f"remote-agents-test-{uuid.uuid4().hex}"
+    socket = owned_socket()
     base = ("tmux", "-L", socket)
 
     def run(*args: str) -> str:

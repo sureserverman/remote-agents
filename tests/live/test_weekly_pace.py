@@ -21,8 +21,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-
-from remote_agents.domain.models import SessionId
+from owned_sockets import owned_socket
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _PYTHON = Path(__file__).resolve().parents[2] / ".venv" / "bin" / "python3"
@@ -122,7 +121,7 @@ async def _until(predicate, timeout: float, step: float = 0.5):
 async def _drawn_limits(tmp_path: Path, width: int, height: int) -> list[str]:
     home = _fabricated_home(tmp_path / f"{width}x{height}")
     _write_claude_limits(home)
-    socket = f"remote-agents-test-{SessionId.new().value.hex}"
+    socket = owned_socket()
     try:
         await _run(
             "tmux", "-L", socket, "new-session", "-d", "-s", "tui",

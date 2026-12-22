@@ -10,9 +10,9 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.codec import exact_session_target
 from remote_agents.adapters.tmux.gateway import TmuxGateway
@@ -89,7 +89,7 @@ async def _kill(runner: AsyncTmuxRunner, socket: str) -> None:
 
 
 async def test_a_dead_pane_s_one_line_of_output_is_read(tmp_path: Path) -> None:
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     runner = AsyncTmuxRunner()
     gateway = _Gateway(socket, runner, intent_directory=tmp_path / "intents")
     try:
@@ -107,7 +107,7 @@ async def test_a_dead_pane_s_one_line_of_output_is_read(tmp_path: Path) -> None:
 async def test_a_full_dead_pane_keeps_its_top_line_and_nothing_older(tmp_path: Path) -> None:
     """One line of history is what the notice pushed away, so the read is exactly what the
     screen held when the agent died, not the whole scrollback."""
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     runner = AsyncTmuxRunner()
     gateway = _Gateway(socket, runner, intent_directory=tmp_path / "intents")
     try:
@@ -127,7 +127,7 @@ async def test_a_full_dead_pane_keeps_its_top_line_and_nothing_older(tmp_path: P
 async def test_a_live_pane_reads_only_its_screen(tmp_path: Path) -> None:
     """Nothing was pushed away from a live pane, and a history line above its screen would be
     text the owner never saw there."""
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     runner = AsyncTmuxRunner()
     gateway = _Gateway(socket, runner, intent_directory=tmp_path / "intents")
     try:
@@ -147,7 +147,7 @@ async def test_a_live_pane_reads_only_its_screen(tmp_path: Path) -> None:
 
 async def test_a_pane_that_vanished_is_reported_as_gone(tmp_path: Path) -> None:
     """The caller answers a press on a pane that went; a raw tmux error would raise into it."""
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     runner = AsyncTmuxRunner()
     gateway = _Gateway(socket, runner, intent_directory=tmp_path / "intents")
     try:
