@@ -454,3 +454,20 @@ async def test_a_wide_pane_s_sidebar_is_not_kept() -> None:
     kept = await _terminal(pane).limit_evidence_screen(pane.session_id)
 
     assert kept is not None and "session" not in kept.lower() and "◇" not in kept
+
+
+@pytest.mark.parametrize(
+    ("said", "kept_as"),
+    [
+        ("Limit hit in 2026/12/acme today", "Limit hit in <path> today"),
+        ("Limit resets 2026/12/24. Try again", "Limit resets 2026/12/24. Try again"),
+        ("Limit resets 12/24", "Limit resets 12/24"),
+    ],
+)
+def test_a_folder_that_starts_like_a_date_is_still_a_path(
+    tmp_path: Path, said: str, kept_as: str
+) -> None:
+    _report(tmp_path, _payload(lastAssistantMessage=said))
+
+    (kept,) = _kept(tmp_path)
+    assert kept_as in kept.read_text(encoding="utf-8")

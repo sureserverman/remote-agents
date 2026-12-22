@@ -657,7 +657,7 @@ def rollover_actions(
         offered.append(RETRY_ROLLOVER)
     if switch_on and rolls:
         offered.append(ROLLOVER)
-    if profile_id in note_rollable:
+    if key is not None and profile_id in note_rollable:
         offered.append(NOTE_ROLLOVER)
     return tuple(offered)
 

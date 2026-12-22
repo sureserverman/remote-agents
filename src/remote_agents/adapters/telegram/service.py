@@ -24,7 +24,7 @@ from telegram import (
     Update,
 )
 from telegram.constants import ParseMode
-from telegram.error import RetryAfter, TelegramError
+from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
 from telegram.ext import (
     ApplicationBuilder,
     CallbackQueryHandler,
@@ -1805,7 +1805,13 @@ class PrivateBotBoundary:
         if self._session_list_state.waiting != frozenset() and self.view.showing(
             self._SESSIONS_SCREEN
         ):
-            await self.redraw_sessions_if_open()
+            try:
+                await self.redraw_sessions_if_open()
+            except (BadRequest, Forbidden):
+                # Telegram's answer to this edit, not a failure on the way to it: every later try
+                # would get the same one. The next change in the store draws the page again.
+                self._session_list_state.waiting = frozenset()
+                raise
 
     async def redraw_schedules_if_open(self, bot: Bot | None = None) -> bool:
         """Redraw the schedules list in place when the store moved and it is on screen.

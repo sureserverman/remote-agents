@@ -76,6 +76,9 @@ owner's Mac, also with 24 workers.
 2026-12-22, each after 15 minutes in the queue and before any step ran, for the same lack of a
 runner as v0.89.0's first two. Lint and Linux passed.
 
+**v0.91.0 has none either.** Its job (run 51150227104) was cancelled the same day after 15 minutes
+in the queue, with no runner. Lint and Linux passed.
+
 ## What was changed
 
 The test servers bind without the lookup (`tests/support/loopback_http.py`), and
