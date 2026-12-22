@@ -140,7 +140,9 @@ class _Capture:
         return "captured output"
 
 
-def _context(launcher: _Listing, *, capture: _Capture | None = None) -> TuiContext:
+def _context(
+    launcher: _Listing, *, capture: _Capture | None = None, waiting_reason=None
+) -> TuiContext:
     return TuiContext(
         backend=backend_for(
             sessions=launcher,  # type: ignore[arg-type]
@@ -148,6 +150,7 @@ def _context(launcher: _Listing, *, capture: _Capture | None = None) -> TuiConte
             refresh_catalogue=lambda: (_EXISTING,),
             catalogue=(_EXISTING,),
             capture=capture,
+            waiting_reason=waiting_reason,
         ),
         profiles=(ProfileAvailability("claude", True),),
         attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
@@ -290,7 +293,7 @@ async def test_f4_lists_current_prompts_and_rechecks_before_opening() -> None:
     waiting, ready = _record(), _record(ordinal=2)
     reasons = {waiting.session_id: "Folder trust"}
     read = AsyncMock(side_effect=reasons.get)
-    app = ProjectsPane(replace(_context(_Listing((waiting, ready))), waiting_reason=read))
+    app = ProjectsPane(_context(_Listing((waiting, ready)), waiting_reason=read))
     async with app.run_test() as pilot:
         await pilot.press("f4")
         await pilot.pause()
@@ -301,6 +304,26 @@ async def test_f4_lists_current_prompts_and_rechecks_before_opening() -> None:
         await pilot.pause()
         assert app.screen.waiting and not app.screen._drawn
         await pilot.press("escape")
+
+
+@pytest.mark.parametrize("width", [70, 140])
+async def test_each_f4_row_shows_what_is_asked_at_any_width(width: int) -> None:
+    """The reason was appended to a row laid out to the pane's width, so it was always cut."""
+    from textual.widgets import OptionList
+
+    waiting = _record()
+    read = AsyncMock(return_value="Waiting for your answer")
+    app = ProjectsPane(_context(_Listing((waiting,)), waiting_reason=read))
+    async with app.run_test(size=(width, 30)) as pilot:
+        await pilot.press("f4")
+        await pilot.pause()
+        choices = app.screen.query_one("#choices", OptionList)
+        row = choices.get_option_at_index(0).prompt
+        room = choices.scrollable_content_region.width
+        await pilot.press("escape")
+
+    assert "Waiting for your answer" in str(row)
+    assert row.cell_length <= room
 
 
 async def test_f8_from_the_feed_pane_stops_the_published_selection_and_says_how_it_went() -> None:

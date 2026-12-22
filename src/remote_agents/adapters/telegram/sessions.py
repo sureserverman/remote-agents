@@ -122,6 +122,7 @@ from remote_agents.application.session_views import (
     session_row_parts,
     state_emoji,
     usage_lines,
+    waiting_sessions,
     with_token,
 )
 from remote_agents.application.stops import ROLLOVER_CANCELLED, execute_stop
@@ -333,11 +334,12 @@ def session_state_line(
     token: str,
     *,
     mark_at: int | None = None,
+    waiting: bool = False,
 ) -> str:
     """A row's monospace second line, `state · age[ · gauge][ · note]`, with the git token after
     it when the whole fits `UNIFORM_ROW_WIDTH`. The identity has a line of its own above, so
     the token can never push it out; at the narrow width the token goes first, whole."""
-    _first, second = session_lines(record, context, rollover, mark_at=mark_at)
+    _first, second = session_lines(record, context, rollover, mark_at=mark_at, waiting=waiting)
     return with_token(second, token, UNIFORM_ROW_WIDTH)
 
 
@@ -361,6 +363,8 @@ def read_time() -> datetime:
 @dataclass
 class SessionListState:
     page: int = 1
+    waiting: frozenset[str] | None = frozenset()
+    """The sessions the page on screen says wait for input; None while that is not known."""
 
 
 @dataclass(kw_only=True)
@@ -392,6 +396,7 @@ class SessionScreens(ScreenActions):
         notice: str | None = None,
         mark: bool = True,
         records: tuple[SessionRecord, ...] | None = None,
+        waiting: Mapping[str, str] | None = None,
     ) -> RenderedMessage:
         """Render one page of managed sessions: grouped, two lines a row, a picker per row.
 
@@ -458,6 +463,7 @@ class SessionScreens(ScreenActions):
             self.mark_screen("sessions")
         if not records:
             self.list_state.page = 1
+            self.list_state.waiting = frozenset()
             # No way on in the body: the keyboard carries Projects.
             return self._message(
                 f"{notice_line(notice)}<b>Sessions</b>{heading_counts}\n"
@@ -470,8 +476,7 @@ class SessionScreens(ScreenActions):
         # it has to be a page that exists. A request past the end renders the last one, and
         # remembering the request rather than the render would send Back somewhere emptier.
         self.list_state.page = index
-        start = (index - 1) * self.session_page_size
-        shown = records[start : start + self.session_page_size]
+        shown = self.on_page(records, index)
         sections: list[str] = []
         pickers: list[Button] = []
         # Through the one backend, as the local surface reads it (DEC-046, DEC-091), and as
@@ -487,6 +492,9 @@ class SessionScreens(ScreenActions):
             _LOG.debug("the session rollover marks could not be read", exc_info=True)
             rollovers = {}
         gits = await self._git_reads(shown)
+        if waiting is None:
+            waiting = await waiting_sessions(self.backend.waiting_reason, shown)
+        self.list_state.waiting = frozenset(waiting)
         said = await self._agent_said(shown)
         for group in StateGroup:
             members = [record for record in shown if session_row_parts(record).group is group]
@@ -498,10 +506,13 @@ class SessionScreens(ScreenActions):
                 rolled = rollovers.get(str(record.session_id))
                 read = gits.get(str(record.session_id))
                 mark_at = self.backend.mark_at.get(str(record.profile_id))
+                asks = str(record.session_id) in waiting
                 parts = session_row_parts(
                     record, context, rolled, read and read.summary, mark_at=mark_at
                 )
-                second = session_state_line(record, context, rolled, parts.git, mark_at=mark_at)
+                second = session_state_line(
+                    record, context, rolled, parts.git, mark_at=mark_at, waiting=asks
+                )
                 # The sequence sits *outside* the bold, so the eye lands on the name and
                 # finds the number beside it, and the state line is monospace so the gauges
                 # of neighbouring rows line up.
@@ -549,6 +560,12 @@ class SessionScreens(ScreenActions):
             f"{notice_line(notice)}<b>{title}</b>{heading_counts}\n\n{body}{spent}{host}{claude}",
             tuple(buttons) + self._schedules_entry(),
         )
+
+    def on_page(self, records: tuple[SessionRecord, ...], page: int) -> tuple[SessionRecord, ...]:
+        """The records one page of the list shows; a page past the end is the last one."""
+        last = max(1, ceil(len(records) / self.session_page_size))
+        start = (min(max(page, 1), last) - 1) * self.session_page_size
+        return records[start : start + self.session_page_size]
 
     def _schedules_entry(self) -> tuple[tuple[Button, ...], ...]:
         """The sessions page's way to the schedules, where this host manages any."""
@@ -971,7 +988,8 @@ class SessionScreens(ScreenActions):
         # drawn only where it has something to say. Escaped like every other line here even
         # where the value is digits and fixed words — the escape is a property of this
         # boundary (DEC-014), not a judgement about each string's provenance.
-        parts = session_row_parts(record)
+        asks = bool(await waiting_sessions(self.backend.waiting_reason, (record,)))
+        parts = session_row_parts(record, waiting=asks)
         facts: list[tuple[str, str]] = []
         if attachable:
             origin = await self.backend.sessions.fresh_origin(record.session_id)
@@ -1085,7 +1103,7 @@ class SessionScreens(ScreenActions):
         detail = (
             f"<b>{escape(parts.identity)}</b> #{parts.sequence}\n"
             f"<code>{state_emoji(record.state)} {escape(parts.state)} · {parts.age}</code>\n"
-            f"{_state_explanation(record.state, record.orphan_provenance)}"
+            f"{explain_state(record.state, record.orphan_provenance, waiting=asks)}"
             f"{fact_lines}{said_line}{queue_block}"
         )
         if (

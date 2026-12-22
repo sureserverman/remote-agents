@@ -331,7 +331,7 @@ qualification remains an independent final gate.
   claimed mutation); terminal session detail → `Rollover with a note` row. Both call
   `RolloverBook.press(NOTE_ROLLOVER, …)`; the pass in `serve` (`RolloverPass`) does the rest.
 - **Preconditions:** A RUNNING session of a profile whose descriptor declares `note_rollover`
-  (Claude, Codex), with no rollover open. The auto-rollover switch is **not** read: the press
+  (Claude, Codex, Grok), with no rollover open. The auto-rollover switch is **not** read: the press
   is the owner's consent for this one rollover (OD-2). The session has a handoff root (a git
   checkout, or a root its writer reported) whose path can be typed safely.
 - **Steps:**
@@ -372,8 +372,10 @@ qualification remains an independent final gate.
   pane that is not idle. Each sentence is typed at most once, across restarts. "Cancel
   rollover" before the request is typed means nothing is typed. The old session is never
   stopped before its successor's finished turn.
-- **Last verified:** 2026-12-20 on branch `backlog-sweep` (backlog-sweep Sub-plan 4 Stage 2,
-  Task 2.2): step 2's note folder below the repository's top, by unit tests of the pass and
+- **Last verified:** 2026-12-22 on branch `grok-parity` (project-first Sub-plan 5, Task 3.3): one
+  live rollover on Grok Build 2.0.25 (`docs/acceptance-2026-12-21-grok-note-rollover.md`) and the same
+  flow with a fake Grok on real tmux. Was: 2026-12-20 on branch `backlog-sweep` (backlog-sweep
+  Sub-plan 4 Stage 2, Task 2.2): step 2's note folder below the repository's top, by unit tests of the pass and
   `tests/e2e/test_note_rollover.py` on real tmux with fake agents; no live rollover was run
   for this change. Was: 2026-11-20 (Sub-plan 5 Task 2.6): unit tests of the pass and the note
   folder, the whole flow on real tmux with fake agents, and one live rollover each on Claude

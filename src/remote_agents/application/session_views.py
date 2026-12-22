@@ -20,8 +20,9 @@ and the Textual side still hands its rows to a widget.
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import Awaitable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from enum import Enum
@@ -604,6 +605,7 @@ def session_row_parts(
     git: GitSummary | None = None,
     *,
     mark_at: int | None = None,
+    waiting: bool = False,
 ) -> SessionRowParts:
     """Take one listed record apart for a two-line or columned row.
 
@@ -645,7 +647,7 @@ def session_row_parts(
         identity=session_identity(record),
         sequence=record.display.sequence,
         group=group,
-        state=state_word(record.state, record.orphan_provenance),
+        state=state_word(record.state, record.orphan_provenance, waiting=waiting),
         age=age_short(record.created_at),
         gauge=gauge,
         note=note,
@@ -659,6 +661,7 @@ def session_lines(
     rollover: RolloverMark | None = None,
     *,
     mark_at: int | None = None,
+    waiting: bool = False,
 ) -> tuple[str, str]:
     """The two-line row: `identity #n` over `state · age[ · gauge][ · note]`.
 
@@ -667,9 +670,43 @@ def session_lines(
     Plain strings, no markup -- the bot bolds the identity and leaves the sequence outside the
     bold, and that is its `escape()`-then-compose business (DEC-014), not this module's.
     """
-    parts = session_row_parts(record, context, rollover, mark_at=mark_at)
+    parts = session_row_parts(record, context, rollover, mark_at=mark_at, waiting=waiting)
     tail = " · ".join(piece for piece in (parts.state, parts.age, parts.gauge, parts.note) if piece)
     return f"{parts.identity} #{parts.sequence}", tail
+
+
+#: How long one pane may hold up a list for its word, and how many are read at once.
+WAITING_READ_SECONDS = 2.0
+_WAITING_READS = 4
+
+
+async def waiting_sessions(
+    read: Callable[[SessionId], Awaitable[str | None]] | None,
+    records: Iterable[SessionRecord],
+    *,
+    states: Collection[SessionState] = (SessionState.RUNNING,),
+) -> dict[str, str]:
+    """What the pane of each session in one of `states` asks the owner now, by session id.
+
+    Read off the pane and never stored, so the word ends with the question. A few at a time, each
+    bounded: a pane that fails or hangs costs its row the word, never the list."""
+    if read is None:
+        return {}
+    turns = asyncio.Semaphore(_WAITING_READS)
+
+    async def one(session_id: SessionId) -> str | None:
+        async with turns:
+            try:
+                return await asyncio.wait_for(read(session_id), WAITING_READ_SECONDS)
+            except Exception:
+                _LOG.debug("a session's question could not be read", exc_info=True)
+                return None
+
+    asked = [record.session_id for record in records if record.state in states]
+    reasons = await asyncio.gather(*(one(session_id) for session_id in asked))
+    return {
+        str(session_id): reason for session_id, reason in zip(asked, reasons, strict=True) if reason
+    }
 
 
 def with_project_names(
@@ -936,12 +973,13 @@ async def agent_said(last_words: _LastWords | None, session_ids: Sequence[str]) 
 def usage_lines(usage: AgentUsage | None) -> tuple[str, ...]:
     """Render what a session has spent, or say plainly why there is nothing to render.
 
-    Three outcomes, and keeping them distinct is the whole reason this returns a tuple rather
+    Four outcomes, and keeping them distinct is the whole reason this returns a tuple rather
     than a string:
 
     - **`None`** — the reader could not match this session to a provider conversation. Usually
       temporary: an agent that has not written its first turn yet has no file to find, so the
       line says *yet* and the owner can reopen the screen.
+    - **awaiting its screen** — the agent draws its figures and none has been seen yet.
     - **empty** — the provider matched and publishes nothing. Permanent, and said so, because
       an owner told "not yet" about cursor-agent would wait for a number that is never coming.
     - **anything else** — the context window, and only that.
@@ -968,6 +1006,8 @@ def usage_lines(usage: AgentUsage | None) -> tuple[str, ...]:
     """
     if usage is None:
         return ("no conversation matched yet",)
+    if usage.awaits_screen:
+        return ("not seen on its screen yet",)
     if usage.is_empty:
         return ("not reported by this agent",)
     if usage.context is None:
@@ -1723,6 +1763,18 @@ def context_gauge(context: ContextWindow) -> str:
     return f"{_cells(fraction)} {round(fraction * 100)}%"
 
 
+def screen_reading_line(context: ContextWindow | None) -> str | None:
+    """The context a detail must disclose as read off the agent's screen, else None (DEC-107).
+
+    For a detail that draws no context of its own, because the row above it already does: the
+    bar cannot say where its figure came from, and this line does, in the bot's words."""
+    return None if context is None or context.seen_at is None else _context_phrase(context)
+
+
+SCREEN_READING = "read from the screen"
+"""What a detail says of a context the agent drew and never reported (DEC-107), before its age."""
+
+
 def _context_phrase(context: ContextWindow) -> str:
     """The session's context, saying which denominators this service did not measure.
 
@@ -1741,7 +1793,8 @@ def _context_phrase(context: ContextWindow) -> str:
     if context.limit_tokens is None or context.used_fraction is None:
         return used
     declared = " declared" if context.limit_declared else ""
-    return f"{context_gauge(context)} · {used} / {_tokens(context.limit_tokens)}{declared}"
+    seen = "" if context.seen_at is None else f" · {SCREEN_READING} {age(context.seen_at)}"
+    return f"{context_gauge(context)} · {used} / {_tokens(context.limit_tokens)}{declared}{seen}"
 
 
 def _window_phrase(window: UsageWindow) -> str:

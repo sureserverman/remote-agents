@@ -351,6 +351,16 @@ def spool_agent_event(
                 turns.end_if_owned_by(session_id, owner)
             except Exception:
                 pass
+            if found is not None and found.limit_evidence is not None and document is not None:
+                # Guarded on its own: it never costs the record.
+                try:
+                    kept = found.limit_evidence.payload(document)
+                    if kept is not None:
+                        from remote_agents.adapters.agents.evidence_files import FileEvidence
+
+                        FileEvidence(activity_directory).keep(session_id, kept, now())
+                except Exception:
+                    pass
             if found is not None and found.once_per_turn_field is not None:
                 if document is None or entry is None or entry.kind is None:
                     return 0

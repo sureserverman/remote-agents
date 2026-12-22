@@ -89,7 +89,10 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # 32 -> 31 on 2026-12-22: `cursor-agent` is Grok Build alone (project-first Sub-plan 3
     # Task 1.2), and `programs` became `program`. Its `adopt_template` and `screen_check` became
     # SUPPORTED and its `limit_screen` UNSUPPORTED (BL-112).
-    assert expected_skips() == 31, (
+    # 31 -> 34 the same day: `context_screen` joined the capability set, declared unsupported for
+    # claude, codex and opencode, which keep their figures in files of their own (project-first
+    # Sub-plan 5 Task 2.2). Its contract drives it, so the three add three SKIPPED tests.
+    assert expected_skips() == 34, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

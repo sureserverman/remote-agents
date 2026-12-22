@@ -78,7 +78,7 @@ find `uv`, verify it, and sequence what follows, not to install anything differe
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.90.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.91.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -294,7 +294,8 @@ A session's detail also reports what its agent has spent: the context window it 
 carrying. **The rate-limit windows are not there**, and deliberately — they belong to the whole
 agent rather than to any one session, so they are reported once per agent instead: under the
 counts on the Sessions list in Telegram, and in the local terminal's own Limits pane. Both are read from the working
-files the provider itself writes — nothing is asked of the agent, and nothing leaves the host.
+files the provider itself writes, Grok's context excepted (below) — nothing is asked of the agent,
+and nothing leaves the host.
 The providers publish very different amounts, and the screen says which case it is in rather
 than filling a gap: codex reports its context against a stated window and both its rate limits;
 claude's transcript records what a turn used and never the ceiling it used it out of, so its
@@ -302,7 +303,10 @@ percentage is computed against a window you state as `limits.claude_context_wind
 says `declared` where codex's says nothing; opencode's window is the one its shared background
 service lists for the model in use, asked on this host and kept five minutes; a model it does
 not list shows the count alone, and a window a project's own `opencode.json` overrides is not
-seen; cursor-agent reports neither and the row says so.
+seen; Grok writes neither down, so a running session's figures are read off the header it draws,
+one look at its pane per read. The detail then says `read from the screen` and how long ago: a
+screen with no header, such as a plan card, leaves the last reading standing until the session
+starts a new conversation.
 A rate-limit window belongs to the whole agent rather than to any session, so it is rendered
 once per agent and never under a session, where the same figure read as that session's spend:
 a block on the bot's Sessions screen, and a limits pane on the `tui` dashboard between the
@@ -435,8 +439,9 @@ finished, it hit a usage limit, one reply hit its output length limit, or it is 
 answer. Those are the kinds a provider can report about a session. The service's own messages —
 a scheduled run, a failed rollover, a provider resetting its limits early — are separate, and the
 operator runbook's *What each notification means* lists them. `claude`, `codex`, `opencode` and
-`cursor-agent` each report for themselves. Grok, which `cursor-agent` runs, reports one of
-the four, through its `Stop` hook: it has finished. OpenCode joined
+`cursor-agent` each report for themselves. Grok, which `cursor-agent` runs, reports two of
+the four through its hooks: it has finished, and (since 0.91.0) it is waiting for an answer to a
+permission prompt. It also reports a cancelled turn. OpenCode joined
 on 2026-09-06 through a generated plugin rather than a hook command. OpenCode 1 reports two of
 the four — it has finished, and it is waiting for an answer — and its completion carries no
 closing sentence, permanently, because its `session.idle` event has one field, its own session
@@ -511,9 +516,14 @@ client: route disablement and client revocation are separate actions, each on it
 `opencode_plugin` line from `remote-agents doctor --json`.
 Grok's hooks go into a file of their own, `~/.grok/hooks/remote-agents.json`, with
 `remote-agents install-agent-hooks --provider grok`; `--remove` takes them out. They report a
-finished turn, which is what lets the prompt relay queue a message for a busy Grok session, and
-nothing else: no closing sentence, no approvals and no limits. The prompt, the
-answer and the transcript path never leave the hook.
+finished turn, which is what lets the prompt relay queue a message for a busy Grok session, a
+cancelled turn, and a permission prompt that waits for you. They carry no closing sentence, no
+command and no limits: the prompt, the answer and the transcript path never leave the hook. One
+exception waits for a usage limit, which nobody has seen Grok reach: such a stop leaves the error's
+sentences about the limit, and a screen that keeps those, Grok's own key hints and the model's name
+and blanks every other word, in
+`~/.local/state/remote-agents/activity/limit-evidence/`, for a developer to read. Run
+the install command again after upgrading to 0.91.0, which added the permission prompt.
 
 Two things the service says unprompted are not about a live session. One is a scheduled run
 that did not start (see **Scheduled sessions**, DEC-114). The other: when a provider clears a
@@ -646,7 +656,7 @@ which both begin by choosing a project. The sessions and feed panes offer neithe
 | F1 | Open Help. Escape returns to the previous view. |
 | F2 | Open Settings in the left pane. |
 | F3 | Hide or show the three right panes. |
-| F4 | Show sessions waiting for your answer. Each row gives a current reason. Enter opens that session. |
+| F4 | Show sessions waiting for your answer. Each row gives a current reason. Enter opens that session. In the other session lists, here and on the bot, such a session reads *waiting for input*. A list follows an answer within about a minute, the bot’s open Sessions page within seconds; the bot’s project page and an open detail when you open them again. |
 | F5 | Refresh the current screen. From an agent, refresh the console session list and keep typing in the agent. Use it to check an external change before the next automatic update. |
 | F6 | Open a fresh session in the displayed agent’s exact working folder, with the same project, profile and effective permissions. It acts on one press; the result names the source and folder. The original closes gracefully once the replacement has a verified empty prompt. Enter your execution command yourself. |
 | F7 | Open Add Project. |
@@ -970,7 +980,7 @@ pane to guess what happened. A verified workflow-finished signal clears only its
 outstanding request and starts or stops no session.
 
 A session that runs no plan can still move to a fresh one: **Rollover with a note**, on a
-running Claude or Codex session, asks the idle agent to write a short handoff note, starts a
+running Claude, Codex or Grok session, asks the idle agent to write a short handoff note, starts a
 fresh session of the same agent in the same folder, types it the note's path, and stops the old
 session once the new one has finished its first turn. It needs no switch: the press is the
 consent. The service types only its two fixed sentences, never the note's words.

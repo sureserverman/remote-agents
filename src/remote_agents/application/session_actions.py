@@ -295,7 +295,9 @@ whose pane died the same afternoon still renders this line.
 """
 
 
-def explain_state(state: SessionState, orphan_provenance: OrphanProvenance | None) -> str:
+def explain_state(
+    state: SessionState, orphan_provenance: OrphanProvenance | None, *, waiting: bool = False
+) -> str:
     """One line describing `state` to the owner, for any surface that renders a session.
 
     Every member is spelled out rather than defaulted. The bot previously classified four
@@ -306,9 +308,13 @@ def explain_state(state: SessionState, orphan_provenance: OrphanProvenance | Non
     same reason: after DEC-020 the ambiguous branch's "nothing offered here can end it" is
     false for an adopted record, which force stop *can* end, and a caller that forgot the
     argument would print it anyway.
+
+    `waiting` is `state_word`'s: a question on the pane now.
     """
     if _is_adopted_orphan(state, orphan_provenance):
         return _ADOPTED_ORPHAN_EXPLANATION
+    if waiting and state is SessionState.RUNNING:
+        return "Its pane shows a question and waits for your answer."
     return _EXPLANATIONS[state]
 
 
@@ -796,10 +802,10 @@ _GRACEFUL_FAILURES: dict[str, tuple[str, str]] = {
         "it.",
     ),
     TURN_RUNNING: (
-        "The stop was not sent: the agent is busy, or its screen could not be read.",
-        "Grok Build is stopped only from an empty input with no turn running, and never by "
-        "interrupting a turn. Nothing was typed and the session is still running. Stop it again "
-        "when the turn is done, or force stop it.",
+        "The stop was not sent: the agent's screen could not be read.",
+        "Grok Build's exit keys go only onto a screen this host recognises, and this one is not. "
+        "Nothing was typed and the session is still running. Look at the session, then stop it "
+        "again, or force stop it.",
     ),
 }
 """Deliberately worded so no two of them can be mistaken for each other.
@@ -962,7 +968,9 @@ def force_stop_failure(observation: _StopObservation) -> StopFailure | None:
     return StopFailure(observation.detail, summary, remedy)
 
 
-def state_word(state: SessionState, orphan_provenance: OrphanProvenance | None) -> str:
+def state_word(
+    state: SessionState, orphan_provenance: OrphanProvenance | None, *, waiting: bool = False
+) -> str:
     """The word a list row shows for a session's state (BL-031).
 
     Lives beside `available_actions` for the same reason and under the same rule (DEC-001):
@@ -982,7 +990,12 @@ def state_word(state: SessionState, orphan_provenance: OrphanProvenance | None) 
     keeps the bare word. That is the same three-way `None` this module's `available_actions`
     already handles, and it is honest: an unqualified `orphaned` says "this is orphaned and
     nobody recorded which kind", which is exactly true.
+
+    `waiting` is what the pane shows now, not a state: a RUNNING session whose agent asks the
+    owner something reads `waiting for input` until the question is gone (`waiting_sessions`).
     """
+    if waiting and state is SessionState.RUNNING:
+        return "waiting for input"
     if state is not SessionState.ORPHANED:
         return state.value
     if orphan_provenance is OrphanProvenance.ADOPTED:

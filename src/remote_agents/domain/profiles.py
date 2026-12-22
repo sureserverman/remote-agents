@@ -51,7 +51,8 @@ _GRACEFUL_KEYS = {
     "codex": ("/exit", "Enter", "Enter"),
     "opencode": ("C-c",),
     # Grok Build quits on `Ctrl+D` twice, the second after its notice (measured 2026-12-07); the
-    # terminal sends it only from a verified idle composer (`ComposerScreen.exit_confirm`).
+    # terminal sends it from a verified idle composer or into a running turn, never onto a draft or
+    # a question (`ComposerScreen.exit_confirm`, `exit_ends_turn`).
     "cursor-agent": ("C-d", "C-d"),
 }
 

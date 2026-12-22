@@ -266,8 +266,12 @@ async def test_one_queued_message_reaches_only_the_pane_whose_turn_finished(rig:
     assert await rig.drain() == [str(b.session_id)]
     assert rig.relay.pending(a.session_id) is not None
 
-    # A is cancelled, then starts again: no completion, nothing typed.
+    # A is cancelled: that is told, and is no completion, so nothing is typed.
     rig.hook(a, "StopCancelled", reason="user_interrupt", turn=1)
+    assert await rig.drain() == [str(a.session_id)]
+    assert rig.relay.pending(a.session_id) is not None
+    assert a.lines() == [] and a.stray() == b""
+    # It starts again.
     rig.hook(a, "UserPromptSubmit", turn=2)
     # A nested `grok` a tool started in A ends its own turn: not A's.
     child = str(uuid4())

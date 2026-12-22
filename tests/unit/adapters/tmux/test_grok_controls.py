@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,7 @@ from remote_agents.adapters.tmux.composer import (
     classify,
     composer_draft,
     enter_refusal,
+    main_area,
     owner_dialog,
     unstyled,
 )
@@ -39,7 +41,9 @@ from remote_agents.domain.cli_generation import CliGeneration
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.trust import TrustState
 from remote_agents.ports.terminal import (
+    COMPOSER_HOLDS_TEXT,
     GENERATION_UNVERIFIED,
+    NOT_IDLE,
     TURN_RUNNING,
     PromptOutcome,
     PromptReason,
@@ -271,11 +275,134 @@ def test_a_grok_stop_without_the_notice_sends_no_second_key() -> None:
     assert pane.keys == ["C-d"]
 
 
+def test_the_owners_stop_ends_a_running_grok_turn() -> None:
+    """Measured on 2.0.25: the turn's command ends with it and the exit is clean
+    (`docs/acceptance-2026-12-21-grok-quit-mid-turn.md`)."""
+    pane = _pane("signed_in_busy_100.txt", "exit_confirm_100.txt", "exit_confirm_100.txt")
+
+    asyncio.run(_terminal(pane, GROK_PROGRAM).graceful_stop(pane.session_id, _PROFILE))
+
+    assert pane.keys == ["C-d", "C-d"]
+
+
+def _screens(*screens: str) -> PromptPane:
+    return PromptPane(list(screens), profile="cursor-agent")
+
+
+def _with_draft(screen: str) -> str:
+    """The screen with text the owner typed in its box."""
+    drafted, count = re.subn(r"│ ❯ {8}", "│ ❯ and now", screen)
+    assert count == 1
+    return drafted
+
+
+def _quoting(screen: str, sentence: str) -> str:
+    """The screen with the sentence in its transcript, directly above the box."""
+    head, box, foot = screen.rpartition("  ╭")
+    return f"{head}     {sentence}\n{box}{foot}"
+
+
+@pytest.mark.parametrize(
+    "screen",
+    [
+        _capture("signed_in_busy_100.txt"),
+        # Not a turn at all: the transcript only says the words a running one draws.
+        _quoting(_capture("signed_in_idle_100.txt"), "press Ctrl+c:cancel"),
+    ],
+)
+def test_no_stop_is_sent_onto_text_the_owner_typed_while_a_turn_runs(screen: str) -> None:
+    pane = _screens(_with_draft(screen), _capture("exit_confirm_100.txt"))
+
+    observation = asyncio.run(
+        _terminal(pane, GROK_PROGRAM).graceful_stop(pane.session_id, _PROFILE)
+    )
+
+    assert pane.keys == []
+    assert observation.detail == COMPOSER_HOLDS_TEXT
+
+
+def test_the_exit_notice_quoted_on_the_screen_is_not_the_notice() -> None:
+    """The second key is sent on Grok's own hint row alone: a transcript line and a session's
+    title in the sidebar may both hold the sentence, over a card that came up between the keys."""
+    sentence = "Ctrl+d:press again to quit"
+    quoted = _quoting(_capture("signed_in_idle_100.txt"), sentence)
+    titled = _capture("wide_idle_183.txt").replace(f"{'Saved session 2':<28}", f"{sentence:<28}")
+    assert sentence in titled
+    for screen in (quoted, titled):
+        pane = _screens(_capture("signed_in_idle_100.txt"), screen, screen)
+        asyncio.run(_terminal(pane, GROK_PROGRAM).graceful_stop(pane.session_id, _PROFILE))
+        assert pane.keys == ["C-d"]
+        assert classify(screen, profile_composers()[_GROK]) is PaneState.IDLE
+
+
+@pytest.mark.parametrize("hint", ["Ctrl+d:press again to quit", "Ctrl+c:cancel"])
+def test_a_hint_in_a_card_a_thought_or_the_box_is_not_grok_s_hint_row(hint: str) -> None:
+    """Those rows start two columns in as well, behind a `┃` or the box's own `│`."""
+    descriptor = profile_composers()[_GROK]
+    idle = _capture("signed_in_idle_100.txt")
+    thought = _quoting(idle, "").replace("     \n", f"  ┃  │ echo {hint}\n", 1)
+    typed, count = re.subn(r"│ ❯ {40}", f"│ ❯ why {hint}".ljust(43), idle)
+    assert hint in thought and count == 1
+
+    assert classify(thought, descriptor) is PaneState.IDLE
+    assert classify(typed, descriptor) is PaneState.COMPOSING
+
+
+def test_a_wide_pane_s_own_exit_notice_is_the_notice() -> None:
+    wide = "wide_exit_confirm_183.txt"
+    pane = _pane("wide_idle_183.txt", wide, wide)
+
+    asyncio.run(_terminal(pane, GROK_PROGRAM).graceful_stop(pane.session_id, _PROFILE))
+
+    assert pane.keys == ["C-d", "C-d"]
+
+
+def test_a_kept_look_holds_none_of_the_owner_s_other_sessions() -> None:
+    pane = _pane("wide_idle_183.txt")
+
+    look = asyncio.run(_terminal(pane, GROK_PROGRAM).pane_look(pane.session_id))
+
+    assert look is not None and "Saved session" not in look.screen
+
+
+def test_a_rollover_s_stop_never_ends_a_running_grok_turn() -> None:
+    pane = _pane("signed_in_busy_100.txt", "exit_confirm_100.txt")
+
+    observation = asyncio.run(
+        _terminal(pane, GROK_PROGRAM).graceful_stop(pane.session_id, _PROFILE, only_if_idle=True)
+    )
+
+    assert pane.keys == []
+    assert observation.detail == NOT_IDLE
+
+
+def test_an_exit_not_measured_mid_turn_is_not_sent_into_one() -> None:
+    declared = profile_composers()[_GROK]
+    unmeasured = replace(declared, composer=replace(declared.composer, exit_ends_turn=False))
+    pane = _pane("signed_in_busy_100.txt", "exit_confirm_100.txt")
+
+    observation = asyncio.run(
+        _terminal(pane, GROK_PROGRAM, {_GROK: unmeasured}).graceful_stop(pane.session_id, _PROFILE)
+    )
+
+    assert pane.keys == []
+    assert observation.detail == TURN_RUNNING
+
+
+def test_the_declared_exit_is_the_recorded_verdict() -> None:
+    record = (
+        Path(__file__).resolve().parents[4] / "docs/acceptance-2026-12-21-grok-quit-mid-turn.md"
+    )
+    verdict = record.read_text(encoding="utf-8").split("\nVerdict: ")[1].split("\n")[0]
+    composer = profile_composers()[_GROK].composer
+
+    assert composer.exit_ends_turn is (verdict == "closes cleanly")
+    assert composer.interrupt == ()
+
+
 @pytest.mark.parametrize(
     ("name", "detail"),
     [
-        ("signed_in_busy_100.txt", TURN_RUNNING),
-        ("signed_in_connection_retry_50.txt", TURN_RUNNING),
         ("signed_in_draft_100.txt", None),
         ("signed_in_permission_100.txt", None),
         ("signed_in_plan_approval_50.txt", None),
@@ -492,9 +619,10 @@ def test_no_grok_screen_without_a_menu_reads_as_one() -> None:
         capture = (folder / name).read_text(encoding="utf-8")
         screen = _screen(capture, descriptor.composer)
         read = re.search(descriptor.composer.command_menu, screen, re.M) is not None
-        absent = re.search(descriptor.composer.menu_absent, unstyled(capture)) is not None
+        shown = unstyled(main_area(capture, descriptor))
+        absent = re.search(descriptor.composer.menu_absent, shown) is not None
         assert read is (name in menus), name
         if name in menus:
             assert not absent, name
-        elif re.search(r"^  │ ❯", capture, re.M):
+        elif re.search(r"^  │ ❯", shown, re.M):
             assert absent, name

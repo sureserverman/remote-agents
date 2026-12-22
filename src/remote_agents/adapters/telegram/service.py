@@ -134,6 +134,7 @@ from remote_agents.application.session_views import (
     session_row,
     session_row_parts,
     unnamed_projects,
+    waiting_sessions,
     with_project_names,
 )
 from remote_agents.config import TelegramSecrets
@@ -1731,9 +1732,15 @@ class PrivateBotBoundary:
         # own screen with it. Found by the test below it, not by reasoning.
         revision = self.view.revision
         records = await self._listed_records()
-        key = self._page_key(records, self._session_list_state.page)
+        listing = self._session_list_state
+        key = self._page_key(records, listing.page)
+        # The one thing on this page the store does not know. Compared with what the page on
+        # screen says, whoever drew it: a press does not leave a key.
+        waiting = await waiting_sessions(
+            self.backend.waiting_reason, self.sessions.on_page(records, listing.page)
+        )
         stale = monotonic() - self._last_drawn_at >= self._REFRESH_INTERVAL_SECONDS
-        if key == self._last_drawn_key and not stale:
+        if key == self._last_drawn_key and waiting.keys() == listing.waiting and not stale:
             # Nothing this page shows has changed, so drawing it would mint a new keyboard,
             # write those tokens, and publish the very store change that scheduled this
             # redraw. That loop is the defect: it ran at the floor for eighteen hours with an
@@ -1741,7 +1748,7 @@ class PrivateBotBoundary:
             # left alone, because nothing is owed when there is nothing to say.
             return False
         rendered = await self.sessions._sessions_reply(
-            self._session_list_state.page, mark=False, records=records
+            self._session_list_state.page, mark=False, records=records, waiting=waiting
         )
         # **Both guards again, after the read.** Assembling this page is not quick -- a tmux
         # capture per unready row, an account-wide limits sweep, a Remote Control read, a
@@ -1754,6 +1761,8 @@ class PrivateBotBoundary:
             self._redraw_owed = True
             self._defer_settle(speaker, self._REDRAW_INTERVAL_SECONDS)
             return False
+        # Not on screen until the render below says so: a refused edit must be tried again.
+        listing.waiting = None
         # `_take_drawing_screen`, not the constant. `_sessions_reply` marks, and a render that
         # passed the tag literally left that mark standing -- so the next unrelated screen the
         # owner opened consumed it, `LiveView` believed a help screen was the list, and the
@@ -1769,6 +1778,7 @@ class PrivateBotBoundary:
             if message_id is None:
                 return False
             self._last_drawn_key = key
+            listing.waiting = frozenset(waiting)
             self._last_drawn_at = monotonic()
         except RetryAfter as error:
             # Telegram's own answer to "when may I speak again", and the only floor that
@@ -1785,6 +1795,17 @@ class PrivateBotBoundary:
         return True
 
     _SCHEDULES_SCREEN = "schedules"
+
+    async def redraw_while_waiting(self) -> None:
+        """Take `waiting for input` off the open sessions page once the question is answered.
+
+        An answer given in the pane writes nothing to the store, so nothing else would redraw the
+        page. Costs a flag test unless the page on screen says that a session waits, or an edit
+        that failed left it unknown what the page says."""
+        if self._session_list_state.waiting != frozenset() and self.view.showing(
+            self._SESSIONS_SCREEN
+        ):
+            await self.redraw_sessions_if_open()
 
     async def redraw_schedules_if_open(self, bot: Bot | None = None) -> bool:
         """Redraw the schedules list in place when the store moved and it is on screen.

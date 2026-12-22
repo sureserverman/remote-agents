@@ -11,6 +11,7 @@ from functools import partial
 from pathlib import Path
 
 from remote_agents.adapters.agents.cursor.generation import GROK, GROK_VERSION_LINE
+from remote_agents.adapters.agents.cursor.grok_context import header_context
 from remote_agents.adapters.agents.cursor.grok_conversations import GrokConversations
 from remote_agents.adapters.agents.cursor.grok_hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.cursor.grok_screens import (
@@ -67,12 +68,14 @@ def descriptor(
     """This provider's declared capability set (ARCH-04).
 
     `hooks` names Grok's native hook file (`grok_hooks.py`), which is what lets the prompt relay
-    queue for it (DEC-099). `remote_control` stays a declared None.
+    queue for it (DEC-099). `remote_control` stays a declared None: Grok has a panel for it,
+    measured and not built on (`docs/acceptance-2026-12-21-grok-remote.md`, BL-173).
     `usage` is deliberately NOT None:
-    a session read answers "I publish nothing", which renders as "not reported by this
-    agent"; a None here
+    its session read answers "nothing on disk", which renders as "not reported by this agent";
+    a None here
     would render "no conversation matched yet" forever (DEC-061 — the two must never
-    conflate; the fold regression test pins the consequence). The account read answers the
+    conflate; the fold regression test pins the consequence). A running session's context comes
+    from `context_screen` instead. The account read answers the
     same unless the owner's switch is wired and on (`_usage`).
 
     The two keyword arguments are the owner's switch for the account read and the home the
@@ -94,9 +97,12 @@ def descriptor(
         composer=GROK_COMPOSER,
         # Grok's exhaustion screen is unmeasured (BL-112).
         limit_screen=None,
+        # Grok writes its context nowhere this project reads, and draws it in its header.
+        context_screen=header_context,
         adopt_template=GROK_ADOPT_TEMPLATE,
-        # Never measured writing a handoff note where asked (BL-119), so not offered.
-        note_rollover=False,
+        # Grok 2.0.25 wrote its note where asked, and a fresh one carried on from it
+        # (`docs/acceptance-2026-12-21-grok-note-rollover.md`).
+        note_rollover=True,
         limits_source=LIMITS_SOURCE,
         screen_check=GROK_SCREEN_CHECK,
         # Grok Build binds F2: the console's prefix-F2 forward must reach its pane.

@@ -316,6 +316,11 @@ class ClaudeUsageApiReader:
 def _reset_inventory(status: object, observed: datetime) -> ResetInventory | None:
     if not isinstance(status, dict) or not isinstance(status.get("grants"), list):
         return None
+    # The endpoint tells some clients nothing: `eligible: false` for the reason `surface`, with an
+    # empty list (measured 2026-12-22). That says who asked, not what the account holds, so it is
+    # no zero. This reader does not call itself Claude Code to be told more (`_USER_AGENT`).
+    if status.get("ineligible_reason") == "surface" and not status["grants"]:
+        return None
     rows: dict[str, ResetGrant] = {}
     count_known = True
     complete = True

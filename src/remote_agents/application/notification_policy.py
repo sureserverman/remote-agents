@@ -34,7 +34,7 @@ from datetime import datetime
 
 from remote_agents.application.schedules import FireOutcome
 from remote_agents.domain.rollover import RolloverState
-from remote_agents.ports.agent_activity import ActivityKind, AgentActivity
+from remote_agents.ports.agent_activity import ActivityConfidence, ActivityKind, AgentActivity
 
 
 @dataclass(frozen=True, slots=True)
@@ -298,11 +298,13 @@ def unheard(
     once until it stops meaning it. Comparing the observations themselves instead would make
     every repeat an alert again, which is the shape the owner asked to be rid of.
 
-    Two exceptions, each a second fact the kind does not carry. A new question is news
-    (DEC-048). So is a limit stop on a window the message does not already name (BL-110): a
-    session stopped by its 5-hour window and then by its weekly one is told twice, because the
-    second wait is a different length. Only a window both sides name counts -- a stop with no
-    window never alerts, and neither does any stop while the message names no window, so a
+    Two exceptions, each a second fact the kind does not carry. A new question is news (DEC-048).
+    One without words cannot be compared, so a hook's later report of one counts as new: Grok
+    sends exactly one per card. A later *inferred* one does not, since a watch may only be seeing
+    the same question again. So is a limit stop on a window the message does not already name
+    (BL-110): a session stopped by its 5-hour window and then by its weekly one is told twice,
+    because the second wait is a different length. Only a window both sides name counts -- a stop
+    with no window never alerts, and neither does any stop while the message names no window, so a
     legacy `LimitHit(None, None)` row never does. The message carries one limit line, its newest
     (`merged`), so this is always one window against one. The cost is that a 5h -> week -> 5h
     sequence alerts on each change.
@@ -311,6 +313,14 @@ def unheard(
     heard_questions = {
         activity.detail for activity in standing if activity.kind is ActivityKind.NEEDS_ANSWER
     }
+    wordless_heard = max(
+        (
+            activity.observed_at
+            for activity in standing
+            if activity.kind is ActivityKind.NEEDS_ANSWER and activity.detail is None
+        ),
+        default=None,
+    )
     heard_windows = {
         activity.limit.window
         for activity in standing
@@ -323,6 +333,13 @@ def unheard(
         for activity in shown
         if activity.kind not in known
         or (activity.kind is ActivityKind.NEEDS_ANSWER and activity.detail not in heard_questions)
+        or (
+            activity.kind is ActivityKind.NEEDS_ANSWER
+            and activity.detail is None
+            and activity.confidence is ActivityConfidence.REPORTED
+            and wordless_heard is not None
+            and activity.observed_at > wordless_heard
+        )
         or (
             activity.kind is ActivityKind.LIMIT_REACHED
             and activity.limit is not None

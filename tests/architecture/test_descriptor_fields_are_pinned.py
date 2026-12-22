@@ -96,6 +96,11 @@ import typing
 #: `cursor-agent` and Grok. A real `None`: a profile whose alias runs one program.
 #: It did not move on 2026-12-22 (`2026-12-21-project-first-and-parity-sub-03-leftovers-plan.md`
 #: Task 1.2): `programs` became `program`, the one program a pane must be verified to run.
+#: It moved 24 -> 25 on 2026-12-22 by the plan
+#: `2026-12-21-project-first-and-parity-sub-05-grok-parity-plan.md` (Task 2.2), which grew the
+#: capability half: `context_screen` reads a session's context off the pane of an agent that
+#: draws the figures and writes them nowhere this project reads. A real `None`: an agent with
+#: files of its own is never captured for them.
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
@@ -107,6 +112,7 @@ _CAPABILITY_FIELDS = (
     "trust_dialog",
     "composer",
     "limit_screen",
+    "context_screen",
     "adopt_template",
     "thread_permissions",
     "daemon",

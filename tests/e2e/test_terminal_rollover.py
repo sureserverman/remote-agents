@@ -28,6 +28,7 @@ from remote_agents.adapters.agents.registry import (
     adopt_templates,
     profile_composers,
     profile_trust_dialogs,
+    profiles_that_roll_over_with_a_note,
 )
 from remote_agents.adapters.sqlite.cli_generations import SQLiteCliGenerations
 from remote_agents.adapters.sqlite.database import open_database
@@ -41,7 +42,7 @@ from remote_agents.composition.service import build_rollover_pass
 from remote_agents.domain.cli_generation import GenerationSource
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId, SessionState
 from remote_agents.domain.profiles import closed_profiles
-from remote_agents.domain.rollover import RolloverState
+from remote_agents.domain.rollover import TERMINAL, RolloverKind, RolloverState
 from remote_agents.ports.provider_descriptor import (
     ComposerScreen,
     ProviderDescriptor,
@@ -1251,8 +1252,12 @@ _GROK_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "grok_migrat
 #: types, opens none. `Ctrl+D` shows Grok's `Ctrl+d:press again to quit` notice in place of the
 #: hint row (`exit_confirm_50.txt`) and a second one quits, leaving a mark in the exits folder;
 #: any other key clears the notice, so the two must arrive as Grok's curated stop sends them.
+#: A draft wider than the box shows its end under a scroll bar, as Grok's welcome screen does at
+#: 80x24 (`draft_scrolled_welcome_80.txt`). Asked for a handoff note it writes one, and told to
+#: read one it reports a finished turn as the hook drain records it.
 _GROK_AGENT = """
-import json, os, shutil, sys, time, tty
+import json, os, re, shutil, sqlite3, sys, time, tty
+from datetime import datetime, timezone
 from pathlib import Path
 
 HANDOFF, MODE, FAIL_CODE, EXITS, CAPTURE = (
@@ -1267,6 +1272,17 @@ below = recorded[recorded.index(bottom) + 1:]
 log = ["READY"]
 menu = False
 quitting = False
+ASK = re.compile(r"Write a handoff note for a fresh session to `([^`]+)`")
+READ = re.compile(r"Read `([^`]+)` and continue the work it describes")
+
+
+def finished_turn():
+    with sqlite3.connect(os.environ["FAKE_DATABASE"]) as store:
+        store.execute(
+            "INSERT INTO agent_activity(session_id, kind, detail, confidence, observed_at)"
+            " VALUES (?, 'completed', NULL, 'reported', ?)",
+            (me, datetime.now(timezone.utc).isoformat()),
+        )
 
 
 def envelope(event, suffix, **extra):
@@ -1293,7 +1309,8 @@ def draw(draft):
                  "      /personas   Switch persona", "  " + "\\u2500" * inner]
     rows.append("  \\u256d" + "\\u2500" * (inner - 2) + "\\u256e")
     text = "\\u276f " + draft
-    assert len(text) <= inner - 3, "the fake draws one draft row"
+    if len(text) > inner - 3:
+        text = "\\u276f " + draft[-(inner - 9):].ljust(inner - 7) + "\\u2588 "
     rows.append("  \\u2502 " + text.ljust(inner - 3) + "\\u2502")
     rows.append("  \\u2570" + "\\u2500" * (inner - 3 - len(label)) + label + "\\u2500\\u256f")
     rows += ["", "  Ctrl+d:press again to quit"] if quitting else below
@@ -1328,6 +1345,12 @@ while True:
                     envelope("HANDOFF_ACCEPTED", "accepted")
                 else:
                     envelope("HANDOFF_FAILED", "failed", failure_code=FAIL_CODE)
+            elif ASK.search(line):
+                Path(ASK.search(line).group(1)).write_text("# Handoff\\nochre-42\\n")
+            elif READ.search(line):
+                note = Path(READ.search(line).group(1)).read_text().split("\\n")[1]
+                log.append("NOTE SAYS: " + note)
+                finished_turn()
         elif key == "\\x7f":
             draft = draft[:-1]
         elif key.isprintable():
@@ -1366,7 +1389,11 @@ async def _grok_rig(tmp_path: Path, mode: str):
                     str(exits),
                     str(_GROK_FIXTURES / "adopt_line_pasted_50.txt"),
                 ),
-                {"PATH": os.environ["PATH"], SESSION_ID_VARIABLE: str(session_id)},
+                {
+                    "PATH": os.environ["PATH"],
+                    SESSION_ID_VARIABLE: str(session_id),
+                    "FAKE_DATABASE": str(tmp_path / "sessions.sqlite3"),
+                },
                 "[unified]",
                 cursor_profile.graceful_keys,
             )
@@ -1395,6 +1422,7 @@ async def _grok_rig(tmp_path: Path, mode: str):
         enabled=on,
         project_paths={PROJECT: project},
         adopt_templates=adopt_templates(),
+        note_rollable=profiles_that_roll_over_with_a_note(),
     )
     return project, exits, socket, gateway, connection, terminal, sessions, rollover_pass
 
@@ -1474,6 +1502,60 @@ async def test_a_grok_ready_rolls_over_to_a_grok_successor_typed_grok_s_line_onc
                 await gateway.destroy(session_id)
             except RuntimeError:
                 pass
+        killing = await asyncio.create_subprocess_exec(
+            "tmux", "-L", socket, "kill-server", stderr=asyncio.subprocess.DEVNULL
+        )
+        await killing.wait()
+        connection.close()
+
+
+async def test_a_note_rolls_a_grok_session_over_to_a_grok_successor(tmp_path: Path) -> None:
+    """BL-170 for Grok: asked once, the predecessor writes its note; the successor is typed the
+    note's path through a box that shows only its end, and its finished turn ends the predecessor
+    by `Ctrl+D` twice. On the declared profiles, so Grok's own flag is what lets it start."""
+    (
+        project,
+        exits,
+        socket,
+        gateway,
+        connection,
+        terminal,
+        sessions,
+        rollover_pass,
+    ) = await _grok_rig(tmp_path, "note")
+    rollovers = SQLiteRolloverStore(connection)
+    try:
+        predecessor = (await sessions.launch(LaunchCommand(PROJECT, CURSOR_AGENT, "pred"))).record
+        asked = await rollovers.request(
+            predecessor.session_id,
+            project_id=PROJECT,
+            profile_id=CURSOR_AGENT,
+            at=predecessor.created_at,
+            kind=RolloverKind.NOTE,
+        )
+        assert asked is not None
+        row = None
+        for _ in range(60):
+            await rollover_pass.run_once()
+            row = await rollovers.get(asked.id)
+            if row is not None and row.state in TERMINAL:
+                break
+            await asyncio.sleep(0.2)
+
+        assert row is not None and row.state is RolloverState.COMPLETED, (
+            row,
+            await terminal.capture(predecessor.session_id),
+        )
+        successor = row.successor_session_id
+        records = {record.session_id: record for record in await sessions.list_sessions()}
+        assert successor is not None and set(records) == {predecessor.session_id, successor}
+        assert records[successor].cli_generation == GROK_PROGRAM
+        assert "NOTE SAYS: ochre-42" in await terminal.capture(successor)
+        assert records[predecessor.session_id].state is SessionState.ENDED
+        assert (exits / str(predecessor.session_id)).exists(), "stopped by Ctrl+D, twice"
+        assert not (exits / str(successor)).exists()
+        assert not list(project.glob(".remote-agents-note-*")), "the note's folder is removed"
+    finally:
         killing = await asyncio.create_subprocess_exec(
             "tmux", "-L", socket, "kill-server", stderr=asyncio.subprocess.DEVNULL
         )

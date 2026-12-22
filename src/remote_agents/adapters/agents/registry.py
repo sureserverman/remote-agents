@@ -44,7 +44,7 @@ none of these formats is documented and all of them are free to change:
 | claude        | transcript `message.usage` per turn | the status-line hop's recording |
 | codex         | rollout `token_count.info`          | app server; rollout as fallback |
 | opencode      | `opencode.db` `message.data.tokens` | none written down               |
-| cursor-agent  | nothing — see `CursorUsageReader`   | nothing; opt-in, Cursor's API   |
+| cursor-agent  | the pane's header, `grok_context`    | nothing; opt-in, Cursor's API   |
 
 **Claude's limits are the one number that is not the session's own.** Claude Code receives
 `rate_limits` from the API and hands them to a *status line* command; it never persists them.
@@ -672,6 +672,14 @@ def profile_limit_screens(
         if descriptor is not None and descriptor.limit_screen is not None:
             resolved[name] = descriptor.limit_screen
     return resolved
+
+
+def profiles_read_off_the_screen(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> frozenset[str]:
+    """The curated profiles whose context is read off their pane (`context_screen`)."""
+    composers = profile_composers(descriptors)
+    return frozenset(name for name, d in composers.items() if d.context_screen is not None)
 
 
 def profile_resume_checks(

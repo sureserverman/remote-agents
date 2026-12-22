@@ -17,12 +17,12 @@ _LEGACY_CURSOR = _HookProvider(
 )
 
 # The unified CLI scans individual JSON files, so the file is this installer's alone. The events
-# are the ones `grok_hooks.HOOK_LICENCE` reads: a session starts, and a turn starts, ends or is
-# cancelled.
+# are the ones `grok_hooks.HOOK_LICENCE` reads: a session starts; a turn starts, ends, fails or is
+# cancelled; and Grok wants the owner.
 GROK_PROVIDER = _HookProvider(
     "grok",
     Path(".grok/hooks/remote-agents.json"),
-    ("SessionStart", "UserPromptSubmit", "Stop", "StopCancelled"),
+    ("SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "StopCancelled", "Notification"),
     root_variable="GROK_HOME",
     dedicated_file=True,
     retired_files=(_LEGACY_CURSOR,),

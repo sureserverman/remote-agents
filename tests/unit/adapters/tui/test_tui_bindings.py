@@ -126,9 +126,9 @@ class _Creator:
 
 def _context(launcher: _Listing) -> TuiContext:
     return TuiContext(
-        waiting_reason=AsyncMock(return_value=None),
         pane_idle=AsyncMock(return_value=True),
         backend=backend_for(
+            waiting_reason=AsyncMock(return_value=None),
             sessions=launcher,  # type: ignore[arg-type]
             projects=_Creator(),  # type: ignore[arg-type]
             refresh_catalogue=lambda: (_EXISTING,),

@@ -6,7 +6,8 @@ import asyncio
 import logging
 import threading
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
@@ -23,6 +24,7 @@ from remote_agents.adapters.agents.registry import (
     profiles_bound_by_thread,
     profiles_conversation_roots,
     profiles_named_by_payload,
+    profiles_read_off_the_screen,
     profiles_that_roll_over,
     profiles_that_roll_over_with_a_note,
     program_table,
@@ -99,7 +101,7 @@ from remote_agents.domain.models import (
 from remote_agents.domain.profiles import ProfileCompatibility, closed_profiles
 from remote_agents.ports.agent_activity import AgentActivity
 from remote_agents.ports.agent_server import AgentServers
-from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, UsageQuery
+from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, ContextWindow, UsageQuery
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout, GitError, GitSummary
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
@@ -292,6 +294,10 @@ def _usage_reader(
     store: SQLiteSessionStore,
     folder_for: SessionFolderLookup,
     readers: ProfileUsageReaders,
+    *,
+    screen_context: Callable[[SessionId], Awaitable[ContextWindow | None]] | None = None,
+    on_screen: frozenset[str] = frozenset(),
+    conversation_of: Callable[[SessionId], str | None] = lambda _session_id: None,
 ) -> Callable[[SessionId], Awaitable[AgentUsage | None]]:
     """Bind the provider usage readers to the two things only the root knows.
 
@@ -306,12 +312,39 @@ def _usage_reader(
     `refresh_catalogue` states applies here: neither frontend may block its event loop on the
     disk during a render. The store lookup ahead of it is already `async` and stays on the
     loop, because that is how every other caller drives it and it is a single indexed row.
+
+    A profile `on_screen` draws its context and files none: a running session of it costs one
+    look at its pane per read. A look that finds no figures leaves the last ones standing with
+    the time they were seen, in this process only and only for the conversation they were seen
+    in: a new one starts on a screen that draws none, and the last one's are not its.
     """
+    seen: dict[SessionId, tuple[str | None, ContextWindow]] = {}
+
+    async def drawn(session_id: SessionId) -> AgentUsage:
+        conversation = context = None
+        try:
+            # Named before the look: figures of the last conversation, looked at just before a
+            # new one is named, are then kept under the last one and dropped by the next read.
+            conversation = await asyncio.to_thread(conversation_of, session_id)
+            context = None if screen_context is None else await screen_context(session_id)
+        except Exception:
+            _LOG.debug("a session's context could not be read off its pane", exc_info=True)
+        if context is not None:
+            seen[session_id] = (conversation, replace(context, seen_at=datetime.now(UTC)))
+        kept = seen.get(session_id)
+        if kept is None or kept[0] != conversation:
+            seen.pop(session_id, None)
+            return AgentUsage(awaits_screen=True)
+        return AgentUsage(context=kept[1], observed_at=kept[1].seen_at)
 
     async def read(session_id: SessionId) -> AgentUsage | None:
         record = await store.get(session_id)
         if record is None:
             return None
+        if str(record.profile_id) in on_screen:
+            if record.state is SessionState.RUNNING:
+                return await drawn(session_id)
+            seen.pop(session_id, None)
         try:
             workspace = await folder_for(record.session_id, record.project_id)
         except KeyError:
@@ -780,8 +813,16 @@ def compose_backend(
         # and what took the local surface down on a probe that merely timed out.
         profiles=_narrow_profiles(runtime.compatibility),
         capture=runtime.terminal.capture,
+        waiting_reason=runtime.terminal.waiting_reason,
         activity_feed=activity_feed,
-        usage=_usage_reader(backend_store, folders.folder_for, provider_usage),
+        usage=_usage_reader(
+            backend_store,
+            folders.folder_for,
+            provider_usage,
+            screen_context=runtime.terminal.screen_context,
+            on_screen=profiles_read_off_the_screen(descriptors),
+            conversation_of=conversation_of,
+        ),
         git_summary=(
             None
             if worktrees is None

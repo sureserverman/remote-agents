@@ -661,7 +661,6 @@ def local_context(config, connection, paths: ProductionPaths):
         console_focus_session=composer.focus_session if console_hosted else None,
         console_toggle_panes=composer.toggle_panes if console_hosted else None,
         console_displayed_session=composer.displayed_session if console_hosted else None,
-        waiting_reason=runtime.terminal.waiting_reason,
         pane_idle=runtime.terminal.pane_idle,
         open_in_console=open_in_console,
         console_sync=console_sync,

@@ -72,6 +72,10 @@ hung and its own message was lost. `tests/unit/adapters/tui/conftest.py` answers
 now, so the next failure is shown. What failed there first is unknown: the file passed on the
 owner's Mac, also with 24 workers.
 
+**v0.90.0 has no macOS result yet.** Its job (run 51090170273) was cancelled three times on
+2026-12-22, each after 15 minutes in the queue and before any step ran, for the same lack of a
+runner as v0.89.0's first two. Lint and Linux passed.
+
 ## What was changed
 
 The test servers bind without the lookup (`tests/support/loopback_http.py`), and

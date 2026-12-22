@@ -1,0 +1,24 @@
+
+  /t/c/s/6/s/grokreal/scroll-be6062                     0 / 256k │ [Dashboard]
+
+
+
+
+           ╭───────────────────────────────────────────────────────╮
+           │line 0 of the message                                  │
+           │line 1 of the message                                  │
+           │line 2 of the message                                  │
+           │… (6 more lines)                                       │
+           │line 9 of the message                                  │
+           │line 10 of the message                                 │
+           │line 11 of the message                                 │
+           ╰─ paste again or double-click to expand ───────────────╯
+
+                                               Input cleared · ctrl+z to undo
+
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ❯ [Pasted: 12 lines]                                                     │
+  ╰──────────────────────────────────────────────────────── Grok 4.7 (high) ─╯
+
+  Enter:send  │  Alt+Enter:newline  │  Shift+Tab:mode                [unified]
+

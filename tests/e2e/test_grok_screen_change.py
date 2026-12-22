@@ -1,9 +1,9 @@
 """A Grok Build pane whose screen changes between the look and the keys gets no key (Task 2.2).
 
 On a real tmux server, a disposable pane draws Grok's measured idle composer. The terminal looks
-at it and reads it idle. Then the pane redraws as a running turn, and the prompt and the stop
-are sent. Each send judges the screen again, under the key lock it types under, so neither
-types anything: every byte the pane receives is recorded, and none arrives.
+at it and reads it idle. Then the pane redraws, as a running turn for the prompt and as a
+permission card for the stop. Each send judges the screen again, under the key lock it types
+under, so neither types anything: every byte the pane receives is recorded, and none arrives.
 
 Run alone: real-tmux tests fail spuriously beside another uv/pytest.
 """
@@ -25,7 +25,7 @@ from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner, LaunchProfile, TmuxTerminal
 from remote_agents.domain.cli_generation import CliGeneration
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
-from remote_agents.ports.terminal import TURN_RUNNING, PromptOutcome
+from remote_agents.ports.terminal import AGENT_ASKING, PromptOutcome
 
 PROJECT = ProjectId("opaque-editor")
 PROFILE = ProfileId("cursor-agent")
@@ -55,7 +55,7 @@ while True:
 
 
 class Rig:
-    def __init__(self, tmp_path: Path) -> None:
+    def __init__(self, tmp_path: Path, then: str = "signed_in_busy_50.txt") -> None:
         self.socket = owned_socket()
         self.flag = tmp_path / "turn-started"
         self.typed = tmp_path / "typed.log"
@@ -67,7 +67,7 @@ class Rig:
                 sys.executable,
                 str(agent),
                 str(_FIXTURES / "signed_in_idle_50.txt"),
-                str(_FIXTURES / "signed_in_busy_50.txt"),
+                str(_FIXTURES / then),
                 str(self.flag),
                 str(self.typed),
             ),
@@ -106,15 +106,15 @@ class Rig:
 
 
 @pytest.fixture
-async def rig(tmp_path: Path):
-    rig = Rig(tmp_path)
+async def rig(tmp_path: Path, request: pytest.FixtureRequest):
+    rig = Rig(tmp_path, *getattr(request, "param", ()))
     try:
         yield rig
     finally:
         rig.close()
 
 
-async def _looked_idle_then_busy(rig: Rig) -> None:
+async def _looked_idle_then_changed(rig: Rig, drawn: str) -> None:
     assert (await rig.terminal.launch(rig.session_id, PROJECT, PROFILE)).live
     for _ in range(50):
         if await rig.terminal.pane_idle(rig.session_id):
@@ -124,14 +124,14 @@ async def _looked_idle_then_busy(rig: Rig) -> None:
         raise AssertionError(f"the pane never read idle:\n{rig.capture()}")
     rig.flag.touch()
     for _ in range(50):
-        if "[stop]" in rig.capture():
+        if drawn in rig.capture():
             return
         await asyncio.sleep(0.1)
-    raise AssertionError("the turn never drew")
+    raise AssertionError("the second screen never drew")
 
 
 async def test_a_prompt_onto_a_screen_that_changed_after_the_look_types_nothing(rig: Rig) -> None:
-    await _looked_idle_then_busy(rig)
+    await _looked_idle_then_changed(rig, "[stop]")
 
     delivery = await rig.terminal.send_prompt(rig.session_id, "hello")
     await asyncio.sleep(0.5)
@@ -140,11 +140,12 @@ async def test_a_prompt_onto_a_screen_that_changed_after_the_look_types_nothing(
     assert not rig.typed.exists(), rig.typed.read_bytes()
 
 
+@pytest.mark.parametrize("rig", [("signed_in_permission_50.txt",)], indirect=True)
 async def test_a_stop_onto_a_screen_that_changed_after_the_look_types_nothing(rig: Rig) -> None:
-    await _looked_idle_then_busy(rig)
+    await _looked_idle_then_changed(rig, ":select")
 
     observation = await rig.terminal.graceful_stop(rig.session_id, PROFILE)
     await asyncio.sleep(0.5)
 
-    assert observation.detail == TURN_RUNNING and observation.live
+    assert observation.detail == AGENT_ASKING and observation.live
     assert not rig.typed.exists(), rig.typed.read_bytes()

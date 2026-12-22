@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.90.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.91.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -198,7 +198,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.90.0 bash
+  | REMOTE_AGENTS_VERSION=v0.91.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -516,6 +516,10 @@ Limits lists banked resets by provider, type and local expiry. The available tot
 exceed the number with reported expiry details. While entering text, tap Limits to
 inspect the account, then **Return to input** to resume the same bot-side entry. Prefix
 a reserved label with `=` to send it literally, for example `=Limits`.
+
+Claude's banked resets read `Banked resets unavailable` (measured 2026-12-22): Anthropic withholds
+them from this service, which does not call itself Claude Code. Up to 0.90.0 this read
+`No banked resets`, which was wrong.
 
 Choose **Fresh session…** on the running session you intend to replace. It acts on that
 press (DEC-169); its result names the folder, provider and permissions it started with. Telegram opens the replacement card before closing the
@@ -1069,9 +1073,9 @@ if it is not needed.
 A session that runs no plan has no workflow to hand off, so **Rollover now** would only wait
 for a plan that never comes (`request-unanswered`). **Rollover with a note** moves it instead (BL-119, WF-CONT-007):
 the button on the bot's session screen, or the row of the same name in the terminal's session
-detail. It is offered on a running `claude` or `codex` session with no rollover open, **whatever
-the auto-rollover switch says**: your press is the consent for this one rollover. OpenCode and
-Grok sessions do not offer it.
+detail. It is offered on a running `claude`, `codex` or Grok session (Grok since 0.91.0) with no
+rollover open, **whatever the auto-rollover switch says**: your press is the consent for this one
+rollover. OpenCode sessions do not offer it.
 
 1. Once the session is idle, the service makes a folder for this one rollover in the
    session's folder, `.remote-agents-note-<id>/` (git ignores it), and types one fixed
@@ -1631,7 +1635,8 @@ no limit event. A running OpenCode 2 server loads a reinstalled plugin by itself
 `install-agent-hooks --provider grok` (0.80.0 and later) writes its own file,
 `~/.grok/hooks/remote-agents.json` (under `$GROK_HOME` when that is set), for Grok Build, which
 the `cursor-agent` alias runs. It registers
-`SessionStart`, `UserPromptSubmit`, `Stop` and `StopCancelled`; the file is the installer's alone,
+`SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `StopCancelled` and `Notification` (the
+last and `StopFailure` since 0.91.0); the file is the installer's alone,
 and the installer refuses a symlink at the file, at `hooks/` or at the Grok root. `doctor`'s
 `grok_hook` reports `missing`, `installed` or `unusable`. Since 0.89.0 the same command, with or
 without `--remove`, also takes out the one `stop` entry an older release may have left in
@@ -1698,6 +1703,10 @@ uv run --locked remote-agents install-agent-hooks --provider grok
 > `install-agent-hooks --provider cursor`.** That provider is gone, so the `stop` entry it wrote in
 > `~/.cursor/hooks.json` now fails (exit 2) each time the older Cursor program ends a turn. The
 > `grok` line takes the entry out. On a host without Grok, add `--remove`.
+
+> **Upgrading to 0.91.0 or later: run the `grok` line again.** Grok's hook gained two events. Until
+> it is re-run, `doctor` reports `grok_hook: unusable`, and a Grok that waits for your permission
+> sends no notice; finished turns are reported as before.
 
 `--remove` takes any of them back out. For opencode that deletes the generated plugin file as
 well as its entry, and it deletes only a file carrying this project's own generated-file marker:
@@ -2004,8 +2013,8 @@ notifications are still delivered and the menu simply stays where it was.
 | `completed` | ✅ **Finished its work** | Claude's `Stop` hook | reported |
 | `limit_reached` | ⛽ **Hit a usage limit** | Claude's `StopFailure` hook, `error: rate_limit` | reported |
 | `output_limit` | 📏 **Hit its output ceiling** | Claude's `StopFailure` hook, `error: max_output_tokens` | reported |
-| `needs_answer` | ❓ **Waiting for an answer** | Claude's `PermissionRequest` hook (since 2026-09-19); `Notification` with `notification_type: agent_needs_input`; OpenCode 2's `permission.asked`/`form.created` | reported |
-| `interrupted` | ⏹ **Interrupted** | OpenCode 2's `session.execution.interrupted` (2026-12-16) | reported |
+| `needs_answer` | ❓ **Waiting for an answer** | Claude's `PermissionRequest` hook (since 2026-09-19); `Notification` with `notification_type: agent_needs_input`; OpenCode 2's `permission.asked`/`form.created`; Grok's `Notification` with `notification_type: permission_prompt` (since 0.91.0), without the command | reported |
+| `interrupted` | ⏹ **Interrupted** | OpenCode 2's `session.execution.interrupted` (2026-12-16); Grok's `StopCancelled` (since 0.91.0), also after "No, reject" | reported |
 
 OpenCode reports its own kinds through the generated plugin: `completed` on OpenCode 2 carries
 bounded final words from `session.text.ended`, `needs_answer` carries the permission command or
@@ -3006,6 +3015,13 @@ Rolling the *code* back is the upgrade path run at the earlier tag, down to
 nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
+
+**Rolling back below 0.91.0: take Grok's hooks out first, while the newer version is still
+installed.** Run `remote-agents install-agent-hooks --provider grok --remove`, roll back, then run
+it without `--remove`. An older version knows four of the six events. It leaves the other two in
+the file, where they record nothing and its own `--remove` misses them. Let a note rollover of a
+Grok session finish first, or cancel it: an older version refuses one that was only asked for, and
+may not manage to type the note's message into the new session.
 
 **Rolling back below 0.84.0**
 

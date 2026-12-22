@@ -524,6 +524,75 @@ def test_both_surfaces_read_where_a_session_runs_from_the_servers_the_launch_use
         connection.close()
 
 
+async def test_compose_backend_reads_a_grok_session_s_context_off_its_pane(
+    composed_home, tmp_path, monkeypatch
+):
+    """Without this seam every other context test passes and no surface draws a Grok bar."""
+    from datetime import UTC, datetime
+
+    from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.adapters.agents.turn_markers import FileConversationMarks
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+    from remote_agents.application.session_folders import SessionFolders
+    from remote_agents.composition import tui as composition
+    from remote_agents.composition.backend import compose_backend
+    from remote_agents.config import load_config
+    from remote_agents.domain.models import (
+        ProfileId,
+        ProjectId,
+        SessionDisplayIdentity,
+        SessionId,
+        SessionRecord,
+        SessionState,
+    )
+    from remote_agents.ports.agent_usage import AgentUsage, ContextWindow
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.setattr(composition, "probe_profiles", lambda definitions, resolve: ())
+    paths = ProductionPaths.for_home(composed_home)
+    config = load_config(_config_file(composed_home, paths))
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        runtime = composition._local_runtime(
+            config,
+            paths,
+            {},
+            provider_descriptors(),
+            folder_for=SessionFolders({}, None).folder_for,
+        )
+        drawn: list[ContextWindow | None] = [ContextWindow(17_000, 256_000), None, None]
+
+        async def look(_session_id):
+            return drawn.pop(0)
+
+        monkeypatch.setattr(runtime.terminal, "screen_context", look)
+        backend = compose_backend(config, connection, paths, runtime=runtime)
+        record = SessionRecord(
+            SessionId.new(),
+            ProjectId("opaque-editor"),
+            ProfileId("cursor-agent"),
+            SessionDisplayIdentity("opaque-editor", "cursor-agent", "regular", 1),
+            SessionState.RUNNING,
+            datetime.now(UTC),
+        )
+        await SQLiteSessionStore(connection).save(record)
+        marks = FileConversationMarks(paths.activity_directory)
+        paths.activity_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        assert marks.record(str(record.session_id), "conversation-one")
+
+        first = await backend.usage(record.session_id)
+        covered = await backend.usage(record.session_id)
+        assert marks.record(str(record.session_id), "conversation-two")
+        new = await backend.usage(record.session_id)
+
+        assert first.context.used_tokens == 17_000 and first.context.seen_at is not None
+        assert covered.context == first.context
+        assert new == AgentUsage(awaits_screen=True)
+    finally:
+        connection.close()
+
+
 async def test_compose_backend_wires_the_worktree_offer_through_the_real_parts(
     composed_home, tmp_path, monkeypatch
 ):

@@ -34,12 +34,14 @@ otherwise carries force alone.
 
 Since 0.89.0 the service drives Grok Build alone behind the `cursor-agent` alias, and verifies it
 per pane; 0.80.0 to 0.88.1 also drove the older Cursor program. It has a native Grok hook installer (`install-agent-hooks --provider grok`). It registers
-`SessionStart`, `UserPromptSubmit`, `Stop` and `StopCancelled`, and doctor's `grok_hook`
-reports `missing`, `installed` or `unusable` (an entry missing for any of the four is
-unusable). A completion is a `Stop` with `reason: end_turn` and a `promptId`, from the
+`SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `StopCancelled` and `Notification`,
+and doctor's `grok_hook` reports `missing`, `installed` or `unusable` (an entry missing for any of
+the six is unusable). A completion is a `Stop` with `reason: end_turn` and a `promptId`, from the
 session's conversation, counted once per `promptId`. `SessionStart` names the conversation
 while no turn holds the session: at launch, and on `/new`, which starts a new Grok session id
-(measured 2026-12-08). A quit, a cancel, a child agent and a duplicate record nothing. A
+(measured 2026-12-08). A
+cancelled turn records `interrupted` (since 0.91.0), a quit in the middle of one included. A quit
+from idle, a child agent and a duplicate record nothing. A
 `Stop` past the 32 KiB bound still completes: Grok sends `hookEventName`, `sessionId`,
 `promptId` and `reason` before its answer. A completion releases a queued message only after
 the pane reads idle with an empty composer.
@@ -51,7 +53,7 @@ the pane reads idle with an empty composer.
 | Grok Build `2.0.13` signed in, 100 and 50 columns | Captured: idle, draft, busy, permission, cancelled, plan approval and offline retry. The composer stays open during a turn. Busy screens show `Ctrl+c:cancel` and `[stop]`. One Ctrl+C on an empty prompt cancelled a running turn (`signed_in_cancelled_*.txt`). Observed live, with no replayable capture: one Esc does not clear a draft, while two Esc presses within 800 ms or one idle Ctrl+C do; the second Ctrl+D quit only when sent promptly after the "press again" notice; Shift+Tab cycled auto-review, always-approve, an unlabelled mode, plan and ask. | Identify idle by the final composer, no `Ctrl+c:cancel`, and no permission or plan-approval card (the plan card shows no cancel hint). An empty ❯ composer alone is not idle. Read the screen back between the two Ctrl+D presses. Task 2.2 must capture the keystroke cases before relying on them. |
 | Grok Build `2.0.15`, throwaway home, 120 columns (screen check, 2026-12-20) | With no login, the sign-in chooser shows first. Esc ("Continue signed out") leaves it for an empty composer under `Signed out: /feedback works, and /login signs in.` A typed line shows as a draft and the notice goes. Captures: `tests/fixtures/grok_migration/throwaway_home/`. | None. The hourly screen check presses Esc there and reads the signed-out composer and a draft; a Grok update that redraws them sends one "changed its screen" notice (BL-155). |
 | Grok idle quit, signed out | In the earlier signed-out drill (not in a fixture), three simultaneous roots in one workspace had distinct session IDs at startup. Exiting B, unmanaged U, then A produced Stop and SessionEnd for each root's own ID. Each Stop had a reason and lacked status. The signed-in trace below confirms this. | Withhold completion and queue release on these events. |
-| Native hook installation | Grok's inspector lists the four owned entries (`session_start`, `user_prompt_submit`, `stop`, `stop_cancelled`) alongside an enabled Claude Stop. It did not list the flat Cursor Stop in this configuration. Removing the Grok entry preserved both other files. | Install the Grok hook. Since 0.89.0 that also takes the flat Cursor entry out. |
+| Native hook installation | Measured with the four events of 0.80.0: Grok's inspector lists the four owned entries (`session_start`, `user_prompt_submit`, `stop`, `stop_cancelled`) alongside an enabled Claude Stop. It did not list the flat Cursor Stop in this configuration. Removing the Grok entry preserved both other files. | Install the Grok hook. Since 0.89.0 that also takes the flat Cursor entry out. |
 | Limits and rollback | This host enables Cursor's usage API. A disposable copy of the legacy CLI required sign-in before its channel updater would switch. On 2026-12-08 Grok 2.0.13's `usage --json` (Grok's own login) reported the same account's month and reset as the Cursor API, with no pool split. Grok does not renew `~/.config/cursor/auth.json` (expires 2027-01-13). Grok's limit screen is unobserved. | Preserve the enabled quota view. Rehearse the forward and inverse switch with the signed-in canary before live cutover. |
 
 #### Grok lifecycle decision table, signed in, December 7
@@ -70,7 +72,7 @@ B was quit and resumed as B2 with `--resume`.
 | Permission rejected | `PermissionDenied`, then `StopCancelled` with `permission_rejected` | Not a completion | Task 3.2 |
 | Child turn | `SubagentStart`; child's own session id, `UserPromptSubmit`, `SubagentStop`, `SessionEnd`; all carry `subagentType` | Not a parent completion | Task 3.2 |
 | Plan approval card open at turn end | `Stop` with `end_turn` | Completion is real, but the pane is not ready for input | Task 3.2 queue release reads the screen back |
-| API failure | Not observed: offline turns kept retrying for 2.5 minutes | `StopFailure` unlicensed | Task 3.2 |
+| API failure | Not observed: offline turns kept retrying for 2.5 minutes | `StopFailure` ends the turn and is not a completion, by Grok's own hook document (2.0.25); still not seen from a run. One that names `rate_limit` also leaves its error text and a redacted screen in `activity/limit-evidence/` (BL-112); the owner is told nothing from it | licensed 2026-12-22 |
 | Claude-format hooks in `~/.claude/settings.json` | Grok ran them for every event they register: `SessionStart`, `UserPromptSubmit` (a child's too), `Notification` and both `Stop` kinds, including the quit `Stop` with `shutdown`. Read through the Claude licence, that quit was a completed turn for the pane's managed session. With `GROK_CLAUDE_HOOKS_ENABLED=0` in the pane, none ran. | Fixed in this stage: the Claude and Codex licences drop any payload carrying Grok's `hookEventName` before the turn marker or a record. Launching Grok panes with the variable remains Task 2.1's | Task 2.1 |
 | Flat Cursor `stop` in `~/.cursor/hooks.json` | Never ran | No effect | none |
 | Identity | Each pane ran its own process. Each hook carried its own pane's environment and its own session id. `active_sessions.json` maps each process id to its session id. Resume kept the session id. | Pane environment and payload id agree | Task 2.1 binding |

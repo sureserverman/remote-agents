@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from types import MappingProxyType
 
 from textual import events
@@ -82,6 +83,7 @@ from remote_agents.application.session_actions import (
     remote_control_reading,
     remote_control_target,
     rollover_outcome,
+    state_word,
 )
 from remote_agents.application.session_folders import fresh_sentence
 from remote_agents.application.session_form import answerable_form
@@ -97,7 +99,9 @@ from remote_agents.application.session_views import (
     context_mark,
     git_line,
     owner_dialog,
+    screen_reading_line,
     server_line,
+    waiting_sessions,
 )
 from remote_agents.domain.models import SessionId, SessionRecord, SessionState
 from remote_agents.domain.profiles import PermissionPreset
@@ -933,23 +937,20 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         records = await self.tui.load_sessions()
         if not self.waiting:
             return records
-        read = self.services.waiting_reason
+        read = self.services.backend.waiting_reason
         if read is None:
             raise RuntimeError("Live session prompts are unavailable.")
-        waiting = []
-        reasons = {}
+        # `load_sessions` has just read the running ones.
+        reasons = await waiting_sessions(
+            read,
+            records,
+            states=(SessionState.STARTING, SessionState.UNTRUSTED, SessionState.FAILED),
+        )
         for record in records:
-            if record.state in (
-                SessionState.STARTING,
-                SessionState.UNTRUSTED,
-                SessionState.RUNNING,
-                SessionState.FAILED,
-            ):
-                if reason := await read(record.session_id):
-                    waiting.append(record)
-                    reasons[str(record.session_id)] = reason
+            if reason := self.tui.waiting_reason_for(record.session_id):
+                reasons[str(record.session_id)] = reason
         self._waiting_reasons = reasons
-        return tuple(waiting)
+        return tuple(record for record in records if str(record.session_id) in reasons)
 
     async def _auto_reload(self) -> None:
         """The interval's re-read: quiet, cursor-preserving, and never over work in flight.
@@ -1304,9 +1305,7 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         contents = self._session_contents(records, keys, width, active)
         for key, content in zip(keys, contents, strict=True):
             if key in held:
-                choices.replace_option_prompt(
-                    key, content + f"  {self._waiting_reasons[key]}" if self.waiting else content
-                )
+                choices.replace_option_prompt(key, content)
 
     def _session_contents(
         self,
@@ -1316,8 +1315,16 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         cursor: int | None,
     ) -> list[Content]:
         displayed = keys.index(self._displayed_session) if self._displayed_session in keys else None
+        rows = [self.tui.row_parts(record) for record in records]
+        if self.waiting:
+            # What each one asks is this list's state column: after a row laid out to the pane's
+            # width it was always cut off.
+            rows = [
+                replace(parts, state=self._waiting_reasons.get(key, parts.state))
+                for key, parts in zip(keys, rows, strict=True)
+            ]
         return session_contents(
-            [self.tui.row_parts(record) for record in records],
+            rows,
             width,
             cursor,
             marks_active=True,
@@ -1494,11 +1501,6 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         # records it so the highlight message `show_choices` posts finds nothing to repaint.
         self._marked_row = None if resting is None else keys[resting]
         contents = self._session_contents(records, keys, width, resting)
-        if self.waiting:
-            contents = [
-                content + f"  {self._waiting_reasons[key]}"
-                for key, content in zip(keys, contents, strict=True)
-            ]
         rows = tuple(zip(keys, contents, strict=True))
         if rest_on_nothing:
             # Through `show_choices`'s own `highlight=None` rather than assigning `highlighted`
@@ -1611,7 +1613,7 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
             await self.tui.go_back()
             return
         if self.waiting:
-            read = self.services.waiting_reason
+            read = self.services.backend.waiting_reason
             if read is not None and await read(SessionId.parse(key)):
                 await self.tui.open_session(key)
                 if self.services.console_focus_session is not None:
@@ -2084,8 +2086,9 @@ class SessionDetailScreen(ChoiceScreen):
         rollover = await self._rollover_offer(record)
         git = await self._git_read(record)
         said = await self._agent_said(record)
-        marked = await self._context_mark(record)
+        screen_reading, marked = await self._context_facts(record)
         waits = await owner_dialog(self.services.backend.sessions, record)
+        asks = bool(await waiting_sessions(self.services.backend.waiting_reason, (record,)))
         permission = await self._pending_permission(record)
         # One ask at a time, as the bot reads them: a pending permission is the question.
         form = None if permission is not None else await self._pending_form(record)
@@ -2128,7 +2131,8 @@ class SessionDetailScreen(ChoiceScreen):
                 "." if applied is None else f"; {applied}."
             )
         self.set_status(
-            f"State: {record.state.value}. {explain_state(record.state, record.orphan_provenance)}"
+            f"State: {state_word(record.state, None, waiting=asks)}. "
+            f"{explain_state(record.state, record.orphan_provenance, waiting=asks)}"
             + (f" {STUCK_PANE} {RECONNECT_WARNING}" if stuck else "")
             + permission_fact
         )
@@ -2145,27 +2149,31 @@ class SessionDetailScreen(ChoiceScreen):
             turn_started,
             stuck,
             permission,
+            screen_reading,
         )
         # The git and agent-said rows are facts: the cursor rests on the first row that does
         # something, so enter on a fresh detail copies the attach command as it always did.
         facts = sum(1 for key, _ in entries if key in FACT_ENTRIES)
         self.show_choices(entries, highlight=facts)
 
-    async def _context_mark(self, record: SessionRecord) -> str | None:
-        """`context N% - roll over?` when the session is at or over its profile's `mark_at`.
+    async def _context_facts(self, record: SessionRecord) -> tuple[str | None, str | None]:
+        """What this detail says of the context, from one read: that the figure was read off the
+        screen (DEC-107), and `context N% - roll over?` at or over the profile's `mark_at`.
 
-        The bot says it under its context fact; this detail has no context line, so it is a
+        The bot says both under its context fact; this detail has no context line, so each is a
         fact row of its own (BL-119, DEC-033). Total: a usage read never costs the detail."""
         backend = self.services.backend
-        threshold = backend.mark_at.get(str(record.profile_id))
-        if threshold is None or backend.usage is None or record.state is not SessionState.RUNNING:
-            return None
+        if backend.usage is None or record.state is not SessionState.RUNNING:
+            return None, None
         try:
             usage = await backend.usage(record.session_id)
         except Exception:
             _LOG.debug("the session usage could not be read", exc_info=True)
-            return None
-        return None if usage is None else context_mark(usage.context, threshold)
+            return None, None
+        if usage is None:
+            return None, None
+        threshold = backend.mark_at.get(str(record.profile_id))
+        return screen_reading_line(usage.context), context_mark(usage.context, threshold)
 
     async def _agent_said(self, record: SessionRecord) -> str | None:
         """The session's `agent said:` line through `Backend.last_words`, or nothing (BL-122).
@@ -2232,6 +2240,7 @@ class SessionDetailScreen(ChoiceScreen):
         turn_started: object | None = None,
         stuck: bool = False,
         permission: PendingPermission | None = None,
+        screen_reading: str | None = None,
     ) -> tuple[tuple[str, str | Content], ...]:
         """The actions this session offers, taken from the policy and not decided here.
 
@@ -2285,6 +2294,8 @@ class SessionDetailScreen(ChoiceScreen):
         # after its facts. A fact row too; choosing it does nothing.
         if said is not None:
             entries.append((AGENT_SAID_ENTRY, said))
+        if screen_reading is not None:
+            entries.append((SCREEN_READING_ENTRY, f"context  {screen_reading}"))
         # The owner's threshold mark, a fact like the git row (BL-119).
         if marked is not None:
             entries.append((CONTEXT_MARK_ENTRY, marked))
@@ -3313,6 +3324,9 @@ GIT_ENTRY = "\x00git"
 AGENT_SAID_ENTRY = "\x00said"
 """The detail's `agent said:` row: the agent's claim, a fact row like `GIT_ENTRY`."""
 
+SCREEN_READING_ENTRY = "\x00context"
+"""The detail's context, for a figure read off the agent's screen: a fact row in the bot's words."""
+
 CONTEXT_MARK_ENTRY = "\x00mark"
 """The detail's `context N% - roll over?` row: the owner's threshold, a fact row."""
 
@@ -3342,6 +3356,7 @@ FACT_ENTRIES = frozenset(
     {
         GIT_ENTRY,
         AGENT_SAID_ENTRY,
+        SCREEN_READING_ENTRY,
         CONTEXT_MARK_ENTRY,
         OWNER_DIALOG_ENTRY,
         FORM_PANE_ENTRY,

@@ -1,11 +1,15 @@
-"""What Grok Build's native hook may record: one completed parent turn, and nothing else.
+"""What Grok Build's native hook may record: a parent turn that completed or was cancelled, and a
+permission prompt.
 
 Measured on Grok 2.0.13 signed in (`tests/fixtures/grok_migration/lifecycle.json`, Stage 1 of
 the Grok migration plan). A parent turn starts with `UserPromptSubmit` and ends with `Stop`,
 `reason: end_turn` and that turn's `promptId`. An idle quit is `Stop` with `reason: shutdown`
 and no `promptId`. An interrupt and a rejected permission are `StopCancelled`. A child agent
-ends with `SubagentStop`. Each pane runs its own Grok process, and its hook inherits that pane's
-environment, so the session comes from the variable.
+ends with `SubagentStop`. A card that waits for the owner is a `Notification` of the type
+`permission_prompt`: a tool's permission (`docs/acceptance-2026-12-21-grok-needs-input.md`), and by
+Grok's document a plan or a diff to approve. The other types say that a turn ended, which `Stop`
+already does. Each pane runs its own Grok process, and its hook inherits that pane's environment,
+so the session comes from the variable.
 
 A nested `grok` that a tool starts in the pane inherits that variable, and its `Stop` looks like
 its parent's. So a completion counts only from the session's conversation, which `SessionStart`
@@ -15,8 +19,10 @@ failed), completions are dropped until the next `SessionStart`: a queued message
 Known limit: a `grok` the owner starts by hand in the pane while no turn is running would take
 the conversation over.
 
-The record keeps the event, the session and the time, and no field of the payload: the prompt,
-answer, transcript path and tool input never leave the hook (DEC-013).
+The record keeps the event, the notification's type, the session and the time, and no other field
+of the payload: the prompt, answer, transcript path and tool input do not reach it (DEC-063).
+Beside the records, a `StopFailure` that names a limit leaves the sentences of its error that speak
+of one, redacted, in a private folder no notice is read from (`limit_evidence`, DEC-187).
 """
 
 from __future__ import annotations
@@ -24,12 +30,20 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
+from remote_agents.adapters.agents.cursor.limit_evidence import limit_payload, limit_screen
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
-from remote_agents.ports.provider_descriptor import EventLicence, HookLicence, TurnEdge
+from remote_agents.ports.provider_descriptor import (
+    EventLicence,
+    HookLicence,
+    LimitEvidence,
+    TurnEdge,
+)
 
 
 def _finished_turn(document: Mapping[str, object]) -> bool:
-    """A `Stop` that ended a turn the agent was given, not a quit or a bare `end_turn`."""
+    """For a `Stop`: that it ended a turn the agent was given, not a quit or a bare `end_turn`."""
+    if document.get("hook_event_name") != "Stop":
+        return True
     prompt = document.get("promptId")
     return document.get("reason") == "end_turn" and isinstance(prompt, str) and bool(prompt)
 
@@ -40,7 +54,9 @@ _EVENTS_BY_CAMEL = MappingProxyType(
         "session_start": "SessionStart",
         "user_prompt_submit": "UserPromptSubmit",
         "stop": "Stop",
+        "stop_failure": "StopFailure",
         "stop_cancelled": "StopCancelled",
+        "notification": "Notification",
     }
 )
 
@@ -49,7 +65,8 @@ def _from_prefix(fields: Mapping[str, object]) -> Mapping[str, object] | None:
     """A payload past the bound, read from Grok's own names before its answer.
 
     Measured on 2.0.13 (2026-12-08): a `Stop` sends `hookEventName`, `sessionId`, `promptId` and
-    `reason` before `lastAssistantMessage`, and `hook_event_name` and `session_id` after it.
+    `reason` before `lastAssistantMessage`, and `hook_event_name` and `session_id` after it. A
+    `Notification` sends `notificationType` before its `message` (2.0.25, 2026-12-22).
     """
     camel = fields.get("hookEventName")
     event = _EVENTS_BY_CAMEL.get(camel) if isinstance(camel, str) else None
@@ -61,6 +78,9 @@ def _from_prefix(fields: Mapping[str, object]) -> Mapping[str, object] | None:
         value = fields.get(name)
         if isinstance(value, str):
             document[name] = value
+    notification = fields.get("notificationType")
+    if isinstance(notification, str):
+        document["notification_type"] = notification
     return document
 
 
@@ -73,15 +93,28 @@ HOOK_LICENCE = HookLicence(
             "UserPromptSubmit": EventLicence(turn=TurnEdge.STARTS),
             "Stop": EventLicence(kind=ActivityKind.COMPLETED, turn=TurnEdge.ENDS),
             # Ends the turn and means nothing else: it is never a completion.
-            "StopCancelled": EventLicence(turn=TurnEdge.ENDS),
+            # "No, reject" on a permission card is one too, and a question still on the owner's
+            # message is retired by this report.
+            "StopCancelled": EventLicence(kind=ActivityKind.INTERRUPTED, turn=TurnEdge.ENDS),
+            # Runs instead of `Stop` when an API error ended the turn (Grok's own hook document,
+            # 2.0.25). Without it the turn read as running until the screen ended it.
+            "StopFailure": EventLicence(turn=TurnEdge.ENDS),
+            # Moves no turn: the card holds the turn open, so nothing is typed into it.
+            "Notification": EventLicence(
+                kinds_by_reason=MappingProxyType({"permission_prompt": ActivityKind.NEEDS_ANSWER}),
+                discriminating_fields=("notification_type",),
+            ),
         }
     ),
     source=ActivitySource.HOOK_EXCLUSIVE,
-    reports=frozenset({ActivityKind.COMPLETED}),
+    reports=frozenset(
+        {ActivityKind.COMPLETED, ActivityKind.INTERRUPTED, ActivityKind.NEEDS_ANSWER}
+    ),
     admits=_finished_turn,
+    limit_evidence=LimitEvidence(payload=limit_payload, screen=limit_screen),
     once_per_turn_field="promptId",
     conversation_events=("SessionStart",),
     oversized=_from_prefix,
-    prefix_fields=("sessionId", "promptId", "reason"),
+    prefix_fields=("sessionId", "promptId", "reason", "notificationType"),
 )
 """The licence `agent-event --provider grok` records under, `cursor-agent`'s own."""

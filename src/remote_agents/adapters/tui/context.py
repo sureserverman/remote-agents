@@ -85,7 +85,6 @@ class TuiContext:
     console_focus_session: Callable[[SessionId], Awaitable[bool]] | None = None
     console_toggle_panes: Callable[[], Awaitable[None]] | None = None
     console_displayed_session: Callable[[], Awaitable[SessionId | None]] | None = None
-    waiting_reason: Callable[[SessionId], Awaitable[str | None]] | None = None
     pane_idle: Callable[[SessionId], Awaitable[bool]] | None = None
     # Start the detached teardown that removes the whole console (DEC-096). Wired only under
     # console hosting; `None` everywhere else, where `quit` still means "leave the app".

@@ -182,7 +182,6 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         "console_displayed_session",
         "console_toggle_panes",
         "pane_idle",
-        "waiting_reason",
         # The console capabilities (DEC-040), wired only under console hosting.
         "open_in_console",
         "console_sync",
@@ -316,6 +315,8 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         # one, and the distinction is the point: `capture` sat here before both surfaces drew
         # on it too.
         "usage",
+        # What one session's pane asks the owner now: both surfaces word its row by it.
+        "waiting_reason",
         # One session's git summary (BL-117), shared for `usage`'s reason: a fact about a
         # session, the same whichever surface asks, and both render it -- the bot as a detail
         # fact and a row mark, the terminal as a detail row and a row mark.

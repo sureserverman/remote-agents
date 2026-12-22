@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import html
 import re
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,7 @@ from opencode_models import FLASH, PRO, model_list, opencode_database, service_r
 from surfaces import surface_pairs
 from textual.widgets import OptionList
 
+from remote_agents.adapters.agents.cursor.grok_context import header_context
 from remote_agents.adapters.agents.opencode.usage import ModelWindows, OpenCodeUsageReader
 from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.domain.models import (
@@ -164,15 +166,25 @@ def _opencode_reading(home: Path, count: int, listed: dict) -> AgentUsage | None
     ).read(UsageQuery(ProfileId("opencode"), home, datetime.now(UTC), resume_source_id="ses_1"))
 
 
+def _grok_reading(figures: str, minutes: int = 0) -> AgentUsage:
+    """What a Grok session answers when its pane drew this header so many minutes ago."""
+    context = header_context(f"\n  /fixture/workspace      {figures} │ [Dashboard]\n")
+    assert context is not None
+    seen = datetime.now(UTC) - timedelta(minutes=minutes)
+    return AgentUsage(context=replace(context, seen_at=seen), observed_at=seen)
+
+
 @pytest.mark.parametrize("profile", [str(p.profile_id) for p in closed_profiles()])
 async def test_a_published_window_draws_the_same_percentage_on_both_surfaces(
     tmp_path: Path, profile: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """OpenCode's figure comes from its own reader, asked as the service asks it."""
+    """OpenCode's and Grok's figures come from their own readers, asked as the service asks."""
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     reading: Reading = 830_000
     if profile == "opencode":
         reading = _opencode_reading(tmp_path, 830_000, {FLASH: 1_000_000})
+    if profile == "cursor-agent":
+        reading = _grok_reading("830k / 1M")
     record = _record(profile=profile)
 
     row = (await _tui(record, reading, {profile: 80})).splitlines()[0]
@@ -196,3 +208,60 @@ async def test_an_opencode_model_nobody_lists_draws_its_count_and_no_percentage(
     assert row == "830k "
     assert bot.count("830k") == 2, "the list row and the session's own screen"
     assert "%" not in bot and "█" not in bot
+
+
+@pytest.mark.parametrize("surface,render", SURFACES)
+async def test_a_reading_off_the_screen_is_named_and_aged_on_the_detail(
+    surface: str, render
+) -> None:
+    """DEC-107: the row draws the bar, and the detail says where it came from."""
+    shown = await render(_record(profile="cursor-agent"), _grok_reading("17k / 256k", 4), {})
+
+    line = "█░░░░░░░ 7% · 17.0k / 256k · read from the screen 4m ago"
+    assert shown.count(line) == 1, (surface, shown)
+
+
+@pytest.mark.parametrize("surface,render", SURFACES)
+async def test_a_reported_figure_is_not_called_a_screen_reading(surface: str, render) -> None:
+    assert "screen" not in await render(_record(), 830_000, {"claude": 80}), surface
+
+
+async def test_the_console_detail_s_line_and_mark_come_from_one_read() -> None:
+    """Two reads can disagree: a mark at 83% beside a line at 61%, a minute apart."""
+    from remote_agents.adapters.tui.app import RemoteAgentsTui
+    from remote_agents.adapters.tui.context import TuiContext
+    from remote_agents.application.profiles import ProfileAvailability
+
+    record = _record(profile="cursor-agent")
+    reads = []
+
+    async def usage(_session_id: SessionId) -> AgentUsage:
+        reads.append(_session_id)
+        return _grok_reading("830k / 1M")
+
+    app = RemoteAgentsTui(
+        TuiContext(
+            backend=backend_for(
+                sessions=_Sessions(record),  # type: ignore[arg-type]
+                projects=object(),  # type: ignore[arg-type]
+                refresh_catalogue=tuple,
+                usage=usage,
+                mark_at={"cursor-agent": 80},
+            ),
+            profiles=(ProfileAvailability("cursor-agent", True),),
+            attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
+        )
+    )
+    async with app.run_test(size=(160, 40)) as pilot:
+        await pilot.pause()
+        # No row was drawn first: a detail can be the first thing a process shows.
+        app._context_windows = {}
+        reads.clear()
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        choices = app.screen.query_one("#choices", OptionList)
+        detail = "\n".join(str(option.prompt) for option in choices.options)
+
+    assert "830k / 1.0M · read from the screen" in detail
+    assert MARK in detail
+    assert len(reads) == 1

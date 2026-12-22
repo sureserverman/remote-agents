@@ -61,6 +61,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         ),
         "composer": (SUPPORTED, "idle/busy/dialog patterns measured on 2.1.280, 2026-09-23"),
         "limit_screen": (SUPPORTED, "limit sentence read from the 2.1.284 bundle, 2026-09-28"),
+        "context_screen": (UNSUPPORTED, "its transcript and status line carry the figures"),
         "adopt_template": (SUPPORTED, "the `/` command of the planning plugin (staged-planning)"),
         "thread_permissions": (UNSUPPORTED, "no permission presets; the registry declares None"),
         "daemon": (UNSUPPORTED, "turns run in the pane; the registry declares None"),
@@ -85,6 +86,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "trust_dialog": (SUPPORTED, "asks about folder trust, measured 2026-09-09 at +0.22s"),
         "composer": (SUPPORTED, "idle/busy/dialog patterns measured on 0.155.1, 2026-09-23"),
         "limit_screen": (SUPPORTED, "limit sentence read from the 0.158.0 binary, 2026-09-28"),
+        "context_screen": (UNSUPPORTED, "its rollout file carries the figures"),
         "adopt_template": (
             SUPPORTED,
             "planning@engineering-skills 0.2.1's `$` skill mention (engineering-skills DEC-045)",
@@ -124,6 +126,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             UNSUPPORTED,
             "no limit sentence measured for opencode; the registry declares None",
         ),
+        "context_screen": (UNSUPPORTED, "its own database carries the figures"),
         "adopt_template": (
             SUPPORTED,
             "a plain-text request naming the executing-plans skill (staged-planning DEC-SP-039)",
@@ -144,7 +147,10 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),
         "permission_presets": (UNSUPPORTED, "no curated permission preset mapping"),
         "sessions": (SUPPORTED, "Grok's own session records, `meta.json` only, 2.0.25, 2026-12-22"),
-        "usage": (SUPPORTED, "no session figures (DEC-061); the account behind its limits switch"),
+        "usage": (
+            SUPPORTED,
+            "no session figures on disk; the account behind its limits switch",
+        ),
         "hooks": (
             SUPPORTED,
             "Grok Build's user-level hook files (grok), measured on 2.0.13, 2026-12-07",
@@ -157,6 +163,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "trust_dialog": (SUPPORTED, "asks about folder trust, `y` or `n`, measured 2026-12-07"),
         "composer": (SUPPORTED, "idle/busy/dialog patterns measured on 2.0.13, 2026-12-07"),
         "limit_screen": (UNSUPPORTED, "Grok's exhaustion screen is unmeasured (BL-112)"),
+        "context_screen": (SUPPORTED, "the header's `17k / 256k`, 2.0.13 and 2.0.25"),
         "adopt_template": (
             SUPPORTED,
             "Claude Code's command spelling, measured adopting on 2.0.25, 2026-12-18",
@@ -169,7 +176,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         ),
         "action_required_title": (
             UNSUPPORTED,
-            "no approval title measured, and its hooks report no ask",
+            "no approval title measured; its hooks report a permission prompt",
         ),
         "screen_check": (
             SUPPORTED,

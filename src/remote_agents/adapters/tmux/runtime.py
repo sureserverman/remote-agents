@@ -24,6 +24,7 @@ from remote_agents.adapters.tmux.composer import (
     enter_refusal,
     idle_by_agent_word,
     in_shell_mode,
+    main_area,
     marker_is_young,
     owner_dialog,
     prompt_refusal,
@@ -68,6 +69,7 @@ from remote_agents.domain.profiles import (
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.trust import TrustState
 from remote_agents.ports.agent_server import AgentServerAddress, AgentServers, ServerHold
+from remote_agents.ports.agent_usage import ContextWindow
 from remote_agents.ports.hook_review import HookAnswer, HookReview
 from remote_agents.ports.private_directory import open_private_directory
 from remote_agents.ports.prompt_rules import pre_paste_refusal, prompt_text, text_refusal
@@ -1254,28 +1256,36 @@ class TmuxTerminal:
         """Stop an agent whose exit is a key pressed again on its own notice (Grok Build's
         `Ctrl+D` twice, `ComposerScreen.exit_confirm`).
 
-        The first key goes only onto a verified idle composer, judged under the key lock it is
-        sent under; every later key only onto a fresh screen still showing the notice. Neither
-        stop sends anything else: a running turn is not interrupted for it, because the key was
-        never measured mid-turn, and a draft or dialog is the owner's. A refusal says which,
-        so the owner's next step is plain: wait for the turn, or deal with the screen.
+        The first key goes onto a verified idle composer, judged under the key lock it is sent
+        under, and an owner's stop also into a running turn where the exit was measured ending
+        it (`ComposerScreen.exit_ends_turn`), with nothing typed in the box; every later key only
+        onto a fresh screen still showing the notice. Neither stop sends anything else: a draft or
+        dialog is the owner's. A refusal says which, so the owner's next step is plain.
 
-        The agent's word that its turn ended (`turn_ended_at`, R8) is not read here: this stop
-        still needs a composer the screen reads idle. A Grok predecessor's rollover stop comes
+        The agent's word that its turn ended (`turn_ended_at`, R8) is not read here: a rollover's
+        stop still needs a composer the screen reads idle. A Grok predecessor's rollover stop comes
         this way (backlog-sweep Task 3.2 gave Grok an adopt line): it waits for the screen to
         read idle, and a busy one is refused `not_idle` like any other.
         """
         assert descriptor.composer is not None and descriptor.composer.exit_confirm is not None
         notice = re.compile(descriptor.composer.exit_confirm, re.MULTILINE)
 
-        def idle(capture: str) -> bool:
-            return self._judged(session_id, capture, descriptor, "") is PaneState.IDLE
+        takes = {PaneState.IDLE}
+        if descriptor.composer.exit_ends_turn and not only_if_idle:
+            takes.add(PaneState.BUSY)
+
+        def stoppable(capture: str) -> bool:
+            state = self._judged(session_id, capture, descriptor, "")
+            # A busy screen is judged before its draft, so the draft is asked for apart.
+            return state in takes and not composer_draft(capture, descriptor)
 
         def noticed(capture: str) -> bool:
-            return notice.search(_plain(capture)) is not None
+            return notice.search(_plain(main_area(capture, descriptor))) is not None
 
         try:
-            refused = await self._gateway.send_keys_when(session_id, keys, idle, between=noticed)
+            refused = await self._gateway.send_keys_when(
+                session_id, keys, stoppable, between=noticed
+            )
         except KeysInterrupted:
             # The first key landed and the notice never showed: nothing more is sent. The pane
             # may have quit on it; the wait below says.
@@ -1290,6 +1300,8 @@ class TmuxTerminal:
             if only_if_idle:
                 return TerminalObservation(session_id, live=True, preserved=False, detail=NOT_IDLE)
             state = classify(refused, descriptor)
+            if state is PaneState.BUSY and composer_draft(refused, descriptor):
+                state = PaneState.COMPOSING
             detail = {
                 PaneState.BUSY: TURN_RUNNING,
                 PaneState.DIALOG: AGENT_ASKING,
@@ -1524,8 +1536,8 @@ class TmuxTerminal:
         looked = await self._look(session_id)
         if looked is None:
             return None
-        state, capture, _descriptor = looked
-        return PaneLook(state.value, screen_excerpt(capture))
+        state, capture, descriptor = looked
+        return PaneLook(state.value, screen_excerpt(main_area(capture, descriptor)))
 
     async def _look(
         self, session_id: SessionId
@@ -2080,6 +2092,41 @@ class TmuxTerminal:
         if descriptor.action_required_title and descriptor.action_required_title.match(title):
             return "Approval requested"
         return "Waiting for your answer" if state is PaneState.DIALOG else None
+
+    async def screen_context(self, session_id: SessionId) -> ContextWindow | None:
+        """The context an agent draws on its own screen, from one capture; None when it draws none.
+
+        A look, never an act. No capture is taken of a pane that is gone, not verified to run its
+        program (DEC-177), or whose agent declares no `context_screen`.
+        """
+        observation = await self.inspect(session_id)
+        if observation is None or not observation.live:
+            return None
+        descriptor = await self._screens(session_id, observation.profile_id)
+        if descriptor is None or descriptor.context_screen is None:
+            return None
+        try:
+            capture = await self._gateway.capture(session_id)
+            return descriptor.context_screen(main_area(capture, descriptor))
+        except (TerminalTargetMissing, RuntimeError):
+            return None
+
+    async def limit_evidence_screen(self, session_id: SessionId) -> str | None:
+        """One capture of a verified pane as its agent's vertical redacts it for a limit nobody
+        has measured (BL-112), or None. A look, never an act; no capture is taken where the agent
+        keeps no such evidence."""
+        observation = await self.inspect(session_id)
+        if observation is None or not observation.live:
+            return None
+        descriptor = await self._screens(session_id, observation.profile_id)
+        licence = None if descriptor is None else descriptor.activity
+        if descriptor is None or licence is None or licence.limit_evidence is None:
+            return None
+        try:
+            capture = await self._gateway.capture(session_id)
+        except (TerminalTargetMissing, RuntimeError):
+            return None
+        return licence.limit_evidence.screen(main_area(capture, descriptor))
 
     async def owner_dialog(self, session_id: SessionId) -> str | None:
         """What the dialog on this pane is called, when only the owner may answer it (BL-146).

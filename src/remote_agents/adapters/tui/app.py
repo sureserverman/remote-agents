@@ -126,6 +126,7 @@ from remote_agents.application.session_views import (
     rollover_marks,
     session_row_parts,
     unnamed_projects,
+    waiting_sessions,
     with_project_names,
 )
 from remote_agents.application.stops import ROLLOVER_CANCELLED, dispatch_stop, resolve_stop
@@ -602,6 +603,8 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         #: (`refresh_rollover_marks`) and drawn by every screen that draws session rows, so the
         #: rows themselves stay pure functions of what they are handed (DEC-091).
         self._rollover_marks: dict[str, RolloverMark] = {}
+        #: The listed sessions whose pane asks the owner something, as the last read saw them.
+        self._waiting: dict[str, str] = {}
         #: Each listed session's `agent said:` line, re-read with the rollover marks -- one
         #: feed read per listing (BL-122) -- and drawn where a row has room for a second line.
         self._agent_said: dict[str, str] = {}
@@ -775,7 +778,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             return self.services.console_toggle_panes is not None
         if action in {"waiting_sessions", "fresh_session"}:
             available = (
-                self.services.waiting_reason is not None
+                self.services.backend.waiting_reason is not None
                 if action == "waiting_sessions"
                 else self.services.pane_idle is not None
             )
@@ -1784,7 +1787,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         if cycle is None or not await self._holds_console_slot():
             return
         try:
-            message = await cycle(await self.load_sessions(), step)
+            message = await cycle(await self.load_sessions(panes=False), step)
         except Exception as error:
             message = f"Could not switch session: {error}"
         if message:
@@ -2876,11 +2879,21 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             self._rollover_marks.get(str(record.session_id)),
             None if read is None else read.summary,
             mark_at=self._services.backend.mark_at.get(str(record.profile_id)),
+            waiting=str(record.session_id) in self._waiting,
         )
 
     def agent_said_for(self, session_id: object) -> str | None:
         """The session's `agent said:` line, as the last listing read it, or None."""
         return self._agent_said.get(str(session_id))
+
+    async def refresh_waiting(self, records: Iterable[SessionRecord]) -> None:
+        """Read again what each running session's pane asks. A list's own read and no other: it
+        captures the panes, so the context tick's `read_sessions` leaves it alone."""
+        self._waiting = await waiting_sessions(self._services.backend.waiting_reason, records)
+
+    def waiting_reason_for(self, session_id: object) -> str | None:
+        """What a running session's pane asked at the last list read, or None."""
+        return self._waiting.get(str(session_id))
 
     async def refresh_rollover_marks(self, records: Iterable[SessionRecord]) -> None:
         """Re-read the listed sessions' rollovers through `Backend.rollovers` (DEC-046).
@@ -2918,7 +2931,9 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         read that failed shows no gauge rather than the previous one. A context window is not a
         rate-limit percentage -- it belongs to a conversation that is still there or is not --
         but the same rule applies for the same reason: what is drawn should be something that
-        was read, not something that was read once.
+        was read, not something that was read once. A figure read off an agent's screen is the
+        exception, made behind `Backend.usage`: it stands while its conversation does, and the
+        detail says how old it is.
         """
         records = tuple(records)
         # Side by side: a slow git read must not hold the gauges back, nor the reverse.
@@ -2966,8 +2981,11 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             if read is not None
         }
 
-    async def load_sessions(self) -> tuple[SessionRecord, ...]:
+    async def load_sessions(self, *, panes: bool = True) -> tuple[SessionRecord, ...]:
         """Refresh readiness, then return the sessions worth showing.
+
+        `panes` reads what each running session's pane asks, for the rows. A key that draws no
+        list leaves it out, so no slow pane holds it up.
 
         Order is whatever the store returns; nothing here sorts, and the row's age column
         is what tells the owner how old a session is.
@@ -2995,6 +3013,8 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         # and while naming touches only `display.project_slug` and no id, handing it the
         # exact tuple it saw before this task removes the question entirely.
         await self.refresh_rollover_marks(records)
+        if panes:
+            await self.refresh_waiting(records)
         return await self._with_names(records)
 
     async def raw_sessions(self) -> tuple[SessionRecord, ...]:

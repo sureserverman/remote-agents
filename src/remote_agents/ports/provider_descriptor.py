@@ -40,6 +40,7 @@ from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
 from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
+from remote_agents.ports.agent_usage import ContextWindow
 from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
@@ -200,6 +201,16 @@ class ComposerScreen:
     folded: tuple[str, ...] = ()
     """Patterns for the placeholder a long paste is folded into (Claude: `[Pasted text #1]`),
     which stands for the pasted draft when the relay checks what it pasted."""
+    scrolled: str | None = None
+    """A pattern for the scroll bar at the end of a draft row, with the row's own right border,
+    for an agent whose composer scrolls a draft taller than its box. Under one the rows drawn are
+    the draft's end, and that much is checked against the pasted text. None when the agent draws
+    no bar: a draft that shows only its end is then refused."""
+    side_panel: str | None = None
+    """A pattern matching one row of a panel the agent draws down the left of its screen, from
+    the row's start up to the `│` that closes it. The panel is cut off before anything above is
+    matched (`composer.main_area`), and only when every row has that edge. None for an agent
+    that draws none."""
     command_menu: str | None = None
     """A pattern (multiline) whose group `first` is the entry a command menu will run on
     `Enter`, found directly above the composer. None when the menu cannot be read -- then a
@@ -270,10 +281,14 @@ class ComposerScreen:
     aborts it. Empty for an agent whose exit takes the turn with it."""
     exit_confirm: str | None = None
     """A pattern (multiline) the agent draws after the first key of its exit, asking for the
-    next. When set, the exit goes only onto a verified idle composer, and each later key only
-    onto a screen showing this. Grok Build's `Ctrl+D` twice: the first draws
-    `Ctrl+d:press again to quit` for under a second (measured 2026-12-07). None for an agent whose
-    exit is a command it submits."""
+    next. When set, the exit goes only onto a verified idle composer, or a running turn where
+    `exit_ends_turn` says so, and each later key only onto a screen showing this. Grok Build's
+    `Ctrl+D` twice: the first draws `Ctrl+d:press again to quit` for under a second (measured
+    2026-12-07). None for an agent whose exit is a command it submits."""
+    exit_ends_turn: bool = False
+    """The `exit_confirm` keys were measured ending a running turn along with the agent, so an
+    owner's stop may send them into one. False until measured: a turn that outlived its pane
+    would go on unseen. Read only beside `exit_confirm`."""
     exit_tasks: ExitTasks | None = None
     """The question its exit asks while background work runs, and its answer (`ExitTasks`).
     None for an agent not measured asking one."""
@@ -365,6 +380,18 @@ class HookIdentity(Enum):
 
 
 @dataclass(frozen=True, slots=True, eq=False)
+class LimitEvidence:
+    """How an agent whose usage limit nobody has measured leaves a record of one, already redacted
+    by its vertical. For a developer to declare the limit from (BL-112): it raises no activity."""
+
+    payload: Callable[[Mapping[str, object]], Mapping[str, object] | None]
+    """What to keep of a payload that names a limit, or None for any other payload."""
+
+    screen: Callable[[str], str]
+    """The agent's screen, unstyled and without its side panel, with the owner's words gone."""
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class HookLicence:
     """What one provider's activity hook may admit and keep, declared by its vertical (BL-050).
 
@@ -422,6 +449,10 @@ class HookLicence:
     admits: Callable[[Mapping[str, object]], bool] | None = None
     """A predicate over the whole payload, checked after the event is admitted; None admits
     every listed event. Codex's reviewer rule (DEC-112) and Grok's finished turn."""
+
+    limit_evidence: LimitEvidence | None = None
+    """What to keep when the hook hears of a limit this agent's vertical cannot read yet. Grok's
+    alone."""
 
     foreign: Callable[[Mapping[str, object]], bool] | None = None
     """A predicate naming a payload another agent sent through this provider's hook format, or
@@ -753,6 +784,11 @@ class ProviderDescriptor:
     `composer`, because it carries strings and one pure function of a string.
     """
 
+    context_screen: Callable[[str], ContextWindow | None] | None = None
+    """Reads a session's context off one capture of its pane, or None for an agent whose `usage`
+    reader finds the figures in its own files. The function answers None for a screen that does
+    not draw them. A verified pane only (DEC-177); the reading is inferred (DEC-107)."""
+
     runtime: ProviderRuntime | None = None
     """The server, ask control and host pairing this provider declares, or None for none."""
     adopt_template: str | None = None
@@ -857,8 +893,8 @@ class ProviderDescriptor:
     handoff note and a fresh session is asked to read it (BL-119, DEC-122).
 
     A flag, not a capability: `False` is the declared answer, never DEC-061's absence, so it
-    admits no `None`, as `reserved_keys` admits none. Claude and Codex declare `True`; a
-    provider whose agent was never measured writing the note where asked declares `False`, and
+    admits no `None`, as `reserved_keys` admits none. Claude, Codex and Grok declare `True`;
+    a provider whose agent was never measured writing the note where asked declares `False`, and
     neither surface offers the action on its sessions.
     """
 

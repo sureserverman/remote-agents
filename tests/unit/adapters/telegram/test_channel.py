@@ -273,6 +273,8 @@ def test_watches_are_the_channels_own_passes_on_their_own_clocks() -> None:
     log: list = []
     channel = TelegramChannel(_boundary(log), SECRETS, trust_interval=5.0, limits_interval=300.0)
     watches = {watch.name: watch for watch in channel.watches()}
+    page = watches.pop("waiting page")
+    assert page.interval == 10.0 and page.tick == channel.boundary.redraw_while_waiting
     assert {name: watch.interval for name, watch in watches.items()} == {
         name: interval for name, (_, interval) in _WATCHES.items()
     }
@@ -290,7 +292,8 @@ def test_watches_are_the_channels_own_passes_on_their_own_clocks() -> None:
 @pytest.mark.parametrize("missing", list(_WATCHES))
 def test_a_watch_exists_only_where_the_boundary_has_its_notifier(missing: str) -> None:
     channel = TelegramChannel(_boundary([], without=(_WATCHES[missing][0],)), SECRETS)
-    assert [watch.name for watch in channel.watches()] == [n for n in _WATCHES if n != missing]
+    names = [watch.name for watch in channel.watches() if watch.name != "waiting page"]
+    assert names == [n for n in _WATCHES if n != missing]
 
 
 def test_deliver_hands_the_activities_to_the_activity_notifier() -> None:
