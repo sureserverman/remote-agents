@@ -5,9 +5,10 @@ the Grok migration plan). A parent turn starts with `UserPromptSubmit` and ends 
 `reason: end_turn` and that turn's `promptId`. An idle quit is `Stop` with `reason: shutdown`
 and no `promptId`. An interrupt and a rejected permission are `StopCancelled`. A child agent
 ends with `SubagentStop`. A card that waits for the owner is a `Notification` of the type
-`permission_prompt`: a tool's permission, and by Grok's document a plan or a diff to approve. The
-other types say that a turn ended, which `Stop` already does. Each pane runs its own Grok process,
-and its hook inherits that pane's environment, so the session comes from the variable.
+`permission_prompt`: a tool's permission (`docs/acceptance-2026-12-21-grok-needs-input.md`), and by
+Grok's document a plan or a diff to approve. The other types say that a turn ended, which `Stop`
+already does. Each pane runs its own Grok process, and its hook inherits that pane's environment,
+so the session comes from the variable.
 
 A nested `grok` that a tool starts in the pane inherits that variable, and its `Stop` looks like
 its parent's. So a completion counts only from the session's conversation, which `SessionStart`
