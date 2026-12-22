@@ -329,7 +329,8 @@ async def test_a_row_nobody_resolves_names_the_agent_that_did_not_answer(
     assert [unpadded(line[0].text) for line in reply["reply_markup"].inline_keyboard] == ways
 
 
-async def test_a_project_that_cannot_be_read_says_so_and_offers_projects() -> None:
+@pytest.mark.parametrize("action", ["projects.show", "launch.project"])
+async def test_a_project_that_cannot_be_read_says_so_and_offers_projects(action: str) -> None:
     bot = _bot()
 
     async def locked():
@@ -338,7 +339,7 @@ async def test_a_project_that_cannot_be_read_says_so_and_offers_projects() -> No
     chat = await _open(bot)
     bot.backend.sessions.list_sessions = locked
     anchor = bot.view.anchor()
-    token = bot.callbacks.create("projects.show", "p-demo", OWNER, CHAT, anchor)
+    token = bot.callbacks.create(action, "p-demo", OWNER, CHAT, anchor)
     await bot.callback(chat.press(token, on=anchor), None)
 
     assert _text(chat, bot) == "That project could not be read."

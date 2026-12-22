@@ -178,7 +178,8 @@ run `remote-agents upgrade --version v0.80.0` first, following that tag's own ru
 service start once.
 
 **Rolling back from 0.90.0 or later while the bot waits for a project name:** 0.89.0 does not know
-that step and leaves the next typed word unanswered. Press Cancel, Back or any keyboard button.
+that step and leaves every typed word unanswered. Press **Cancel** under the question, or type
+`back`. A keyboard button only sets the step aside; press **Cancel input** after it.
 
 `remote-agents upgrade` does all of this in one command (`--version vX.Y.Z` to name a tag). By
 hand: re-run the bootstrap at a newer tag, then re-run onboarding, which re-registers the daemon
