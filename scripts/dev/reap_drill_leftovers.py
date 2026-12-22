@@ -17,8 +17,9 @@ server, and what runs under one of those. A process whose control group cannot b
 listed, so a host without them lists sockets alone; nor is a server whose environment cannot.
 
 A shared OpenCode server that a drill's own service started is in such a control group too, so
-it is not listed: `ss` and its `HOME` find that one. Nor is any `codex app-server` or `opencode
-serve` by the drill it was started from alone: the owner's sessions may share it since.
+it is not listed: `ss` and its `HOME` find that one. Nor is a process that accepts connections, by
+the drill it was started from alone: a key agent or an app server is started by whoever needs it
+first, and the owner's sessions may share it since.
 
 Standard library only. What is stopped is chosen by pid from `/proc`, never by `pkill`.
 """
@@ -44,7 +45,6 @@ _PROTECTED_SOCKETS = frozenset({"remote-agents", "default"})
 _PROTECTED_GROUP = re.compile(r"/(remote-agents\.service|ra-opencode-shared-[^/]*)(/|$)")
 _DRILL_SOCKET = re.compile(r"ra-drill-(\d+)-")
 _DRILL_VARIABLE = "RA_DRILL_SOCKET"
-_SHARED_SERVERS = frozenset({"app-server", "serve"})
 _TMUX_SERVER = "tmux: server"
 _SOCKET_AGE_SECONDS = 60
 _STOP_SECONDS = 5.0
@@ -72,6 +72,8 @@ class Process:
     """What a tmux server listens on."""
     namespace: int = 0
     """The pid namespace its own pids are counted in, or 0 when that could not be read."""
+    serves: bool = False
+    """Whether it accepts connections, or that could not be told."""
 
 
 @dataclass(frozen=True)
@@ -94,9 +96,12 @@ def stray_processes(table: Mapping[int, Process]) -> list[Leftover]:
         if why:
             found[process.pid] = why
     for process in table.values():
-        above = next((up.pid for up in _ancestors(process, table) if up.pid in found), None)
-        if above is not None and not _protected(process, table):
-            found.setdefault(process.pid, f"runs under {above}")
+        above = next((up for up in _ancestors(process, table) if up.pid in found), None)
+        if above is None or _protected(process, table):
+            continue
+        if above.name != _TMUX_SERVER and _is_served(process, above, table):
+            continue
+        found.setdefault(process.pid, f"runs under {above.pid}")
     return [Leftover(pid, why) for pid, why in found.items()]
 
 
@@ -106,6 +111,16 @@ def _ancestors(process: Process, table: Mapping[int, Process]) -> Iterator[Proce
         seen.add(above.pid)
         yield above
         process = above
+
+
+def _is_served(process: Process, above: Process, table: Mapping[int, Process]) -> bool:
+    """Whether it, or what it runs in below `above`, accepts connections."""
+    for each in (process, *_ancestors(process, table)):
+        if each.pid == above.pid:
+            return False
+        if each.serves:
+            return True
+    return False
 
 
 def _protected(process: Process, table: Mapping[int, Process]) -> bool:
@@ -133,11 +148,7 @@ def _stray_server(process: Process, table: Mapping[int, Process]) -> str | None:
 
 def _stray_orphan(process: Process, table: Mapping[int, Process]) -> str | None:
     """What outlived the server it ran beside or in. A tmux server is judged by its name alone."""
-    if (
-        process.name == _TMUX_SERVER
-        or not _is_orphan(process, table)
-        or _SHARED_SERVERS.intersection(process.arguments[1:])
-    ):
+    if process.name == _TMUX_SERVER or not _is_orphan(process, table) or process.serves:
         return None
     environment = process.environment or {}
     if drill := _DRILL_SOCKET.match(environment.get(_DRILL_VARIABLE, "")):
@@ -184,17 +195,21 @@ def _stray_opencode(process: Process, table: Mapping[int, Process]) -> str | Non
 def read_processes(proc: Path = Path("/proc")) -> dict[int, Process]:
     if not proc.is_dir():
         return {}
-    paths = _listening_paths(proc)
+    paths, ports = _listening_paths(proc), _listening_ports(proc)
     pids = [int(entry.name) for entry in proc.iterdir() if entry.name.isdigit()]
     return {
         pid: process
         for pid in pids
-        if (process := read_process(pid, proc, paths=paths)) is not None
+        if (process := read_process(pid, proc, paths=paths, ports=ports)) is not None
     }
 
 
 def read_process(
-    pid: int, proc: Path = Path("/proc"), *, paths: Mapping[str, Path] | None = None
+    pid: int,
+    proc: Path = Path("/proc"),
+    *,
+    paths: Mapping[str, Path] | None = None,
+    ports: frozenset[str] = frozenset(),
 ) -> Process | None:
     """One process, or None when it is gone, only waits to be collected, or is another user's.
 
@@ -210,6 +225,8 @@ def read_process(
     if fields[0] in "ZX":
         return None
     name = head.partition("(")[2]
+    paths = paths or {}
+    sockets = _sockets(folder / "fd")
     return Process(
         pid=pid,
         name=name,
@@ -219,8 +236,11 @@ def read_process(
         folder=_link(folder / "cwd"),
         group=_group(folder / "cgroup"),
         arguments=tuple(argument for argument in arguments if argument) or ("",),
-        socket=_socket_of(folder / "fd", paths or {}) if name == _TMUX_SERVER else None,
+        socket=next((paths[each] for each in sockets or () if each in paths), None)
+        if name == _TMUX_SERVER
+        else None,
         namespace=_namespace(folder / "ns" / "pid"),
+        serves=sockets is None or any(each in paths or each in ports for each in sockets),
     )
 
 
@@ -265,13 +285,26 @@ def _listening_paths(proc: Path) -> dict[str, Path]:
     return {row[6]: Path(row[7]) for row in rows if len(row) == 8 and row[3] == accepting}
 
 
-def _socket_of(descriptors: Path, paths: Mapping[str, Path]) -> Path | None:
+def _listening_ports(proc: Path) -> frozenset[str]:
+    """The inode of each TCP socket on the host that accepts connections."""
+    found: set[str] = set()
+    for name in ("tcp", "tcp6"):
+        try:
+            lines = (proc / "net" / name).read_text(errors="replace").splitlines()[1:]
+        except OSError:
+            continue
+        rows = (line.split() for line in lines)
+        found.update(row[9] for row in rows if len(row) > 9 and row[3] == "0A")
+    return frozenset(found)
+
+
+def _sockets(descriptors: Path) -> list[str] | None:
+    """The inode of each socket it holds, or None when that could not be read."""
     try:
         targets = [_link(entry) for entry in descriptors.iterdir()]
     except OSError:
         return None
-    inodes = (target[8:-1] for target in targets if target.startswith("socket:["))
-    return next((paths[inode] for inode in inodes if inode in paths), None)
+    return [target[8:-1] for target in targets if target.startswith("socket:[")]
 
 
 def socket_folder() -> Path:

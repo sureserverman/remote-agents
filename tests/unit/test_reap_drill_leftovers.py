@@ -258,15 +258,25 @@ def test_a_server_opened_from_a_drill_under_another_name_is_not_nor_what_runs_in
     assert _pids(server, _process(501, "claude", parent=500, environment=_DRILL)) == set()
 
 
-@pytest.mark.parametrize(
-    "arguments",
-    [("/usr/bin/codex", "app-server", "--listen", "unix://"), ("/bin/opencode", "serve")],
-)
-def test_a_server_agents_share_is_not_whoever_started_it(arguments) -> None:
-    shared = _process(500, "node", environment={"HOME": "/home/owner"} | _DRILL,
-                      arguments=arguments)  # fmt: skip
+def test_what_accepts_connections_may_be_shared_since_whoever_started_it() -> None:
+    """A key agent, a Codex app server: the owner's sessions use the one that is there."""
+    marked = {"HOME": "/home/owner"} | _DRILL
+    shared = _process(500, "gpg-agent", environment=marked, serves=True)
+    worker = _process(501, "node", parent=500, environment=marked)
+    assert _pids(shared, worker) == set()
 
-    assert _pids(shared) == set()
+    left = _process(400 + 90, "bash", environment=marked)
+    held = _process(500, "codex", parent=490, environment=marked, serves=True)
+    assert _pids(left, held, worker) == {490}, "nor under what is a leftover itself"
+
+    bot = _process(500, "python", environment=marked, arguments=("remote-agents", "serve"))
+    assert _pids(bot) == {500}, "a drill's own bot, which accepts none"
+
+
+def test_what_serves_inside_a_leftover_server_goes_with_it() -> None:
+    server = _server(500, "ra-drill-400-limits", serves=True)
+
+    assert _pids(server, _process(501, "opencode", parent=500, serves=True)) == {500, 501}
 
 
 def test_a_drill_inside_a_sandbox_is_never_called_gone() -> None:
@@ -389,7 +399,26 @@ def test_the_table_is_read_by_pid_and_keeps_what_it_could_not_read(tmp_path: Pat
     assert table[7].environment == {"HOME": "/tmp/x", "A": "b=c"}
     assert table[7].socket == Path("/tmp/tmux-1/a name"), "the one it listens on"
     assert table[8].environment is None and table[8].socket is None
+    assert table[7].serves and not table[8].serves
     assert reap._listening_paths(tmp_path) == {"701": Path("/tmp/tmux-1/a name")}
+
+
+def test_whether_a_process_accepts_connections_is_read_for_tcp_too(tmp_path: Path) -> None:
+    for pid in (7, 8, 9):
+        _fake_proc(tmp_path, pid, environment=b"")
+    (tmp_path / "net").mkdir()
+    row = "  0: 0100007F:1F90 00000000:0000 {} 00000000:00000000 00:00000000 00000000 1000 0 {} 1\n"
+    (tmp_path / "net" / "tcp6").write_text("  sl ...\n" + row.format("0A", 701))
+    (tmp_path / "net" / "tcp").write_text("  sl ...\n" + row.format("01", 801))
+    for entry in (tmp_path / "9" / "fd").iterdir():
+        entry.unlink()
+    (tmp_path / "9" / "fd").rmdir()
+
+    table = reap.read_processes(tmp_path)
+
+    assert table[7].serves
+    assert not table[8].serves, "a connection it made is not one it accepts"
+    assert table[9].serves, "what cannot be read is not called unshared"
 
 
 def test_an_unreadable_control_group_keeps_the_process_in_the_table(tmp_path: Path) -> None:

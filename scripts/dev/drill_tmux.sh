@@ -25,8 +25,8 @@ fi
 shift
 unset TMUX TMUX_PANE REMOTE_AGENTS_SESSION_ID
 
-export RA_DRILL_SOCKET="ra-drill-$$-$name"
-socket_path="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$RA_DRILL_SOCKET"
+socket="ra-drill-$$-$name"
+socket_path="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$socket"
 command_pid=
 
 # Asked first and then made to: a command still running could open the server again. Five seconds
@@ -44,12 +44,17 @@ end_process() {
 # The server ends by its pid: the tmux command for it is one no file here may hold
 # (tests/security/check_surface.py).
 remove_server() {
-  local server program programs
-  programs=$(tmux -L "$RA_DRILL_SOCKET" list-panes -a -F '#{pane_pid}' 2>/dev/null)
-  server=$(tmux -L "$RA_DRILL_SOCKET" display-message -p '#{pid}' 2>/dev/null)
+  local server program programs ending=()
+  # A dead pane kept on screen still names its old pid, which may be another program's by now.
+  programs=$(tmux -L "$socket" list-panes -a -F '#{?pane_dead,,#{pane_pid}}' 2>/dev/null)
+  server=$(tmux -L "$socket" display-message -p '#{pid}' 2>/dev/null)
   [[ $server =~ ^[1-9][0-9]*$ ]] && end_process "$server"
   # The closing tells each of them to end, which a program may ignore.
-  for program in $programs; do end_process "$program"; done
+  for program in $programs; do
+    end_process "$program" &
+    ending+=($!)
+  done
+  for program in ${ending[@]+"${ending[@]}"}; do wait "$program"; done
   rm -f -- "$socket_path"
 }
 
@@ -66,7 +71,7 @@ watch_script() {
 }
 own_session=$(command -v setsid || true)
 exec 9> >(
-  export socket_path
+  export socket socket_path
   export -f watch_script end_process remove_server
   exec ${own_session:+"$own_session"} bash -c watch_script >/dev/null 2>&1
 )
@@ -82,7 +87,10 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-tmux -L "$RA_DRILL_SOCKET" -f /dev/null new-session -d -s drill -x 200 -y 50 9>&- || exit 1
+# Not before the watcher has started: with this in its environment the reaper would take it, at
+# work after a kill, for something the drill left.
+export RA_DRILL_SOCKET=$socket
+tmux -L "$socket" -f /dev/null new-session -d -s drill -x 200 -y 50 9>&- || exit 1
 # A background command starts deaf to an interrupt, with everything below it, unless told not to.
 (trap - INT QUIT; exec "$@") <&0 9>&- &
 command_pid=$!
