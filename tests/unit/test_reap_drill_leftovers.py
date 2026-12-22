@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from owned_sockets import OWNER_VARIABLE, PREFIX, Owner, namespace
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "dev" / "reap_drill_leftovers.py"
 _spec = importlib.util.spec_from_file_location("reap_drill_leftovers", _SCRIPT)
@@ -31,7 +32,7 @@ SYSTEMD = 2
 
 def _process(pid: int, name: str = "sleep", **facts) -> Process:
     facts.setdefault("parent", SYSTEMD)
-    facts.setdefault("started", float(pid))
+    facts.setdefault("started", pid)
     facts.setdefault("environment", {"HOME": "/home/owner"})
     facts.setdefault("folder", "/home/owner")
     facts.setdefault("group", PANE)
@@ -50,7 +51,7 @@ _HOST = (
 
 
 def _owned_by(pid: int) -> dict[str, str]:
-    return {"HOME": "/home/owner", "REMOTE_AGENTS_TEST_SOCKET_OWNER": str(pid)}
+    return {"HOME": "/home/owner", OWNER_VARIABLE: str(Owner(pid, pid, namespace()))}
 
 
 def _pids(*processes: Process) -> set[int]:
@@ -71,8 +72,22 @@ def test_a_test_server_whose_run_is_alive_is_not() -> None:
     assert _pids(run, _server(500, "remote-agents-test-1", environment=_owned_by(400))) == set()
 
 
+def test_the_owner_in_a_servers_name_counts_as_the_one_it_inherited_does() -> None:
+    named = _server(500, f"{PREFIX}{Owner(400, 400, namespace())}-fkey-1234abcd")
+
+    assert _pids(named) == {500}
+    assert _pids(named, _process(400, "python")) == set()
+
+
+def test_a_run_in_another_pid_namespace_is_never_called_gone() -> None:
+    """Codex runs the suite in a sandbox that shares /tmp: from here its pid means nothing."""
+    sandboxed = {"HOME": "/home/owner", OWNER_VARIABLE: str(Owner(400, 400, namespace() + 1))}
+
+    assert _pids(_server(500, "remote-agents-test-1", environment=sandboxed)) == set()
+
+
 def test_a_pid_given_to_somebody_else_since_is_not_the_run() -> None:
-    reused = _process(400, "firefox", started=9000.0)
+    reused = _process(400, "firefox", started=9000)
 
     assert _pids(reused, _server(500, "remote-agents-test-1", environment=_owned_by(400))) == {500}
 
@@ -327,7 +342,7 @@ def test_a_process_that_changed_hands_is_not_signalled(monkeypatch: pytest.Monke
     """The pid is read again at the moment of the signal."""
     sent: list[int] = []
     monkeypatch.setattr(reap.os, "kill", lambda pid, _signal: sent.append(pid))
-    monkeypatch.setattr(reap, "read_process", lambda pid: _process(pid, "firefox", started=9.0))
+    monkeypatch.setattr(reap, "read_process", lambda pid: _process(pid, "firefox", started=9))
 
     assert reap.end(_server(500, "remote-agents-test-1")) is True
     assert sent == []

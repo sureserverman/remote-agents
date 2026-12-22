@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import socket as unix_socket
 import subprocess
@@ -10,16 +11,18 @@ import time
 from pathlib import Path
 
 import live_network_gate
+import owned_sockets
 import pytest
 from codex_home import reap_abandoned_homes
 
-_TEST_SOCKET_PREFIX = "remote-agents-test-"
+#: The servers a test may start: its own, and the screen check's, which the product names.
+_SERVER_PREFIXES = (owned_sockets.PREFIX, "ra-screen-check-")
 
 #: Set by the one session that owns the test sockets, and inherited by everything it starts.
 #: A session that finds it set -- a pytest a test runs in a child -- neither reaps nor tears
 #: down: its finish used to kill every test server a sibling xdist worker had started while
 #: it ran, which was BL-100 (`tests/contract/test_nested_pytest_spares_sibling_servers.py`).
-_SOCKET_OWNER_VARIABLE = "REMOTE_AGENTS_TEST_SOCKET_OWNER"
+_SOCKET_OWNER_VARIABLE = owned_sockets.OWNER_VARIABLE
 
 
 def _socket_directory() -> Path:
@@ -31,7 +34,39 @@ def _test_sockets() -> set[Path]:
     directory = _socket_directory()
     if not directory.is_dir():
         return set()
-    return {path for path in directory.glob(f"{_TEST_SOCKET_PREFIX}*") if path.is_socket()}
+    return {
+        path
+        for path in directory.iterdir()
+        if path.name.startswith(_SERVER_PREFIXES) and path.is_socket()
+    }
+
+
+def _owner(path: Path) -> owned_sockets.Owner | None:
+    """Whose server this is: by its name, or else by asking it."""
+    if (named := owned_sockets.owner_of(path.name)) is not None:
+        return named
+    said = _tmux(path, "show-environment", "-g", _SOCKET_OWNER_VARIABLE)
+    return owned_sockets.owner_of(path.name, said.strip().partition("=")[2])
+
+
+def _tmux(path: Path, *command: str) -> str:
+    """What the server answers, or nothing: a hung or dead one must not stop the run."""
+    try:
+        return subprocess.run(
+            ["tmux", "-L", path.name, *command],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def _end_server(path: Path) -> None:
+    _tmux(path, "kill-server")
+    with contextlib.suppress(OSError):
+        path.unlink(missing_ok=True)
 
 
 def _reap_abandoned_socket(path: Path) -> None:
@@ -53,29 +88,28 @@ def _reap_abandoned_socket(path: Path) -> None:
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:
-    """Reap abandoned sockets and snapshot those belonging to other runs.
+    """Claim the test sockets, and clear what earlier runs left.
 
-    Session finish handles owned servers. Only stale sockets with no listener are
-    eligible at startup, including after a crash. A tmux server can be between
-    sessions, so a failed has-session query cannot establish that it is dead.
+    A server whose owning run is gone is ended: a killed run reaches no session finish, and its
+    servers used to stay until somebody stopped them by hand. A server that names no owner, or
+    whose owner cannot be told from here, is left alone. A socket no server answers on goes too.
 
-    The prefix is the whole guard on blast radius: `remote-agents-test-` cannot match the bare
-    `remote-agents` socket the operator's own server uses, because that name has no such prefix.
+    The prefixes are the guard on blast radius: neither can match the bare `remote-agents`
+    socket the operator's own server uses.
 
     **Only the owning session does either half.** An xdist worker, or a pytest a test runs in a
     child, inherits `_SOCKET_OWNER_VARIABLE` from the session that owns the sockets and leaves
-    them to it. Without that, a child's `before` was taken mid-run, so its finish killed every
-    test server a sibling worker had started since -- whichever real-tmux test was mid-flight
-    lost its server, in any file (BL-100). Its start could also unlink a socket whose server was
-    still coming up and did not yet answer `has-session`.
+    them to it (BL-100). Its start could also unlink a socket whose server was still coming up
+    and did not yet answer `has-session`.
     """
     if hasattr(session.config, "workerinput") or os.environ.get(_SOCKET_OWNER_VARIABLE):
         return
-    os.environ[_SOCKET_OWNER_VARIABLE] = str(os.getpid())
+    os.environ[_SOCKET_OWNER_VARIABLE] = str(owned_sockets.this_process())
     session.config._remote_agents_owns_sockets = True
     for socket in _test_sockets():
         _reap_abandoned_socket(socket)
-    session.config._remote_agents_sockets_before = _test_sockets()
+        if socket.exists() and (owner := _owner(socket)) and owned_sockets.is_gone(owner):
+            _end_server(socket)
     # A Codex drill killed before its own `finally` leaves its home and its logged-in daemon
     # (BL-133). Reaped here, so once per run: workers and child pytests returned above.
     # `reap_abandoned_homes` spares a home whose recorded owner is alive. A failure here must not
@@ -87,44 +121,21 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    """Tear down the dedicated tmux servers this run started.
+    """Tear down the dedicated tmux servers this run started, and their socket files.
 
-    Every generated socket names a real server, and a test that ends without killing one
-    leaves it and its socket behind for good: thousands accumulated in /tmp before this
-    existed. A candidate must be absent at session start and its server must attest this
-    pytest's inherited owner marker. A concurrent run's later server is left alone too;
-    a name prefix and creation time cannot establish ownership.
+    tmux never removes its socket, so a test that ends its own server still leaves the file:
+    thousands accumulated in /tmp before this existed. Only what names this run as its owner is
+    touched; a concurrent run's server is left alone, whenever it was started.
 
-    **Not from an xdist worker.** A worker's `before` is taken when *it* starts, so a server a
-    sibling worker created since then looks like this run's, and a worker that finishes first
-    would kill one still in use. The controller starts before every worker and finishes after
-    all of them, so its `before` is the true one; it, or a plain run, does the teardown.
+    **Not from an xdist worker, nor a child pytest.** Those inherit this run's ownership, so
+    whichever finished first would end servers the others are still using.
     """
     if not getattr(session.config, "_remote_agents_owns_sockets", False):
-        # A worker, or a child pytest: the owning session tears down (`pytest_sessionstart`).
         return
-    before = getattr(session.config, "_remote_agents_sockets_before", set())
-    for socket in _test_sockets() - before:
-        # An independent run may have started a server after our snapshot too. The
-        # server inherits its creating pytest's owner marker; age alone proves nothing.
-        try:
-            owner = subprocess.run(
-                ["tmux", "-L", socket.name, "show-environment", "-g", _SOCKET_OWNER_VARIABLE],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=10,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            continue  # Unreadable ownership never authorizes teardown.
-        if owner.returncode or owner.stdout.strip() != f"{_SOCKET_OWNER_VARIABLE}={os.getpid()}":
-            continue
-        subprocess.run(
-            ["tmux", "-L", socket.name, "kill-server"],
-            capture_output=True,
-            check=False,
-        )
-        socket.unlink(missing_ok=True)
+    mine = owned_sockets.this_process()
+    for socket in _test_sockets():
+        if _owner(socket) == mine:
+            _end_server(socket)
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

@@ -12,8 +12,8 @@ a tmux socket nobody listens on.
 **A tmux server that names no owner is never listed**, however old or idle it looks: it may be
 the owner's, with its terminal closed. Never listed either: the sockets `remote-agents` and
 `default`, anything in the control group of `remote-agents.service` or of a shared OpenCode
-server, and what runs under one of those. A process whose control group or environment cannot
-be read is not listed, so a host without them lists sockets alone.
+server, and what runs under one of those. A process whose control group cannot be read is not
+listed, so a host without them lists sockets alone; nor is a server whose environment cannot.
 
 A shared OpenCode server that a drill's own service started is in such a control group too, so
 it is not listed: `ss` and its `HOME` find that one.
@@ -35,8 +35,8 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-OWNER_VARIABLE = "REMOTE_AGENTS_TEST_SOCKET_OWNER"
-"""The pid of the test run a server belongs to, inherited by every server the run starts."""
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "support"))
+from owned_sockets import OWNER_VARIABLE, is_gone, owner_of  # noqa: E402
 
 _PROTECTED_SOCKETS = frozenset({"remote-agents", "default"})
 _PROTECTED_GROUP = re.compile(r"/(remote-agents\.service|ra-opencode-shared-[^/]*)(/|$)")
@@ -57,7 +57,7 @@ class Process:
     pid: int
     name: str
     parent: int
-    started: float
+    started: int
     """In the kernel's own ticks since boot: only ever compared with another one."""
     environment: Mapping[str, str] | None
     folder: str
@@ -114,11 +114,14 @@ def _stray_server(process: Process, table: Mapping[int, Process]) -> str | None:
     if process.name != _TMUX_SERVER or process.socket is None:
         return None
     name = process.socket.name
-    drill = _DRILL_SOCKET.match(name)
-    owner = drill.group(1) if drill else (process.environment or {}).get(OWNER_VARIABLE, "")
-    if not owner.isdigit() or _alive(int(owner), process, table):
+    if drill := _DRILL_SOCKET.match(name):
+        pid, gone = int(drill[1]), not _alive(int(drill[1]), process, table)
+    elif owner := owner_of(name, (process.environment or {}).get(OWNER_VARIABLE, "")):
+        started = {pid: each.started for pid, each in table.items()}
+        pid, gone = owner.pid, is_gone(owner, started.get)
+    else:
         return None
-    return f"tmux server {name}: its owner {owner} is gone"
+    return f"tmux server {name}: its owner {pid} is gone" if gone else None
 
 
 def _alive(owner: int, server: Process, table: Mapping[int, Process]) -> bool:
@@ -172,7 +175,7 @@ def read_process(
         pid=pid,
         name=name,
         parent=int(fields[1]),
-        started=float(fields[19]),
+        started=int(fields[19]),
         environment=_environment(folder / "environ"),
         folder=_link(folder / "cwd"),
         group=_group(folder / "cgroup"),
@@ -245,15 +248,13 @@ def _nobody_listens(path: Path, now: float) -> bool:
         found = path.lstat()
     except OSError:
         return False
-    return (
-        stat.S_ISSOCK(found.st_mode)
-        and now - found.st_mtime >= _SOCKET_AGE_SECONDS
-        and _refuses(path)
-    )
+    return now - found.st_mtime >= _SOCKET_AGE_SECONDS and _refuses(path)
 
 
 def _refuses(path: Path) -> bool:
     try:
+        if not stat.S_ISSOCK(path.lstat().st_mode):
+            return False
         with socket.socket(socket.AF_UNIX) as probe:
             probe.setblocking(False)
             probe.connect(os.fspath(path))
