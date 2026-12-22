@@ -698,10 +698,10 @@ def _run_surface(
     terminal's handle exists only inside a single store operation. The README states the
     reworded guarantee.
 
-    Three pane processes start together and each runs this. They serialize on SQLite's write
-    lock under the busy timeout `open_domain_database` sets, and a migration already applied is a
-    version read — so the concurrency is the two-writer story the bot and the surface already
-    told, at one more writer.
+    Three pane processes start together and each runs this. They take turns on the set-up lock
+    (`store_setup_lock`), and a migration already applied is a version read — so the
+    concurrency is the two-writer story the bot and the surface already told, at one more
+    writer.
     """
     from remote_agents.adapters.tui.attach import attach_to
 

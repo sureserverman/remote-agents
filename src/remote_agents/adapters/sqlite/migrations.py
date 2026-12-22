@@ -815,7 +815,9 @@ def current_version(connection: sqlite3.Connection) -> int:
     ).fetchone()
     if not exists:
         return 0
-    return int(connection.execute("SELECT version FROM schema_version").fetchone()[0])
+    row = connection.execute("SELECT version FROM schema_version").fetchone()
+    # The table is committed before its one row, so a setup stopped between them has none.
+    return 0 if row is None else int(row[0])
 
 
 def apply_migrations(

@@ -1473,31 +1473,11 @@ rather than folded into a blanket confirmation.
 
 ## Agent activity notifications
 
-> **Upgrading an existing host: edit the config before you upgrade.** Since 0.48.0 onboarding
-> checks the config against the new version before it touches the daemon, and refuses (exit 1)
-> leaving the old service running; before that, the new service's start refused it.
-> This feature added `activity_poll_seconds` to `[limits]`, and `config.py` validates that table
-> against an *exact* key set — unknown keys **and** missing ones are refused. So a config written
-> before this release makes the new service exit 1 on startup, and `Restart=on-failure` turns that
-> into a crash-loop:
->
-> ```text
-> remote_agents.config.ConfigError: limits has unknown or missing keys:
-> ['activity_poll_seconds']
-> ```
->
-> Add it to `~/.config/remote-agents/config.toml` under `[limits]` first — the shipped default is
-> in `config/remote-agents.example.toml`:
->
-> ```toml
-> activity_poll_seconds = 30
-> ```
->
-> It is deliberately required rather than defaulted, which is the same rule that rejects a typo'd
-> key: this file is small, exact and hand-edited, and a silently defaulted knob is one the owner
-> never learns they have. The cost is this upgrade step, and the error names the key.
-> Found by the acceptance run on 2026-08-11 rather than by any test, because every test builds its
-> own config and so can never be out of date with the code.
+> **`activity_poll_seconds` under `[limits]` is required, not defaulted.** `config.py` checks that
+> table against an exact key set, and refuses unknown keys and missing ones. It is the same rule
+> that rejects a typo'd key: this file is small, exact and hand-edited, and a silently defaulted
+> knob is one the owner never learns they have. The shipped value is in
+> `config/remote-agents.example.toml`, and the error names the key.
 >
 > **`activity_quiet_polls` is retired and needs no action.** It was required alongside
 > `activity_poll_seconds` until 2026-08-30, when the pane-digest watch it paced was removed. A
@@ -1532,9 +1512,8 @@ rather than folded into a blanket confirmation.
 > not exist, and the refusal of a file carrying a token or secret all land there too — as does a
 > file that is not valid UTF-8. Most name the setting at fault; the token refusal deliberately
 > names nothing, and reads only `TOML must not contain tokens or secrets`. `healthy` is `false`
-> for any of them. Naming the keys is the point: the fix above
-> is four lines of TOML, and a report that said only "the config is wrong" would send you back
-> here to work out which four.
+> for any of them. Naming the keys is the point: a report that said only "the config is wrong"
+> would send you back here to work out which one.
 
 The service sends unprompted messages when a managed agent stops working, one message per
 session per delivery pass, beside the live view rather than inside it. Two sources feed them and
@@ -2651,15 +2630,7 @@ remote-agents console close
 remote-agents
 ```
 
-From inside a console already running this version, `F10` is the same two seconds of work. Note
-the one-time asymmetry on the deploy that *ships* this: the panes in front of you are still the
-old build, so that console is closed from a shell holding the new binary rather than by pressing
-the key.
-
-On a host upgrading from the tab-model console the same commands apply, and the reason to run
-them is stronger: a left pane still running the combined dashboard, possibly with old linked
-windows attached, is *adopted* as the projects slot rather than rebuilt, because the composer
-cannot tell a surface it made from one an older version made.
+From inside the console, `F10` is the same two seconds of work.
 
 Managed sessions do not live in that session and survive it.
 

@@ -89,7 +89,11 @@ def test_a_stale_phrase_split_by_a_line_wrap_is_still_found() -> None:
 #: The oldest version an upgrade starts from and a rollback goes to (DEC-185).
 _FLOOR = 80
 
-_ROLLBACK = re.compile(r"roll(?:ing|s|ed)?[ -]?back\b[^0-9]{0,80}\b0\.(\d+)\.\d+", re.IGNORECASE)
+_ROLLBACK = re.compile(
+    r"roll(?:ing|s|ed)?[ -]?back\b[^0-9]{0,80}\b0\.(\d+)\.\d+"
+    r"(?:[^0-9]{1,20}\b0\.(\d+)\.\d+)?",
+    re.IGNORECASE,
+)
 _FROM = re.compile(
     r"upgrading from 0\.(\d+)\.\d+|before you run `upgrade` to 0\.(\d+)\.\d+", re.IGNORECASE
 )
@@ -101,7 +105,9 @@ def _below_the_floor(text: str) -> list[str]:
     joined = " ".join(re.sub(r"^\s*(?:>\s*)?", "", line).strip() for line in text.splitlines())
     versions = [match for pattern in (_ROLLBACK, _FROM) for match in pattern.finditer(joined)]
     return [
-        match.group(0) for match in versions if int(next(filter(None, match.groups()))) < _FLOOR
+        match.group(0)
+        for match in versions
+        if min(int(minor) for minor in match.groups() if minor) < _FLOOR
     ] + [match.group(0) for match in _PAST_THE_FLOOR.finditer(joined)]
 
 
@@ -125,6 +131,7 @@ def test_a_rollback_below_the_floor_is_found_however_it_is_worded() -> None:
         "- **Rollback.** A build from before 0.58.0 never reads it",
         "Going\nbelow 0.80.0 from 0.81.0, remove the plugin first",
         "### Upgrading from 0.41.0: what each old key became",
+        "Rolling back 0.81.0 to\n0.48.0: restart the service by hand",
     ):
         assert _below_the_floor(passage), passage
     assert _below_the_floor("**Rolling back below 0.84.0:** finish the sessions") == []

@@ -177,6 +177,20 @@ def test_a_first_setup_that_stops_partway_is_set_up_by_the_next_start(
     assert _version(paths.database_path) == _HEAD
 
 
+def test_a_first_setup_stopped_before_its_first_version_is_set_up_by_the_next_start(
+    paths: ProductionPaths,
+) -> None:
+    """The version table is committed before its one row, so a stop can leave it with none."""
+    connection = sqlite3.connect(paths.database_path)
+    connection.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
+    connection.commit()
+    connection.close()
+
+    bootstrap._open_domain_store(paths, include_unit_directory=False).close()
+
+    assert _version(paths.database_path) == _HEAD
+
+
 def test_the_floor_is_the_domain_stores_alone(tmp_path: Path) -> None:
     """The UI store counts its own versions from 1, so the same numbers mean nothing there."""
     path = ui_database_path(tmp_path / "sessions.sqlite3")

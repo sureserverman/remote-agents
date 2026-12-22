@@ -700,8 +700,7 @@ you are on shows without leaving it, F7 adds a project, F10 quits — inside a c
 closing the console rather than this one pane, which is what the bar (or, in `remote-agents tui`,
 the footer) says — and F1 opens
 a panel naming every key. Sessions and Resume have no key of their own: they are entries in the command
-palette, which `:` and `Ctrl+P` both open. The whole row is *The function-key row* above, with
-what each of 0.41.0's keys became beneath it.
+palette, which `:` and `Ctrl+P` both open. The whole row is *The function-key row* above.
 
 The footer, F1's panel and the palette list only the keys that do something where you are, and
 they are one answer rather than three: each asks the position the same question. Refresh
