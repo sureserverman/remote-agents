@@ -512,7 +512,9 @@ Projects in its second, and Settings in its third. The current
 screen carries the actions for the selected record. If the keyboard is hidden, use
 the command menu or open `/limits` directly.
 
-Limits lists banked resets by provider, type and local expiry. The available total can
+Limits lists banked resets by provider, type and local expiry. Claude's read
+`banked resets unavailable` (measured 2026-12-22): Anthropic withholds them from this service, which
+does not call itself Claude Code. Up to 0.90.0 this read `No banked resets`, which was wrong. The available total can
 exceed the number with reported expiry details. While entering text, tap Limits to
 inspect the account, then **Return to input** to resume the same bot-side entry. Prefix
 a reserved label with `=` to send it literally, for example `=Limits`.
