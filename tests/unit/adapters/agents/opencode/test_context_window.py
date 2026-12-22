@@ -59,9 +59,11 @@ def home(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _windows(home: Path, server, clock: Clock | None = None, *, listens=True) -> ModelWindows:
+def _windows(
+    home: Path, server, clock: Clock | None = None, *, listens=True, wait=lambda _: None
+) -> ModelWindows:
     return ModelWindows(
-        home=home, transport=server, now=clock or Clock(), listens=lambda *_: listens
+        home=home, transport=server, now=clock or Clock(), listens=lambda *_: listens, wait=wait
     )
 
 
@@ -150,7 +152,78 @@ def test_an_unreadable_list_answers_the_count_alone(home: Path, server: Server) 
     context = _context(home, _windows(home, server), opencode_database(home, (100, FLASH)))
 
     assert context == ContextWindow(100)
-    assert server.paths == ["/api/model"]
+    assert set(server.paths) == {"/api/model"} and len(server.paths) <= 7
+
+
+class Filling(Server):
+    """A service that just started: OpenCode 2.6.4 lists one provider after another."""
+
+    def __init__(self, *lists: object) -> None:
+        super().__init__(document=lists[0])
+        self.lists, self.waited = list(lists), []
+
+    def wait(self, seconds: float) -> None:
+        self.waited.append(seconds)
+        if len(self.lists) > 1:
+            self.lists.pop(0)
+        self.document = self.lists[0]
+
+
+def test_a_list_still_filling_is_followed_until_it_names_the_model(home: Path) -> None:
+    """Measured after a start: 0, 31, 41 and 43 models within half a second. A first read that
+    found none, or a part without this model, left the row without its bar for minutes."""
+    server = Filling(model_list({}), model_list({PRO: 262_144}), model_list())
+    windows = _windows(home, server, wait=server.wait)
+
+    context = _context(home, windows, opencode_database(home, (100, FLASH)))
+
+    assert context == ContextWindow(100, 1_048_576)
+    assert len(server.waited) == 2 and sum(server.waited) <= 1.5
+
+
+def test_a_part_of_the_list_that_named_one_model_is_not_the_last_word_on_another(
+    home: Path,
+) -> None:
+    server = Filling(model_list({PRO: 262_144}), model_list())
+    windows = _windows(home, server, wait=server.wait)
+
+    assert windows.of(PRO) == 262_144
+    assert server.waited == [], "nothing to wait for"
+    assert windows.of(FLASH) == 1_048_576
+
+
+def test_a_model_the_full_list_lacks_is_waited_for_once(home: Path) -> None:
+    server, clock = Filling(model_list()), Clock()
+    windows = _windows(home, server, clock, wait=server.wait)
+
+    assert windows.of(("ollama-cloud", "unlisted")) is None
+    waited = list(server.waited)
+    assert waited and sum(waited) <= 1.5
+
+    assert windows.of(("ollama-cloud", "unlisted")) is None, "the same list"
+    clock.forward(300)
+    assert windows.of(("ollama-cloud", "unlisted")) is None, "asked again, and it is the same"
+    assert server.waited == waited
+
+    clock.forward(300)
+    server.lists = [model_list({FLASH: 5})]
+    server.document = server.lists[0]
+    assert windows.of(("ollama-cloud", "unlisted")) is None
+    assert len(server.waited) == 2 * len(waited), "another list may still be filling"
+
+
+def test_a_service_that_stops_answering_while_it_fills_is_not_waited_for(home: Path) -> None:
+    server = Filling(model_list({PRO: 262_144}))
+
+    def dies(seconds: float) -> None:
+        server.waited.append(seconds)
+        server.status = 0
+
+    windows = _windows(home, server, wait=dies)
+
+    assert windows.of(FLASH) is None
+    assert len(server.waited) == 1
+    assert windows.of(PRO) == 262_144, "what it gave stands"
 
 
 def test_one_malformed_row_does_not_lose_the_others(home: Path) -> None:
@@ -254,7 +327,7 @@ def test_a_list_once_given_stands_until_the_service_gives_another(home: Path) ->
         clock.forward(300)
         server.status, server.document = status, document
         assert _context(home, windows, database) == known, (status, document)
-    assert len(server.paths) == 3
+    assert len(server.paths) == 3, "a list that is known is not waited for"
 
 
 def test_a_clock_set_back_does_not_hold_an_empty_answer(home: Path) -> None:
@@ -318,8 +391,9 @@ def test_an_empty_list_is_a_server_still_starting_and_is_asked_again_soon(home: 
     server, clock = Server(document=model_list({})), Clock()
     windows, database = _windows(home, server, clock), opencode_database(home, (100, FLASH))
     assert _context(home, windows, database) == ContextWindow(100)
+    asked = len(server.paths)
     assert _context(home, windows, database) == ContextWindow(100)
-    assert len(server.paths) == 1, "not on every read either"
+    assert len(server.paths) == asked, "not on every read either"
 
     clock.forward(10)
     server.document = model_list()
