@@ -76,7 +76,7 @@ class ProfileDefinition:
     read at launch, so what varies between two launches of the same agent is a flag and not
     an identity.
 
-    Defaulted to `None` because that is the correct value for four of the five profiles --
+    Defaulted to `None` because that is the correct value for every other profile --
     but **not** a value `claude` may take: `__post_init__` requires the curated variant there,
     so a definition that simply omitted it raises rather than launching unconnected while the
     Settings row reads *on*.

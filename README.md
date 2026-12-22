@@ -609,8 +609,9 @@ an agent displayed in it at the time would go with it.
 **F11 is unbound on purpose.** It is the full-screen toggle in almost every emulator, and a
 binding of ours would be a key you lose without being able to tell which side took it.
 
-**OpenCode model selection.** F2 opens Settings in the left pane. With OpenCode focused,
-press the configured tmux prefix (usually Ctrl+B), then F2 to cycle its model.
+**An agent's own F2.** F2 opens Settings in the left pane. OpenCode and Grok Build bind F2
+themselves. With either focused, press the configured tmux prefix (usually Ctrl+B), then F2. In
+OpenCode that cycles the model.
 
 **F3 or prefix then lowercase h** hides Sessions, Limits and Feed together. Press either
 shortcut again to restore them.

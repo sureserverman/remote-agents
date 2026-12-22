@@ -48,9 +48,9 @@ from remote_agents.domain.profiles import closed_profiles
 
 @lru_cache(maxsize=1)
 def _curated_ids() -> frozenset[str]:
-    """The five closed profiles, read from the domain rather than restated here.
+    """The closed profiles, read from the domain rather than restated here.
 
-    Cached because `closed_profiles()` rebuilds five dataclasses on every construction and
+    Cached because `closed_profiles()` rebuilds the dataclasses on every construction and
     this runs in `__post_init__`. The cache has no invalidation hook, which is sound only
     while `closed_profiles` is never monkeypatched — it is not, anywhere in the suite. A test
     that ever needs to patch it must call `_curated_ids.cache_clear()`.

@@ -383,7 +383,7 @@ class HookLicence:
 
     source: ActivitySource
     """How this provider's activity is observed: by its hook alone, or by its hook plus a pane
-    title watch for asks an older build's hook did not report (`ActivitySource.HYBRID`, Codex's,
+    title watch for asks an older build's hook can miss (`ActivitySource.HYBRID`, Codex's,
     DEC-063)."""
 
     reports: frozenset[ActivityKind]
@@ -794,10 +794,10 @@ class ProviderDescriptor:
     action_required_title: Pattern[str] | None = None
     """The pane title the agent draws while an approval waits, or None for one that draws none.
 
-    Codex's alone (BL-034, DEC-063): before codex-cli 0.154 its hooks reported no local approval,
-    so the title watcher infers the ask from this title; a hook's own report outranks it. Matched
-    from the start of the title. Terminal metadata, not
-    an upstream contract: a later release that drops it yields no inferred activity (BL-131)."""
+    Codex's alone (BL-034, DEC-063): before codex-cli 0.154 its hook missed some approvals, so
+    the title watcher infers the ask from this title; a hook's own report outranks it. Matched
+    from the start of the title. Terminal metadata, not an upstream contract: a later release
+    that drops it yields no inferred activity (BL-131)."""
 
     screen_check: ScreenCheck | None = None
     """How to start the agent with no login so a new version's screens can be checked, or None

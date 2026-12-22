@@ -18,12 +18,12 @@ place, instead of being reachable only by grepping module docstrings for a decis
 
 | Layer | Directory | May import from |
 | --- | --- | --- |
-| `domain` | `domain/` (8 modules) | `domain` only |
-| `ports` | `ports/` (26 modules) | `domain`, `ports` |
-| `application` | `application/` (29 modules) | `application`, `domain`, `ports` |
-| `adapters` | `adapters/` (90 modules, seven families) | `domain`, `ports`, and its own family |
+| `domain` | `domain/` | `domain` only |
+| `ports` | `ports/` | `domain`, `ports` |
+| `application` | `application/` | `application`, `domain`, `ports` |
+| `adapters` | `adapters/`, one family per folder | `domain`, `ports`, and its own family |
 
-**Counted, not remembered** — `find src/remote_agents/<layer> -name '*.py' -not -path '*__pycache__*' | wc -l`, including each package's `__init__.py`, which is the convention the `domain` row has always used. Three of these four rows were stale when this note was added (2026-09-17): `ports` read 14 against 26, `application` 23 against 29, and `adapters` 60 against 90 and "six families" against seven. They are the same drift ARCH-B1 confesses to twice below, so the rule stated there binds here as well: **derive a count from the artifact before trusting it, and prefer a command to a number.**
+No module count is written here: every one that was went stale. To count a layer, run `find src/remote_agents/<layer> -name '*.py' | wc -l`.
 
 `tests/architecture/check_imports.py` parses every module under `src/` with `ast`, resolves
 relative imports to absolute names, assigns each module a layer from its path, and reports
@@ -36,13 +36,12 @@ reports zero violations.
 Two exceptions are written into the checker, and both are narrow:
 
 - **Driver adapters may also import `application` and `config`.** `DRIVER_ADAPTERS` is
-  `{"telegram", "tui"}`. The other five adapter families — `agents`, `projects`, `sqlite`,
-  `supervisor`, `tmux` — may not; they see `domain`, `ports` and themselves. An adapter family
-  may never import another adapter family, driver or not. (`supervisor`, which holds
-  `installer.py`, `launchd.py` and `systemd.py`, was missing from this enumeration until
-  2026-09-17 — the same drift as the module counts above, in the list rather than in a number.)
+  `{"telegram", "tui"}`. The other adapter families — `agents`, `git`, `projects`,
+  `sqlite`, `supervisor`, `tmux`, `workflow` — may not; they see `domain`, `ports` and
+  themselves. An adapter family may never import another adapter family, driver or not.
 - **The modules that may compose adapters are enumerated by name.**
-  `COMPOSITION_ROOTS = {"bootstrap.py", "agent_event.py"}` — a closed set, not a position.
+  `COMPOSITION_ROOTS = {"bootstrap.py", "agent_event.py", "statusline.py"}`, and the package
+  `composition/` — a closed set, not a position.
   A module at the package root that is *not* in that set — `__init__.py`, `__main__.py`,
   `config.py`, `production.py`, `service_probe.py` — may import only the composition roots
   themselves, `config` and `production`; it may not reach an adapter. This is DEC-015: *"The rule is that

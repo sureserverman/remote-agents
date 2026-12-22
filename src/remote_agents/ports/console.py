@@ -71,9 +71,8 @@ class ConsoleKeyTable(Enum):
 class ConsoleBindingAction(Enum):
     """What one console binding does — a closed set, not a description.
 
-    Root *and* prefix: `SHOW_PROJECTS`, `SHOW_SETTINGS` and `FORWARD_FUNCTION_KEY` are
-    root-only and `TOGGLE_PANES` is prefix-only, each refused in the other table where it is
-    built. Which
+    `SHOW_SETTINGS` and `FORWARD_FUNCTION_KEY` are root-only and `PROVIDER_KEY` is prefix-only,
+    each refused in the other table where it is built; `TOGGLE_PANES` is bound in both. Which
     table a binding goes in is `ConsoleKeyTable`, not this.
 
     A binding's action decides tmux argv, so it is chosen from here rather than passed as

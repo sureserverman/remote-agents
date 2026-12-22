@@ -48,6 +48,7 @@ from telegram.ext import CallbackQueryHandler, CommandHandler, MessageHandler
 from remote_agents.adapters.telegram import service
 from remote_agents.adapters.telegram.service import build_private_bot, run_private_bot
 from remote_agents.config import TelegramSecrets
+from remote_agents.ports.chat_view import GuidedEntry
 
 OWNER = 7
 CHAT = 11
@@ -336,7 +337,7 @@ async def test_no_registered_handler_serves_anyone_but_the_owner(
 
     def state(chat: FakeChat, update: SimpleNamespace) -> tuple[object, ...]:
         answers = getattr(update.callback_query, "answers", ())
-        return repr(chat.messages), repr(answers), len(resolved)
+        return repr(chat.messages), repr(answers), len(resolved), repr(boundary._awaiting_text)
 
     assert harness.application.handlers
     for handler in harness.application.handlers:
@@ -352,6 +353,8 @@ async def test_no_registered_handler_serves_anyone_but_the_owner(
                 update.effective_chat = (
                     None if chat_id is None else SimpleNamespace(id=chat_id, type=chat_type)
                 )
+                # The owner is half-way through an entry, which a stranger must not end.
+                boundary._save_entry(GuidedEntry("rename", "a-session"))
             before = state(chat, update)
             await handler.callback(update, None)
             assert (state(chat, update) != before) is served, (

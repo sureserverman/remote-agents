@@ -1524,7 +1524,7 @@ def limit_rows(
     if profiles:
         # **One row per provider that publishes rate limits at all**, in the profile set's
         # order. Narrowed here on 2026-09-09, from a row per curated profile, at the owner's
-        # instruction: two of the four providers publish no limits ever and say so with
+        # instruction: a provider that publishes no limits says so for ever with
         # `NOT_REPORTED`, and `claude-remote` -- retired in 0.41.0 -- had no reading of its own,
         # being the same account as `claude`. Both produced a permanent line of screen saying
         # nothing would ever appear there, and in `claude-remote`'s case saying it in the words

@@ -1469,7 +1469,8 @@ way to re-register a changed definition; neither `launchctl load` nor `launchctl
 in that procedure, for the reasons under [health checks](#health-checks--macos). Record the
 result as `docs/acceptance-<ISO date>-launchd-lifecycle.md` to the standard the Linux drill sets:
 a real reading per step, the actual pids, and a step you did not perform marked unperformed
-rather than folded into a blanket confirmation.
+rather than folded into a blanket confirmation. Name the file here or in the code it supports: a
+test refuses a record nothing points at.
 
 ## Agent activity notifications
 
@@ -2265,7 +2266,7 @@ Four facts that are easy to get wrong when a key appears not to work:
 - **The console takes these keys from every pane on its server.** A root binding is not
   scoped to our own panes; it is taken before any pane sees it, and then delivered to the
   console pane that owns the act.
-- **An agent that binds one of these keys gets it behind the prefix.** OpenCode binds `F2` to
+- **An agent that binds `F2` gets it behind the prefix.** OpenCode binds `F2` to
   `model_cycle_recent`, and Grok Build binds `F2` too. At either pane, press the tmux prefix
   (usually `Ctrl-b`), then `F2`. Claude Code and Codex bind no function key.
 - **`F2` is not forwarded to the pane you are in.** It always opens Settings in the projects

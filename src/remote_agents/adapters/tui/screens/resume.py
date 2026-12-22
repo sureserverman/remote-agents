@@ -148,7 +148,7 @@ class ResumeProfilesScreen(ChoiceScreen):
 
     #: **Not** "the same curated list as the launch wizard's", which is what this said at
     #: first writing and is the reason it was wrongly declared `NEVER_EMPTY`. The launch
-    #: wizard renders all five closed profiles, greyed with a reason, so its list is fixed by
+    #: wizard renders every closed profile, greyed with a reason, so its list is fixed by
     #: construction; this one is filtered to the profiles that answered *yes* to a live
     #: capability probe, and DEC-002 is precisely the decision that the answer is asked rather
     #: than tabled — so "none of them can resume today" is an ordinary state, not a broken host.

@@ -1,6 +1,6 @@
 """OpenCode's activity configuration: which file, which entry, which events.
 
-The other two providers name a settings file and a list of hook *event names*, and the shared
+The other providers name a settings file and a list of hook *event names*, and the shared
 machinery writes one command group per event. OpenCode has no such mechanism: a third
 party runs code inside OpenCode's process by naming an ES module in the config's top-level
 `plugin` array, and that module subscribes to the event stream itself. So this provider's
@@ -97,7 +97,7 @@ PROVIDER = _HookProvider(
 #: and the owner has since ruled that an OpenCode ask shows what is being approved, as Claude's
 #: and Codex's do (OD-3 in the 2026-12-13 parity plan). The field is `resources[0]`, which the
 #: measurement found on every v2 ask (`docs/acceptance-2026-12-14-opencode-events.md`), and it
-#: is delivered as `detail`, the same bounded line the other two providers put a command in.
+#: is delivered as `detail`, the same bounded line Claude and Codex put a command in.
 #: `save`, `source` and the request id stay out: the first is a glob over commands, the second
 #: is internal addressing, and nothing here answers an ask.
 #:

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from remote_agents.adapters.agents.registry import provider_descriptors
-from remote_agents.adapters.tmux.profiles import _READINESS_MARKERS
+from remote_agents.adapters.tmux.profiles import _PRIVATE_SESSIONS, _READINESS_MARKERS
 from remote_agents.domain.profiles import ProfileDefinition, closed_profiles
 
 _KEY_NAMES = {"Enter": "Enter", "C-c": "Ctrl-C", "C-d": "Ctrl-D"}
@@ -96,6 +96,20 @@ def _row(profile: ProfileDefinition) -> dict[str, str]:
     )
 
 
+def _launches(profile: ProfileDefinition) -> set[str]:
+    """Every command line a launch of this agent can be, as the document spells one."""
+    spelled = {"{managed_name}": "ra-<uuid>", "{server}": "http://127.0.0.1:<port>"}
+    forms = [profile.launch_argv]
+    if profile.remote_control_argv is not None:
+        forms.append(profile.remote_control_argv)
+    recipe = _PRIVATE_SESSIONS.get(str(profile.profile_id))
+    if recipe is not None:
+        for form in (recipe.arguments, recipe.served_arguments, recipe.shared_arguments):
+            assert form is not None
+            forms.append((profile.executable, *form, "<id>"))
+    return {" ".join(spelled.get(word, word) for word in form) for form in forms}
+
+
 def _quoted(cell: str) -> list[str]:
     return re.findall(r"`([^`]+)`", cell)
 
@@ -108,12 +122,9 @@ def test_each_row_says_what_the_registry_declares(profile: ProfileDefinition) ->
     and a readiness sign nothing looks for, beside text that was right.
     """
     row = _row(profile)
-    launches = _quoted(row["Fixed launch argv"])
     descriptor = next(d for d in provider_descriptors() if d.profile_id == profile.profile_id)
 
-    assert launches[0] == " ".join(profile.launch_argv)
-    if profile.remote_control_argv is None and descriptor.runtime is None:
-        assert launches[1:] == [], "a launch the code does not make"
+    assert set(_quoted(row["Fixed launch argv"])) == _launches(profile)
 
     assert _quoted(row["Readiness evidence"]) == [_READINESS_MARKERS[str(profile.profile_id)]]
 

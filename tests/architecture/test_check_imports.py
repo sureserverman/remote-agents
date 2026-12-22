@@ -9,9 +9,10 @@ never run is indistinguishable from a gate that passes, which is the whole of wh
 here rather than in a CI file nobody in this repo has.
 """
 
+import re
 from pathlib import Path
 
-from check_imports import find_violations, module_layer
+from check_imports import COMPOSITION_ROOTS, DRIVER_ADAPTERS, find_violations, module_layer
 
 _SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src"
 
@@ -224,3 +225,15 @@ def test_checker_rejects_an_unenumerated_package_importing_across_adapters(
 
     assert len(violations) == 1
     assert violations[0].reason == "forbidden from extras"
+
+
+def test_the_architecture_page_lists_every_adapter_family_and_composition_root() -> None:
+    """Its lists had fallen behind twice; a list a reader trusts is compared with the tree."""
+    page = (_SOURCE_ROOT.parent / "docs" / "architecture.md").read_text(encoding="utf-8")
+    families = {
+        path.parent.name for path in (_SOURCE_ROOT / "remote_agents/adapters").glob("*/__init__.py")
+    }
+    (others,) = re.findall(r"The other adapter families — (.+?) — may not", page, re.DOTALL)
+    assert set(re.findall(r"`(\w+)`", others)) == families - DRIVER_ADAPTERS
+    (roots,) = re.findall(r"COMPOSITION_ROOTS = \{(.+?)\}", page)
+    assert set(re.findall(r'"([^"]+)"', roots)) == COMPOSITION_ROOTS

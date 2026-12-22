@@ -13,7 +13,8 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parents[2]
 _PACKAGE = _ROOT / "src" / "remote_agents"
 
-#: Modules started by name rather than imported, and the file that starts each.
+#: Modules started by name rather than imported, and the file that starts each. `service_probe` is
+#: not production: a test unit and a restart drill start it, and it ships so they can.
 _STARTED_BY_NAME = {
     "remote_agents.__main__": "pyproject.toml",
     "remote_agents.adapters.tmux.session_runner": "src/remote_agents/adapters/tmux/gateway.py",
@@ -30,11 +31,12 @@ def _modules(package: Path) -> dict[str, Path]:
     }
 
 
-def _never_imported(package: Path) -> set[str]:
-    """Every module no other module of the package imports, wherever the import is written."""
+def _unreachable(package: Path, entries: set[str]) -> set[str]:
+    """Every module no entry point reaches, wherever along the way an import is written."""
     modules = _modules(package)
-    imported: set[str] = set()
+    imports: dict[str, set[str]] = {}
     for name, path in modules.items():
+        imports[name] = set()
         here = name.split(".") if path.name == "__init__.py" else name.split(".")[:-1]
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Import):
@@ -45,16 +47,22 @@ def _never_imported(package: Path) -> set[str]:
                 found = {source, *(f"{source}.{alias.name}" for alias in node.names)}
             else:
                 continue
-            imported |= found - {name}
+            imports[name] |= found
+    reached: set[str] = set()
+    waiting = set(entries)
+    while waiting:
+        name = waiting.pop()
+        if name in modules and name not in reached:
+            reached.add(name)
+            # Importing `a.b.c` runs `a` and `a.b` first.
+            waiting |= imports[name] | {name.rpartition(".")[0]}
     return {
-        name
-        for name, path in modules.items()
-        if name not in imported and path.name != "__init__.py"
+        name for name, path in modules.items() if name not in reached and path.name != "__init__.py"
     }
 
 
-def test_every_source_module_is_imported_or_started_by_production() -> None:
-    assert _never_imported(_PACKAGE) == set(_STARTED_BY_NAME)
+def test_every_source_module_is_reached_from_an_entry_point() -> None:
+    assert _unreachable(_PACKAGE, set(_STARTED_BY_NAME)) == set()
 
 
 def test_every_module_started_by_name_is_named_where_it_is_started() -> None:
@@ -62,7 +70,7 @@ def test_every_module_started_by_name_is_named_where_it_is_started() -> None:
         assert module in (_ROOT / starter).read_text(encoding="utf-8"), (module, starter)
 
 
-def test_a_module_nothing_imports_is_found(tmp_path: Path) -> None:
+def test_a_module_nothing_reaches_is_found(tmp_path: Path) -> None:
     package = tmp_path / "pkg"
     (package / "sub").mkdir(parents=True)
     (package / "__init__.py").write_text("from pkg import used\n", encoding="utf-8")
@@ -71,6 +79,7 @@ def test_a_module_nothing_imports_is_found(tmp_path: Path) -> None:
     )
     (package / "sub" / "__init__.py").write_text("", encoding="utf-8")
     (package / "sub" / "deep.py").write_text("", encoding="utf-8")
-    (package / "sub" / "dead.py").write_text("import pkg.sub.dead\n", encoding="utf-8")
+    (package / "sub" / "dead.py").write_text("import pkg.sub.pair\n", encoding="utf-8")
+    (package / "sub" / "pair.py").write_text("import pkg.sub.dead\n", encoding="utf-8")
 
-    assert _never_imported(package) == {"pkg.sub.dead"}
+    assert _unreachable(package, {"pkg"}) == {"pkg.sub.dead", "pkg.sub.pair"}

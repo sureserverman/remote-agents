@@ -198,10 +198,9 @@ def _reviewer_of(line: bytes) -> str | None:
 #: reader is what keeps an unverified space from becoming a rendering surface: a value carrying
 #: a space, a slash or a quote is not a tool class this project recognises, and it is dropped
 #: rather than drawn under the owner's session name.
-#: The pane title Codex draws while a local approval is open. Its hooks report one since
-#: codex-cli 0.154.0; before that they did not (BL-034, DEC-063). This is terminal metadata, not
-#: an upstream hook contract: a later Codex release may drop it, and then the title watcher
-#: safely infers nothing.
+#: The pane title Codex draws while a local approval is open. Before codex-cli 0.154.0 its hook
+#: missed some approvals (BL-034, DEC-063). This is terminal metadata, not an upstream hook
+#: contract: a later Codex release may drop it, and then the title watcher safely infers nothing.
 ACTION_REQUIRED_TITLE = re.compile(r"^\[ \S \] Action Required \| ")
 
 HOOK_LICENCE = HookLicence(
@@ -226,8 +225,8 @@ HOOK_LICENCE = HookLicence(
             "UserPromptSubmit": EventLicence(turn=TurnEdge.STARTS),
         }
     ),
-    # Hooks plus a pane-title watch, for a Codex older than 0.154, whose hook misses approvals
-    # (DEC-063).
+    # Hooks plus a pane-title watch, for a Codex older than 0.154, whose hook misses some
+    # approvals (DEC-063).
     source=ActivitySource.HYBRID,
     # Stop and PermissionRequest only. Codex has no StopFailure equivalent, so neither limit kind
     # is *reported*: a limit stop is read off its pane by `application.limit_stops`'s

@@ -26,14 +26,19 @@ def _is_record(path: Path, root: Path) -> bool:
 
 
 def _uncited(root: Path) -> list[str]:
-    """Each record whose file name no other file contains."""
+    """Each record no reader leads to, directly or through a record that one leads to."""
     texts = {path: path.read_bytes() for path in _files(root)}
-    return sorted(
-        str(record.relative_to(root))
-        for record in texts
-        if _is_record(record, root)
-        and not any(record.name.encode() in text for path, text in texts.items() if path != record)
-    )
+    orphans = {path for path in texts if _is_record(path, root)}
+    readers = set(texts) - orphans
+    while readers:
+        named = {
+            record
+            for record in orphans
+            if any(record.name.encode() in texts[reader] for reader in readers)
+        }
+        orphans -= named
+        readers = named
+    return sorted(str(record.relative_to(root)) for record in orphans)
 
 
 def test_every_acceptance_record_is_named_by_something_in_the_repository() -> None:
@@ -41,13 +46,16 @@ def test_every_acceptance_record_is_named_by_something_in_the_repository() -> No
     assert _uncited(_ROOT) == []
 
 
-def test_an_orphan_record_is_found_and_naming_itself_does_not_save_it(tmp_path: Path) -> None:
+def test_an_orphan_record_is_found_and_another_orphan_does_not_save_it(tmp_path: Path) -> None:
     (tmp_path / "docs" / "acceptance").mkdir(parents=True)
     (tmp_path / "docs" / "evidence").mkdir()
     (tmp_path / "src").mkdir()
-    (tmp_path / "docs" / "acceptance-cited.md").write_text("measured", encoding="utf-8")
-    (tmp_path / "docs" / "acceptance" / "orphan.md").write_text("orphan.md", encoding="utf-8")
-    (tmp_path / "docs" / "evidence" / "probe.log").write_text("ran", encoding="utf-8")
+    (tmp_path / "docs" / "acceptance-cited.md").write_text("see its.log", encoding="utf-8")
+    (tmp_path / "docs" / "evidence" / "its.log").write_text("ran", encoding="utf-8")
+    (tmp_path / "docs" / "acceptance" / "orphan.md").write_text(
+        "orphan.md probe.log", encoding="utf-8"
+    )
+    (tmp_path / "docs" / "evidence" / "probe.log").write_text("orphan.md", encoding="utf-8")
     (tmp_path / "docs" / "guide.md").write_text("not a record", encoding="utf-8")
     (tmp_path / "src" / "code.py").write_text("# docs/acceptance-cited.md\n", encoding="utf-8")
 

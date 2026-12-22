@@ -638,10 +638,10 @@ def console_binding_args(
         if not _FUNCTION_KEY.match(key) or key == _TERMINALS_OWN_KEY:
             raise ValueError("the settings key is one function key, in tmux's own spelling")
         if reserved_keys is None:
-            # The forward's refusal, for the forward's reason: `{}` would silently take
-            # OpenCode's F2 from its own pane.
+            # The key passes nothing through: an agent that binds it is reached behind the
+            # prefix (`PROVIDER_KEY`, DEC-178). A caller must still state the reservations.
             raise ValueError(
-                "the settings key needs the reservations to pass through; pass "
+                "the settings key needs the reservations stated; pass "
                 "reserved_keys={} only to state that no provider reserves one"
             )
         for name in reserved_keys:
