@@ -30,6 +30,7 @@ from remote_agents.adapters.tui.screens.base import (
 )
 from remote_agents.adapters.tui.screens.launch import ProfilesScreen
 from remote_agents.adapters.tui.screens.sessions import session_ages
+from remote_agents.application.conversations import resume_available
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.project_sessions import (
     NEW_SESSION,
@@ -38,6 +39,7 @@ from remote_agents.application.project_sessions import (
     ProjectUnavailable,
     project_sessions,
 )
+from remote_agents.domain.conversations import ConversationReference
 
 _LOG = logging.getLogger(__name__)
 
@@ -69,6 +71,9 @@ class ProjectSessionsScreen(ChoiceScreen):
         #: The last answer drawn, or None before the first and after the project went.
         self.view: ProjectSessions | None = None
         self._read_number = 0
+        #: Whether the status line says what a resume came to, which a timed read leaves alone:
+        #: it can be the command that reaches the pane.
+        self._shows_result = False
         self._ages: tuple[str, ...] = ()
 
     @property
@@ -84,16 +89,19 @@ class ProjectSessionsScreen(ChoiceScreen):
         self.set_interval(_SESSIONS_REREAD_SECONDS, self._reread_sessions)
 
     async def on_reveal(self) -> None:
+        self._shows_result = False
         self._start_reading()
 
     async def refresh_contents(self) -> None:
+        self._shows_result = False
         self._start_reading()
 
     # Reading ---------------------------------------------------------------------
 
     def _start_reading(self) -> None:
         self._read_number += 1
-        self.set_status("Reading this project's sessions…")
+        if not self._shows_result:
+            self.set_status("Reading this project's sessions…")
         self.run_worker(self._read(self._read_number), name="project-sessions", exit_on_error=False)
 
     async def _read(self, number: int) -> None:
@@ -121,7 +129,8 @@ class ProjectSessionsScreen(ChoiceScreen):
         if not self._is_current(number):
             return
         self.view = view
-        self.set_status(self.status)
+        if not self._shows_result:
+            self.set_status(self.status)
         self._draw()
         await self.tui.refresh_context_windows(view.sessions)
         self._repaint()
@@ -179,8 +188,8 @@ class ProjectSessionsScreen(ChoiceScreen):
             entries.append(("schedules", "All schedules"))
         return (*entries, (_BACK, "Back"))
 
-    def _draw(self) -> None:
-        """Fill the list, on the row the cursor was on, else on `New session`.
+    def _draw(self, *, hold: bool = True) -> None:
+        """Fill the list, on the row the cursor was on if `hold`, else on `New session`.
 
         **`New session` is the resting row because it commits nothing** (DEC-007): it opens the
         agent choice, which rests on Back. The rows above it open a session and the rows under
@@ -189,7 +198,7 @@ class ProjectSessionsScreen(ChoiceScreen):
         if not self.showing:
             return
         choices = self.query_one("#choices", OptionList)
-        held = held_option_id(choices)
+        held = held_option_id(choices) if hold else None
         entries = self._entries(row_width(choices) or None)
         keys = [key for key, _content in entries]
         self._ages = self._ages_now()
@@ -241,3 +250,57 @@ class ProjectSessionsScreen(ChoiceScreen):
 
             await self.advance_to(SchedulesScreen(self.project))
             return
+        if key.startswith(_SESSION_PREFIX):
+            await self._open_session(key.removeprefix(_SESSION_PREFIX))
+            return
+        await self._resume(key)
+
+    async def _open_session(self, session_id: str) -> None:
+        async with self.holding_the_guard():
+            try:
+                record = await self.tui.current_record(session_id)
+            except Exception as error:
+                _LOG.exception("a session could not be read before opening it")
+                self.announce(f"That session could not be read: {error}")
+                return
+        if record is None:
+            self.announce("That session is no longer available.", severity="warning")
+            self._start_reading()
+            return
+        await self.tui._open_or_leave(session_id)
+
+    async def _resume(self, key: str) -> None:
+        """Resume the conversation behind a history row, with the agent it belongs to.
+
+        Guarded across the read (DEC-024). `issue_resume` runs outside, because it takes and
+        clears the guard itself.
+        """
+        conversations = self.services.backend.conversations
+        if conversations is None:
+            return
+        async with self.holding_the_guard():
+            try:
+                resolved = await conversations.resolve_for_resume(ConversationReference(key))
+            except ValueError:
+                self.announce("That conversation selection is not valid.", severity="warning")
+                return
+            except Exception as error:
+                _LOG.exception("conversation resolve failed")
+                self.announce(f"That conversation could not be resolved: {error}")
+                return
+        if resolved is None:
+            self.announce("That conversation is no longer available.", severity="warning")
+            self._start_reading()
+            return
+        if not resume_available(resolved.summary):
+            # The list and this answer are two reads of the agent, and they can disagree.
+            self.announce("That conversation can no longer be resumed.", severity="warning")
+            return
+        await self.tui.issue_resume(self, self.project, str(resolved.summary.profile_id), resolved)
+
+    async def redraw_after_failure(self) -> None:
+        """Keep the rows, which are still true, and rest the cursor off the one that failed, so
+        a second enter does not resume it again."""
+        self._shows_result = True
+        self._read_number += 1
+        self._draw(hold=False)

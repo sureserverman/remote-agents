@@ -1,4 +1,9 @@
-"""Resume walks project → profile → catalogue → confirm, and never shows a provider ID."""
+"""A project's earlier sessions resume from its screen on one press, and show no provider ID.
+
+The agent is never asked for: each row belongs to one. Nor is a question asked first (DEC-169).
+Which rows there are is `application/project_sessions.py`'s; how they are drawn and scrolled is
+`test_project_sessions_screen.py`'s.
+"""
 
 from __future__ import annotations
 
@@ -130,6 +135,15 @@ class _Launcher(SessionUseCaseDouble):
         return ResumeOutcome(self.record, created=True)
 
 
+class _Listing(_Launcher):
+    """One whose own session is listed, until it is not."""
+
+    listed = True
+
+    async def list_sessions(self):
+        return (self.record,) if self.listed else ()
+
+
 def _context(conversations: _Conversations, launcher: _Launcher) -> TuiContext:
     return TuiContext(
         backend=backend_for(
@@ -148,6 +162,15 @@ def _capable(*profiles: str) -> tuple[ProfileResumeCapability, ...]:
     return tuple(ProfileResumeCapability(ProfileId(profile), True, True) for profile in profiles)
 
 
+async def _to_the_project(app: RemoteAgentsTui, pilot) -> None:
+    """On a project's screen, once its sessions and history are drawn."""
+    await pilot.pause()
+    await app.screen.choose("opaque-existing")
+    await app.workers.wait_for_complete()
+    await pilot.pause()
+    assert position(app) == "PROJECT_SESSIONS"
+
+
 def _rows(app: RemoteAgentsTui) -> list[str]:
     return [str(option.prompt) for option in app.screen.query_one("#choices", OptionList).options]
 
@@ -156,111 +179,12 @@ def _keys(app: RemoteAgentsTui) -> list[str]:
     return [option.id for option in app.screen.query_one("#choices", OptionList).options]
 
 
-async def test_resume_is_offered_when_a_conversation_service_is_wired() -> None:
-    conversations = _Conversations({1: (_summary(1),)}, caps=_capable("claude"))
-    app = RemoteAgentsTui(_context(conversations, _Launcher()))
-
-    async with app.run_test() as pilot:
-        await app.action_resume()
-        await pilot.pause()
-        step = position(app)
-
-    assert step == "RESUME_PROJECTS"
-
-
-async def test_a_context_without_conversations_offers_no_resume() -> None:
-    context = TuiContext(
-        backend=backend_for(
-            sessions=_Launcher(),  # type: ignore[arg-type]
-            projects=object(),  # type: ignore[arg-type]
-            refresh_catalogue=lambda: (_PROJECT,),
-            catalogue=(_PROJECT,),
-        ),
-        profiles=(ProfileAvailability("claude", True),),
-        attach_argv=lambda session_id: ("tmux",),
-    )
-    app = RemoteAgentsTui(context)
-
-    async with app.run_test() as pilot:
-        await app.action_resume()
-        await pilot.pause()
-        step = position(app)
-
-    assert step == "DASHBOARD"
-
-
-async def test_only_resume_capable_profiles_are_offered() -> None:
-    """From capabilities(), not from a version allowlist (DEC-002)."""
-    conversations = _Conversations({1: (_summary(1),)}, caps=_capable("claude"))
-    app = RemoteAgentsTui(_context(conversations, _Launcher()))
-
-    async with app.run_test() as pilot:
-        await app.action_resume()
-        await pilot.pause()
-        await app.screen.choose("opaque-existing")
-        await pilot.pause()
-        keys = _keys(app)
-
-    assert "claude" in keys
-    assert "codex" not in keys, "codex is not resume-capable here and must not be offered"
-
-
-async def test_the_catalogue_scrolls_instead_of_paging() -> None:
-    """DEC-050: the port still pages, the local surface reads ahead and appends.
-
-    There are no Previous/Next rows here any more. The owner arrows down one list, and the
-    next page is read when the cursor comes within `load_ahead` of what is loaded -- so a
-    conversation on page two is reached by scrolling, not by finding a row that says so.
-    """
-    conversations = _Conversations(
-        {1: tuple(_summary(index) for index in range(1, 4)), 2: (_summary(9),)},
-        page_count=2,
-        caps=_capable("claude"),
-    )
-    app = RemoteAgentsTui(_context(conversations, _Launcher()))
-
-    async with app.run_test() as pilot:
-        await app.action_resume()
-        await pilot.pause()
-        await app.screen.choose("opaque-existing")
-        await pilot.pause()
-        await app.screen.choose("claude")
-        await pilot.pause()
-
-        first = _rows(app)
-        assert any("conversation 1" in row for row in first)
-        assert not any("page" in row.casefold() for row in first), (
-            f"a paging row survived the move to scrolling: {first}"
-        )
-        assert not any("conversation 9" in row for row in first), (
-            "the second page was read before the cursor went anywhere near it"
-        )
-
-        # One step off the resting row is enough here: three loaded rows and a load-ahead of
-        # three means the first conversation is already inside the window.
-        await pilot.press("down")
-        await pilot.pause()
-        scrolled = _rows(app)
-
-    assert any("conversation 9" in row for row in scrolled), (
-        f"scrolling toward the end did not read the next page: {scrolled}"
-    )
-    assert any("conversation 1" in row for row in scrolled), (
-        "the appended page replaced what was loaded rather than extending it"
-    )
-
-
 async def test_no_provider_id_or_path_is_ever_rendered() -> None:
     conversations = _Conversations({1: (_summary(1),)}, caps=_capable("claude"))
     app = RemoteAgentsTui(_context(conversations, _Launcher()))
 
     async with app.run_test() as pilot:
-        await app.action_resume()
-        await pilot.pause()
-        await app.screen.choose("opaque-existing")
-        await pilot.pause()
-        await app.screen.choose("claude")
-        await pilot.pause()
+        await _to_the_project(app, pilot)
         rendered = " ".join(_rows(app)) + _status(app) + " ".join(str(k) for k in _keys(app))
 
     assert _PROVIDER_ID not in rendered
@@ -271,42 +195,111 @@ async def test_no_provider_id_or_path_is_ever_rendered() -> None:
             assert fragment not in rendered
 
 
-async def test_choosing_a_conversation_starts_the_resume_with_no_step_in_between() -> None:
-    """Three positions, and the third is the act.
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+async def test_a_history_row_resumes_at_once_with_its_own_agent(agent: str) -> None:
+    """One press, and neither the agent nor a confirmation is asked for (DEC-033, DEC-169).
 
-    **This asserted the opposite until now, and the change is DEC-018's rule applied rather
-    than a preference.** That entry decides confirmations by "applied to both surfaces or
-    neither", because DEC-007's rendered-row parity is what makes a second surface safe to hold
-    destructive power — and the bot retired its own resume review step, answering a press on it
-    with "Resuming no longer has a review step — choosing a conversation starts it." A
-    confirmation on this surface alone was exactly the one-surface-only case that rule forbids.
-
-    Resuming is also not destructive: it starts a session, and the session it starts can be
-    stopped. DEC-018's other half is the friction argument — a confirmation on a routine action
-    trains the owner to dismiss confirmations, which makes the ones guarding force stop and
-    Remote Control worth less.
-    """
-    conversations = _Conversations({1: (_summary(1),)}, caps=_capable("claude"))
+    Resuming is not destructive: it starts a session, and that session can be stopped."""
+    rows = (_summary(1, "claude"), _summary(2, "codex"))
     launcher = _Launcher()
-    app = RemoteAgentsTui(_context(conversations, launcher))
+    app = RemoteAgentsTui(_context(_Conversations({1: rows}), launcher))
 
     async with app.run_test() as pilot:
-        await app.action_resume()
+        await _to_the_project(app, pilot)
+        chosen = next(row for row in rows if row.profile_id == ProfileId(agent))
+        await app.screen.choose(str(chosen.reference))
         await pilot.pause()
-        await app.screen.choose("opaque-existing")
-        await pilot.pause()
-        await app.screen.choose("claude")
-        await pilot.pause()
-        assert position(app) == "RESUME_CONVERSATIONS"
 
+    (command,) = launcher.resumed
+    assert command.profile_id == ProfileId(agent)
+    assert command.project_id == ProjectId("opaque-existing")
+    assert command.conversation.summary == chosen
+    assert command.permissions is None, "the default from Settings; this list picks none"
+    assert command.idempotency_key.startswith("tui-")
+
+
+async def test_a_running_row_opens_that_session() -> None:
+    launcher = _Listing()
+    app = RemoteAgentsTui(_context(_Conversations({1: (_summary(1),)}), launcher))
+
+    async with app.run_test() as pilot:
+        await _to_the_project(app, pilot)
+        await app.screen.choose(f"session:{launcher.record.session_id}")
+        await pilot.pause()
+
+    assert isinstance(app.return_value, AttachRequest)
+    assert app.return_value.session_id == str(launcher.record.session_id)
+    assert launcher.resumed == []
+
+
+async def test_a_running_row_whose_session_is_gone_opens_nothing_and_says_so() -> None:
+    launcher = _Listing()
+    app = RemoteAgentsTui(_context(_Conversations({1: (_summary(1),)}), launcher))
+
+    async with app.run_test() as pilot:
+        await _to_the_project(app, pilot)
+        launcher.listed = False
+        await app.screen.choose(f"session:{launcher.record.session_id}")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        said = " ".join(announcements(app))
+        keys = _keys(app)
+
+    assert app.return_value is None
+    assert "no longer available" in said
+    assert not any(key.startswith("session:") for key in keys), "and its row is gone"
+
+
+async def test_a_conversation_that_started_running_meanwhile_opens_that_session() -> None:
+    """The service answers with the session that holds it and starts nothing."""
+
+    class Bound(_Launcher):
+        async def resume(self, command):
+            self.resumed.append(command)
+            return ResumeOutcome(self.record, created=False)
+
+    launcher = Bound()
+    app = RemoteAgentsTui(_context(_Conversations({1: (_summary(1),)}), launcher))
+    async with app.run_test() as pilot:
+        await _to_the_project(app, pilot)
         await app.screen.choose(str(_summary(1).reference))
         await pilot.pause()
 
-    assert len(launcher.resumed) == 1, (
-        f"choosing a conversation must start it; the launcher saw {launcher.resumed}"
-    )
-    assert launcher.resumed[0].idempotency_key.startswith("tui-")
-    assert launcher.resumed[0].profile_id == ProfileId("claude")
+    assert isinstance(app.return_value, AttachRequest)
+    assert app.return_value.session_id == str(launcher.record.session_id)
+
+
+async def test_a_failed_resume_keeps_the_rows_and_rests_the_cursor_off_them() -> None:
+    """The other rows still work. The cursor leaves the row that failed, so a second enter does
+    not resume it again (DEC-007), and the command to reach the pane stays to be copied."""
+
+    class Failed(_Listing):
+        async def resume(self, command):
+            self.resumed.append(command)
+            self.record = replace(_record(), state=SessionState.FAILED)
+            return ResumeOutcome(self.record, created=True)
+
+    launcher = Failed()
+    app = RemoteAgentsTui(_context(_Conversations({1: (_summary(1), _summary(2))}), launcher))
+    async with app.run_test() as pilot:
+        await _to_the_project(app, pilot)
+        await app.screen.choose(str(_summary(1).reference))
+        await pilot.pause()
+        choices = app.screen.query_one("#choices", OptionList)
+        assert str(_summary(2).reference) in _keys(app)
+        assert _keys(app)[choices.highlighted] == "launch"
+        assert "Attach with" in _status(app)
+
+        await app.screen._reread_sessions()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert f"session:{launcher.record.session_id}" in _keys(app), "the new session is listed"
+        assert "Attach with" in _status(app), "a timed re-read took the command away"
+
+        await app.screen.refresh_contents()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert "Attach with" not in _status(app)
 
 
 async def test_a_conversation_that_resolves_but_cannot_be_resumed_starts_nothing() -> None:
@@ -327,12 +320,7 @@ async def test_a_conversation_that_resolves_but_cannot_be_resumed_starts_nothing
     app = RemoteAgentsTui(_context(conversations, launcher))
 
     async with app.run_test() as pilot:
-        await app.action_resume()
-        await pilot.pause()
-        await app.screen.choose("opaque-existing")
-        await pilot.pause()
-        await app.screen.choose("claude")
-        await pilot.pause()
+        await _to_the_project(app, pilot)
         await app.screen.choose(str(unresumable.reference))
         await pilot.pause()
         warned = " ".join(announcements(app, severity="warning"))
@@ -340,7 +328,7 @@ async def test_a_conversation_that_resolves_but_cannot_be_resumed_starts_nothing
 
     assert launcher.resumed == [], "an unresumable conversation was started anyway"
     assert "no longer be resumed" in warned or "not valid" in warned, warned
-    assert step == "RESUME_CONVERSATIONS", "a refusal must leave the owner on the list"
+    assert step == "PROJECT_SESSIONS", "a refusal must leave the owner on the list"
 
 
 async def test_a_ready_resume_ends_in_the_same_attach_handoff_as_a_launch() -> None:
@@ -349,12 +337,7 @@ async def test_a_ready_resume_ends_in_the_same_attach_handoff_as_a_launch() -> N
     app = RemoteAgentsTui(_context(conversations, launcher))
 
     async with app.run_test() as pilot:
-        await app.action_resume()
-        await pilot.pause()
-        await app.screen.choose("opaque-existing")
-        await pilot.pause()
-        await app.screen.choose("claude")
-        await pilot.pause()
+        await _to_the_project(app, pilot)
         await app.screen.choose(str(_summary(1).reference))
         await pilot.pause()
 
@@ -368,12 +351,7 @@ async def test_a_reference_that_no_longer_resolves_does_not_resume() -> None:
     app = RemoteAgentsTui(_context(conversations, launcher))
 
     async with app.run_test() as pilot:
-        await app.action_resume()
-        await pilot.pause()
-        await app.screen.choose("opaque-existing")
-        await pilot.pause()
-        await app.screen.choose("claude")
-        await pilot.pause()
+        await _to_the_project(app, pilot)
         conversations.pages = {}
         await app.screen.choose(str(_summary(1).reference))
         await pilot.pause()
@@ -391,147 +369,11 @@ async def test_a_forged_reference_is_refused(forged: str) -> None:
     app = RemoteAgentsTui(_context(conversations, launcher))
 
     async with app.run_test() as pilot:
-        await app.action_resume()
-        await pilot.pause()
-        await app.screen.choose("opaque-existing")
-        await pilot.pause()
-        await app.screen.choose("claude")
-        await pilot.pause()
+        await _to_the_project(app, pilot)
         await app.screen.choose(forged)
         await pilot.pause()
 
     assert launcher.resumed == []
-
-
-async def test_back_out_of_the_resume_flow_stops_at_every_position() -> None:
-    """Back walks the resume flow out one position at a time, and Cancel agrees with it.
-
-    **One deliberate navigation change survives here; the other left with its screen.**
-    Escape at the agent choice used to jump straight to the project list, skipping the resume
-    project choice — that is the leg still asserted below. The second was the confirm's Cancel
-    row restarting the whole flow while Escape from the same position went back exactly one, so
-    the two rows disagreed about what leaving meant; with the confirmation gone there are no
-    two rows left to disagree, and the walk is one position shorter.
-
-    Asserted as the whole walk, so reinstating the surviving shortcut fails here rather than
-    passing on a single destination.
-    """
-    conversations = _Conversations({1: (_summary(1),)}, caps=_capable("claude"))
-    launcher = _Launcher()
-    app = RemoteAgentsTui(_context(conversations, launcher))
-
-    async with app.run_test() as pilot:
-        await app.action_resume()
-        await pilot.pause()
-        await app.screen.choose("opaque-existing")
-        await pilot.pause()
-        await app.screen.choose("claude")
-        await pilot.pause()
-        assert position(app) == "RESUME_CONVERSATIONS"
-
-        await app.action_back()
-        await pilot.pause()
-        assert position(app) == "RESUME_PROFILES"
-
-        await app.action_back()
-        await pilot.pause()
-        assert position(app) == "RESUME_PROJECTS", (
-            "escape from the agent choice must return to the resume project list"
-        )
-
-        await app.action_back()
-        await pilot.pause()
-        assert position(app) == "DASHBOARD"
-
-    assert launcher.resumed == [], "walking back out must resume nothing"
-
-
-async def test_reopening_resume_mid_navigation_does_not_strand_the_owner() -> None:
-    """Double-tapping Ctrl+E while a catalogue read is in flight must not dead-end.
-
-    The Stage 3 discipline applies to the resume wizard's read navigation too: a second
-    entry point firing during an await used to reset the chosen project, after which
-    selecting a profile silently did nothing and only Escape recovered.
-    """
-    import asyncio
-
-    @dataclass(slots=True)
-    class _SlowConversations:
-        pages: dict[int, tuple[ConversationSummary, ...]] = field(default_factory=dict)
-        caps: tuple[ProfileResumeCapability, ...] = ()
-
-        async def catalogue(self, query) -> ConversationCataloguePage:
-            return ConversationCataloguePage(self.pages.get(query.page, ()), query.page, 1)
-
-        async def resolve_for_resume(self, reference):
-            return None
-
-        async def capabilities(self):
-            await asyncio.sleep(0.02)
-            return self.caps
-
-    conversations = _SlowConversations({1: (_summary(1),)}, caps=_capable("claude"))
-    app = RemoteAgentsTui(_context(conversations, _Launcher()))  # type: ignore[arg-type]
-
-    async with app.run_test() as pilot:
-        await app.action_resume()
-        await pilot.pause()
-        await asyncio.gather(
-            app.screen.choose("opaque-existing"),
-            _reenter_during(app),
-        )
-        await pilot.pause()
-
-        # Whatever screen the owner lands on, selecting the offered profile must go
-        # somewhere rather than silently doing nothing.
-        if position(app) == "RESUME_PROFILES":
-            await app.screen.choose("claude")
-            await pilot.pause()
-            assert position(app) == "RESUME_CONVERSATIONS", (
-                "selecting a profile did nothing: the chosen project was lost mid-navigation"
-            )
-
-
-async def test_the_navigation_guard_is_held_until_the_next_screen_is_pushed() -> None:
-    """The guard must span the push, not just the read that precedes it.
-
-    `push_screen` yields while the new screen mounts. A guard cleared before that await
-    leaves a window in which a second global binding pops the screen being mounted, and the
-    work that was just fetched is discarded with no error at all — the same "second entry
-    point mid-navigation" class the guard exists for, failing silently rather than stranding.
-
-    Asserted by recording the stack depth at each flip rather than by racing a second action:
-    a race would reproduce it only sometimes, while "was the screen already pushed when the
-    guard was released" is the property itself, and it fails deterministically if the
-    `finally` is ever narrowed back to the fetch alone.
-    """
-    flips: list[tuple[bool, int]] = []
-
-    class _Watching(RemoteAgentsTui):
-        def set_busy(self, busy: bool) -> None:
-            flips.append((busy, len(self.screen_stack)))
-            super().set_busy(busy)
-
-    conversations = _Conversations({1: (_summary(1),)}, caps=_capable("claude"))
-    app = _Watching(_context(conversations, _Launcher()))
-
-    async with app.run_test() as pilot:
-        await app.action_resume()
-        await pilot.pause()
-        flips.clear()
-
-        await app.screen.choose("opaque-existing")
-        await pilot.pause()
-
-    assert flips, "choosing a resume project must take the navigation guard"
-    taken, depth_when_taken = flips[0]
-    released, depth_when_released = flips[-1]
-    assert taken is True and released is False
-    assert depth_when_released > depth_when_taken, (
-        "the guard was released at stack depth "
-        f"{depth_when_released}, the same depth it was taken at — the next screen had not "
-        "been pushed yet, so a global binding firing here would discard the fetched work"
-    )
 
 
 async def test_the_navigation_guard_still_spans_the_conversation_resolve() -> None:
@@ -562,13 +404,8 @@ async def test_the_navigation_guard_still_spans_the_conversation_resolve() -> No
     app = RemoteAgentsTui(_context(conversations, launcher))
 
     async with app.run_test() as pilot:
-        await app.action_resume()
-        await pilot.pause()
-        await app.screen.choose("opaque-existing")
-        await pilot.pause()
-        await app.screen.choose("claude")
-        await pilot.pause()
-        assert position(app) == "RESUME_CONVERSATIONS", "the flow did not reach the page"
+        await _to_the_project(app, pilot)
+        assert position(app) == "PROJECT_SESSIONS", "the flow did not reach the page"
 
         await app.screen.choose(str(summary.reference))
         await pilot.pause()
@@ -582,13 +419,6 @@ async def test_the_navigation_guard_still_spans_the_conversation_resolve() -> No
         "the resume was never issued, so the guard assertion above proves nothing about the "
         "path that matters"
     )
-
-
-async def _reenter_during(app) -> None:
-    import asyncio
-
-    await asyncio.sleep(0.005)
-    await app.action_resume()
 
 
 @dataclass(slots=True)
@@ -608,12 +438,7 @@ async def test_a_resume_refused_for_a_removed_worktree_says_so() -> None:
     app = RemoteAgentsTui(_context(conversations, launcher))
 
     async with app.run_test() as pilot:
-        await app.action_resume()
-        await pilot.pause()
-        await app.screen.choose("opaque-existing")
-        await pilot.pause()
-        await app.screen.choose("claude")
-        await pilot.pause()
+        await _to_the_project(app, pilot)
         await app.screen.choose(str(_summary(1).reference))
         await pilot.pause()
         said = " ".join(announcements(app))
@@ -635,18 +460,13 @@ async def test_an_existing_resume_without_a_verified_pane_stays_on_a_named_hold(
     conversations = _Conversations({1: (_summary(1),)}, caps=_capable("claude"))
     app = RemoteAgentsTui(_context(conversations, launcher))
     async with app.run_test() as pilot:
-        await app.action_resume()
-        await pilot.pause()
-        await app.screen.choose("opaque-existing")
-        await pilot.pause()
-        await app.screen.choose("claude")
-        await pilot.pause()
+        await _to_the_project(app, pilot)
         await app.screen.choose(str(_summary(1).reference))
         await pilot.pause()
         assert app.return_value is None
         assert "resume is on hold" in _status(app).casefold()
         assert "nothing new was started" in _status(app).casefold()
-        assert position(app) == "RESUME_CONVERSATIONS"
+        assert position(app) == "PROJECT_SESSIONS"
     assert len(launcher.resumed) == 1
 
 
@@ -666,12 +486,7 @@ async def test_an_unavailable_resume_folder_is_named_and_offers_no_attach_comman
     launcher = FolderRefused()
     app = RemoteAgentsTui(_context(conversations, launcher))
     async with app.run_test() as pilot:
-        await app.action_resume()
-        await pilot.pause()
-        await app.screen.choose("opaque-existing")
-        await pilot.pause()
-        await app.screen.choose("claude")
-        await pilot.pause()
+        await _to_the_project(app, pilot)
         await app.screen.choose(str(_summary(1).reference))
         await pilot.pause()
         said, line = " ".join(announcements(app)), str(_status(app))
@@ -695,11 +510,9 @@ async def test_a_resume_held_for_its_server_is_named_and_offers_no_attach_comman
     launcher = Held()
     app = RemoteAgentsTui(_context(conversations, launcher))
     async with app.run_test() as pilot:
-        await app.action_resume()
+        await _to_the_project(app, pilot)
+        await app.screen.choose(str(_summary(1).reference))
         await pilot.pause()
-        for choice in ("opaque-existing", "claude", str(_summary(1).reference)):
-            await app.screen.choose(choice)
-            await pilot.pause()
         said, line = " ".join(announcements(app)), str(_status(app))
 
     assert len(launcher.resumed) == 1
