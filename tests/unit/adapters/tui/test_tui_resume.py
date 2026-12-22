@@ -139,8 +139,11 @@ class _Listing(_Launcher):
     """One whose own session is listed, until it is not."""
 
     listed = True
+    unreadable = False
 
     async def list_sessions(self):
+        if self.unreadable:
+            raise OSError("the store is locked")
         return (self.record,) if self.listed else ()
 
 
@@ -296,6 +299,13 @@ async def test_a_failed_resume_keeps_the_rows_and_rests_the_cursor_off_them() ->
         assert f"session:{launcher.record.session_id}" in _keys(app), "the new session is listed"
         assert "Attach with" in _status(app), "a timed re-read took the command away"
 
+        launcher.unreadable = True
+        app.screen._start_reading()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert "Attach with" in _status(app), "and so did one that failed"
+
+        launcher.unreadable = False
         await app.screen.refresh_contents()
         await app.workers.wait_for_complete()
         await pilot.pause()
@@ -377,7 +387,7 @@ async def test_a_forged_reference_is_refused(forged: str) -> None:
 
 
 async def test_the_navigation_guard_still_spans_the_conversation_resolve() -> None:
-    """The third fetch of the resume flow is held like its two siblings (DEC-024).
+    """The read between a press and its resume is held (DEC-024).
 
     **The property survives the confirmation's removal; the way it was asserted does not.**
     This used to record the stack depth at each guard flip and require the release to happen

@@ -540,7 +540,7 @@ class ChoiceScreen(Screen[None]):
         re-read leave it as this no-op.
         """
 
-    async def refresh_contents(self) -> None:
+    async def refresh_contents(self) -> str | None:
         """Re-read whatever this screen shows, because the owner asked for it directly.
 
         What Ctrl+R does. A per-screen capability rather than an app-level action, because
@@ -554,6 +554,9 @@ class ChoiceScreen(Screen[None]):
         root would put a disk scan on the way out of every flow; this fires only when the
         owner asked for it, which is when that cost is the whole point. A screen wanting the
         same work for both says so by calling one from the other.
+
+        Answers what to say of it, or None for "Refresh finished.": a screen that reads in a
+        worker has only begun.
 
         A screen with nothing to re-read leaves this as the no-op it is, and leaves
         `can_refresh` false alongside it.
@@ -911,8 +914,7 @@ class ChoiceScreen(Screen[None]):
         therefore still reaches this early return. Measured against Textual 8.2.8; the palette
         binding is added in `App.__init__` when `ENABLE_COMMAND_PALETTE` is set.
 
-        That return is also the one exit from a resume `choose` that says nothing at all —
-        every other branch announces — so the owner sees their selection do nothing. It is not
+        That return says nothing at all, so the owner sees their selection do nothing. It is not
         a regression and nothing unsafe happens (the palette's own entries all gate on `busy`),
         but giving it a voice is a UX call with a real argument on both sides: a screen the
         owner has already left is a questionable place to put a message. Recorded rather than
@@ -1780,8 +1782,8 @@ class ChoiceScreen(Screen[None]):
             # What that was worth, measured: a resume whose session came back FAILED issued
             # **two** resumes, and two panes writing to one provider conversation is worse than
             # the two launches its sibling defect caused (BL-036). The launch half needed a
-            # cursor guard on `ProfilesScreen`; this half could not reuse it, because the resume
-            # failure path leaves a lone `Back` row and its cursor is never `None`. Two guards
+            # cursor guard on `ProfilesScreen`; this half could not reuse it, because a failed
+            # resume leaves its cursor on a row (`New session` now), never `None`. Two guards
             # for one defect is what moved the fix here, where every selection is dispatched.
             #
             # Deliberately **not** a `busy` check: `busy` means "a command is in flight", and by
@@ -1792,7 +1794,7 @@ class ChoiceScreen(Screen[None]):
             return
         if key == _BACK:
             # **Handled here, once, because the failure paths render this row onto screens
-            # that never asked for it.** `report_store_failure` and `fetch_page` both draw a
+            # that never asked for it.** `report_store_failure` and a failed read draw a
             # lone `_BACK` row onto whichever position's read failed — which can be any of
             # them — and a screen whose `choose` did not know about the key treated it as
             # data: the sessions list asked the store for a session called `\x00back`, the

@@ -94,17 +94,6 @@ class HistoryPage:
         agent did not answer for is not called empty."""
         return self.note or (None if self.rows else NO_HISTORY)
 
-    def extended(self, older: HistoryPage) -> HistoryPage:
-        """These rows with the next page's under them. A conversation started since this page
-        was read moves the others down, so a row can come twice; it stays where it was."""
-        listed = {row.summary.reference for row in self.rows}
-        return HistoryPage(
-            (*self.rows, *(row for row in older.rows if row.summary.reference not in listed)),
-            self.page + 1,
-            older.page_count,
-            tuple(dict.fromkeys((*self.unanswered, *older.unanswered))),
-        )
-
 
 @dataclass(frozen=True, slots=True)
 class ProjectSessions:
@@ -121,8 +110,14 @@ class ProjectSessions:
         return (*self.sessions, NEW_SESSION, *self.history.rows)
 
 
-async def project_sessions(backend: Backend, project_id: str, *, page: int = 1) -> ProjectSessions:
+async def project_sessions(
+    backend: Backend, project_id: str, *, page: int | None = 1
+) -> ProjectSessions:
     """Read a project's screen, or raise `ProjectUnavailable`.
+
+    `page=None` is the whole history, for a surface that scrolls. Reading page after page cannot
+    give it that: each is cut from whoever answered that time, so an agent that answers only some
+    of them moves the others' rows, and some would never be listed.
 
     The catalogue is read again rather than taken from the surface: that read is what drops a
     project that left the registry and one whose folder is gone.
@@ -154,12 +149,16 @@ async def history_page(backend: Backend, view: ProjectSessions, page: int) -> Hi
     return await _history(backend, view.project.opaque_id, view.held, page)
 
 
-async def _history(backend: Backend, project_id: str, held: Held, page: int) -> HistoryPage:
+async def _history(backend: Backend, project_id: str, held: Held, page: int | None) -> HistoryPage:
     if backend.conversations is None:
         return HistoryPage()
     answer = await backend.conversations.catalogue(
         ConversationCatalogueQuery(
-            page, RESUME_PAGE_SIZE, project_id=ProjectId(project_id), held=held
+            page or 1,
+            RESUME_PAGE_SIZE,
+            project_id=ProjectId(project_id),
+            held=held,
+            whole=page is None,
         )
     )
     if answer.unavailable_reason == "project_not_available":

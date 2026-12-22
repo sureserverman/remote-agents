@@ -6,8 +6,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from remote_agents.adapters.agents.catalogue import ProfileConversationCatalogue
 from remote_agents.application.backend import Backend
-from remote_agents.application.conversations import ConversationCatalogueQuery
+from remote_agents.application.conversations import ConversationCatalogueQuery, ConversationService
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.project_sessions import (
     NEW_SESSION,
@@ -192,6 +193,33 @@ async def test_a_later_page_leaves_out_the_same_conversations() -> None:
     assert [row.line for row in page.rows] == ["claude · 1d · Fix it"]
     assert history.queries[1].held == history.queries[0].held != frozenset()
     assert (page.page, page.page_count) == (2, 2)
+
+
+async def test_the_whole_history_is_one_read_of_every_agent() -> None:
+    """Pages read one by one are each cut from whoever answered that time, so an agent that
+    answers only some of them moves the others' rows and some are never listed."""
+    answers = {"claude": [past("claude", 2 * n) for n in range(1, 21)]}
+    answers["codex"] = [past("codex", 2 * n + 1) for n in range(1, 21)]
+    asked = []
+
+    class Agent:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        async def list_conversations(self, **_query: object) -> ConversationCataloguePage:
+            asked.append(self.name)
+            return ConversationCataloguePage(tuple(answers[self.name]), 1, 1)
+
+    merged = ProfileConversationCatalogue({ProfileId(name): Agent(name) for name in answers})
+    services = backend(conversations=ConversationService(merged))
+
+    view = await project_sessions(services, "p-alpha", page=None)
+
+    assert sorted(asked) == ["claude", "codex"], "each agent once"
+    assert len(view.history.rows) == 40
+    assert (view.history.page, view.history.page_count) == (1, 1)
+    ages = [row.summary.updated_at for row in view.history.rows]
+    assert ages == sorted(ages, reverse=True)
 
 
 async def test_a_project_with_nothing_answers_new_session_alone() -> None:

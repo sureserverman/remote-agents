@@ -8,8 +8,8 @@ one, up to its limit. Awaited in `populate` or `on_reveal`, that would hold the 
 came from, and Escape with it. So the rows that need no read are drawn at once, and the rest
 arrives under them. `_read_number` drops an answer that a later read has replaced.
 
-**The history has no "older" row (DEC-050).** The next page is read as the cursor nears the end of
-what is loaded, and goes under it. Reading the screen again reads as many pages as were loaded.
+**The history has no "older" row (DEC-050).** All of it is read at once and shown a page at a time:
+the next rows go under the last ones as the cursor nears them.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from dataclasses import replace
 
 from textual import events
 from textual.content import Content
+from textual.notifications import SeverityLevel
 from textual.widgets import OptionList
 from textual.widgets.option_list import OptionDoesNotExist
 
@@ -40,9 +41,9 @@ from remote_agents.application.project_sessions import (
     PROJECT_UNAVAILABLE,
     ProjectSessions,
     ProjectUnavailable,
-    history_page,
     project_sessions,
 )
+from remote_agents.application.resume_flow import RESUME_PAGE_SIZE
 from remote_agents.domain.conversations import ConversationReference
 
 _LOG = logging.getLogger(__name__)
@@ -50,6 +51,7 @@ _LOG = logging.getLogger(__name__)
 #: How often the running sessions are read again while the screen stays open, as the other lists.
 _SESSIONS_REREAD_SECONDS = 60.0
 
+_READING = "Reading this project's sessions…"
 _NEW = "launch"
 _SESSION_PREFIX = "session:"
 
@@ -60,11 +62,12 @@ class ProjectSessionsScreen(ChoiceScreen):
     #: `New session` is always offered, so this position cannot be empty by construction.
     empty_state = NEVER_EMPTY
     position = "PROJECT_SESSIONS"
-    status = "Open a session, start one, or resume one."
+    #: What one press costs is said before it: there is no question after it (DEC-169).
+    status = "Choosing a session opens or resumes it at once and hands this terminal to its pane."
     can_refresh = True
     #: Its session rows carry the context gauge, which the app reads only for a screen saying so.
     draws_session_rows = True
-    #: How close to the last loaded row the cursor comes before the next page is read.
+    #: How close to the last history row shown the cursor comes before more are.
     load_ahead = 3
 
     DEFAULT_CSS = """
@@ -77,8 +80,10 @@ class ProjectSessionsScreen(ChoiceScreen):
         #: The last answer drawn, or None before the first and after the project went.
         self.view: ProjectSessions | None = None
         self._read_number = 0
-        #: Whether the read of that number is still out, the whole screen or an older page.
-        self._reading = False
+        #: Whether an answer came while something covered this screen, and was dropped.
+        self._missed = False
+        #: How many history rows are drawn, of the ones read.
+        self._shown = RESUME_PAGE_SIZE
         #: Whether the status line says what a resume came to, which a timed read leaves alone:
         #: it can be the command that reaches the pane.
         self._shows_result = False
@@ -100,28 +105,34 @@ class ProjectSessionsScreen(ChoiceScreen):
         self._shows_result = False
         self._start_reading()
 
-    async def refresh_contents(self) -> None:
+    async def refresh_contents(self) -> str:
         self._shows_result = False
         self._start_reading()
+        return _READING
+
+    def on_screen_resume(self) -> None:
+        """Read again if an answer was dropped. The palette and a modal close through no back
+        path, so `on_reveal` does not run for them."""
+        if self._missed:
+            self._start_reading()
 
     # Reading ---------------------------------------------------------------------
 
     def _start_reading(self) -> None:
         self._read_number += 1
-        self._reading = True
-        if not self._shows_result:
-            self.set_status("Reading this project's sessions…")
+        self._missed = False
+        self._say(_READING)
         self.run_worker(self._read(self._read_number), name="project-sessions", exit_on_error=False)
 
     async def _read(self, number: int) -> None:
         """Read the whole screen and draw it, unless it was left or asked for again meanwhile."""
         try:
-            view = await self._read_view(number)
+            view = await project_sessions(self.services.backend, self.project.opaque_id, page=None)
             await self.tui.refresh_rollover_marks(view.sessions)
         except ProjectUnavailable:
             if self._is_current(number):
                 self.view = None
-                self.set_status(f"{PROJECT_UNAVAILABLE} Press escape to go back.", severity="error")
+                self._say(f"{PROJECT_UNAVAILABLE} Press escape to go back.", severity="error")
                 self.draw_failure_rows(((_BACK, "Back"),))
             return
         except Exception as error:
@@ -129,90 +140,31 @@ class ProjectSessionsScreen(ChoiceScreen):
             if self._is_current(number):
                 # The rows stay: what was drawn is old, not wrong, and a session can still be
                 # started from here.
-                self.set_status(
+                self._say(
                     "This project's sessions could not be read. Ctrl+R tries again.",
                     severity="error",
                 )
                 self.announce(f"This project's sessions could not be read: {error}")
             return
-        finally:
-            self._finished(number)
         if not self._is_current(number):
             return
         self.view = view
-        self._say_what_to_do()
+        self._say(self.status)
         self._draw()
         await self.tui.refresh_context_windows(view.sessions)
         self._repaint()
 
-    async def _read_view(self, number: int) -> ProjectSessions:
-        """The screen's answer, with as many pages of history as are loaded now."""
-        backend = self.services.backend
-        view = await project_sessions(backend, self.project.opaque_id)
-        loaded = 1 if self.view is None else self.view.history.page
-        while view.history.page < min(loaded, view.history.page_count) and self._is_current(number):
-            older = await history_page(backend, view, view.history.page + 1)
-            view = replace(view, history=view.history.extended(older))
-        return view
-
     def _is_current(self, number: int) -> bool:
-        return number == self._read_number and self.showing
+        """Whether the answer to read `number` is still wanted, and can be drawn now."""
+        if number != self._read_number:
+            return False
+        self._missed = not self.showing
+        return self.showing
 
-    def _finished(self, number: int) -> None:
-        if number == self._read_number:
-            self._reading = False
-
-    def on_option_list_option_highlighted(self, _event: OptionList.OptionHighlighted) -> None:
-        self._read_older_if_near_the_end()
-
-    def _read_older_if_near_the_end(self) -> None:
-        """Read the next page once the cursor is on one of the last loaded history rows, unless
-        a read is out already: a held arrow asks at every row."""
-        if self.view is None or self._reading or not self.showing:
-            return
-        history = self.view.history
-        if history.page >= history.page_count:
-            return
-        near = {str(row.summary.reference) for row in history.rows[-self.load_ahead :]}
-        if held_option_id(self.query_one("#choices", OptionList)) not in near:
-            return
-        self._reading = True
+    def _say(self, words: str, *, severity: SeverityLevel = "information") -> None:
+        """Write the status line, unless it says what a resume came to."""
         if not self._shows_result:
-            self.set_status("Reading older sessions…")
-        self.run_worker(
-            self._read_older(self._read_number, self.view),
-            name="older-sessions",
-            exit_on_error=False,
-        )
-
-    async def _read_older(self, number: int, view: ProjectSessions) -> None:
-        """Put the next page under the rows, unless the screen was left or read again meanwhile."""
-        try:
-            older = await history_page(self.services.backend, view, view.history.page + 1)
-        except ProjectUnavailable:
-            if self._is_current(number):
-                self._start_reading()
-            return
-        except Exception as error:
-            _LOG.exception("older sessions could not be read")
-            if self._is_current(number):
-                self._say_what_to_do()
-                self.announce(f"Older sessions could not be read: {error}")
-            return
-        finally:
-            self._finished(number)
-        if not self._is_current(number) or self.view is None:
-            return
-        self.view = replace(self.view, history=view.history.extended(older))
-        self._say_what_to_do()
-        self._draw()
-        # The cursor can be near the end still: it moved while this was out, or the page was
-        # short. Drawing it on the same row says nothing, so it is asked here.
-        self._read_older_if_near_the_end()
-
-    def _say_what_to_do(self) -> None:
-        if not self._shows_result:
-            self.set_status(self.status)
+            self.set_status(words, severity=severity)
 
     async def _reread_sessions(self) -> None:
         """Keep the running rows true while the screen stays open; the agents are asked again
@@ -253,7 +205,7 @@ class ProjectSessionsScreen(ChoiceScreen):
             ]
         entries.append((_NEW, NEW_SESSION))
         if view is not None:
-            rows = view.history.rows
+            rows = view.history.rows[: self._shown]
             entries += [
                 (str(row.summary.reference), content)
                 for row, content in zip(rows, history_contents(rows, width), strict=True)
@@ -293,12 +245,23 @@ class ProjectSessionsScreen(ChoiceScreen):
             except OptionDoesNotExist:
                 continue
 
+    def on_option_list_option_highlighted(self, _event: OptionList.OptionHighlighted) -> None:
+        """Show the next rows once the cursor is within `load_ahead` of the last one shown, or
+        below it. Drawing them says where the cursor is again, so End reaches every row."""
+        if self.view is None or not self.showing or self._shown >= len(self.view.history.rows):
+            return
+        highlighted = self.query_one("#choices", OptionList).highlighted
+        above = len(self.view.sessions) + 1
+        if highlighted is not None and highlighted >= above + self._shown - self.load_ahead:
+            self._shown += RESUME_PAGE_SIZE
+            self._draw()
+
     def _ages_now(self) -> tuple[str, ...]:
         if self.view is None:
             return ()
         return (
             *session_ages(self.view.sessions),
-            *(row.age for row in self.view.history.rows),
+            *(row.age for row in self.view.history.rows[: self._shown]),
         )
 
     def _tick_ages(self) -> None:
@@ -379,5 +342,4 @@ class ProjectSessionsScreen(ChoiceScreen):
         a second enter does not resume it again."""
         self._shows_result = True
         self._read_number += 1
-        self._reading = False
         self._draw(hold=False)

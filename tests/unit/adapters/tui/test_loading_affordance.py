@@ -225,7 +225,7 @@ async def _walk_to_the_agent_list(app: RemoteAgentsTui, pilot) -> None:
     the walk, before `_issue` had created the task that releases it. Nothing timed out,
     because the `wait_for` guards below are wrapped around `_opened` and `issued`, and neither
     had been reached. The same shape as `_walk_to_the_project` beside it, which the
-    resume flow arrived at when *its* confirmation was removed.
+    resume arrived at when *its* confirmation was removed.
     """
     await app.screen.choose("opaque-existing")
     await pilot.pause()

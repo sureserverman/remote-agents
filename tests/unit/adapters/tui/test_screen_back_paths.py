@@ -284,7 +284,7 @@ async def test_escape_reaches_the_resting_position_without_emptying_the_stack(
 async def test_the_error_path_back_row_goes_back_from_any_screen_it_lands_on() -> None:
     """BL-020, decided once instead of per screen.
 
-    `report_store_failure` and `fetch_page` both render a lone `_BACK`-keyed row onto
+    `report_store_failure` and a failed read both render a lone `_BACK`-keyed row onto
     *whichever* position's read failed, and that can be any of them. Six screens had grown a
     matching branch in `choose` and three had not, so on those three the row was treated as
     data: the sessions list asked the store for a session called `\\x00back`, the project list

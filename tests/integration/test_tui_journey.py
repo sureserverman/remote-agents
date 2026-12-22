@@ -91,7 +91,7 @@ async def test_the_terminal_creates_picks_and_launches_one_project(
             for character in "brand-new":
                 await pilot.press(character)
             await settle_filter(pilot)
-            # Filter -> rows -> project -> chooser (resting on Launch) -> the agent list,
+            # Filter -> rows -> project -> its sessions (resting on New session) -> the agent list,
             # which is the commit position: choosing an agent here *is* the launch.
             await pilot.press("enter")
             await pilot.pause()

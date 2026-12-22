@@ -24,8 +24,6 @@ which is the division that entry's docstring already draws.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-
 from remote_agents.domain.conversations import ProfileResumeCapability
 
 #: How many saved conversations one page of the resume catalogue holds, on every surface.
@@ -64,23 +62,6 @@ def restart_resumable(capability: ProfileResumeCapability) -> bool:
     alike today; the question is still the narrower one.
     """
     return capability.selected_resume_available
-
-
-def resume_capable_profiles(
-    capabilities: Iterable[ProfileResumeCapability],
-) -> tuple[ProfileResumeCapability, ...]:
-    """The offerable subset of one capability reading, in the order the provider gave it.
-
-    The form the local surface's two reads both wanted, written once. Order is the caller's:
-    the agent list is rendered straight from this tuple, so sorting here would move rows under
-    the owner's cursor between the fetch that opens the screen and the re-read on every way
-    back to it.
-
-    An empty answer is an ordinary state, not a failure — DEC-002 has the question asked of
-    the host rather than tabled, so "no agent here can resume today" is a real reading, and
-    both screens carry their own sentence for it.
-    """
-    return tuple(capability for capability in capabilities if resume_capable(capability))
 
 
 RESUME_PANE_UNAVAILABLE_MESSAGE = (

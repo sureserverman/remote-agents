@@ -36,7 +36,6 @@ import pytest
 from remote_agents.application.resume_flow import (
     RESUME_PAGE_SIZE,
     resume_capable,
-    resume_capable_profiles,
 )
 from remote_agents.domain.conversations import ProfileResumeCapability
 from remote_agents.domain.models import ProfileId
@@ -174,29 +173,6 @@ def test_a_profile_is_offered_only_when_both_halves_answer_yes(
     mutation this exists to catch.
     """
     assert resume_capable(_capability(catalogue, selected)) is offered
-
-
-def test_the_filter_keeps_the_capable_profiles_in_the_order_given() -> None:
-    """Both local-surface sites built a tuple by comprehension, so order is part of the shape.
-
-    The agent list is rendered straight from this tuple, and a filter that sorted or reversed
-    would reorder the rows under the owner's cursor without any test noticing.
-    """
-    first = _capability(True, True, "claude")
-    refused = _capability(True, False, "codex")
-    last = _capability(True, True, "opencode")
-
-    assert resume_capable_profiles((first, refused, last)) == (first, last)
-
-
-def test_the_filter_answers_a_tuple_for_an_empty_reading() -> None:
-    """ "No agent on this host can resume" is an ordinary state, not a failure (DEC-002).
-
-    Both screens test the result for emptiness and substitute their own sentence, so the
-    filter has to return an empty tuple rather than `None` or raise.
-    """
-    assert resume_capable_profiles(()) == ()
-    assert resume_capable_profiles((_capability(False, False),)) == ()
 
 
 def test_no_frontend_names_the_capability_flags_itself() -> None:

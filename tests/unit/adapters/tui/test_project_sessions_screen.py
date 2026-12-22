@@ -20,6 +20,7 @@ from tui_feedback import status as _status
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
+from remote_agents.adapters.tui.screens.confirm import ForceConfirmModal
 from remote_agents.adapters.tui.screens.dashboard import DashboardScreen
 from remote_agents.adapters.tui.screens.launch import ProfilesScreen
 from remote_agents.adapters.tui.screens.project_sessions import ProjectSessionsScreen
@@ -70,39 +71,20 @@ class _Launcher(SessionUseCaseDouble):
 
 
 class _Conversations:
-    """One page of history, answered once `answered` is set."""
+    """A whole history in one page, as the screen asks for it, once `answered` is set."""
 
     def __init__(self, *rows: ConversationSummary, unanswered: tuple[str, ...] = ()) -> None:
         self.rows = rows
         self.unanswered = tuple(ProfileId(name) for name in unanswered)
         self.answered = asyncio.Event()
         self.answered.set()
+        self.asked = 0
 
     async def catalogue(self, query) -> ConversationCataloguePage:
+        assert query.whole
+        self.asked += 1
         await self.answered.wait()
         return ConversationCataloguePage(self.rows, query.page, 1, unanswered=self.unanswered)
-
-
-class _Paged(_Conversations):
-    """A history longer than one page, cut the way the real catalogue cuts it."""
-
-    def __init__(self, *rows: ConversationSummary) -> None:
-        super().__init__(*rows)
-        self.asked: list[int] = []
-        self.failure: Exception | None = None
-
-    async def catalogue(self, query) -> ConversationCataloguePage:
-        self.asked.append(query.page)
-        await self.answered.wait()
-        if self.failure is not None:
-            raise self.failure
-        start = (query.page - 1) * query.page_size
-        return ConversationCataloguePage(
-            self.rows[start : start + query.page_size],
-            query.page,
-            max(1, -(-len(self.rows) // query.page_size)),
-            unanswered=self.unanswered,
-        )
 
 
 def _long_history(count: int = 25) -> tuple[ConversationSummary, ...]:
@@ -334,98 +316,87 @@ async def _down_to(app: RemoteAgentsTui, pilot, wanted: str, presses: int) -> in
     choices = app.screen.query_one("#choices", OptionList)
     for pressed in range(1, presses + 1):
         await pilot.press("down")
-        await _settled(app, pilot)
+        await pilot.pause()
         if _under_cursor(choices).endswith(wanted):
             return pressed
     raise AssertionError(f"{presses} presses did not reach {wanted!r}: {_rows(choices)}")
 
 
+def _numbers(choices: OptionList) -> list[int]:
+    return [int(row.split()[-1]) for row in _rows(choices) if "conversation" in row]
+
+
 async def test_a_long_history_scrolls_to_its_last_row() -> None:
-    """DEC-050: nothing says "older"; the next page is read as the cursor nears the end, and it
-    goes under the rows already there without moving the cursor."""
-    conversations = _Paged(*_long_history())
+    """DEC-050: nothing says "older"; more rows go under the ones shown as the cursor nears the
+    end, without moving it and without asking the agents again."""
+    conversations = _Conversations(*_long_history())
     app = _app(conversations=conversations)
     async with app.run_test() as pilot:
         choices = await _open(app, pilot)
         await _settled(app, pilot)
-        assert conversations.asked == [1], "opening the screen reads one page"
-
         await _down_to(app, pilot, "conversation 7", 7)
-        assert conversations.asked == [1]
+        assert _numbers(choices) == list(range(1, 11))
         await _down_to(app, pilot, "conversation 8", 1)
-        assert conversations.asked == [1, 2], "read before the cursor reaches the end"
+        assert _numbers(choices) == list(range(1, 21)), "before the cursor reaches the end"
         assert _under_cursor(choices).endswith("conversation 8"), "and the cursor stayed"
 
         assert await _down_to(app, pilot, "conversation 25", 17) == 17, "one press per row"
-        assert conversations.asked == [1, 2, 3]
-        rows = _rows(choices)
-        assert [row.split()[-1] for row in rows[1:-1]] == [str(n) for n in range(1, 26)]
-        assert rows[-1] == "Back"
+        assert _numbers(choices) == list(range(1, 26))
+        assert _rows(choices)[-1] == "Back"
+        assert conversations.asked == 1
 
 
-async def test_reading_again_keeps_every_loaded_page_and_the_cursor() -> None:
-    conversations = _Paged(*_long_history())
+async def test_the_end_key_shows_the_whole_history() -> None:
+    app = _app(conversations=_Conversations(*_long_history(45)))
+    async with app.run_test() as pilot:
+        choices = await _open(app, pilot)
+        await _settled(app, pilot)
+        await pilot.press("end")
+        for _ in range(6):
+            await pilot.pause()
+        assert _numbers(choices) == list(range(1, 46))
+        assert _under_cursor(choices) == "Back"
+
+
+async def test_reading_again_keeps_every_row_shown_and_the_cursor() -> None:
+    conversations = _Conversations(*_long_history())
     app = _app(conversations=conversations)
     async with app.run_test() as pilot:
         choices = await _open(app, pilot)
         await _settled(app, pilot)
         await _down_to(app, pilot, "conversation 15", 15)
-        conversations.asked.clear()
 
-        await app.screen.refresh_contents()
+        said = await app.screen.refresh_contents()
         await _settled(app, pilot)
 
-        assert conversations.asked == [1, 2]
+        assert said == "Reading this project's sessions…", "not finished: the agents are slow"
+        assert conversations.asked == 2
+        assert _numbers(choices) == list(range(1, 21))
         assert _under_cursor(choices).endswith("conversation 15")
 
 
-async def test_a_conversation_that_moved_a_page_down_is_listed_once() -> None:
-    conversations = _Paged(*_long_history())
+@pytest.mark.parametrize("cover", ["palette", "modal"])
+async def test_an_answer_that_lands_under_a_cover_is_not_lost(cover: str) -> None:
+    """Closing the palette or a modal goes through no back path, so nothing else reads again."""
+    conversations = _Conversations(_past("claude", 1, "Fix it"))
+    conversations.answered.clear()
     app = _app(conversations=conversations)
     async with app.run_test() as pilot:
         choices = await _open(app, pilot)
-        await _settled(app, pilot)
-        conversations.rows = (_past("codex", 0, "just started"), *conversations.rows)
-        await _down_to(app, pilot, "conversation 12", 12)
-
-        words = [row.split()[-1] for row in _rows(choices)]
-        assert words.count("10") == 1
-
-
-async def test_a_slow_older_page_holds_neither_the_cursor_nor_a_second_read() -> None:
-    conversations = _Paged(*_long_history())
-    app = _app(conversations=conversations)
-    async with app.run_test() as pilot:
-        choices = await _open(app, pilot)
-        await _settled(app, pilot)
-        conversations.answered.clear()
-        await pilot.press(*["down"] * 10)
+        if cover == "palette":
+            app.action_command_palette()
+        else:
+            await app.push_screen(ForceConfirmModal.for_record(_session("codex", 1)))
         await pilot.pause()
-        assert _under_cursor(choices).endswith("conversation 10")
-        assert conversations.asked == [1, 2], "one read, not one for each press"
-        assert "older" in _status(app)
-
         conversations.answered.set()
+        await pilot.pause()
+        await pilot.pause()
+        app.pop_screen()
+        await pilot.pause()
         await _settled(app, pilot)
-        assert _under_cursor(choices).endswith("conversation 10")
-        assert "older" not in _status(app)
-        assert any(row.endswith("conversation 20") for row in _rows(choices))
 
-
-async def test_an_older_page_that_cannot_be_read_keeps_the_rows_and_is_asked_again() -> None:
-    conversations = _Paged(*_long_history())
-    app = _app(conversations=conversations)
-    async with app.run_test() as pilot:
-        choices = await _open(app, pilot)
-        await _settled(app, pilot)
-        conversations.failure = OSError("the disk is gone")
-        await _down_to(app, pilot, "conversation 8", 8)
-        assert any("the disk is gone" in text for text in announcements(app))
-        assert any(row.endswith("conversation 10") for row in _rows(choices))
-
-        conversations.failure = None
-        await _down_to(app, pilot, "conversation 9", 1)
-        assert any(row.endswith("conversation 20") for row in _rows(choices))
+        assert any("Fix it" in row for row in _rows(choices))
+        assert "Reading" not in _status(app)
 
 
 async def test_resume_in_the_palette_returns_to_the_projects() -> None:

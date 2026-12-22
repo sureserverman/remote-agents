@@ -37,13 +37,14 @@ surface's own, and so is the sentence shown over an emptied page.
 `test_a_page_filtered_empty_says_so_rather_than_inviting_a_choice` is the case that has
 actually failed on one side and passed on the other.
 
-**And one claim it can newly check**, added by that task: both surfaces ask the catalogue for
-the same page size. Asserted off the query each one *sends* rather than off the constant they
-both import, because importing the same name is not evidence that either passes it.
+**And one claim it can newly check**, added by that task: both surfaces show the same number of
+rows at first. Asserted off the query the bot *sends* and the rows the terminal *draws*, because
+importing the same constant is not evidence that either uses it.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from html import unescape
@@ -373,63 +374,24 @@ def test_the_policy_is_what_both_surfaces_are_being_compared_against() -> None:
     assert resume_available(_summary(_FutureConversationState.ARCHIVED)) is False
 
 
-async def test_both_surfaces_ask_the_catalogue_for_the_same_page_size() -> None:
-    """A conversation's address is which page it is on, and two surfaces must agree on it.
+async def test_both_surfaces_show_the_shared_number_of_rows_at_first() -> None:
+    """The bot asks for one page and the terminal asks once for all of it, then shows as many.
 
-    The bot passed a bare positional `10` into `ConversationCatalogueQuery` and the local
-    surface passed its own `_RESUME_PAGE_SIZE = 10`, with nothing keeping the two numbers
-    equal. They are one constant now (`application/resume_flow.RESUME_PAGE_SIZE`), but a
-    shared constant is only worth what the call sites do with it — so this reads the
-    `page_size` off the query each surface actually sent, and compares the two before
-    comparing either to the constant.
-
-    Driven through the same journeys as the offer comparison above: the bot's catalogue reply,
-    and the local surface's flow as far as the conversation list, which is where its first
-    page is fetched.
+    The number is one constant (`application/resume_flow.RESUME_PAGE_SIZE`), but a shared
+    constant is only worth what the call sites do with it. So this reads the bot's off the query
+    it sent, and the terminal's off the rows it drew.
     """
-    resumable = _summary(ConversationState.RESUMABLE)
-
-    telegram_port = _Conversations((resumable,))
+    summaries = tuple(
+        replace(
+            _summary(ConversationState.RESUMABLE), reference=ConversationReference(f"c-{n:016d}")
+        )
+        for n in range(RESUME_PAGE_SIZE + 5)
+    )
+    telegram_port = _Conversations(summaries)
     boundary = build_private_bot(
         7, 11, backend=backend_for(catalogue=(_PROJECT,), conversations=telegram_port)
     )
     await boundary.launch_resume._resume_catalogue_reply(f"{_PROJECT_ID}|claude|1")
 
-    from remote_agents.adapters.tui.app import RemoteAgentsTui
-    from remote_agents.adapters.tui.context import TuiContext
-    from remote_agents.application.profiles import ProfileAvailability
-
-    tui_port = _Conversations((resumable,))
-    app = RemoteAgentsTui(
-        TuiContext(
-            backend=backend_for(
-                sessions=_NoSessions(),
-                projects=object(),  # type: ignore[arg-type]
-                refresh_catalogue=lambda: (_PROJECT,),
-                conversations=tui_port,  # type: ignore[arg-type]
-                catalogue=(_PROJECT,),
-            ),
-            profiles=(ProfileAvailability("claude", True),),
-            attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
-        )
-    )
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        await app.screen.choose(_PROJECT_ID)
-        await app.workers.wait_for_complete()
-        await pilot.pause()
-
-    assert telegram_port.asked and tui_port.asked, (
-        "a surface never asked the catalogue at all, so this comparison sees nothing: "
-        f"telegram={telegram_port.asked!r} tui={tui_port.asked!r}"
-    )
-    asked = {
-        "telegram": [query.page_size for query in telegram_port.asked],
-        "tui": [query.page_size for query in tui_port.asked],
-    }
-    assert asked["telegram"] == asked["tui"], (
-        f"the surfaces paged the same catalogue differently: {asked}"
-    )
-    assert asked["tui"] == [RESUME_PAGE_SIZE], (
-        f"a surface chose a page size that is not the shared one ({RESUME_PAGE_SIZE}): {asked}"
-    )
+    assert [query.page_size for query in telegram_port.asked] == [RESUME_PAGE_SIZE]
+    assert len(await _tui_offers(summaries)) == RESUME_PAGE_SIZE

@@ -662,8 +662,10 @@ def test_the_shared_use_case_set_is_read_from_its_modules() -> None:
     # outlives the session did not confirm that its turn stopped.
     # 31 -> 32 on 2026-12-18: `session_actions.remote_control_result`, what one press on the
     # pane toggle says it found and did, now that no question names the direction (DEC-169).
-    assert len(names) == 32, (
-        f"the shared use-case modules now define {len(names)} public names, not 32. Adding one "
+    # 32 -> 31 on 2026-12-22: `resume_flow.resume_capable_profiles` went with the terminal's
+    # Resume agent list, its one caller; a project's history asks every agent at once.
+    assert len(names) == 31, (
+        f"the shared use-case modules now define {len(names)} public names, not 31. Adding one "
         "is ordinary; this assertion exists so that adding one is *noticed*, because every "
         "name here is a name no adapter may define."
     )

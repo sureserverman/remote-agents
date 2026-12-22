@@ -183,7 +183,7 @@ class _SlowCreator:
 class _ResolvingConversations:
     """Resolves whatever reference it is handed, instantly.
 
-    Needed because the resume act moved onto the conversation list: the confirmation this test
+    Needed because the resume act moved onto the project's screen: the confirmation this test
     used to push already held its `ResolvedConversation`, so no service was reached. The resolve
     is deliberately *not* slow — what this test measures is two selections racing the launcher,
     and a slow resolve would move the contention somewhere else.
@@ -706,7 +706,7 @@ async def test_a_concurrent_second_resume_is_refused_by_the_handler_guard() -> N
     app = RemoteAgentsTui(_context(launcher, conversations=_ResolvingConversations(summary)))
     async with app.run_test(size=(100, 30)) as pilot:
         await pilot.pause()
-        # The resume act lives on the conversation list now — the confirmation that used to
+        # The resume act lives on the project's screen now — the confirmation that used to
         # stand after it is gone, so choosing a row *is* the command. Pushed with the real page
         # rather than walked to: the catalogue and its paging are not what is under test, and
         # the selection handler dispatches on whatever screen is on top, which is.

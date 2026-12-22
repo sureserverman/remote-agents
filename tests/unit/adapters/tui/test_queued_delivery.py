@@ -142,7 +142,7 @@ def _conversation_page() -> ConversationCataloguePage:
     """One page holding exactly the conversation `_conversation()` resolves to.
 
     The resume act used to live on a confirmation this file pushed directly; it lives on the
-    conversation list now, so reaching it means standing on a real page. Built from the same
+    project's screen now, so reaching it means standing on a real page. Built from the same
     summary the resolve answers with, so the row the test selects and the command it produces
     describe one conversation rather than two that happen to look alike.
     """
@@ -364,7 +364,7 @@ async def test_two_queued_enters_on_a_conversation_start_exactly_one_session() -
 
     **The screen this stands on changed and the defect did not.** It used to be the resume
     confirmation, pushed directly with its resolved conversation; that step is gone and
-    choosing a row on the conversation list is now the act itself, so this pushes the list
+    choosing a history row is now the act itself, so this pushes the project's screen
     instead. Pushed rather than walked to, for the same reason as before: the catalogue and its
     paging are not what is under test.
     """

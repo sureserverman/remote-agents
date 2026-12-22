@@ -403,8 +403,8 @@ class RemoteAgentsTui(App[AttachRequest | None]):
     # it is the only handle left on a pane that may still be live. Two rows hold it at 60.
     #
     # **It is no longer the longest, and the margin is narrower than the paragraph above
-    # implies.** The conversation list's status — which names the terminal handover as well as
-    # the page — is 109 characters, measured. Two rows hold 116 at 60 columns, so it still fits
+    # implies.** The longest was the old conversation list's, at 109 characters, measured.
+    # Two rows hold 116 at 60 columns, so it still fits
     # with about seven characters of slack and clips at roughly 50. The design point stands; what
     # changed is that the worked example is no longer the worst case, and a future line longer
     # than this one has less room than the 93-character figure suggests.
@@ -1396,8 +1396,8 @@ class RemoteAgentsTui(App[AttachRequest | None]):
                 await self.load_sessions()
                 message = "Refreshed the console session list."
             elif screen.can_refresh:
-                await screen.refresh_contents()
-                message = self._refresh_error or "Refresh finished."
+                said = await screen.refresh_contents()
+                message = self._refresh_error or said or "Refresh finished."
             else:
                 message = "This screen has no data to refresh."
         except Exception as error:
@@ -2147,24 +2147,24 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         except Exception as error:
             _LOG.exception("resume failed")
             await screen.redraw_after_failure()
-            screen.set_status("Nothing was started. Go back and try again.")
+            screen.set_status("Nothing was started.")
             screen.announce(f"The conversation was not resumed: {error}")
             return
         else:
             if record.state is SessionState.FAILED and folder_unavailable:
                 await screen.redraw_after_failure()
-                screen.set_status("Nothing was started. Go back and try again.")
+                screen.set_status("Nothing was started.")
                 screen.announce(FOLDER_UNAVAILABLE_SENTENCE)
                 return
             if record.state is SessionState.FAILED and worktree_removed:
                 # Refused before any pane existed: no attach command, nothing to reach (BL-116).
                 await screen.redraw_after_failure()
-                screen.set_status("Nothing was started. Go back and try again.")
+                screen.set_status("Nothing was started.")
                 screen.announce(WORKTREE_REMOVED_SENTENCE)
                 return
             if record.state is SessionState.FAILED and server_hold is not None:
                 await screen.redraw_after_failure()
-                screen.set_status("Nothing was started. Go back and try again.")
+                screen.set_status("Nothing was started.")
                 screen.announce(SERVER_HOLD_SENTENCES[server_hold])
                 return
             if record.state is SessionState.FAILED:

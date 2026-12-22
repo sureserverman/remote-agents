@@ -88,6 +88,11 @@ def test_catalogue_query_bounds_page_size(page: int, page_size: int) -> None:
         ConversationCatalogueQuery(page, page_size)
 
 
+def test_only_a_query_for_every_agent_may_ask_for_every_row() -> None:
+    with pytest.raises(ValueError, match="every agent"):
+        ConversationCatalogueQuery(1, 10, ProfileId("claude"), whole=True)
+
+
 def test_an_answered_page_names_no_agent_that_did_not_answer() -> None:
     assert ConversationCataloguePage((), 1, 1).unanswered == ()
 

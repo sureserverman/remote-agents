@@ -113,7 +113,7 @@ def _summary() -> ConversationSummary:
 
 
 class _Conversations:
-    """Wired so the resume flow's commit point can be driven to, and only for that."""
+    """Wired so a project's screen has a row that resumes, and only for that."""
 
     async def catalogue(self, query):
         return ConversationCataloguePage((_summary(),), query.page, 1)

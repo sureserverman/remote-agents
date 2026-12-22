@@ -14,8 +14,8 @@ belong to that entry now.
 
 **Then the review step went, and losing the label is why it could.** That position existed to
 protect a typed label from an escape that would clear it. Without one it held two list
-selections, re-pickable in two keystrokes, and guarded nothing at all — while the resume flow,
-which commits to the same kind of act, had no equivalent position. DEC-033 says a step the
+selections, re-pickable in two keystrokes, and guarded nothing at all — while a resume, which
+commits to the same kind of act, had no equivalent position. DEC-033 says a step the
 other surface does not have is a step to remove. `ProfilesScreen` inherited what actually
 belonged to the *act* rather than to the position: the sentence naming the consequence, the
 resting cursor that stops a repeated keypress committing, and the failure handling.
@@ -27,7 +27,7 @@ remaining subclass of `GatheredSelectionScreen` — the class stays because the 
 it needs it, not because two screens once shared it.
 
 **One back-path shortcut is deliberately gone**, and this is where the pair that `project.py`
-and `resume.py` both refer back to was removed. Back at the review used to jump straight to the
+refers back to was removed. Back at the review used to jump straight to the
 agent list; on a real stack it is one level. Its sibling — Escape at the label jumping past the
 agent choice to the project list — left with the label screen itself rather than being fixed.
 Both subjects have now outlived the positions they were about, which is why this paragraph
@@ -480,8 +480,8 @@ class ProfilesScreen(ChoiceScreen):
     **This is the launch flow's commit position**, and it became one when the review step
     between it and the launch was removed. That step guarded nothing: DEC-033 removed the
     label that gave it a reason to exist, and what was left was two list selections that
-    escape gives back in two keystrokes. The resume flow has no equivalent position — the
-    conversation list *is* its commit — which is the asymmetry DEC-033 says to resolve by
+    escape gives back in two keystrokes. A resume has no equivalent position — choosing
+    the conversation *is* its commit — which is the asymmetry DEC-033 says to resolve by
     removing the step the other surface does not have.
 
     Two things followed the act onto this screen rather than dying with the position that

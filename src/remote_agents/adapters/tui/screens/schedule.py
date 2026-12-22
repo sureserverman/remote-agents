@@ -308,7 +308,7 @@ class ScheduleScreen(ChoiceScreen):
         await tui.go_back()
         if isinstance(tui.screen, ProfilesScreen):
             # The agent choice this was opened from is answered too. On to the project, which
-            # lists the schedules.
+            # offers `All schedules`.
             await tui.go_back()
 
 

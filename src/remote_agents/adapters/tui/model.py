@@ -25,7 +25,7 @@ __all__ = ["selectable_area", "session_lines", "session_row"]
 # Row keys for choices that are navigation rather than data. The NUL prefix is what keeps
 # them from colliding with a project id, a profile id, or a conversation reference.
 # `_NEXT` and `_PREVIOUS` lived here until DEC-050 gave the local surface a scrolling
-# conversation list. No position on this surface pages any more; the bot still does, and its
+# history. No position on this surface pages any more; the bot still does, and its
 # buttons are its own (DEC-043).
 _BACK = "\x00back"
 _CANCEL = "\x00cancel"

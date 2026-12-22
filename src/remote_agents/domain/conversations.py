@@ -65,7 +65,7 @@ class ConversationSummary:
     weaker claim and is now written as one: it is the owner's own last prompt or generated
     title (`adapters/agents/claude/sessions.py` `_resume_description`), checked below only
     for length and printability and never for content, so it can carry a filesystem path
-    the owner typed. Neither surface filters it: the terminal renders the whole string
+    the owner typed. Neither surface filters it: the terminal renders as much as fits
     (`adapters/tui/rows.py` `history_contents`) and Telegram a 48-character prefix
     (`adapters/telegram/service.py` `_resume_button_text`) -- shorter, but not screened.
     Filtering was considered and declined -- "path-shaped" has no clean definition, and a

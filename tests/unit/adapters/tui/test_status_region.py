@@ -446,10 +446,10 @@ async def test_the_trail_grows_as_the_owner_walks_into_a_flow() -> None:
 
     # **The third entry repeating the second is the assertion, not a gap in it.** The flow was
     # four positions, then three, and is now two: the label step went, and then the review step
-    # that had inherited the agent's name into the trail. What is left is the chooser, which
-    # names the project, and the agent list, which deliberately names *nothing* — its `crumb`
-    # yields "" whenever a chooser beneath it has already named the project, because repeating
-    # it would make the trail say the same thing twice in a row.
+    # that had inherited the agent's name into the trail. What is left is the project's screen,
+    # which names the project, and the agent list, which deliberately names *nothing* — its `crumb`
+    # yields "" whenever a project's screen beneath it has already named the project, because
+    # repeating it would make the trail say the same thing twice in a row.
     #
     # So this pins two claims at once: a walk into a flow lengthens the trail, and the position
     # that would have made it redundant does not.
@@ -495,8 +495,8 @@ async def test_leaving_a_flow_shortens_the_trail_again() -> None:
         deep = breadcrumb(app)
         # Two pops, and the count is the point rather than an accident: the agent list adds no
         # crumb of its own (see `test_the_trail_grows_as_the_owner_walks_into_a_flow`), so the
-        # pop that shortens the *trail* is the one off the chooser. A single pop asserted here
-        # would compare a string to itself and pass on a surface whose trail never moved.
+        # pop that shortens the *trail* is the one off the project's screen. A single pop asserted
+        # here would compare a string to itself and pass on a surface whose trail never moved.
         await app.action_back()
         await pilot.pause()
         await app.action_back()
