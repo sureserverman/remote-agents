@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
+import pytest
 from backends import SessionUseCaseDouble, backend_for
 from textual.widgets import Input, OptionList
 from tui_feedback import announcements
@@ -192,6 +193,17 @@ async def test_a_long_question_is_drawn_whole() -> None:
         await _open(app, pilot)
         assert " ".join(asked.split()) in drawn(app, "#hint")
         assert " ".join(first.title.split()) in drawn(app)
+
+
+@pytest.mark.parametrize("size", [(80, 24), (50, 20), (100, 16)])
+async def test_a_question_of_any_length_leaves_room_for_the_answers(size) -> None:
+    form = _two_fields()
+    first = replace(form.fields[0], title="A long title " * 12, description="Explain it all. " * 80)
+    app = _app(_Sessions(form=replace(form, fields=(first, *form.fields[1:]))))
+    async with app.run_test(size=size) as pilot:
+        await _open(app, pilot)
+        choices = app.screen.query_one("#choices", OptionList)
+        assert choices.size.height >= 2 and choices.region.bottom <= size[1]
 
 
 async def test_the_first_field_shows_its_options_and_the_typed_route() -> None:

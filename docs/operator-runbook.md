@@ -918,7 +918,7 @@ One key or one request is sent, never two.
 |---|---|---|
 | Claude | `Esc` in its pane | Text you had typed stays. A message queued in Claude starts at once. Interrupted before its first output, Claude puts your message back in the input. |
 | Grok | `Ctrl+C` in its pane | Not sent while its input holds text, which the key would delete. |
-| Codex | its shared daemon, by the turn's id | Only for a session whose thread runs on the daemon. One started with a permission flag in its own command runs outside it and is not offered Interrupt. |
+| Codex | its shared daemon, by the turn's id | Only for a session whose thread runs on the daemon. One started with a permission flag in its own command runs outside it and is not offered Interrupt. After `/new` or `/resume` in the session, Interrupt still looks at the conversation before it (BL-180). |
 | OpenCode | its server | A subagent it started may work on: look at the session. See the OpenCode section on its queue and interrupt. |
 
 Claude, Grok and OpenCode need their hooks installed (`remote-agents install-agent-hooks --provider

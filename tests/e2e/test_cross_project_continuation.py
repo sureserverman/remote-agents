@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from five_project_journey import FiveProjectWriter, JourneyRig
 
-from remote_agents.domain.models import ProjectId, SessionState
+from remote_agents.domain.models import ProfileId, ProjectId, SessionState
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.rollover import RolloverState
 
@@ -67,7 +67,7 @@ async def test_five_project_master_preserves_destination_preset_and_exactly_once
             assert row.target.permissions is preset
             assert row.target.destination.branch == writer.git(target, "branch", "--show-current")
             assert row.reason == ("owner" if source_index == 0 else "workflow")
-            await rig.settings.set(PermissionPreset.FULL_ACCESS)
+            await rig.settings.set(ProfileId("codex"), PermissionPreset.FULL_ACCESS)
             if restart == "before_launch":
                 rig.reopen()
             rig.terminal.idle = True
