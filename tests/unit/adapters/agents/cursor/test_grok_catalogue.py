@@ -305,7 +305,7 @@ async def test_another_agent_or_project_is_not_answered_for(home: Path) -> None:
 async def test_the_descriptor_builds_the_catalogue_over_its_home_and_projects(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(GrokConversations, "alias_is_grok", lambda self: True)
+    monkeypatch.setattr(GrokConversations, "alias_answer", lambda self: True)
     factory = descriptor(home=home).sessions
     assert factory is not None
 
