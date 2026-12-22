@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "sessionId": "00000006-0000-4000-8000-000000000006",
+  "origin": "host-native",
+  "createdAtMs": 1797000000000,
+  "isArchived": true,
+  "workspacePaths": [
+    "/srv/work/alpha"
+  ],
+  "latestRootBlobIdHex": "0000000000000000000000000000000000000000000000000000000000000000",
+  "title": "Put away",
+  "updatedAtMs": 1797400000001
+}

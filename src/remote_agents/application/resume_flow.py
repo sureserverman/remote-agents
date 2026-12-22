@@ -60,8 +60,8 @@ def restart_resumable(capability: ProfileResumeCapability) -> bool:
     """Whether the restart resume may reopen this agent's sessions after a lost server.
 
     Only the second half of `resume_capable`: the pass reopens the session's own marked
-    conversation, so it needs no list to choose from. Grok Build lists nothing in a structured
-    form and reopens an exact id (Task 4.2); for every other agent the two halves agree.
+    conversation, so it needs no list to choose from. Every agent here answers the two halves
+    alike today; the question is still the narrower one.
     """
     return capability.selected_resume_available
 

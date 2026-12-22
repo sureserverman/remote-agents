@@ -104,6 +104,11 @@ _TABLE: dict[Site, tuple[Kind, str]] = {
         "self._project_paths.get(project_id)",
     ): (Kind.PROJECT, "which project a resume list is for; worktree folders are added after"),
     Site(
+        "adapters/agents/cursor/sessions.py",
+        "CursorSessionCatalogue._projects_for",
+        "self._project_paths.get(project_id)",
+    ): (Kind.PROJECT, "which project a resume list is for; worktree folders are added after"),
+    Site(
         "adapters/agents/claude/sessions.py",
         "ClaudeSessionCatalogue._projects_for",
         "self._project_paths.items()",
@@ -111,6 +116,11 @@ _TABLE: dict[Site, tuple[Kind, str]] = {
     Site(
         "adapters/agents/codex/sessions.py",
         "CodexSessionCatalogue._projects_for",
+        "self._project_paths.items()",
+    ): (Kind.PROJECT, "every project, for a resume list asked for no project"),
+    Site(
+        "adapters/agents/cursor/sessions.py",
+        "CursorSessionCatalogue._projects_for",
         "self._project_paths.items()",
     ): (Kind.PROJECT, "every project, for a resume list asked for no project"),
     Site(

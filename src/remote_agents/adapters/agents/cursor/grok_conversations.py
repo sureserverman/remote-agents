@@ -29,8 +29,14 @@ Anything else -- a legacy alias, a missing or unreadable record, a record that n
 folder, several folders, a relative one or another id, a linked file -- is "not held", and
 the session is skipped with nothing launched.
 
-The record is opened without following a final link, as a regular file, bounded, and only
-its two fields are read. Nothing is written.
+The same records are what a project's history lists (`finished_sessions`). Measured on 2.0.25
+on 2026-12-22 over 18 records: Grok writes `title` and `updatedAtMs` when a turn ends, so a
+record without the time is a session nobody finished a turn in, and it is not listed. A read
+costs one small file per session folder that exists (DEC-064).
+
+A record is opened without following a final link, as a regular file, bounded, and only the
+fields named here are read. Nothing is written, and `session.sqlite` beside it is never opened:
+opening it, even read-only, creates two files next to it.
 """
 
 from __future__ import annotations
@@ -42,6 +48,8 @@ import stat
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from remote_agents.adapters.agents.cursor.grok_usage import _GROK_VERSION, _locate, _run
@@ -59,6 +67,16 @@ _VERSION_SECONDS = 2.0
 #: A capability read (the Telegram launch menu, doctor, the restart snapshot) asks the alias;
 #: a switch is rare, and each ask may take up to `_VERSION_SECONDS`.
 _ALIAS_MEMO_SECONDS = 30.0
+
+
+@dataclass(frozen=True, slots=True)
+class GrokSession:
+    """One session Grok finished a turn in: enough to list it and to reopen it by its id."""
+
+    session_id: str
+    folder: Path
+    updated_at: datetime
+    title: object
 
 
 class GrokConversations:
@@ -108,18 +126,57 @@ class GrokConversations:
         if not self.alias_is_grok():
             return False
         record = _read_record(self._home / _SESSIONS / conversation_id / "meta.json")
-        if not isinstance(record, dict) or record.get("sessionId") != conversation_id:
-            return False
-        paths = record.get("workspacePaths")
-        if not isinstance(paths, list) or len(paths) != 1 or not isinstance(paths[0], str):
-            return False
-        recorded = Path(paths[0])
-        if not recorded.is_absolute():
+        recorded = _only_folder(record, conversation_id)
+        if recorded is None:
             return False
         try:
             return recorded.resolve() == folder.resolve()
         except (OSError, RuntimeError, ValueError):
             return False
+
+    def finished_sessions(self) -> tuple[GrokSession, ...]:
+        """Every session Grok finished a turn in and has not archived, in no order.
+
+        One unreadable record costs its own row. A sessions folder that cannot be read raises
+        `OSError`; one that does not exist is a home Grok never ran in, and is empty.
+        """
+        found = []
+        try:
+            entries = os.scandir(self._home / _SESSIONS)
+        except FileNotFoundError:
+            return ()
+        with entries:
+            for entry in entries:
+                if not _SESSION_ID.fullmatch(entry.name) or not entry.is_dir(follow_symlinks=False):
+                    continue
+                record = _read_record(Path(entry.path) / "meta.json")
+                folder = _only_folder(record, entry.name)
+                if folder is None or not isinstance(record, dict) or record.get("isArchived"):
+                    continue
+                updated_at = _instant(record.get("updatedAtMs"))
+                if updated_at is not None:
+                    found.append(GrokSession(entry.name, folder, updated_at, record.get("title")))
+        return tuple(found)
+
+
+def _only_folder(record: object, session_id: str) -> Path | None:
+    """The one absolute folder a session's own record names, or None for any other record."""
+    if not isinstance(record, dict) or record.get("sessionId") != session_id:
+        return None
+    paths = record.get("workspacePaths")
+    if not isinstance(paths, list) or len(paths) != 1 or not isinstance(paths[0], str):
+        return None
+    folder = Path(paths[0])
+    return folder if folder.is_absolute() else None
+
+
+def _instant(milliseconds: object) -> datetime | None:
+    if not isinstance(milliseconds, int) or isinstance(milliseconds, bool):
+        return None
+    try:
+        return datetime.fromtimestamp(milliseconds / 1000, UTC)
+    except (OSError, OverflowError, ValueError):
+        return None
 
 
 def _read_record(path: Path) -> object:

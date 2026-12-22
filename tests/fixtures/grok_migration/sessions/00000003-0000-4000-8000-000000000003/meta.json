@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "sessionId": "00000003-0000-4000-8000-000000000003",
+  "origin": "host-native",
+  "createdAtMs": 1797000000000,
+  "isArchived": false,
+  "workspacePaths": [
+    "/srv/work/beta"
+  ],
+  "latestRootBlobIdHex": "0000000000000000000000000000000000000000000000000000000000000000",
+  "title": "Beta work",
+  "updatedAtMs": 1797200000000
+}
