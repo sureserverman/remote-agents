@@ -34,6 +34,8 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
   recorded as failed or awaiting trust. The bot records which page of projects Back returns to.
 - **Invariants:**
   - Both surfaces show the same rows, in the same order, with the same line for a silent agent.
+  - A running session whose pane shows a question reads "waiting for input" on its row, here and in
+    the sessions list, until a read finds the question gone (`waiting_sessions`).
   - One slow or failing agent costs its own rows only.
   - A history an agent did not answer for is never called empty.
   - A conversation a listed session is known to hold is not listed a second time. One launched
