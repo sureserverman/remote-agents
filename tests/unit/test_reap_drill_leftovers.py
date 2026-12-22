@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import signal
 import socket
+import subprocess
 import sys
 from pathlib import Path
 
@@ -45,11 +47,6 @@ _HOST = (
     _process(SYSTEMD, "systemd", group="/user.slice/init.scope", parent=1),
     _server(3, "remote-agents", group=SERVICE),
 )
-
-
-def _open_pane() -> Process:
-    """An agent still running in the pane the drills of these tests came from."""
-    return _process(600, "claude", parent=3)
 
 
 def _owned_by(pid: int) -> dict[str, str]:
@@ -110,28 +107,28 @@ def test_what_runs_under_the_live_server_is_spared_in_a_scope_of_its_own() -> No
     assert _pids(live, agent, drill) == set()
 
 
-def test_a_drill_server_nobody_marked_needs_its_pane_gone_and_temporary_work() -> None:
-    drill = _server(500, "tui-smoke-1")
-    pane = _process(501, parent=500, group=OTHER_PANE, environment={"HOME": "/tmp/smoke"})
+def test_what_the_service_owns_under_a_stray_server_is_spared_alone() -> None:
+    server = _server(500, "remote-agents-test-1", environment=_owned_by(400))
 
-    assert _pids(drill, pane) == {500, 501}
-    assert _pids(drill, pane, _open_pane()) == set(), "the pane it came from is open"
+    assert _pids(server, _process(501, parent=500, group=SERVICE)) == {500}
 
 
-def test_another_orphan_of_the_same_drill_does_not_hold_the_pane_open() -> None:
-    drill = _server(500, "shape")
-    pane = _process(501, parent=500, group=OTHER_PANE, folder="/tmp/drill/project")
-    script = _process(502, "python3", folder="/tmp/drill")
+def test_without_control_groups_nothing_is_listed() -> None:
+    """Without one there is no telling the service's own from the rest."""
+    assert (
+        _pids(_server(500, "remote-agents-test-1", environment=_owned_by(400), group="")) == set()
+    )
 
-    assert _pids(drill, pane, script) == {500, 501}
 
+@pytest.mark.parametrize("name", ["work", "tui-smoke-1", "remote-agents-test-1"])
+def test_a_server_that_names_no_owner_is_never_listed(name: str) -> None:
+    """The owner may have closed the terminal it came from, and works in /tmp like a drill."""
+    server = _server(500, name, folder="/tmp/x (deleted)")
+    pane = _process(
+        501, parent=500, group=OTHER_PANE, folder="/tmp/x", environment={"HOME": "/tmp"}
+    )
 
-def test_a_server_the_owner_opened_for_real_work_is_not_a_drill() -> None:
-    """Its terminal may be long closed. Nothing about it is temporary."""
-    work = _server(500, "work")
-
-    assert _pids(work, _process(501, "vim", parent=500, folder="/home/owner/dev")) == set()
-    assert _pids(work) == set(), "nothing in it to tell by"
+    assert _pids(server, pane) == set()
 
 
 def test_a_server_that_names_its_drill_pid_goes_when_that_pid_does() -> None:
@@ -142,10 +139,7 @@ def test_a_server_that_names_its_drill_pid_goes_when_that_pid_does() -> None:
 
 
 def test_an_unreadable_environment_lists_nothing() -> None:
-    assert _pids(_server(500, "remote-agents-test-1", environment=None)) == set()
-    assert (
-        _pids(_process(500, "opencode", arguments=("opencode", "serve"), environment=None)) == set()
-    )
+    assert _pids(_server(500, "ra-drill-400-limits", environment=None)) == set()
 
 
 def _opencode(home: str, **facts) -> Process:
@@ -161,12 +155,11 @@ def test_an_opencode_server_is_a_leftover_only_with_a_temporary_home() -> None:
     assert _pids(_opencode("/tmpfiles/drill")) == set()
 
 
-def test_an_opencode_server_a_running_drill_uses_is_not() -> None:
+def test_an_opencode_server_somebody_may_still_use_is_not() -> None:
     drill = _process(400, "python")
 
     assert _pids(_opencode("/tmp/drill", parent=400), drill) == set(), "its drill waits for it"
-    kept = _opencode("/tmp/drill", folder="/tmp/drill/work")
-    assert _pids(kept, _open_pane()) == set(), "started from a pane that is open"
+    assert _pids(_opencode("/tmp/drill", folder="/tmp/drill/work")) == set(), "its folder is there"
 
 
 def test_any_other_process_with_a_temporary_home_is_nobodys_business() -> None:
@@ -211,6 +204,7 @@ def test_the_protected_names_links_and_plain_files_are_left(sockets: Path) -> No
     for name in ("remote-agents", "default"):
         _dead_socket(sockets / name, age=500)
     (sockets / "note").write_text("not a socket")
+    os.utime(sockets / "note", (0, 0))
     (sockets / "link").symlink_to(sockets / "default")
 
     assert reap.dead_sockets(sockets, now=1000) == []
@@ -223,14 +217,17 @@ def test_a_missing_socket_folder_holds_nothing(tmp_path: Path) -> None:
 # --- the process table -----------------------------------------------------------------------
 
 
-def _fake_proc(root: Path, pid: int, *, environment: bytes | None) -> None:
+def _fake_proc(root: Path, pid: int, *, environment: bytes | None, state: str = "S") -> None:
     folder = root / str(pid)
     folder.mkdir(parents=True)
-    fields = ["S", "1", *["0"] * 17, "12345", *["0"] * 5]
+    fields = [state, "1", *["0"] * 17, "12345", *["0"] * 5]
     (folder / "stat").write_text(f"{pid} (tmux: server) {' '.join(fields)}\n")
     (folder / "cmdline").write_bytes(b"tmux\0-L\0x\0")
     (folder / "cgroup").write_text("1:net_cls:/\n0::/user.slice/a.scope\n")
     (folder / "fd").mkdir()
+    (folder / "fd" / "3").symlink_to("/dev/null")
+    (folder / "fd" / "4").symlink_to(f"socket:[{pid}00]")
+    (folder / "fd" / "5").symlink_to(f"socket:[{pid}01]")
     (folder / "cwd").symlink_to("/somewhere")
     if environment is not None:
         (folder / "environ").write_bytes(environment)
@@ -239,6 +236,13 @@ def _fake_proc(root: Path, pid: int, *, environment: bytes | None) -> None:
 def test_the_table_is_read_by_pid_and_keeps_what_it_could_not_read(tmp_path: Path) -> None:
     _fake_proc(tmp_path, 7, environment=b"HOME=/tmp/x\0A=b=c\0")
     _fake_proc(tmp_path, 8, environment=None)
+    _fake_proc(tmp_path, 6, environment=b"", state="Z")
+    (tmp_path / "net").mkdir()
+    (tmp_path / "net" / "unix").write_text(
+        "Num RefCount Protocol Flags Type St Inode Path\n"
+        "0: 00000003 00000000 00000000 0001 03 700 /tmp/tmux-1/a-client\n"
+        "0: 00000002 00000000 00010000 0001 01 701 /tmp/tmux-1/a name\n"
+    )
     (tmp_path / "self").mkdir()
     (tmp_path / "9").mkdir()  # gone between the listing and the read
 
@@ -248,7 +252,17 @@ def test_the_table_is_read_by_pid_and_keeps_what_it_could_not_read(tmp_path: Pat
     assert table[7].name == "tmux: server" and table[7].parent == 1
     assert table[7].started == 12345 and table[7].group == "/user.slice/a.scope"
     assert table[7].environment == {"HOME": "/tmp/x", "A": "b=c"}
-    assert table[8].environment is None
+    assert table[7].socket == Path("/tmp/tmux-1/a name"), "the one it listens on"
+    assert table[8].environment is None and table[8].socket is None
+    assert reap._listening_paths(tmp_path) == {"701": Path("/tmp/tmux-1/a name")}
+
+
+def test_an_unreadable_control_group_keeps_the_process_in_the_table(tmp_path: Path) -> None:
+    """It may be somebody's owner: dropped, it would look gone."""
+    _fake_proc(tmp_path, 7, environment=b"")
+    (tmp_path / "7" / "cgroup").unlink()
+
+    assert reap.read_processes(tmp_path)[7].group == ""
 
 
 # --- the command -----------------------------------------------------------------------------
@@ -317,3 +331,49 @@ def test_a_process_that_changed_hands_is_not_signalled(monkeypatch: pytest.Monke
 
     assert reap.end(_server(500, "remote-agents-test-1")) is True
     assert sent == []
+
+
+def test_a_name_opened_again_while_others_were_stopped_keeps_its_socket(
+    host, sockets: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bound and not yet listening, it refuses a connection exactly as a dead one does."""
+    dead, table, _ = host
+
+    def end(process: Process) -> bool:
+        dead.unlink()
+        _dead_socket(dead, age=0)
+        table.clear()
+        return True
+
+    monkeypatch.setattr(reap, "end", end)
+
+    assert reap.main(["--apply"]) == 0
+    assert dead.exists()
+
+
+@pytest.mark.skipif(not Path("/proc").is_dir(), reason="reads /proc")
+@pytest.mark.parametrize("deaf", [False, True])
+def test_end_stops_a_real_process_and_insists(deaf: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(reap, "_STOP_SECONDS", 0.5)
+    deafness = "signal.signal(signal.SIGTERM, signal.SIG_IGN);" if deaf else ""
+    code = f"import signal, time; {deafness} print(flush=True); time.sleep(60)"
+    with subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE) as child:
+        assert child.stdout is not None
+        child.stdout.readline()
+        process = reap.read_process(child.pid)
+
+        assert reap.end(process) is True
+        assert child.wait(5) == -(signal.SIGKILL if deaf else signal.SIGTERM)
+
+
+def test_a_process_it_may_not_stop_is_reported_and_the_rest_goes_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(_pid: int, _signal: int) -> None:
+        raise PermissionError
+
+    stray = _server(500, "remote-agents-test-1")
+    monkeypatch.setattr(reap.os, "kill", refuse)
+    monkeypatch.setattr(reap, "read_process", lambda _pid: stray)
+
+    assert reap.end(stray) is False

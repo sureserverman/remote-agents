@@ -5,15 +5,20 @@
     python3 scripts/dev/reap_drill_leftovers.py --check    list, exit 1 when there is anything
     python3 scripts/dev/reap_drill_leftovers.py --apply    stop and remove what is listed
 
-A leftover is a private tmux server whose owner is gone, with what runs in it; an `opencode
-serve` a drill started and did not stop; and a tmux socket nobody listens on.
+A leftover is a tmux server that names its owner, once that owner is gone, with what runs in it;
+an `opencode serve` nobody waits for, with a temporary home and its working folder deleted; and
+a tmux socket nobody listens on.
 
-**Never listed, whatever else is true:** the sockets `remote-agents` and `default`, anything in
-the control group of `remote-agents.service` or of its shared OpenCode server, and anything
-started from one of those. Where the facts cannot be read, nothing is listed.
+**A tmux server that names no owner is never listed**, however old or idle it looks: it may be
+the owner's, with its terminal closed. Never listed either: the sockets `remote-agents` and
+`default`, anything in the control group of `remote-agents.service` or of a shared OpenCode
+server, and what runs under one of those. A process whose control group or environment cannot
+be read is not listed, so a host without them lists sockets alone.
 
-Standard library only, and Linux only for the processes: without `/proc` it lists sockets alone.
-Processes are read by pid; no command line is ever matched to pick one to stop.
+A shared OpenCode server that a drill's own service started is in such a control group too, so
+it is not listed: `ss` and its `HOME` find that one.
+
+Standard library only. What is stopped is chosen by pid from `/proc`, never by `pkill`.
 """
 
 from __future__ import annotations
@@ -57,6 +62,7 @@ class Process:
     environment: Mapping[str, str] | None
     folder: str
     group: str
+    """Its control group, or empty when that could not be read."""
     arguments: tuple[str, ...] = ()
     socket: Path | None = None
     """What a tmux server listens on."""
@@ -93,7 +99,7 @@ def _ancestors(process: Process, table: Mapping[int, Process]) -> Iterator[Proce
 
 
 def _protected(process: Process, table: Mapping[int, Process]) -> bool:
-    return any(
+    return not process.group or any(
         _PROTECTED_GROUP.search(each.group)
         or (each.name == _TMUX_SERVER and _socket_name(each) in _PROTECTED_SOCKETS)
         for each in (process, *_ancestors(process, table))
@@ -110,13 +116,9 @@ def _stray_server(process: Process, table: Mapping[int, Process]) -> str | None:
     name = process.socket.name
     drill = _DRILL_SOCKET.match(name)
     owner = drill.group(1) if drill else (process.environment or {}).get(OWNER_VARIABLE, "")
-    if owner:
-        if not owner.isdigit() or _alive(int(owner), process, table):
-            return None
-        return f"tmux server {name}: its owner {owner} is gone"
-    if _pane_is_open(process, table) or not _is_temporary_work(process, table):
+    if not owner.isdigit() or _alive(int(owner), process, table):
         return None
-    return f"tmux server {name}: a drill whose pane is gone"
+    return f"tmux server {name}: its owner {owner} is gone"
 
 
 def _alive(owner: int, server: Process, table: Mapping[int, Process]) -> bool:
@@ -125,60 +127,19 @@ def _alive(owner: int, server: Process, table: Mapping[int, Process]) -> bool:
     return found is not None and found.started <= server.started
 
 
-def _is_temporary_work(server: Process, table: Mapping[int, Process]) -> bool:
-    """Whether every pane works in a temporary place. A name proves nothing about a server."""
-    panes = [process for process in table.values() if process.parent == server.pid]
-    return bool(panes) and all(
-        _temporary(pane.folder) or _temporary((pane.environment or {}).get("HOME", ""))
-        for pane in panes
-    )
-
-
-def _temporary(path: str) -> bool:
-    return path.startswith("/tmp/")
-
-
-def _is_opencode_server(process: Process) -> bool:
-    return (
-        "serve" in process.arguments[1:]
-        and Path(process.arguments[0]).name.startswith("opencode")
-        and _temporary((process.environment or {}).get("HOME", ""))
-    )
-
-
 def _stray_opencode(process: Process, table: Mapping[int, Process]) -> str | None:
-    if not _is_opencode_server(process):
+    home = (process.environment or {}).get("HOME", "")
+    if (
+        "serve" not in process.arguments[1:]
+        or not Path(process.arguments[0]).name.startswith("opencode")
+        or not home.startswith("/tmp/")
+        or not process.folder.endswith(" (deleted)")
+    ):
         return None
     parent = table.get(process.parent)
-    if parent is not None and not _adopts_orphans(parent):
+    if parent is not None and parent.pid != 1 and parent.name != "systemd":
         return None  # whatever started it is still there
-    if not process.folder.endswith(" (deleted)") and _pane_is_open(process, table):
-        return None
-    return f"opencode serve of a drill in {(process.environment or {})['HOME']}"
-
-
-def _pane_is_open(process: Process, table: Mapping[int, Process]) -> bool:
-    """Whether the terminal it came from still runs something of its own.
-
-    What a pane starts stays in the pane's control group. Of those, only what still hangs from
-    the terminal counts: a process whose starter is gone is one more leftover, not the pane.
-    """
-    return any(
-        each.group == process.group and not _is_orphaned(each, table) for each in table.values()
-    )
-
-
-def _is_orphaned(process: Process, table: Mapping[int, Process]) -> bool:
-    top = process
-    for above in _ancestors(process, table):
-        if above.group != process.group:
-            return _adopts_orphans(above)
-        top = above
-    return _adopts_orphans(top) or top.parent not in table
-
-
-def _adopts_orphans(process: Process) -> bool:
-    return process.pid == 1 or process.name == "systemd"
+    return f"opencode serve of a drill in {home}"
 
 
 def read_processes(proc: Path = Path("/proc")) -> dict[int, Process]:
@@ -196,14 +157,15 @@ def read_processes(proc: Path = Path("/proc")) -> dict[int, Process]:
 def read_process(
     pid: int, proc: Path = Path("/proc"), *, paths: Mapping[str, Path] | None = None
 ) -> Process | None:
-    """One process, or None when it is gone. An unreadable environment is another user's."""
+    """One process, or None when it is gone or only waits to be collected."""
     folder = proc / str(pid)
     try:
         head, _, rest = (folder / "stat").read_text(errors="replace").rpartition(")")
         fields = rest.split()
-        groups = (folder / "cgroup").read_text().splitlines()
         arguments = (folder / "cmdline").read_bytes().decode(errors="replace").split("\0")
     except OSError:
+        return None
+    if fields[0] in "ZX":
         return None
     name = head.partition("(")[2]
     return Process(
@@ -213,10 +175,18 @@ def read_process(
         started=float(fields[19]),
         environment=_environment(folder / "environ"),
         folder=_link(folder / "cwd"),
-        group=next((line[3:] for line in groups if line.startswith("0::")), ""),
+        group=_group(folder / "cgroup"),
         arguments=tuple(argument for argument in arguments if argument) or ("",),
         socket=_socket_of(folder / "fd", paths or {}) if name == _TMUX_SERVER else None,
     )
+
+
+def _group(path: Path) -> str:
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return ""
+    return next((line[3:] for line in lines if line.startswith("0::")), "")
 
 
 def _environment(path: Path) -> dict[str, str] | None:
@@ -273,8 +243,17 @@ def _nobody_listens(path: Path, now: float) -> bool:
     """A refused connection, on a socket old enough: a server binds first and listens after."""
     try:
         found = path.lstat()
-        if not stat.S_ISSOCK(found.st_mode) or now - found.st_mtime < _SOCKET_AGE_SECONDS:
-            return False
+    except OSError:
+        return False
+    return (
+        stat.S_ISSOCK(found.st_mode)
+        and now - found.st_mtime >= _SOCKET_AGE_SECONDS
+        and _refuses(path)
+    )
+
+
+def _refuses(path: Path) -> bool:
+    try:
         with socket.socket(socket.AF_UNIX) as probe:
             probe.setblocking(False)
             probe.connect(os.fspath(path))
@@ -283,6 +262,15 @@ def _nobody_listens(path: Path, now: float) -> bool:
     except OSError:
         return False
     return False
+
+
+def _identity(path: Path) -> tuple[int, int, int] | None:
+    """Tells a socket from a later one of the same name."""
+    try:
+        found = path.lstat()
+    except OSError:
+        return None
+    return found.st_dev, found.st_ino, found.st_mtime_ns
 
 
 def end(process: Process) -> bool:
@@ -294,6 +282,8 @@ def end(process: Process) -> bool:
             os.kill(process.pid, each)
         except ProcessLookupError:
             return True
+        except PermissionError:
+            return False  # another user's, started from the server
         deadline = time.monotonic() + _STOP_SECONDS
         while _still(process) and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -331,11 +321,12 @@ def main(arguments: list[str] | None = None) -> int:
     if not options.apply:
         return 1 if options.check else 0
 
+    servers = (table[stray.pid].socket for stray in strays)
+    listed = {path: _identity(path) for path in (*sockets, *filter(None, servers))}
     left = [stray.pid for stray in strays if not end(table[stray.pid])]
-    # Read again: a server that just stopped can leave its socket, and one can have come back.
-    ended = {table[stray.pid].socket for stray in strays}
-    for path in dead_sockets(socket_folder(), now=time.time() + _SOCKET_AGE_SECONDS):
-        if path in sockets or path in ended:
+    for path, identity in listed.items():
+        # Only the very socket that was listed: a drill may have opened its name again since.
+        if identity is not None and _identity(path) == identity and _refuses(path):
             path.unlink(missing_ok=True)
     for pid in left:
         print(f"process {pid} did not stop", file=sys.stderr)
