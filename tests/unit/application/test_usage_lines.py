@@ -101,3 +101,8 @@ def test_a_reading_taken_off_the_screen_says_so_and_how_old_it_is() -> None:
     seen = AgentUsage(context=ContextWindow(17_000, 256_000, seen_at=_soon(minutes=-4)))
 
     assert usage_lines(seen) == ("█░░░░░░░ 7% · 17.0k / 256k · read from the screen 4m ago",)
+
+
+def test_an_agent_whose_figures_are_not_on_its_screen_yet_is_worded_as_that() -> None:
+    """Neither "no conversation matched", which it may well have, nor "not reported"."""
+    assert usage_lines(AgentUsage(awaits_screen=True)) == ("not seen on its screen yet",)

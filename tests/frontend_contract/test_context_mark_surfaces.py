@@ -224,3 +224,44 @@ async def test_a_reading_off_the_screen_is_named_and_aged_on_the_detail(
 @pytest.mark.parametrize("surface,render", SURFACES)
 async def test_a_reported_figure_is_not_called_a_screen_reading(surface: str, render) -> None:
     assert "screen" not in await render(_record(), 830_000, {"claude": 80}), surface
+
+
+async def test_the_console_detail_s_line_and_mark_come_from_one_read() -> None:
+    """Two reads can disagree: a mark at 83% beside a line at 61%, a minute apart."""
+    from remote_agents.adapters.tui.app import RemoteAgentsTui
+    from remote_agents.adapters.tui.context import TuiContext
+    from remote_agents.application.profiles import ProfileAvailability
+
+    record = _record(profile="cursor-agent")
+    reads = []
+
+    async def usage(_session_id: SessionId) -> AgentUsage:
+        reads.append(_session_id)
+        return _grok_reading("830k / 1M")
+
+    app = RemoteAgentsTui(
+        TuiContext(
+            backend=backend_for(
+                sessions=_Sessions(record),  # type: ignore[arg-type]
+                projects=object(),  # type: ignore[arg-type]
+                refresh_catalogue=tuple,
+                usage=usage,
+                mark_at={"cursor-agent": 80},
+            ),
+            profiles=(ProfileAvailability("cursor-agent", True),),
+            attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
+        )
+    )
+    async with app.run_test(size=(160, 40)) as pilot:
+        await pilot.pause()
+        # No row was drawn first: a detail can be the first thing a process shows.
+        app._context_windows = {}
+        reads.clear()
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        choices = app.screen.query_one("#choices", OptionList)
+        detail = "\n".join(str(option.prompt) for option in choices.options)
+
+    assert "830k / 1.0M · read from the screen" in detail
+    assert MARK in detail
+    assert len(reads) == 1

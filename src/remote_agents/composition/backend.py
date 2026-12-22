@@ -297,6 +297,7 @@ def _usage_reader(
     *,
     screen_context: Callable[[SessionId], Awaitable[ContextWindow | None]] | None = None,
     on_screen: frozenset[str] = frozenset(),
+    conversation_of: Callable[[SessionId], str | None] = lambda _session_id: None,
 ) -> Callable[[SessionId], Awaitable[AgentUsage | None]]:
     """Bind the provider usage readers to the two things only the root knows.
 
@@ -314,25 +315,36 @@ def _usage_reader(
 
     A profile `on_screen` draws its context and files none: a running session of it costs one
     look at its pane per read. A look that finds no figures leaves the last ones standing with
-    the time they were seen, kept in this process only.
+    the time they were seen, in this process only and only for the conversation they were seen
+    in: a new one starts on a screen that draws none, and the last one's are not its.
     """
-    seen: dict[SessionId, ContextWindow] = {}
+    seen: dict[SessionId, tuple[str | None, ContextWindow]] = {}
 
-    async def drawn(session_id: SessionId) -> AgentUsage | None:
+    async def drawn(session_id: SessionId) -> AgentUsage:
+        conversation = context = None
         try:
+            # Named before the look: figures of the last conversation, looked at just before a
+            # new one is named, are then kept under the last one and dropped by the next read.
+            conversation = await asyncio.to_thread(conversation_of, session_id)
             context = None if screen_context is None else await screen_context(session_id)
         except Exception:
             _LOG.debug("a session's context could not be read off its pane", exc_info=True)
-            context = None
         if context is not None:
-            seen[session_id] = replace(context, seen_at=datetime.now(UTC))
-        last = seen.get(session_id)
-        return None if last is None else AgentUsage(context=last, observed_at=last.seen_at)
+            seen[session_id] = (conversation, replace(context, seen_at=datetime.now(UTC)))
+        kept = seen.get(session_id)
+        if kept is None or kept[0] != conversation:
+            seen.pop(session_id, None)
+            return AgentUsage(awaits_screen=True)
+        return AgentUsage(context=kept[1], observed_at=kept[1].seen_at)
 
     async def read(session_id: SessionId) -> AgentUsage | None:
         record = await store.get(session_id)
         if record is None:
             return None
+        if str(record.profile_id) in on_screen:
+            if record.state is SessionState.RUNNING:
+                return await drawn(session_id)
+            seen.pop(session_id, None)
         try:
             workspace = await folder_for(record.session_id, record.project_id)
         except KeyError:
@@ -346,13 +358,7 @@ def _usage_reader(
             record.resume_source_id,
             session_id=str(record.session_id),
         )
-        usage = await asyncio.to_thread(readers.read, query)
-        if str(record.profile_id) not in on_screen:
-            return usage
-        if record.state is not SessionState.RUNNING:
-            seen.pop(session_id, None)
-            return usage
-        return await drawn(session_id)
+        return await asyncio.to_thread(readers.read, query)
 
     return read
 
@@ -814,6 +820,7 @@ def compose_backend(
             provider_usage,
             screen_context=runtime.terminal.screen_context,
             on_screen=profiles_read_off_the_screen(descriptors),
+            conversation_of=conversation_of,
         ),
         git_summary=(
             None

@@ -2085,7 +2085,7 @@ class SessionDetailScreen(ChoiceScreen):
         rollover = await self._rollover_offer(record)
         git = await self._git_read(record)
         said = await self._agent_said(record)
-        marked = await self._context_mark(record)
+        screen_reading, marked = await self._context_facts(record)
         waits = await owner_dialog(self.services.backend.sessions, record)
         permission = await self._pending_permission(record)
         # One ask at a time, as the bot reads them: a pending permission is the question.
@@ -2146,31 +2146,31 @@ class SessionDetailScreen(ChoiceScreen):
             turn_started,
             stuck,
             permission,
-            # What the row behind this detail drew; no read of its own.
-            screen_reading_line(self.tui.context_window_for(record.session_id))
-            if record.state is SessionState.RUNNING
-            else None,
+            screen_reading,
         )
         # The git and agent-said rows are facts: the cursor rests on the first row that does
         # something, so enter on a fresh detail copies the attach command as it always did.
         facts = sum(1 for key, _ in entries if key in FACT_ENTRIES)
         self.show_choices(entries, highlight=facts)
 
-    async def _context_mark(self, record: SessionRecord) -> str | None:
-        """`context N% - roll over?` when the session is at or over its profile's `mark_at`.
+    async def _context_facts(self, record: SessionRecord) -> tuple[str | None, str | None]:
+        """What this detail says of the context, from one read: that the figure was read off the
+        screen (DEC-107), and `context N% - roll over?` at or over the profile's `mark_at`.
 
-        The bot says it under its context fact; this detail has no context line, so it is a
+        The bot says both under its context fact; this detail has no context line, so each is a
         fact row of its own (BL-119, DEC-033). Total: a usage read never costs the detail."""
         backend = self.services.backend
-        threshold = backend.mark_at.get(str(record.profile_id))
-        if threshold is None or backend.usage is None or record.state is not SessionState.RUNNING:
-            return None
+        if backend.usage is None or record.state is not SessionState.RUNNING:
+            return None, None
         try:
             usage = await backend.usage(record.session_id)
         except Exception:
             _LOG.debug("the session usage could not be read", exc_info=True)
-            return None
-        return None if usage is None else context_mark(usage.context, threshold)
+            return None, None
+        if usage is None:
+            return None, None
+        threshold = backend.mark_at.get(str(record.profile_id))
+        return screen_reading_line(usage.context), context_mark(usage.context, threshold)
 
     async def _agent_said(self, record: SessionRecord) -> str | None:
         """The session's `agent said:` line through `Backend.last_words`, or nothing (BL-122).

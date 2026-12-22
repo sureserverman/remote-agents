@@ -294,7 +294,8 @@ A session's detail also reports what its agent has spent: the context window it 
 carrying. **The rate-limit windows are not there**, and deliberately — they belong to the whole
 agent rather than to any one session, so they are reported once per agent instead: under the
 counts on the Sessions list in Telegram, and in the local terminal's own Limits pane. Both are read from the working
-files the provider itself writes — nothing is asked of the agent, and nothing leaves the host.
+files the provider itself writes, Grok's context excepted (below) — nothing is asked of the agent,
+and nothing leaves the host.
 The providers publish very different amounts, and the screen says which case it is in rather
 than filling a gap: codex reports its context against a stated window and both its rate limits;
 claude's transcript records what a turn used and never the ceiling it used it out of, so its
@@ -304,7 +305,8 @@ service lists for the model in use, asked on this host and kept five minutes; a 
 not list shows the count alone, and a window a project's own `opencode.json` overrides is not
 seen; Grok writes neither down, so a running session's figures are read off the header it draws,
 one look at its pane per read. The detail then says `read from the screen` and how long ago: a
-screen with no header, such as a plan card, leaves the last reading standing.
+screen with no header, such as a plan card, leaves the last reading standing until the session
+starts a new conversation.
 A rate-limit window belongs to the whole agent rather than to any session, so it is rendered
 once per agent and never under a session, where the same figure read as that session's spend:
 a block on the bot's Sessions screen, and a limits pane on the `tui` dashboard between the

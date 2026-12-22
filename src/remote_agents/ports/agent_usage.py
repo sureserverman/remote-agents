@@ -181,6 +181,12 @@ class AgentUsage:
     moment it was asked for must not be shown as though the service had just measured it.
     """
 
+    awaits_screen: bool = False
+    """The agent draws its figures on its screen, and none has been seen for this conversation.
+
+    Not `None`, which says no conversation was matched, and not an empty answer, which says the
+    agent publishes nothing: the figures come with a screen that draws them."""
+
     @property
     def is_empty(self) -> bool:
         """Whether this carries nothing worth rendering a line for."""

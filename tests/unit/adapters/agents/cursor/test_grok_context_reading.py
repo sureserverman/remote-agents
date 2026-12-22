@@ -136,9 +136,21 @@ class _Screen:
         return reading
 
 
-def _reads(store: _Store, screen: _Screen, count: int, files: AgentUsage | None = AgentUsage()):
+def _reads(
+    store: _Store,
+    screen: _Screen,
+    count: int,
+    files: AgentUsage | None = AgentUsage(),
+    *,
+    conversations: tuple[str, ...] = (),
+    folder_known: bool = True,
+):
     async def folder(_session_id, _project_id):
+        if not folder_known:
+            raise KeyError("the project left the registry")
         return Path("/fixture/workspace")
+
+    named = iter(conversations)
 
     read = _usage_reader(
         store,  # type: ignore[arg-type]
@@ -146,6 +158,7 @@ def _reads(store: _Store, screen: _Screen, count: int, files: AgentUsage | None 
         _Files(files),  # type: ignore[arg-type]
         screen_context=screen,
         on_screen=profiles_read_off_the_screen(),
+        conversation_of=lambda _session_id: next(named, None),
     )
 
     async def run():
@@ -178,9 +191,30 @@ def test_a_screen_with_no_header_keeps_the_last_reading_and_its_time() -> None:
     assert failed.context == first.context
 
 
-def test_a_session_never_seen_with_a_header_has_no_reading_yet() -> None:
-    """None, which is worded "yet": the header comes with the first message."""
-    assert _reads(_Store("cursor-agent"), _Screen(None), 1) == [None]
+def test_a_new_conversation_does_not_inherit_the_last_one_s_figure() -> None:
+    """`/new` leaves the pane on the welcome screen, which has no header."""
+    full = ContextWindow(217_000, 256_000)
+    screen = _Screen(full, None, None, ContextWindow(0, 256_000))
+
+    first, same, new, fresh = _reads(
+        _Store("cursor-agent"), screen, 4, conversations=("one", "one", "two", "two")
+    )
+
+    assert same.context == first.context
+    assert new == AgentUsage(awaits_screen=True)
+    assert fresh.context.used_tokens == 0
+
+
+def test_a_session_never_seen_with_a_header_says_what_it_waits_for() -> None:
+    assert _reads(_Store("cursor-agent"), _Screen(None), 1) == [AgentUsage(awaits_screen=True)]
+
+
+def test_the_look_needs_no_folder() -> None:
+    screen = _Screen(ContextWindow(17_000, 256_000))
+
+    (usage,) = _reads(_Store("cursor-agent"), screen, 1, folder_known=False)
+
+    assert usage.context is not None
 
 
 def test_a_session_that_is_not_running_is_not_looked_at() -> None:

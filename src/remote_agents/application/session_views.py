@@ -936,12 +936,13 @@ async def agent_said(last_words: _LastWords | None, session_ids: Sequence[str]) 
 def usage_lines(usage: AgentUsage | None) -> tuple[str, ...]:
     """Render what a session has spent, or say plainly why there is nothing to render.
 
-    Three outcomes, and keeping them distinct is the whole reason this returns a tuple rather
+    Four outcomes, and keeping them distinct is the whole reason this returns a tuple rather
     than a string:
 
     - **`None`** — the reader could not match this session to a provider conversation. Usually
       temporary: an agent that has not written its first turn yet has no file to find, so the
       line says *yet* and the owner can reopen the screen.
+    - **awaiting its screen** — the agent draws its figures and none has been seen yet.
     - **empty** — the provider matched and publishes nothing. Permanent, and said so, because
       an owner told "not yet" about cursor-agent would wait for a number that is never coming.
     - **anything else** — the context window, and only that.
@@ -968,6 +969,8 @@ def usage_lines(usage: AgentUsage | None) -> tuple[str, ...]:
     """
     if usage is None:
         return ("no conversation matched yet",)
+    if usage.awaits_screen:
+        return ("not seen on its screen yet",)
     if usage.is_empty:
         return ("not reported by this agent",)
     if usage.context is None:

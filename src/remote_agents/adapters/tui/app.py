@@ -2918,7 +2918,9 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         read that failed shows no gauge rather than the previous one. A context window is not a
         rate-limit percentage -- it belongs to a conversation that is still there or is not --
         but the same rule applies for the same reason: what is drawn should be something that
-        was read, not something that was read once.
+        was read, not something that was read once. A figure read off an agent's screen is the
+        exception, made behind `Backend.usage`: it stands while its conversation does, and the
+        detail says how old it is.
         """
         records = tuple(records)
         # Side by side: a slow git read must not hold the gauges back, nor the reverse.

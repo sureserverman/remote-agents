@@ -176,7 +176,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         ),
         "action_required_title": (
             UNSUPPORTED,
-            "no approval title measured; its hooks report every ask",
+            "no approval title measured; its hooks report a permission prompt",
         ),
         "screen_check": (
             SUPPORTED,
