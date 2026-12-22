@@ -1,15 +1,14 @@
-"""A retired profile id survives as a *read of history* in two modules, and nowhere else.
+"""A retired profile id survives as a *read of history* in one module, and nowhere else.
 
 `claude-remote` was `claude --remote-control {managed_name}` — one launch flag modelled as a
 second agent, which put the choice in every picker on both surfaces. Stage 4 made the flag a
 property of the launch, so the id is retired: no table offers it, no picker lists it, no label
 names it.
 
-Two modules still hold it, and both are reads of things that already exist:
-
-- `adapters/sqlite/migrations.py` — migration 13, rewriting the stored rows that name it.
-- `adapters/tmux/codec.py` — the pane mark a session running across the deploy still carries,
-  stamped pane-scoped where nothing can rewrite it.
+One module still holds it, and it is a read of something that already exists:
+`adapters/sqlite/migrations.py`, whose migration 13 rewrites the stored rows that name it. The
+pane codec held it too, for panes running across the 0.41.0 deploy, until the floor of 0.80.0
+left nothing for it to read.
 
 **Swept over the AST, not over the text, and the reason is measured.** The gate check this
 test replaces was three greps, and every one of them was wrong in a different way
@@ -71,15 +70,10 @@ _RETIRED_ID_TOKEN = re.compile(re.escape(RETIRED_PROFILE_ID) + r"(?![-\w])")
 #: live Stage 3 title about the pane toggle and is not this agent's name.
 RETIRED_DISPLAY_NAME = "Claude Remote"
 
-#: The two modules that may hold the retired id as a value, each reading something that
-#: already exists rather than offering a choice. Growing this set is a deliberate act: a third
-#: entry means something new is naming an agent nothing curates.
-LEGACY_READERS = frozenset(
-    {
-        "adapters/sqlite/migrations.py",
-        "adapters/tmux/codec.py",
-    }
-)
+#: The one module that may hold the retired id as a value, reading something that already
+#: exists rather than offering a choice. Growing this set is a deliberate act: a second entry
+#: means something new is naming an agent nothing curates.
+LEGACY_READERS = frozenset({"adapters/sqlite/migrations.py"})
 
 
 def _code_strings(tree: ast.Module) -> list[tuple[int, str]]:
@@ -142,12 +136,9 @@ def test_the_retired_profile_id_is_held_only_where_history_is_read() -> None:
     )
 
 
-def test_both_legacy_readers_still_hold_it() -> None:
-    """The vacuity guard, naming the two. Without it a broken sweep passes as a clean tree.
-
-    It is not a restatement of the test above: that one would also pass if `_code_strings`
-    silently returned nothing at all, or if both readers lost the id — which would mean live
-    panes decode to an uncurated profile and stored rows never get rewritten.
+def test_every_legacy_reader_still_holds_it() -> None:
+    """The vacuity guard, by name: a sweep that finds nothing fails here with the reason, not
+    only as a set that does not match.
     """
     holders = {
         relative
@@ -159,8 +150,7 @@ def test_both_legacy_readers_still_hold_it() -> None:
     for reader in sorted(LEGACY_READERS):
         assert reader in holders, (
             f"{reader} no longer holds {RETIRED_PROFILE_ID} as a value. Either the sweep is "
-            "broken and this whole file proves nothing, or a deploy has stopped being able to "
-            "read what the previous one wrote"
+            "broken and this whole file proves nothing, or migration 13 has been edited"
         )
 
 
@@ -183,32 +173,3 @@ def test_no_label_or_glyph_table_names_the_retired_agent() -> None:
         f'"{RETIRED_DISPLAY_NAME}" is the label of an agent no picker offers any more, so a '
         f"table still holding it would draw a row nothing can launch: {sorted(named)}"
     )
-
-
-def test_the_legacy_pane_table_only_aliases_ids_that_no_longer_exist() -> None:
-    """The guard on *growing* the codec's alias table, rather than on what it holds today.
-
-    Structural and self-maintaining: a key must be an id `closed_profiles()` no longer
-    curates, and a value must be one it does. An entry aliasing a **live** profile would
-    silently reroute a running agent's panes to another agent's identity — every ownership
-    check comparing them would then agree about the wrong thing, which is worse than the
-    refusal it would look like.
-
-    Raised as a Suggestion by Task 4.3's review (a dict named for plural ids and holding one
-    entry invites a casual second) and deferred to Task 4.4, because it cannot pass until the
-    retired id leaves `closed_profiles()` — which is this task.
-    """
-    from remote_agents.adapters.tmux.codec import _RETIRED_PROFILE_IDS
-    from remote_agents.domain.profiles import closed_profiles
-
-    curated = {str(profile.profile_id) for profile in closed_profiles()}
-    assert _RETIRED_PROFILE_IDS, "a vacuous table would pass every assertion below"
-    for retired, replacement in _RETIRED_PROFILE_IDS.items():
-        assert retired not in curated, (
-            f"{retired} is still curated, so aliasing it reroutes a live agent's panes to "
-            "another agent's identity"
-        )
-        assert replacement in curated, (
-            f"{retired} is read as {replacement}, which nothing curates — the translation "
-            "would hand every ownership check an id no record can hold"
-        )
