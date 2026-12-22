@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import logging
 import os
 import pwd
 import socket as unix_socket
@@ -242,6 +243,20 @@ def codex_home_scans_alone() -> Iterator[None]:
         yield
     finally:
         os.close(held)
+
+
+@pytest.fixture(autouse=True)
+def _logging_levels_put_back() -> Iterator[None]:
+    """`serve` sets the levels of a whole process, and a worker runs many tests in one.
+
+    Without this a test that runs `serve` leaves `remote_agents` at INFO, and a later one that
+    reads a debug line finds none, in whatever order the workers happen to deal them.
+    """
+    loggers = [logging.getLogger(), logging.getLogger("remote_agents")]
+    levels = [logger.level for logger in loggers]
+    yield
+    for logger, level in zip(loggers, levels, strict=True):
+        logger.setLevel(level)
 
 
 @pytest.fixture(autouse=True)

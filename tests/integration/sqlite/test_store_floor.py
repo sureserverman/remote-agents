@@ -125,6 +125,30 @@ def test_nothing_is_written_through_a_symlinked_state_folder(tmp_path: Path) -> 
     assert _files(real) == before
 
 
+def test_the_plain_command_asks_the_real_composer_before_it_builds(
+    paths: ProductionPaths,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Nothing injected but the composer, so the check the owner's command makes is the one run."""
+
+    class NoConsole:
+        async def exists(self) -> bool:
+            return False
+
+        async def ensure(self) -> bool:
+            pytest.fail("the console was built over a store no pane can open")
+
+        async def show_projects(self) -> None:
+            pytest.fail("a console that was not built was arranged")
+
+    _store_at(paths.database_path, 13)
+    monkeypatch.setattr(bootstrap, "_console_composer", NoConsole)
+
+    assert bootstrap._enter_console(environment={}) == 1
+    assert "0.80.0" in capsys.readouterr().err
+
+
 async def _no_console() -> bool:
     return False
 
