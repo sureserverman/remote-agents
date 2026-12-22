@@ -134,6 +134,7 @@ from remote_agents.application.session_views import (
     session_row,
     session_row_parts,
     unnamed_projects,
+    waiting_sessions,
     with_project_names,
 )
 from remote_agents.config import TelegramSecrets
@@ -1537,7 +1538,9 @@ class PrivateBotBoundary:
         return float(total_seconds()) if callable(total_seconds) else float(retry_after)
 
     @staticmethod
-    def _page_key(records: tuple[SessionRecord, ...], page: int) -> tuple[object, ...]:
+    def _page_key(
+        records: tuple[SessionRecord, ...], page: int, waiting: frozenset[str]
+    ) -> tuple[object, ...]:
         """What this page is *about*, cheaply and without minting anything.
 
         Deliberately built from the records rather than from the rendered message. Rendering
@@ -1549,6 +1552,7 @@ class PrivateBotBoundary:
         """
         return (
             page,
+            waiting,
             tuple(
                 (
                     str(r.session_id),
@@ -1731,7 +1735,8 @@ class PrivateBotBoundary:
         # own screen with it. Found by the test below it, not by reasoning.
         revision = self.view.revision
         records = await self._listed_records()
-        key = self._page_key(records, self._session_list_state.page)
+        waiting = await waiting_sessions(self.backend.waiting_reason, records)
+        key = self._page_key(records, self._session_list_state.page, waiting)
         stale = monotonic() - self._last_drawn_at >= self._REFRESH_INTERVAL_SECONDS
         if key == self._last_drawn_key and not stale:
             # Nothing this page shows has changed, so drawing it would mint a new keyboard,
@@ -1741,7 +1746,7 @@ class PrivateBotBoundary:
             # left alone, because nothing is owed when there is nothing to say.
             return False
         rendered = await self.sessions._sessions_reply(
-            self._session_list_state.page, mark=False, records=records
+            self._session_list_state.page, mark=False, records=records, waiting=waiting
         )
         # **Both guards again, after the read.** Assembling this page is not quick -- a tmux
         # capture per unready row, an account-wide limits sweep, a Remote Control read, a

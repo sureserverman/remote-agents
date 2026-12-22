@@ -126,6 +126,7 @@ from remote_agents.application.session_views import (
     rollover_marks,
     session_row_parts,
     unnamed_projects,
+    waiting_sessions,
     with_project_names,
 )
 from remote_agents.application.stops import ROLLOVER_CANCELLED, dispatch_stop, resolve_stop
@@ -602,6 +603,8 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         #: (`refresh_rollover_marks`) and drawn by every screen that draws session rows, so the
         #: rows themselves stay pure functions of what they are handed (DEC-091).
         self._rollover_marks: dict[str, RolloverMark] = {}
+        #: The listed sessions whose pane asks the owner something, as the last read saw them.
+        self._waiting: frozenset[str] = frozenset()
         #: Each listed session's `agent said:` line, re-read with the rollover marks -- one
         #: feed read per listing (BL-122) -- and drawn where a row has room for a second line.
         self._agent_said: dict[str, str] = {}
@@ -775,7 +778,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             return self.services.console_toggle_panes is not None
         if action in {"waiting_sessions", "fresh_session"}:
             available = (
-                self.services.waiting_reason is not None
+                self.services.backend.waiting_reason is not None
                 if action == "waiting_sessions"
                 else self.services.pane_idle is not None
             )
@@ -2876,6 +2879,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             self._rollover_marks.get(str(record.session_id)),
             None if read is None else read.summary,
             mark_at=self._services.backend.mark_at.get(str(record.profile_id)),
+            waiting=str(record.session_id) in self._waiting,
         )
 
     def agent_said_for(self, session_id: object) -> str | None:
@@ -2888,10 +2892,12 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         Total like the context read: a rollover read that fails costs the notes, never the
         list. Rebuilt rather than updated, so a rollover that ended stops being drawn. The
         agents' last words are re-read here too, in one read for the same records, so every
-        list read refreshes both and nothing else has to remember to.
+        list read refreshes both and nothing else has to remember to. So is whether each
+        pane asks something, which nothing in the store says.
         """
         backend = self._services.backend
         records = tuple(records)
+        self._waiting = await waiting_sessions(backend.waiting_reason, records)
         try:
             self._agent_said = await agent_said(
                 backend.last_words, [str(record.session_id) for record in records]

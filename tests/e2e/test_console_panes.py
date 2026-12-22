@@ -716,6 +716,7 @@ async def test_waiting_to_fresh_with_live_panes_and_no_conversation_handoff(cons
                     projects=object(),
                     catalogue=cat,
                     refresh_catalogue=lambda: cat,
+                    waiting_reason=terminal.waiting_reason,
                 ),
                 profiles=(),
                 attach_argv=lambda _: (),
@@ -724,7 +725,6 @@ async def test_waiting_to_fresh_with_live_panes_and_no_conversation_handoff(cons
                 console_present_overlay=partial(view.present_overlay, surface.pane_id),
                 console_displayed_session=view.displayed_session,
                 console_focus_session=view.focus_session,
-                waiting_reason=terminal.waiting_reason,
                 pane_idle=terminal.pane_idle,
             )
         )

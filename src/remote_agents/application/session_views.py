@@ -20,8 +20,9 @@ and the Textual side still hands its rows to a widget.
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import Awaitable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from enum import Enum
@@ -604,6 +605,7 @@ def session_row_parts(
     git: GitSummary | None = None,
     *,
     mark_at: int | None = None,
+    waiting: bool = False,
 ) -> SessionRowParts:
     """Take one listed record apart for a two-line or columned row.
 
@@ -645,7 +647,7 @@ def session_row_parts(
         identity=session_identity(record),
         sequence=record.display.sequence,
         group=group,
-        state=state_word(record.state, record.orphan_provenance),
+        state=state_word(record.state, record.orphan_provenance, waiting=waiting),
         age=age_short(record.created_at),
         gauge=gauge,
         note=note,
@@ -659,6 +661,7 @@ def session_lines(
     rollover: RolloverMark | None = None,
     *,
     mark_at: int | None = None,
+    waiting: bool = False,
 ) -> tuple[str, str]:
     """The two-line row: `identity #n` over `state · age[ · gauge][ · note]`.
 
@@ -667,9 +670,33 @@ def session_lines(
     Plain strings, no markup -- the bot bolds the identity and leaves the sequence outside the
     bold, and that is its `escape()`-then-compose business (DEC-014), not this module's.
     """
-    parts = session_row_parts(record, context, rollover, mark_at=mark_at)
+    parts = session_row_parts(record, context, rollover, mark_at=mark_at, waiting=waiting)
     tail = " · ".join(piece for piece in (parts.state, parts.age, parts.gauge, parts.note) if piece)
     return f"{parts.identity} #{parts.sequence}", tail
+
+
+async def waiting_sessions(
+    read: Callable[[SessionId], Awaitable[str | None]] | None, records: Iterable[SessionRecord]
+) -> frozenset[str]:
+    """The ids of the running sessions whose pane asks the owner something now.
+
+    Read off the pane at each draw and never stored, so the word ends with the question. Side by
+    side, and total: a pane that cannot be read costs its row the word, never the list."""
+    if read is None:
+        return frozenset()
+
+    async def one(session_id: SessionId) -> str | None:
+        try:
+            return await read(session_id)
+        except Exception:
+            _LOG.debug("a session's question could not be read", exc_info=True)
+            return None
+
+    running = [record.session_id for record in records if record.state is SessionState.RUNNING]
+    asked = await asyncio.gather(*(one(session_id) for session_id in running))
+    return frozenset(
+        str(session_id) for session_id, reason in zip(running, asked, strict=True) if reason
+    )
 
 
 def with_project_names(

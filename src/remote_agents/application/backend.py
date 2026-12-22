@@ -199,6 +199,12 @@ class Backend:
     renders it as one.
     """
 
+    waiting_reason: Callable[[SessionId], Awaitable[str | None]] | None = None
+    """What one session's pane asks the owner now, or `None` for no question.
+
+    Read off the live pane, so an answered question is gone at the next read. A host that wired
+    no reader leaves a session that asks reading `running`."""
+
     git_summary: Callable[[SessionId], Awaitable[SessionGit | None]] | None = None
     """Read one session's git state live, for its detail line and row token (BL-117).
 

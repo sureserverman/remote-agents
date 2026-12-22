@@ -813,6 +813,7 @@ def compose_backend(
         # and what took the local surface down on a probe that merely timed out.
         profiles=_narrow_profiles(runtime.compatibility),
         capture=runtime.terminal.capture,
+        waiting_reason=runtime.terminal.waiting_reason,
         activity_feed=activity_feed,
         usage=_usage_reader(
             backend_store,

@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from types import MappingProxyType
 
 from textual import events
@@ -99,6 +100,7 @@ from remote_agents.application.session_views import (
     owner_dialog,
     screen_reading_line,
     server_line,
+    waiting_sessions,
 )
 from remote_agents.domain.models import SessionId, SessionRecord, SessionState
 from remote_agents.domain.profiles import PermissionPreset
@@ -934,7 +936,7 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         records = await self.tui.load_sessions()
         if not self.waiting:
             return records
-        read = self.services.waiting_reason
+        read = self.services.backend.waiting_reason
         if read is None:
             raise RuntimeError("Live session prompts are unavailable.")
         waiting = []
@@ -1305,9 +1307,7 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         contents = self._session_contents(records, keys, width, active)
         for key, content in zip(keys, contents, strict=True):
             if key in held:
-                choices.replace_option_prompt(
-                    key, content + f"  {self._waiting_reasons[key]}" if self.waiting else content
-                )
+                choices.replace_option_prompt(key, content)
 
     def _session_contents(
         self,
@@ -1317,8 +1317,16 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         cursor: int | None,
     ) -> list[Content]:
         displayed = keys.index(self._displayed_session) if self._displayed_session in keys else None
+        rows = [self.tui.row_parts(record) for record in records]
+        if self.waiting:
+            # What each one asks is this list's state column: after a row laid out to the pane's
+            # width it was always cut off.
+            rows = [
+                replace(parts, state=self._waiting_reasons.get(key, parts.state))
+                for key, parts in zip(keys, rows, strict=True)
+            ]
         return session_contents(
-            [self.tui.row_parts(record) for record in records],
+            rows,
             width,
             cursor,
             marks_active=True,
@@ -1495,11 +1503,6 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         # records it so the highlight message `show_choices` posts finds nothing to repaint.
         self._marked_row = None if resting is None else keys[resting]
         contents = self._session_contents(records, keys, width, resting)
-        if self.waiting:
-            contents = [
-                content + f"  {self._waiting_reasons[key]}"
-                for key, content in zip(keys, contents, strict=True)
-            ]
         rows = tuple(zip(keys, contents, strict=True))
         if rest_on_nothing:
             # Through `show_choices`'s own `highlight=None` rather than assigning `highlighted`
@@ -1612,7 +1615,7 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
             await self.tui.go_back()
             return
         if self.waiting:
-            read = self.services.waiting_reason
+            read = self.services.backend.waiting_reason
             if read is not None and await read(SessionId.parse(key)):
                 await self.tui.open_session(key)
                 if self.services.console_focus_session is not None:
@@ -2087,6 +2090,7 @@ class SessionDetailScreen(ChoiceScreen):
         said = await self._agent_said(record)
         screen_reading, marked = await self._context_facts(record)
         waits = await owner_dialog(self.services.backend.sessions, record)
+        asks = bool(await waiting_sessions(self.services.backend.waiting_reason, (record,)))
         permission = await self._pending_permission(record)
         # One ask at a time, as the bot reads them: a pending permission is the question.
         form = None if permission is not None else await self._pending_form(record)
@@ -2129,7 +2133,8 @@ class SessionDetailScreen(ChoiceScreen):
                 "." if applied is None else f"; {applied}."
             )
         self.set_status(
-            f"State: {record.state.value}. {explain_state(record.state, record.orphan_provenance)}"
+            f"State: {'waiting for input' if asks else record.state.value}. "
+            f"{explain_state(record.state, record.orphan_provenance, waiting=asks)}"
             + (f" {STUCK_PANE} {RECONNECT_WARNING}" if stuck else "")
             + permission_fact
         )

@@ -141,6 +141,7 @@ def backend_for(
     activity_feed: Callable[[], Awaitable[tuple[AgentActivity, ...]]] | None = _UNSET,  # type: ignore[assignment]
     usage: Callable[[SessionId], Awaitable[AgentUsage | None]] | None = _UNSET,  # type: ignore[assignment]
     limits: Callable[[], Awaitable[tuple[AgentLimits, ...]]] | None = _UNSET,  # type: ignore[assignment]
+    waiting_reason: Callable[[SessionId], Awaitable[str | None]] | None = _UNSET,  # type: ignore[assignment]
     git_summary: Callable[[SessionId], Awaitable[object | None]] | None = _UNSET,  # type: ignore[assignment]
     shared_server: Callable[[object], bool | None] | None = _UNSET,  # type: ignore[assignment]
     pane_reconnect: object | None = _UNSET,
@@ -195,6 +196,7 @@ def backend_for(
         "auto_rollover": auto_rollover,
         "state_events": state_events,
         "limits": limits,
+        "waiting_reason": waiting_reason,
         "git_summary": git_summary,
         "shared_server": shared_server,
         "close_usage_readers": close_usage_readers,
