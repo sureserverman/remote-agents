@@ -676,6 +676,10 @@ def compose_backend(
         except (OSError, UntrustedBinding):
             return None
 
+    async def resumed_from(session_id: SessionId) -> str | None:
+        record = await backend_store.get(session_id)
+        return None if record is None else record.resume_source_id
+
     def binding_verified(record):
         hook = thread_hooks.get(str(record.profile_id))
         return thread_bindings.names(str(record.session_id), hook) if hook is not None else None
@@ -745,7 +749,9 @@ def compose_backend(
             # The same servers the launch used, so an answer reaches the session's own server
             # and a second owner never trusts a second record.
             control=controls,
-            interrupts=turn_interrupts(runtime.terminal, paths.activity_directory, descriptors),
+            interrupts=turn_interrupts(
+                runtime.terminal, paths.activity_directory, resumed_from, descriptors
+            ),
             cancel_rollover=rollover_book.cancel_for_owner,
             binding_verified=binding_verified,
             request_binding=_binding_requester(descriptors, paths.activity_directory),

@@ -9,6 +9,7 @@ import stat
 import tomllib
 from collections.abc import Collection, Mapping
 from dataclasses import KW_ONLY, dataclass, field
+from functools import partial
 from pathlib import Path
 
 
@@ -370,6 +371,9 @@ MARK_AT_PROFILES = frozenset({"claude", "codex", "opencode", "cursor-agent"})
 may not import the domain; pinned equal to `domain.profiles.closed_profiles()` by
 `test_mark_at_profiles_are_the_closed_profiles`."""
 
+_PERMISSION_KEYS = MARK_AT_PROFILES - _TOP_LEVEL_KEYS
+"""The `[permissions]` keys: every agent without a table of its own (`permission_key`)."""
+
 MARK_AT_BOUNDS = (50, 99)
 """A mark below half a window is noise, and one at 100 is too late to act on (BL-119)."""
 
@@ -531,6 +535,7 @@ def _schema_sections(
         ("restart", _RESTART_KEYS, _OPTIONAL_RESTART_KEYS),
         ("codex", _CODEX_KEYS, _OPTIONAL_CODEX_KEYS),
         ("worktrees", _WORKTREE_KEYS, _OPTIONAL_WORKTREE_KEYS),
+        ("permissions", set(_PERMISSION_KEYS), _PERMISSION_KEYS),
     ):
         section = raw.get(name)
         if isinstance(section, dict):
@@ -1153,8 +1158,7 @@ def permission_key(profile: str) -> tuple[str, str]:
 def _permission_defaults(raw: Mapping[str, object]) -> Mapping[str, object]:
     """`[permissions]`, checked whole: a misspelled agent would otherwise start unasked."""
     section = _mapping(raw.get("permissions", {}), "permissions")
-    keys = MARK_AT_PROFILES - _TOP_LEVEL_KEYS
-    _require_exact_keys(section, set(keys), "permissions", keys)
+    _require_exact_keys(section, set(_PERMISSION_KEYS), "permissions", _PERMISSION_KEYS)
     for key, value in section.items():
         _permission_preset(value, f"permissions.{key}")
     return section
@@ -1178,7 +1182,8 @@ def read_permission_default(path: Path, profile: str) -> str:
 
 
 _CONFIG_VALUE_VALIDATORS = {
-    permission_key(profile): _permission_preset for profile in MARK_AT_PROFILES
+    key: partial(_permission_preset, name=".".join(key))
+    for key in map(permission_key, MARK_AT_PROFILES)
 }
 
 

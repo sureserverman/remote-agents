@@ -14,17 +14,23 @@ from datetime import UTC, datetime
 from remote_agents.adapters.agents.codex.thread_settings import CodexThreadPermissions
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.thread_permissions import ThreadPermissionsError
-from remote_agents.ports.turn_interrupt import InterruptOutcome
+from remote_agents.ports.turn_interrupt import InterruptOutcome, ResumedFrom
 
 
 class CodexTurnInterrupt:
-    """`ports.turn_interrupt.TurnInterrupt`. `thread_of` is the service's own binding."""
+    """`ports.turn_interrupt.TurnInterrupt`. `thread_of` is the service's own binding, which a
+    resumed session is never asked for: its thread is the one it resumed, as the permission pass
+    also reads it."""
 
     def __init__(
-        self, daemon: CodexThreadPermissions, thread_of: Callable[[str], str | None]
+        self,
+        daemon: CodexThreadPermissions,
+        thread_of: Callable[[str], str | None],
+        resumed_from: ResumedFrom,
     ) -> None:
         self._daemon = daemon
         self._thread_of = thread_of
+        self._resumed_from = resumed_from
 
     async def running_turn(self, session_id: SessionId) -> datetime | None:
         running = await self._running(session_id)
@@ -44,7 +50,7 @@ class CodexTurnInterrupt:
         return InterruptOutcome.INTERRUPTED
 
     async def _running(self, session_id: SessionId) -> tuple[str, str, datetime] | None:
-        thread = self._thread_of(str(session_id))
+        thread = await self._resumed_from(session_id) or self._thread_of(str(session_id))
         if thread is None:
             return None
         try:

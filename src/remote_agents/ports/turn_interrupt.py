@@ -8,12 +8,16 @@ it: what was offered for one turn must not end the next (DEC-155).
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from typing import Protocol
 
 from remote_agents.domain.models import SessionId
+
+#: The conversation a session was started to resume, or None for one started fresh.
+ResumedFrom = Callable[[SessionId], Awaitable[str | None]]
 
 
 class InterruptOutcome(StrEnum):

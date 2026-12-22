@@ -48,7 +48,7 @@ from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 from remote_agents.ports.screen_check import ScreenCheck
 from remote_agents.ports.server_permissions import ServerPermissions
 from remote_agents.ports.thread_permissions import ThreadPermissions
-from remote_agents.ports.turn_interrupt import InterruptKey, TurnInterrupt
+from remote_agents.ports.turn_interrupt import InterruptKey, ResumedFrom, TurnInterrupt
 
 
 @dataclass(frozen=True, slots=True)
@@ -833,9 +833,10 @@ class ProviderDescriptor:
     thereby less capable — the two are different subjects, not two depths of one
     capability."""
 
-    turn_interrupt: InterruptKey | Callable[[Path], TurnInterrupt] | None = None
+    turn_interrupt: InterruptKey | Callable[[Path, ResumedFrom], TurnInterrupt] | None = None
     """How a running turn is ended without closing its session: the one key measured to do it, or
-    a factory over the service's activity directory for an agent told over its own server. None
+    a factory over the service's activity directory and what a session resumed, for an agent told
+    over its own server. None
     for an agent whose `runtime` control interrupts, and for one with no safe way."""
 
     thread_permissions: ThreadPermissions | None = None

@@ -56,8 +56,8 @@ GROK_COMPOSER = ComposerScreen(
     ),
     # The box's own border and margin, on the first row after `❯` and on every continuation.
     draft_line=r"^\s*│?\s*|\s*│$",
-    # Typed and pasted text, `/`, `@` and `!` lines are never italic (2.0.25,
-    # `suggestion_*.txt`, 2026-12-22).
+    # Typed and pasted text, a `/` command and an `@` file are not italic (2.0.25,
+    # `suggestion_*_over_*.txt`, 2026-12-22).
     suggestion="italic",
     # A box shorter than its draft shows the draft's end and a bar: one row of it on an 80x24
     # welcome screen, eight in a conversation (2.0.25, `draft_scrolled_*.txt`).

@@ -3065,6 +3065,8 @@ the keys named below first.
 refuses the file while it is there. OpenCode keeps **Ask me** and **Full access** on each conversation
 started with them, and an older version neither shows nor removes them. Before rolling back, set
 OpenCode's launch permissions to **Agent's own configuration** and resume each such conversation once.
+Finish or cancel every open rollover first, of any agent. One going to another project carries its
+permissions, which 0.91.0 refuses for every agent but Codex; and 0.91.0 cannot do OpenCode's note rollover.
 
 **Rolling back below 0.91.0: let every note rollover of a Grok session finish, or cancel it, and
 then take Grok's hooks out first, while the newer version is still

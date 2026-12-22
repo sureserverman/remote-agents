@@ -351,11 +351,13 @@ def test_grok_s_italic_suggestion_reads_as_an_idle_composer(columns: int) -> Non
     Text typed or pasted over it is never italic (2026-12-22, a stand-in model)."""
     grok = _PANES.parent / "grok_migration"
     suggested = (grok / f"suggestion_{columns}.txt").read_text(encoding="utf-8")
-    typed = (grok / f"suggestion_typed_over_{columns}.txt").read_text(encoding="utf-8")
+    drafts = ("typed", "command", "mention", "pasted", "pasted_lines")
 
     assert classify(suggested, _grok()) is PaneState.IDLE
     assert classify(unstyled(suggested), _grok()) is PaneState.COMPOSING
-    assert classify(typed, _grok()) is PaneState.COMPOSING
+    for how in drafts:
+        draft = (grok / f"suggestion_{how}_over_{columns}.txt").read_text(encoding="utf-8")
+        assert classify(draft, _grok()) is not PaneState.IDLE, how
 
 
 def test_only_the_style_an_agent_draws_a_suggestion_in_is_read_as_one() -> None:

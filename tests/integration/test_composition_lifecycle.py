@@ -459,6 +459,8 @@ def test_compose_backend_builds_one_backend_from_the_real_helpers(
 
 
 async def test_compose_backend_wires_each_agent_s_own_interrupt(composed_home, tmp_path) -> None:
+    from datetime import UTC, datetime
+
     from remote_agents.adapters.agents.codex.turn_interrupt import CodexTurnInterrupt
     from remote_agents.adapters.agents.thread_binding import (
         consume_nonce,
@@ -468,17 +470,21 @@ async def test_compose_backend_wires_each_agent_s_own_interrupt(composed_home, t
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.composition.backend import compose_backend
     from remote_agents.config import load_config
-    from remote_agents.domain.models import SessionId
+    from remote_agents.domain.models import (
+        ProfileId,
+        ProjectId,
+        SessionDisplayIdentity,
+        SessionId,
+        SessionRecord,
+        SessionState,
+    )
     from remote_agents.production import ProductionPaths
 
     paths = ProductionPaths.for_home(composed_home)
     connection = open_database(tmp_path / "sessions.sqlite3")
-    try:
-        sessions = compose_backend(
-            load_config(_config_file(composed_home, paths)), connection, paths
-        ).sessions
-    finally:
-        connection.close()
+    sessions = compose_backend(
+        load_config(_config_file(composed_home, paths)), connection, paths
+    ).sessions
 
     wired = {str(profile): how for profile, how in sessions._interrupts.items()}
     assert set(wired) == {"claude", "codex", "cursor-agent"}, "OpenCode's goes to its server"
@@ -499,6 +505,22 @@ async def test_compose_backend_wires_each_agent_s_own_interrupt(composed_home, t
     codex._daemon = Daemon()
     assert await codex.running_turn(session) is None
     assert asked == [thread], "the thread this service's own hooks bound"
+
+    source = "01a29f78-0000-7cd2-96ea-5cb1e402fe8f"
+    resumed = SessionRecord(
+        SessionId.new(),
+        ProjectId("existing"),
+        ProfileId("codex"),
+        SessionDisplayIdentity("Existing", "codex", "regular", 1),
+        SessionState.RUNNING,
+        datetime.now(UTC),
+        resume_profile_id=ProfileId("codex"),
+        resume_source_id=source,
+    )
+    await sessions._store.save(resumed)
+    assert await codex.running_turn(resumed.session_id) is None
+    connection.close()
+    assert asked == [thread, source], "a resumed session is bound to no thread but its own"
 
 
 def test_both_surfaces_read_where_a_session_runs_from_the_servers_the_launch_used(

@@ -1483,6 +1483,17 @@ def test_codex_permissions_reject_unknown_keys(tmp_path):
         load_config(path)
 
 
+def test_a_mistake_in_the_permissions_table_is_named_by_its_own_key(tmp_path):
+    from remote_agents import config as module
+
+    path = write_config(tmp_path, example(tmp_path) + '\n[permissions]\nclaude = "ask"\n')
+    assert module.describe_schema_drift(path)["unknown"] == []
+    with pytest.raises(ConfigError, match=r"permissions\.claude"):
+        module.write_config_key(path, "permissions", "claude", "anything")
+    path.write_text(path.read_text().replace("claude =", "claud ="))
+    assert module.describe_schema_drift(path)["unknown"] == ["claud"]
+
+
 def test_permission_save_preserves_a_concurrent_edit(tmp_path, monkeypatch):
     from remote_agents import config as module
 

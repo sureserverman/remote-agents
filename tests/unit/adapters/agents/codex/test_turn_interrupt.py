@@ -40,7 +40,19 @@ def _daemon(turns, *, interrupt=None, status="active") -> FakeDaemon:
     return FakeDaemon(answer)
 
 
-def _interrupt(daemon: FakeDaemon, thread: str | None = THREAD, timeout: float = 5.0):
+def _resumed(source: str | None = None):
+    async def resumed_from(_session) -> str | None:
+        return source
+
+    return resumed_from
+
+
+def _interrupt(
+    daemon: FakeDaemon,
+    thread: str | None = THREAD,
+    timeout: float = 5.0,
+    resumed: str | None = None,
+):
     client, _ = _client(daemon.path, timeout=timeout)
     asked: list[str] = []
 
@@ -48,7 +60,7 @@ def _interrupt(daemon: FakeDaemon, thread: str | None = THREAD, timeout: float =
         asked.append(session)
         return thread
 
-    return CodexTurnInterrupt(client, thread_of), asked
+    return CodexTurnInterrupt(client, thread_of, _resumed(resumed)), asked
 
 
 def _sent(daemon: FakeDaemon, method: str) -> list[dict]:
@@ -64,6 +76,15 @@ async def test_the_running_turn_is_ended_by_its_thread_and_its_id() -> None:
         assert await codex.interrupt_turn(SESSION, STARTED) is InterruptOutcome.INTERRUPTED
         assert _sent(daemon, "turn/interrupt") == [{"threadId": THREAD, "turnId": TURN}]
         assert set(asked) == {str(SESSION)}
+
+
+async def test_a_resumed_session_s_turn_is_the_one_in_the_thread_it_resumed() -> None:
+    """No binding is asked for one, so it had no Interrupt, as every session a restart resumes."""
+    async with _daemon([RUNNING]) as daemon:
+        codex, _ = _interrupt(daemon, thread=None, resumed=THREAD)
+        assert await codex.running_turn(SESSION) == STARTED
+        assert await codex.interrupt_turn(SESSION, STARTED) is InterruptOutcome.INTERRUPTED
+        assert _sent(daemon, "turn/interrupt") == [{"threadId": THREAD, "turnId": TURN}]
 
 
 @pytest.mark.parametrize(
@@ -149,5 +170,5 @@ async def test_a_daemon_that_never_answers_is_given_up_on(tmp_path: Path) -> Non
         daemon.path.unlink(missing_ok=True)
         hung = await asyncio.start_unix_server(silent, path=str(daemon.path))
         with pytest.raises(ThreadPermissionsError, match="timed out"):
-            await CodexTurnInterrupt(client, lambda _s: THREAD).running_turn(SESSION)
+            await CodexTurnInterrupt(client, lambda _s: THREAD, _resumed()).running_turn(SESSION)
         hung.close()

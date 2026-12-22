@@ -13,6 +13,7 @@ used, so no quota was spent.
 | `turn/interrupt` with another turn's id | Refused: `expected active turn id … but found …`. |
 | The turn already ended | Refused: `no active turn to interrupt`. |
 | Nothing was sent to the thread yet | `thread/turns/list` is refused (`not materialized yet`), so its status is asked first: `idle`. |
+| The session was resumed (`codex resume <id>`, its daemon ended first) | The turn is found under the id it resumed, and ends the same way. |
 | The thread is not on this daemon | `thread not loaded`. Interrupt is not offered. |
 
 The last lines were run through `CodexTurnInterrupt` itself. A session started with a permission

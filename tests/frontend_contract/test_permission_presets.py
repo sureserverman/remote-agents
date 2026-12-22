@@ -638,6 +638,8 @@ async def test_what_an_agent_says_about_its_choices_is_on_both_pickers(every):
 @pytest.mark.parametrize("columns", [50, 90, 150])
 async def test_the_console_draws_all_of_what_an_agent_says_about_its_choices(every, columns):
     """`#status` is one line elsewhere, which cut OpenCode's warning off before "Full access"."""
+    from tui_feedback import drawn
+
     from remote_agents.adapters.agents.opencode.permissions import LIMITS
 
     said = PermissionSettings(
@@ -650,13 +652,7 @@ async def test_the_console_draws_all_of_what_an_agent_says_about_its_choices(eve
         await pilot.pause()
         await select(app, pilot, "permissions:codex")
         await pilot.pause()
-        region = app.screen.query_one("#status").content_region
-        drawn = " ".join(
-            "".join(segment.text for segment in strip).strip()
-            for strip in app.screen._compositor.render_strips()[region.y : region.bottom]
-        )
-
-    assert LIMITS in " ".join(drawn.split())
+        assert LIMITS in drawn(app)
 
 
 async def test_a_choice_drawn_before_it_named_its_agent_is_dropped(every):

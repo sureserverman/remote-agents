@@ -620,12 +620,13 @@ _BEFORE_GROK = ("legacy_", "current_")
 
 
 def test_no_grok_screen_without_a_menu_reads_as_one() -> None:
-    """Swept over every recorded Grok screen: only the two with the menu open read a menu, and
+    """Swept over every recorded Grok screen: only those with the menu open read a menu, and
     every screen with a composer and no menu reads menu-free above its box."""
     descriptor = profile_composers()[_GROK]
     folder = Path(__file__).resolve().parents[3] / "fixtures" / "grok_migration"
     names = sorted(p.name for p in folder.glob("*.txt") if not p.name.startswith(_BEFORE_GROK))
     menus = {"command_menu_open_120.txt", "command_menu_fuzzy_120.txt"}
+    menus |= {f"suggestion_pasted_over_{columns}.txt" for columns in (100, 50)}
     for name in names:
         capture = (folder / name).read_text(encoding="utf-8")
         screen = _screen(capture, descriptor.composer)

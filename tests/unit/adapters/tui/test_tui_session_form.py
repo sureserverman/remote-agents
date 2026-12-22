@@ -180,6 +180,20 @@ async def test_a_form_this_project_cannot_fill_is_a_pane_fact_not_a_button() -> 
     assert "form" not in keys, "a fact row, not something to press"
 
 
+async def test_a_long_question_is_drawn_whole() -> None:
+    from tui_feedback import drawn
+
+    asked = "Which of the two folders should the finished report be written to, " * 3 + "please?"
+    form = _two_fields()
+    first = replace(form.fields[0], title="Where the report goes " * 6, description=asked)
+    sessions = _Sessions(form=replace(form, fields=(first, *form.fields[1:])))
+    app = _app(sessions)
+    async with app.run_test(size=(60, 40)) as pilot:
+        await _open(app, pilot)
+        assert " ".join(asked.split()) in drawn(app, "#hint")
+        assert " ".join(first.title.split()) in drawn(app)
+
+
 async def test_the_first_field_shows_its_options_and_the_typed_route() -> None:
     sessions = _Sessions(
         form=replace(

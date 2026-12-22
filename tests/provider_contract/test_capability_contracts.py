@@ -288,5 +288,9 @@ def test_turn_interrupt_contract(descriptor, tmp_path) -> None:
         assert descriptor.composer is not None, "a key is sent only onto a screen that is read"
         assert descriptor.activity is not None, "the turn is named by its hook's marker"
         return
-    built = declared(tmp_path)
+
+    async def resumed_from(_session_id) -> None:
+        return None
+
+    built = declared(tmp_path, resumed_from)
     assert callable(built.running_turn) and callable(built.interrupt_turn)

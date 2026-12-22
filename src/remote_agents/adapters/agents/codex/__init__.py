@@ -72,8 +72,8 @@ def descriptor() -> ProviderDescriptor:
         thread_permissions=daemon,
         # Read each time a session's detail is drawn, so a daemon that hangs may hold it for less
         # than a preset is given.
-        turn_interrupt=lambda activity: CodexTurnInterrupt(
-            CodexThreadPermissions(timeout=3.0), partial(thread_of, activity)
+        turn_interrupt=lambda activity, resumed_from: CodexTurnInterrupt(
+            CodexThreadPermissions(timeout=3.0), partial(thread_of, activity), resumed_from
         ),
         # The shared daemon runs every turn and outlives the tmux server, keeping the label of
         # the pane it started from; `doctor` reads it (BL-147, DEC-140).
