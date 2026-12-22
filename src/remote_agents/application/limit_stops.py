@@ -1,7 +1,7 @@
 """Which usage window stopped a session, decided once for every place that records a stop.
 
 A limit stop reaches this project three ways -- Claude's `StopFailure` hook, and the limit screen
-Codex and Cursor Agent draw in their panes -- and each arrives knowing less than the owner wants
+Codex draws in its pane -- and each arrives knowing less than the owner wants
 told: the hook says "rate limit", the screen says the agent is out of usage, and only
 sometimes does the provider's own sentence name the window. So the window is decided here, from
 two pieces of evidence the caller hands over, and never re-decided by a notifier or a feed row
@@ -358,8 +358,8 @@ class StopHistory(Protocol):
 class LimitScreenWatcher:
     """Find the limit stop an agent draws on its pane when it reports no limit event of its own.
 
-    Codex fires no hook on a failed turn and Cursor Agent's one installed hook, `stop`, says only
-    that a turn completed, so the only place either says a usage limit stopped it is its screen.
+    Codex fires no hook on a failed turn, so the only place it says a usage limit stopped it is
+    its screen.
     This watches exactly the running sessions whose provider declares a `limit_screen` and does
     **not** report `LIMIT_REACHED` itself -- Claude's `StopFailure` is the better evidence for
     Claude, and a second, inferred copy of it would be the redundancy DEC-066 retired `quiet` for.

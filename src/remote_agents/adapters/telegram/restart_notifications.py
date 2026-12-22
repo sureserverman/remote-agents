@@ -69,7 +69,7 @@ _WHY_NOT_NUDGED = {
     "busy_on_screen": "the agent was busy",
     "turn_survived": "its turn was still running",
     "keys_busy": "someone else was typing into it",
-    "generation_unverified": "it was not verified whether it runs Cursor or Grok",
+    "generation_unverified": "it was not verified that it runs Grok",
     "not_running": "the resumed session was not running",
     "stuck_pane": "its pane showed a question that was no longer waiting",
     "no_composer": "this agent has no input to type into",

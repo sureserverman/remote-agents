@@ -16,8 +16,8 @@ process group of its own that is killed whole when it overruns.
 
 **Only a program that says it is Grok is asked.** `cursor-agent` is found on the service's
 `PATH` and resolved on each run; `<that file> --version` must print `grok <semver>`, the line
-`generation.read_process_generation` checks a pane by. Legacy Cursor has no `usage` command,
-and asked for one the word could be taken as a prompt. Anything that is not Grok is `None`:
+`generation.read_process_generation` checks a pane by. Another program may have no `usage`
+command, and asked for one the word could be taken as a prompt. Anything that is not Grok is `None`:
 not applicable here, and the Cursor answer stands. Both commands run the one resolved file,
 so a switch in between cannot put the second command to another program.
 
@@ -64,7 +64,7 @@ _GROK_VERSION = re.compile(r"grok \d+\.\d+\.\d+(?: \(|$)")
 _SIGNED_OUT = b"Not signed in"
 
 #: Each command's own bound, on the run's thread. `usage` measured 3.7-4.2 s on a cold isolated
-#: home; `--version` 0.1 s (Grok) and 0.45 s (legacy Cursor).
+#: home; `--version` 0.1 s.
 _VERSION_SECONDS = 2.0
 _USAGE_SECONDS = 15.0
 

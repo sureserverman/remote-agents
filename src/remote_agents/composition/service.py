@@ -2132,7 +2132,7 @@ def compose_service(
             if backend.limits is None
             else LimitStopClassifier(store, backend.limits, profile_limit_screens(descriptors))
         ),
-        # Codex and Cursor Agent report no limit event, so their stop is read off the pane.
+        # Codex reports no limit event, so its stop is read off the pane.
         limit_screen_watcher=LimitScreenWatcher(
             store,
             terminal.capture,

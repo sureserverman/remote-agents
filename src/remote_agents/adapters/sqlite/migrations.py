@@ -611,12 +611,12 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
     ),
     (
         29,
-        # Which program a `cursor-agent` session was verified to run, legacy Cursor or Grok
-        # Build (`domain/cli_generation.py`). Its own table, never a field on `sessions`
-        # (DEC-115's reason: a row rebuilt by position). Immutable, because a pane cannot
-        # change its program. Additive and never backfilled: a session with no row is
-        # unverified until its live pane is read. An older build never names the table and
-        # still reads every session.
+        # Which program a `cursor-agent` session was verified to run (`domain/cli_generation.py`);
+        # `cursor` is the older program, written before 0.89.0 and unverified since. Its own
+        # table, never a field on `sessions` (DEC-115's reason: a row rebuilt by position).
+        # Immutable, because a pane cannot change its program. Additive and never backfilled: a
+        # session with no row is unverified until its live pane is read. An older build never
+        # names the table and still reads every session.
         """
         CREATE TABLE session_cli_generations (
             session_id TEXT PRIMARY KEY REFERENCES sessions(session_id),
