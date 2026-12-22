@@ -302,7 +302,9 @@ percentage is computed against a window you state as `limits.claude_context_wind
 says `declared` where codex's says nothing; opencode's window is the one its shared background
 service lists for the model in use, asked on this host and kept five minutes; a model it does
 not list shows the count alone, and a window a project's own `opencode.json` overrides is not
-seen; cursor-agent reports neither and the row says so.
+seen; Grok writes neither down, so a running session's figures are read off the header it draws,
+one look at its pane per read. The detail then says `read from the screen` and how long ago: a
+screen with no header, such as a plan card, leaves the last reading standing.
 A rate-limit window belongs to the whole agent rather than to any session, so it is rendered
 once per agent and never under a session, where the same figure read as that session's spend:
 a block on the bot's Sessions screen, and a limits pane on the `tui` dashboard between the

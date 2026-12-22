@@ -1723,6 +1723,14 @@ def context_gauge(context: ContextWindow) -> str:
     return f"{_cells(fraction)} {round(fraction * 100)}%"
 
 
+def screen_reading_line(context: ContextWindow | None) -> str | None:
+    """The context a detail must disclose as read off the agent's screen, else None (DEC-107).
+
+    For a detail that draws no context of its own, because the row above it already does: the
+    bar cannot say where its figure came from, and this line does, in the bot's words."""
+    return None if context is None or context.seen_at is None else _context_phrase(context)
+
+
 SCREEN_READING = "read from the screen"
 """What a detail says of a context the agent drew and never reported (DEC-107), before its age."""
 

@@ -97,6 +97,7 @@ from remote_agents.application.session_views import (
     context_mark,
     git_line,
     owner_dialog,
+    screen_reading_line,
     server_line,
 )
 from remote_agents.domain.models import SessionId, SessionRecord, SessionState
@@ -2145,6 +2146,10 @@ class SessionDetailScreen(ChoiceScreen):
             turn_started,
             stuck,
             permission,
+            # What the row behind this detail drew; no read of its own.
+            screen_reading_line(self.tui.context_window_for(record.session_id))
+            if record.state is SessionState.RUNNING
+            else None,
         )
         # The git and agent-said rows are facts: the cursor rests on the first row that does
         # something, so enter on a fresh detail copies the attach command as it always did.
@@ -2232,6 +2237,7 @@ class SessionDetailScreen(ChoiceScreen):
         turn_started: object | None = None,
         stuck: bool = False,
         permission: PendingPermission | None = None,
+        screen_reading: str | None = None,
     ) -> tuple[tuple[str, str | Content], ...]:
         """The actions this session offers, taken from the policy and not decided here.
 
@@ -2285,6 +2291,8 @@ class SessionDetailScreen(ChoiceScreen):
         # after its facts. A fact row too; choosing it does nothing.
         if said is not None:
             entries.append((AGENT_SAID_ENTRY, said))
+        if screen_reading is not None:
+            entries.append((SCREEN_READING_ENTRY, f"context  {screen_reading}"))
         # The owner's threshold mark, a fact like the git row (BL-119).
         if marked is not None:
             entries.append((CONTEXT_MARK_ENTRY, marked))
@@ -3313,6 +3321,9 @@ GIT_ENTRY = "\x00git"
 AGENT_SAID_ENTRY = "\x00said"
 """The detail's `agent said:` row: the agent's claim, a fact row like `GIT_ENTRY`."""
 
+SCREEN_READING_ENTRY = "\x00context"
+"""The detail's context, for a figure read off the agent's screen: a fact row in the bot's words."""
+
 CONTEXT_MARK_ENTRY = "\x00mark"
 """The detail's `context N% - roll over?` row: the owner's threshold, a fact row."""
 
@@ -3342,6 +3353,7 @@ FACT_ENTRIES = frozenset(
     {
         GIT_ENTRY,
         AGENT_SAID_ENTRY,
+        SCREEN_READING_ENTRY,
         CONTEXT_MARK_ENTRY,
         OWNER_DIALOG_ENTRY,
         FORM_PANE_ENTRY,
