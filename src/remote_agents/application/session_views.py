@@ -189,8 +189,8 @@ def session_identity(record: SessionRecord) -> str:
     """
     display = record.display
     named = f"{display.project_slug} · {display.agent_label}"
-    # `cursor-agent` names two programs since the vendor's channel switch; which one this
-    # pane runs is said beside it on both surfaces, and an unread one says so (Stage 2).
+    # A `cursor-agent` pane not yet verified to run Grok says so beside its name, on both
+    # surfaces (DEC-177).
     generation = _generation_label(record)
     if generation is not None:
         named = f"{named} ({generation})"
@@ -586,8 +586,8 @@ def _generation_label(record: SessionRecord) -> str | None:
 
 
 def rendered_with_generation(record: SessionRecord) -> str:
-    """`display.rendered` with the program a `cursor-agent` session runs beside its agent, as
-    every list row draws it -- for a message that names the session where the owner decides
+    """`display.rendered` with `unverified` beside the agent of a pane not yet read, as every
+    list row draws it -- for a message that names the session where the owner decides
     something about it, such as a trust question."""
     rendered = record.display.rendered
     generation = _generation_label(record)

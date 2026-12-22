@@ -63,8 +63,12 @@ def test_every_descriptor_declares_a_complete_trust_dialog_or_none(descriptor) -
     saying 9 while the run reported 8.
     """
     dialog = drive_or_skip(descriptor, "trust_dialog")
-    for field in ("question", "affirmative", "negative", "cursor", "identifies_by"):
+    for field in ("question", "affirmative", "negative", "identifies_by"):
         assert getattr(dialog, field).strip(), f"{descriptor.profile_id}.{field} is empty"
+    if dialog.answer_keys:
+        assert len(dialog.answer_keys) == 2 and all(dialog.answer_keys), descriptor.profile_id
+        assert not dialog.cursor, "a dialog answered by its letters has no row to read"
+        return
     assert len(dialog.cursor) == 1, (
         f"{descriptor.profile_id}'s cursor is {dialog.cursor!r}; the parser looks for one "
         "character on a row, and a longer marker would not be found inside a boxed dialog"

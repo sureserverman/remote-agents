@@ -62,7 +62,6 @@ from remote_agents.domain.cli_generation import (
 from remote_agents.domain.conversations import ProviderConversationId
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.profiles import (
-    GENERATION_GRACEFUL_KEYS,
     PermissionPreset,
     ProfileError,
 )
@@ -308,31 +307,18 @@ class LaunchProfile:
     handshake that follows exits the TUI (BL-037). Where this is set, a launch, a resume and a
     trust answer each wait for it, so the daemon guard held around them covers the window."""
 
-    other_readiness_markers: tuple[str, ...] = ()
-    """Further banners that each prove the same start, for a profile naming two programs.
-
-    `cursor-agent` runs legacy Cursor or Grok Build, whichever the alias points at when the
-    pane starts, and Grok never draws `Cursor` (Stage 2 premise 4). Appended last so every
-    positional construction keeps its meaning.
-    """
-
     def __post_init__(self) -> None:
         if (
             not Path(self.executable).is_absolute()
             or not self.argv
             or self.argv[0] != self.executable
             or self.readiness_marker == ""
-            or "" in self.other_readiness_markers
         ):
             raise ValueError("profile executable and argv must be fixed and absolute")
 
     def shows_ready(self, capture: str) -> bool:
-        """Whether this capture carries a banner proving the agent started (or none is asked)."""
-        if self.readiness_marker is None:
-            return True
-        return any(
-            marker in capture for marker in (self.readiness_marker, *self.other_readiness_markers)
-        )
+        """Whether this capture carries the banner proving the agent started (or none is asked)."""
+        return self.readiness_marker is None or self.readiness_marker in capture
 
 
 _FOOTER_LINES = 4
@@ -398,17 +384,15 @@ class TmuxTerminal:
         generation_of: Callable[[SessionId], Awaitable[CliGeneration | None]] | None = None,
         programs: ProgramTable | None = None,
     ) -> None:
-        # Which profiles' aliases may run more than one program, and the controls key of each
-        # (BL-154): the verticals' declarations, folded by the registry and handed down like
-        # `composers`. None reads the table a composition root declared, and raises if none has
-        # (`ProgramsUndeclared`): an empty table would type the profile's own keys into a pane
-        # of its other program (BL-151).
+        # Which program each profile's panes must be verified to run: the verticals'
+        # declarations, folded by the registry and handed down like `composers`. None reads the
+        # table a composition root declared, and raises if none has (`ProgramsUndeclared`): an
+        # empty table would type into a pane nobody verified (BL-151).
         self._programs = declared_programs() if programs is None else programs
-        # Which program a pane of a profile that runs several was verified to run (Stage 2):
-        # its controls are looked up by it (`ProgramTable.controls_key`), and an unverified
-        # pane gets none. None leaves every such pane unverified (BL-151); a one-program
-        # profile reads with its own controls either way. Every production composition passes
-        # one.
+        # Which program a pane was verified to run, for a profile that declares one: an
+        # unverified pane gets no controls (`ProgramTable.controls_key`). None leaves every
+        # such pane unverified (BL-151); any other profile reads with its own controls either
+        # way. Every production composition passes one.
         self._generation_of = generation_of
         # Which profiles can be asked the folder-trust question, and the dialog to read each
         # one with. **Injected, not imported**: this is an adapter, the answer is a provider
@@ -939,38 +923,18 @@ class TmuxTerminal:
         """Whether this capture shows a dialog only the owner may answer, by the agent's own
         declarations (BL-146). False for an agent that declares none.
 
-        Read with each program the profile may run (`controls_keys`): a look, never a licence
-        to type, so a launch not yet bound to its program still sees Grok's sign-in screen."""
-        return any(
-            (descriptor := self._composers.get(key)) is not None
-            and owner_dialog(capture, descriptor) is not None
-            for key in self._programs.controls_keys(profile_id)
-        )
-
-    def _shows_other_program(self, profile_id: ProfileId, key: str, capture: str) -> bool:
-        """Whether a pane bound to `key`'s program draws a screen only another program its
-        profile may run would draw: unrecognised under its own controls, recognised under the
-        other's. A look; for a profile with one program, never."""
-        own = self._composers.get(key)
-        if own is None or own.composer is None:
-            return False
-        if classify(capture, own) is not PaneState.UNKNOWN:
-            return False
-        return any(
-            (descriptor := self._composers.get(other)) is not None
-            and descriptor.composer is not None
-            and classify(capture, descriptor) is not PaneState.UNKNOWN
-            for other in self._programs.controls_keys(profile_id)
-            if other != key
-        )
+        A look, never a licence to type, so it asks no verification: a launch not yet bound to
+        its program still sees Grok's sign-in screen."""
+        descriptor = self._composers.get(str(profile_id))
+        return descriptor is not None and owner_dialog(capture, descriptor) is not None
 
     async def _controls_key(self, session_id: SessionId, profile_id: ProfileId) -> str | None:
         """The controls this pane is typed into with, or None for none (`controls_key`).
 
-        A profile that runs several programs, on a terminal composed with no lookup, is None:
-        nothing says which program the pane runs, so it is unverified (BL-151), not legacy.
+        A profile that declares a program, on a terminal composed with no lookup, is None:
+        nothing says what the pane runs, so it is unverified (BL-151).
         """
-        if not self._programs.runs_several(profile_id):
+        if not self._programs.verifies(profile_id):
             return str(profile_id)
         if self._generation_of is None:
             return None
@@ -1038,13 +1002,9 @@ class TmuxTerminal:
         # `test_a_blocker_answers_the_launch_instead_of_waiting_out_the_budget` pins it.
         if any(blocker in capture for blocker in profile.readiness_blockers):
             return True
-        return any(
-            classify_trust_capture(capture, dialog) is TrustState.AWAITING
-            # Each program the profile may run: a look, never a licence to type. The keys go
-            # only with the pane's own verified dialog (`_dialog`).
-            for key in self._programs.controls_keys(profile_id)
-            if (dialog := self._trust_dialogs.get(key)) is not None
-        )
+        # A look, never a licence to type: the keys go only to a verified pane (`_dialog`).
+        dialog = self._trust_dialogs.get(str(profile_id))
+        return dialog is not None and classify_trust_capture(capture, dialog) is TrustState.AWAITING
 
     def _resolved_profile(
         self, session_id: SessionId, profile_id: ProfileId
@@ -1111,17 +1071,16 @@ class TmuxTerminal:
             )
         key = await self._controls_key(session_id, observation.profile_id)
         if key is None:
-            # Which program this pane runs was never verified, and the two take other keys:
-            # Cursor's `/quit Enter Enter` would be a prompt in Grok's composer (Stage 2).
+            # What this pane runs was never verified, so no key is known to stop it (DEC-177).
             return TerminalObservation(
                 session_id, live=True, preserved=False, detail=GENERATION_UNVERIFIED
             )
         descriptor = self._composers.get(key)
-        if key != str(observation.profile_id) and (
+        if self._programs.verifies(observation.profile_id) and (
             descriptor is None or descriptor.composer is None
         ):
-            # A bound program whose screens were not declared: an unguarded stop would type
-            # the profile's own keys onto whatever it draws (Stage 2 review, pass A).
+            # A verified program whose screens were not declared: an unguarded stop would type
+            # its keys onto whatever it draws (Stage 2 review, pass A).
             return TerminalObservation(
                 session_id, live=True, preserved=False, detail=GENERATION_UNVERIFIED
             )
@@ -1130,11 +1089,8 @@ class TmuxTerminal:
                 return await self._confirmed_exit(
                     session_id,
                     descriptor,
-                    GENERATION_GRACEFUL_KEYS.get(key, profile.graceful_keys),
+                    profile.graceful_keys,
                     only_if_idle=only_if_idle,
-                    other=lambda capture: self._shows_other_program(
-                        observation.profile_id, key, capture
-                    ),
                 )
         # Only a sequence that submits needs the screen checked. `Enter` into a draft submits
         # `<draft>/exit` as a prompt, into shell mode runs it as a command, and into a dialog takes
@@ -1147,10 +1103,6 @@ class TmuxTerminal:
             # reach an agent mid-turn. No title, deliberately: it only ever adds BUSY.
             if not guarded:
                 return True
-            if self._shows_other_program(observation.profile_id, key, capture):
-                # The pane draws the other program its profile may run: the keys are this
-                # one's, and the other takes them as text (Stage 2 review, pass A).
-                return False
             if in_shell_mode(capture, descriptor) or remote_control_menu_is_open(_plain(capture)):
                 # The Remote Control menu is this project's own, and `Enter` on it selects the
                 # resting Continue: the menu closes and the agent keeps running. Asked of every
@@ -1234,10 +1186,6 @@ class TmuxTerminal:
                 session_id, live=False, preserved=False, detail=UNKNOWN_SESSION
             )
         if refused is not None and guarded:
-            if self._shows_other_program(observation.profile_id, key, refused):
-                return TerminalObservation(
-                    session_id, live=True, preserved=False, detail=GENERATION_UNVERIFIED
-                )
             # Not sent, and said which (DEC-022): the owner's next step differs.
             # Which one, by what is on the screen: shell mode and a real dialog are exclusive (a
             # dialog replaces the composer row the shell pattern needs). A composer hidden under
@@ -1302,7 +1250,6 @@ class TmuxTerminal:
         keys: tuple[str, ...],
         *,
         only_if_idle: bool,
-        other: Callable[[str], bool],
     ) -> TerminalObservation:
         """Stop an agent whose exit is a key pressed again on its own notice (Grok Build's
         `Ctrl+D` twice, `ComposerScreen.exit_confirm`).
@@ -1342,10 +1289,6 @@ class TmuxTerminal:
         if refused is not None:
             if only_if_idle:
                 return TerminalObservation(session_id, live=True, preserved=False, detail=NOT_IDLE)
-            if other(refused):
-                return TerminalObservation(
-                    session_id, live=True, preserved=False, detail=GENERATION_UNVERIFIED
-                )
             state = classify(refused, descriptor)
             detail = {
                 PaneState.BUSY: TURN_RUNNING,

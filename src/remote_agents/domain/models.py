@@ -276,7 +276,7 @@ class SessionRecord:
             )
         ):
             raise ValueError("resume source ID must be a bounded visible token")
-        # A verified pane of a profile with several programs is shown as the program it runs, on
+        # A verified pane of a profile that declares a program is shown as that program, on
         # every surface that prints the identity. Only the stored default token is replaced: a
         # renamed row already carries the program's.
         token = agent_token(self.cli_generation)

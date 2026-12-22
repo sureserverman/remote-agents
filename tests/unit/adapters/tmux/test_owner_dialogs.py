@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from cursor_generation import legacy_cursor
+from cursor_generation import runs_grok
 
 from remote_agents.adapters.agents.registry import (
     profile_composers,
@@ -50,7 +50,7 @@ def _terminal(pane: PromptPane) -> TmuxTerminal:
         composers=profile_composers(),
         trust_dialogs=profile_trust_dialogs(),
         waits=TerminalWaits(trust_answer=0.0, trust_cursor=0.05, trust_hold=0.0, decline=0.05),
-        generation_of=legacy_cursor,
+        generation_of=runs_grok,
     )
 
 
@@ -73,15 +73,16 @@ def test_an_owner_dialog_is_still_a_dialog_to_the_prompt_relay() -> None:
     assert classify(HOOKS, _descriptor("codex")) is PaneState.DIALOG
 
 
-def test_only_codex_declares_an_owner_dialog() -> None:
-    """Measured on Codex alone; another agent's screen is never read with Codex's patterns."""
+def test_only_codex_and_grok_declare_owner_dialogs() -> None:
+    """Codex's hook review and Grok's sign-in screens; another agent's screen is never read
+    with Codex's patterns."""
     declaring = {
         str(d.profile_id)
         for d in provider_descriptors()
         if d.composer is not None and d.composer.owner_dialogs
     }
 
-    assert declaring == {"codex"}
+    assert declaring == {"codex", "cursor-agent"}
     assert owner_dialog(HOOKS, _descriptor("claude")) is None
 
 
@@ -146,13 +147,14 @@ def test_the_prompt_relay_types_nothing_onto_the_hook_review() -> None:
 
 
 def test_waiting_picker_reads_current_native_dialogs_and_ignores_idle_panes():
-    for directory, profile, question in (
-        ("claude", "claude", "dialog_approval"),
-        ("codex", "codex", "dialog_approval"),
-        ("cursor", "cursor-agent", "dialog_approval"),
-        ("opencode", "opencode", "dialog_permission"),
+    grok = "../grok_migration"
+    for directory, profile, question, idle in (
+        ("claude", "claude", "dialog_approval", "idle"),
+        ("codex", "codex", "dialog_approval", "idle"),
+        (grok, "cursor-agent", "signed_in_permission_100", "signed_in_idle_100"),
+        ("opencode", "opencode", "dialog_permission", "idle"),
     ):
-        for screen, waiting in ((question, True), ("idle", False)):
+        for screen, waiting in ((question, True), (idle, False)):
             capture = (_PANES / directory / f"{screen}.txt").read_text()
             pane = PromptPane([capture], profile=profile)
             reason = asyncio.run(_terminal(pane).waiting_reason(pane.session_id))

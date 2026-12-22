@@ -29,12 +29,13 @@ from remote_agents.adapters.tmux.composer import (
 
 _PANES = Path(__file__).resolve().parents[3] / "fixtures" / "panes"
 
-#: The fixture directory is named for the agent; the descriptor for its profile.
-_PROFILE = {"claude": "claude", "codex": "codex", "opencode": "opencode", "cursor": "cursor-agent"}
+#: The fixture directory is named for the agent; the descriptor for its profile. Grok Build's
+#: captures are swept by `test_grok_controls.py`.
+_PROFILE = {"claude": "claude", "codex": "codex", "opencode": "opencode"}
 
 #: Captures whose composer is buried under a command menu drawn below it. They are not idle, and
 #: the classifier cannot read a draft out of them either, so UNKNOWN is the honest answer.
-_MENU_OVER_COMPOSER = {"codex/composed_slash", "cursor/composed_space_slash"}
+_MENU_OVER_COMPOSER = {"codex/composed_slash"}
 
 #: OpenCode draws its slash menu as a boxed overlay above the composer, like its other overlays,
 #: so it reads as a dialog (BL-166). Before, this capture read COMPOSING with the whole menu taken
@@ -169,8 +170,6 @@ def test_a_descriptor_without_a_composer_is_unknown() -> None:
                   "Second line, plain words: Enter and C-c."),
         ("opencode", "Write about 300 words on why terminal multiplexers are useful.\n"
                      "Second line, plain words: Enter and C-c."),
-        ("cursor", "Write about 300 words on why terminal multiplexers are useful.\n"
-                   "Second line, plain words: Enter and C-c."),
     ],
 )  # fmt: skip
 def test_the_draft_is_read_back_line_for_line(agent: str, draft: str) -> None:
@@ -434,7 +433,7 @@ def test_a_hyperlink_at_the_head_of_a_dialog_line_does_not_hide_the_dialog() -> 
     assert classify(linked, _descriptor("claude")) is PaneState.DIALOG
 
 
-@pytest.mark.parametrize("agent", ["claude", "codex", "cursor"])
+@pytest.mark.parametrize("agent", ["claude", "codex"])
 def test_every_live_trust_dialog_is_a_declared_dialog(agent: str) -> None:
     """The check between a sequence's keys reads declared dialog patterns only, not the trust
     fallback; a live trust dialog must still be one it sees."""
@@ -605,7 +604,7 @@ def test_a_line_the_agent_prints_does_not_read_as_its_turn_ending(spoof: str) ->
 
 def test_every_declared_end_pattern_is_backed_by_a_captured_screen() -> None:
     """A pattern with no real screen behind it is a guess about how the agent draws its end."""
-    for agent in ("claude", "codex", "opencode", "cursor"):
+    for agent in _PROFILE:
         declared = _descriptor(agent).composer
         if declared is None:
             continue
@@ -656,30 +655,12 @@ def _busy_captures() -> list[tuple[str, str]]:
 @pytest.mark.parametrize(("agent", "name"), _busy_captures())
 def test_a_busy_screen_holds_no_draft(agent: str, name: str) -> None:
     """Right after Enter the composer is empty and the agent is working, which is how a submit is
-    confirmed. Cursor draws `ctrl+c to stop` right-aligned on the composer line itself
-    (2026.09.18 and 2026.10.01), and that hint is not text anyone typed: read as a draft, every
-    message relayed into Cursor came back "Typed, but not confirmed" (found by the Stage 2 live
-    drill, 2026-10-09; `cursor/busy_after_submit.txt` is that screen)."""
+    confirmed. A hint an agent draws on the composer line is not text anyone typed: read as a
+    draft, every relayed message comes back "Typed, but not confirmed" (live drill,
+    2026-10-09)."""
     screen = (_PANES / agent / f"{name}.txt").read_text(encoding="utf-8")
 
     assert composer_draft(screen, _descriptor(agent)) in ("", None)
-
-
-def test_a_cursor_hint_with_no_placeholder_beside_it_is_no_draft() -> None:
-    """The hint is stripped wherever it sits on the line, not only after the placeholder."""
-    screen = (_PANES / "cursor" / "busy_after_submit.txt").read_text(encoding="utf-8")
-    bare = screen.replace("→ Add a follow-up", "→" + " " * len(" Add a follow-up"))
-
-    assert "Add a follow-up" not in bare
-    assert composer_draft(bare, _descriptor("cursor")) == ""
-
-
-def test_a_cursor_draft_that_ends_in_the_hints_words_keeps_them() -> None:
-    """Only the right-aligned hint is stripped; text typed up against it is the owner's."""
-    screen = (_PANES / "cursor" / "idle.txt").read_text(encoding="utf-8")
-    typed = re.sub(r"^  → .*$", "  → press ctrl+c to stop", screen, count=1, flags=re.MULTILINE)
-
-    assert composer_draft(typed, _descriptor("cursor")) == "press ctrl+c to stop"
 
 
 #: OpenCode 2.6.4 under a footer plugin (a plan-progress status line), captured 2026-12-18 from

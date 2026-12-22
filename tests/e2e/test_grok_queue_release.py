@@ -141,7 +141,7 @@ class Rig:
                 ),
                 {"PATH": os.environ["PATH"]},
                 "[unified]",
-                graceful_keys=("/quit", "Enter", "Enter"),
+                graceful_keys=("C-d", "C-d"),
             )
         self._profiles = profiles
 

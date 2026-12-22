@@ -638,44 +638,21 @@ class RemoteControlDefaultSpec:
 
 
 @dataclass(frozen=True, slots=True)
-class DeclaredProgram:
-    """A program a profile's alias may run besides the one its own fields describe (BL-154).
+class VerifiedProgram:
+    """The program a profile's pane must be verified to run before it gets any key (DEC-177).
 
-    `name` is the reading stored for a pane verified to run it and the agent token shown for
-    that pane; its controls are keyed `<profile>@<name>`. `screens` is the profile's descriptor
-    as such a pane is read and typed into. `hook` is the name its activity hook is installed
-    under (`remote-agents agent-event --provider`), or None for a program with no hook.
-    `banners` are what it draws where the profile's own program draws its readiness marker,
-    so a launch that comes up as it still counts as started. `version_line` is a pattern the
-    first line of its `--version` matches, so the screen check can tell it is what the alias
-    runs (BL-155); None for a program that cannot be told that way.
+    Declared by a vertical whose alias the vendor may repoint under a live pane. `name` is the
+    reading stored for a verified pane, and what the surfaces show in place of the profile id.
+    `label` is the program's full name, for the screen check's notice and `doctor`.
+    `version_line` is a pattern the first line of its `--version` matches, so the screen check
+    can tell that the alias still runs it. `environment` is what every launch of the profile
+    adds, never read from anywhere.
     """
 
     name: str
     label: str
-    screens: ProviderDescriptor
-    hook: str | None = None
-    banners: tuple[str, ...] = ()
-    version_line: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class ProfilePrograms:
-    """Every program one profile's alias may run, as its vertical declares them (BL-154).
-
-    `own` names the program the profile's own fields describe, read under the profile's id;
-    `others` are the rest. `launches` names the program a new launch runs today, which a
-    launch list shows in place of the profile id. `environment` is what every launch of the
-    profile adds because of a program it may run, never read from anywhere. `own_version_line`
-    is the pattern the first line of the own program's `--version` matches (BL-155).
-    """
-
-    own: str
-    own_label: str
-    others: tuple[DeclaredProgram, ...]
-    launches: str
+    version_line: str
     environment: Mapping[str, str] = field(default_factory=dict)
-    own_version_line: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -841,13 +818,13 @@ class ProviderDescriptor:
     """The stored Remote Control default this provider's settings file keeps, or None for a
     provider that keeps none (Claude's alone today)."""
 
-    programs: ProfilePrograms | None = None
-    """The programs this profile's alias may run, when it may run more than one (BL-154), or
-    None for a profile that runs one: the program its own fields describe.
+    program: VerifiedProgram | None = None
+    """The program this profile's panes must be verified to run, or None for a profile whose
+    panes are read by its id alone.
 
-    `cursor-agent` declares legacy Cursor as its own program and Grok Build as the other, since
-    the vendor's channel switch repoints the alias. Shared code reads the declaration only
-    through the registry's `program_table` and `profile_composers`, never by profile name.
+    `cursor-agent` declares Grok Build, since the vendor has repointed that alias before. Shared
+    code reads the declaration only through the registry's `program_table`, never by profile
+    name.
     """
 
     reserved_keys: frozenset[str] = frozenset()

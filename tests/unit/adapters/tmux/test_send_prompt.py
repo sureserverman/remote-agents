@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from cursor_generation import legacy_cursor
+from cursor_generation import runs_grok
 
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.tmux.gateway import TmuxGateway
@@ -125,7 +125,7 @@ def _terminal(pane: PromptPane) -> TmuxTerminal:
         startup_timeout=1.0,
         composers=composers,
         waits=_WAITS,
-        generation_of=legacy_cursor,
+        generation_of=runs_grok,
     )
 
 
@@ -521,11 +521,10 @@ def test_a_tmux_failure_finding_the_pane_is_a_refusal_not_an_exception(monkeypat
     assert pane.typed == []
 
 
-@pytest.mark.parametrize("agent", ["codex", "opencode", "cursor"])
+@pytest.mark.parametrize("agent", ["codex", "opencode"])
 def test_a_slash_command_is_refused_before_pasting_where_no_menu_can_be_read(agent: str) -> None:
     """Pasted and never submitted, it would strand a draft that refuses every later message."""
-    profile = {"cursor": "cursor-agent"}.get(agent, agent)
-    pane = PromptPane([_screen(agent, "idle")], profile=profile)
+    pane = PromptPane([_screen(agent, "idle")], profile=agent)
 
     delivery = _send(pane, "/status")
 

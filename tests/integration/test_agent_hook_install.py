@@ -586,8 +586,16 @@ _FINISHED_TURN = {
     "claude": {"hook_event_name": "Stop"},
     "codex": {"hook_event_name": "Stop"},
     "opencode": {"hook_event_name": "session.idle"},
-    "cursor": {"hook_event_name": "stop", "status": "completed"},
+    "grok": {
+        "hook_event_name": "Stop",
+        "session_id": "conversation-1",
+        "reason": "end_turn",
+        "promptId": "p-1",
+    },
 }
+#: What must have fired first for that turn to count: Grok's `Stop` is recorded only for the
+#: conversation its pane named at launch.
+_BEFORE_THE_TURN = {"grok": {"hook_event_name": "SessionStart", "session_id": "conversation-1"}}
 
 
 @pytest.mark.parametrize("provider", HOOK_PROVIDERS)
@@ -616,7 +624,8 @@ def test_the_installed_hook_command_does_not_load_the_composition_root(
     # registry measured 283 modules on 2026-10-10, inside the budget. The hook reaches its
     # licence through `hook_licences`, which loads the one vertical it was installed for.
     assert registry == "False", "the hook imported the registry, which loads every vertical"
-    assert verticals == provider, f"the {provider} hook loaded the verticals {verticals}"
+    vertical = {"grok": "cursor"}.get(provider, provider)
+    assert verticals == vertical, f"the {provider} hook loaded the verticals {verticals}"
     # The record is what proves the count includes the licence: a hook that found none would
     # write nothing, and would be cheap for the wrong reason.
     assert [path.name for path in (tmp_path / "spool").glob("*.json")], (
@@ -690,13 +699,15 @@ def _probe_the_hook(
         "print('loaded' if loaded else 'lean', len(sys.modules), registry,\n"
         "      ','.join(verticals) or '-')\n"
     )
-    completed = subprocess.run(
-        [sys.executable, "-c", probe],
-        input=json.dumps(_FINISHED_TURN[provider]).encode("utf-8"),
-        capture_output=True,
-        check=True,
-        env={**os.environ, **environment} if inherit else environment,
-    )
+    before = _BEFORE_THE_TURN.get(provider)
+    for document in (*(() if before is None else (before,)), _FINISHED_TURN[provider]):
+        completed = subprocess.run(
+            [sys.executable, "-c", probe],
+            input=json.dumps(document).encode("utf-8"),
+            capture_output=True,
+            check=True,
+            env={**os.environ, **environment} if inherit else environment,
+        )
     return completed.stdout.decode("utf-8").split()
 
 

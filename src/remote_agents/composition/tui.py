@@ -170,11 +170,11 @@ def _local_runtime(
     owner's sessions (DEC-144). Surfaces leave it None and get `_surface_socket()`.
 
     `generation_of` is which program each `cursor-agent` pane was verified to run (Stage 2):
-    the terminal types into a pane only with that program's controls. Every production
-    caller passes the store's lookup. None leaves a pane of a profile that runs several
-    programs unverified, so it gets no key (BL-151); a one-program profile reads as before.
+    the terminal types only into a verified pane. Every production caller passes the store's
+    lookup. None leaves every pane of a profile that declares a program unverified, so it gets
+    no key (BL-151); any other profile reads as before.
     """
-    # Which programs each profile's alias may run (BL-154), from the same descriptor set, and
+    # Which program each profile's panes must be verified to run, from the same descriptors, and
     # declared for the views and launch lists that render a record and are handed nothing else.
     programs = program_table(descriptors)
     declare_programs(programs)

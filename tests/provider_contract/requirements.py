@@ -69,7 +69,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "screen_check": (SUPPORTED, "dummy key approved, project trusted; 2.1.337, 2026-12-06"),
         "limits_source": (SUPPORTED, "status line or usage API, `limits.claude_limits_source`"),
         "remote_control_default": (SUPPORTED, "remoteControlAtStartup in its settings.json"),
-        "programs": (UNSUPPORTED, "one program; the registry declares None"),
+        "program": (UNSUPPORTED, "read by its id alone; the registry declares None"),
     },
     "codex": {
         "runtime": (UNSUPPORTED, "the daemon predates this declaration; its toggle stays its own"),
@@ -96,7 +96,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "screen_check": (SUPPORTED, "dummy auth.json, project trusted; 0.174.0, 2026-12-06"),
         "limits_source": (UNSUPPORTED, "no limits switch; the registry declares None"),
         "remote_control_default": (UNSUPPORTED, "no stored default; the registry declares None"),
-        "programs": (UNSUPPORTED, "one program; the registry declares None"),
+        "program": (UNSUPPORTED, "read by its id alone; the registry declares None"),
     },
     "opencode": {
         "runtime": (SUPPORTED, "a per-session server, its asks, and host pairing on v2"),
@@ -135,7 +135,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             "off, usage API or Ollama Cloud, `limits.opencode_limits_source`",
         ),
         "remote_control_default": (UNSUPPORTED, "no stored default; the registry declares None"),
-        "programs": (UNSUPPORTED, "one program; the registry declares None"),
+        "program": (UNSUPPORTED, "read by its id alone; the registry declares None"),
     },
     "cursor-agent": {
         "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),
@@ -144,20 +144,19 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "usage": (SUPPORTED, "constant-empty answer: publishes nothing, honestly (DEC-061)"),
         "hooks": (
             SUPPORTED,
-            "user-level hooks.json stop entry (cursor, flagged), measured 2026-10-09",
+            "Grok Build's user-level hook files (grok), measured on 2.0.13, 2026-12-07",
         ),
         "remote_control": (
             UNSUPPORTED,
-            "cursor has no remote control; the registry declares None",
+            "no remote control of its own; the registry declares None",
         ),
-        "activity": (SUPPORTED, "hook licence: a completed stop and no field of it"),
-        "trust_dialog": (SUPPORTED, "asks about folder trust, measured 2026-09-09 at +0.66s"),
-        "composer": (SUPPORTED, "idle/busy/dialog patterns measured on 2026.09.18, 2026-09-23"),
-        "limit_screen": (SUPPORTED, "limit screen captured on 2026.09.28, 2026-09-28"),
+        "activity": (SUPPORTED, "Grok's hook licence: a parent turn that ended"),
+        "trust_dialog": (SUPPORTED, "asks about folder trust, `y` or `n`, measured 2026-12-07"),
+        "composer": (SUPPORTED, "idle/busy/dialog patterns measured on 2.0.13, 2026-12-07"),
+        "limit_screen": (UNSUPPORTED, "Grok's exhaustion screen is unmeasured (BL-112)"),
         "adopt_template": (
-            UNSUPPORTED,
-            "legacy Cursor writes no handoff; a pane read as Grok rolls over with Grok's own "
-            "line, declared on its program (backlog-sweep Task 3.2)",
+            SUPPORTED,
+            "Claude Code's command spelling, measured adopting on 2.0.25, 2026-12-18",
         ),
         "thread_permissions": (UNSUPPORTED, "no permission presets; the registry declares None"),
         "daemon": (UNSUPPORTED, "turns run in the pane; the registry declares None"),
@@ -167,11 +166,11 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         ),
         "action_required_title": (UNSUPPORTED, "its hooks see every ask; draws no approval title"),
         "screen_check": (
-            UNSUPPORTED,
-            "legacy Cursor needs a login (OD-1); Grok Build declares its own (BL-155)",
+            SUPPORTED,
+            "opens signed out in a throwaway home, measured on 2.0.15, 2026-12-20 (BL-155)",
         ),
         "limits_source": (SUPPORTED, "off or usage API, `limits.cursor_limits_source`"),
         "remote_control_default": (UNSUPPORTED, "no stored default; the registry declares None"),
-        "programs": (SUPPORTED, "legacy Cursor its own, Grok Build the other (BL-154)"),
+        "program": (SUPPORTED, "Grok Build, read off each pane's process (DEC-177)"),
     },
 }

@@ -399,8 +399,7 @@ class RolloverPass:
         #: runs, declared in its vertical (DEC-122). An envelope supplies the id, which the
         #: reader has already held to `^h-[0-9a-f]{20}$`; it never supplies text. Keyed as a
         #: pane's controls are (`ProgramTable.controls_key`): its keys are the rollable set.
-        #: Held by the key's string, since a profile's key is its `ProfileId` and another
-        #: program's is the string `<profile>@<program>`.
+        #: Held by the key's string.
         self._declared = dict(adopt_templates)
         self._templates = {str(key): text for key, text in self._declared.items()}
         self._ready = ready
@@ -454,9 +453,9 @@ class RolloverPass:
         return dict(self._declared)
 
     def _template_of(self, record: SessionRecord) -> str | None:
-        """The adopt template of the program `record`'s pane runs, or None. A profile whose
-        alias runs several programs is keyed by the program its pane was read to run, so an
-        unverified pane has no key, and the profile alone never decides (BL-154)."""
+        """The adopt template of the program `record`'s pane runs, or None. A pane that was not
+        verified to run its profile's declared program has no key, so the profile alone never
+        decides."""
         key = controls_key(record.profile_id, record.cli_generation)
         return None if key is None else self._templates.get(key)
 

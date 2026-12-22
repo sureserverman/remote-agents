@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from remote_agents.ports.provider_descriptor import HookLicence
 
 #: Hook name -> the vertical module that declares its licence. Keyed by hook name, not profile
-#: id: Cursor's profile is `cursor-agent` and its hook is `cursor`. Spelled as module paths so
+#: id: Grok Build's profile is `cursor-agent` and its hook is `grok`. Spelled as module paths so
 #: no vertical is imported until its own hook fires.
 _LICENSING_MODULES = MappingProxyType(
     {
@@ -43,6 +43,5 @@ def hook_licence(hook_name: str) -> HookLicence | None:
     return None if module is None else import_module(module).HOOK_LICENCE
 
 
-#: Every hook name a licence is declared for: the four profiles' own, and each other program's
-#: (`ProviderDescriptor.programs`). What `remote-agents agent-event --provider` accepts.
+#: Every hook name a licence is declared for. What `remote-agents agent-event --provider` accepts.
 HOOK_NAMES = tuple(_LICENSING_MODULES)

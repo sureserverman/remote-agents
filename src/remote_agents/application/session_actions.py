@@ -617,9 +617,9 @@ def rollover_actions(
     **Rollover now** on a RUNNING session of a `rollable` program (the composition's
     `profiles_that_roll_over`, handed in so this module names no provider), with the switch on
     and no rollover open. A session is matched by the program its pane was read to run
-    (`program`, keyed as `controls_key` keys it): a profile whose alias runs several programs is
-    offered it only on a pane verified to run one with an adopt template, never by its profile
-    alone, and an unverified pane, shown as such on both surfaces, is offered none (BL-154).
+    (`program`, keyed as `controls_key` keys it): a profile that declares a program is offered it
+    only on a pane verified to run it, never by its profile alone, and an unverified pane, shown
+    as such on both surfaces, is offered none.
     Pressing it writes a REQUESTED row and nothing else; the pass in `serve` acts on it at the
     workflow's own gate (brief §32).
 

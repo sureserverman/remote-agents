@@ -41,12 +41,10 @@ from agent_panes import (
     CLAUDE_READY,
     CODEX_OPENING,
     CODEX_READY,
-    CURSOR_READY,
     Interstitial,
     open_to_composer,
 )
 from codex_home import retire_codex_home, short_codex_home
-from cursor_generation import RUNS_GROK, cursor_agent_runs_grok, legacy_cursor
 from native_isolation import codex_command, owner_codex_login
 from owned_sockets import owned_socket
 from owner_channels import recording_channels
@@ -134,10 +132,6 @@ def _requirements(agent: str) -> None:
         pytest.skip("BLOCKED: codex is not logged in with ChatGPT")
     if agent == "codex" and shutil.which("bwrap") is None:
         pytest.skip("BLOCKED: read-only credential isolation requires Linux bwrap")
-    if agent == "cursor-agent" and not (Path.home() / ".config/cursor/auth.json").is_file():
-        pytest.skip("BLOCKED: cursor-agent is not logged in")
-    if agent == "cursor-agent" and cursor_agent_runs_grok():
-        pytest.skip(RUNS_GROK)
 
 
 #: The Codex homes this module's panes were given, retired after each test (`codex_home.py`).
@@ -180,18 +174,13 @@ def _open_pane(
     """A real agent pane on the scratch server, marked as a managed session, at its composer.
 
     With `spool`, the agent's real "finished" hook is installed for this pane only -- Claude's
-    through a `--settings` file, Codex's into its disposable home, Cursor's into the scratch
-    workspace's project-level `.cursor/hooks.json`, which it reads beside the user-level one
-    (`docs/acceptance-2026-10-08-cursor-user-stop-hook.md`) -- writing to that spool, and the
-    pane carries the managed-session variable the hook reads.
+    through a `--settings` file, Codex's into its disposable home -- writing to that spool,
+    and the pane carries the managed-session variable the hook reads.
     """
     session_id = SessionId.new()
     command = {
         "claude": ["claude", "--model", "sonnet"],
         "codex": ["codex"],
-        # `--trust` skips the folder-trust box for the scratch folder, and `--force` lets the
-        # drill's own `sleep` run without an approval dialog, which the relay rightly refuses.
-        "cursor-agent": ["cursor-agent", "--trust", "--force"],
     }[agent]
     environment: list[str] = []
     if spool is not None:
@@ -229,14 +218,6 @@ def _open_pane(
                 provider="codex",
             )
         environment += ["-e", f"CODEX_HOME={codex_home}"]
-    if agent == "cursor-agent" and spool is not None:
-        (workspace / ".cursor").mkdir()
-        install_agent_hooks(
-            workspace / ".cursor" / "hooks.json",
-            executable=Path(sys.executable),
-            activity_directory=spool,
-            provider="cursor",
-        )
     subprocess.run(["git", "init", "-q"], cwd=workspace, check=False, timeout=30)
     _tmux(
         socket, "new-session", "-d", "-s", f"ra-{session_id}", "-x", "160", "-y", "40",
@@ -254,7 +235,6 @@ def _open_pane(
     ready, opening = {
         "claude": (CLAUDE_READY, CLAUDE_OPENING),
         "codex": (CODEX_READY, CODEX_OPENING),
-        "cursor-agent": (CURSOR_READY, ()),
     }[agent]
     _answer(socket, pane, agent, ready, opening)
     return session_id, [pane]
@@ -290,7 +270,6 @@ def _terminal(socket: str, locks: Path, *, spool: Path | None = None) -> TmuxTer
         composers=profile_composers(),
         waits=TerminalWaits(prompt_settle=1.0, prompt_bound=45.0),
         turn_markers=None if spool is None else FileTurnMarkers(spool),
-        generation_of=legacy_cursor,
     )
 
 
@@ -437,7 +416,7 @@ def _wait_for_finished(spool: Path, session_id: SessionId, seconds: float = 240.
     pytest.fail(f"no finished event was spooled for the turn: {drained}")
 
 
-@pytest.mark.parametrize("agent", ["claude", "codex", "cursor-agent"])
+@pytest.mark.parametrize("agent", ["claude", "codex"])
 def test_queue_behind_a_real_turn_and_deliver_after_its_stop(agent: str, tmp_path: Path) -> None:
     """Busy pane: the message queues; the real Stop hook's record delivers it, exactly once."""
     _requirements(agent)

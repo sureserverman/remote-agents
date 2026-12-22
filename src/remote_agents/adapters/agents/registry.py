@@ -605,11 +605,6 @@ def profile_trust_dialogs(
         dialog = by_provider.get(name) or by_provider.get(executables.get(name, ""))
         if dialog is not None:
             resolved[name] = dialog
-    resolved.update(
-        (key, descriptor.trust_dialog)
-        for key, descriptor in _generation_screens(built).items()
-        if descriptor.trust_dialog is not None
-    )
     return resolved
 
 
@@ -632,59 +627,20 @@ def profile_composers(
         descriptor = by_provider.get(name) or by_provider.get(executables.get(name, ""))
         if descriptor is not None and descriptor.composer is not None:
             resolved[name] = descriptor
-    resolved.update(_generation_screens(built))
     return resolved
 
 
-def _generation_screens(
-    built: tuple[ProviderDescriptor, ...],
-) -> dict[str, ProviderDescriptor]:
-    """Every other program a profile's alias may run, keyed like the terminal's controls
-    (`ProgramTable.controls_key`): `<profile>@<program>`, read off each vertical's `programs`
-    declaration (BL-154) -- Grok Build, today, under `cursor-agent@grok`."""
-    return {
-        f"{descriptor.profile_id}@{program.name}": program.screens
-        for descriptor in built
-        if descriptor.programs is not None
-        for program in descriptor.programs.others
-    }
-
-
 def program_table(descriptors: tuple[ProviderDescriptor, ...] | None = None) -> ProgramTable:
-    """Which programs each profile's alias may run, folded from the verticals' `programs`
-    declarations (BL-154), for the binder, the terminal and the views. A profile that declares
-    none runs one program and is absent."""
+    """Which program each profile's panes must be verified to run, folded from the verticals'
+    `program` declarations, for the binder, the terminal and the views. A profile that declares
+    none is absent."""
     built = provider_descriptors() if descriptors is None else descriptors
-    declared = [(str(d.profile_id), d.programs) for d in built if d.programs is not None]
+    declared = [(str(d.profile_id), d.program) for d in built if d.program is not None]
     return ProgramTable(
-        own={profile: programs.own for profile, programs in declared},
-        others={
-            profile: tuple(program.name for program in programs.others)
-            for profile, programs in declared
-        },
-        launches={profile: programs.launches for profile, programs in declared},
+        programs={profile: program.name for profile, program in declared},
         environments={
-            profile: programs.environment for profile, programs in declared if programs.environment
+            profile: program.environment for profile, program in declared if program.environment
         },
-        banners={
-            profile: tuple(banner for program in programs.others for banner in program.banners)
-            for profile, programs in declared
-        },
-    )
-
-
-def program_hook_names(
-    descriptors: tuple[ProviderDescriptor, ...] | None = None,
-) -> tuple[str, ...]:
-    """The hook name of every declared other program that has one (`agent-event --provider`):
-    a program whose hook is no profile descriptor's, since the profile keeps its own program's."""
-    built = provider_descriptors() if descriptors is None else descriptors
-    return tuple(
-        program.hook
-        for descriptor in built
-        if descriptor.programs is not None
-        for program in descriptor.programs.others
-        if program.hook is not None
     )
 
 
@@ -911,31 +867,25 @@ def profile_reported_kinds(
 
 def adopt_templates(
     descriptors: tuple[ProviderDescriptor, ...] | None = None,
-) -> dict[ProfileId | str, str]:
-    """Each rollable program's adopt template (DEC-115, DEC-122): what the rollover pass types
-    into a successor running it. Keyed as a pane's controls are (`ProgramTable.controls_key`):
-    a profile's own program by the profile id, another program its alias may run by the string
-    `<profile>@<program>` (BL-154), which is no profile id. A reader compares keys as strings
-    (`str(ProfileId)` is its value). A program whose vertical declares none is absent."""
-    templates: dict[ProfileId | str, str] = {}
-    for descriptor in provider_descriptors() if descriptors is None else descriptors:
-        if descriptor.adopt_template is not None:
-            templates[descriptor.profile_id] = descriptor.adopt_template
-        for program in () if descriptor.programs is None else descriptor.programs.others:
-            if program.screens.adopt_template is not None:
-                key = f"{descriptor.profile_id}@{program.name}"
-                templates[key] = program.screens.adopt_template
-    return templates
+) -> dict[ProfileId, str]:
+    """Each rollable profile's adopt template (DEC-115, DEC-122): what the rollover pass types
+    into a successor running it. A reader looks one up by a pane's controls key
+    (`ProgramTable.controls_key`), so an unverified pane finds none. A profile whose vertical
+    declares none is absent."""
+    return {
+        descriptor.profile_id: descriptor.adopt_template
+        for descriptor in (provider_descriptors() if descriptors is None else descriptors)
+        if descriptor.adopt_template is not None
+    }
 
 
 def profiles_that_roll_over(
     descriptors: tuple[ProviderDescriptor, ...] | None = None,
-) -> frozenset[ProfileId | str]:
-    """The programs whose sessions may be rolled over (DEC-115), keyed as `adopt_templates`:
-    those whose vertical declares an adopt template, because the program runs a ported plan
-    executor that writes handoff envelopes. Derived from the templates, so the two can never
-    disagree. A session is in it by the program its pane was read to run, never by its profile
-    alone: an unverified pane of a profile with several programs has no key and is never in it.
+) -> frozenset[ProfileId]:
+    """The profiles whose sessions may be rolled over (DEC-115): those whose vertical declares an
+    adopt template, because its program runs a ported plan executor that writes handoff
+    envelopes. Derived from the templates, so the two can never disagree. An unverified pane has
+    no controls key, so its session is never in it.
     """
     return frozenset(adopt_templates(descriptors))
 
@@ -1159,8 +1109,8 @@ def remote_control_defaults(
     }
 
 
-#: Which program a live `cursor-agent` pane runs, legacy Cursor or Grok Build, read off its
-#: process (Stage 2). Re-exported for the composition root for the same reason (ARCH-04).
+#: Whether a live `cursor-agent` pane runs Grok Build, read off its process. Re-exported for the
+#: composition root for the same reason (ARCH-04).
 read_cli_generation = read_process_generation
 
 

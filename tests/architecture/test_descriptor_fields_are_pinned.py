@@ -94,6 +94,8 @@ import typing
 #: (Task 1.1, BL-154), which grew the capability half: `programs` declares the programs a
 #: profile's alias may run when it runs more than one, so shared code stops naming
 #: `cursor-agent` and Grok. A real `None`: a profile whose alias runs one program.
+#: It did not move on 2026-12-22 (`2026-12-21-project-first-and-parity-sub-03-leftovers-plan.md`
+#: Task 1.2): `programs` became `program`, the one program a pane must be verified to run.
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
@@ -114,7 +116,7 @@ _CAPABILITY_FIELDS = (
     "runtime",
     "limits_source",
     "remote_control_default",
-    "programs",
+    "program",
 )
 _RESERVATION_FIELDS = ("reserved_keys",)
 _FLAG_FIELDS = ("note_rollover",)

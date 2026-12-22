@@ -35,7 +35,7 @@ def test_closed_profile_catalogue_has_only_the_approved_fixed_launches() -> None
         "claude": ("/exit", "Enter"),
         "codex": ("/exit", "Enter", "Enter"),
         "opencode": ("C-c",),
-        "cursor-agent": ("/quit", "Enter", "Enter"),
+        "cursor-agent": ("C-d", "C-d"),
     }
     # The second curated argv, and which agents have one at all. `None` is the assertion
     # that earns its place: a variant invented for an agent whose remote control nobody
@@ -294,26 +294,6 @@ def test_a_profile_with_no_curated_variant_ignores_the_remote_control_flag(
     assert definition.remote_control_argv is None
 
 
-#: Captures where a declared dialog is legitimately recognised although the screen is not that
-#: dialog's capture: cursor-agent keeps its trust box drawn above the composer after the
-#: question is answered, so the whole dialog stays on screen while it is idle, busy and
-#: stopping. That exposure predates BL-052 and is the history BL-053 was filed from; listed so
-#: it stays a known set rather than a growing one.
-KNOWN_DRAWN_TRUST_BOX = {
-    "cursor-agent": frozenset(
-        {
-            "panes/cursor/busy.txt",
-            "panes/cursor/composed.txt",
-            "panes/cursor/idle.txt",
-            "panes/stop_sequence/cursor_after_first_enter.txt",
-            "panes/stop_sequence/cursor_after_quit_typed.txt",
-            "panes/stop_sequence/cursor_shell_mode_command.txt",
-            "panes/stop_sequence/cursor_shell_mode_empty.txt",
-        }
-    ),
-}
-
-
 def _captures() -> dict[str, str]:
     fixtures = Path("tests/fixtures")
     captures = {
@@ -331,22 +311,7 @@ def _captures() -> dict[str, str]:
 CURRENT_DIALOG_CAPTURES = {
     "claude": frozenset({"panes/claude/dialog_trust.txt"}),
     "codex": frozenset({"trust_dialogs/codex.txt"}),
-    "cursor-agent": frozenset(
-        {
-            "trust_dialogs/cursor-agent.txt",
-            "panes/cursor/dialog_trust.txt",
-            # Cursor 2026.12.04's dialog at full width. Its 50-column twin wraps the box and
-            # reads as no dialog, which `grok_migration/terminal.json` records as UNKNOWN.
-            "grok_migration/current_trust_100.txt",
-            # The same dialog under the one-time tip that precedes it (2026-12-08).
-            "grok_migration/legacy_trust_after_tip_100.txt",
-            # Grok Build's, which the cursor-agent alias may now run. The look reads with both
-            # programs' dialogs; the answer is typed only with the pane's own verified one
-            # (`tests/unit/adapters/tmux/test_grok_controls.py`).
-            "grok_migration/trust_100.txt",
-            "grok_migration/trust_50.txt",
-        }
-    ),
+    "cursor-agent": frozenset({"grok_migration/trust_100.txt", "grok_migration/trust_50.txt"}),
 }
 
 
@@ -384,13 +349,7 @@ def _production_terminal(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, descri
     ).terminal
 
 
-def _profile_of(key: str) -> str:
-    """The profile a registry key belongs to: `cursor-agent@grok` is `cursor-agent`'s."""
-    return key.split("@", 1)[0]
-
-
 def _awaiting(terminal, profile_id: str, capture: str) -> bool:
-    profile_id = _profile_of(profile_id)
     profile = terminal._profile_factories[ProfileId(profile_id)](SessionId.new(), False, None)
     return terminal._is_awaiting_trust(profile, ProfileId(profile_id), capture)
 
@@ -501,19 +460,15 @@ def test_no_declared_dialog_is_recognised_on_a_capture_of_another_screen(
 ) -> None:
     """Over every committed capture, a profile is awaiting trust only on its own dialog.
 
-    Or where cursor-agent's trust box stays drawn (`KNOWN_DRAWN_TRUST_BOX`). Claude's
-    pre-trust line is swept too: it is a lone-phrase blocker, and it appears only on claude's
-    dialog capture.
+    Claude's pre-trust line is swept too: it is a lone-phrase blocker, and it appears only on
+    claude's dialog capture.
     """
     from remote_agents.adapters.agents.registry import profile_trust_dialogs
 
     terminal = _production_terminal(monkeypatch, tmp_path)
     stray = {}
     for profile_id in profile_trust_dialogs():
-        owner = _profile_of(profile_id)
-        allowed = CURRENT_DIALOG_CAPTURES.get(owner, frozenset()) | KNOWN_DRAWN_TRUST_BOX.get(
-            owner, frozenset()
-        )
+        allowed = CURRENT_DIALOG_CAPTURES.get(profile_id, frozenset())
         for relative, text in _captures().items():
             if _awaiting(terminal, profile_id, text) and relative not in allowed:
                 stray.setdefault(profile_id, []).append(relative)

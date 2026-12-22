@@ -85,4 +85,4 @@ HOOK_LICENCE = HookLicence(
     oversized=_from_prefix,
     prefix_fields=("sessionId", "promptId", "reason"),
 )
-"""The licence `agent-event --provider grok` records under; no profile descriptor uses it."""
+"""The licence `agent-event --provider grok` records under, `cursor-agent`'s own."""

@@ -1,14 +1,12 @@
-"""Opt-in: a real worktree launch inherits Codex's trust and makes Cursor ask (BL-116, DEC-016).
+"""Opt-in: a real worktree launch inherits Codex's trust (BL-116, DEC-016).
 
-`docs/acceptance-2026-10-09-worktree-trust.md` measured it once by hand; this re-measures the
-two that matter on each run it is selected for. Each selected profile gets a worktree of a
-repository that agent already trusts -- Codex: this repository; Cursor: one whose
-`~/.cursor/projects/<…>/.workspace-trusted` names it, found at run time -- launched through
-`TmuxTerminal` with the worktree as its folder, on a scratch tmux server.
+`docs/acceptance-2026-10-09-worktree-trust.md` measured it once by hand; this re-measures it on
+each run it is selected for. Codex gets a worktree of this repository, which it already trusts,
+launched through `TmuxTerminal` with the worktree as its folder, on a scratch tmux server.
 
 Nothing is answered and no model request is made: the screen is read at the settle, the server
 killed, the worktree removed with `git worktree remove` and its branch with `branch -d` (both
-unforced), and the three trust stores checked for an entry naming the worktree.
+unforced), and the two trust stores checked for an entry naming the worktree.
 
 Set `REMOTE_AGENTS_WORKTREE_REPORT` to a folder to have each launch's observation and settled
 screen written there, one JSON file per profile.
@@ -23,7 +21,6 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from cursor_generation import RUNS_GROK, cursor_agent_runs_grok, legacy_cursor
 from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.registry import profile_trust_dialogs
@@ -39,7 +36,6 @@ HOME = Path.home()
 #: What each agent must do in a worktree of a repository it already trusts.
 EXPECTED = {
     "codex": {"asks": False, "dialog": "Folder access"},
-    "cursor-agent": {"asks": True, "dialog": "Workspace Trust Required"},
 }
 
 
@@ -49,28 +45,6 @@ def _git(cwd: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def _cursor_trusted_repository() -> Path | None:
-    """A git repository Cursor has already trusted, read off its own trust markers."""
-    for marker in sorted((HOME / ".cursor" / "projects").glob("*/.workspace-trusted")):
-        try:
-            path = Path(json.loads(marker.read_text(encoding="utf-8"))["workspacePath"])
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
-        if not path.is_dir() or path.is_relative_to(Path("/tmp")):
-            continue
-        try:
-            top = _git(path, "rev-parse", "--show-toplevel")
-        except subprocess.CalledProcessError:
-            continue
-        if Path(top).resolve() == path.resolve():
-            return path.resolve()
-    return None
-
-
-def _trusted_repository(profile_id: str) -> Path | None:
-    return REPO if profile_id == "codex" else _cursor_trusted_repository()
-
-
 def _trust_entries(worktree: Path) -> list[str]:
     """Every trust store that now names the worktree."""
     found = []
@@ -78,12 +52,6 @@ def _trust_entries(worktree: Path) -> list[str]:
         try:
             if str(worktree) in store.read_text(encoding="utf-8"):
                 found.append(str(store))
-        except OSError:
-            continue
-    for marker in (HOME / ".cursor" / "projects").glob("*/.workspace-trusted"):
-        try:
-            if str(worktree) in marker.read_text(encoding="utf-8"):
-                found.append(str(marker))
         except OSError:
             continue
     return found
@@ -100,11 +68,7 @@ async def test_a_worktree_launch_inherits_or_asks_for_trust_as_measured(
     executable = shutil.which(definition.executable)
     if executable is None:
         pytest.skip("BLOCKED: executable_missing")
-    if profile_id == "cursor-agent" and cursor_agent_runs_grok():
-        pytest.skip(RUNS_GROK)
-    repository = _trusted_repository(profile_id)
-    if repository is None:
-        pytest.skip(f"BLOCKED: no repository {profile_id} already trusts")
+    repository = REPO
 
     session_id = SessionId.new()
     branch = f"ra/{str(session_id)[:8]}"
@@ -138,7 +102,6 @@ async def test_a_worktree_launch_inherits_or_asks_for_trust_as_measured(
             startup_timeout=30,
             trust_dialogs=profile_trust_dialogs(),
             folder_for=folder_for,
-            generation_of=legacy_cursor,
         )
         launched = await terminal.launch(session_id, project_id, definition.profile_id)
         screen = await gateway.capture(session_id)

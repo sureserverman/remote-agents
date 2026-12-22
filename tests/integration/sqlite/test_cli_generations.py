@@ -11,13 +11,12 @@ from datetime import UTC, datetime
 
 import pytest
 
-from remote_agents.adapters.agents.cursor.generation import CURSOR as CURSOR_PROGRAM
 from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.sqlite.cli_generations import SQLiteCliGenerations
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS, apply_migrations, current_version
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-from remote_agents.domain.cli_generation import GenerationSource
+from remote_agents.domain.cli_generation import CliGeneration, GenerationSource
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -73,35 +72,35 @@ async def test_a_bound_generation_is_read_back_and_carried_on_the_record(tmp_pat
     connection = open_database(tmp_path / "sessions.sqlite3")
     store = SQLiteSessionStore(connection)
     generations = SQLiteCliGenerations(connection)
-    grok, legacy = SessionId.new(), SessionId.new()
+    grok, unread = SessionId.new(), SessionId.new()
     await store.save(_record(grok))
-    await store.save(_record(legacy))
+    await store.save(_record(unread))
 
     assert await generations.bind(grok, GROK_PROGRAM, GenerationSource.LAUNCH) == GROK_PROGRAM
-    assert (
-        await generations.bind(legacy, CURSOR_PROGRAM, GenerationSource.RECOVERED) == CURSOR_PROGRAM
-    )
 
     assert await generations.generation_of(grok) == GROK_PROGRAM
     got = await store.get(grok)
     assert got is not None and got.cli_generation == GROK_PROGRAM
     listed = {record.session_id: record.cli_generation for record in await store.list()}
-    assert listed == {grok: GROK_PROGRAM, legacy: CURSOR_PROGRAM}
+    assert listed == {grok: GROK_PROGRAM, unread: None}
 
 
 async def test_a_second_bind_never_replaces_the_first(tmp_path) -> None:
-    """A pane's program cannot change, so a later, different reading is not believed."""
+    """A pane's program cannot change, so a later, different reading is not believed: a pane
+    stored as `cursor` before 0.89.0 stays unverified, and never gets Grok's keys."""
     connection = open_database(tmp_path / "sessions.sqlite3")
     store = SQLiteSessionStore(connection)
     generations = SQLiteCliGenerations(connection)
     session_id = SessionId.new()
     await store.save(_record(session_id))
-    await generations.bind(session_id, CURSOR_PROGRAM, GenerationSource.LAUNCH)
+    await generations.bind(session_id, CliGeneration("cursor"), GenerationSource.LAUNCH)
 
     kept = await generations.bind(session_id, GROK_PROGRAM, GenerationSource.RECOVERED)
 
-    assert kept == CURSOR_PROGRAM
-    assert await generations.generation_of(session_id) == CURSOR_PROGRAM
+    assert kept is None
+    assert await generations.generation_of(session_id) is None
+    stored = connection.execute("SELECT generation FROM session_cli_generations").fetchall()
+    assert [row[0] for row in stored] == ["cursor"]
 
 
 def test_the_table_refuses_an_update_and_an_unknown_value(tmp_path) -> None:

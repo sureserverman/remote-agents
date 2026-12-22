@@ -106,9 +106,8 @@ NOT_IDLE = "not_idle"
 have gone under, the pane showed a running turn, held text, a dialog, or nothing recognisable.
 The rollover's stop (DEC-115); an owner's stop never asks for it."""
 GENERATION_UNVERIFIED = "generation_unverified"
-"""No key was sent because the pane's profile names two programs (`cursor-agent`: legacy Cursor
-or Grok Build) and which one this pane runs was never verified. Each draws other screens and
-takes other keys, so neither's controls may be typed into it (Stage 2)."""
+"""No key was sent because the pane was never verified to run the program its profile declares
+(`cursor-agent`: Grok Build), and another program would take the keys otherwise (DEC-177)."""
 TURN_RUNNING = "turn_running"
 """A stop was not sent because a turn was running or the screen read as nothing known, for an
 agent that may only be stopped from an idle composer (Grok Build's double `Ctrl+D`, which is not
@@ -227,8 +226,8 @@ class PromptReason(StrEnum):
     NO_COMPOSER = "no_composer"
     """The agent declares no composer, so nothing can tell its idle screen from a turn."""
     GENERATION_UNVERIFIED = "generation_unverified"
-    """The profile names two programs (`cursor-agent`: legacy Cursor or Grok Build) and which
-    one this pane runs was never verified, so neither's composer may be typed into (Stage 2)."""
+    """The pane was never verified to run the program its profile declares (`cursor-agent`: Grok
+    Build), so its composer may not be typed into (DEC-177)."""
     BUSY = "busy"
     """A turn is running, by any reading but the agent's declared running-turn line: its busy
     patterns on screen, its title, or the session's turn marker."""

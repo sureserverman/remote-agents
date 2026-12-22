@@ -70,9 +70,9 @@ def test_the_installed_agent_reads_pass(profile, tmp_path) -> None:
     assert not any(tmp_path.glob("run-*"))
 
 
-def test_the_cursor_alias_reads_pass_as_the_program_it_runs(tmp_path) -> None:
-    """The pass's own choice of screens for the installed alias, then the real check."""
-    from remote_agents.application.screen_checks import installed_screens
+def test_the_cursor_alias_reads_pass_as_grok(tmp_path) -> None:
+    """The pass's own reading of the installed alias, then the real check."""
+    from remote_agents.application.screen_checks import unchecked_reason
 
     if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1":
         pytest.skip("BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled")
@@ -88,7 +88,7 @@ def test_the_cursor_alias_reads_pass_as_the_program_it_runs(tmp_path) -> None:
         # it out as it would any agent whose version cannot be read.
         pytest.skip("BLOCKED: cursor-agent printed no version")
     agent = found["cursor-agent"]
-    screens, unchecked = installed_screens(descriptor, agent)
+    unchecked = unchecked_reason(descriptor, agent)
     if unchecked is not None:
         pytest.skip(f"BLOCKED: the alias runs {agent.version_line!r}: {unchecked}")
     grok_login = Path.home() / ".grok" / "auth.json"
@@ -101,7 +101,7 @@ def test_the_cursor_alias_reads_pass_as_the_program_it_runs(tmp_path) -> None:
         )
 
     before, login_before = _owner(), login()
-    result = TmuxScreenChecker(tmp_path).check(screens, agent.executable, agent.version)
+    result = TmuxScreenChecker(tmp_path).check(descriptor, agent.executable, agent.version)
     assert _owner() == before, "the check changed the owner's sessions or a login file"
     assert login() == login_before, "the check changed the owner's Grok login"
     kept = (
@@ -111,6 +111,6 @@ def test_the_cursor_alias_reads_pass_as_the_program_it_runs(tmp_path) -> None:
             f"--- {path.name}\n{path.read_text()}" for path in sorted(result.captures.glob("*.txt"))
         )
     )
-    assert screens.name == "Grok Build"
+    assert descriptor.program.label == "Grok Build"
     assert result.outcome is ScreenCheckOutcome.PASS, f"{result}\n{kept}"
     assert not any(tmp_path.glob("run-*"))
