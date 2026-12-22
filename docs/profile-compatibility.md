@@ -131,7 +131,7 @@ For each new process, precedence is:
 
 | Priority | Source |
 | --- | --- |
-| 1 | Explicit per-launch/resume override |
+| 1 | Explicit per-launch override (a resume button drawn before 0.90.0 may still carry one) |
 | 2 | Inherited source session's confirmed mode, for restart/rollover (a live change may have moved it since launch; a pick still in flight is never inherited) |
 | 3 | Current persisted default, which a manual resume with no pick takes |
 

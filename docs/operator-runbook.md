@@ -344,10 +344,12 @@ Confirm Telegram's discoverable owner shell without printing the credential:
 uv run --locked remote-agents telegram-ui-audit --json | python -m json.tool
 ```
 
-The report must be healthy, with no default/global commands and exactly `/launch`,
-`/resume`, `/sessions`, and `/help` in the configured owner's chat scope. `/start` is
+The report must be healthy, with no default/global commands and exactly `/projects`,
+`/sessions`, `/limits`, `/settings` and `/help` in the configured owner's chat scope, plus
+Remote Control's command on a host that offers it. `/start` is
 deliberately absent from that list: it stays registered as a handler because Telegram
-requires it, and is not advertised because it lands where `/sessions` lands. The owner chat's menu opens
+requires it, and is not advertised because it lands where `/sessions` lands. `/launch` and
+`/resume` still answer, with Projects, and are not advertised either. The owner chat's menu opens
 commands; the bot description and short description are checked against the reviewed values.
 
 ### Health checks — Linux
@@ -502,7 +504,7 @@ rebuild.
 
 Open `/start` in the configured private chat. Sessions shows the total, active and
 preserved counts. The persistent keyboard has Sessions and Limits in its first row,
-Launch and the optional Resume in its second, and Settings in its third. The current
+Projects in its second, and Settings in its third. The current
 screen carries the actions for the selected record. If the keyboard is hidden, use
 the command menu or open `/limits` directly.
 
@@ -524,13 +526,13 @@ agents in one project are told apart on the keyboard and not only in the row tex
 A profile that declares no mark renders the label without one, unchanged. There is no Home screen and
 no Refresh: every
 route back to a screen re-reads what it shows, so the counts and the session list are current
-on arrival. `/launch`, `/resume`, `/sessions`, and `/help` offer the same owner-only entry
-points from Telegram's command menu; `/start` stays registered but is not listed, because it
+on arrival. `/projects`, `/sessions`, `/limits`, `/settings` and `/help` offer the same
+owner-only entry points from Telegram's command menu; `/start` stays registered but is not listed, because it
 lands where `/sessions` lands.
 
-1. Open Launch and use Search to find a project by name. The screen names the expected
+1. Open Projects and use Search to find a project by name. The screen names the expected
    input; use Cancel or Back to leave it, and retry an empty or unmatched search.
-2. Select an agent. The session starts on that press — there is no review screen and no label
+2. Choose the project, then **New session**, then an agent. The session starts on that press — there is no review screen and no label
    step in front of it — and the screen shows "Launching…" until the agent reports ready.
    Press the same agent a second time while it starts: the repeat is dropped, not serviced,
    and no second session appears.
@@ -555,9 +557,9 @@ lands where `/sessions` lands.
    row from a page other than the first, and verify Back returns to that page rather than to
    the top of the list. The navigation bar's Sessions button and `/sessions` still open the
    first page.
-8. Open Launch. The project you have launched from most recently is first, ahead of registry
-   order — including on the first Launch after a service restart, with nothing pressed
-   beforehand. Confirm Resume and a search that matches both projects agree with it.
+8. Open Projects. The project you have launched from most recently is first, ahead of registry
+   order — including the first time after a service restart, with nothing pressed
+   beforehand. Confirm a search that matches both projects agrees with it.
 9. Restart `remote-agents.service`, press a button drawn before the restart, and verify that it
    still works: it renders the screen it names rather than reporting anything. Verify the
    remaining managed session has the same identity.
@@ -609,8 +611,10 @@ lands where `/sessions` lands.
     message once the phone is paired; Telegram keeps it otherwise. If a code is lost or seen by
     anyone else, turn Codex Remote Control off — that is the only lever here — and mint a new
     one when you are ready.
-12. Open Resume for a project with prior Claude or Codex work. Its buttons show a bounded
-    provider title or resume description when supplied, never a provider ID. Pressing one
+12. Open a project with earlier work in two or more agents. Under **New session** its buttons
+    mix the agents, newest first, ten at a time with **Older** and **Newer**. Each reads the
+    agent, the age and a bounded provider title or resume description when supplied, never a
+    provider ID. Pressing one
     resumes it on that press — there is no review screen in front of it, exactly as there is
     none in front of a launch — and a second press of the same button is dropped rather than
     starting a second session. Press a conversation whose earlier session is still live and
@@ -618,14 +622,13 @@ lands where `/sessions` lands.
     than claiming a resume; stop that session, then resume the same conversation again and
     verify it starts a new one. The bot does not scan, control, or adopt arbitrary local agent
     processes; use only provider-catalogued conversations to create a new managed session.
-13. Open Launch and, from its project list, Add Project — it sits beside Search there, and the
-    resume project list never offers it. The area buttons must name only eligible existing
+13. Open Projects and then Add Project — it sits beside Search there. The area buttons must name only eligible existing
     directories under the configured `dev_root`, excluding hidden ones, `archive`, and
     `archives`. Enter a rejected name
     such as `New Thing` and confirm it is refused with no directory created, then enter a valid
     name and confirm that Review shows the area and the name before the mutation. Cancel at Review
     and verify nothing was created or appended. Repeat and confirm, then verify that the new
-    project is selectable from Launch without restarting the service, and that a second create
+    project is selectable from Projects without restarting the service, and that a second create
     with the same area and name is refused.
 
 The bot keeps one message in the chat and edits it. A restart also sends one silent message that
@@ -2316,11 +2319,13 @@ service active, because the point of the check is that both surfaces work over o
 uv run --locked remote-agents tui
 ```
 
-1. Confirm the wizard opens on the project list with the filter focused. Type to narrow it, press
-   enter to move into the list, and choose a project with the arrows and enter.
-1b. Confirm choosing the project opens the Launch/Resume chooser resting on Launch, that Resume
-    is absent (not greyed) when no conversation service is wired, and that enter on Launch opens
-    the agent list.
+1. Confirm the surface opens on the project list with the cursor on its first row. Press `/`,
+   type to narrow it, press enter to move back into the list, and choose a project with the
+   arrows and enter.
+1b. Confirm choosing the project opens its sessions: the ones the sessions list has, then New
+    session, then the earlier ones of every agent, newest first. Confirm the cursor rests on New session, that
+    moving down a long history draws more rows, and that enter on New session opens the agent
+    list.
 2. Confirm the agent list names each curated profile and the blocking reason beside any that is
    unavailable, and that selecting a blocked one is refused rather than launched.
 2b. Open the sessions list (the palette's Sessions entry) and confirm each row carries a context gauge after its age —
@@ -2352,10 +2357,10 @@ uv run --locked remote-agents tui
     the detail comes back naming it and the sessions list agrees, and that an empty entry
     leaves the existing name alone rather than clearing it. This is the capability the local
     surface gained when the launch-time label step was removed; naming happens here now.
-6c. Open Resume from the palette, choose a project and an agent, and confirm the conversation list is the last
-    position before anything starts — there is no confirmation step, matching Telegram. Confirm
-    the cursor rests on Back rather than on a conversation, so a repeated enter starts nothing,
-    and that choosing a conversation deliberately hands this terminal to the resumed pane.
+6c. Choose a project and then one of its earlier sessions, and confirm it resumes at once with
+    the agent its row names — there is no agent to choose and no confirmation step, matching
+    Telegram — and that this terminal is handed to the resumed pane. Confirm Resume from the
+    palette goes to the project list, and is absent when no conversation service is wired.
 7. Press `F7`, confirm the offered areas are the eligible existing directories under the
    configured `dev_root`, enter a rejected name such as `New Thing` and confirm nothing is
    created, then create a valid one and confirm it becomes selectable without leaving the app.
@@ -2380,8 +2385,8 @@ uv run --locked remote-agents
 ```
 
 1. Confirm one window, four panes: the projects surface on the left, and on the right the
-   sessions list, the agent limits under it, and the notifications feed under those. Confirm the left pane rests with the keyboard in
-   the filter and the projects list beneath it.
+   sessions list, the agent limits under it, and the notifications feed under those. Confirm the left pane rests with the keyboard on
+   the projects list and the filter above it, which `/` reaches.
 2. Press `Ctrl-b o` (or your own prefix + `o`) and confirm focus moves through all four panes
    and back. The console takes no key for this — if it stops working, your prefix changed, not
    this project's bindings. (The console does take one key behind the prefix — `prefix h`, the
@@ -2547,11 +2552,11 @@ moment.
 
 Each process also holds its own catalogue and its own profile probe, both taken when it starts. A
 project created in the terminal is invisible to a running service until it re-reads — opening
-Launch or Resume from the navigation bar re-reads the catalogue, as do `/launch` and `/resume`,
+Projects from the keyboard re-reads the catalogue, as does `/projects`,
 so no Refresh press is needed for this — and one created from Telegram or the command line is
-invisible in a running terminal until it re-reads the catalogue — press `F5` on the project list, the
-resume project list, or use Add Project, which re-reads on the way out. `F5` re-reads only
-what the screen it is pressed on shows, and the catalogue is what those two show; on the
+invisible in a running terminal until it re-reads the catalogue — press `F5` on the project list,
+or use Add Project, which re-reads on the way out. `F5` re-reads only
+what the screen it is pressed on shows, and the catalogue is what the project list shows; on the
 sessions view it re-runs the readiness pass and the session list instead. No screen's Refresh
 re-probes the agents: one installed after the terminal started stays reported as unavailable
 there until the terminal is restarted, and the
@@ -2847,8 +2852,8 @@ uv run --locked remote-agents tui
    level, only after its ownership and output have been established. Forcing the first kind kills
    a pane this tool never properly owned — that is intended, and it is still a kill.
 
-The palette's Resume entry starts a new managed session continuing a saved conversation, and it
-is offered only for profiles that report themselves resume-capable on this host. When a session
+A row of a project's history starts a new managed session continuing a saved conversation. The
+history holds the agents that were installed on this host when the process started. When a session
 cannot be salvaged, force stopping it and resuming its conversation into a fresh session is the
 local recovery route that keeps the prior work. That route depends on a conversation being bound
 only to a session that has not ended: force stop takes the session to ENDED, which frees the
