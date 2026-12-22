@@ -53,7 +53,7 @@ def test_no_document_sends_the_owner_to_the_buttons_projects_replaced(document: 
     flat = " ".join(document.split())
     sent = re.findall(
         r"(?:[Oo]pen|[Pp]ress|[Ff]rom|[Tt]ap|[Cc]hoose) \**(?:Launch|Resume)\b(?! from the palette)"
-        r".{0,40}|Launch/Resume|Launch's agent|Resume's conversation",
+        r".{0,40}|Launch/Resume|Launch's agent|Resume's conversation|project's chooser",
         flat,
     )
 

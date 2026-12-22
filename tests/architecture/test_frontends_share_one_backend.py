@@ -107,7 +107,13 @@ _ADAPTERS = _SOURCE / "adapters"
 _APPLICATION = _SOURCE / "application"
 
 #: The modules whose public names both surfaces ask rather than restate.
-_SHARED_USE_CASE_MODULES = ("stops.py", "session_actions.py", "resume_flow.py")
+_SHARED_USE_CASE_MODULES = (
+    "stops.py",
+    "session_actions.py",
+    "session_form.py",
+    "project_sessions.py",
+    "resume_flow.py",
+)
 
 #: Commands that destroy or end a session. Named here rather than derived, because the rule
 #: is about *these* — the destructive ones — not about every command in the vocabulary.
@@ -665,8 +671,10 @@ def test_the_shared_use_case_set_is_read_from_its_modules() -> None:
     # 32 -> 31 on 2026-12-22: `resume_flow.resume_capable_profiles` went with the terminal's
     # Resume agent list, its one caller; a project's history asks every agent at once.
     # 31 -> 30 the same day: `resume_flow.resume_capable` went with the phone's.
-    assert len(names) == 30, (
-        f"the shared use-case modules now define {len(names)} public names, not 30. Adding one "
+    # 30 -> 39 the same day: `project_sessions.py`'s five and `session_form.py`'s four. The
+    # architecture page listed both modules as covered here while the tuple above did not.
+    assert len(names) == 39, (
+        f"the shared use-case modules now define {len(names)} public names, not 39. Adding one "
         "is ordinary; this assertion exists so that adding one is *noticed*, because every "
         "name here is a name no adapter may define."
     )

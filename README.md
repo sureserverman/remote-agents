@@ -418,8 +418,9 @@ review for a while, and dropping it is what brought the two surfaces back into l
 conversation
 is attached to the session it starts and cannot be resumed again until that session has
 **ended** — not merely stopped, so a preserved, failed, orphaned or stopping session still
-holds it. Pressing it before then reports what it is attached to and what became of it, rather
-than claiming a resume, and closing that session releases the conversation. The ended record keeps the
+holds it. Until then the project's history leaves it out, since that session is a row of its own. A
+button drawn before it was attached says which session holds it, rather than claiming a resume.
+Closing that session puts the conversation back in the history. The ended record keeps the
 conversation it was resumed from, so the history still answers what was resumed.
 Copy Attach is offered only for a currently trusted live managed pane. Claude Remote Control is
 available only on a live managed Claude pane as one `📡 Remote Control` button. It acts on one press: it reads the pane first, turns it the direction that reading implies, and
@@ -699,8 +700,7 @@ asked for on the way; only when another session is working in the project does i
 share the folder or use a worktree. The agent list carries the project in its
 breadcrumb and says what going through with it does: a ready launch hands this terminal to the
 session's pane, or prints how to reach it. It opens with Back highlighted rather than an agent,
-so a stray enter mutates nothing and reaching an agent is one arrow key — the same shape, and
-the same cost, as choosing a conversation to resume. Escape is
+so a stray enter mutates nothing and reaching an agent is one arrow key. Escape is
 Back, F5 re-reads whatever the screen
 you are on shows without leaving it, F7 adds a project, F10 quits — inside a console that means
 closing the console rather than this one pane, which is what the bar (or, in `remote-agents tui`,
@@ -901,7 +901,7 @@ remote-agents started*. Every run that does not happen is reported too (the runb
 A repeating schedule then waits for its next time; a missed run is never made up later. A
 schedule never starts twice for one time, even across a restart.
 
-**Schedules** on the bot's sessions page, and **All schedules** on any project's chooser in the
+**Schedules** on the bot's sessions page, and **All schedules** on any project's screen in the
 terminal, list every schedule with its next start, and pause, resume or delete it. Delete acts on
 one press, and the list it is pressed from names the schedule it deletes. Resuming
 starts from the next time after now. To change a schedule, delete it and make it again.

@@ -29,7 +29,8 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
      and not from a page number. The terminal draws ten more as the cursor nears the end.
 - **Postconditions:** Nothing was started, resumed or stopped. On the terminal the cursor rests
   on **New session**, or on the row it was on before a re-read.
-- **Side effects:** The reads alone. The bot records which page of projects Back returns to.
+- **Side effects:** As opening the sessions list, the read can correct the state of a session
+  recorded as failed or awaiting trust. The bot records which page of projects Back returns to.
 - **Invariants:**
   - Both surfaces show the same rows, in the same order, with the same line for a silent agent.
   - One slow or failing agent costs its own rows only.
@@ -37,8 +38,10 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
   - A conversation a listed session is known to hold is not listed a second time. One launched
     by an agent that reports no conversation is not known, and may be.
   - No button or row shows a provider's own conversation id.
-  - A bot button of the old Launch and Resume screens still answers: with the project it names,
-    or with Projects.
+  - A bot button of the old Launch and Resume screens still answers. A list or a step opens the
+    project it names, or Projects. An agent still launches. A conversation resumes if this
+    process has listed it since it started; else the bot says it is no longer available and
+    offers Projects, since that old button names no project to read again.
 - **Last verified:** 2026-12-22 against commit `f9e828b4`
 
 ## WF-PROJ-002 — A new session starts from its project
@@ -79,11 +82,12 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
   3. The bot claims the button. Both surfaces then send one `ResumeCommand`, with the row's own
      agent.
   4. The permission is the current default. The history has no permission choice. A bot button
-     drawn before 0.90.0 may still carry one, and it is honored.
+     drawn before 0.90.0 may carry one, which counts if step 1 finds its conversation.
   5. The bot says whether the press resumed the conversation or found it attached to a session
      already. The terminal goes to that session's pane either way.
-- **Postconditions:** One managed session holds the conversation. A refusal leaves the screen
-  usable, and on the terminal rests the cursor on **New session**.
+- **Postconditions:** One managed session holds the conversation, and the project's history no
+  longer lists it. A refusal leaves the screen usable. On the terminal, a resume that was sent and
+  did not start rests the cursor on **New session**.
 - **Side effects:** As WF-CONT-004: a session record, its permission snapshot and a pane, when a
   session was started.
 - **Invariants:**

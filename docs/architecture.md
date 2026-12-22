@@ -226,7 +226,7 @@ screen, it does not mint or scope a callback token, and it reaches neither PTB n
 no module under `application/` imports either library, and every occurrence of "mint" or a
 callback-state name there is prose.
 
-The three modules the refactor created or consolidated under this shape:
+The modules of this shape:
 
 - `application/stops.py` — the one stop dispatch. Ending a session used to be written twice,
   in `adapters/telegram/stops.py` and `adapters/tui/app.py`, against the same vocabulary, and

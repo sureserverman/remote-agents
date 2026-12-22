@@ -518,7 +518,7 @@ def compose_backend(
 
     **`worktrees` is a parameter for `store`'s reason**: the composition root builds one pair
     (`worktree_parts`) for the whole process, and every reader here gets that one pair rather
-    than building its own: the session-folder lookup (pane cwd, usage, the resume lists) and
+    than building its own: the session-folder lookup (pane cwd, usage, the histories) and
     the resume binding now; worktree creation, the cleanup pass and the git line as they are
     wired.
 
@@ -557,7 +557,7 @@ def compose_backend(
         opencode_home=paths.home,
     )
     # Which folder each session works in (BL-116), asked by the pane, the usage reader and the
-    # resume lists alike, over the one set of worktree rows this process was handed.
+    # histories alike, over the one set of worktree rows this process was handed.
     folders = SessionFolders(
         projects.paths,
         worktrees.store if worktrees is not None else None,

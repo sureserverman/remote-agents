@@ -519,7 +519,7 @@ failure alert remains unclaimed.
 - **Failure states and unavailable paths:** Not running, no longer stuck and unreadable each leave
   the pane as it is and say so. A folder or server that cannot be used leaves the pane open. An
   agent that was started again but did not become ready is reported, with the conversation kept
-  for the resume list.
+  for the project's history.
 - **Retention:** Nothing is stored. An unsent draft is lost (OD-13).
 - **Confirmation and invariants:** No confirmation; the stuck notice names the loss before the
   press. No key is ever typed into a stuck pane: it might answer something the owner cannot see.

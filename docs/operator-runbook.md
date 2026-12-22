@@ -617,10 +617,9 @@ lands where `/sessions` lands.
     provider ID. Pressing one
     resumes it on that press — there is no review screen in front of it, exactly as there is
     none in front of a launch — and a second press of the same button is dropped rather than
-    starting a second session. Press a conversation whose earlier session is still live and
-    verify the bot reports what that conversation is attached to and what became of it rather
-    than claiming a resume; stop that session, then resume the same conversation again and
-    verify it starts a new one. The bot does not scan, control, or adopt arbitrary local agent
+    starting a second session. Open the project again and verify that the conversation is no
+    longer among the earlier ones: its session is a row above them. Stop that session and
+    verify that the conversation is back, and that pressing it starts a new session. The bot does not scan, control, or adopt arbitrary local agent
     processes; use only provider-catalogued conversations to create a new managed session.
 13. Open Projects and then Add Project — it sits beside Search there. The area buttons must name only eligible existing
     directories under the configured `dev_root`, excluding hidden ones, `archive`, and
@@ -1403,6 +1402,12 @@ The server is private, named `ra-drill-<pid>-limits`, and holds one session, `dr
 socket are removed when the command ends, fails or is stopped, and on Linux also when it is killed
 outright. A command that is stopped has five seconds for its own cleanup. The drill does not see the pane it was started from: `TMUX` and
 `REMOTE_AGENTS_SESSION_ID` are cleared.
+
+**A drill that starts `remote-agents` itself needs a scratch `HOME` and a scratch `TMUX_TMPDIR`,
+both exported before the helper.** The program does not act on the drill's server. It acts on
+`-L remote-agents`, which is your live one, with the database under its `HOME`. With both set,
+`-L remote-agents` is a new server under `$TMUX_TMPDIR/tmux-<uid>/`. The helper does not end that
+one: the drill stops it by its pid.
 
 To see what earlier drills and killed test runs left, and to remove it:
 
