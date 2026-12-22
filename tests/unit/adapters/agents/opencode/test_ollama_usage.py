@@ -47,7 +47,11 @@ URL = "https://ollama.com/api/balance"
 UNREADABLE = AgentLimits(OPENCODE, absence=LimitsAbsence.UNREADABLE, stale_source=STAMP)
 
 SIGN_IN = AgentLimits(
-    OPENCODE, absence=LimitsAbsence.UNREADABLE, stale_source=STAMP, note=LimitsNote.SIGN_IN
+    OPENCODE,
+    absence=LimitsAbsence.UNREADABLE,
+    stale_source=STAMP,
+    note=LimitsNote.SIGN_IN,
+    login="Ollama Cloud",
 )
 
 _FIXTURES = Path(__file__).resolve().parents[4] / "provider_contract" / "fixtures" / "opencode"

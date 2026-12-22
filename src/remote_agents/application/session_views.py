@@ -1464,7 +1464,7 @@ def _absence_phrase(entry: AgentLimits | None, name: str, switch: SwitchView | N
         off = entry.note is LimitsNote.OFF
         return f"{switch.title}: {OFF_IN_SETTINGS if off else WITHHELD_IN_SETTINGS}"
     if entry.note is not None:
-        return _NOTE_WORDS[entry.note].format(name=name)
+        return _NOTE_WORDS[entry.note].format(name=entry.login or name)
     return _ABSENCE_WORDS[entry.absence]
 
 

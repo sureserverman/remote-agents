@@ -440,7 +440,7 @@ failure alert remains unclaimed.
      an hour). A store it cannot read is not remembered, so it is opened again at the next
      reading. The key is read in place,
      held only for that request and never copied, logged or written anywhere. A missing entry,
-     a store that is a link, or a `401` reads `unreadable` with `sign in to opencode`, and the
+     a store that is a link, or a `401` reads `sign in to Ollama Cloud`, and the
      first two send nothing; any other fault, or no answer in 5 seconds, reads `unreadable`. The legacy answer becomes `5h` and
      `week` windows, the monthly answer one `month` window with its period start; each is
      marked `via Ollama API` and is not live. No stop and no lift is inferred from an Ollama

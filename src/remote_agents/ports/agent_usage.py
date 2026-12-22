@@ -317,6 +317,9 @@ class AgentLimits:
     would take out the pane of a host whose provider merely changed its file format.
     """
 
+    login: str | None = None
+    """Whose login `LimitsNote.SIGN_IN` means, where it is not the agent's own account."""
+
     stale_source: str | None = None
     """Where these came from when they did not come from the provider's own accounting.
 

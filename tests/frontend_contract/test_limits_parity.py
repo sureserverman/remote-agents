@@ -33,12 +33,14 @@ from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from html import unescape
+from pathlib import Path
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for, declared_limits
 from surfaces import surface_pairs
 from textual.widgets import OptionList
 
+from remote_agents.adapters.agents.opencode.ollama_usage import OllamaCloudBalanceReader
 from remote_agents.adapters.agents.opencode.usage import (
     OpenCodeAccountLimitsReader,
     OpenCodeLimitsSource,
@@ -849,6 +851,17 @@ def test_a_lapsed_login_and_the_switch_beside_it_both_say_grok() -> None:
     assert "sign in to grok" in _telegram(rows, 0)
     assert spec.title == "Grok limits"
     assert "calls Cursor" in spec.labels["usage-api"], "the on label still names whose server"
+
+
+def test_a_missing_ollama_key_names_ollama_cloud_and_not_opencode(tmp_path: Path) -> None:
+    """The row is OpenCode's and the login is not: "sign in to opencode" sent the owner wrong."""
+    opencode = ProfileId("opencode")
+    missing = OllamaCloudBalanceReader(home=tmp_path).limits()
+    rows = limit_rows((missing,), (opencode,), profile_names())
+
+    for drawn in (_tui(rows, 120), _telegram(rows, 0)):
+        assert "sign in to Ollama Cloud" in drawn
+        assert "sign in to opencode" not in drawn
 
 
 @pytest.mark.parametrize("surface", ("telegram", "tui"))

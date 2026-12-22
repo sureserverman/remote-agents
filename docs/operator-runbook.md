@@ -50,8 +50,8 @@ under DEC-061, and indistinguishable from an agent that genuinely publishes noth
 does not move `healthy` either way. Nothing else is outstanding for limits: Codex's are asked of
 `codex app-server` with its own rollout files as the stamped fallback, and OpenCode's and
 Cursor's account limits are opt-in Settings switches, off by default. OpenCode's declared
-account shape has no authorized measured sample yet, so its switch says *unqualified* and
-withholds the figures; `doctor` reports `opencode_limits_source` and `opencode_plugin` beside
+account shape has no authorized measured sample yet, so on its own
+account the row reads *withheld, see Settings*; `doctor` reports `opencode_limits_source` and `opencode_plugin` beside
 `claude_limits`, without moving `healthy`. The installer's own closing output names the Claude
 command for the same reason, so an operator who scrolls back has it without re-reading this
 page.
@@ -770,7 +770,7 @@ section is the operator summary.
   place and never copied, and asks `https://ollama.com/api/balance` at most once a minute in
   each process that shows limits (the service, and each open console, keeps its own minute); `doctor` reports it as `Ollama Cloud (reads the
   ollama-cloud key OpenCode keeps in ~/.local/share/opencode/auth.json and calls ollama.com)`.
-  `unreadable` with `sign in to opencode` means OpenCode holds no `ollama-cloud` key, or
+  `sign in to Ollama Cloud` means OpenCode holds no `ollama-cloud` key, or
   ollama.com refused it (run `opencode auth login` for Ollama Cloud). To turn it off, press the row until it reads `off`, or set the key to
   `"off"`. Before rolling back below 0.86.0, turn it off or delete the key if it reads
   `ollama-cloud`: older versions refuse that value and the service would not start. Off
@@ -2776,7 +2776,7 @@ uv run --locked remote-agents tui
 ```
 
 1. Check the `Plan limits` pane before anything else: it shows one row per agent with a
-   limits reader — Claude, Codex, Cursor and OpenCode — with the window columns aligned by
+   limits reader — Claude, Codex, Grok and OpenCode — with the window columns aligned by
    kind. Until their opt-in switches are on, Cursor's and OpenCode's rows read `Grok limits: off
    in Settings` and `OpenCode limits: off in Settings`; OpenCode's then reads `OpenCode limits:
    withheld, see Settings` while no measured sample qualifies its account shape. Enter on

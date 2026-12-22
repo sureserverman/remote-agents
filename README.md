@@ -58,8 +58,8 @@ remote-agents install-agent-hooks --provider claude
 Nothing else on the host is waiting on you for this. Codex's limits are asked of `codex
 app-server` and fall back to its own rollout files, so no hook of ours stands behind them.
 OpenCode's account limits and Cursor's are both read only once you switch them on in Settings;
-OpenCode's declared shape has no authorized measured sample yet, so its switch currently says
-*unqualified* and withholds any figure. `remote-agents doctor` reports which state this host is
+OpenCode's declared shape has no authorized measured sample yet, so its own account
+currently reads *withheld, see Settings*. `remote-agents doctor` reports which state this host is
 in on its `claude_limits`, `opencode_plugin` and `opencode_limits_source` lines, without moving
 `healthy`.
 
@@ -308,13 +308,13 @@ sessions and notifications panes. The three-pane console does not carry that pan
 are separate processes and the dashboard is not one of them.
 
 **The terminal's pane carries one row per agent it has a limits reader for** — today Claude,
-Codex, Cursor and OpenCode. Until their switches are on, Cursor's and OpenCode's rows name the
+Codex, Grok and OpenCode. Until their switches are on, Grok's and OpenCode's rows name the
 switch: *Grok limits: off in Settings*, *OpenCode limits: off in Settings* (a one-line summary cuts the
 end). With OpenCode's switch
 on its own account the row reads *OpenCode limits: withheld, see Settings* while that shape has no
 authorized measured sample. Enter on such a row, or `/limits` in the bot, lists what else the
 switch can be. OpenCode's per-session
-context still comes from local token accounting, not the account route. Cursor meters its month as two pools, each a percent of its own pool. Its row
+context still comes from local token accounting, not the account route. Cursor, whose account Grok spends, meters its month as two pools, each a percent of its own pool. Its row
 gets a header line of its own, `Cursor pool` and `other pool`, and the month's one countdown is
 drawn once. The month's total is not drawn. Every other window is keyed by its kind, so a weekly
 window is always under the weekly column. A window an agent did not publish is a dotted track,
