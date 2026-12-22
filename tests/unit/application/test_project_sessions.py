@@ -14,9 +14,9 @@ from remote_agents.application.project_sessions import (
     NEW_SESSION,
     NO_HISTORY,
     PROJECT_UNAVAILABLE,
+    History,
     HistoryRow,
     ProjectUnavailable,
-    history_page,
     project_sessions,
 )
 from remote_agents.domain.conversations import (
@@ -81,13 +81,13 @@ class Sessions:
 
 
 class Conversations:
-    def __init__(self, *rows: ConversationSummary, pages: int = 1, **answer: object) -> None:
-        self.rows, self.pages, self.answer = rows, pages, answer
+    def __init__(self, *rows: ConversationSummary, **answer: object) -> None:
+        self.rows, self.answer = rows, answer
         self.queries: list[ConversationCatalogueQuery] = []
 
     async def catalogue(self, query: ConversationCatalogueQuery) -> ConversationCataloguePage:
         self.queries.append(query)
-        return ConversationCataloguePage(self.rows, query.page, self.pages, **self.answer)
+        return ConversationCataloguePage(self.rows, 1, 1, **self.answer)
 
 
 def backend(sessions=None, conversations=None, *, marks=None, catalogue=(ALPHA,)) -> Backend:
@@ -116,7 +116,7 @@ async def test_running_sessions_then_new_session_then_history() -> None:
         "opencode · 5h · Read the logs",
     ]
     assert view.project == ALPHA
-    assert (view.history.page, view.history.page_count, view.history.note) == (1, 1, None)
+    assert view.history.note is None
 
 
 async def test_the_sessions_are_the_ones_the_sessions_list_shows_under_its_names() -> None:
@@ -133,13 +133,13 @@ async def test_the_sessions_are_the_ones_the_sessions_list_shows_under_its_names
 
 
 async def test_history_is_asked_for_this_project_and_every_agent() -> None:
-    history = Conversations(pages=3)
+    history = Conversations()
 
-    view = await project_sessions(backend(conversations=history), "p-alpha", page=2)
+    await project_sessions(backend(conversations=history), "p-alpha")
 
     (query,) = history.queries
     assert (query.project_id, query.profile_id) == (ProjectId("p-alpha"), None)
-    assert (query.page, query.page_size, view.history.page_count) == (2, 10, 3)
+    assert query.whole
 
 
 async def test_a_conversation_a_listed_session_holds_is_left_out_of_the_history() -> None:
@@ -155,7 +155,7 @@ async def test_a_conversation_a_listed_session_holds_is_left_out_of_the_history(
     }
     history = Conversations()
 
-    view = await project_sessions(
+    await project_sessions(
         backend(Sessions(resumed, launched, ended, elsewhere), history, marks=marks), "p-alpha"
     )
 
@@ -165,7 +165,7 @@ async def test_a_conversation_a_listed_session_holds_is_left_out_of_the_history(
         (ProfileId("claude"), "uuid-2"),
         (ProfileId("claude"), "uuid-4"),
     }
-    assert history.queries[0].held == view.held == held
+    assert history.queries[0].held == held
 
 
 @pytest.mark.parametrize("state", [SessionState.FAILED, SessionState.PRESERVED])
@@ -175,24 +175,54 @@ async def test_a_session_with_no_live_agent_gives_its_conversation_back(state) -
     launched, resumed = session("claude", state), session("codex", state, resumed_from="thread-1")
     history = Conversations()
 
-    view = await project_sessions(
+    await project_sessions(
         backend(Sessions(launched, resumed), history, marks={launched.session_id: "uuid-2"}),
         "p-alpha",
     )
 
-    assert view.held == {(ProfileId("codex"), "thread-1")}
+    assert history.queries[0].held == {(ProfileId("codex"), "thread-1")}
 
 
-async def test_a_later_page_leaves_out_the_same_conversations() -> None:
-    history = Conversations(past("claude", 30), pages=2)
-    services = backend(Sessions(session("codex", resumed_from="thread-1")), history)
-    view = await project_sessions(services, "p-alpha")
+def _history(*rows: ConversationSummary) -> History:
+    return History(tuple(map(HistoryRow, rows)))
 
-    page = await history_page(services, view, 2)
 
-    assert [row.line for row in page.rows] == ["claude · 1d · Fix it"]
-    assert history.queries[1].held == history.queries[0].held != frozenset()
-    assert (page.page, page.page_count) == (2, 2)
+def test_a_page_turns_by_the_row_and_not_by_a_number() -> None:
+    """codex answers for the first page and not for the second: every claude row is on one."""
+    claude = [past("claude", 2 * n) for n in range(1, 21)]
+    codex = [past("codex", 2 * n + 1) for n in range(1, 21)]
+    both = _history(*sorted(claude + codex, key=lambda row: row.updated_at, reverse=True))
+    first = both.rows[:10]
+
+    alone = _history(*claude)
+    start = alone.turned(first[-1].mark, older=True)
+
+    seen = {row.summary.reference for row in (*first, *alone.rows[start:])}
+    assert {row.reference for row in claude} <= seen
+    assert alone.rows[start].summary.updated_at < first[-1].summary.updated_at
+    # And back, with codex answering again: the page that ends just above.
+    assert both.turned(both.rows[20].mark, older=False) == 10
+
+
+def test_a_page_turn_at_either_end_stays_on_the_list() -> None:
+    history = _history(*(past("claude", n) for n in range(1, 26)))
+    assert history.turned(history.rows[9].mark, older=True) == 10
+    assert history.turned(history.rows[24].mark, older=True) == 15
+    assert history.turned(history.rows[3].mark, older=False) == 0
+    assert _history().turned(history.rows[3].mark, older=True) == 0
+
+
+def test_rows_of_one_instant_are_on_one_page_each() -> None:
+    history = _history(*(past(name, 3) for name in ("claude", "codex", "opencode")))
+    assert [history.turned(row.mark, older=True) for row in history.rows[:2]] == [1, 2]
+    # The row itself is gone: its instant is shown again rather than stepped over.
+    assert _history(past("codex", 3)).turned(history.rows[0].mark, older=True) == 0
+
+
+@pytest.mark.parametrize("mark", ["", "yesterday|c-1"])
+def test_a_mark_that_is_not_one_is_refused(mark: str) -> None:
+    with pytest.raises(ValueError):
+        _history(past("claude", 1)).turned(mark, older=True)
 
 
 async def test_the_whole_history_is_one_read_of_every_agent() -> None:
@@ -213,11 +243,10 @@ async def test_the_whole_history_is_one_read_of_every_agent() -> None:
     merged = ProfileConversationCatalogue({ProfileId(name): Agent(name) for name in answers})
     services = backend(conversations=ConversationService(merged))
 
-    view = await project_sessions(services, "p-alpha", page=None)
+    view = await project_sessions(services, "p-alpha")
 
     assert sorted(asked) == ["claude", "codex"], "each agent once"
     assert len(view.history.rows) == 40
-    assert (view.history.page, view.history.page_count) == (1, 1)
     ages = [row.summary.updated_at for row in view.history.rows]
     assert ages == sorted(ages, reverse=True)
 

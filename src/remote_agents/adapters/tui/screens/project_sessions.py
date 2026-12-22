@@ -127,7 +127,7 @@ class ProjectSessionsScreen(ChoiceScreen):
     async def _read(self, number: int) -> None:
         """Read the whole screen and draw it, unless it was left or asked for again meanwhile."""
         try:
-            view = await project_sessions(self.services.backend, self.project.opaque_id, page=None)
+            view = await project_sessions(self.services.backend, self.project.opaque_id)
             await self.tui.refresh_rollover_marks(view.sessions)
         except ProjectUnavailable:
             if self._is_current(number):

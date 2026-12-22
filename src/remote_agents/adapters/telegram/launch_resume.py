@@ -26,7 +26,13 @@ from remote_agents.application.project_catalog import (
     paginate_catalogue,
     registry_problem,
 )
-from remote_agents.application.project_sessions import PROJECT_UNAVAILABLE
+from remote_agents.application.project_sessions import (
+    NEW_SESSION,
+    PROJECT_UNAVAILABLE,
+    HistoryRow,
+    ProjectUnavailable,
+    project_sessions,
+)
 from remote_agents.application.resume_flow import (
     RESUME_PAGE_SIZE,
     RESUME_PANE_UNAVAILABLE_MESSAGE,
@@ -38,7 +44,12 @@ from remote_agents.application.session_folders import (
     SERVER_HOLD_SENTENCES,
     WORKTREE_REMOVED_SENTENCE,
 )
-from remote_agents.application.session_views import selectable_area, with_project_names
+from remote_agents.application.session_views import (
+    selectable_area,
+    session_identity,
+    state_emoji,
+    with_project_names,
+)
 from remote_agents.domain.conversations import ConversationReference
 from remote_agents.domain.models import ProfileId, ProjectId, SessionRecord, SessionState
 from remote_agents.domain.projects import ProjectIdentity
@@ -46,6 +57,8 @@ from remote_agents.domain.trust import answerable as trust_answerable
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
 
 _LOG = logging.getLogger(__name__)
+
+_DESCRIPTION_LENGTH = 48
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +105,17 @@ _PROJECT_PICKERS = {
 }
 
 
+@dataclass(slots=True)
+class ProjectListPlace:
+    """The page of projects last drawn, which is the one a project's Back returns to.
+
+    Process-local, as the sessions list's is: after a restart Back opens the first page.
+    """
+
+    view_id: str = "all"
+    page: int = 1
+
+
 def _split_launch(value: str) -> tuple[str, str]:
     project_id, separator, profile_id = value.partition("|")
     if not separator:
@@ -129,6 +153,16 @@ def _resume_button_text(description: str | None, updated_at: datetime) -> str:
     return f"{prefix} · {updated_at:%Y-%m-%d %H:%M UTC}"
 
 
+def _history_button_text(row: HistoryRow) -> str:
+    """`agent · age · description`, the description cut at a word to fit one button."""
+    words = " ".join(row.described.split())
+    if len(words) > _DESCRIPTION_LENGTH:
+        kept = words[:_DESCRIPTION_LENGTH]
+        whole_words = kept[:-1].rpartition(" ")[0]
+        words = f"{whole_words or kept[:-1]}…"
+    return f"{row.agent} · {row.age} · {words}"
+
+
 def _with_remote_control(remote_control: bool) -> str:
     """Name the flag the launch carried, and say nothing at all when it carried none.
 
@@ -148,6 +182,8 @@ def _with_remote_control(remote_control: bool) -> str:
 @dataclass(kw_only=True)
 class LaunchResumeScreens(ScreenActions):
     _project_views: dict[str, tuple[CatalogProject, ...]]
+    _project_place: ProjectListPlace
+    glyphs: Mapping[str, str]
     get_catalogue: Callable[[], tuple[CatalogProject, ...]]
     profiles: tuple[ProfileAvailability, ...]
     project_page_size: int
@@ -632,6 +668,8 @@ class LaunchResumeScreens(ScreenActions):
             rendered = paginate_catalogue(projects, page, self.project_page_size)
         except ValueError:
             return self._message("That project list is no longer open. Open Projects again.")
+        if flow == "projects":
+            self._project_place.view_id, self._project_place.page = view_id, rendered.page
         buttons = [
             (
                 Button(
@@ -690,6 +728,67 @@ class LaunchResumeScreens(ScreenActions):
         if projects is None:
             return self._message("That search is no longer open. Search again.")
         return self._projects_reply(projects, view_id=view_id, page=page, flow=flow)
+
+    async def _project_sessions_reply(
+        self, project_id: str, mark: str | None = None, *, older: bool = True
+    ) -> RenderedMessage:
+        """A project's sessions, `New session`, then ten of its earlier ones.
+
+        `mark` is the row the page turns from (`History.turned`); None is the newest ten.
+        """
+        place = self._project_place
+        back = self._callback("projects.page", f"{place.view_id}|{place.page}")
+        try:
+            view = await project_sessions(self.backend, project_id)
+            history = view.history
+            start = 0 if mark is None else history.turned(mark, older=older)
+        except ProjectUnavailable as gone:
+            return self._message(str(gone), back=back)
+        except ValueError:
+            return self._message("That page of sessions is no longer open.", back=back)
+        shown = history.rows[start : start + RESUME_PAGE_SIZE]
+        buttons = []
+        for record in view.sessions:
+            glyph = self.glyphs.get(str(record.profile_id), "")
+            buttons.append(
+                Button(
+                    f"{state_emoji(record.state)} {glyph + ' ' if glyph else ''}"
+                    f"#{record.display.sequence} {session_identity(record)}",
+                    self._callback("session.detail", str(record.session_id)),
+                )
+            )
+        buttons.append(Button(NEW_SESSION, self._callback("launch.agents", project_id)))
+        buttons += [
+            # One press resumes (DEC-169); a second press of the same button is dropped (DEC-008).
+            Button(
+                _history_button_text(row),
+                self._callback("resume.confirm", str(row.summary.reference), mutation=True),
+            )
+            for row in shown
+        ]
+        rows = [(button,) for button in buttons]
+        turns = []
+        if start > 0:
+            turns.append(
+                Button("Newer", self._callback("projects.newer", f"{project_id}|{shown[0].mark}"))
+            )
+        if start + len(shown) < len(history.rows):
+            turns.append(
+                Button("Older", self._callback("projects.older", f"{project_id}|{shown[-1].mark}"))
+            )
+        if turns:
+            rows.append(tuple(turns))
+        lines = [
+            f"<b>{escape(view.project.area)}/{escape(view.project.name)}</b>",
+            "Choosing an earlier session resumes it at once.",
+        ]
+        if turns:
+            lines.append(
+                f"Earlier sessions {start + 1}–{start + len(shown)} of {len(history.rows)}"
+            )
+        if history.footnote is not None:
+            lines.append(history.footnote)
+        return self._message("\n".join(lines), tuple(rows), back=back)
 
     def _resume_projects_reply(self) -> RenderedMessage:
         return self._projects_reply(self.get_catalogue(), view_id="all", flow="resume")
@@ -948,7 +1047,18 @@ class LaunchResumeScreens(ScreenActions):
         if action in {"projects.page", "launch.page"}:
             return _reply_arguments(self._project_page_reply(entity_id))
 
-        if action == "launch.project":
+        if action == "projects.show":
+            return _reply_arguments(await self._project_sessions_reply(entity_id))
+
+        if action in {"projects.older", "projects.newer"}:
+            project_id, _, mark = entity_id.partition("|")
+            return _reply_arguments(
+                await self._project_sessions_reply(
+                    project_id, mark, older=action == "projects.older"
+                )
+            )
+
+        if action in {"launch.agents", "launch.project"}:
             return _reply_arguments(await self._profiles_reply(entity_id))
 
         if action in {"launch.permissions", "resume.permissions"}:

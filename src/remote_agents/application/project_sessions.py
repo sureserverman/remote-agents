@@ -6,7 +6,7 @@ session rows, buttons and keys around it.
 
 **A conversation an open session is known to hold is listed once.** The catalogues list every
 conversation of the project, the one a session is in now included, and opening that from the
-history would put a second pane on it. So those are left out before the pages are cut. A resumed
+history would put a second pane on it. So those are left out. A resumed
 session holds the one it was resumed from, for as long as its record stands: a press on it would
 be refused. A live session also holds the one its agent reported or was bound to
 (`Backend.conversation_of`). One whose agent runs no hook of ours and was launched, not resumed,
@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime
 
 from remote_agents.application.backend import Backend
 from remote_agents.application.conversations import ConversationCatalogueQuery, resume_available
@@ -67,14 +68,17 @@ class HistoryRow:
     def line(self) -> str:
         return f"{self.agent} · {self.age} · {self.described}"
 
+    @property
+    def mark(self) -> str:
+        """This row's place, for a surface that pages (`History.turned`)."""
+        return f"{self.summary.updated_at.isoformat()}|{self.summary.reference}"
+
 
 @dataclass(frozen=True, slots=True)
-class HistoryPage:
-    """One page of a project's earlier conversations, newest first across every agent."""
+class History:
+    """A project's earlier conversations, newest first across every agent."""
 
     rows: tuple[HistoryRow, ...] = ()
-    page: int = 1
-    page_count: int = 1
     unanswered: tuple[ProfileId, ...] = ()
 
     @property
@@ -94,6 +98,26 @@ class HistoryPage:
         agent did not answer for is not called empty."""
         return self.note or (None if self.rows else NO_HISTORY)
 
+    def turned(self, mark: str, *, older: bool) -> int:
+        """Where the page after the row `mark` names starts, or the page before it.
+
+        By the row and not by a page number. The agents are asked again for every page, so one
+        that answers only some of the time moves every number, and rows of the others would be
+        on no page. Raises `ValueError` for a mark that is not one.
+        """
+        at, _, reference = mark.partition("|")
+        when = datetime.fromisoformat(at)
+        place = sum(row.summary.updated_at > when for row in self.rows)
+        for index, row in enumerate(self.rows[place:], place):
+            if row.summary.updated_at != when:
+                break
+            if str(row.summary.reference) == reference:
+                place = index + older
+                break
+        if not older:
+            return max(0, place - RESUME_PAGE_SIZE)
+        return place if place < len(self.rows) else max(0, len(self.rows) - RESUME_PAGE_SIZE)
+
 
 @dataclass(frozen=True, slots=True)
 class ProjectSessions:
@@ -101,8 +125,7 @@ class ProjectSessions:
 
     project: CatalogProject
     sessions: tuple[SessionRecord, ...]
-    history: HistoryPage
-    held: Held
+    history: History
 
     @property
     def entries(self) -> tuple[SessionRecord | str | HistoryRow, ...]:
@@ -110,14 +133,11 @@ class ProjectSessions:
         return (*self.sessions, NEW_SESSION, *self.history.rows)
 
 
-async def project_sessions(
-    backend: Backend, project_id: str, *, page: int | None = 1
-) -> ProjectSessions:
+async def project_sessions(backend: Backend, project_id: str) -> ProjectSessions:
     """Read a project's screen, or raise `ProjectUnavailable`.
 
-    `page=None` is the whole history, for a surface that scrolls. Reading page after page cannot
-    give it that: each is cut from whoever answered that time, so an agent that answers only some
-    of them moves the others' rows, and some would never be listed.
+    The history is all of it, whichever part a surface shows: each page read by itself would be
+    cut from whoever answered that time.
 
     The catalogue is read again rather than taken from the surface: that read is what drops a
     project that left the registry and one whose folder is gone.
@@ -137,36 +157,22 @@ async def project_sessions(
         with_project_names(
             (record for record in records if str(record.project_id) == project_id), catalogue
         ),
-        await _history(backend, project_id, held, page),
-        held,
+        await _history(backend, project_id, held),
     )
 
 
-async def history_page(backend: Backend, view: ProjectSessions, page: int) -> HistoryPage:
-    """Another page of the history `view` opened, without the same conversations: what the
-    sessions hold is not asked again, so opening or ending one meanwhile moves no page. The
-    agents are asked again, so a new conversation does."""
-    return await _history(backend, view.project.opaque_id, view.held, page)
-
-
-async def _history(backend: Backend, project_id: str, held: Held, page: int | None) -> HistoryPage:
+async def _history(backend: Backend, project_id: str, held: Held) -> History:
     if backend.conversations is None:
-        return HistoryPage()
+        return History()
     answer = await backend.conversations.catalogue(
         ConversationCatalogueQuery(
-            page or 1,
-            RESUME_PAGE_SIZE,
-            project_id=ProjectId(project_id),
-            held=held,
-            whole=page is None,
+            1, RESUME_PAGE_SIZE, project_id=ProjectId(project_id), held=held, whole=True
         )
     )
     if answer.unavailable_reason == "project_not_available":
         raise ProjectUnavailable
-    return HistoryPage(
+    return History(
         tuple(HistoryRow(item) for item in answer.conversations if resume_available(item)),
-        answer.page,
-        answer.page_count,
         answer.unanswered,
     )
 

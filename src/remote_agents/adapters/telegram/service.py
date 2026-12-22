@@ -43,7 +43,7 @@ from remote_agents.adapters.telegram.inspection import inspect_capture
 from remote_agents.adapters.telegram.labels import _MESSAGE_EMOJI
 from remote_agents.adapters.telegram.labels import action_button_label as action_button_label
 from remote_agents.adapters.telegram.labels import unmarked as unmarked
-from remote_agents.adapters.telegram.launch_resume import LaunchResumeScreens
+from remote_agents.adapters.telegram.launch_resume import LaunchResumeScreens, ProjectListPlace
 from remote_agents.adapters.telegram.limit_reset_notifications import (
     LimitResetNotifier,
 )
@@ -513,6 +513,7 @@ class PrivateBotBoundary:
     #: about no session and so has nothing to stay on screen for.
     _pairing_message: int | None = None
     _project_views: dict[str, tuple[CatalogProject, ...]] = field(default_factory=dict)
+    _project_place: ProjectListPlace = field(default_factory=ProjectListPlace)
     _catalogue_gap_read_at: float | None = None
     """When this process last re-read the catalogue because a session named an unknown project.
 
@@ -1184,6 +1185,8 @@ class PrivateBotBoundary:
             self._message,
             self._callback,
             _project_views=self._project_views,
+            _project_place=self._project_place,
+            glyphs=self.glyphs,
             get_catalogue=lambda: self.catalogue,
             profiles=self.profiles,
             project_page_size=self.project_page_size,
