@@ -125,6 +125,69 @@ def test_nothing_is_written_through_a_symlinked_state_folder(tmp_path: Path) -> 
     assert _files(real) == before
 
 
+async def _no_console() -> bool:
+    return False
+
+
+async def _a_console() -> bool:
+    return True
+
+
+@pytest.mark.parametrize("fault", ("an old store", "no config"))
+def test_the_console_is_not_built_over_a_state_no_pane_can_start_on(
+    paths: ProductionPaths, capsys: pytest.CaptureFixture[str], fault: str
+) -> None:
+    """Every pane would print its reason and leave, and tmux closes over it within a second."""
+    if fault == "no config":
+        paths.config_path.unlink()
+    else:
+        _store_at(paths.database_path, 13)
+
+    async def _built() -> bool:
+        pytest.fail("the console was built, and its panes take the reason with them")
+
+    code = bootstrap._enter_console(
+        environment={},
+        console_exists=_no_console,
+        ensure_console=_built,
+        exec_argv=lambda program, argv: pytest.fail("attached to a console with no panes"),
+    )
+
+    assert code == 1
+    said = capsys.readouterr().err
+    assert ("0.80.0" if fault == "an old store" else "cannot read configuration") in said
+
+
+def test_a_console_already_standing_is_entered_whatever_the_state_says(
+    paths: ProductionPaths,
+) -> None:
+    """Its panes are running, and it is how the owner reaches the sessions in it."""
+    paths.config_path.unlink()
+    entered: list[str] = []
+
+    code = bootstrap._enter_console(
+        environment={},
+        console_exists=_a_console,
+        ensure_console=_a_console,
+        exec_argv=lambda program, argv: entered.append(program),
+    )
+
+    assert (code, entered) == (0, ["tmux"])
+
+
+def test_a_sound_state_builds_the_console(paths: ProductionPaths) -> None:
+    entered: list[str] = []
+
+    code = bootstrap._enter_console(
+        environment={},
+        console_exists=_no_console,
+        ensure_console=_a_console,
+        exec_argv=lambda program, argv: entered.append(program),
+    )
+
+    assert (code, entered) == (0, ["tmux"])
+
+
 @pytest.mark.parametrize("version", range(14, _HEAD))
 def test_every_store_from_the_split_on_still_migrates(paths: ProductionPaths, version: int) -> None:
     """The floor refuses what cannot be read whole, and nothing else."""

@@ -21,6 +21,7 @@ from remote_agents.adapters.agents.registry import (
     claude_status_line_hop_installed,
     default_settings_path,
     grok_hook_state,
+    hook_provider_that_replaced,
     install_agent_hooks,
     opencode_plugin_state,
     prepare_hook_downgrade,
@@ -118,6 +119,21 @@ from remote_agents.statusline import hop_from_stdin
 
 _LOG = logging.getLogger(__name__)
 _RECONCILE_INTERVAL_SECONDS = 60.0
+
+
+def _installable_provider(name: str) -> str:
+    """The name as typed, or a refusal naming the provider that replaced a retired one.
+
+    `choices` answers every other wrong name. The retired name itself is not repeated: the
+    parser prints no word the operator typed.
+    """
+    replacement = hook_provider_that_replaced(name)
+    if replacement is not None:
+        raise argparse.ArgumentTypeError(
+            f"that agent is no longer supported and `{replacement}` replaced it: "
+            f"use --provider {replacement}"
+        )
+    return name
 
 
 def main(
@@ -228,7 +244,7 @@ def main(
     upgrade_parser.add_argument("--check", action="store_true")
     install_hooks_parser = subcommands.add_parser("install-agent-hooks")
     install_hooks_parser.add_argument(
-        "--provider", choices=HOOK_COMMAND_PROVIDERS, default="claude"
+        "--provider", type=_installable_provider, choices=HOOK_COMMAND_PROVIDERS, default="claude"
     )
     install_hooks_parser.add_argument("--settings", type=Path)
     install_hooks_parser.add_argument("--activity-dir", type=Path)
@@ -553,6 +569,7 @@ def _serve(arguments, serve_runner) -> int:
 def _enter_console(
     *,
     environment: Mapping[str, str] | None = None,
+    console_exists: Callable[[], Awaitable[bool]] | None = None,
     ensure_console: Callable[[], Awaitable[bool]] | None = None,
     show_projects: Callable[[], Awaitable[None]] | None = None,
     show_projects_timeout: float = 5.0,
@@ -581,6 +598,11 @@ def _enter_console(
     at its own start. A move that fails is logged and the attach still happens: a cosmetic
     step never stands between the owner and the console. When `ensure_console` is injected
     and `show_projects` is not, nothing is moved, so a caller's stub never reaches real tmux.
+
+    **No console is built over a state no pane can start on.** Each pane would print its reason
+    and exit, and the console would close over all of them within a second, with exit status 0.
+    So the check every pane makes is made here first, where the owner can read the answer. Not
+    for a console already standing: its panes run, and it is the way to the sessions in it.
     """
     from remote_agents.adapters.tmux.codec import console_attach_argv
     from remote_agents.adapters.tui.attach import HostingMode, hosting_mode
@@ -607,8 +629,15 @@ def _enter_console(
     if ensure_console is None:
         composer = _console_composer()
         ensure_console = composer.ensure
+        console_exists = composer.exists
         if show_projects is None:
             show_projects = composer.show_projects
+    if (
+        console_exists is not None
+        and not asyncio.run(console_exists())
+        and _state_for_a_surface(None, "the console") is None
+    ):
+        return 1
     if not asyncio.run(ensure_console()):
         print(
             "The console could not be prepared. Check tmux on this host, or run: "
@@ -676,6 +705,28 @@ def _console_close() -> int:
     return 1
 
 
+def _state_for_a_surface(config_path: Path | None, label: str):
+    """The configuration and paths a surface runs on, or None with the reason printed."""
+    paths = ProductionPaths.for_home(Path.home())
+    try:
+        config = _private_state_config(config_path or paths.config_path, paths)
+    except ConfigError as error:
+        print(error, file=sys.stderr)
+        return None
+    wants_unit_directory = _supervisor_for_host().kind is SupervisorKind.SYSTEMD
+    paths.ensure_directories(include_unit_directory=wants_unit_directory)
+    try:
+        # Migrates when it must, and is closed again: a surface leases its own connection.
+        _open_domain_store(paths, include_unit_directory=wants_unit_directory).close()
+    except (TimeoutError, StoreBelowFloorError) as error:
+        # The panes start together, so a stuck set-up holder or a store from before the floor
+        # stops each one: one sentence naming the cause, not a traceback per pane (v0.70.1
+        # release review).
+        print(f"{label.capitalize()} could not start: {error}", file=sys.stderr)
+        return None
+    return config, paths
+
+
 def _run_surface(
     config_path: Path | None,
     runner: Callable[[TuiContext], AttachRequest | None],
@@ -705,22 +756,10 @@ def _run_surface(
     """
     from remote_agents.adapters.tui.attach import attach_to
 
-    paths = ProductionPaths.for_home(Path.home())
-    try:
-        config = _private_state_config(config_path or paths.config_path, paths)
-    except ConfigError as error:
-        print(error, file=sys.stderr)
+    ready = _state_for_a_surface(config_path, label)
+    if ready is None:
         return 1
-    wants_unit_directory = _supervisor_for_host().kind is SupervisorKind.SYSTEMD
-    paths.ensure_directories(include_unit_directory=wants_unit_directory)
-    try:
-        _open_domain_store(paths, include_unit_directory=wants_unit_directory).close()
-    except (TimeoutError, StoreBelowFloorError) as error:
-        # The panes start together, so a stuck set-up holder or a store from before the floor
-        # stops each one: one sentence naming the cause, not a traceback per pane (v0.70.1
-        # release review).
-        print(f"{label.capitalize()} could not start: {error}", file=sys.stderr)
-        return 1
+    config, paths = ready
     connection = leased_connection(config.database_path)
     request = None
     try:

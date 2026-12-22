@@ -224,16 +224,37 @@ def test_only_the_real_grok_install_touches_the_legacy_file(
     assert path.read_bytes() == content
 
 
-@pytest.mark.parametrize("command", ["install-agent-hooks", "agent-event"])
+@pytest.mark.parametrize("spelled", (["--provider", "cursor"], ["--provider=cursor"]))
 def test_the_legacy_provider_is_refused_naming_grok(
-    home: Path, capsys: pytest.CaptureFixture[str], command: str
+    spelled: list[str], home: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with pytest.raises(SystemExit) as refused:
-        main([command, "--provider", "cursor"])
+    """Told what to run instead: a list of names with `grok` in it does not say which one."""
+    with pytest.raises(SystemExit) as stopped:
+        main(["install-agent-hooks", *spelled])
 
-    assert refused.value.code == 2
-    assert "grok" in capsys.readouterr().err
+    assert stopped.value.code == 2
+    said = capsys.readouterr().err
+    assert "`grok` replaced it: use --provider grok" in said
+    assert not (home / ".grok" / "hooks" / "remote-agents.json").exists()
     assert not (home / ".cursor" / "hooks.json").exists()
+
+
+def test_the_legacy_provider_records_nothing(home: Path) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        main(["agent-event", "--provider", "cursor"])
+
+    assert stopped.value.code == 2
+
+
+def test_a_name_that_was_never_a_provider_is_not_told_that_grok_replaced_it(
+    home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        main(["install-agent-hooks", "--provider", "some-other"])
+
+    said = capsys.readouterr().err
+    assert "replaced" not in said and "some-other" not in said
+    assert "choose from claude, codex, opencode, grok" in said
 
 
 def test_every_pin_of_the_closed_hook_provider_set_agrees() -> None:

@@ -1464,6 +1464,14 @@ def remove_agent_hooks(settings_path: Path, *, provider: str = "claude") -> Hook
     return _remove_hooks(settings_path, _provider(provider))
 
 
+def hook_provider_that_replaced(name: str) -> str | None:
+    """The provider whose installer took over the retired `name`, or None for any other name."""
+    for provider in _PROVIDERS.values():
+        if any(name == file.name for file in provider.retired_files):
+            return provider.name
+    return None
+
+
 def remove_retired_hook_files(home: Path, *, provider: str) -> str:
     """Take our entry out of each file `provider` no longer installs into, and say what changed.
 

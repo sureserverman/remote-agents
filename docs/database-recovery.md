@@ -91,7 +91,7 @@ This host keeps two databases side by side in `~/.local/state/remote-agents/`:
 
 Until 0.42.0 both lived in `sessions.sqlite3`. A store last opened by a version that old is refused
 before anything is written, because this version would drop the bot's rows in it. The service (in
-its journal), `tui`, each console pane and `doctor --history` say so in one sentence and exit:
+its journal), `remote-agents`, `tui` and `doctor --history` say so in one sentence and exit:
 
 ```
 The service could not start: the session store was last opened by a version before 0.42.0 and this

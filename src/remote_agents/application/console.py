@@ -494,6 +494,14 @@ class ConsoleComposer:
                 else:
                     _LOG.info("unbound the retired console key %s (%s)", key, table.value)
 
+    async def exists(self) -> bool:
+        """Whether a console is standing now. A read that fails is no: `ensure` then says why."""
+        try:
+            return await self._console.console_exists()
+        except Exception:
+            _LOG.exception("could not read whether the console exists")
+            return False
+
     async def ensure(self) -> bool:
         """Make the console exist, with its panes and its keys; say whether it is usable.
 
