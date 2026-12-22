@@ -208,11 +208,11 @@ _POSITIONS = (
     # the baseline is a picture of the screen rather than of five rows saying "unavailable".
     "SETTINGS",
     "PERMISSIONS",
-    "PROJECT_CHOOSER",
+    "PROJECT_SESSIONS",
     "PROFILES",
     # Between the agent and its launch, only on contention (BL-116).
     "MODE",
-    # A project's schedules and the making of one (DEC-114), both reached from its chooser.
+    # A project's schedules and the making of one (DEC-114), both reached from its sessions.
     "SCHEDULE",
     "SCHEDULES",
     "AREAS",
@@ -851,18 +851,18 @@ async def _drive(app: RemoteAgentsTui, pilot, step: str) -> asyncio.Task[None] |
             await pilot.pause()
         return None
     if step in {"SCHEDULE", "SCHEDULES"}:
-        # Through the chooser's own rows, as the launch flow is reached above.
+        # Through the project screen's own rows, as the launch flow is reached above.
         await app.screen.choose("opaque-existing")
         await pilot.pause()
         await app.screen.choose("schedule" if step == "SCHEDULE" else "schedules")
         await pilot.pause()
         return None
-    if step in {"PROJECT_CHOOSER", "PROFILES", "MODE"}:
+    if step in {"PROJECT_SESSIONS", "PROFILES", "MODE"}:
         # Through the screens' own handlers, so the baseline captures what the navigation
         # actually builds rather than a screen assembled directly by the test.
         await app.screen.choose("opaque-existing")
         await pilot.pause()
-        if step == "PROJECT_CHOOSER":
+        if step == "PROJECT_SESSIONS":
             return None
         await app.screen.choose("launch")
         await pilot.pause()

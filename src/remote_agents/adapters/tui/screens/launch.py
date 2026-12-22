@@ -522,18 +522,17 @@ class ProfilesScreen(ChoiceScreen):
     def crumb(self) -> str:
         """The project this wizard is launching into — unless the trail already names it.
 
-        The chooser now stands between the project list and this screen, and its crumb is
-        the project; repeating it here would make the trail say the same thing twice in a
+        The project's sessions stand between the project list and this screen, and their crumb
+        is the project; repeating it here would make the trail say the same thing twice in a
         row, which is the exact defect the label step's crumb was once removed for. So this
         yields the project only when nothing beneath it already did — which today means the
-        legacy path where this screen is pushed without a chooser (tests, and any future
-        direct entry).
+        path where this screen is pushed without them (tests, and any future direct entry).
         """
-        from remote_agents.adapters.tui.screens.dashboard import ProjectChooserScreen
+        from remote_agents.adapters.tui.screens.project_sessions import ProjectSessionsScreen
 
         stack = self.app.screen_stack
         index = stack.index(self) if self in stack else -1
-        if index >= 1 and isinstance(stack[index - 1], ProjectChooserScreen):
+        if index >= 1 and isinstance(stack[index - 1], ProjectSessionsScreen):
             return ""
         project = self.tui.selection.project
         return f"{project.area}/{project.name}" if project is not None else "Agent"

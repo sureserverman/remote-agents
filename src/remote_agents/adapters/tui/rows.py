@@ -34,6 +34,7 @@ from datetime import UTC, datetime, timedelta
 from rich.cells import cell_len
 from textual.content import Content
 
+from remote_agents.application.project_sessions import HistoryRow
 from remote_agents.application.session_views import (
     FIXED_LIMIT_WINDOWS,
     SUMMARY_SHORTEST_NAME,
@@ -304,6 +305,27 @@ def session_contents(
             displayed=index == displayed,
         )
         for index, parts in enumerate(rows)
+    ]
+
+
+def history_contents(rows: Sequence[HistoryRow], width: int | None) -> list[Content]:
+    """A project's earlier conversations as `agent  age  description`, the first two columns
+    aligned across the rows and the description cut to what is left."""
+    if not rows:
+        return []
+    agent_width = max(len(row.agent) for row in rows)
+    age_width = max(len(row.age) for row in rows)
+    return [
+        columns(
+            [
+                (text(row.agent), agent_width),
+                (text(row.age, MUTED), age_width),
+                (text(row.described, None if row.summary.description else MUTED), None),
+            ],
+            width,
+            flexible=2,
+        )
+        for row in rows
     ]
 
 

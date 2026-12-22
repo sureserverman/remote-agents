@@ -284,10 +284,10 @@ async def test_choosing_a_project_row_is_unaffected_by_the_feed_branch() -> None
         await pilot.pause()
         await app.screen.choose("opaque-existing")
         await pilot.pause()
-        # PROJECT_CHOOSER, not PROFILES: on this surface a project row asks "launch new or
+        # PROJECT_SESSIONS, not PROFILES: on this surface a project row asks "launch new or
         # reopen saved" first (DEC-033). The point of the assertion is that it still gets
         # somewhere, not which somewhere.
-        assert app.screen.position == "PROJECT_CHOOSER", "a project row must still route"
+        assert app.screen.position == "PROJECT_SESSIONS", "a project row must still route"
 
 
 # --- the limits pane ----------------------------------------------------------------------

@@ -42,8 +42,8 @@ from remote_agents.adapters.tui.screens import (
     NameScreen,
     PermissionsScreen,
     ProfilesScreen,
-    ProjectChooserScreen,
     ProjectReviewScreen,
+    ProjectSessionsScreen,
     ProjectsPaneScreen,
     QueueReplaceScreen,
     RenameScreen,
@@ -199,7 +199,7 @@ def _one_field_form() -> PendingForm:
 _DIRECT: dict[type[Screen], Callable[[], Screen]] = {
     ProfilesScreen: ProfilesScreen,
     LaunchModeScreen: LaunchModeScreen,
-    ProjectChooserScreen: lambda: ProjectChooserScreen(_PROJECT),
+    ProjectSessionsScreen: lambda: ProjectSessionsScreen(_PROJECT),
     ScheduleScreen: lambda: ScheduleScreen(_PROJECT, "claude"),
     SchedulesScreen: lambda: SchedulesScreen(_PROJECT),
     AreasScreen: AreasScreen,
@@ -338,7 +338,7 @@ async def test_the_error_path_back_row_goes_back_from_any_screen_it_lands_on() -
         depth_after = len(app.screen_stack)
         position_after = app.screen.position
 
-    assert position_before == "PROJECT_CHOOSER"
+    assert position_before == "PROJECT_SESSIONS"
     assert depth_after == depth_before - 1, (
         f"choosing the error-path Back row did not pop the screen: {position_after}"
     )

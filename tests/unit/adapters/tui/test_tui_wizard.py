@@ -366,7 +366,7 @@ async def test_back_from_the_agent_list_returns_to_the_project_choice_without_la
         await pilot.pause()
         step = position(app)
 
-    assert step == "PROJECT_CHOOSER", f"back from the agent list landed on {step}"
+    assert step == "PROJECT_SESSIONS", f"back from the agent list landed on {step}"
     assert launcher.commands == [], "walking back out of the flow launched something"
 
 
@@ -540,7 +540,7 @@ async def test_the_keyboard_can_drive_a_launch_without_touching_a_private_method
         # The keyboard rests on the rows since the redesign, so one enter chooses the project.
         await pilot.press("enter")
         await pilot.pause()
-        # The chooser sits between the project and the agents now; its cursor rests on
+        # The project's sessions sit between the project and the agents; the cursor rests on
         # Launch, so one more enter walks through it.
         assert _keys(app)[:1] == ["launch"]
         await pilot.press("enter")
@@ -581,7 +581,7 @@ async def test_every_choice_list_hands_the_keyboard_to_the_list() -> None:
 
         await pilot.press("enter")
         await pilot.pause()
-        assert app.screen.query_one("#choices").has_focus, "the chooser takes the keyboard"
+        assert app.screen.query_one("#choices").has_focus, "the project's sessions take the keyboard"
 
         await pilot.press("enter")
         await pilot.pause()
@@ -596,7 +596,7 @@ async def test_every_choice_list_hands_the_keyboard_to_the_list() -> None:
 
         await pilot.press("enter")
         await pilot.pause()
-        assert position(app) == "PROJECT_CHOOSER", (
+        assert position(app) == "PROJECT_SESSIONS", (
             "the agent list rests on Back, so an enter here is the way out of the flow"
         )
         assert app.screen.query_one("#choices").has_focus
@@ -746,7 +746,7 @@ async def test_returning_to_the_project_list_clears_the_filter_and_rests_on_the_
         await _choose(app, pilot, "launch")
         assert _rows(app) == ["claude", "grok  (unavailable: executable_missing)", "Back"]
 
-        # Two positions between the rows and home now: the agent list and the chooser.
+        # Two positions between the rows and home now: the agent list and the project's sessions.
         await app.action_back()
         await pilot.pause()
         await app.action_back()

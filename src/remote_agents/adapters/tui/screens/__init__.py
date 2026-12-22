@@ -25,7 +25,6 @@ from remote_agents.adapters.tui.screens.confirm import (
 from remote_agents.adapters.tui.screens.dashboard import (
     DashboardScreen,
     LimitsPaneScreen,
-    ProjectChooserScreen,
     ProjectsPaneScreen,
 )
 from remote_agents.adapters.tui.screens.feed import FeedScreen
@@ -37,6 +36,7 @@ from remote_agents.adapters.tui.screens.project import (
     NameScreen,
     ProjectReviewScreen,
 )
+from remote_agents.adapters.tui.screens.project_sessions import ProjectSessionsScreen
 from remote_agents.adapters.tui.screens.resume import (
     ResumeConversationsScreen,
     ResumeProfilesScreen,
@@ -74,7 +74,7 @@ ALL_SCREENS = (
     # not a step on the way anywhere.
     SettingsScreen,
     PermissionsScreen,
-    ProjectChooserScreen,
+    ProjectSessionsScreen,
     ProfilesScreen,
     # Between the agent and its launch, only when another session works in the project.
     LaunchModeScreen,
@@ -90,7 +90,7 @@ ALL_SCREENS = (
     ResumeProjectsScreen,
     ResumeProfilesScreen,
     ResumeConversationsScreen,
-    # A project's schedules, and the making of one: reached from its chooser (DEC-114).
+    # A project's schedules, and the making of one: reached from its screen (DEC-114).
     ScheduleScreen,
     SchedulesScreen,
     ForceConfirmModal,
@@ -109,8 +109,8 @@ __all__ = [
     "OpeningAction",
     "LaunchModeScreen",
     "ProfilesScreen",
-    "ProjectChooserScreen",
     "ProjectReviewScreen",
+    "ProjectSessionsScreen",
     "ProjectsPaneScreen",
     "RenameScreen",
     "ResumeConversationsScreen",

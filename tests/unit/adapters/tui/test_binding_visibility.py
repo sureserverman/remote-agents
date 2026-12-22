@@ -190,8 +190,8 @@ def _arrangements():
         NameScreen,
         PermissionsScreen,
         ProfilesScreen,
-        ProjectChooserScreen,
         ProjectReviewScreen,
+        ProjectSessionsScreen,
         ProjectsPaneScreen,
         QueueReplaceScreen,
         RenameScreen,
@@ -223,7 +223,7 @@ def _arrangements():
         DashboardScreen: None,  # the resting position, already on the stack
         ProfilesScreen: ProfilesScreen,
         LaunchModeScreen: LaunchModeScreen,
-        ProjectChooserScreen: lambda: ProjectChooserScreen(_PROJECT),
+        ProjectSessionsScreen: lambda: ProjectSessionsScreen(_PROJECT),
         ScheduleScreen: lambda: ScheduleScreen(_PROJECT, "claude"),
         SchedulesScreen: lambda: SchedulesScreen(_PROJECT),
         AreasScreen: AreasScreen,

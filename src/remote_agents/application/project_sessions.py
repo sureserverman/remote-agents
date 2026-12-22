@@ -56,9 +56,16 @@ class HistoryRow:
         return launch_token(str(self.summary.profile_id))
 
     @property
+    def age(self) -> str:
+        return age_short(self.summary.updated_at)
+
+    @property
+    def described(self) -> str:
+        return self.summary.description or "(no description)"
+
+    @property
     def line(self) -> str:
-        described = self.summary.description or "(no description)"
-        return f"{self.agent} · {age_short(self.summary.updated_at)} · {described}"
+        return f"{self.agent} · {self.age} · {self.described}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +87,12 @@ class HistoryPage:
         return (
             f"{', '.join(others)} and {last} did not answer" if others else f"{last} did not answer"
         )
+
+    @property
+    def footnote(self) -> str | None:
+        """The one line under the rows: who is missing, else that there are none. A history an
+        agent did not answer for is not called empty."""
+        return self.note or (None if self.rows else NO_HISTORY)
 
 
 @dataclass(frozen=True, slots=True)

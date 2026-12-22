@@ -165,7 +165,7 @@ def test_the_existing_bindings_keep_their_behavior() -> None:
 
 @pytest.mark.parametrize(
     "step_setup",
-    ["projects", "chooser", "profiles", "areas"],
+    ["projects", "project", "profiles", "areas"],
 )
 async def test_the_sessions_flow_opens_from_any_wizard_step(step_setup: str) -> None:
     """Ctrl+S reaches the sessions list from every position the launch wizard has.
@@ -174,8 +174,8 @@ async def test_the_sessions_flow_opens_from_any_wizard_step(step_setup: str) -> 
     green throughout.** `"profiles"` walked one `choose` and stopped — which reached the agent
     list when it was written, and stopped doing so the day the Launch-or-Resume chooser was
     inserted between them (DEC-033). `"review"` walked a second `choose("claude")` on top,
-    which is not a row the chooser offers, so it did nothing at all: both cases sat on
-    `PROJECT_CHOOSER`, testing it twice under two wrong names while the agent list — the
+    which is not a row that position offers, so it did nothing at all: both cases sat on
+    `PROJECT_SESSIONS`, testing it twice under two wrong names while the agent list — the
     position with the most bindings of the three — went untested.
 
     Neither was caused by removing the review position; the collapse predates it, and removing
@@ -188,13 +188,13 @@ async def test_the_sessions_flow_opens_from_any_wizard_step(step_setup: str) -> 
     app = RemoteAgentsTui(_context(launcher))
     expected = {
         "projects": "DASHBOARD",
-        "chooser": "PROJECT_CHOOSER",
+        "project": "PROJECT_SESSIONS",
         "profiles": "PROFILES",
         "areas": "AREAS",
     }[step_setup]
 
     async with app.run_test() as pilot:
-        if step_setup in {"chooser", "profiles"}:
+        if step_setup in {"project", "profiles"}:
             await app.screen.choose("opaque-existing")
             await pilot.pause()
         if step_setup == "profiles":
