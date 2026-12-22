@@ -383,7 +383,8 @@ class HookLicence:
 
     source: ActivitySource
     """How this provider's activity is observed: by its hook alone, or by its hook plus a pane
-    title watch for asks the hook cannot see (`ActivitySource.HYBRID`, Codex's, DEC-063)."""
+    title watch for asks an older build's hook did not report (`ActivitySource.HYBRID`, Codex's,
+    DEC-063)."""
 
     reports: frozenset[ActivityKind]
     """The activity kinds this hook reports without inference.
@@ -425,7 +426,7 @@ class HookLicence:
     foreign: Callable[[Mapping[str, object]], bool] | None = None
     """A predicate naming a payload another agent sent through this provider's hook format, or
     None for none. Such a payload starts, ends and records nothing: it is dropped before the
-    turn marker is touched. Claude's alone: Grok Build runs the Claude-format hooks too.
+    turn marker is touched. Claude's and Codex's: Grok Build runs both formats' hooks too.
     """
 
     once_per_turn_field: str | None = None
@@ -552,17 +553,17 @@ class RuntimeContext:
     home: Path
     environment: Mapping[str, str]
     version: str | None
-    activity_directory: Path | None = None
-    """Where the provider's conversation marks are written, when the host keeps them.
-
-    A control that addresses a conversation reads the mark the agent's own plugin left, so it
-    asks the same question of the same record the launch did.
-    """
     """The probed CLI version, or None when nothing could be probed.
 
     A generation decides what it has: OpenCode 2 owns a server, answers asks through it and
     pairs this host; OpenCode 1 does none of the three, and a version nobody has measured
     answers the same way rather than guessing at the newer behaviour.
+    """
+    activity_directory: Path | None = None
+    """Where the provider's conversation marks are written, when the host keeps them.
+
+    A control that addresses a conversation reads the mark the agent's own plugin left, so it
+    asks the same question of the same record the launch did.
     """
 
 
@@ -725,7 +726,7 @@ class ProviderDescriptor:
     prompt with no question on it. DEC-009 — the absence is declared by the vertical, never
     inferred from a missing entry somewhere else.
 
-    Typed, unlike its neighbours, because it carries no adapter: a `TrustDialog` is five
+    Typed, unlike its neighbours, because it carries no adapter: a `TrustDialog` is only
     strings, so naming it here pulls nothing into the ports layer that was not already here.
     """
 
@@ -793,8 +794,9 @@ class ProviderDescriptor:
     action_required_title: Pattern[str] | None = None
     """The pane title the agent draws while an approval waits, or None for one that draws none.
 
-    Codex's alone (BL-034, DEC-063): its hooks see no native local approval, so the title watcher
-    infers the ask from this title. Matched from the start of the title. Terminal metadata, not
+    Codex's alone (BL-034, DEC-063): before codex-cli 0.154 its hooks reported no local approval,
+    so the title watcher infers the ask from this title; a hook's own report outranks it. Matched
+    from the start of the title. Terminal metadata, not
     an upstream contract: a later release that drops it yields no inferred activity (BL-131)."""
 
     screen_check: ScreenCheck | None = None
@@ -806,7 +808,8 @@ class ProviderDescriptor:
 
     limits_source: LimitsSourceSpec | None = None
     """The switch that decides whether, or from where, this provider's account limits are
-    read, or None for a provider that has none (Codex's are read from the pane)."""
+    read, or None for a provider that has none (Codex's are always read, from its app server or
+    its rollouts)."""
 
     remote_control_default: RemoteControlDefaultSpec | None = None
     """The stored Remote Control default this provider's settings file keeps, or None for a
@@ -826,10 +829,11 @@ class ProviderDescriptor:
 
     The F-key console binds function keys as tmux **root** bindings on its socket, and a root
     binding takes that key from every pane on that server — including a pane whose agent had
-    already bound it. OpenCode binds `F2` (`model_cycle_recent`), so it reserves that one key and
-    the forwarding script hands `F2` to its panes rather than keeping it; the other three bind
-    no function key and declare the empty set. The console learns this here and nowhere else
-    (DEC-070): the provider that took the key is the one that knows it took it.
+    already bound it. OpenCode (`model_cycle_recent`) and Grok Build bind `F2`, so each reserves
+    that one key: plain `F2` opens Settings, and the prefix followed by `F2` reaches their panes
+    (DEC-178). The other two bind no function key and declare the empty set. The console learns
+    this here and nowhere else (DEC-070): the provider that took the key is the one that knows
+    it took it.
 
     **tmux's spelling, not Textual's.** `F1`…`F12`, capital `F`, because these values are
     handed to `tmux bind-key` and `send-keys`. The TUI writes the same keys `f1`…`f12`, and the
@@ -844,7 +848,7 @@ class ProviderDescriptor:
     two spellings of one answer; the argument is written out in full, with what it costs, in
     `tests/architecture/test_descriptor_fields_are_pinned.py`.
 
-    A `frozenset[str]` pulls nothing into the ports layer, exactly as `TrustDialog`'s five
+    A `frozenset[str]` pulls nothing into the ports layer, exactly as `TrustDialog`'s
     strings do, so it is typed rather than loose like its capability neighbours.
     """
 
@@ -865,7 +869,7 @@ def capability_fields() -> tuple[str, ...]:
     The predicate is structural rather than a list of names to keep updated: a capability
     is a field whose default is `None`, because DEC-061 is what makes it one — absence is a
     *declared* answer a frontend reads with `is None`, so a field with no such absence to
-    declare is identity (`profile_id`, `glyph`), required and always present.
+    declare is identity (`profile_id`, `glyph`, `name`), required and always present.
 
     It lives here, beside the dataclass, because it is a statement about this record and not
     about any one caller's use of it. Two test modules gate the provider-contract kit on

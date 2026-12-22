@@ -92,7 +92,7 @@ def test_the_reservation_is_not_a_capability_anywhere_in_the_kit() -> None:
 
 
 def test_the_provider_that_binds_a_function_key_is_the_one_that_declares_it() -> None:
-    """The measurement, pinned: `opencode` reserves `F2` and the other three reserve nothing."""
+    """The measurement, pinned: each measured provider reserves what it was read to bind."""
     declared = {
         str(descriptor.profile_id): descriptor.reserved_keys
         for descriptor in provider_descriptors()

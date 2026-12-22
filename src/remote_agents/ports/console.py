@@ -98,9 +98,8 @@ class ConsoleBindingAction(Enum):
     FORWARD_FUNCTION_KEY = "forward_function_key"
     """Deliver one function key to whichever pane should have it, decided at press time.
 
-    The console's general forwarding action (`SHOW_SETTINGS` keeps its reservation branch for
-    one key): a root key with three destinations, chosen from the marks on the pane the owner
-    is actually in:
+    The console's general forwarding action: a root key with three destinations, chosen from
+    the marks on the pane the owner is actually in:
 
     * one of the console's own panes — the surface running there owns the key;
     * an agent whose provider declares the key in `reserved_keys` — the agent binds it already,
@@ -143,8 +142,8 @@ class ConsoleBindingAction(Enum):
     the projects surface, which is brought home first when an agent holds the left slot, and
     that pane is selected so the owner's next key reaches the screen that just opened.
 
-    It keeps the forward's reservation branch: an agent whose provider declares the key
-    (OpenCode, `F2`, DEC-070) still receives it when its own pane is the active one.
+    An agent that binds the key itself (`F2`: OpenCode, Grok Build) gets it through the prefix
+    instead, as `PROVIDER_KEY` (DEC-178).
     """
 
     TOGGLE_PANES = "toggle_panes"

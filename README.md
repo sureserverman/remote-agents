@@ -1109,7 +1109,7 @@ already exists.
 
 ## Curated profiles and recovery
 
-This host enables only five fixed interactive profiles. Their installed versions are
+This host enables only four fixed interactive profiles. Their installed versions are
 operator-managed and reported for diagnosis, not used as a launch gate. Check the current
 machine's non-secret profile record with:
 

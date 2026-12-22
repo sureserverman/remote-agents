@@ -426,7 +426,7 @@ class CodexApprovalWatcher:
         # The `HYBRID` profiles and the approval title each declares, from each vertical through
         # composition: this module names no provider and spells no title (BL-050, BL-131).
         # Required, because an empty default would watch nothing and fail silent on exactly the
-        # asks the hook cannot see.
+        # asks an older build's hook does not report.
         self._watched_profiles = MappingProxyType(dict(watched_profiles))
         self._title_timeout = _TITLE_TIMEOUT_SECONDS
         self._now = now

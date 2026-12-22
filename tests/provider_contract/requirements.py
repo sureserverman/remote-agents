@@ -99,14 +99,17 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "program": (UNSUPPORTED, "read by its id alone; the registry declares None"),
     },
     "opencode": {
-        "runtime": (SUPPORTED, "a per-session server, its asks, and host pairing on v2"),
+        "runtime": (
+            SUPPORTED,
+            "the shared service or a private server, its asks, and host pairing on v2",
+        ),
         "permission_presets": (UNSUPPORTED, "no curated permission preset mapping"),
         "sessions": (SUPPORTED, "opencode.db catalogue via the CLI runner"),
         "usage": (SUPPORTED, "opencode.db message-token accounting"),
         "hooks": (SUPPORTED, "opencode.json plugin entry plus a generated plugin (flagged)"),
         "remote_control": (
             UNSUPPORTED,
-            "opencode has no remote control; the registry declares None",
+            "no relay toggle: v2 is reached by pairing this host, declared in `runtime`",
         ),
         "activity": (
             SUPPORTED,
@@ -126,7 +129,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             "a plain-text request naming the executing-plans skill (staged-planning DEC-SP-039)",
         ),
         "thread_permissions": (UNSUPPORTED, "no permission presets; the registry declares None"),
-        "daemon": (UNSUPPORTED, "turns run in the pane; the registry declares None"),
+        "daemon": (UNSUPPORTED, "v2's turns run on its server, declared in `runtime`"),
         "confirm_resume": (UNSUPPORTED, "resumes its catalogued id; the registry declares None"),
         "action_required_title": (UNSUPPORTED, "its hooks see every ask; draws no approval title"),
         "screen_check": (SUPPORTED, "reaches its composer with no login; 1.19.3, 2026-12-06"),
@@ -141,7 +144,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),
         "permission_presets": (UNSUPPORTED, "no curated permission preset mapping"),
         "sessions": (SUPPORTED, "constant catalogue; workspace-blind by design"),
-        "usage": (SUPPORTED, "constant-empty answer: publishes nothing, honestly (DEC-061)"),
+        "usage": (SUPPORTED, "no session figures (DEC-061); the account behind its limits switch"),
         "hooks": (
             SUPPORTED,
             "Grok Build's user-level hook files (grok), measured on 2.0.13, 2026-12-07",
@@ -164,7 +167,10 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             SUPPORTED,
             "Grok's own session record, measured on 2.0.13, 2026-12-08 (Task 4.2)",
         ),
-        "action_required_title": (UNSUPPORTED, "its hooks see every ask; draws no approval title"),
+        "action_required_title": (
+            UNSUPPORTED,
+            "no approval title measured, and its hooks report no ask",
+        ),
         "screen_check": (
             SUPPORTED,
             "opens signed out in a throwaway home, measured on 2.0.15, 2026-12-20 (BL-155)",

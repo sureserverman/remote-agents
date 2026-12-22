@@ -17,8 +17,7 @@ local operator action.
 failing (DEC-016). The owner answers from the bot, which is where the pane is *not* visible;
 the local surface shows the word and hands over the dialog itself, because the console has the
 agent's pane on screen (DEC-047). Saying *yes* is confined to the agents whose dialog this
-project can read — `claude` and the declared Codex folder dialog — and is a keypress into that
-exact dialog. A new or unrecognised dialog holds rather than receiving guessed keys. Saying
+project can read — Claude's, Codex's and Grok Build's — and is a keypress into that exact dialog. A new or unrecognised dialog holds rather than receiving guessed keys. Saying
 *no* is available for every agent, because it ends a session that never started. It takes
 effect without a confirmation step (DEC-078) — not uniquely, since Stop and close and Clean up
 are unconfirmed too (DEC-018), but it is the only ending offered from a state whose stop policy
@@ -26,10 +25,10 @@ otherwise carries force alone.
 
 | Profile | Fixed launch argv | Availability/auth/trust | Resume catalogue / selection | Readiness evidence | Fixed graceful exit |
 | --- | --- | --- | --- | --- | --- |
-| `claude` | `claude`, or `claude --remote-control ra-<uuid>` when the stored Remote Control default reads *on* | executable must be present; local auth/trust stays local | documented UUID filenames/project directories plus a bounded generated title or stored resume description; enabled when the catalogue is available | `Claude Code`; a workspace-trust dialog answers the launch as `untrusted` | `/exit`, Enter |
-| `codex` | `codex` plus the selected curated permission flags below | executable must be present; local auth/trust stays local | feature-probed app-server `thread/list` with a bounded provider title or preview when supplied | `/exit` command selection and submit | `/exit`, Enter, Enter |
-| `opencode` | v2: `opencode --session <id>` on OpenCode's shared service, or `opencode --server http://127.0.0.1:<port> --session <id>` on a private server when that service is turned off; v1: `opencode` | executable must be present; local auth/trust stays local | bounded `session list --format json` in the registered project and worktree directories | `Ask anything...` interactive UI | Ctrl-C |
-| `cursor-agent` | `cursor-agent` | executable must be present; local auth/trust stays local | disabled: `ls` is interactive and has no structured safe identifier catalogue. Grok Build's `sessions list` has no `--json` either, so no picker is offered. After a lost tmux server, a Grok session reopens with `--resume <uuid>` only when the alias runs Grok and Grok's `~/.grok/agent-host/sessions/<uuid>/meta.json` names exactly one folder, absolute, and it is the session's folder (the alias is the file a launch runs, `~/.local/bin` first) | `Grok Build`; a folder-trust dialog answers the launch as `untrusted` | Ctrl-D, Ctrl-D |
+| `claude` | `claude`, or `claude --remote-control ra-<uuid>` when the stored Remote Control default reads *on* | executable must be present; sign-in stays local; asks `Is this a project you created or one you trust?`, answered yes on the row `Yes, I trust this folder` | documented UUID filenames/project directories plus a bounded generated title or stored resume description; enabled when the catalogue is available | `Claude Code` on the screen | `/exit`, Enter |
+| `codex` | `codex`, with no added argument; a permission preset is applied after launch | executable must be present; sign-in stays local; asks `Trust this folder?`, answered yes on the row `Trust and continue` | feature-probed app-server `thread/list` with a bounded provider title or preview when supplied | `Codex` on the screen | `/exit`, Enter, Enter |
+| `opencode` | v1: `opencode`; v2: `opencode --session <id>` on OpenCode's shared service, or `opencode --server http://127.0.0.1:<port> --session <id>` on a private server when that service is turned off | executable must be present; sign-in stays local; raises no folder-trust dialog | bounded `session list --format json` in the registered project and worktree directories | `Ask anything` on the screen | Ctrl-C |
+| `cursor-agent` | `cursor-agent` | executable must be present; sign-in stays local; asks `Do you trust the contents of this directory?`, answered yes with the key `y` | disabled: `ls` is interactive and has no structured safe identifier catalogue. Grok Build's `sessions list` has no `--json` either, so no picker is offered. After a lost tmux server, a Grok session reopens with `--resume <uuid>` only when the alias runs Grok and Grok's `~/.grok/agent-host/sessions/<uuid>/meta.json` names exactly one folder, absolute, and it is the session's folder (the alias is the file a launch runs, `~/.local/bin` first) | `Grok Build` on the screen | Ctrl-D, Ctrl-D |
 
 ### Cursor to Grok Build qualification, December 7, 2026
 

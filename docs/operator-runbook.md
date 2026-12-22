@@ -2265,10 +2265,9 @@ Four facts that are easy to get wrong when a key appears not to work:
 - **The console takes these keys from every pane on its server.** A root binding is not
   scoped to our own panes; it is taken before any pane sees it, and then delivered to the
   console pane that owns the act.
-- **One exception is built in.** A curated provider that declares a function key it already
-  binds gets it passed through to its own pane. OpenCode binds `F2` to `model_cycle_recent`, and
-  Grok Build binds `F2` too, so `F2` at either pane is the agent's own key, not Settings. Claude
-  Code and Codex bind no function key.
+- **An agent that binds one of these keys gets it behind the prefix.** OpenCode binds `F2` to
+  `model_cycle_recent`, and Grok Build binds `F2` too. At either pane, press the tmux prefix
+  (usually `Ctrl-b`), then `F2`. Claude Code and Codex bind no function key.
 - **`F2` is not forwarded to the pane you are in.** It always opens Settings in the projects
   pane and selects that pane. With an agent in the left slot it runs `console projects` first
   (F12's exchange), so the agent goes back to its own window. `,` and the palette in a
@@ -2293,7 +2292,7 @@ Four facts that are easy to get wrong when a key appears not to work:
 - **That covers the position you are in most often, and it is how BL-097 was closed.**
   While an agent is *displayed* in the left slot, `F10` is taken by the tmux **root** binding and
   forwarded: the active pane carries no console slot mark and no curated agent reserves `F10`
-  (only OpenCode reserves anything, and only `F2`), so the forwarding script's third branch
+  (OpenCode and Grok Build reserve `F2`, and nothing else is reserved), so the forwarding script's third branch
   delivers it **to the sessions pane** — exactly as if you had pressed it there, and that pane's
   quit is the console-aware one. The teardown's first step swaps the displayed agent back into
   its own window, so the agent survives a press made from inside it; if the verify that follows
@@ -2469,12 +2468,12 @@ uv run --locked remote-agents
     the key before the agent sees it. The cost is that the console takes these keys from every
     pane on its server, which is what the fourth bullet of *The key row* is about.
 
-    **Then check the one pass-through.** Display an **OpenCode** session and press `F2` in it.
-    Confirm the model switch happens *in that pane* and that Settings does **not** open in the
-    projects pane: OpenCode declares `F2` (`model_cycle_recent`) on its own descriptor, and the
-    binding reads the pane's profile at press time and hands the key over. Press `F2` from any
-    other pane, or at a Claude Code or Codex session, and confirm Settings opens in the
-    projects pane, with focus there — neither of those declares a function key.
+    **Then check the one pass-through.** Display an **OpenCode** session, press your tmux prefix
+    and then `F2` in it. Confirm the model switch happens *in that pane* and that Settings does
+    **not** open: OpenCode declares `F2` (`model_cycle_recent`) on its own descriptor, and the
+    prefix binding reads the pane's profile at press time and hands the key over. Then press `F2`
+    alone, from that pane and from any other, and confirm Settings opens in the projects pane,
+    with focus there.
 
 15. **The fold, and it is three presses rather than one.** With an agent displayed as in step
     3, press `Ctrl-b h` (or `h` under your own prefix). Confirm the sessions, limits and feed
