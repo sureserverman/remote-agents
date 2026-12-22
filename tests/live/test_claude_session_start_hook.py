@@ -30,8 +30,9 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from owned_sockets import owned_socket
 
-_SOCKET = "remote-agents-test-session-start"
+_SOCKET = owned_socket("start")
 _DIALOG = "Accessing workspace:"
 _BUDGET_SECONDS = 20.0
 _WATCH_SECONDS = 12.0

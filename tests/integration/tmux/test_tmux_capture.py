@@ -5,11 +5,13 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+from owned_sockets import owned_socket
+
 from remote_agents.application.captures import render_capture
 
 
 def test_capture_from_a_disposable_tmux_socket_is_cleaned(tmp_path: Path) -> None:
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     session = f"ra-{uuid4()}"
     try:
         subprocess.run(

@@ -30,9 +30,9 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import uuid4
 
 import pytest
+from owned_sockets import owned_socket
 from owner_channels import channels_over
 
 from remote_agents.adapters.agents.registry import (
@@ -172,7 +172,7 @@ def test_a_codex_limit_is_seen_lifted_and_resumed_exactly_once(tmp_path: Path) -
 
 
 async def _drill(tmp_path: Path) -> None:
-    socket = f"remote-agents-test-{uuid4().hex[:12]}"
+    socket = owned_socket()
     trigger, log = tmp_path / "limited", tmp_path / "submitted.log"
     stub = tmp_path / "stub_codex.py"
     stub.write_text(_STUB, encoding="utf-8")

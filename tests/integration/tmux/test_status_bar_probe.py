@@ -27,9 +27,9 @@ from __future__ import annotations
 import os
 import subprocess
 import time
-from uuid import uuid4
 
 import pytest
+from owned_sockets import owned_socket
 
 #: How long a redraw may take before the assertion is that it did not happen.
 _REDRAW_BOUND_SECONDS = 1.0
@@ -48,9 +48,8 @@ class _NestedClient:
     """An inner scratch server whose one session is shown by a client inside an outer pane."""
 
     def __init__(self, width: int, height: int = 10) -> None:
-        tag = uuid4().hex
-        self.inner = f"remote-agents-test-probe-in-{tag}"
-        self.outer = f"remote-agents-test-probe-out-{tag}"
+        self.inner = owned_socket("probe-in")
+        self.outer = owned_socket("probe-out")
         self._size = (width, height)
 
     def inner_tmux(self, *args: str) -> str:
@@ -164,7 +163,7 @@ def test_the_numeric_width_switch_flips_above_160(nested, width: int, variant: s
 
 def test_the_string_compare_is_what_the_numeric_switch_avoids() -> None:
     """The measurement behind R4, kept so the reason survives the README it corrects."""
-    socket = f"remote-agents-test-probe-cmp-{uuid4().hex}"
+    socket = owned_socket("probe-cmp")
     try:
         _tmux(socket, "new-session", "-d", "-s", "cmp", "sleep 600")
         as_strings = _tmux(socket, "display-message", "-p", "#{>:99,160}").strip()
@@ -176,7 +175,7 @@ def test_the_string_compare_is_what_the_numeric_switch_avoids() -> None:
 
 
 def test_status_options_set_with_w_stay_on_the_one_session() -> None:
-    socket = f"remote-agents-test-probe-scope-{uuid4().hex}"
+    socket = owned_socket("probe-scope")
     try:
         _tmux(socket, "new-session", "-d", "-s", "console", "sleep 600")
         _tmux(socket, "new-session", "-d", "-s", "agent", "sleep 600")

@@ -10,6 +10,7 @@ import subprocess
 import uuid
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.codec import CONSOLE_SESSION_NAME, CONSOLE_SLOT_OPTION
 from remote_agents.bootstrap import _console_marks
@@ -17,7 +18,7 @@ from remote_agents.bootstrap import _console_marks
 
 @pytest.fixture
 def server():
-    socket = f"remote-agents-test-doctor-{uuid.uuid4().hex[:8]}"
+    socket = owned_socket("doctor")
 
     def tmux(*argv: str) -> str:
         return subprocess.run(
@@ -53,7 +54,7 @@ def test_the_probe_reads_a_real_renamed_console(server) -> None:
 
 
 def test_a_host_with_no_server_has_no_marks() -> None:
-    assert _console_marks(f"remote-agents-test-doctor-{uuid.uuid4().hex[:8]}") == ()
+    assert _console_marks(owned_socket("doctor")) == ()
 
 
 def test_a_read_that_fails_is_no_answer_rather_than_a_clean_console(monkeypatch) -> None:
@@ -64,10 +65,10 @@ def test_a_read_that_fails_is_no_answer_rather_than_a_clean_console(monkeypatch)
         raise subprocess.TimeoutExpired("tmux", 5)
 
     monkeypatch.setattr(bootstrap.subprocess, "run", times_out)
-    assert _console_marks("remote-agents-test-doctor-wedged") is None
+    assert _console_marks(owned_socket("doctor")) is None
 
     def refuses(*_args, **_kwargs):
         return subprocess.CompletedProcess(("tmux",), 1, "", "server exited unexpectedly")
 
     monkeypatch.setattr(bootstrap.subprocess, "run", refuses)
-    assert _console_marks("remote-agents-test-doctor-refusing") is None
+    assert _console_marks(owned_socket("doctor")) is None

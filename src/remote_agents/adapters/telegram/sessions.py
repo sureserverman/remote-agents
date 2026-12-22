@@ -1195,14 +1195,7 @@ class SessionScreens(ScreenActions):
                         await sessions.continuation_permissions(source),
                     )
                     (named,) = await self._named((source,))
-                    said = escape(
-                        fresh_sentence(
-                            str(source.profile_id),
-                            target,
-                            origin.permissions,
-                            named.display.rendered,
-                        )
-                    )
+                    said = escape(fresh_sentence(named.display, target, origin.permissions))
                 else:
                     origin = FreshOrigin(
                         source.session_id, Path(path), PermissionPreset(preset) if preset else None

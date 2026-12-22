@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from cursor_generation import RUNS_GROK, cursor_agent_runs_grok, legacy_cursor
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.registry import profile_trust_dialogs
 from remote_agents.adapters.tmux.gateway import TmuxGateway
@@ -63,7 +64,7 @@ async def test_other_profile_live_lifecycle(
     if version is not None and version.startswith("opencode v2."):
         # Without it OpenCode 2 joins, or starts, the owner's own shared service.
         assert "--standalone" in profile.argv
-    socket = f"remote-agents-test-{session_id.value.hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "intents")
     terminal = TmuxTerminal(
         gateway,

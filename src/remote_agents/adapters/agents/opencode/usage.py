@@ -7,6 +7,7 @@ import logging
 import os
 import sqlite3
 import threading
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -86,6 +87,11 @@ _MODELS_SECONDS = 300.0
 _MODELS_NOT_READY_SECONDS = 10.0
 _MODELS_TIMEOUT_SECONDS = 2.0
 
+#: How a list that may still be filling is followed: measured after a start, 2.6.4 listed 0, 31,
+#: 41 and then all 43 models within half a second.
+_MODELS_FILL_STEP_SECONDS = 0.25
+_MODELS_FILL_STEPS = 6
+
 _GO_LABELS = ("rolling", "weekly", "monthly")
 
 #: One assistant row: its count, and the (provider, model) it ran on.
@@ -96,10 +102,13 @@ class ModelWindows:
     """Each model's context window, as the shared OpenCode service states it (DEC-061).
 
     One list for every session, kept five minutes; a service that has none to give yet is asked
-    again after ten seconds. The last list given stands until another is: a service that is
-    restarting has not changed its models. Until there is one, a session's row keeps its count
-    alone. A session on a private server is answered from the same list, since both read the
-    same model catalogue; with no shared service on the host there is no list to ask for.
+    again after ten seconds. A service that just started lists one provider after another, so a
+    model missing from a list not seen before is asked for again, for a second and a half and once
+    per list, plus the answer then under way; a model that is there costs no wait. The last list
+    given stands until another is: a service that is restarting has not changed its models. Until
+    there is one, a session's row keeps its count alone. A session on a private server is answered
+    from the same list, since both read the same model catalogue; with no shared service on the
+    host there is no list to ask for.
 
     The list is the host's. A project whose own `opencode.json` gives a model another window is
     measured against the host's figure (2.6.4 answers with the project's only when asked for
@@ -114,13 +123,18 @@ class ModelWindows:
         now: object = None,
         listens: Callable[[int, str, int], bool | None] = holds_listener,
         timeout: float = _MODELS_TIMEOUT_SECONDS,
+        wait: Callable[[float], None] = time.sleep,
     ) -> None:
         self._home = home
         self._transport = transport
         self._now = now
         self._listens = listens
         self._timeout = timeout
+        self._wait = wait
         self._windows: dict[tuple[str, str], int] = {}
+        self._filled: dict[tuple[str, str], int] | None = None
+        """The list last waited out: the same one again has nothing more to come."""
+        self._may_fill = False
         self._asked: tuple[datetime, timedelta] | None = None
         self._lock = threading.Lock()
 
@@ -130,24 +144,40 @@ class ModelWindows:
             now = _moment(self._now)
             # Both ends, so a clock set back asks again rather than waiting out the difference.
             if self._asked is None or not timedelta(0) <= now - self._asked[0] < self._asked[1]:
-                given, keep = self._ask()
-                self._windows = given or self._windows
-                self._asked = (now, timedelta(seconds=keep))
+                self._read(now)
+            until = time.monotonic() + _MODELS_FILL_STEPS * _MODELS_FILL_STEP_SECONDS
+            for _ in range(_MODELS_FILL_STEPS):
+                if model in self._windows or not self._may_fill:
+                    return self._windows.get(model)
+                if time.monotonic() >= until:
+                    break
+                self._wait(_MODELS_FILL_STEP_SECONDS)
+                self._read(now)
+            if self._may_fill:
+                self._filled, self._may_fill = self._windows, False
             return self._windows.get(model)
 
-    def _ask(self) -> tuple[dict[tuple[str, str], int], float]:
-        """What the service lists now, empty when it gives nothing, and how long that stands."""
+    def _read(self, now: datetime) -> None:
+        given, keep = self._ask()
+        if given is None and self._may_fill:
+            keep = _MODELS_NOT_READY_SECONDS  # it answered a moment ago: starting, not broken
+        self._windows = given or self._windows
+        self._asked = (now, timedelta(seconds=keep))
+        self._may_fill = given is not None and self._windows != self._filled
+
+    def _ask(self) -> tuple[dict[tuple[str, str], int] | None, float]:
+        """What the service lists now, None when it does not answer, and how long that stands."""
         record, _ = _read_service_record(_service_state_path(self._home))
         if record is None:
-            return {}, _MODELS_NOT_READY_SECONDS
+            return None, _MODELS_NOT_READY_SECONDS
         address = AgentServerAddress(str(record["url"]).rstrip("/"), str(record["password"]))
         parsed = urlparse(address.base_url)
         if not self._listens(int(record["pid"]), parsed.hostname or "", parsed.port or 0):
-            return {}, _MODELS_NOT_READY_SECONDS
+            return None, _MODELS_NOT_READY_SECONDS
         windows = model_windows_sync(address, self._timeout, self._transport)
         if windows is None:
             _LOG.debug("OpenCode's model list could not be read; contexts keep the count alone")
-            return {}, _MODELS_SECONDS
+            return None, _MODELS_SECONDS
         return windows, _MODELS_SECONDS if windows else _MODELS_NOT_READY_SECONDS
 
 

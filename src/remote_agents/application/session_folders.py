@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Protocol
 
 from remote_agents.application.permission_presets import permission_label
-from remote_agents.domain.models import ProjectId, SessionId
+from remote_agents.domain.models import ProjectId, SessionDisplayIdentity, SessionId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.agent_server import ServerHold
 from remote_agents.ports.worktree_store import Worktree
@@ -70,7 +70,7 @@ class FreshTarget:
 
 
 def fresh_sentence(
-    profile: str, target: FreshTarget, permissions: PermissionPreset | None, original: str
+    original: SessionDisplayIdentity, target: FreshTarget, permissions: PermissionPreset | None
 ) -> str:
     """What Fresh tells the owner at the press, on both surfaces (DEC-091, DEC-169).
 
@@ -83,8 +83,9 @@ def fresh_sentence(
         else f"Its folder {target.gone} is gone, so it opens in the project folder. "
     )
     return (
-        f"{gone}Opening a fresh {profile} session in {target.folder} with "
-        f"{permission_label(permissions)} permissions. {original} closes once both are ready."
+        f"{gone}Opening a fresh {original.agent_label} session in {target.folder} with "
+        f"{permission_label(permissions)} permissions. "
+        f"{original.rendered} closes once both are ready."
     )
 
 

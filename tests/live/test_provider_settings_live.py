@@ -22,8 +22,7 @@ import time
 from pathlib import Path
 
 import pytest
-
-from remote_agents.domain.models import SessionId
+from owned_sockets import owned_socket
 
 _PYTHON = Path(__file__).resolve().parents[2] / ".venv" / "bin" / "python3"
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -121,7 +120,7 @@ async def test_the_real_console_settings_draws_and_writes_the_declared_rows(
     owner_before = _owner_config()
     home = _throwaway_home(tmp_path)
     config = home / ".config" / "remote-agents" / "config.toml"
-    socket = f"remote-agents-test-{SessionId.new().value.hex}"
+    socket = owned_socket()
     server_env = {**os.environ, "HOME": str(home)}
     server_env.pop("TMUX", None)
     try:

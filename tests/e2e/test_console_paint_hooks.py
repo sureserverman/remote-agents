@@ -15,9 +15,9 @@ import os
 import subprocess
 import sys
 import time
-import uuid
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.codec import console_background_hook_args, console_target
 
@@ -44,7 +44,7 @@ def _wait(predicate, budget: float = 5.0) -> bool:
 @pytest.fixture
 def console():
     """A console session on a throwaway server, carrying the hooks the real console carries."""
-    socket = f"remote-agents-test-paint-{uuid.uuid4().hex[:8]}"
+    socket = owned_socket("paint")
     session = console_target().rstrip(":")
     _tmux(socket, "new-session", "-d", "-s", session, "-x", "80", "-y", "20", "sleep 300")
     for argv in console_background_hook_args("#0F1115"):

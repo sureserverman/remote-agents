@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pytest
 from cursor_generation import RUNS_GROK, cursor_agent_runs_grok, legacy_cursor
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.registry import profile_trust_dialogs
 from remote_agents.adapters.tmux.gateway import TmuxGateway
@@ -116,7 +117,7 @@ async def test_a_worktree_launch_inherits_or_asks_for_trust_as_measured(
     }
     profile = build_launch_profile(definition, Path(executable), session_id, environment)
     project_id = ProjectId("trusted")
-    socket = f"remote-agents-test-{session_id.value.hex}"
+    socket = owned_socket()
 
     async def folder_for(_session: SessionId, _project: ProjectId) -> Path:
         return worktree

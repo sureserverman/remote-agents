@@ -8,7 +8,9 @@ launch list shows (`launch_token`). Found at a gate: a schedule skipped for a li
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -18,11 +20,12 @@ from remote_agents.adapters.telegram.rollover_notifications import rollover_mess
 from remote_agents.adapters.telegram.schedule_notifications import schedule_message
 from remote_agents.adapters.telegram.schedules import ScheduleScreens
 from remote_agents.application.permission_apply import permissions_notice
-from remote_agents.application.rollover import RolloverReport
+from remote_agents.application.rollover import RolloverReport, program_unverified
 from remote_agents.application.schedules import FireOutcome, FireReport
+from remote_agents.application.session_folders import FreshTarget, fresh_sentence
 from remote_agents.application.session_views import schedule_lines
 from remote_agents.application.thread_binding import unbound_notice
-from remote_agents.domain.cli_generation import CliGeneration
+from remote_agents.domain.cli_generation import CliGeneration, controls_key
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -95,7 +98,13 @@ def _heading() -> str:
     return ScheduleScreens._schedule_heading(SimpleNamespace(catalogue=()), draft)  # type: ignore[arg-type]
 
 
+def _fresh() -> str:
+    target = FreshTarget(Path("/work/demo"), None)
+    return fresh_sentence(_record().display, target, None)
+
+
 SENTENCES = {
+    "fresh": _fresh,
     "schedule skipped for a limit": lambda: schedule_message(
         FireReport(_schedule(), FireOutcome.SKIPPED_LIMIT, NOW), project_name="demo"
     ),
@@ -115,3 +124,14 @@ def test_an_owner_facing_sentence_names_the_program_not_the_stored_id(sentence: 
 
     assert "grok" in text, text
     assert ID not in text, text
+
+
+@pytest.mark.parametrize("label", [ID, "grok"], ids=["stored-default", "renamed"])
+def test_a_program_nobody_verified_is_called_what_the_sessions_screens_call_it(label: str) -> None:
+    """Which program the pane runs is not known then, so the profile's own name is the honest one,
+    unless the session's row already carries the program's."""
+    display = replace(_record().display, agent_label=label)
+    record = replace(_record(), cli_generation=None, display=display)
+    assert controls_key(record.profile_id, record.cli_generation) is None
+
+    assert program_unverified(record) == f"{label}'s program is not verified"

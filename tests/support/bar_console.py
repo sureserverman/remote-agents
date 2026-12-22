@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import subprocess
 import time
-from uuid import uuid4
+
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.codec import CONSOLE_SESSION_NAME, status_format_args
 from remote_agents.adapters.tui.keys import status_bar_keys
@@ -38,9 +39,8 @@ class BarConsole:
     """A scratch `ra-console` session wearing the bar, shown by a client in an outer pane."""
 
     def __init__(self, width: int) -> None:
-        tag = uuid4().hex
-        self.inner = f"remote-agents-test-bar-in-{tag}"
-        self.outer = f"remote-agents-test-bar-out-{tag}"
+        self.inner = owned_socket("bar-in")
+        self.outer = owned_socket("bar-out")
         self.width = width
 
     def tmux(self, *args: str) -> str:

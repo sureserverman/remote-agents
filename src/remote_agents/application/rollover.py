@@ -1032,9 +1032,7 @@ class RolloverPass:
         if not self._rolls(predecessor):
             key = controls_key(predecessor.profile_id, predecessor.cli_generation)
             detail = (
-                f"{predecessor.profile_id}'s program is not verified"
-                if key is None
-                else f"{key} has no adopt template"
+                program_unverified(predecessor) if key is None else f"{key} has no adopt template"
             )
             await self._fail(rollover, seen, NOT_ROLLABLE, detail)
             return
@@ -1601,7 +1599,7 @@ class RolloverPass:
         if record is None:
             return NO_TEMPLATE
         if controls_key(record.profile_id, record.cli_generation) is None:
-            return f"{record.profile_id}'s program is not verified"
+            return program_unverified(record)
         template = self._template_of(record)
         if template is None:
             return NO_TEMPLATE
@@ -2183,6 +2181,10 @@ def _span(patience: timedelta) -> str:
     """A patience as a reader says it: `10 min`, `2 h`, `24 h`."""
     minutes = int(patience.total_seconds() // 60)
     return f"{minutes // 60} h" if minutes % 60 == 0 and minutes >= 60 else f"{minutes} min"
+
+
+def program_unverified(record: SessionRecord) -> str:
+    return f"{record.display.agent_label}'s program is not verified"
 
 
 def _gone(record: SessionRecord | None, role: str) -> str:

@@ -26,6 +26,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from owned_sockets import owned_socket
 from owner_channels import recording_channels
 
 from remote_agents.adapters.agents.activity_spool import spool_agent_event
@@ -119,7 +120,7 @@ class Pane:
 
 class Rig:
     def __init__(self, tmp_path: Path) -> None:
-        self.socket = f"remote-agents-test-{uuid4().hex}"
+        self.socket = owned_socket()
         self.spool = tmp_path / "activity"
         self.spool.mkdir(mode=0o700)
         self.markers = FileTurnMarkers(self.spool)

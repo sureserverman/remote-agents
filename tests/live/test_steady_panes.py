@@ -25,6 +25,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.domain.models import SessionId
 
@@ -156,7 +157,7 @@ async def test_the_feed_holds_still_an_arrival_takes_the_cursor_and_limits_keep_
             for index in range(6)
         ],
     )
-    socket = f"remote-agents-test-{SessionId.new().value.hex}"
+    socket = owned_socket()
     try:
         await _run(
             "tmux", "-L", socket, "new-session", "-d", "-s", "tui", "-x", "140", "-y", "44",

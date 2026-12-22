@@ -14,7 +14,8 @@ import os
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import uuid4
+
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.limit_stop_store import SQLiteLimitStopStore
@@ -68,7 +69,7 @@ async def test_a_due_schedule_launches_a_session_and_its_message_lands_once(
 ) -> None:
     agent = tmp_path / "fake_agent.py"
     agent.write_text(_AGENT, encoding="utf-8")
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
     terminal = TmuxTerminal(
         gateway,

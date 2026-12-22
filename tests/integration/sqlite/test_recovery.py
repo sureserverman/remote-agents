@@ -8,9 +8,9 @@ import sys
 import time
 from contextlib import closing
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.sqlite import database as database_module
 from remote_agents.adapters.sqlite.database import (
@@ -156,7 +156,7 @@ def _terminal(tmp_path: Path) -> tuple[TmuxTerminal, TmuxGateway]:
     # outlive the test body. At 1s a loaded run watched the pane die underneath it.
     agent.write_text("import time\nprint('READY', flush=True)\ntime.sleep(30)\n", encoding="utf-8")
     gateway = TmuxGateway(
-        f"remote-agents-test-{uuid4().hex}",
+        owned_socket(),
         AsyncTmuxRunner(),
         intent_directory=tmp_path / "intents",
     )

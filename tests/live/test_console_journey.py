@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner
@@ -53,7 +54,7 @@ async def test_the_composer_journey_holds_on_real_tmux(tmp_path: Path) -> None:
         pytest.skip("BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled")
 
     session_id = SessionId.new()
-    socket = f"remote-agents-test-{session_id.value.hex}"
+    socket = owned_socket()
     runner = AsyncTmuxRunner()
     gateway = TmuxGateway(socket, runner)
     composer = ConsoleComposer(

@@ -8,10 +8,10 @@ import sys
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import uuid4
 
 from backends import backend_for
 from fake_telegram import FakeChat
+from owned_sockets import owned_socket
 from test_telegram_fake_backend import _button
 from textual.widgets import OptionList
 
@@ -50,7 +50,7 @@ async def test_controls_keep_the_neighbor_alive_through_a_guarded_replacement(tm
     agent = Path(__file__).parent / "fake_agents" / "fresh_codex.py"
     menu = fixtures / "dialog_hooks_review_0171.txt"
     runner = AsyncTmuxRunner()
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, runner, intent_directory=tmp_path / "intents")
     codex = descriptor()
     keys = next(p.graceful_keys for p in closed_profiles() if p.profile_id == profile)

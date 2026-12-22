@@ -57,6 +57,7 @@ import pytest
 from agent_panes import CODEX_OPENING, CODEX_READY, open_to_composer
 from codex_home import _running_from, retire_codex_home, short_codex_home
 from native_isolation import codex_command, live_requested, owner_codex_login, sharing_daemon
+from owned_sockets import owned_socket
 from probe_artifact import retained_probe
 
 from remote_agents.adapters.agents.hook_identity import FileHookRoster
@@ -220,7 +221,7 @@ def drill(
     _git(destination, "commit", "-q", "--allow-empty", "-m", "destination")
     for name in ("a", "b"):
         _git(project, "worktree", "add", "-q", "-b", name, str(root / name))
-    socket = f"remote-agents-test-tool-shell-{SessionId.new().value.hex}"
+    socket = owned_socket("tool-shell")
     codex_home = short_codex_home()
     try:
         # A PID namespace per pane hides the daemon's pid from the next pane, whose Codex may then

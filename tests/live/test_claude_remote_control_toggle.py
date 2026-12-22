@@ -15,6 +15,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.registry import profile_composers
 from remote_agents.adapters.tmux.composer import PaneState, classify
@@ -59,7 +60,7 @@ async def test_claude_remote_control_toggle_on_an_exact_disposable_managed_pane(
             if key in os.environ
         },
     )
-    socket = f"remote-agents-test-{session_id.value.hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "intents")
     terminal = TmuxTerminal(
         gateway,
@@ -201,7 +202,7 @@ async def test_a_press_is_refused_mid_turn_with_its_reason(tmp_path: Path) -> No
             if key in os.environ
         },
     )
-    socket = f"remote-agents-test-{session_id.value.hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "intents")
     markers = _Markers()
     terminal = TmuxTerminal(

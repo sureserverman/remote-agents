@@ -28,6 +28,7 @@ from pathlib import Path
 import pytest
 from agent_panes import CLAUDE_OPENING, CLAUDE_READY, open_to_composer
 from cursor_generation import RUNS_GROK, cursor_agent_runs_grok, legacy_cursor
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.registry import profile_composers
 from remote_agents.adapters.tmux.composer import PaneState, classify
@@ -83,7 +84,7 @@ def _wait_for_state(socket: str, pane: str, wanted: PaneState, seconds: float) -
 def test_a_real_dialog_refuses_both_and_an_idle_pane_takes_the_stop(tmp_path: Path) -> None:
     _requirements()
     session_id = SessionId.new()
-    socket = f"remote-agents-test-keyed-{session_id.value.hex}"
+    socket = owned_socket("keyed")
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=workspace, check=False, timeout=30)
@@ -183,7 +184,7 @@ def test_a_real_cursor_agent_stop_gets_through_its_command_menu(tmp_path: Path) 
     if cursor_agent_runs_grok():
         pytest.skip(RUNS_GROK)
     session_id = SessionId.new()
-    socket = f"remote-agents-test-keyed-{session_id.value.hex}"
+    socket = owned_socket("keyed")
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=workspace, check=False, timeout=30)

@@ -29,6 +29,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.registry import reserved_keys_by_profile
 from remote_agents.adapters.tmux.gateway import TmuxGateway
@@ -163,8 +164,8 @@ async def test_the_console_comes_up_whole_and_its_keys_reach_every_pane(
 ) -> None:
     _live_or_skip()
 
-    console_socket = f"remote-agents-test-{SessionId.new().value.hex}"
-    host_socket = f"remote-agents-test-host-{SessionId.new().value.hex}"
+    console_socket = owned_socket()
+    host_socket = owned_socket("host")
     gateway = TmuxGateway(console_socket, AsyncTmuxRunner())
     composer = ConsoleComposer(
         gateway,
@@ -288,8 +289,8 @@ async def test_the_projects_key_brings_the_surface_back_from_a_displayed_agent(
     """
     _live_or_skip()
 
-    console_socket = f"remote-agents-test-{SessionId.new().value.hex}"
-    host_socket = f"remote-agents-test-host-{SessionId.new().value.hex}"
+    console_socket = owned_socket()
+    host_socket = owned_socket("host")
     session_id = SessionId.new()
     gateway = TmuxGateway(console_socket, AsyncTmuxRunner())
     projects_key = next(
@@ -452,8 +453,8 @@ async def test_the_owner_journey_through_the_three_pane_console(tmp_path: Path) 
     _live_or_skip()
 
     home = _fabricated_home(tmp_path)
-    console_socket = f"remote-agents-test-{SessionId.new().value.hex}"
-    host_socket = f"remote-agents-test-host-{SessionId.new().value.hex}"
+    console_socket = owned_socket()
+    host_socket = owned_socket("host")
     session_id = SessionId.new()
     gateway = TmuxGateway(console_socket, AsyncTmuxRunner())
     composer = ConsoleComposer(
@@ -693,7 +694,7 @@ async def test_a_console_killed_while_displaying_names_the_session_it_stranded(
     """
     _live_or_skip()
 
-    console_socket = f"remote-agents-test-{SessionId.new().value.hex}"
+    console_socket = owned_socket()
     session_id = SessionId.new()
     gateway = TmuxGateway(console_socket, AsyncTmuxRunner())
 
@@ -774,7 +775,7 @@ async def test_a_pane_surface_in_a_test_console_never_reaches_the_production_ser
     from remote_agents.adapters.tui.attach import HostingMode, hosting_mode
     from remote_agents.composition.tui import _surface_socket
 
-    console_socket = f"remote-agents-test-{SessionId.new().value.hex}"
+    console_socket = owned_socket()
     try:
         await _run(
             "tmux", "-L", console_socket, "new-session", "-d", "-s", "ra-console", "sleep", "60"
@@ -939,7 +940,7 @@ async def test_the_published_selection_follows_the_cursor_over_real_tmux(tmp_pat
     for sequence in (1, 2):
         await _record_numbered(home, SessionId.new(), sequence)
 
-    console_socket = f"remote-agents-test-{SessionId.new().value.hex}"
+    console_socket = owned_socket()
     gateway = TmuxGateway(console_socket, AsyncTmuxRunner())
     composer = ConsoleComposer(
         gateway,
@@ -1003,7 +1004,7 @@ async def test_the_selection_dies_with_the_console_that_published_it(tmp_path: P
     _live_or_skip()
 
     home = _fabricated_home(tmp_path)
-    console_socket = f"remote-agents-test-{SessionId.new().value.hex}"
+    console_socket = owned_socket()
     gateway = TmuxGateway(console_socket, AsyncTmuxRunner())
 
     def _composer() -> ConsoleComposer:
@@ -1062,7 +1063,7 @@ async def test_the_read_side_gate_answers_a_real_console_and_a_real_exchange(
     _live_or_skip()
 
     home = _fabricated_home(tmp_path)
-    console_socket = f"remote-agents-test-{SessionId.new().value.hex}"
+    console_socket = owned_socket()
     gateway = TmuxGateway(console_socket, AsyncTmuxRunner())
     composer = ConsoleComposer(
         gateway,
@@ -1249,9 +1250,9 @@ async def test_the_function_keys_reach_the_pane_the_owner_is_in_and_the_agent_th
     )
 
     home = _fabricated_home(tmp_path)
-    console_socket = f"remote-agents-test-{SessionId.new().value.hex}"
-    host_socket = f"remote-agents-test-host-{SessionId.new().value.hex}"
-    attach_socket = f"remote-agents-test-attach-{SessionId.new().value.hex}"
+    console_socket = owned_socket()
+    host_socket = owned_socket("host")
+    attach_socket = owned_socket("attach")
     session_id = SessionId.new()
     agent_sink = tmp_path / "agent-pane.out"
     gateway = TmuxGateway(console_socket, AsyncTmuxRunner())
@@ -1663,8 +1664,8 @@ class _RealConsole:
         #: told apart: the list draws the `#N` marker, the detail draws only the state.
         self.states = {f"#{index}": state for index, state in enumerate(states, start=1)}
         self.ids: dict[str, SessionId] = {}
-        self.socket = f"remote-agents-test-{SessionId.new().value.hex}"
-        self.host_socket = f"remote-agents-test-host-{SessionId.new().value.hex}"
+        self.socket = owned_socket()
+        self.host_socket = owned_socket("host")
         self.gateway = TmuxGateway(self.socket, AsyncTmuxRunner())
         self.panes: dict[str, str] = {}
 

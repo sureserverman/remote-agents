@@ -36,6 +36,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from owned_sockets import owned_socket
 
 #: Two markers because there are two different reasons this cannot run, and collapsing them
 #: would lose the one that matters. `skipif darwin` is about the HOST -- a Linux machine has no
@@ -57,7 +58,7 @@ TEST_LABEL = "remote-agents-test-launchd-drill"
 
 #: Matches `TEST_SOCKET_PREFIX` in `ports/tmux_server.py`, so the gateway would refuse to
 #: mistake this server for the production one.
-PROBE_SOCKET = "remote-agents-test-service"
+PROBE_SOCKET = owned_socket("service")
 PROBE_SESSION = "ra-service-probe"
 
 _REPOSITORY = Path(__file__).resolve().parents[2]

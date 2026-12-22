@@ -1312,7 +1312,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         if not self.showing:
             return
         self._draw_session_rows(self._session_records)
-        self._draw_limits()
+        self._draw_limits()  # and the header with it
         self.redraw_feed()
 
     def compose(self) -> ComposeResult:
@@ -1675,6 +1675,11 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         # trade the sessions pane's staleness note records.
         await self._reload_feed()
         self._draw_session_rows(records)
+        # The status is the counts and the hint is the keymap, both written here because the
+        # sessions are what the counts describe and this is the one place they are read.
+        self._show_header(
+            session_counts_content(records) if records else _NO_SESSIONS, hint=DASHBOARD_HINT
+        )
         return records
 
     async def refresh_contents(self) -> None:
@@ -1704,6 +1709,9 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         the limits and notifications reads along with it. Folding them together doubled both on
         every gauge tick, and doubled them at mount -- caught by the limits pane's own
         one-read-at-mount check.
+
+        The status line is not drawn here: the ages redraw these rows every second, and a
+        sentence on that line -- "Stopping…", a refusal -- is not theirs to replace.
         """
         self._session_records = records
         self._session_ages = session_ages(records)
@@ -1723,12 +1731,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         pane.border_title = sessions_title(records)
         if not records:
             pane.add_option(Option(_NO_SESSIONS, id="empty", disabled=True))
-            self._show_header(_NO_SESSIONS, hint=DASHBOARD_HINT)
             return
-        # The status is the counts and the hint is the keymap, both written here because the
-        # sessions are what the counts describe and this is the one place they are drawn from
-        # (one read, never two).
-        self._show_header(session_counts_content(records), hint=DASHBOARD_HINT)
         parts = [self.tui.row_parts(record) for record in records]
         contents = session_contents(parts, row_width(pane) or None)
         for record, content in zip(records, contents, strict=True):

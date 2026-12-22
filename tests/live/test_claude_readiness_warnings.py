@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.registry import install_agent_hooks
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileStartedMarks
@@ -70,7 +71,7 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
         {k: os.environ[k] for k in ("HOME", "LANG", "LC_ALL", "PATH", "TERM") if k in os.environ},
     )
     gateway = TmuxGateway(
-        f"remote-agents-test-{session_id.value.hex}",
+        owned_socket(),
         AsyncTmuxRunner(),
         intent_directory=tmp_path / "intents",
     )

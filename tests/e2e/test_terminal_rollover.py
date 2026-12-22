@@ -18,9 +18,9 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.codex import descriptor as codex_descriptor
 from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
@@ -184,7 +184,7 @@ async def test_a_ready_rolls_over_to_one_successor_and_stops_only_on_accept(
     agent, mode_file = tmp_path / "fake_agent.py", tmp_path / "mode"
     agent.write_text(_AGENT, encoding="utf-8")
     mode_file.write_text(mode, encoding="utf-8")
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
     terminal = TmuxTerminal(
         gateway,
@@ -300,7 +300,7 @@ async def test_a_worktree_sessions_successor_starts_in_the_same_worktree(tmp_pat
     store = SQLiteSessionStore(connection)
     worktrees = SQLiteWorktreeStore(connection)
     folders = SessionFolders({PROJECT: project}, worktrees)
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
     terminal = TmuxTerminal(
         gateway,
@@ -421,7 +421,7 @@ async def test_a_trust_held_successor_is_typed_once_after_the_owner_trusts_it(
     agent.write_text(_AGENT, encoding="utf-8")
     mode_file.write_text("accept", encoding="utf-8")
     ask.write_text("no", encoding="utf-8")
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
     terminal = TmuxTerminal(
         gateway,
@@ -634,7 +634,7 @@ async def test_a_codex_ready_rolls_over_to_a_codex_successor_typed_the_dollar_te
     mode_file.write_text("accept" if mode == "accept" else "fail", encoding="utf-8")
     exits.mkdir()
     (codex_profile,) = (p for p in closed_profiles() if p.profile_id == CODEX)
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
     terminal = TmuxTerminal(
         gateway,
@@ -832,7 +832,7 @@ async def test_an_opencode_ready_rolls_over_to_an_opencode_successor_typed_plain
     mode_file.write_text("accept" if mode == "accept" else "fail", encoding="utf-8")
     exits.mkdir()
     (opencode_profile,) = (p for p in closed_profiles() if p.profile_id == OPENCODE)
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
     terminal = TmuxTerminal(
         gateway,
@@ -971,7 +971,7 @@ async def _reported_root_run(tmp_path: Path, cue: str, passes: int):
     connection = open_database(tmp_path / "sessions.sqlite3")
     store = SQLiteSessionStore(connection)
     folders = SQLiteFolderBindings(connection, accept=acceptable_root)
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
     terminal = TmuxTerminal(
         gateway,
@@ -1113,7 +1113,7 @@ async def test_a_codex_successor_on_a_hook_review_is_held_and_typed_once_after_i
     hooks.write_text("no", encoding="utf-8")
     exits.mkdir()
     (codex_profile,) = (p for p in closed_profiles() if p.profile_id == CODEX)
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
     terminal = TmuxTerminal(
         gateway,
@@ -1345,7 +1345,7 @@ async def _grok_rig(tmp_path: Path, mode: str):
     mode_file.write_text("accept" if mode == "accept" else "fail", encoding="utf-8")
     exits.mkdir()
     (cursor_profile,) = (p for p in closed_profiles() if p.profile_id == CURSOR_AGENT)
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
     connection = open_database(tmp_path / "sessions.sqlite3")
     generations = SQLiteCliGenerations(connection)

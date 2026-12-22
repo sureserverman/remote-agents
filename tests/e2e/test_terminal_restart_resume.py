@@ -19,9 +19,9 @@ import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
+from owned_sockets import owned_socket
 from owner_channels import channels_over, served
 
 from remote_agents.adapters.agents.turn_markers import (
@@ -106,7 +106,7 @@ class Rig:
         )
         self.intents = tmp_path / "intents"
         # Fixed by a caller that rebuilds this rig in another process over the same server.
-        self.socket = socket or f"remote-agents-test-{uuid4().hex}"
+        self.socket = socket or owned_socket()
         gateway = TmuxGateway(self.socket, AsyncTmuxRunner(), intent_directory=self.intents)
         environment = {"PATH": os.environ["PATH"]}
 
