@@ -173,6 +173,10 @@ on stdout, under `onboarding complete. Still to do, and not part of onboarding:`
 
 ### Upgrading (DEC-057)
 
+**0.80.0 is the oldest version you can upgrade from or roll back to** (DEC-185). On an older host,
+run `remote-agents upgrade --version v0.80.0` first, following that tag's own runbook, and let the
+service start once.
+
 `remote-agents upgrade` does all of this in one command (`--version vX.Y.Z` to name a tag). By
 hand: re-run the bootstrap at a newer tag, then re-run onboarding, which re-registers the daemon
 and restarts it if it is running:
@@ -208,8 +212,6 @@ failed, the id did not change, no process is running — is reported with the co
 onboarding (and so `upgrade`) exits 1. A service that was stopped is started, not restarted. The
 managed agent sessions live on their own tmux server and keep running across the restart; the
 console's panes do not pick up the new code until `remote-agents console close` and re-entry.
-Rolling back to a tag before 0.48.0 runs *that* version's onboarding, which does not restart:
-`upgrade` says so and names the restart command to run.
 
 ### Uninstalling (DEC-051)
 
@@ -916,10 +918,6 @@ them, on its own 30-second pass; the console panes list and change them but neve
   symlink, or `UTC (fallback: /etc/localtime names no zone)`. The zone is read each time a next
   start is worked out, so changing it needs no restart; a next start already worked out keeps
   its instant until it fires.
-- **Rollback.** A build from before 0.58.0 never reads `schedules`, so nothing fires, and its
-  `doctor` reports the store not ready because the store is at a schema version it does not
-  know. Its rows are kept; upgrading again brings them back. Restoring the pre-migration backup
-  instead drops every schedule.
 
 To drill it: on the deployed service, schedule a one-shot for `claude` two minutes ahead with
 the message `reply with the word OK and nothing else`. Expect one session labelled `scheduled`,
@@ -948,8 +946,7 @@ it and ask for it but never act.
   move (or from the reset a spent usage limit held it for), so one left waiting long may end `adoption-timeout` or `predecessor-not-idle` when the
   switch comes back on. **A rollover with a note is not governed by the switch**: it runs only
   on your own press, and it runs whatever the switch says
-  ([Rollover with a note](#rollover-with-a-note)). Rolling back to 0.58.0 or earlier needs the table deleted first; see
-  [rollback](#rollback-and-local-recovery).
+  ([Rollover with a note](#rollover-with-a-note)).
 - **The mark.** `rollover.mark_at`, also in `[rollover]`, is optional: a table of profile to an
   integer from 50 to 99, such as `mark_at = { claude = 80, codex = 85 }`. A running session at
   or over its profile's figure reads `context 83% - roll over?` on both surfaces. It is only a
@@ -1288,12 +1285,6 @@ this. The terminal never does.
   back, and one that never ran does not. Restarting only the service
   leaves the panes alive, so nothing is resumed. Killing one pane while its server runs is not a
   restart either. The record ends as before, and nothing comes back.
-  **Before you run `upgrade` to 0.68.0, look for old `failed` rows.** `upgrade` restarts the
-  service, so afterwards is too late. A row from before it, with a mark, whose server has
-  restarted since, comes back at that start, even if only the service restarted. List the rows with
-  `sqlite3 ~/.local/state/remote-agents/sessions.sqlite3 "select session_id from sessions where state='failed'"`,
-  and compare them with `ls ~/.local/state/remote-agents/activity/conversations/`. A row with a
-  file there will come back. Force stop any you do not want.
 - **What comes back.** Each interrupted session is resumed with `--resume <id>` /
   `resume <id>` / `--session <id>` of its last conversation, in its worktree if it had one,
   labelled *resumed after restart*. The conversation is the agent's own id, which the hook writes
@@ -2335,24 +2326,6 @@ Four facts that are easy to get wrong when a key appears not to work:
   question ever asked is the existing unsaved-work warning. Nothing is destroyed by it, no store
   is written, and one `remote-agents` restores the surface.
 
-### Upgrading from 0.41.0: what each old key became
-
-Spelled the way 0.41.0's own footer and hint rows drew them.
-
-| Was | Is now |
-|---|---|
-| `⌥i` Inspect output | `F3` |
-| `⌥d` the session detail | `F4` |
-| `⌥r` Rename | `F6` |
-| `⌥s` Stop and close | `F8` |
-| `⌥f` Force stop | `F9` |
-| `⌥a` Copy attach, `⌥c` Clean up, `⌥m` Claude Remote Control | no function key — the bare `a`, `c` and `m` on the sessions pane, and the command palette |
-| `prefix M-<key>`, the forwarding route from a displayed agent | nothing to press — the F-keys reach you there directly |
-| `^n` add project | `F7` |
-| `^s` sessions | no key — the command palette (`:` or `Ctrl+P`), entry "Sessions" |
-| `^o` resume | no key — the palette, entry "Resume" |
-| `^r` refresh, `^q` quit | still work, unchanged — but the footer now draws `F5` and `F10` for those acts, because one line cannot hold both spellings. Inside the console both quit keys close the whole console and the footer entry reads `close console` (see above) |
-
 ## Local terminal acceptance checklist
 
 `remote-agents tui` launches one curated agent on this host and then hands the terminal to its
@@ -3041,15 +3014,13 @@ remote-agents onboard --install-daemon
 remote-agents doctor --json | python3 -m json.tool
 ```
 
-Rolling the *code* back is the upgrade path run at the earlier tag: re-run the installer with
-`REMOTE_AGENTS_VERSION` set to the tag you are returning to, then onboard again. **Rolling back below
-0.49.0: remove the agent hooks first, while 0.49.0 is still installed**
-(`remote-agents install-agent-hooks --remove` and `--provider codex --remove`), then roll back and
-re-install them with the older version. An older `--remove` does not know the `UserPromptSubmit`
-group, so it would stay behind. It would be harmless: the older hook records the event's name
-alone, which its drain discards, and never the prompt. Removing it first just leaves nothing
-behind. **Rolling back below 0.68.0: the same, for `SessionStart`.** Remove the hooks while 0.68.0
-is installed. Left behind, the older hook records that event's name and its drain discards it.
+Rolling the *code* back is the upgrade path run at the earlier tag, down to
+[the oldest supported one](#upgrading-dec-057): re-run the installer with
+`REMOTE_AGENTS_VERSION` set to the tag you are returning to, then onboard again. The database needs
+nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
+release that migrated. An older version refuses a config with a key it does not know, so delete
+the keys named below first.
+
 **Rolling back below 0.84.0**
 
 1. While 0.84.0 is running, finish and close managed OpenCode sessions. Allow the service
@@ -3072,22 +3043,8 @@ installed.** Run `remote-agents install-agent-hooks --provider opencode --remove
 opencode`. 0.80.0 recognises only its single-file entry
 (`remote-agents/activity-plugin.mjs` under `plugin`), so it cannot see or remove 0.81.0's package
 entry: installing over it adds a second entry, and its doctor reports the plugin missing. 0.80.0
-drives OpenCode 1 only. Session ids need nothing: they are ordinary `--session` values. Going
-below 0.80.0 from 0.81.0, remove the OpenCode plugin the same way first.
+drives OpenCode 1 only. Session ids need nothing: they are ordinary `--session` values.
 
-**Rolling back below 0.55.0: delete `cursor_limits_source` and `resume_after_limit`
-from the `[limits]` table of `config.toml` first.** Either Settings switch writes its key there
-the first time it is used, and an older version refuses a config with a key it does not know,
-so `serve`, `tui` and `add-project` would all fail to start. A host that never touched either
-switch has neither key and needs nothing. **Rolling back to 0.58.0 or earlier: delete the `[rollover]`
-table first**, for the same reason. The auto-rollover Settings switch adds it on first use.
-**Rolling back to 0.64.1 or earlier: delete the `[restart]` table first** (`resume_interrupted`),
-for the same reason. The *Resume after restart* switch adds it on first use.
-**Rolling back to 0.65.8 or earlier: delete `early_reset_notice` from `[limits]` first**, for the
-same reason. The *Early limits reset notice* choice adds it on first use. Messages sent before
-the rollback stop deleting themselves; remove those by hand. The database needs nothing either: an older version
-opens it, and its `doctor` reports `database_ready` false, as after any release that migrated.
-**Rolling back below 0.71.0: delete `mark_at` from `[rollover]` first**, for the same reason as the keys above. **And let every note rollover end first** (or cancel it while it waits for its note): an older version reads a `note` row as a workflow rollover, so a requested one could be answered by a plan's handoff and one past it is never carried on. Its `rollovers.kind` column stays, and an older version ignores it. A note folder left behind, `.remote-agents-note-<id>/`, is git-ignored; delete it by hand.
 **0.88.0 caps OpenCode's shared server (DEC-182), and the unit change needs onboarding.** Every
 5 s the service moves `opencode serve --service` and the commands it runs into
 `ra-opencode-shared-<pid>.scope` (12 GiB, no swap): past the cap the kernel kills the biggest
@@ -3104,16 +3061,7 @@ finish first: one left open is never carried on.
 **Rolling back below 0.86.0 also turns OpenCode rollover off.** 0.85.1 names no OpenCode adopt template, so an
 OpenCode session's `ready` is never acted on and a requested OpenCode rollover fails `not-rollable`. Let an open
 OpenCode rollover finish first: one left open is never carried on.
-**Rolling back below 0.65.0 also turns Codex rollover off.** 0.64.1 rolls over Claude sessions only and has no
-`remote-agents session-id`, so a Codex session's handoff writer writes nothing there. Let an open Codex
-rollover finish first: one left open is never carried on. A requested one fails `not-rollable`.
-One whose handoff was ready launches a Codex successor, offers it the Claude `/` adopt form,
-which is refused before anything is typed, fails `not-typed`, and leaves that successor idle. One further along is not
-typed to again, except once you answer a trust question it was still waiting on, and it ends
-failed with its predecessor still running; the notice names why, most often
-`adoption-timeout`. One whose successor had already accepted stops its predecessor as it would
-have. A stop already sent is never sent again: the rollover completes if the predecessor
-stopped, or ends `stop-unconfirmed` for you to stop it.
+
 Do not remove a
 managed tmux session until its ownership and output have been inspected.
 
