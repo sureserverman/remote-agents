@@ -21,7 +21,7 @@ Evidence: the events and the spooled record of the third run, below.
 |---|---|---|---|
 | 16:10:28.9 | `UserPromptSubmit` | | turn starts |
 | 16:10:32.4 | `Notification` | `permission_prompt` | `needs_answer`, observed 16:10:32.5 |
-| 16:10:34.7 | `StopCancelled` | `permission_rejected`, after "No, reject" | turn ends |
+| 16:10:34.7 | `StopCancelled` | `permission_rejected`, after "No, reject" | turn ends (since the review: also `interrupted`) |
 | 16:10:44.7 | `Stop` | `shutdown` | nothing |
 
 The record, with the session id shortened:
@@ -34,6 +34,12 @@ The record, with the session id shortened:
 It holds nothing of the command. The command did not run. Not shown here: the push on a phone; the
 real service was not involved. The words both surfaces use are held by
 `tests/contract/test_needs_input_parity.py`.
+
+The session's row is read from the live screen. The product's own reading of this run's captures: the
+card is a dialog ("Waiting for your answer"), and the screen after the refusal is idle. Answering
+"yes" was not tried: there the row returns to running with the screen, and the notice stays until the
+turn ends, as it does for Codex. The review of this stage added the `interrupted` record, which
+retires the question after a refusal; that part is shown by tests, not by this run.
 
 ## The two runs before it showed nothing
 

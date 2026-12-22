@@ -65,9 +65,9 @@ def test_grok_events_mean_what_was_measured() -> None:
     """A cancelled turn ends the marker and is never told as a completion."""
     assert GROK.events["Stop"].kind is ActivityKind.COMPLETED
     assert GROK.events["Stop"].turn is TurnEdge.ENDS
-    assert GROK.events["StopCancelled"].kind is None
     assert GROK.events["StopCancelled"].turn is TurnEdge.ENDS
     assert GROK.events["UserPromptSubmit"].turn is TurnEdge.STARTS
+    assert GROK.events["StopCancelled"].kind is ActivityKind.INTERRUPTED
     assert GROK.events["StopFailure"].kind is None
     assert GROK.events["StopFailure"].turn is TurnEdge.ENDS
     assert dict(GROK.events["Notification"].kinds_by_reason) == {

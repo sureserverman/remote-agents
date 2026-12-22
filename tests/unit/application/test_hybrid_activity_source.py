@@ -39,7 +39,7 @@ def test_a_provider_with_neither_hooks_nor_a_title_watch_contributes_nothing() -
     assert activity_source_of("opencode") is ActivitySource.HOOK_EXCLUSIVE
     assert activity_source_of("cursor-agent") is ActivitySource.HOOK_EXCLUSIVE
     assert reported_kinds_of("cursor-agent") == frozenset(
-        {ActivityKind.COMPLETED, ActivityKind.NEEDS_ANSWER}
+        {ActivityKind.COMPLETED, ActivityKind.INTERRUPTED, ActivityKind.NEEDS_ANSWER}
     )
 
 

@@ -512,12 +512,14 @@ Projects in its second, and Settings in its third. The current
 screen carries the actions for the selected record. If the keyboard is hidden, use
 the command menu or open `/limits` directly.
 
-Limits lists banked resets by provider, type and local expiry. Claude's read
-`banked resets unavailable` (measured 2026-12-22): Anthropic withholds them from this service, which
-does not call itself Claude Code. Up to 0.90.0 this read `No banked resets`, which was wrong. The available total can
+Limits lists banked resets by provider, type and local expiry. The available total can
 exceed the number with reported expiry details. While entering text, tap Limits to
 inspect the account, then **Return to input** to resume the same bot-side entry. Prefix
 a reserved label with `=` to send it literally, for example `=Limits`.
+
+Claude's banked resets read `Banked resets unavailable` (measured 2026-12-22): Anthropic withholds
+them from this service, which does not call itself Claude Code. Up to 0.90.0 this read
+`No banked resets`, which was wrong.
 
 Choose **Fresh session…** on the running session you intend to replace. It acts on that
 press (DEC-169); its result names the folder, provider and permissions it started with. Telegram opens the replacement card before closing the
@@ -2011,8 +2013,8 @@ notifications are still delivered and the menu simply stays where it was.
 | `completed` | ✅ **Finished its work** | Claude's `Stop` hook | reported |
 | `limit_reached` | ⛽ **Hit a usage limit** | Claude's `StopFailure` hook, `error: rate_limit` | reported |
 | `output_limit` | 📏 **Hit its output ceiling** | Claude's `StopFailure` hook, `error: max_output_tokens` | reported |
-| `needs_answer` | ❓ **Waiting for an answer** | Claude's `PermissionRequest` hook (since 2026-09-19); `Notification` with `notification_type: agent_needs_input`; OpenCode 2's `permission.asked`/`form.created` | reported |
-| `interrupted` | ⏹ **Interrupted** | OpenCode 2's `session.execution.interrupted` (2026-12-16) | reported |
+| `needs_answer` | ❓ **Waiting for an answer** | Claude's `PermissionRequest` hook (since 2026-09-19); `Notification` with `notification_type: agent_needs_input`; OpenCode 2's `permission.asked`/`form.created`; Grok's `Notification` with `notification_type: permission_prompt` (since 0.91.0), without the command | reported |
+| `interrupted` | ⏹ **Interrupted** | OpenCode 2's `session.execution.interrupted` (2026-12-16); Grok's `StopCancelled` (since 0.91.0), also after "No, reject" | reported |
 
 OpenCode reports its own kinds through the generated plugin: `completed` on OpenCode 2 carries
 bounded final words from `session.text.ended`, `needs_answer` carries the permission command or
@@ -3013,6 +3015,11 @@ Rolling the *code* back is the upgrade path run at the earlier tag, down to
 nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
+
+**Rolling back below 0.91.0: take Grok's hooks out first, while the newer version is still
+installed.** Run `remote-agents install-agent-hooks --provider grok --remove`, roll back, then run
+it without `--remove`. An older version knows four of the six events. It leaves the other two in
+the file, where they record nothing and its own `--remove` misses them.
 
 **Rolling back below 0.84.0**
 

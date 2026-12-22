@@ -435,8 +435,9 @@ finished, it hit a usage limit, one reply hit its output length limit, or it is 
 answer. Those are the kinds a provider can report about a session. The service's own messages —
 a scheduled run, a failed rollover, a provider resetting its limits early — are separate, and the
 operator runbook's *What each notification means* lists them. `claude`, `codex`, `opencode` and
-`cursor-agent` each report for themselves. Grok, which `cursor-agent` runs, reports one of
-the four, through its `Stop` hook: it has finished. OpenCode joined
+`cursor-agent` each report for themselves. Grok, which `cursor-agent` runs, reports two of
+the four through its hooks: it has finished, and (since 0.91.0) it is waiting for an answer to a
+permission prompt. It also reports a cancelled turn. OpenCode joined
 on 2026-09-06 through a generated plugin rather than a hook command. OpenCode 1 reports two of
 the four — it has finished, and it is waiting for an answer — and its completion carries no
 closing sentence, permanently, because its `session.idle` event has one field, its own session
@@ -511,9 +512,10 @@ client: route disablement and client revocation are separate actions, each on it
 `opencode_plugin` line from `remote-agents doctor --json`.
 Grok's hooks go into a file of their own, `~/.grok/hooks/remote-agents.json`, with
 `remote-agents install-agent-hooks --provider grok`; `--remove` takes them out. They report a
-finished turn, which is what lets the prompt relay queue a message for a busy Grok session, and
-nothing else: no closing sentence, no approvals and no limits. The prompt, the
-answer and the transcript path never leave the hook.
+finished turn, which is what lets the prompt relay queue a message for a busy Grok session, a
+cancelled turn, and a permission prompt that waits for you. They carry no closing sentence, no
+command and no limits: the prompt, the answer and the transcript path never leave the hook. Run
+the install command again after upgrading to 0.91.0, which added the permission prompt.
 
 Two things the service says unprompted are not about a live session. One is a scheduled run
 that did not start (see **Scheduled sessions**, DEC-114). The other: when a provider clears a

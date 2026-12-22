@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from remote_agents.adapters.agents.activity_spool import spool_agent_event
+from remote_agents.adapters.agents.activity_spool import MAXIMUM_PAYLOAD_BYTES, spool_agent_event
 from remote_agents.adapters.agents.claude.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.hook_licences import hook_licence
 from remote_agents.adapters.agents.registry import provider_descriptors
@@ -31,7 +31,7 @@ from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
 from remote_agents.adapters.telegram.notifications import render_activity
 from remote_agents.adapters.tui.screens.feed import feed_rows
 from remote_agents.application.activity import drain_activity
-from remote_agents.application.notification_policy import SessionGroup, current
+from remote_agents.application.notification_policy import SessionGroup, current, merged, unheard
 from remote_agents.ports.agent_activity import (
     MAXIMUM_DETAIL_CHARACTERS,
     ActivityKind,
@@ -129,10 +129,12 @@ _ASKS: dict[str, dict[str, object]] = {
 _AT = datetime(2026, 12, 22, tzinfo=UTC)
 
 
-def _heard(directory: Path, hook: str, *payloads: dict[str, object]) -> tuple[AgentActivity, ...]:
-    """What this hook's payloads, a second apart, leave for the drain."""
+def _heard(
+    directory: Path, hook: str, *payloads: dict[str, object], start: int = 0
+) -> tuple[AgentActivity, ...]:
+    """What this hook's payloads, a second apart from `start`, leave for the drain."""
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for second, payload in enumerate(payloads):
+    for second, payload in enumerate(payloads, start):
         spool_agent_event(
             io.BytesIO(json.dumps(payload).encode("utf-8")),
             activity_directory=directory,
@@ -175,20 +177,51 @@ def test_a_finished_grok_turn_retires_its_question(tmp_path: Path) -> None:
     assert [item.kind for item in current(heard)] == [ActivityKind.COMPLETED]
 
 
-@pytest.mark.parametrize(
-    ("event", "running"),
-    [("StopCancelled", False), ("StopFailure", False), ("UserPromptSubmit", True)],
-)
-def test_what_follows_a_grok_question_moves_the_turn_and_asks_nothing_more(
-    tmp_path: Path, event: str, running: bool
-) -> None:
-    """The question itself holds the turn open: nothing may be typed into Grok's card."""
+def test_a_refused_grok_question_is_retired_by_the_turn_it_cancelled(tmp_path: Path) -> None:
+    """ "No, reject" ends the turn with `StopCancelled`: nothing waits any more, and the message
+    that already asked must stop asking."""
+    asked = _heard(tmp_path, "grok", *_GROK_TURN)
+    assert [item.kind for item in asked] == [ActivityKind.NEEDS_ANSWER]
     markers = FileTurnMarkers(tmp_path)
-    assert len(_heard(tmp_path, "grok", *_GROK_TURN)) == 1
-    assert markers.sessions() == (_SESSION,)
+    assert markers.sessions() == (_SESSION,), "the question itself holds the turn open"
 
-    assert _heard(tmp_path, "grok", {**_GROK, "hook_event_name": event}) == ()
-    assert bool(markers.sessions()) is running
+    refusal = {**_GROK, "hook_event_name": "StopCancelled", "reason": "permission_rejected"}
+    ended = _heard(tmp_path, "grok", refusal, start=10)
+
+    assert [item.kind for item in ended] == [ActivityKind.INTERRUPTED]
+    assert [item.kind for item in merged(asked, ended)] == [ActivityKind.INTERRUPTED]
+    assert markers.sessions() == ()
+    assert _heard(tmp_path, "grok", {**_GROK, "hook_event_name": "UserPromptSubmit"}) == ()
+    assert markers.sessions() == (_SESSION,), "the next prompt starts a turn and asks nothing"
+
+
+def test_a_failed_grok_turn_ends_and_says_nothing(tmp_path: Path) -> None:
+    _heard(tmp_path, "grok", *_GROK_TURN[:2])
+
+    failure = {**_GROK, "hook_event_name": "StopFailure", "error": "server_error"}
+
+    assert _heard(tmp_path, "grok", failure) == ()
+    assert FileTurnMarkers(tmp_path).sessions() == ()
+
+
+def test_each_grok_question_is_news_though_none_carries_words(tmp_path: Path) -> None:
+    """Grok raises one notification per card, and its record holds nothing to compare."""
+    first = _heard(tmp_path, "grok", *_GROK_TURN)
+    second = _heard(tmp_path, "grok", _ASKS["grok"], start=30)
+
+    assert unheard(first, merged(first, second)) == (ActivityKind.NEEDS_ANSWER,)
+    assert unheard(second, merged(second, ())) == (), "the same card, drawn again, is not news"
+
+
+def test_a_long_grok_question_is_still_heard(tmp_path: Path) -> None:
+    # In Grok's own order: the message comes before every name the hook reads otherwise.
+    camel = ("hookEventName", "sessionId", "promptId", "notificationType")
+    long = {name: _ASKS["grok"][name] for name in camel}
+    long |= {"message": "x" * (MAXIMUM_PAYLOAD_BYTES + 1), **_ASKS["grok"]}
+
+    (ask,) = _heard(tmp_path, "grok", *_GROK_TURN[:2], long)
+
+    assert ask.kind is ActivityKind.NEEDS_ANSWER
 
 
 @pytest.mark.parametrize("kind", ["idle_prompt", "task_complete", "something_new", None])
