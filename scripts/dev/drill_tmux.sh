@@ -12,6 +12,12 @@
 # removed. Where there is no `setsid` (macOS), an outright kill of the whole process group is the
 # one end that leaves them. What the panes started and detached is not followed.
 #
+# remote-agents itself, started in the drill, does not act on this server. It acts on
+# `-L remote-agents`, the owner's, with the database of its HOME. Give such a drill a scratch HOME
+# and a scratch TMUX_TMPDIR, both: with one of them it pairs the owner's sessions with an empty
+# database, or their database with an empty server. The sessions it starts are then on
+# "$TMUX_TMPDIR/tmux-<uid>/remote-agents", which the drill ends itself.
+#
 # TMUX and REMOTE_AGENTS_SESSION_ID are cleared: started from a managed pane, a drill would
 # otherwise speak for that pane's session on the owner's console.
 # shellcheck disable=SC2329  # the functions run from traps and in the watcher
