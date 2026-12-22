@@ -4,7 +4,7 @@ A descriptor is the provider-side counterpart of `application.backend.Backend`: 
 record of what one curated agent's integration wired, read by callers as declared fields
 rather than discovered by probing. Every capability field is `<something> | None`, and the
 `None` is a statement, not a gap (DEC-061): the providers genuinely disagree about what they
-publish — Cursor reports no usage at all, only Claude and Codex take hooks — so a host that
+publish — Codex has no limits switch, only Claude keeps a Remote Control default — so a host that
 wired nothing for a capability says so in a way a frontend can read with `is None` and
 render honestly, never invent.
 
@@ -58,14 +58,14 @@ class TrustDialog:
     so there rather than pretending to be a measurement.
 
     **`identifies_by` exists because the question does not identify the agent.** Two agents can
-    ask the same question **verbatim**: `cursor-agent` and `codex` 0.153.4-0.155.1 did. It is one of
-    three markers the classifier needs together, never a trigger on its own: an agent that merely
-    writes it is not stopped on it (BL-052). Answering one agent's dialog with another's row
-    arithmetic is not a near miss: codex rests its cursor on the affirmative and claude on the
-    negative, so the confirming keypress lands on exactly the wrong option and the owner who pressed
-    *Trust* watches the agent quit. So a dialog is recognised by a string only its own agent draws,
-    cross-checked in `tests/provider_contract` against every other agent's real capture rather than
-    against its siblings' declarations.
+    ask the same question **verbatim**: the older Cursor program and `codex` 0.153.4-0.155.1 did.
+    It is one of three markers the classifier needs together, never a trigger on its own: an agent
+    that merely writes it is not stopped on it (BL-052). Answering one agent's dialog with
+    another's row arithmetic is not a near miss: codex rests its cursor on the affirmative and
+    claude on the negative, so the confirming keypress lands on exactly the wrong option and the
+    owner who pressed *Trust* watches the agent quit. So a dialog is recognised by a string only
+    its own agent draws, cross-checked in `tests/provider_contract` against every other agent's
+    real capture rather than against its siblings' declarations.
 
     Short strings, deliberately. A pane capture wraps at the pane's width, so a long sentence
     can be split across two rows at a width nobody measured — and an identifier that wraps is
@@ -85,9 +85,9 @@ class TrustDialog:
     cursor: str
     """The one character this agent draws on the row its selection rests on.
 
-    One character, and not anchored to the start of a line: `cursor-agent` draws its dialog
-    inside a box, so its `▶` sits behind a `│` and two spaces. A parser that looked for a row
-    *starting* with the glyph would find nothing there.
+    One character, and not anchored to the start of a line: an agent may draw its dialog
+    inside a box, where the glyph sits behind a border and spaces. A parser that looked for a
+    row *starting* with the glyph would find nothing there.
     """
 
     identifies_by: str
@@ -123,17 +123,13 @@ class OwnerDialog:
 
 HORIZONTAL_RULE = r"^ ?[─━═]{3,}$"
 """A line that is nothing but a horizontal rule, at most one column in (Codex 0.174 draws one
-from column 0 above and below its composer; Cursor draws one above its approval dialog's
-heading). Matched on the normalised line, whose trailing spaces are gone.
+from column 0 above and below its composer). Matched on the normalised line, whose
+trailing spaces are gone.
 
 **Anchored to the margin on purpose.** A draft's later lines are indented (two columns in
-Codex, four in Cursor), so a line the owner typed that is nothing but rule characters is never
+Codex), so a line the owner typed that is nothing but rule characters is never
 taken for decoration: removed, it would read a held draft as empty, and a message holding such
 a line could never read back as pasted."""
-
-BLOCK_BAND = r"^ ?[▄▀]{3,}$"
-"""A line that is nothing but half blocks, at most one column in (Cursor Build2026.10.22 draws
-one from column 1 above and below its composer). Anchored as `HORIZONTAL_RULE` is."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,7 +217,7 @@ class ComposerScreen:
     draft_line: str = r"^\s*"
     """What is stripped from each draft line before the lines are compared: its margin
     (OpenCode draws its composer inside a `┃` box), and any hint the agent draws on the composer
-    line itself (Cursor's right-aligned `ctrl+c to stop`)."""
+    line itself."""
     decorations: tuple[str, ...] = ()
     """Patterns (one line each) for lines the agent draws only to decorate its layout -- a
     full-width rule, a block band -- removed from the screen before every pattern above is
@@ -805,8 +801,8 @@ class ProviderDescriptor:
     """How to start the agent with no login so a new version's screens can be checked, or None
     when it cannot reach its composer without one.
 
-    Codex, Claude and OpenCode reach it with a dummy key or none (measured 2026-12-06); Cursor
-    refuses a dummy key and asks for a login, so it declares None and is never checked (OD-1)."""
+    All four agents reach it: Codex, Claude and OpenCode with a dummy key or none (measured
+    2026-12-06), Grok Build signed out (2026-12-20)."""
 
     limits_source: LimitsSourceSpec | None = None
     """The switch that decides whether, or from where, this provider's account limits are

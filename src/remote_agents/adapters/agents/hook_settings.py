@@ -889,7 +889,8 @@ def _holds_our_groups(document: dict[str, Any], provider: _HookProvider, ours: P
     return any(
         _is_our_group(group, provider)
         for event in (*provider.installed_events, *provider.retired_events)
-        for group in hooks.get(event) or ()
+        if isinstance(hooks.get(event), list)
+        for group in hooks[event]
     )
 
 

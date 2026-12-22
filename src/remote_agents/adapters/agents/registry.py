@@ -72,6 +72,7 @@ because the workspace is matched exactly.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shlex
 import shutil
@@ -1468,20 +1469,41 @@ def remove_retired_hook_files(home: Path, *, provider: str) -> str:
 
     Takes the home and not a settings path, because the files are the operator's real ones: a
     caller pointed at some other settings file has no business in them. A file holding nothing
-    of ours is not rewritten, and one that cannot be read or written is named and left alone --
-    the hooks the operator asked for do not depend on it.
+    of ours is neither rewritten nor mentioned, whatever its shape. One that cannot be read, or
+    that holds our command and cannot be rewritten exactly, is named and left alone -- the hooks
+    the operator asked for do not depend on it.
     """
     notes = []
     for file in _provider(provider).retired_files:
         path = home / file.configuration_relative_path
-        if not path.exists():
-            continue
         try:
-            if _holds_our_groups(_read_settings(path, file).document, file, None):
+            if _may_hold_our_command(path, file):
                 notes.append(_remove_hooks(path, file).summary)
         except HookInstallError as error:
-            notes.append(f"could not look for a retired {file.name} hook: {error}")
+            notes.append(f"a retired {file.name} hook may be left: {error}")
     return "".join(f"\n{note}" for note in notes)
+
+
+def _may_hold_our_command(path: Path, file: _HookProvider) -> bool:
+    """Whether a retired file holds an entry of ours, or is broken and names our command.
+
+    Asked before `_read_settings`, whose refusals are for a file about to be rewritten.
+    """
+    try:
+        # `stat`, not `exists`: a folder this user may not search is not an absent file. And a
+        # regular file only, because reading a pipe would wait for a writer that never comes.
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise HookInstallError(f"{path} is not a regular file")
+        content = path.read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as error:
+        raise HookInstallError(f"cannot read {path}: {error}") from error
+    try:
+        document = json.loads(content)
+    except ValueError:
+        return b"-m remote_agents agent-event" in content
+    return isinstance(document, dict) and _holds_our_groups(document, file, None)
 
 
 def _remove_hooks(settings_path: Path, selected: _HookProvider) -> HookInstallOutcome:

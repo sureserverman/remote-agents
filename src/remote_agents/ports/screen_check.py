@@ -45,7 +45,7 @@ class ScreenCheck:
     outside them: a recipe that reached the owner's own home could read or overwrite a real
     login.
     A descriptor declaring `None` says the agent cannot reach its composer without a login,
-    so its screens are never checked (Cursor, OD-1).
+    so its screens are never checked (OD-1).
     """
 
     files: Mapping[str, str] = field(default_factory=lambda: _NOTHING)
@@ -72,8 +72,8 @@ class InstalledAgent:
     executable: Path
     version: str
     version_line: str = ""
-    """The whole first line `--version` printed, which tells apart the programs one alias may
-    run (BL-155); `version` is only its number."""
+    """The whole first line `--version` printed, which says whether an alias still runs
+    its profile's declared program (BL-155); `version` is only its number."""
 
 
 class ScreenCheckOutcome(Enum):

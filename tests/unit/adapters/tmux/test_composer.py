@@ -30,7 +30,7 @@ from remote_agents.adapters.tmux.composer import (
 _PANES = Path(__file__).resolve().parents[3] / "fixtures" / "panes"
 
 #: The fixture directory is named for the agent; the descriptor for its profile. Grok Build's
-#: captures are swept by `test_grok_controls.py`.
+#: captures live in `fixtures/grok_migration/`; `test_grok_controls.py` pins each one's state.
 _PROFILE = {"claude": "claude", "codex": "codex", "opencode": "opencode"}
 
 #: Captures whose composer is buried under a command menu drawn below it. They are not idle, and

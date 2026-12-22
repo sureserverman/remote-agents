@@ -196,6 +196,10 @@ def test_the_service_composition_wires_the_limit_stop_watch(tmp_path, monkeypatc
     monkeypatch.setenv("REMOTE_AGENTS_TELEGRAM_BOT_TOKEN", "test-token")
     monkeypatch.setenv("REMOTE_AGENTS_OWNER_USER_ID", "7")
     monkeypatch.setenv("REMOTE_AGENTS_OWNER_CHAT_ID", "11")
+    monkeypatch.setattr(
+        "remote_agents.composition.service.profiles_keeping_a_draft",
+        lambda _descriptors: frozenset({"keeps-a-draft"}),
+    )
     home = tmp_path / "home"
     paths = ProductionPaths.for_home(home)
     paths.ensure_directories()
@@ -210,9 +214,10 @@ def test_the_service_composition_wires_the_limit_stop_watch(tmp_path, monkeypatc
         connection.close()
 
     assert isinstance(composition.limit_lift_watcher, LimitLiftWatcher)
-    # Cursor's lifted stop is retired and never nudged (DEC-110): a dropped keyword here would
-    # type "carry on" into a Cursor session at its cycle end.
-    assert composition.limit_lift_watcher._retire_only == frozenset({"cursor-agent"})
+    # A profile whose stop keeps the owner's draft is retired and never nudged (DEC-110): a
+    # dropped keyword here would type "carry on" over that draft at the lift. No profile declares
+    # one now, so the fold is answered for one that would.
+    assert composition.limit_lift_watcher._retire_only == frozenset({"keeps-a-draft"})
     # BL-111: the same outcome rows reach the service, or the daily prune silently never runs.
     assert composition.limit_stop_outcomes is not None
     # Without its history the limit-screen watch seeds a stop printed during a restart, and that

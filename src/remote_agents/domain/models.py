@@ -259,7 +259,7 @@ class SessionRecord:
     Read from the live process and kept in `session_cli_generations` (migration 29), never
     from the alias, which the vendor's channel switch repoints underneath a surviving pane.
     `None` is *unverified*: a row older than the migration, a pane not yet read, a reading
-    that matched neither program, a value this build does not know, or any other profile.
+    that did not match the declared program, a value this build does not know, or any other profile.
     Appended last, and copied by every positional rebuild in the store, for the reason the
     field above gives.
     """

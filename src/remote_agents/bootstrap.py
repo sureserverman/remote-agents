@@ -294,12 +294,13 @@ def main(
                     provider=arguments.provider,
                 )
             )
-            # Only beside the owner's real file: `--settings` names another one for a drill,
-            # which must not reach into their home.
+            # Only beside the owner's real file: a drill names another one, with `--settings`
+            # or the provider's own root variable, and must not reach into their home.
+            real = default_settings_path(Path.home(), provider=arguments.provider, environment={})
             retired = (
-                ""
-                if arguments.settings
-                else remove_retired_hook_files(Path.home(), provider=arguments.provider)
+                remove_retired_hook_files(Path.home(), provider=arguments.provider)
+                if settings_path == real
+                else ""
             )
         except (HookInstallError, ValueError) as error:
             print(error, file=sys.stderr)

@@ -9,6 +9,7 @@ every file it has written to (DEC-051).
 from __future__ import annotations
 
 import json
+import os
 import stat
 from pathlib import Path
 
@@ -121,14 +122,15 @@ def test_a_file_holding_no_entry_of_ours_is_not_rewritten(
     assert str(path) not in capsys.readouterr().out
 
 
-def test_a_legacy_file_that_cannot_be_read_is_named_and_grok_is_still_installed(
+def test_a_broken_file_naming_our_command_is_named_and_grok_is_still_installed(
     home: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    path = _legacy(home, b"{not json")
+    broken = _render(_with_ours(_FOREIGN))[:-3]
+    path = _legacy(home, broken)
 
     assert main(["install-agent-hooks", "--provider", "grok"]) == 0
 
-    assert path.read_bytes() == b"{not json"
+    assert path.read_bytes() == broken
     assert f"{path} is not valid JSON" in capsys.readouterr().out
     native = home / ".grok" / "hooks" / "remote-agents.json"
     assert registry.grok_hook_state(native) == "installed"
@@ -143,15 +145,76 @@ def test_no_legacy_file_is_created_or_mentioned(
     assert ".cursor" not in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("other", ["settings", "provider"])
-def test_only_the_real_grok_install_touches_the_legacy_file(home: Path, other: str) -> None:
-    """A drill names its own file with `--settings`, and must not reach the owner's home."""
+@pytest.mark.parametrize("content", [b"{not json", b'{"hooks":   {"stop": 5}}', b"[]"])
+def test_a_hand_written_file_with_nothing_of_ours_costs_no_word(
+    home: Path, capsys: pytest.CaptureFixture[str], content: bytes
+) -> None:
+    """Only a file that names this project is worth a line on every install."""
+    path = _legacy(home, content)
+
+    assert main(["install-agent-hooks", "--provider", "grok"]) == 0
+
+    assert path.read_bytes() == content
+    assert str(path) not in capsys.readouterr().out
+
+
+def test_our_entry_in_a_file_that_cannot_be_put_back_exactly_is_named(
+    home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    content = _render(_with_ours(_FOREIGN)).replace(b'"version": 1', b'"version":    1')
+    path = _legacy(home, content)
+
+    assert main(["install-agent-hooks", "--provider", "grok"]) == 0
+
+    assert path.read_bytes() == content
+    said = capsys.readouterr().out
+    assert f"the formatting of {path} cannot be reproduced exactly" in said
+
+
+def test_a_pipe_where_the_legacy_file_stood_does_not_hang_the_installer(
+    home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = home / ".cursor" / "hooks.json"
+    os.mkfifo(path)
+
+    assert main(["install-agent-hooks", "--provider", "grok"]) == 0
+
+    assert f"{path} is not a regular file" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads through any mode")
+@pytest.mark.parametrize("sealed", ["folder", "file"])
+def test_a_legacy_file_this_user_may_not_read_is_named(
+    home: Path, capsys: pytest.CaptureFixture[str], sealed: str
+) -> None:
+    path = _legacy(home, _render(_with_ours(_FOREIGN)))
+    target = path.parent if sealed == "folder" else path
+    mode = stat.S_IMODE(target.stat().st_mode)
+    target.chmod(0)
+    try:
+        assert main(["install-agent-hooks", "--provider", "grok"]) == 0
+    finally:
+        target.chmod(mode)
+
+    assert f"cannot read {path}" in capsys.readouterr().out
+    assert path.read_bytes() == _render(_with_ours(_FOREIGN))
+
+
+@pytest.mark.parametrize("other", ["settings", "grok-home", "provider"])
+def test_only_the_real_grok_install_touches_the_legacy_file(
+    home: Path, monkeypatch: pytest.MonkeyPatch, other: str
+) -> None:
+    """A drill names its own file, by option or by `GROK_HOME`, and must not reach the owner's."""
     content = _render(_with_ours(_FOREIGN))
     path = _legacy(home, content)
     elsewhere = home / "elsewhere" / "hooks.json"
     elsewhere.parent.mkdir()
     (home / ".codex").mkdir()
+    if other == "grok-home":
+        (home / "elsewhere" / "hooks").mkdir()
+        monkeypatch.setenv("GROK_HOME", str(home / "elsewhere"))
     arguments = {
+        "grok-home": ["--provider", "grok"],
         "settings": ["--provider", "grok", "--settings", str(elsewhere)],
         "provider": ["--provider", "codex"],
     }[other]

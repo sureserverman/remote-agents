@@ -1228,8 +1228,8 @@ A second session on a git project can run in its own worktree (BL-116). The READ
   git's state or a secret is refused at load, naming the key (`worktrees.copy` or
   `worktrees.projects`). Only untracked regular files are copied, never through a symlink.
 - **Trust.** Nothing is pre-written (DEC-016). Codex and Claude inherit the main repository's
-  trust. Grok has not been measured there; if it asks, answer it as usual.
-  Measured on 2026-10-09: [acceptance record](acceptance-2026-10-09-worktree-trust.md).
+  trust, measured on 2026-10-09: [acceptance record](acceptance-2026-10-09-worktree-trust.md).
+  Grok has not been measured there; if it asks, answer it as usual.
 - **A failed creation** leaves nothing: the launch fails with git's one-line reason, and any
   branch, folder or copy made so far is undone with git's unforced verbs. If even that undo was
   refused, the reason names what was left and the command that clears it.
@@ -1651,7 +1651,9 @@ the `cursor-agent` alias runs. It registers
 and the installer refuses a symlink at the file, at `hooks/` or at the Grok root. `doctor`'s
 `grok_hook` reports `missing`, `installed` or `unusable`. Since 0.89.0 the same command, with or
 without `--remove`, also takes out the one `stop` entry an older release may have left in
-`~/.cursor/hooks.json`; it names the file when it changes it, and leaves every other entry alone.
+`~/.cursor/hooks.json`, once its work on Grok's own file has succeeded. It names the file when it
+changes it, and leaves every other entry alone. With `--settings` or `GROK_HOME` pointing
+elsewhere it does not touch that file.
 **Run it, and `doctor`, with `GROK_HOME` unset.** Managed panes never carry `GROK_HOME` (the pane
 environment is a fixed list, DEC-158), so managed Grok always reads `~/.grok`; a hook written under
 another `GROK_HOME` would never fire for them, and doctor would be checking that other file.
@@ -1707,6 +1709,11 @@ uv run --locked remote-agents install-agent-hooks --provider grok
 > is recorded `failed` at 20 seconds, as before 0.68.0, and is promoted to `running` by the
 > repair pass after its first prompt. Agents read their hooks when a session starts, so sessions
 > already running pick the hook up only once they are relaunched.
+
+> **Upgrading to 0.89.0 or later: run the `grok` line if this host ever ran
+> `install-agent-hooks --provider cursor`.** That provider is gone, so the `stop` entry it wrote in
+> `~/.cursor/hooks.json` now fails (exit 2) each time the older Cursor program ends a turn. The
+> `grok` line takes the entry out. On a host without Grok, add `--remove`.
 
 `--remove` takes any of them back out. For opencode that deletes the generated plugin file as
 well as its entry, and it deletes only a file carrying this project's own generated-file marker:
@@ -2822,15 +2829,14 @@ uv run --locked remote-agents tui
    `https://api2.cursor.sh` for the month's figures, stamping them `Cursor API`. It never
    changes or refreshes that token, and it sends at most one request a minute from each
    surface. `remote-agents doctor` reports it in its `cursor_limits_source` line. With the switch off, the `grok` row reads `Grok limits: off in Settings`.
-   After the switch to Grok Build nothing renews that login, so the reading lapses at the
-   token's own expiry; a token past it is not sent. From then on, while `cursor-agent` runs
-   Grok, the row comes from `cursor-agent usage --json`, Grok's own command with Grok's own
+   `cursor-agent` runs Grok Build and nothing renews that login, so the reading lapses at the
+   token's own expiry; a token past it is not sent. From then on the row comes from `cursor-agent usage --json`, Grok's own command with Grok's own
    login, stamped `Grok usage`: the month and its reset, with no `cursor`/`other` pool split.
    The service first runs `cursor-agent --version` (at most once a minute) and asks `usage`
    only when that prints `grok <version>`. Grok's CLI may renew its own login while it runs,
    as it does when you run it; the service never touches `~/.grok/auth.json` itself.
    A network or server fault on the Cursor read does not switch sources. A signed-out Grok
-   reads "sign in to grok": run `cursor-agent`, which after the switch signs Grok in.
+   reads "sign in to grok": run `cursor-agent`, which signs Grok in.
    The bot's `Plan limits` block on `/sessions` carries the same rows and the same facts, one
    window per line: bar, percent, `↻` countdown, pace words, and each agent's source and age.
    The pane must never collapse to

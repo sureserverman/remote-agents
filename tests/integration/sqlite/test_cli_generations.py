@@ -12,7 +12,10 @@ from datetime import UTC, datetime
 import pytest
 
 from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
-from remote_agents.adapters.sqlite.cli_generations import SQLiteCliGenerations
+from remote_agents.adapters.sqlite.cli_generations import (
+    SQLiteCliGenerations,
+    generation_from_row,
+)
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS, apply_migrations, current_version
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
@@ -101,6 +104,18 @@ async def test_a_second_bind_never_replaces_the_first(tmp_path) -> None:
     assert await generations.generation_of(session_id) is None
     stored = connection.execute("SELECT generation FROM session_cli_generations").fetchall()
     assert [row[0] for row in stored] == ["cursor"]
+
+
+@pytest.mark.parametrize(("stored", "warned"), [("cursor", False), ("vim", True)])
+def test_a_row_from_before_the_older_program_was_retired_is_read_quietly(
+    caplog, stored, warned
+) -> None:
+    """Every ended session of the older program keeps its row, and every pass lists them all: a
+    warning each would fill the journal for good. A value nothing ever wrote is still named."""
+    with caplog.at_level("WARNING"):
+        assert generation_from_row(stored, "cursor-agent") is None
+
+    assert bool(caplog.records) is warned
 
 
 def test_the_table_refuses_an_update_and_an_unknown_value(tmp_path) -> None:
