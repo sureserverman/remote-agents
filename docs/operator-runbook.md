@@ -1913,6 +1913,19 @@ to, `--remove` reports `no agent hooks in <path>` or `no settings file at <path>
 
 ### When notifications stop arriving and nothing complains
 
+**Start with the hooks.** `remote-agents doctor --json` reports `hooks`, one line for each agent:
+
+| Line | Meaning | What to do |
+|---|---|---|
+| `installed` | This release's hooks are in the agent's settings. | Nothing. |
+| `missing` | None of ours are there, so the agent reports no activity. | Run the command the line names. |
+| `stale` | Ours are there, but another release or another install wrote them. | Run the command the line names. |
+| `unreadable` | The settings file could not be read. | Run the command: it says why and changes nothing. |
+| `installed, waiting for you` | Codex has new or changed hooks, ours or a plugin's, and runs none of those until you trust them. A new session opens on that question. | Open a Codex session and answer *Hooks need review*. |
+
+Codex is asked through its running daemon. With no daemon the line says that the review could not be
+read. `grok_hook` and `opencode_plugin` stay as they were.
+
 The failure mode to know about is a symlink standing anywhere on the spool path. The hook opens its
 directory through a check that refuses to write *through* a link, and it cannot say so: it is
 running inside the agent's process, where raising would disrupt the session the owner is working

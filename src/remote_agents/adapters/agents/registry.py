@@ -138,6 +138,7 @@ from remote_agents.ports.agent_usage import (
     LimitsAbsence,
     UsageQuery,
 )
+from remote_agents.ports.hook_review import HookState
 from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.provider_descriptor import (
@@ -1392,6 +1393,43 @@ def grok_hook_state(path: Path) -> str:
         return "installed"
     except (OSError, ValueError, TypeError, AttributeError, KeyError, HookInstallError):
         return "unusable"
+
+
+def hook_state(provider: str, path: Path) -> HookState:
+    """What is installed for `provider` at its settings file, for `doctor`, whichever shape it
+    takes. Stale is ours, and not what this build would write; installing again replaces it."""
+    selected = _provider(provider)
+    if selected.plugin is not None:
+        plugin = {None: HookState.MISSING, "current": HookState.INSTALLED}
+        return plugin.get(opencode_plugin_state(path), HookState.STALE)
+    if selected.dedicated_file:
+        dedicated = {"missing": HookState.MISSING, "installed": HookState.INSTALLED}
+        return dedicated.get(grok_hook_state(path), HookState.STALE)
+    if not path.exists():
+        return HookState.MISSING
+    try:
+        declared = _read_settings(path, selected).document.get("hooks") or {}
+        ours = {
+            event: [group for group in groups if _is_our_group(group, selected)]
+            for event, groups in declared.items()
+            if isinstance(groups, list)
+        }
+    except HookInstallError:
+        return HookState.UNREADABLE
+    if not any(ours.values()):
+        return HookState.MISSING
+    if any(len(ours.get(event, ())) != 1 for event in selected.installed_events) or any(
+        ours.get(event) for event in selected.retired_events
+    ):
+        return HookState.STALE
+    programs = {
+        Path(shlex.split(entry["command"])[0])
+        for groups in ours.values()
+        for group in groups
+        for entry in group["hooks"]
+    }
+    runnable = programs == {Path(sys.executable)} and os.access(sys.executable, os.X_OK)
+    return HookState.INSTALLED if runnable else HookState.STALE
 
 
 def install_agent_hooks(

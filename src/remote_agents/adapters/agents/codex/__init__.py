@@ -188,7 +188,13 @@ def descriptor() -> ProviderDescriptor:
             # that merely shows the words (a diff, a transcript) is no owner dialog; the loose
             # `dialogs` entry above still refuses to type there, the safe direction.
             hook_review=HookReviewDialog(
-                hook_review_menu, 3, daemon.current_hook_set, highlighted, trust_row=2
+                hook_review_menu,
+                3,
+                daemon.current_hook_set,
+                highlighted,
+                trust_row=2,
+                title="Hooks need review",
+                waiting=daemon.hooks_waiting,
             ),
             owner_dialogs=(
                 OwnerDialog(

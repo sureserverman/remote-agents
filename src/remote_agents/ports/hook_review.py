@@ -19,3 +19,12 @@ class HookAnswer(StrEnum):
     DECLINED = "declined"
     CHANGED = "changed"
     UNCERTAIN = "uncertain"
+
+
+class HookState(StrEnum):
+    """What a provider's settings hold of the hooks this project installs there."""
+
+    INSTALLED = "installed"
+    MISSING = "missing"
+    STALE = "stale"
+    UNREADABLE = "unreadable"

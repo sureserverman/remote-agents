@@ -224,6 +224,18 @@ class CodexThreadPermissions:
             return None
         return current_set(result, folder, count)
 
+    async def hooks_waiting(self, folder: Path) -> int | None:
+        """How many hooks a session in `folder` would ask the owner to review; None when the
+        daemon did not say. The same list while the question is open (0.179.0, 2026-12-22)."""
+        from remote_agents.adapters.agents.codex.hook_review import pending_hooks
+
+        try:
+            (result,) = await self._session(None, (("hooks/list", {"cwds": [str(folder)]}),))
+        except ThreadPermissionsError:
+            return None
+        pending = pending_hooks(result, folder)
+        return None if pending is None else len(pending)
+
     async def loaded_threads(self) -> frozenset[str]:
         """The ids of every thread loaded on the daemon (`thread/loaded/list`, all pages)."""
         threads: set[str] = set()

@@ -44,6 +44,15 @@ def highlighted(styled: str, cursor: int) -> bool:
 
 def current_set(result: object, folder: Path, count: int) -> str | None:
     """Identify changes in the currently configured hooks. The popup owns a separate snapshot."""
+    pending = pending_hooks(result, folder)
+    if pending is None or len(pending) != count:
+        return None
+    return hashlib.sha256(json.dumps(sorted(pending.items())).encode()).hexdigest()
+
+
+def pending_hooks(result: object, folder: Path) -> dict[str, str] | None:
+    """The enabled hooks Codex will not run until the owner trusts them, by key, or None when the
+    answer cannot be read whole."""
     if (
         not isinstance(result, dict)
         or not isinstance(data := result.get("data"), list)
@@ -80,6 +89,4 @@ def current_set(result: object, folder: Path, count: int) -> str | None:
         ):
             return None
         pending[key] = digest
-    if len(pending) != count:
-        return None
-    return hashlib.sha256(json.dumps(sorted(pending.items())).encode()).hexdigest()
+    return pending

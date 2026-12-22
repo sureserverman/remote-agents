@@ -654,6 +654,17 @@ def test_doctor_reports_the_grok_hook_independently_of_delivery(
     assert json.loads(capsys.readouterr().out)["grok_hook"] == expected
 
 
+def test_doctor_prints_a_hooks_line_for_every_agent_beside_the_verdict(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    _arrange(tmp_path, monkeypatch, _SYSTEMD, liveness_exit_zero=True)
+    assert main(["doctor", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert set(report["hooks"]) == {"claude", "codex", "cursor-agent", "opencode"}
+    assert report["hooks"]["codex"].startswith("missing (run remote-agents install-agent-hooks")
+    assert report["healthy"] is True and "hooks" not in report["components"]
+
+
 def test_doctor_reports_a_switch_a_fourth_vertical_declares_with_no_edit_to_doctor(
     tmp_path, monkeypatch, capsys
 ) -> None:

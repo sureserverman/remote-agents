@@ -9,6 +9,7 @@ from typing import Literal
 from remote_agents.application.health import health_report
 from remote_agents.domain.conversations import ProfileResumeCapability
 from remote_agents.domain.profiles import ProfileCompatibility
+from remote_agents.ports.hook_review import HookState
 from remote_agents.ports.screen_check import ScreenCheckOutcome, ScreenCheckRecord
 from remote_agents.ports.service_supervisor import LivenessMeaning, SupervisorKind
 
@@ -24,6 +25,26 @@ class SandboxReading:
     holder: SandboxHolder
     label: str
     fix: str | None = None
+
+
+def hooks_line(provider: str, state: HookState, *, review: str | None, waiting: int | None) -> str:
+    """One agent's hooks in a sentence that ends with what the reader can do.
+
+    `provider` is the name the installer takes. `review` is the question the agent asks its owner
+    before it runs a new hook, None for an agent that asks none, and `waiting` how many wait for
+    its answer now, None when that could not be read.
+    """
+    if state is not HookState.INSTALLED:
+        return f"{state.value} (run remote-agents install-agent-hooks --provider {provider})"
+    if review is None or waiting == 0:
+        return state.value
+    if waiting is None:
+        return f"{state.value} (whether any wait for your review could not be read)"
+    hooks = "1 new or changed hook" if waiting == 1 else f"{waiting} new or changed hooks"
+    return (
+        f"{state.value}, waiting for you: {hooks}, from any source, will not run until you trust "
+        f'them (open a {provider} session and answer "{review}")'
+    )
 
 
 def doctor(
@@ -133,6 +154,7 @@ def production_doctor(
     unbound_sessions: int | None = None,
     permission_failures: int | None = None,
     sandbox: tuple[SandboxReading, ...] | None = None,
+    hooks: Mapping[str, str] | None = None,
     grok_hook: str | None = None,
     opencode_plugin: str | None = None,
     screen_checks: Mapping[str, str] | None = None,
@@ -298,6 +320,10 @@ def production_doctor(
         # A count, and never a verdict: the session works, on its agent's own configuration,
         # and nothing automatic is typed into it until its preset is applied.
         report["permission_failures"] = permission_failures
+    if hooks:
+        # One sentence per agent that takes hooks (`hooks_line`). Never a verdict: a session
+        # without them works, and only its activity goes unreported.
+        report["hooks"] = dict(hooks)
     if grok_hook is not None:
         report["grok_hook"] = grok_hook
     if opencode_plugin is not None:

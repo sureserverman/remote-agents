@@ -109,6 +109,10 @@ class HookReviewDialog:
     current_set: Callable[[Path, int], Awaitable[str | None]]
     highlighted: Callable[[str, int], bool]
     trust_row: int
+    title: str
+    """The question's own first line, for telling the owner what to look for."""
+    waiting: Callable[[Path], Awaitable[int | None]]
+    """How many hooks a session in this folder would ask the owner about; None when unknown."""
 
 
 @dataclass(frozen=True, slots=True)
