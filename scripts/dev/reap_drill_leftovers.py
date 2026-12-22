@@ -6,8 +6,9 @@
     python3 scripts/dev/reap_drill_leftovers.py --apply    stop and remove what is listed
 
 A leftover is a tmux server that names its owner, once that owner is gone, with what runs in it;
-an `opencode serve` nobody waits for, with a temporary home and its working folder deleted; and
-a tmux socket nobody listens on.
+a process nobody waits for whose environment names a drill or a test run that is gone; an
+`opencode serve` nobody waits for, with a temporary home and its working folder deleted; and a
+tmux socket nobody listens on.
 
 **A tmux server that names no owner is never listed**, however old or idle it looks: it may be
 the owner's, with its terminal closed. Never listed either: the sockets `remote-agents` and
@@ -16,7 +17,8 @@ server, and what runs under one of those. A process whose control group cannot b
 listed, so a host without them lists sockets alone; nor is a server whose environment cannot.
 
 A shared OpenCode server that a drill's own service started is in such a control group too, so
-it is not listed: `ss` and its `HOME` find that one.
+it is not listed: `ss` and its `HOME` find that one. Nor is any `codex app-server` or `opencode
+serve` by the drill it was started from alone: the owner's sessions may share it since.
 
 Standard library only. What is stopped is chosen by pid from `/proc`, never by `pkill`.
 """
@@ -36,11 +38,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "support"))
-from owned_sockets import OWNER_VARIABLE, is_gone, owner_of  # noqa: E402
+from owned_sockets import OWNER_VARIABLE, PREFIX, is_gone, namespace, owner_of  # noqa: E402
 
 _PROTECTED_SOCKETS = frozenset({"remote-agents", "default"})
 _PROTECTED_GROUP = re.compile(r"/(remote-agents\.service|ra-opencode-shared-[^/]*)(/|$)")
 _DRILL_SOCKET = re.compile(r"ra-drill-(\d+)-")
+_DRILL_VARIABLE = "RA_DRILL_SOCKET"
+_SHARED_SERVERS = frozenset({"app-server", "serve"})
 _TMUX_SERVER = "tmux: server"
 _SOCKET_AGE_SECONDS = 60
 _STOP_SECONDS = 5.0
@@ -66,6 +70,8 @@ class Process:
     arguments: tuple[str, ...] = ()
     socket: Path | None = None
     """What a tmux server listens on."""
+    namespace: int = 0
+    """The pid namespace its own pids are counted in, or 0 when that could not be read."""
 
 
 @dataclass(frozen=True)
@@ -80,7 +86,11 @@ def stray_processes(table: Mapping[int, Process]) -> list[Leftover]:
     for process in table.values():
         if _protected(process, table) or process.environment is None:
             continue
-        why = _stray_server(process, table) or _stray_opencode(process, table)
+        why = (
+            _stray_server(process, table)
+            or _stray_opencode(process, table)
+            or _stray_orphan(process, table)
+        )
         if why:
             found[process.pid] = why
     for process in table.values():
@@ -115,19 +125,46 @@ def _stray_server(process: Process, table: Mapping[int, Process]) -> str | None:
         return None
     name = process.socket.name
     if drill := _DRILL_SOCKET.match(name):
-        pid, gone = int(drill[1]), not _alive(int(drill[1]), process, table)
-    elif owner := owner_of(name, (process.environment or {}).get(OWNER_VARIABLE, "")):
-        started = {pid: each.started for pid, each in table.items()}
-        pid, gone = owner.pid, is_gone(owner, started.get)
+        pid = _gone_drill(int(drill[1]), process, table)
     else:
+        pid = _gone_run(name, process, table)
+    return None if pid is None else f"tmux server {name}: its owner {pid} is gone"
+
+
+def _stray_orphan(process: Process, table: Mapping[int, Process]) -> str | None:
+    """What outlived the server it ran beside or in. A tmux server is judged by its name alone."""
+    if (
+        process.name == _TMUX_SERVER
+        or not _is_orphan(process, table)
+        or _SHARED_SERVERS.intersection(process.arguments[1:])
+    ):
         return None
-    return f"tmux server {name}: its owner {pid} is gone" if gone else None
+    environment = process.environment or {}
+    if drill := _DRILL_SOCKET.match(environment.get(_DRILL_VARIABLE, "")):
+        if (pid := _gone_drill(int(drill[1]), process, table)) is not None:
+            return f"{process.name}, left by the drill {pid}, which is gone"
+    if (pid := _gone_run(PREFIX, process, table)) is not None:
+        return f"{process.name}, left by the test run {pid}, which is gone"
+    return None
 
 
-def _alive(owner: int, server: Process, table: Mapping[int, Process]) -> bool:
-    """Whether that pid is still the process that started the server: pids are used again."""
-    found = table.get(owner)
-    return found is not None and found.started <= server.started
+def _gone_drill(pid: int, process: Process, table: Mapping[int, Process]) -> int | None:
+    """`pid` when it is no longer the drill that started `process`: pids are used again."""
+    if process.namespace != namespace():
+        return None
+    found = table.get(pid)
+    return None if found is not None and found.started <= process.started else pid
+
+
+def _gone_run(name: str, process: Process, table: Mapping[int, Process]) -> int | None:
+    owner = owner_of(name, (process.environment or {}).get(OWNER_VARIABLE, ""))
+    started = {pid: each.started for pid, each in table.items()}
+    return owner.pid if owner is not None and is_gone(owner, started.get) else None
+
+
+def _is_orphan(process: Process, table: Mapping[int, Process]) -> bool:
+    parent = table.get(process.parent)
+    return parent is None or parent.pid == 1 or parent.name == "systemd"
 
 
 def _stray_opencode(process: Process, table: Mapping[int, Process]) -> str | None:
@@ -139,8 +176,7 @@ def _stray_opencode(process: Process, table: Mapping[int, Process]) -> str | Non
         or not process.folder.endswith(" (deleted)")
     ):
         return None
-    parent = table.get(process.parent)
-    if parent is not None and parent.pid != 1 and parent.name != "systemd":
+    if not _is_orphan(process, table):
         return None  # whatever started it is still there
     return f"opencode serve of a drill in {home}"
 
@@ -184,7 +220,15 @@ def read_process(
         group=_group(folder / "cgroup"),
         arguments=tuple(argument for argument in arguments if argument) or ("",),
         socket=_socket_of(folder / "fd", paths or {}) if name == _TMUX_SERVER else None,
+        namespace=_namespace(folder / "ns" / "pid"),
     )
+
+
+def _namespace(path: Path) -> int:
+    try:
+        return path.stat().st_ino
+    except OSError:
+        return 0
 
 
 def _group(path: Path) -> str:

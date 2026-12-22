@@ -1420,9 +1420,9 @@ python3 scripts/dev/reap_drill_leftovers.py --check    # the same, exit 1 when t
 python3 scripts/dev/reap_drill_leftovers.py --apply    # stop and remove what is listed
 ```
 
-It lists a tmux server only when the drill or test run it names is gone, so read the list for
-what it says and not for what it leaves out: a server opened by hand names nobody and is never
-listed. The live service, its console and the default tmux server are never listed either. The
+It lists a tmux server, or a process nobody waits for, only when the drill or test run it names is
+gone, so read the list for what it says and not for what it leaves out: a server opened by hand
+names nobody and is never listed. The live service, its console and the default tmux server are never listed either. The
 next test run also ends the servers of a killed one by itself.
 
 ## Drill: does the macOS daemon behave like the Linux one?

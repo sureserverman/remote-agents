@@ -36,6 +36,7 @@ def _process(pid: int, name: str = "sleep", **facts) -> Process:
     facts.setdefault("environment", {"HOME": "/home/owner"})
     facts.setdefault("folder", "/home/owner")
     facts.setdefault("group", PANE)
+    facts.setdefault("namespace", namespace())
     return Process(pid=pid, name=name, **facts)
 
 
@@ -224,10 +225,56 @@ def test_a_server_that_names_its_drill_pid_goes_when_that_pid_does() -> None:
 
     assert _pids(server) == {500}
     assert _pids(server, _process(400, "bash")) == set()
+    assert _pids(server, _process(400, "firefox", started=9000)) == {500}, "the pid used again"
 
 
 def test_an_unreadable_environment_lists_nothing() -> None:
     assert _pids(_server(500, "ra-drill-400-limits", environment=None)) == set()
+
+
+_DRILL = {"RA_DRILL_SOCKET": "ra-drill-400-limits"}
+
+
+@pytest.mark.parametrize("marks", [_DRILL, _owned_by(400)], ids=["drill", "test-run"])
+def test_a_process_a_gone_drill_or_run_left_without_its_server_is_a_leftover(marks) -> None:
+    """Seen on this host: a drill's command that ignored the stop ran on, and nothing listed it."""
+    left = _process(500, "bash", environment={"HOME": "/home/owner"} | marks)
+    below = _process(501, "sleep", parent=500, environment=left.environment)
+
+    assert _pids(left, below) == {500, 501}
+    assert _pids(left, below, _process(400, "bash")) == set(), "its drill still runs"
+
+
+def test_a_marked_process_that_somebody_still_waits_for_is_not() -> None:
+    shell = _process(300, "zsh")
+
+    assert _pids(shell, _process(500, "bash", parent=300, environment=_DRILL)) == set()
+
+
+def test_a_server_opened_from_a_drill_under_another_name_is_not_nor_what_runs_in_it() -> None:
+    """It may be the owner's own by now: the mark is only what it was started from."""
+    server = _server(500, "work", environment=_DRILL)
+
+    assert _pids(server, _process(501, "claude", parent=500, environment=_DRILL)) == set()
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [("/usr/bin/codex", "app-server", "--listen", "unix://"), ("/bin/opencode", "serve")],
+)
+def test_a_server_agents_share_is_not_whoever_started_it(arguments) -> None:
+    shared = _process(500, "node", environment={"HOME": "/home/owner"} | _DRILL,
+                      arguments=arguments)  # fmt: skip
+
+    assert _pids(shared) == set()
+
+
+def test_a_drill_inside_a_sandbox_is_never_called_gone() -> None:
+    """The pid in its name is one of the sandbox's own."""
+    inside = {"namespace": namespace() + 1}
+
+    assert _pids(_server(500, "ra-drill-400-limits", **inside)) == set()
+    assert _pids(_process(500, "bash", environment=_DRILL, **inside)) == set()
 
 
 def _opencode(home: str, **facts) -> Process:

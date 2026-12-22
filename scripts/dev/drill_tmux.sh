@@ -44,9 +44,12 @@ end_process() {
 # The server ends by its pid: the tmux command for it is one no file here may hold
 # (tests/security/check_surface.py).
 remove_server() {
-  local server
+  local server program programs
+  programs=$(tmux -L "$RA_DRILL_SOCKET" list-panes -a -F '#{pane_pid}' 2>/dev/null)
   server=$(tmux -L "$RA_DRILL_SOCKET" display-message -p '#{pid}' 2>/dev/null)
   [[ $server =~ ^[1-9][0-9]*$ ]] && end_process "$server"
+  # The closing tells each of them to end, which a program may ignore.
+  for program in $programs; do end_process "$program"; done
   rm -f -- "$socket_path"
 }
 

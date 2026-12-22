@@ -123,6 +123,19 @@ def test_a_command_that_ignores_the_stop_is_ended_all_the_same(drill) -> None:
     assert not _runs(command) and not _is_left(name)
 
 
+def test_a_program_in_the_drill_that_ignores_the_closing_is_ended_with_it(drill) -> None:
+    deaf = "trap '' HUP TERM; while :; do sleep 0.1; done"
+    child = drill(
+        f"{_SAY}; tmux -L $RA_DRILL_SOCKET new-window -P -F '#{{pane_pid}}' -t drill "
+        f'"exec bash -c \\"{deaf}\\""; sleep 0.5'
+    )
+    name = _name(child)
+    program = int(_name(child))
+
+    assert child.wait(20) == 0
+    assert not _runs(program) and not _is_left(name)
+
+
 def _runs(pid: int) -> bool:
     shown = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
     return shown.stdout.strip()[:1] not in ("", "Z")
