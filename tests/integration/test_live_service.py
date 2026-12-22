@@ -193,7 +193,7 @@ async def test_private_bot_boundary_renders_and_refreshes_only_issued_owner_call
     await boundary.callback(_trusted_update(callback=callback), None)
 
     assert callback.answers == [None]
-    assert callback.edits[0]["text"] == "<b>Launch 1/1</b>\nSelect a project to launch."
+    assert callback.edits[0]["text"] == "<b>Projects 1/1</b>\nSelect a project."
 
     await boundary.callback(_trusted_update(callback=callback), None)
 
@@ -414,7 +414,7 @@ async def test_owner_commands_render_only_the_private_chat_surface() -> None:
     await boundary.sessions_command(_trusted_update(message=sessions), None)
     await boundary.help_command(_trusted_update(message=help_message), None)
 
-    assert launch.replies[0]["text"] == "<b>Launch 1/1</b>\nSelect a project to launch."
+    assert launch.replies[0]["text"] == "<b>Projects 1/1</b>\nSelect a project."
     assert sessions.replies[0]["text"] == ("<b>Sessions</b> · 0\nNothing is running.")
     assert not sessions.replies[0]["reply_markup"].inline_keyboard
     assert len(launch.carriers) == 1
@@ -524,7 +524,7 @@ async def test_private_bot_boundary_pages_through_the_entire_project_catalogue()
     await boundary.callback(_trusted_update(callback=first), None)
 
     first_page = first.edits[0]["reply_markup"].inline_keyboard
-    assert first.edits[0]["text"] == "<b>Launch 1/3</b>\nSelect a project to launch."
+    assert first.edits[0]["text"] == "<b>Projects 1/3</b>\nSelect a project."
     assert [row[0].text for row in first_page[:10]] == [f"Project {number}" for number in range(10)]
     second = _Callback(
         next(
@@ -1031,12 +1031,12 @@ def test_a_resume_project_page_stays_inside_the_resume_flow() -> None:
 
 
 def test_the_two_flows_cannot_page_into_each_others_stored_views() -> None:
-    """Launch and resume both store a view called "all"; keying by flow keeps them apart."""
+    """Projects and resume both store a view called "all"; keying by flow keeps them apart."""
     boundary = build_private_bot(7, 11, backend=backend_for(catalogue=_catalogue(30)))
-    boundary.launch_resume._projects_reply(_catalogue(30), view_id="search", flow="launch")
+    boundary.launch_resume._projects_reply(_catalogue(30), view_id="search")
 
     # Resume never stored a "search" view, so paging into one is refused rather than
-    # silently answered with the launch flow's results. Only a search is refused: an "all"
+    # silently answered with the other flow's results. Only a search is refused: an "all"
     # view is reconstructible from the catalogue and re-renders instead.
     assert boundary.launch_resume._project_page_reply("search|2", flow="resume").text == (
         "That search is no longer open. Search again."

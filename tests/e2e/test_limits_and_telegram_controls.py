@@ -119,7 +119,7 @@ async def test_controls_keep_the_neighbor_alive_through_a_guarded_replacement(tm
         assert keyboard["is_persistent"] and keyboard["resize_keyboard"]
         assert [[k["text"] for k in row] for row in keyboard["keyboard"]] == [
             ["Sessions", "Limits"],
-            ["Launch", "Resume"],
+            ["Projects"],
             ["Settings"],
         ]
         print("Keyboard", json.dumps(keyboard, ensure_ascii=False))

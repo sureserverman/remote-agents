@@ -591,12 +591,11 @@ async def _outcome_screens() -> dict[str, object]:
 @pytest.mark.asyncio
 async def test_no_screen_offers_a_body_button_that_duplicates_the_bar() -> None:
     """The class the Stage 1 reviews enumerated: buttons that were the only way out before a
-    permanent way out existed. A body `Launch` directly above the bar's `Launch` reads as a
-    bug, and on the launch-failure screen it sat above a *marked* `• Launch`.
+    permanent way out existed. A body button directly above the bar's own reads as a bug.
 
     Swept over every screen in the set rather than the one the plan happened to name.
     """
-    bar = {"Sessions", "Launch", "Resume", "Settings", "Launch another"}
+    bar = {"Sessions", "Limits", "Projects", "Settings", "Launch another"}
 
     for name, rendered in (await _outcome_screens()).items():
         keyboard = rendered.keyboard if hasattr(rendered, "keyboard") else rendered.inline_keyboard
@@ -606,14 +605,12 @@ async def test_no_screen_offers_a_body_button_that_duplicates_the_bar() -> None:
 
 
 def test_owner_commands_mirror_the_navigation_bar() -> None:
-    """The menu and the bar should name the same places. `/resume` had never been listed at
-    all, and `/start` is unlisted now that it lands where `/sessions` does — it stays
-    *registered* because Telegram requires it of every bot."""
+    """The menu and the keyboard name the same places. `/start`, `/launch` and `/resume` are
+    answered and not listed: the first lands where `/sessions` does, the others on Projects."""
     from remote_agents.adapters.telegram.service import _OWNER_COMMANDS
 
     assert [command.command for command in _OWNER_COMMANDS] == [
-        "launch",
-        "resume",
+        "projects",
         "sessions",
         "limits",
         "settings",
@@ -629,34 +626,30 @@ def test_owner_commands_no_longer_have_a_home_to_render() -> None:
     assert not hasattr(service.PrivateBotBoundary, "_home_reply")
 
 
-@pytest.mark.asyncio
-async def test_owner_commands_reach_the_resume_picker_when_resume_is_wired() -> None:
-    """`/resume` is new dispatch wiring, not a rename, so its success path needs its own
-    proof: nothing else shows that the *command* reaches the picker the Resume button does."""
+@pytest.mark.parametrize("command", ["projects", "launch", "resume"])
+@pytest.mark.parametrize("with_resume", [True, False])
+async def test_every_way_to_a_project_opens_projects(command: str, with_resume: bool) -> None:
+    """`/launch` and `/resume` are what the owner's fingers know, so they still answer."""
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    boundary = _boundary(with_resume=with_resume)
+
+    await getattr(boundary, f"{command}_command")(chat.message_update(f"/{command}"), None)
+
+    shown = chat.messages[boundary.view.anchor()]
+    assert shown.text == "<b>Projects 1/1</b>\nSelect a project."
+    assert _rows(shown)[0] == ["Demo"]
+
+
+@pytest.mark.parametrize("label", ["Launch", "Resume"])
+async def test_an_old_keyboard_label_is_text_like_any_other(label: str) -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     boundary = _boundary()
+    await boundary.sessions_command(chat.message_update("/sessions"), None)
+    before = chat.messages[boundary.view.anchor()].text
 
-    await boundary.resume_command(chat.message_update("/resume"), None)
+    await boundary.text(chat.message_update(label), None)
 
-    shown = chat.messages[boundary.view.anchor()]
-    assert shown.text.startswith("<b>Resume 1/1</b>")
-    assert _rows(shown)[0] == ["Demo"]
-    assert ["Sessions", "Launch", "Resume", "Settings"] not in _rows(shown)
-
-
-@pytest.mark.asyncio
-async def test_owner_commands_answer_resume_even_where_it_is_unavailable() -> None:
-    """The menu is set once for the chat and cannot vary per screen the way the bar does,
-    so `/resume` is listed on a composition that wires no conversation service. It answers
-    with a sentence rather than nothing."""
-    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
-    boundary = _boundary(with_resume=False)
-
-    await boundary.resume_command(chat.message_update("/resume"), None)
-
-    shown = chat.messages[boundary.view.anchor()]
-    assert "Resume is unavailable." in shown.text
-    assert _rows(shown) == []
+    assert chat.messages[boundary.view.anchor()].text == before
 
 
 class _ResumingLauncher(_Launcher):
@@ -720,6 +713,15 @@ async def test_a_resume_refused_for_a_codex_remote_control_change_says_so() -> N
     assert "Nothing was started" in text
 
 
+async def _press_a_stored_resume(chat: FakeChat, boundary: PrivateBotBoundary) -> int:
+    """Press the Resume button of a message drawn before Projects replaced it."""
+    await boundary.sessions_command(chat.message_update("/sessions"), None)
+    anchor = boundary.view.anchor()
+    token = boundary.callbacks.create("resume.open", "projects", OWNER, CHAT, anchor)
+    await boundary.callback(chat.press(token, on=anchor), None)
+    return anchor
+
+
 @pytest.mark.asyncio
 async def test_resume_without_review_makes_the_conversation_choice_the_act() -> None:
     """Launch stopped asking for a review when choosing the agent became the act. Choosing a
@@ -737,8 +739,7 @@ async def test_resume_without_review_makes_the_conversation_choice_the_act() -> 
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     boundary, launcher = _resume_boundary()
 
-    await boundary.resume_command(chat.message_update("/resume"), None)
-    anchor = boundary.view.anchor()
+    anchor = await _press_a_stored_resume(chat, boundary)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Claude")), None)
     conversation = _rows(chat.messages[anchor])[0][0]
@@ -760,8 +761,7 @@ async def test_resume_without_review_drops_a_repeated_press(monkeypatch) -> None
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     boundary, launcher = _resume_boundary()
 
-    await boundary.resume_command(chat.message_update("/resume"), None)
-    anchor = boundary.view.anchor()
+    anchor = await _press_a_stored_resume(chat, boundary)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Claude")), None)
     conversation = _rows(chat.messages[anchor])[0][0]
@@ -781,8 +781,7 @@ async def test_resume_without_review_still_refuses_a_project_that_left_the_catal
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     boundary, launcher = _resume_boundary()
 
-    await boundary.resume_command(chat.message_update("/resume"), None)
-    anchor = boundary.view.anchor()
+    anchor = await _press_a_stored_resume(chat, boundary)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Claude")), None)
     conversation = _rows(chat.messages[anchor])[0][0]
@@ -1278,7 +1277,7 @@ async def test_bottom_keyboard_and_board_have_separate_deliveries(with_resume):
     assert keyboard.is_persistent and keyboard.resize_keyboard
     assert [[(b.text, b.style) for b in row] for row in keyboard.keyboard] == [
         [("Sessions", "primary"), ("Limits", "primary")],
-        [("Launch", "success")] + ([("Resume", None)] if with_resume else []),
+        [("Projects", "success")],
         [("Settings", None)],
     ]
     assert carriers[0].message_id != boundary.view.anchor()
@@ -1304,12 +1303,10 @@ async def test_keyboard_recovery_preserves_the_board_and_retires_only_the_old_ca
     assert first not in chat.messages and second != first
 
     restarted.backend = _boundary().backend
-    await restarted.text(chat.message_update("Launch"), None)
-    third = store.carrier(CHAT)
-    assert second not in chat.messages and third != second
-    assert chat.messages[third].reply_markup.keyboard[1][1].text == "Resume"
+    await restarted.text(chat.message_update("Projects"), None)
+    assert store.carrier(CHAT) == second, "what can be resumed changes nothing on it"
 
-    await chat.bot.delete_message(chat_id=CHAT, message_id=third)
+    await chat.bot.delete_message(chat_id=CHAT, message_id=second)
     await restarted.start(chat.message_update("/start"), None)
-    assert store.carrier(CHAT) in chat.messages and store.carrier(CHAT) != third
+    assert store.carrier(CHAT) in chat.messages and store.carrier(CHAT) != second
     assert store.anchor(CHAT) == board and notice.message_id in chat.messages

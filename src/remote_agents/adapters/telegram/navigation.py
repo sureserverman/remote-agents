@@ -11,8 +11,7 @@ from remote_agents.application.session_actions import CLEANUP, FORCE, GRACEFUL
 DESTINATIONS = {
     "Sessions": ("sessions.open", "sessions"),
     "Limits": ("limits.page", "1"),
-    "Launch": ("launch.open", "projects"),
-    "Resume": ("resume.open", "projects"),
+    "Projects": ("projects.open", "projects"),
     "Settings": ("settings.open", "default"),
 }
 
@@ -20,11 +19,12 @@ _FLOW = {
     "sessions": "sessions",
     "session": "sessions",
     "remote": "sessions",
-    "launch": "launch",
-    "project": "launch",
-    "resume": "resume",
-    "sched": "launch",
-    "schedule": "launch",
+    "projects": "projects",
+    "launch": "projects",
+    "project": "projects",
+    "resume": "projects",
+    "sched": "projects",
+    "schedule": "projects",
     "schedules": "sessions",
     "settings": "settings",
     "host": "settings",
@@ -37,17 +37,14 @@ def flow_of(action: str) -> str | None:
     return _FLOW.get(action.partition(".")[0])
 
 
-def navigation_keyboard(can_resume: bool) -> ReplyKeyboardMarkup:
-    launch = [KeyboardButton("Launch", style="success")]
-    if can_resume:
-        launch.append(KeyboardButton("Resume"))
+def navigation_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         [
             [
                 KeyboardButton("Sessions", style="primary"),
                 KeyboardButton("Limits", style="primary"),
             ],
-            launch,
+            [KeyboardButton("Projects", style="success")],
             [KeyboardButton("Settings")],
         ],
         resize_keyboard=True,

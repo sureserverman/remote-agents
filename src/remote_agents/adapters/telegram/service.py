@@ -168,8 +168,7 @@ _BOT_DESCRIPTION = "Private control for curated local agent sessions."
 _BOT_SHORT_DESCRIPTION = "Private local agent-session control"
 _LOG = logging.getLogger(__name__)
 _OWNER_COMMANDS = (
-    BotCommand("launch", "Launch a curated agent"),
-    BotCommand("resume", "Resume a saved conversation"),
+    BotCommand("projects", "Open a project and its sessions"),
     BotCommand("sessions", "View managed sessions"),
     BotCommand("limits", "View account usage and banked resets"),
     BotCommand("settings", "Configure this machine and future sessions"),
@@ -183,10 +182,8 @@ The description is the shared title and not a literal, for the reason the direct
 are shared: an owner who already knows the pane toggle would read a bare "Remote Control" as
 that one, and the two must not be able to drift apart in this file (DEC-007).
 
-Conditional because `/resume`'s asymmetry does not apply. Resume is listed on every host and
-answers "unavailable" where it is not wired, which is a sentence rather than a dead end; this
-one is offered only where a provider declared the capability, because a host with no `codex`
-has no relay to enrol with, and an entry whose only possible answer is no is worse than none.
+Offered only where a provider declared the capability, because a host with no `codex` has no
+relay to enrol with, and an entry whose only possible answer is no is worse than none.
 """
 
 
@@ -198,6 +195,7 @@ def owner_commands(backend: Backend) -> tuple[BotCommand, ...]:
 
 
 _GUIDED_TEXT_ENTRY = {
+    "projects.search": "Reply with a project name. Send Cancel or Back to leave this step.",
     "launch.search": "Reply with a project name. Send Cancel or Back to leave this step.",
     "resume.search": "Reply with a project name. Send Cancel or Back to leave this step.",
     "project.name": "Reply with the new project name. Send Cancel or Back to leave this step.",
@@ -225,9 +223,14 @@ _GUIDED_TEXT_ENTRY = {
 """What each typed step asks. Drawn in the live view: a typed step sends no message of its own,
 because Telegram keeps one reply markup per chat and any other one takes the navigation
 keyboard's place."""
-_SEARCH_ACTIONS = {"launch.search": "launch", "resume.search": "resume"}
+_SEARCH_ACTIONS = {
+    "projects.search": "projects",
+    "launch.search": "projects",
+    "resume.search": "resume",
+}
 _TEXT_ENTRY_ACTIONS = frozenset(
     {
+        "projects.search",
         "launch.search",
         "resume.search",
         "project.area",
@@ -759,9 +762,7 @@ class PrivateBotBoundary:
         it, and a second check here would be a branch no test could ever reach.
         """
         bot = message.get_bot()
-        await self.view.ensure_keyboard(
-            bot, can_resume=self.backend.conversations is not None, restore=restore
-        )
+        await self.view.ensure_keyboard(bot, restore=restore)
         await self.view.render(bot, arguments, screen=self._take_drawing_screen())
         await self._release_attachment(bot, None)
         await self._release_pairing_code(bot)
@@ -1005,7 +1006,7 @@ class PrivateBotBoundary:
             # `project.name` is what the *step* is called; `project.area` is the button that
             # opens it. Abandoning the name returns to the area picker that asked for it.
             return _reply_arguments(await self.launch_resume._project_areas_reply())
-        flow = _SEARCH_ACTIONS.get(entry.action, "launch")
+        flow = _SEARCH_ACTIONS.get(entry.action, "projects")
         if flow == "resume":
             return _reply_arguments(self.launch_resume._resume_projects_reply())
         return _reply_arguments(self.launch_resume._projects_reply(self.catalogue, view_id="all"))
@@ -1105,11 +1106,14 @@ class PrivateBotBoundary:
         if entry.input_message_id:
             await self.view.discard(bot, entry.input_message_id)
 
+    async def projects_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await self._destination_command(update, "Projects")
+
     async def launch_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        await self._destination_command(update, "Launch")
+        await self._destination_command(update, "Projects")
 
     async def resume_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        await self._destination_command(update, "Resume")
+        await self._destination_command(update, "Projects")
 
     async def sessions_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await self._destination_command(update, "Sessions")
@@ -1235,10 +1239,9 @@ class PrivateBotBoundary:
         lines = [
             "<b>Remote agents</b>",
             "",
-            "<b>Launch</b> (/launch) starts a curated agent in a project.",
+            "<b>Projects</b> (/projects) opens a project on its sessions. Start a new one there"
+            + (", or resume an earlier one." if self.backend.conversations is not None else "."),
         ]
-        if self.backend.conversations is not None:
-            lines.append("<b>Resume</b> (/resume) continues a saved conversation in a new session.")
         lines.append(
             "<b>Sessions</b> (/sessions) lists what is running. Open one to read its output, "
             "copy an attach command, rename it, or stop it. Fresh session replaces a running "
@@ -1247,7 +1250,7 @@ class PrivateBotBoundary:
         )
         lines.append("<b>Limits</b> (/limits) lists account usage and banked reset expiries.")
         if self.backend.projects is not None:
-            lines.append("<b>Add Project</b> registers a new project to launch into.")
+            lines.append("<b>Add Project</b>, under Projects, registers a new one.")
         if self.backend.host_remote_control is not None:
             lines.append(
                 f"<b>{escape(HOST_REMOTE_CONTROL_TITLE)}</b> (/remote) shows enrollment status "
@@ -1337,9 +1340,7 @@ class PrivateBotBoundary:
         # bar unmarked on the others.
         pending = self._pending_notice(state.action)
         await query.answer(pending)
-        await self.view.ensure_keyboard(
-            query.get_bot(), can_resume=self.backend.conversations is not None
-        )
+        await self.view.ensure_keyboard(query.get_bot())
         try:
             # Whatever this press draws, it answers "is that session still on screen". Inside
             # the try, so an unexpected failure lands on the recovery screen below rather
@@ -1495,7 +1496,7 @@ class PrivateBotBoundary:
         flow = _flow_of(action)
         if flow == "sessions":
             return await self.sessions.reply_for(action, entity_id, token, message_id)
-        if flow in {"resume", "launch"}:
+        if flow == "projects":
             return await self.launch_resume.reply_for(action, entity_id, token, message_id)
         if flow == "settings":
             return await self.settings.reply_for(action, entity_id, token, message_id)
@@ -1658,7 +1659,7 @@ class PrivateBotBoundary:
             # that in the keyboard's place. The box goes; the step stays open. It keeps the
             # box's id, because a box Telegram has not deleted yet is what the answer quotes.
             self.anchors.enqueue_cleanup(self.owner_chat_id, entry.input_message_id, "input")
-        await self.view.ensure_keyboard(bot, can_resume=self.backend.conversations is not None)
+        await self.view.ensure_keyboard(bot)
 
     async def _redraw_trust_anchor(self, bot: Bot, message_id: int, revision: int) -> bool:
         if self._handling_press or self.flood.held():
@@ -2677,6 +2678,7 @@ async def run_private_bot(
     # Before any handler, so nothing registered below can raise into the poll loop unanswered.
     application.add_error_handler(boundary.on_error)
     application.add_handler(CommandHandler("start", boundary.start))
+    application.add_handler(CommandHandler("projects", boundary.projects_command))
     application.add_handler(CommandHandler("launch", boundary.launch_command))
     application.add_handler(CommandHandler("resume", boundary.resume_command))
     application.add_handler(CommandHandler("sessions", boundary.sessions_command))

@@ -74,12 +74,12 @@ class _ProjectPicker:
 
 
 _PROJECT_PICKERS = {
-    "launch": _ProjectPicker(
+    "projects": _ProjectPicker(
         select="launch.project",
-        page="launch.page",
-        search="launch.search",
-        title="Launch",
-        instruction="Select a project to launch.",
+        page="projects.page",
+        search="projects.search",
+        title="Projects",
+        instruction="Select a project.",
         creates_projects=True,
     ),
     "resume": _ProjectPicker(
@@ -552,11 +552,11 @@ class LaunchResumeScreens(ScreenActions):
             _button_rows(
                 tuple(Button(area, self._callback("project.area", area)) for area in areas)
             )
-            # Cancel returns to the launch list, which is the screen that offered Add
+            # Cancel returns to the project list, which is the screen that offered Add
             # Project. It used to mint `nav.home`; Home was a defensible cancel target while
             # it was the root, and the sessions list -- which is what that action now answers
             # -- is the parent of nothing in this flow.
-            + ((Button("Cancel", self._callback("launch.open", "projects")),),),
+            + ((Button("Cancel", self._callback("projects.open", "projects")),),),
         )
 
     def _project_review_reply(self, identity: ProjectIdentity) -> RenderedMessage:
@@ -575,7 +575,7 @@ class LaunchResumeScreens(ScreenActions):
                     ),
                 ),
                 (Button("Back", self._callback("project.open", "areas")),),
-                (Button("Cancel", self._callback("launch.open", "projects")),),
+                (Button("Cancel", self._callback("projects.open", "projects")),),
             ),
         )
 
@@ -619,7 +619,7 @@ class LaunchResumeScreens(ScreenActions):
         *,
         view_id: str,
         page: int = 1,
-        flow: str = "launch",
+        flow: str = "projects",
     ) -> RenderedMessage:
         """Render one page of the project catalogue for whichever flow asked for it.
 
@@ -631,7 +631,7 @@ class LaunchResumeScreens(ScreenActions):
         try:
             rendered = paginate_catalogue(projects, page, self.project_page_size)
         except ValueError:
-            return self._message("That project list is no longer open. Open Launch again.")
+            return self._message("That project list is no longer open. Open Projects again.")
         buttons = [
             (
                 Button(
@@ -672,14 +672,14 @@ class LaunchResumeScreens(ScreenActions):
             tuple(buttons),
         )
 
-    def _project_page_reply(self, entity_id: str, flow: str = "launch") -> RenderedMessage:
+    def _project_page_reply(self, entity_id: str, flow: str = "projects") -> RenderedMessage:
         view_id, separator, page_value = entity_id.partition("|")
         if not separator or view_id not in {"all", "search"}:
-            return self._message("That project list is no longer open. Open Launch again.")
+            return self._message("That project list is no longer open. Open Projects again.")
         try:
             page = int(page_value)
         except ValueError:
-            return self._message("That project list is no longer open. Open Launch again.")
+            return self._message("That project list is no longer open. Open Projects again.")
         projects = self._project_views.get(f"{flow}:{view_id}")
         if projects is None and view_id == "all":
             # The stored view is process-local, so a restart empties it while the button that
@@ -926,7 +926,7 @@ class LaunchResumeScreens(ScreenActions):
             _button_rows(buttons)
             + permission_row
             + schedule_row
-            + ((Button("Back", self._callback("launch.open", "projects")),),),
+            + ((Button("Back", self._callback("projects.open", "projects")),),),
         )
 
     async def reply_for(
@@ -941,11 +941,11 @@ class LaunchResumeScreens(ScreenActions):
         if action == "project.open":
             return _reply_arguments(await self._project_areas_reply())
 
-        if action == "launch.open":
+        if action in {"projects.open", "launch.open"}:
             await self.refresh_catalogue()
             return _reply_arguments(self._projects_reply(self.get_catalogue(), view_id="all"))
 
-        if action == "launch.page":
+        if action in {"projects.page", "launch.page"}:
             return _reply_arguments(self._project_page_reply(entity_id))
 
         if action == "launch.project":

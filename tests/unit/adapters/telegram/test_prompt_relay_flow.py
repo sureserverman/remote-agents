@@ -513,7 +513,7 @@ async def test_two_flushes_at_once_send_each_held_notice_exactly_once() -> None:
     assert boundary.held_relay_notices == []
 
 
-@pytest.mark.parametrize("destination", ["Sessions", "Limits", "Launch", "Resume", "Settings"])
+@pytest.mark.parametrize("destination", ["Sessions", "Limits", "Projects", "Settings"])
 async def test_navigation_suspends_the_original_message_until_an_explicit_return(destination):
     relay = _Relay()
     boundary = _boundary(relay)

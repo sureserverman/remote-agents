@@ -165,7 +165,7 @@ class ScheduleScreens(ScreenActions):
         lead = notice_line(notice)
         if not lines:
             return self._message(
-                f"{lead}<b>Schedules</b>\nNo schedules. Make one from Launch: choose a project, "
+                f"{lead}<b>Schedules</b>\nNo schedules. Make one from Projects: choose a project, "
                 "then ⏰ Schedule.",
                 back=self._callback("sessions.open", "sessions"),
             )
@@ -265,7 +265,9 @@ class ScheduleScreens(ScreenActions):
         draft = self.state.draft
         if draft is None:
             return _reply_arguments(
-                self._message("That schedule is no longer being made. Start it again from Launch.")
+                self._message(
+                    "That schedule is no longer being made. Start it again from Projects."
+                )
             )
         if action == "sched.time":
             self.state.draft = replace(draft, at=preset_time(entity_id, book.now(), book.zone))

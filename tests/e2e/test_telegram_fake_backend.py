@@ -141,8 +141,7 @@ def test_fake_journey_contract_covers_commands_recovery_and_oversized_inspection
     attachment = inspect_capture(("x" * 30).encode(), telegram_limit=20)
 
     assert tuple(command.command for command in _OWNER_COMMANDS) == (
-        "launch",
-        "resume",
+        "projects",
         "sessions",
         "limits",
         "settings",
@@ -535,7 +534,7 @@ async def test_guided_entry_leaves_the_live_view_and_nothing_else() -> None:
     boundary = _boundary()
     await boundary.start(chat.message_update("/start"), None)
     anchor = chat.content_messages[0].message_id
-    await boundary.text(chat.message_update("Launch"), None)
+    await boundary.text(chat.message_update("Projects"), None)
     search = _button(chat.messages[anchor], "Search")
 
     await boundary.callback(chat.press(search), None)
@@ -558,7 +557,7 @@ async def test_guided_entry_that_is_refused_re_asks_without_accumulating() -> No
     boundary = _boundary()
     await boundary.start(chat.message_update("/start"), None)
     anchor = chat.content_messages[0].message_id
-    await boundary.text(chat.message_update("Launch"), None)
+    await boundary.text(chat.message_update("Projects"), None)
     search = _button(chat.messages[anchor], "Search")
     await boundary.callback(chat.press(search), None)
 
@@ -586,7 +585,7 @@ async def test_guided_entry_cancelled_returns_to_its_picker() -> None:
     boundary = _boundary()
     await boundary.start(chat.message_update("/start"), None)
     anchor = chat.content_messages[0].message_id
-    await boundary.text(chat.message_update("Launch"), None)
+    await boundary.text(chat.message_update("Projects"), None)
     search = _button(chat.messages[anchor], "Search")
     await boundary.callback(chat.press(search), None)
 
@@ -595,7 +594,7 @@ async def test_guided_entry_cancelled_returns_to_its_picker() -> None:
     assert len(chat.content_messages) == 1, chat.transcript()
     assert chat.owner_messages == []
     # Back to the launch picker the search was opened from, not out of the flow.
-    assert chat.messages[anchor].text.startswith("<b>Launch")
+    assert chat.messages[anchor].text.startswith("<b>Projects")
 
 
 @pytest.mark.asyncio
@@ -609,7 +608,7 @@ async def test_a_re_ask_that_cannot_be_drawn_leaves_the_owner_a_way_to_answer() 
     boundary = _boundary()
     await boundary.start(chat.message_update("/start"), None)
     anchor = chat.content_messages[0].message_id
-    await boundary.text(chat.message_update("Launch"), None)
+    await boundary.text(chat.message_update("Projects"), None)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Search")), None)
     asked = chat.messages[anchor].text
     chat.bot.edit_error = BadRequest("Too Many Requests")
@@ -621,7 +620,7 @@ async def test_a_re_ask_that_cannot_be_drawn_leaves_the_owner_a_way_to_answer() 
     assert [message.text for message in chat.owner_messages] == ["nothing-like-this"], (
         "and still has what they typed, rather than losing both to a failed re-ask"
     )
-    assert boundary._awaiting_text[(7, 11)].action == "launch.search"
+    assert boundary._awaiting_text[(7, 11)].action == "projects.search"
 
 
 def _inspectable_boundary(record: SessionRecord, output: str) -> PrivateBotBoundary:
@@ -1193,7 +1192,7 @@ async def test_a_twelve_interaction_journey_ends_with_one_live_view_and_no_trans
 
     await boundary.start(chat.message_update("/start"), None)  # 1
     anchor = chat.content_messages[0].message_id
-    await boundary.text(chat.message_update("Launch"), None)  # 2
+    await boundary.text(chat.message_update("Projects"), None)  # 2
     await press("Search")  # 3
     await boundary.text(chat.message_update("Demo"), None)  # 4
     await press("Demo")  # 5 — profiles
@@ -1274,7 +1273,7 @@ async def test_the_whole_journey_sends_one_keyboard_and_no_other_markup(answers)
 
 
 async def _open_a_search(chat: FakeChat, boundary: PrivateBotBoundary, anchor: int) -> None:
-    await boundary.text(chat.message_update("Launch"), None)
+    await boundary.text(chat.message_update("Projects"), None)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Search")), None)
 
 
@@ -1306,7 +1305,7 @@ async def test_a_command_takes_an_unanswered_question_with_it(command: str) -> N
 
 @pytest.mark.asyncio
 async def test_navigating_away_by_button_takes_the_unanswered_question_with_it() -> None:
-    """Launch → Search → Sessions, three times, leaves one screen and no open question."""
+    """Projects → Search → Sessions, three times, leaves one screen and no open question."""
     chat = FakeChat()
     boundary = _boundary()
     await boundary.start(chat.message_update("/start"), None)
@@ -1441,7 +1440,7 @@ async def test_navigating_the_live_view_leaves_the_notification_in_the_chat() ->
     notification = await _notify(chat, boundary, _finished(record))
     open_session = _button(chat.messages[notification], "Open session")
 
-    await boundary.text(chat.message_update("Launch"), None)
+    await boundary.text(chat.message_update("Projects"), None)
     await boundary.text(chat.message_update("Sessions"), None)
 
     assert notification in chat.messages, chat.transcript()
@@ -3394,7 +3393,7 @@ async def test_limits_command_opens_account_inventory_and_pages_with_no_sessions
     assert "Group 164" in board.text
 
 
-@pytest.mark.parametrize("label", ["Sessions", "Launch", "Limits", "Resume", "Settings"])
+@pytest.mark.parametrize("label", ["Sessions", "Projects", "Limits", "Settings"])
 @pytest.mark.parametrize("step", ["rename", "search", "schedule"])
 async def test_destination_preserves_guided_input_across_store_reopen(tmp_path, step, label):
     from test_telegram_schedule_fake_backend import _bot, _press, _to_time_step
@@ -3424,7 +3423,7 @@ async def test_destination_preserves_guided_input_across_store_reopen(tmp_path, 
     if step == "rename":
         anchor = await _open_rename(chat, bot)
     elif step == "search":
-        await bot.text(chat.message_update("Launch"), None)
+        await bot.text(chat.message_update("Projects"), None)
         anchor = bot.view.anchor()
         await bot.callback(chat.press(_button(chat.messages[anchor], "Search")), None)
     else:

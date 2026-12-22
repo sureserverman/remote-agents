@@ -100,5 +100,5 @@ async def test_the_bot_names_the_failure_on_the_launch_page(error: str) -> None:
 @pytest.mark.asyncio
 async def test_the_bot_keeps_its_instruction_when_the_registry_was_read() -> None:
     text = await _bot_text(None)
-    assert "Select a project to launch." in text, text
+    assert "Select a project." in text, text
     assert "registry" not in text, text
