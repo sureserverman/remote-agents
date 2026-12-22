@@ -1,7 +1,8 @@
-"""Route a profile-qualified selection to its one reviewed provider catalogue."""
+"""Route a selection to its one provider catalogue, or a project's history to every one."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Mapping
 from dataclasses import replace
@@ -19,12 +20,25 @@ from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
 _LOG = logging.getLogger(__name__)
 
+#: How long one agent may take when every agent is asked. Measured on 2026-12-22 on a host with
+#: real histories, the slowest (OpenCode, a process per read) answered in under 0.4 s.
+ANSWER_SECONDS = 5.0
+
+#: The most each catalogue holds, so one read is all of it.
+_MAX_CATALOGUE_ITEMS = 250
+
 
 class ProfileConversationCatalogue:
     """Keep provider identities isolated while exposing one typed catalogue port."""
 
-    def __init__(self, catalogues: Mapping[ProfileId, ConversationCatalog]) -> None:
+    def __init__(
+        self,
+        catalogues: Mapping[ProfileId, ConversationCatalog],
+        *,
+        answer_seconds: float = ANSWER_SECONDS,
+    ) -> None:
         self._catalogues = dict(catalogues)
+        self._answer_seconds = answer_seconds
 
     async def list_conversations(
         self,
@@ -35,13 +49,67 @@ class ProfileConversationCatalogue:
         page_size: int,
     ) -> ConversationCataloguePage:
         if profile_id is None:
-            return ConversationCataloguePage((), page, 1, "profile_required")
+            return await self._every_agent(project_id, page, page_size)
         catalogue = self._catalogues.get(profile_id)
         if catalogue is None:
             return ConversationCataloguePage((), page, 1, "profile_not_supported")
         return await catalogue.list_conversations(
             profile_id=profile_id, project_id=project_id, page=page, page_size=page_size
         )
+
+    async def _every_agent(
+        self, project_id: ProjectId | None, page: int, page_size: int
+    ) -> ConversationCataloguePage:
+        """One list of every agent's conversations, newest first.
+
+        All are asked at once, each under its own limit. One that fails or runs out of time is
+        named in `unanswered` and costs its own rows only. A page past the end answers the last
+        one: the list is shorter when an agent that answered page 1 does not answer page 2.
+        """
+        if page < 1 or page_size < 1:
+            raise ValueError("catalogue page bounds are invalid")
+        profiles = tuple(self._catalogues)
+        answers = await asyncio.gather(*(self._ask(name, project_id) for name in profiles))
+        if any(
+            answer is not None and answer.unavailable_reason == "project_not_available"
+            for answer in answers
+        ):
+            return ConversationCataloguePage((), 1, 1, "project_not_available")
+        rows = []
+        unanswered = []
+        for profile_id, answer in zip(profiles, answers, strict=True):
+            if answer is None or answer.unavailable_reason is not None:
+                unanswered.append(profile_id)
+            else:
+                rows.extend(answer.conversations)
+        # Stable, over the registry's order: rows of one instant keep their places.
+        rows.sort(key=lambda row: row.updated_at, reverse=True)
+        page_count = max(1, (len(rows) + page_size - 1) // page_size)
+        page = min(page, page_count)
+        start = (page - 1) * page_size
+        return ConversationCataloguePage(
+            tuple(rows[start : start + page_size]),
+            page,
+            page_count,
+            unanswered=tuple(unanswered),
+        )
+
+    async def _ask(
+        self, profile_id: ProfileId, project_id: ProjectId | None
+    ) -> ConversationCataloguePage | None:
+        try:
+            async with asyncio.timeout(self._answer_seconds):
+                return await self._catalogues[profile_id].list_conversations(
+                    profile_id=profile_id,
+                    project_id=project_id,
+                    page=1,
+                    page_size=_MAX_CATALOGUE_ITEMS,
+                )
+        except TimeoutError:
+            _LOG.warning("%s did not list its conversations in time", profile_id)
+        except Exception:
+            _LOG.exception("%s could not list its conversations", profile_id)
+        return None
 
     async def resolve_conversation(
         self, reference: ConversationReference

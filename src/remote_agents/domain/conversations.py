@@ -128,6 +128,8 @@ class ConversationCataloguePage:
     page: int
     page_count: int
     unavailable_reason: str | None = None
+    unanswered: tuple[ProfileId, ...] = ()
+    """The agents a query for every agent got no answer from; the rest are still listed."""
 
     def __post_init__(self) -> None:
         if self.page < 1 or self.page_count < 1 or self.page > self.page_count:
