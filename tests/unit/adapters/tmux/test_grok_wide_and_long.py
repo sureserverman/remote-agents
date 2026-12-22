@@ -156,6 +156,16 @@ def test_a_scrolled_draft_that_does_not_end_the_text_is_refused(name: str) -> No
     assert enter_refusal(_capture(name), _GROK, _WORDS[:900]) is PromptReason.DRAFT_NOT_SEEN
 
 
+def test_a_block_glyph_the_owner_typed_is_part_of_the_draft() -> None:
+    """The bar stands one column from the border; a glyph further in is text."""
+    capture = _capture("signed_in_idle_100.txt")
+    drafted, count = re.subn(r"│ ❯ {8}", "│ ❯ bar █  ", capture)
+    assert count == 1
+
+    assert composer_draft(drafted, _GROK) == "bar █"
+    assert enter_refusal(drafted, _GROK, "bar █") is None
+
+
 def test_a_tail_is_enough_only_under_a_scroll_bar() -> None:
     """Without the bar the whole draft is on screen, so a missing start is a missing start."""
     whole = re.sub(r" █ │$", "   │", _capture("draft_scrolled_80.txt"), flags=re.MULTILINE)

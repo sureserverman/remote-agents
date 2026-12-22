@@ -1545,8 +1545,10 @@ class RolloverPass:
                 return "the note's path cannot be typed"
             # Before the keys: its time is the line the successor's finished turn must cross. It
             # is taken before `_type_text`'s boot retries, so a turn the successor reported while
-            # still booting would count. Accepted: only Claude and Codex roll over with a note,
-            # and neither reports a finished turn it was never given (BL-119, Task 2.4 review).
+            # still booting would count. Accepted: no agent that rolls over with a note
+            # reports a finished turn it was never given. Claude's and Codex's were read for it
+            # (BL-119, Task 2.4 review); Grok's counts only an `end_turn` that names the prompt it
+            # answered (`grok_hooks._finished_turn`).
             await self._store.note(rollover.id, NOTE_FIRST_TYPED, at=self._now())
             return await self._type_text(successor, _note_first_message(path))
         assert rollover.handoff_id is not None  # a workflow's successor starts from a `ready`

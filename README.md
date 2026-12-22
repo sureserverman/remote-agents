@@ -518,7 +518,10 @@ Grok's hooks go into a file of their own, `~/.grok/hooks/remote-agents.json`, wi
 `remote-agents install-agent-hooks --provider grok`; `--remove` takes them out. They report a
 finished turn, which is what lets the prompt relay queue a message for a busy Grok session, a
 cancelled turn, and a permission prompt that waits for you. They carry no closing sentence, no
-command and no limits: the prompt, the answer and the transcript path never leave the hook. Run
+command and no limits: the prompt, the answer and the transcript path never leave the hook. One
+exception waits for a usage limit, which nobody has seen Grok reach: such a stop leaves the error's
+sentence about the limit and a screen with every other word blanked, in
+`~/.local/state/remote-agents/activity/limit-evidence/`, for a developer to read. Run
 the install command again after upgrading to 0.91.0, which added the permission prompt.
 
 Two things the service says unprompted are not about a live session. One is a scheduled run

@@ -20,9 +20,9 @@ Known limit: a `grok` the owner starts by hand in the pane while no turn is runn
 the conversation over.
 
 The record keeps the event, the notification's type, the session and the time, and no other field
-of the payload: the prompt, answer, transcript path and tool input never leave the hook (DEC-013).
-A `StopFailure` that names a limit also leaves the error's own words, redacted, in a private folder
-no notice is read from (`limit_evidence`, BL-112).
+of the payload: the prompt, answer, transcript path and tool input do not reach it (DEC-063).
+Beside the records, a `StopFailure` that names a limit leaves the sentences of its error that speak
+of one, redacted, in a private folder no notice is read from (`limit_evidence`, DEC-187).
 """
 
 from __future__ import annotations

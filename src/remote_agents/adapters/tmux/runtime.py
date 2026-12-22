@@ -1258,12 +1258,12 @@ class TmuxTerminal:
 
         The first key goes onto a verified idle composer, judged under the key lock it is sent
         under, and an owner's stop also into a running turn where the exit was measured ending
-        it (`ComposerScreen.exit_ends_turn`); every later key only onto a fresh screen still
-        showing the notice. Neither stop sends anything else: a draft or dialog is the owner's.
-        A refusal says which, so the owner's next step is plain.
+        it (`ComposerScreen.exit_ends_turn`), with nothing typed in the box; every later key only
+        onto a fresh screen still showing the notice. Neither stop sends anything else: a draft or
+        dialog is the owner's. A refusal says which, so the owner's next step is plain.
 
-        The agent's word that its turn ended (`turn_ended_at`, R8) is not read here: this stop
-        still needs a composer the screen reads idle. A Grok predecessor's rollover stop comes
+        The agent's word that its turn ended (`turn_ended_at`, R8) is not read here: a rollover's
+        stop still needs a composer the screen reads idle. A Grok predecessor's rollover stop comes
         this way (backlog-sweep Task 3.2 gave Grok an adopt line): it waits for the screen to
         read idle, and a busy one is refused `not_idle` like any other.
         """
@@ -1275,10 +1275,12 @@ class TmuxTerminal:
             takes.add(PaneState.BUSY)
 
         def stoppable(capture: str) -> bool:
-            return self._judged(session_id, capture, descriptor, "") in takes
+            state = self._judged(session_id, capture, descriptor, "")
+            # A busy screen is judged before its draft, so the draft is asked for apart.
+            return state in takes and not composer_draft(capture, descriptor)
 
         def noticed(capture: str) -> bool:
-            return notice.search(_plain(capture)) is not None
+            return notice.search(_plain(main_area(capture, descriptor))) is not None
 
         try:
             refused = await self._gateway.send_keys_when(
@@ -1298,6 +1300,8 @@ class TmuxTerminal:
             if only_if_idle:
                 return TerminalObservation(session_id, live=True, preserved=False, detail=NOT_IDLE)
             state = classify(refused, descriptor)
+            if state is PaneState.BUSY and composer_draft(refused, descriptor):
+                state = PaneState.COMPOSING
             detail = {
                 PaneState.BUSY: TURN_RUNNING,
                 PaneState.DIALOG: AGENT_ASKING,
@@ -1532,8 +1536,8 @@ class TmuxTerminal:
         looked = await self._look(session_id)
         if looked is None:
             return None
-        state, capture, _descriptor = looked
-        return PaneLook(state.value, screen_excerpt(capture))
+        state, capture, descriptor = looked
+        return PaneLook(state.value, screen_excerpt(main_area(capture, descriptor)))
 
     async def _look(
         self, session_id: SessionId

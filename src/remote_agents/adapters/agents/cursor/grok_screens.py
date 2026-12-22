@@ -21,7 +21,8 @@ measured on 2026-12-07 in a disposable, signed-out home.
   by `│` on every row, with `+ New Agent` on its second (`wide_*_183.txt`, 2.0.25). The trust
   question is drawn without it.
 - **Exit.** `Ctrl+D`, then `Ctrl+D` again while `Ctrl+d:press again to quit` is drawn (under a
-  second). Only from an idle composer: the keys are not measured over a draft or a turn.
+  second), from an idle composer or into a running turn (measured on 2.0.25). Never over a draft,
+  which is not measured.
 """
 
 from __future__ import annotations
@@ -38,6 +39,10 @@ GROK_TRUST_DIALOG = TrustDialog(
     answer_keys=("y", "n"),
 )
 
+#: Up to a hint in Grok's own hint row, which starts two columns in; a transcript line starts at
+#: five, so one quoting a hint is not one.
+_HINT_ROW = r"^  (?:[^ \n][^\n]*)?"
+_EXIT_NOTICE = _HINT_ROW + r"Ctrl\+d:press again to quit"
 _SIGN_IN = OwnerDialog(r"Choose a sign-in method", "Grok Build's sign-in screen")
 _SIGNED_OUT = OwnerDialog(r"^ *Signed out: /feedback works", "a signed-out Grok Build")
 
@@ -52,11 +57,11 @@ GROK_COMPOSER = ComposerScreen(
     draft_line=r"^\s*│?\s*|\s*│$",
     # A box shorter than its draft shows the draft's end and a bar: one row of it on an 80x24
     # welcome screen, eight in a conversation (2.0.25, `draft_scrolled_*.txt`).
-    scrolled=r" █ *│$",
+    scrolled=r" █ │$",
     # Twelve lines pasted fold; three do not (`draft_folded_80.txt`).
     folded=(r"\[Pasted: \d+ lines\]",),
     side_panel=r"[ ▏]{2}\+ New Agent +(?=│)",
-    busy=(r"\[stop\]$", r"Ctrl\+c:cancel"),
+    busy=(r"\[stop\]$", _HINT_ROW + r"Ctrl\+c:cancel"),
     dialogs=(
         r"^ *\d+/\d+:select",
         r"a:approve",
@@ -65,10 +70,10 @@ GROK_COMPOSER = ComposerScreen(
         r"Grok Build may run",
         _SIGN_IN.marker,
         _SIGNED_OUT.marker,
-        r"Ctrl\+d:press again to quit",
+        _EXIT_NOTICE,
     ),
     owner_dialogs=(_SIGN_IN, _SIGNED_OUT),
-    exit_confirm=r"Ctrl\+d:press again to quit",
+    exit_confirm=_EXIT_NOTICE,
     # The turn's command died with it and `StopCancelled` fired (2.0.25,
     # `docs/acceptance-2026-12-21-grok-quit-mid-turn.md`).
     exit_ends_turn=True,

@@ -162,16 +162,46 @@ def test_no_stop_is_declared_from_it(tmp_path: Path) -> None:
     assert drain_activity(tmp_path) == ()
 
 
-def test_evidence_that_cannot_be_kept_costs_the_turn_s_end_nothing(tmp_path: Path) -> None:
+def test_evidence_that_cannot_be_kept_costs_the_hook_nothing(tmp_path: Path, monkeypatch) -> None:
+    """The hook still answers 0, and the turn it reported is over."""
     from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
 
     markers = FileTurnMarkers(tmp_path)
     markers.start(_SESSION, owner="c0ffee00-0000-4000-8000-000000000002")
-    (tmp_path / EVIDENCE_DIRECTORY).write_text("in the way", encoding="utf-8")
+    tried: list[str] = []
+
+    def full_disk(self, session_id: str, *_rest: object) -> None:
+        tried.append(session_id)
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(FileEvidence, "keep", full_disk)
 
     _report(tmp_path, _payload())
 
+    assert tried == [_SESSION]
+
     assert markers.started_at(_SESSION) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "private"),
+    [
+        ("Usage limit reached in cwd:/home/someone/billing", "someone"),
+        ("Usage limit reached, see file:///home/someone/billing/a.py", "someone"),
+        ("Usage limit reached in /home/someone/My Client/billing", "Client"),
+        ("Here is the refactored billing module. Usage limit reached.", "refactored"),
+        ("I moved the invoices table.\nUsage limit reached.", "invoices"),
+    ],
+)
+def test_only_the_sentence_of_a_limit_is_kept(tmp_path: Path, text: str, private: str) -> None:
+    """Grok's document calls `lastAssistantMessage` the error's text; no run has shown it is not
+    the answer the limit cut short."""
+    _report(tmp_path, _payload(lastAssistantMessage=text, errorDetails=text))
+
+    (kept,) = _kept(tmp_path)
+    document = kept.read_text(encoding="utf-8")
+    assert "Usage limit reached" in document
+    assert private not in document
 
 
 # --- the screen beside it ------------------------------------------------------------------
@@ -227,6 +257,61 @@ def test_a_prompt_about_limits_is_still_the_owner_s() -> None:
     assert "You've hit your usage limit." in kept
     for private in ("billing", "usage limit page", "raise the limit"):
         assert private not in kept
+
+
+_BOX = (
+    "  ╭───────────────────────────────╮\n"
+    "  │ ❯                             │\n"
+    "  ╰────────────────── Grok 4.7 ───╯\n"
+)
+
+
+def test_an_answer_about_limits_is_not_the_limit() -> None:
+    """The prompt has scrolled off, and the answer speaks of limits itself. Only the last block
+    above the box is read for the limit's words."""
+    screen = (
+        "     The billing quota resets when the invoice is paid.\n"
+        "\n"
+        "     You've hit your usage limit.\n"
+        "\n" + _BOX
+    )
+
+    kept = limit_screen(screen)
+
+    assert "You've hit your usage limit." in kept
+    assert "invoice" not in kept
+
+
+def test_a_long_prompt_whose_start_scrolled_off_is_still_the_owner_s() -> None:
+    kept = limit_screen("       and raise the usage limit of the client\n\n" + _BOX)
+
+    assert "client" not in kept
+
+
+def test_a_status_line_is_not_a_hint_of_grok_s() -> None:
+    kept = limit_screen(
+        "     You've hit your usage limit.\n"
+        + _BOX
+        + "  someone@host:~/dev/client-x  main\n  Shift+Tab:mode  │  Ctrl+x:shortcuts\n"
+    )
+
+    assert "client" not in kept and "someone" not in kept
+    assert "  Shift+Tab:mode  │  Ctrl+x:shortcuts" in kept
+
+
+async def test_one_record_that_cannot_be_looked_at_holds_up_no_other(tmp_path: Path) -> None:
+    other = "0badcafe-0000-4000-8000-000000000009"
+    _report(tmp_path, _payload(), _NOON)
+    _report(tmp_path, _payload(), _NOON + timedelta(seconds=1), session=other)
+
+    async def look(session) -> str:
+        if str(session) == _SESSION:
+            raise RuntimeError("tmux went away")
+        return "a screen\n"
+
+    await add_screens(FileEvidence(tmp_path), look, now=lambda: _NOON + timedelta(seconds=2))
+
+    assert [session for session, _name in FileEvidence(tmp_path).without_screen()] == [_SESSION]
 
 
 def test_the_screen_is_saved_beside_the_payload_once(tmp_path: Path) -> None:

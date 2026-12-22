@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 from collections.abc import Awaitable, Callable, Mapping
@@ -18,6 +19,8 @@ from pathlib import Path
 
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.private_directory import open_private_directory
+
+_LOG = logging.getLogger(__name__)
 
 EVIDENCE_DIRECTORY = "limit-evidence"
 #: A stopped agent retries, and each try ends the same way.
@@ -101,11 +104,25 @@ async def add_screens(
 
     One look per record: a pane that is gone, or seen too late, is written down as that."""
     for session, name in await asyncio.to_thread(evidence.without_screen):
-        taken = evidence.taken_at(name)
-        late = timedelta(0) if taken is None else now() - taken
-        if late > _SCREEN_IS_THE_STOP_S:
-            screen = "no screen: too late\n"
-        else:
-            screen = await look(SessionId.parse(session)) or "no screen: no pane to read\n"
-        text = f"{int(late.total_seconds())} s after the stop\n{screen}"
-        await asyncio.to_thread(evidence.add_screen, name, text)
+        try:
+            await _add_screen(evidence, look, now, session, name)
+        except Exception:
+            # Tried again next pass, until it is too late to be the stop's screen.
+            _LOG.exception("keeping the screen of a usage limit failed")
+
+
+async def _add_screen(
+    evidence: FileEvidence,
+    look: Callable[[SessionId], Awaitable[str | None]],
+    now: Callable[[], datetime],
+    session: str,
+    name: str,
+) -> None:
+    taken = evidence.taken_at(name)
+    late = timedelta(0) if taken is None else now() - taken
+    if late > _SCREEN_IS_THE_STOP_S:
+        screen = "no screen: too late\n"
+    else:
+        screen = await look(SessionId.parse(session)) or "no screen: no pane to read\n"
+    text = f"{int(late.total_seconds())} s after the stop\n{screen}"
+    await asyncio.to_thread(evidence.add_screen, name, text)

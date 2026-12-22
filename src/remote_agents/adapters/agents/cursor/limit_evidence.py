@@ -1,11 +1,12 @@
-"""What a Grok stopped by a usage limit may leave behind for BL-112, and nothing the owner wrote.
+"""What a Grok stopped by a usage limit may leave behind for BL-112 (DEC-187).
 
 No limit has been seen on Grok, so neither its sentence nor its screen is known, and no stop is
 declared from this (DEC-061). Grok's own hook document (2.0.25) says `StopFailure` carries
 `error` (`rate_limit` for a limit and for a server at capacity alike), `errorDetails`, the error's
-text as `lastAssistantMessage`, and `subagentType`. Those four are kept, with the names of the
-payload's other fields and none of their values. Of the screen, Grok's own hint row and the rows
-that speak of a limit keep their words; every other row keeps its shape alone.
+text as `lastAssistantMessage`, and `subagentType`. No run has shown that text is never the answer
+the limit cut short, so of both texts only the sentences that speak of a limit are kept, with the
+names of the payload's other fields and none of their values. Of the screen, Grok's own hints and
+such rows of the last block above its box keep their words; every other row keeps its shape alone.
 """
 
 from __future__ import annotations
@@ -15,7 +16,8 @@ from collections.abc import Iterator, Mapping
 
 _LIMIT = "rate_limit"
 _KEPT = ("error", "errorDetails", "lastAssistantMessage", "subagentType")
-_MAXIMUM_TEXT = 1_000
+_TEXTS = ("errorDetails", "lastAssistantMessage")
+_MAXIMUM_TEXT = 300
 _MAXIMUM_FIELDS = 40
 #: Below this a value such as a turn number would be cut out of ordinary words.
 _SHORTEST_QUOTE = 8
@@ -23,7 +25,13 @@ _SHORTEST_QUOTE = 8
 _PRIVATE = (
     (re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), "<email>"),
     (re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.IGNORECASE), "<id>"),
-    (re.compile(r"(?<![\w:/.])~?/(?:[\w.@-]+/)*[\w.@-]+"), "<path>"),
+    # A folder's name may hold a space, so what follows one is part of the path while it holds `/`.
+    (
+        re.compile(
+            r"(?<![\w/.])(?:file://)?~?/[^\s/,;\"'`<>][^\s,;\"'`<>]*(?: [^\s,;\"'`<>]*/\S*)*"
+        ),
+        "<path>",
+    ),
     (re.compile(r"\b(?=\w*\d)[\w-]{24,}\b"), "<token>"),
 )
 
@@ -32,10 +40,16 @@ _SPEAKS_OF_A_LIMIT = re.compile(
     r"|too many requests|try again|capacity)\b",
     re.IGNORECASE,
 )
-_HINTS = re.compile(r"^  (?:\S+:\S+)(?:  │  \S+:\S+)*(?: {2,}\S.*)?$")
-_BOX_ROW = re.compile(r"^  [│╭]")
+_HINT = r"(?:(?:Shift|Ctrl|Alt)\+[A-Za-z]{1,9}|Enter|Esc|Tab|[A-Za-z]|\d+/\d+):[a-z][a-z -]{0,23}"
+_HINTS = re.compile(rf"^  {_HINT}(?:  │  {_HINT})*(?: {{2,}}\[unified\])?$")
+#: How far above the box the last thing Grok drew may reach.
+_LAST_BLOCK = 6
+#: Grok's transcript starts here; a prompt's later rows start two further in.
+_MARGIN = 5
+_BOX_HEAD = re.compile(r"^  ╭─")
 _BOX_FOOT = re.compile(r"^  ╰─.*╯$")
-_PROMPT = re.compile(r"^(?P<margin> {3,})❯ ")
+_PROMPT = re.compile(r"^ *❯ ")
+_SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 
 
 def limit_payload(document: Mapping[str, object]) -> Mapping[str, object] | None:
@@ -60,7 +74,8 @@ def limit_payload(document: Mapping[str, object]) -> Mapping[str, object] | None
             continue
         for other in others:
             value = value.replace(other, "<another field>")
-        kept[name] = _without_private(value)[:_MAXIMUM_TEXT]
+        value = _without_private(value)
+        kept[name] = (_of_a_limit(value) if name in _TEXTS else value)[:_MAXIMUM_TEXT]
     return {
         "payload": kept,
         "fields": sorted(str(name)[:64] for name in document)[:_MAXIMUM_FIELDS],
@@ -70,30 +85,42 @@ def limit_payload(document: Mapping[str, object]) -> Mapping[str, object] | None
 def limit_screen(screen: str) -> str:
     """The screen with every letter and digit outside a limit's own rows drawn as `x`."""
     rows = screen.split("\n")
-    prompts = [number for number, row in enumerate(rows) if _PROMPT.match(row)]
-    last = prompts[-1] if prompts else -1
-    margin = len(_PROMPT.match(rows[last])["margin"]) if prompts else 0
-    in_prompt = False
+    last = _last_block(rows)
     kept: list[str] = []
     for number, row in enumerate(rows):
-        if number == last:
-            in_prompt = True
-        elif in_prompt and row.strip():
-            # A prompt's later rows, a blank one between them included, start under its text.
-            in_prompt = len(row) - len(row.lstrip()) >= margin + 2
-        speaks = (
-            number > last
-            and not in_prompt
-            and not _BOX_ROW.match(row)
-            and _SPEAKS_OF_A_LIMIT.search(row)
-        )
-        if speaks:
+        if (number in last and _SPEAKS_OF_A_LIMIT.search(row)) or _BOX_FOOT.match(row):
             kept.append(_without_private(row))
-        elif _BOX_FOOT.match(row) or _HINTS.match(row):
+        elif _HINTS.match(row):
             kept.append(row)
         else:
             kept.append(re.sub(r"[^\W_]", "x", row))
     return "\n".join(kept)
+
+
+def _last_block(rows: list[str]) -> set[int]:
+    """The rows Grok drew last above its box that no prompt of the owner's can be on."""
+    boxes = [number for number, row in enumerate(rows) if _BOX_HEAD.match(row)]
+    if not boxes:
+        return set()
+    number = boxes[-1] - 1
+    while number >= 0 and not rows[number].strip():
+        number -= 1
+    block: set[int] = set()
+    while number >= 0 and rows[number].strip() and len(block) < _LAST_BLOCK:
+        row = rows[number]
+        if len(row) - len(row.lstrip()) <= _MARGIN and not _PROMPT.match(row):
+            block.add(number)
+        number -= 1
+    return block
+
+
+def _of_a_limit(text: str) -> str:
+    """The text's sentences that speak of a limit, with the length of each other one."""
+    sentences = [part for part in _SENTENCE.split(text) if part.strip()]
+    return " ".join(
+        part if _SPEAKS_OF_A_LIMIT.search(part) else f"<{len(part)} characters>"
+        for part in sentences
+    )
 
 
 def _without_private(text: str) -> str:
