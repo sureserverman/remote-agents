@@ -784,7 +784,7 @@ async def test_a_flow_jump_at_the_agent_list_leaves_and_the_cost_is_one_reselect
         )
 
         # And the leg a Tier-2 review asked for: walk the recovery to its end rather than
-        # stopping at "the list is still there". `ProjectsScreen.choose` builds a *fresh*
+        # stopping at "the list is still there". `New session` builds a *fresh*
         # `LaunchSelection` rather than patching the old one, so nothing from the abandoned
         # pass can survive into the new one — provable from the source, and now demonstrated
         # on the field that still exists to carry it.

@@ -235,7 +235,7 @@ async def test_choosing_an_agent_launches_with_no_step_in_between() -> None:
 async def test_the_agent_list_rests_on_the_row_that_launches_nothing() -> None:
     """The agent list became a commit position, so no repeated keypress may commit on it.
 
-    DEC-007's mitigation, applied to the position that inherited the act. `ResumeConversations`
+    DEC-007's mitigation, applied to the position that inherited the act. The old resume list
     went through this exact transformation when *its* confirmation was removed and its own
     comment records the hazard in the same words: two enters from the agent list — one to
     arrive, one still queued — would otherwise start a session and exec this terminal away.

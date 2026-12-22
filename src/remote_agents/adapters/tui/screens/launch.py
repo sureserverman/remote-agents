@@ -1,6 +1,7 @@
-"""The launch wizard: pick a project, pick an agent, go.
+"""The launch wizard's ends: the project list, and the agent choice that launches.
 
-Two screens for two wizard positions. Each owns the rows it renders and what a row means when
+Between them stands the project's own screen (`project_sessions.py`), whose `New session` row
+opens the agent choice. Each owns the rows it renders and what a row means when
 it is chosen, so the position an event belongs to is decided by which screen is on top of the
 stack rather than by an `if` chain re-reading a field.
 
@@ -47,7 +48,7 @@ from textual.timer import Timer
 from textual.widgets import Input, OptionList
 from textual.widgets.option_list import OptionDoesNotExist
 
-from remote_agents.adapters.tui.model import _BACK, LaunchSelection
+from remote_agents.adapters.tui.model import _BACK
 from remote_agents.adapters.tui.preferences import (
     ALPHABETICAL,
     PROJECT_ORDER_LABELS,
@@ -460,18 +461,6 @@ class ProjectsScreen(ChoiceScreen):
         if choices.options:
             choices.highlighted = 0
             choices.focus()
-
-    async def choose(self, key: str) -> None:
-        project = next((item for item in self.tui.catalogue if item.opaque_id == key), None)
-        if project is None:
-            self.announce(
-                "That project is no longer available. Refresh and try again.", severity="warning"
-            )
-            return
-        # A fresh selection rather than a patched one: choosing a project restarts the
-        # wizard, so an agent left over from an abandoned pass must not survive it.
-        self.tui.selection = replace(LaunchSelection(), project=project)
-        await self.advance_to(ProfilesScreen())
 
 
 class ProfilesScreen(ChoiceScreen):

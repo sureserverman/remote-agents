@@ -786,8 +786,8 @@ class LimitsRegion:
 class ProjectsPaneScreen(ProjectsScreen):
     """The projects position that opens a project on its sessions — the console's left pane.
 
-    The projects picker on its own sends a chosen project straight into the agent list. This
-    screen opens the project's sessions instead (master OD-36), and it exists as its own class
+    `ProjectsScreen` draws the list and leaves what choosing one does to its subclass. This
+    screen opens the project's sessions (master OD-36), and it exists as its own class
     because two surfaces need exactly that behavior: the console's **left pane**, which is its
     whole content, and the combined dashboard, which adds the two right-hand regions on top.
 
