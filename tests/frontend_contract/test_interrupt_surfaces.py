@@ -62,6 +62,7 @@ class _Agent:
         self.outcome = outcome
         self.running = True
         self.asked = 0
+        self.looks = 0
 
     async def working(self, _session_id) -> bool:
         return self.running
@@ -73,6 +74,7 @@ class _Agent:
         return await self._end() is InterruptOutcome.INTERRUPTED
 
     async def running_turn(self, _session_id) -> datetime | None:
+        self.looks += 1
         return STARTED if self.running else None
 
     async def interrupt_turn(self, _session_id, started: datetime) -> InterruptOutcome:
@@ -204,6 +206,15 @@ async def test_a_declared_interrupt_is_offered_and_acts_once(surface, drive, age
     assert stops and labels.index(INTERRUPT_LABEL) < stops[0], surface
     assert turn.asked == 1, f"a repeat press on {surface} reached the agent"
     assert interrupt_sentence(InterruptOutcome.INTERRUPTED) in said
+
+
+@pytest.mark.parametrize("surface,drive", SURFACES)
+async def test_drawing_a_session_looks_for_its_turn_once(surface, drive) -> None:
+    """A look may start a program and wait on a daemon, and the bot answers nobody meanwhile."""
+    turn = _Agent(InterruptOutcome.INTERRUPTED)
+    labels, _said = await drive(_Sessions(STRANGER, "its own", turn), press=False)
+    assert INTERRUPT_LABEL in labels
+    assert turn.looks == 1, surface
 
 
 @pytest.mark.parametrize("surface,drive", SURFACES)

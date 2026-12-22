@@ -715,7 +715,9 @@ class SessionScreens(ScreenActions):
         # A replacement removes before it enqueues, and a removal while a turn runs cannot be
         # told from a delivery -- so the row is offered only when no turn is running, which is
         # the one condition under which the removal can only have been our cancel.
-        turn_running, _started = await self._turn(record)
+        # Read once for the whole page: a look may start a program and wait on a daemon, and the
+        # bot answers nobody meanwhile. An interrupt re-checks the turn when it is pressed.
+        turn_running, turn_started = await self._turn(record)
         idle = not turn_running
         queue_block = ""
         if queued:
@@ -953,7 +955,6 @@ class SessionScreens(ScreenActions):
         # Interrupt first, and only while a turn is verified running *and its start time is
         # known*: that time is what the press is bound to, so a stale control cannot stop a
         # turn that began after the one it showed.
-        turn_running, turn_started = await self._turn(record)
         if interrupt_offered(record.state, turn_running, turn_started):
             binding = AskBinding(
                 owner_user_id=self.owner_user_id,

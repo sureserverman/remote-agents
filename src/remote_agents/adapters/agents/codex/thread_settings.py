@@ -25,7 +25,7 @@ import re
 import stat
 import struct
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import MappingProxyType
 
@@ -69,6 +69,9 @@ CODEX_THREAD_SETTINGS: Mapping[PermissionPreset, Mapping[str, object]] = Mapping
     }
 )
 
+
+#: One JSON-RPC request: its method and its parameters.
+type _Request = tuple[str, Mapping[str, object]]
 
 #: Bounds. One apply probes the daemon, opens one connection and makes two requests, all under
 #: one deadline; ten seconds covers a cold daemon. A reply larger than a megabyte is not a
@@ -255,17 +258,22 @@ class CodexThreadPermissions:
     async def running_turn(self, thread_id: str) -> tuple[str, int] | None:
         """The id and the start, in Unix seconds, of the turn `thread_id` is running, or None.
 
-        Its status is asked first: a thread nobody has written to yet refuses to list its turns."""
+        Its status is asked first: a thread nobody has written to yet refuses to list its turns.
+        Both questions go over one connection, under one deadline."""
         about = {"threadId": thread_id, "includeTurns": False}
-        (result,) = await self._session(thread_id, (("thread/read", about),))
-        thread = result.get("thread") if isinstance(result, dict) else None
-        status = thread.get("status") if isinstance(thread, dict) else None
-        if not isinstance(status, dict):
-            raise ThreadPermissionsError("unexpected reply from the Codex daemon")
-        if status.get("type") != "active":
-            return None
         latest = {"threadId": thread_id, "limit": 1, "itemsView": "notLoaded"}
-        (result,) = await self._session(thread_id, (("thread/turns/list", latest),))
+
+        def when_active(result: object) -> _Request | None:
+            thread = result.get("thread") if isinstance(result, dict) else None
+            status = thread.get("status") if isinstance(thread, dict) else None
+            if not isinstance(status, dict):
+                raise ThreadPermissionsError("unexpected reply from the Codex daemon")
+            return ("thread/turns/list", latest) if status.get("type") == "active" else None
+
+        _read, *listed = await self._session(thread_id, (("thread/read", about),), then=when_active)
+        if not listed:
+            return None
+        result = listed[0]
         turns = result.get("data") if isinstance(result, dict) else None
         if not isinstance(turns, list) or not all(isinstance(turn, dict) for turn in turns):
             raise ThreadPermissionsError("unexpected reply from the Codex daemon")
@@ -283,13 +291,19 @@ class CodexThreadPermissions:
         )
 
     async def _session(
-        self, thread_id: str | None, calls: tuple[tuple[str, Mapping[str, object]], ...]
+        self,
+        thread_id: str | None,
+        calls: tuple[_Request, ...],
+        *,
+        then: Callable[[object], _Request | None] | None = None,
     ) -> list[object]:
-        """Probe, connect, initialize and make `calls` under one deadline; their results."""
+        """Probe, connect, initialize and make `calls` under one deadline; their results.
+
+        `then` reads the last result and names one more call to make, or None for no more."""
         try:
             async with asyncio.timeout(self._timeout):
                 socket_path = await self._socket_path()
-                return await self._exchange(socket_path, thread_id, calls)
+                return await self._exchange(socket_path, thread_id, calls, then)
         except TimeoutError:
             raise ThreadPermissionsError("timed out") from None
         except ThreadPermissionsError:
@@ -339,7 +353,8 @@ class CodexThreadPermissions:
         self,
         socket_path: Path,
         thread_id: str | None,
-        calls: tuple[tuple[str, Mapping[str, object]], ...],
+        calls: tuple[_Request, ...],
+        then: Callable[[object], _Request | None] | None,
     ) -> list[object]:
         try:
             reader, writer = await asyncio.open_unix_connection(str(socket_path))
@@ -356,10 +371,17 @@ class CodexThreadPermissions:
                 thread_id,
             )
             await _send(writer, {"method": "initialized"})
-            return [
+            results = [
                 await _call(reader, writer, index, method, params, thread_id)
                 for index, (method, params) in enumerate(calls, start=2)
             ]
+            more = None if then is None else then(results[-1])
+            if more is not None:
+                method, params = more
+                results.append(
+                    await _call(reader, writer, len(calls) + 2, method, params, thread_id)
+                )
+            return results
         except _Unexpected:
             raise ThreadPermissionsError("unexpected reply from the Codex daemon") from None
         except _Refused:

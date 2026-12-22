@@ -59,6 +59,7 @@ async def test_the_running_turn_is_ended_by_its_thread_and_its_id() -> None:
     async with _daemon([RUNNING]) as daemon:
         codex, asked = _interrupt(daemon)
         assert await codex.running_turn(SESSION) == STARTED
+        assert daemon.connections == 1, "both questions share one connection and one deadline"
         assert _sent(daemon, "turn/interrupt") == [], "a look ends nothing"
         assert await codex.interrupt_turn(SESSION, STARTED) is InterruptOutcome.INTERRUPTED
         assert _sent(daemon, "turn/interrupt") == [{"threadId": THREAD, "turnId": TURN}]

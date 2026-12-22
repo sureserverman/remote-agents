@@ -1423,7 +1423,9 @@ class TmuxTerminal:
         start: a message queued in Claude starts at once under the same marker.
         """
         observation = await self.inspect(session_id)
-        if observation is None or not observation.live:
+        if observation is None:
+            return InterruptOutcome.UNKNOWN
+        if not observation.live:
             return InterruptOutcome.NOT_RUNNING
         descriptor = await self._screens(session_id, observation.profile_id)
         if descriptor is None:
@@ -1484,15 +1486,18 @@ class TmuxTerminal:
         except RuntimeError:
             return InterruptOutcome.UNAVAILABLE
         await asyncio.sleep(self._waits.cut_off_settle)
+        try:
+            _count_now, over, back = await look()
+        except RuntimeError:
+            over, back = False, ""
+        # Asked after the look: a hook that wrote or ended the marker meanwhile has the last word.
         if self._turn_markers is not None and self._turn_started(session_id) == started:
-            with contextlib.suppress(RuntimeError):
-                _count_now, over, back = await look()
-                if over or (back and back == returned):
-                    self._turn_markers.end(str(session_id))
-                else:
-                    # Not shown over, so kept as running, from now: a message queued in Claude
-                    # started, and a second press of the same control must not end it too.
-                    self._turn_markers.start(str(session_id))
+            if over or (back and back == returned):
+                self._turn_markers.end(str(session_id))
+            else:
+                # Not shown over, so kept as running, from now: a message queued in Claude
+                # started, and a second press of the same control must not end it too.
+                self._turn_markers.start(str(session_id))
         return InterruptOutcome.INTERRUPTED
 
     def _interrupt_refusal(

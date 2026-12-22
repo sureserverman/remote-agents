@@ -904,6 +904,33 @@ REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest -q tests/live/test_screen
 A failed check is an alert, never a gate (DEC-002, DEC-155): the agent still launches, and
 only messages to it are refused, as they would be anyway.
 
+### Interrupting a turn
+
+**Interrupt** ends the turn that is running and leaves the session open. Both surfaces offer it
+above the stops, only while a turn is known to be running. The button is bound to the turn it was
+drawn for; if that turn has ended and another has started, the press is refused and you refresh.
+One key or one request is sent, never two.
+
+| Agent | How the turn is ended | What to know |
+|---|---|---|
+| Claude | `Esc` in its pane | Text you had typed stays. A message queued in Claude starts at once. Interrupted before its first output, Claude puts your message back in the input. |
+| Grok | `Ctrl+C` in its pane | Not sent while its input holds text, which the key would delete. |
+| Codex | its shared daemon, by the turn's id | Only for a session whose thread runs on the daemon. One started with a permission flag in its own command runs outside it and is not offered Interrupt. |
+| OpenCode | its server | See the OpenCode section on its queue and interrupt. |
+
+Claude and Grok need their hooks installed (`remote-agents install-agent-hooks --provider claude`,
+`--provider grok`): the hook is what says a turn started.
+
+When nothing was sent, the answer says why:
+
+- *could not tell which program the session runs*: the pane could not be verified.
+- *the agent is asking a question, or a menu is open*: the key would answer it. Answer it first.
+- *the agent's input holds text*: send or clear it in the session first (Grok).
+- *something else was typing into the session*: try again.
+
+*The agent did not confirm the interrupt* is different: it **was** sent, once. Look at the session
+before you press again.
+
 ## Scheduled sessions
 
 Schedules are rows in the domain store (`schedules`, migration 17). Only the bot's service fires

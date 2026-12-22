@@ -41,7 +41,7 @@ class InterruptKey:
     """Whether a typed draft survives it. False sends nothing over a draft."""
     cut_off: str
     """The line the agent draws under a turn this key ended, as a pattern over the plain screen.
-    Without it on the screen, only the agent's own hook says the turn is over."""
+    Without it, the turn is over by the agent's own hook, or by the prompt back in the box."""
 
 
 class TurnInterrupt(Protocol):

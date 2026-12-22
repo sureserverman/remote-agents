@@ -101,6 +101,7 @@ from remote_agents.ports.terminal import (
     TerminalPort,
     TrustAnswer,
 )
+from remote_agents.ports.thread_permissions import ThreadPermissionsError
 from remote_agents.ports.turn_interrupt import TurnInterrupt
 from remote_agents.ports.worktree_store import WorktreeStore, WorktreeUnavailable
 
@@ -1698,6 +1699,10 @@ class SessionService:
                     return None
                 return await control.turn_started_at(session_id)
             return None if interrupts is None else await interrupts.running_turn(session_id)
+        except ThreadPermissionsError as error:
+            # Asked on every draw of the session, and a server that is not running is ordinary.
+            _LOG.warning("the running turn of %s could not be read: %s", session_id, error)
+            return None
         except Exception:
             _LOG.exception("reading the running turn of %s failed", session_id)
             return None
@@ -1713,10 +1718,10 @@ class SessionService:
         `None` is no answer at all, which offers nothing to interrupt.
 
         One call follows the check and nothing is retried. **The turn is bound by its start
-        time**, read from the marker its own hooks write: the provider's API carries no turn
-        identifier, so a start time is the identity available, and a press that finds a
-        different one (or none) is refused as stale rather than interrupting whatever started
-        next. The row itself is only drawn when that identity exists.
+        time**, read from the marker its own hooks write or from the agent's server: every agent
+        has one, and a press that finds a different one (or none) is refused as stale rather than
+        interrupting whatever started next. The row itself is only drawn when that identity
+        exists.
         """
         async with self._locks.for_session(session_id):
             record = await self._store.get(session_id)

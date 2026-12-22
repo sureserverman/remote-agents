@@ -402,9 +402,15 @@ command menu the project can read (Claude). An agent with no "finished" event re
 send rather than queueing it, because nothing would ever deliver it; Claude, Codex, OpenCode and
 Grok each have one once their hooks are installed.
 
-**OpenCode 2 adds a provider queue and an interrupt.** Its session screen lists the provider's
-own queued items separately from the local deferred message and offers **Interrupt** before the
-stops only for a verified running turn. OpenCode's inbox cannot affirm a cancellation, so a
+**Interrupt ends the running turn and keeps the session.** Every agent has it, on the session's
+screen in the bot and in the console, above the stops, while a turn is known to be running. It acts
+on that turn only: if another has started since, it refuses. Claude is sent `Esc` and Grok
+`Ctrl+C`, once; Codex and OpenCode are asked through their own servers. When it cannot be sent, or
+the agent does not confirm it, the answer says which. The cases are in the
+[operator runbook](docs/operator-runbook.md#interrupting-a-turn).
+
+**OpenCode 2 adds a provider queue.** Its session screen lists the provider's
+own queued items separately from the local deferred message. OpenCode's inbox cannot affirm a cancellation, so a
 cancel reports its uncertainty and a replacement is withheld with the owner's text kept; a
 `steer` item is never replaced. A `/` command is refused on that provider route: OpenCode's
 command route is measured and deliberately not routed, so no surface offers command execution.

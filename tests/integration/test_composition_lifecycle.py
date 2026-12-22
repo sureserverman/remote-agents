@@ -458,6 +458,49 @@ def test_compose_backend_builds_one_backend_from_the_real_helpers(
         connection.close()
 
 
+async def test_compose_backend_wires_each_agent_s_own_interrupt(composed_home, tmp_path) -> None:
+    from remote_agents.adapters.agents.codex.turn_interrupt import CodexTurnInterrupt
+    from remote_agents.adapters.agents.thread_binding import (
+        consume_nonce,
+        mint_nonce,
+        request_binding,
+    )
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.composition.backend import compose_backend
+    from remote_agents.config import load_config
+    from remote_agents.domain.models import SessionId
+    from remote_agents.production import ProductionPaths
+
+    paths = ProductionPaths.for_home(composed_home)
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        sessions = compose_backend(
+            load_config(_config_file(composed_home, paths)), connection, paths
+        ).sessions
+    finally:
+        connection.close()
+
+    wired = {str(profile): how for profile, how in sessions._interrupts.items()}
+    assert set(wired) == {"claude", "codex", "cursor-agent"}, "OpenCode's goes to its server"
+    assert wired["claude"] is wired["cursor-agent"] is sessions._terminal, "a key, on its pane"
+    codex = wired["codex"]
+    assert isinstance(codex, CodexTurnInterrupt)
+
+    session, thread = SessionId.new(), "01a29f78-1ea2-7cd2-96ea-5cb1e402fe8f"
+    request_binding(paths.activity_directory, str(session))
+    nonce = mint_nonce(paths.activity_directory, str(session))
+    assert consume_nonce(paths.activity_directory, str(session), nonce, thread) is None
+    asked = []
+
+    class Daemon:
+        async def running_turn(self, thread_id):
+            asked.append(thread_id)
+
+    codex._daemon = Daemon()
+    assert await codex.running_turn(session) is None
+    assert asked == [thread], "the thread this service's own hooks bound"
+
+
 def test_both_surfaces_read_where_a_session_runs_from_the_servers_the_launch_used(
     composed_home, tmp_path, monkeypatch
 ):

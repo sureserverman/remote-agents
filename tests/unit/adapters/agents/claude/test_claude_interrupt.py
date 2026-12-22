@@ -77,6 +77,50 @@ async def test_a_message_queued_in_claude_keeps_the_marker_it_runs_under(tmp_pat
     assert pane.keys == ["Escape"]
 
 
+async def test_a_marker_written_during_the_last_look_is_left_alone(tmp_path) -> None:
+    """The next turn's own hook wrote it: ended here, that running turn would read idle."""
+    looks = 0
+
+    def submit(pane: InterruptPane) -> None:
+        nonlocal looks
+        looks += bool(pane.keys)
+        if looks == 2:
+            pane.markers.start(str(pane.session_id), owner="the-agent")
+
+    pane = _pane(tmp_path, on_capture=submit)
+    started = pane.age_marker(seconds=60)
+    assert await _press(pane) is InterruptOutcome.INTERRUPTED
+    assert looks == 2
+    assert pane.started is not None and pane.started > started
+
+
+async def test_a_marker_the_agent_ended_during_the_last_look_is_not_put_back(tmp_path) -> None:
+    looks = 0
+
+    def stop(pane: InterruptPane) -> None:
+        nonlocal looks
+        looks += bool(pane.keys)
+        if looks == 2:
+            pane.markers.end(str(pane.session_id))
+
+    pane = _pane(tmp_path, after=QUEUED_NEXT, on_capture=stop)
+    assert await _press(pane) is InterruptOutcome.INTERRUPTED
+    assert looks == 2 and pane.started is None
+
+
+async def test_panes_that_cannot_be_listed_are_not_called_a_session_that_ended(
+    tmp_path, monkeypatch
+) -> None:
+    pane = _pane(tmp_path)
+
+    async def failed():
+        raise RuntimeError("tmux did not answer")
+
+    monkeypatch.setattr(pane.terminal._gateway, "inventory", failed)
+    assert await _press(pane) is InterruptOutcome.UNKNOWN
+    assert pane.keys == []
+
+
 async def test_a_turn_cut_off_before_any_output_is_seen_by_the_prompt_put_back(tmp_path) -> None:
     """Claude draws no line then: it returns the prompt to the box (2.1.356)."""
     pane = _pane(tmp_path, before=_screen("busy"), after=_turn("interrupted_before_output"))

@@ -28,5 +28,5 @@ with a message queued the first press ended the first turn while a second press 
 was refused.
 
 **Not measured.** Grok's guide says `Ctrl+C` opens a panel when subagents are running. The service
-confirms an interrupt only by `StopCancelled` or by a new `Turn cancelled by user` line. Without
-either it reports that the interrupt was not confirmed, and presses nothing more.
+confirms an interrupt by `StopCancelled`, by the `Turn cancelled by user` line, or by the prompt
+put back in a box that was empty. Without any of them it reports that the interrupt was not confirmed, and presses nothing more.
