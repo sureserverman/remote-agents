@@ -204,7 +204,7 @@ def test_no_frontend_names_the_capability_flags_itself() -> None:
 
     Two of the three copies of this predicate were unnamed — `capability.catalogue_available
     and capability.selected_resume_available` inline inside a generator expression, once in
-    `advance_to_resume_profiles` and once again in `ResumeProfilesScreen.on_reveal`. A sweep
+    two places on the local surface's old agent choice. A sweep
     forbidding a *definition* would have protected neither, which is precisely how Stage 2's
     guard came to cover two of the three things that stage merged.
 

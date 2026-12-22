@@ -35,8 +35,6 @@ from remote_agents.adapters.tui.model import (
     AttachRequest,
     LaunchFailure,
     LaunchSelection,
-    age,
-    conversation_row,
     label_or_error,
     selectable_area,
     session_row,
@@ -55,7 +53,6 @@ from remote_agents.adapters.tui.screens import (
     AreasScreen,
     DashboardScreen,
     OpeningAction,
-    ResumeProjectsScreen,
     SessionDetailScreen,
     SessionsScreen,
 )
@@ -183,8 +180,6 @@ __all__ = [
     "ProfileAvailability",
     "RemoteAgentsTui",
     "TuiContext",
-    "age",
-    "conversation_row",
     "label_or_error",
     "run_local_terminal",
     "selectable_area",
@@ -2093,10 +2088,11 @@ class RemoteAgentsTui(App[AttachRequest | None]):
     # Resume ---------------------------------------------------------------------
 
     async def action_resume(self) -> None:
-        """Open the resume flow, if this host wired a conversation service at all."""
+        """Back to the projects, if this host wired a conversation service at all: an earlier
+        session is resumed from its project's own screen."""
         if self.busy or not self.offers("resume") or self._services.backend.conversations is None:
             return
-        await self.switch_flow(ResumeProjectsScreen())
+        self.return_to_projects()
 
     async def issue_resume(
         self,

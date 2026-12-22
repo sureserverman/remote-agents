@@ -555,7 +555,7 @@ class ProfilesScreen(ChoiceScreen):
         """Draw the agents, resting the cursor on the row that commits nothing.
 
         **The resting row is the whole of DEC-007's mitigation at this position**, and it
-        arrived with the act. `ResumeConversationsScreen` went through the identical
+        arrived with the act. The old resume list went through the identical
         transformation when its own confirmation was removed, and its comment names the
         hazard in the words that apply here unchanged: two enters from the list before this
         one — one to arrive, one still queued — would otherwise start a session and exec this

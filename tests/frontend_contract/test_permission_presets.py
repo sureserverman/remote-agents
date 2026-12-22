@@ -16,7 +16,7 @@ from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.model import LaunchSelection
 from remote_agents.adapters.tui.screens.launch import ProfilesScreen
-from remote_agents.adapters.tui.screens.resume import ResumeConversationsScreen
+from remote_agents.adapters.tui.screens.project_sessions import ProjectSessionsScreen
 from remote_agents.application.permission_apply import permission_state_line
 from remote_agents.application.permission_presets import (
     PERMISSION_CHOICES,
@@ -241,20 +241,22 @@ async def test_both_flows_carry_only_the_deliberate_override(settings, choice, r
     app = app_for(settings, sessions)
     async with app.run_test() as pilot:
         if resume:
-            await app.push_screen(
-                ResumeConversationsScreen(
-                    PROJECT, "codex", ConversationCataloguePage((SUMMARY,), 1, 1)
-                )
-            )
+            # A project's history mixes the agents, so it carries no Permissions row and a
+            # resume from it takes the default (the owner, 2026-12-22).
+            await app.push_screen(ProjectSessionsScreen(PROJECT))
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            rows = app.screen.query_one("#choices", OptionList).options
+            assert "permissions" not in {row.id for row in rows}
         else:
             app.selection = LaunchSelection(project=PROJECT)
             await app.push_screen(ProfilesScreen())
-        await pilot.pause()
-        await select(app, pilot, "permissions")
-        await select(app, pilot, choice.value)
+            await pilot.pause()
+            await select(app, pilot, "permissions")
+            await select(app, pilot, choice.value)
         await select(app, pilot, str(SUMMARY.reference) if resume else "codex")
         assert len(sessions.commands) == 1
-        assert sessions.commands[0].permissions == choice.value
+        assert sessions.commands[0].permissions == (None if resume else choice.value)
         assert await settings.read() == PermissionPreset.APPROVE_FOR_ME
 
 

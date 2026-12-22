@@ -329,10 +329,9 @@ async def _probe_inspect(app, launcher, pilot) -> None:
 
 
 async def _probe_resume(app, launcher, pilot) -> None:
-    await app.action_resume()
-    await pilot.pause()
     await _choose(app, pilot, "opaque-existing")
-    await _choose(app, pilot, "claude")
+    await app.workers.wait_for_complete()
+    await pilot.pause()
     # Choosing the conversation *is* the resume: the confirmation that used to stand between
     # them is gone, matching the bot, which retired its own review step for the same reason.
     await _choose(app, pilot, _REFERENCE)

@@ -463,42 +463,23 @@ async def test_the_trail_grows_as_the_owner_walks_into_a_flow() -> None:
 async def test_the_longest_trail_still_fits_the_header_at_the_committed_width() -> None:
     """A trail long enough to be elided is a trail that stops naming what it was drawn for.
 
-    The resume flow is the deepest in this surface, and it is the one where the elision would
-    cost most: its conversation descriptions are echoed from an agent's own output and so are
-    the longest values any position here carries, which is why they go to the status line
-    rather than into the trail. What the header is relied on for is the agent, and this is what
-    pins that it survives.
-
-    It was a crumb deeper still, at a confirmation that stood after the conversation list; that
-    step is gone, so the trail this measures is one shorter than when the measurement was
-    taken. Kept rather than re-tuned: a bound that still holds with a shorter trail is a bound
-    that holds, and loosening it to match would only make the check weaker.
-
-    Measured against `HeaderTitle`'s own rendered width at 100 columns — the width the
-    snapshot baselines are committed at — rather than against a guessed character budget, so
-    it fails if the title's layout changes and not only if the wording grows.
+    Making a schedule is the deepest walk in this surface. Measured against `HeaderTitle`'s own
+    rendered width at 100 columns, the width the snapshot baselines are committed at, rather
+    than against a guessed character budget, so it fails if the title's layout changes and not
+    only if the wording grows.
     """
-    conversations = _Conversations()
-    app = RemoteAgentsTui(_context(conversations=conversations))
+    app = RemoteAgentsTui(_context(conversations=_Conversations(), schedules=object()))
 
     async with app.run_test(size=(100, 30)) as pilot:
         await pilot.pause()
-        await app.action_resume()
-        await pilot.pause()
-        await app.screen.choose("opaque-existing")
-        await pilot.pause()
-        await app.screen.choose("claude")
-        await pilot.pause()
-        # Stop here: this is the deepest position the flow has now, and choosing a row on it
-        # issues the resume rather than walking one step further.
+        for key in ("opaque-existing", "launch", "schedule"):
+            await app.screen.choose(key)
+            await pilot.pause()
         trail = breadcrumb(app)
         drawn = app.screen.query_one(_HeaderTitle).render_line(0).text
 
-    assert trail == "Projects › dashboard › Resume › infra/existing › claude"
+    assert trail == "Projects › dashboard › infra/existing › Schedule"
     assert "…" not in drawn, f"the header elided the trail at 100 columns: {drawn!r}"
-    assert "claude" in drawn, (
-        "the agent fell out of the header, and the conversation list names it nowhere else"
-    )
 
 
 async def test_leaving_a_flow_shortens_the_trail_again() -> None:

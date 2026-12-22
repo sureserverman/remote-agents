@@ -94,6 +94,17 @@ class HistoryPage:
         agent did not answer for is not called empty."""
         return self.note or (None if self.rows else NO_HISTORY)
 
+    def extended(self, older: HistoryPage) -> HistoryPage:
+        """These rows with the next page's under them. A conversation started since this page
+        was read moves the others down, so a row can come twice; it stays where it was."""
+        listed = {row.summary.reference for row in self.rows}
+        return HistoryPage(
+            (*self.rows, *(row for row in older.rows if row.summary.reference not in listed)),
+            self.page + 1,
+            older.page_count,
+            tuple(dict.fromkeys((*self.unanswered, *older.unanswered))),
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class ProjectSessions:

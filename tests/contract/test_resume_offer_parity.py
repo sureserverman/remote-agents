@@ -120,6 +120,14 @@ class _Conversations:
         return (ProfileResumeCapability(ProfileId("claude"), True, True),)
 
 
+class _NoSessions(SessionUseCaseDouble):
+    async def refresh_readiness(self):
+        return ()
+
+    async def list_sessions(self):
+        return ()
+
+
 async def _telegram_offers(summaries: tuple[ConversationSummary, ...]) -> set[str]:
     """The conversation references the bot renders as choosable rows."""
     boundary = build_private_bot(
@@ -152,7 +160,7 @@ async def _tui_offers(summaries: tuple[ConversationSummary, ...]) -> set[str]:
     app = RemoteAgentsTui(
         TuiContext(
             backend=backend_for(
-                sessions=object(),  # type: ignore[arg-type]
+                sessions=_NoSessions(),
                 projects=object(),  # type: ignore[arg-type]
                 refresh_catalogue=lambda: (_PROJECT,),
                 conversations=_Conversations(summaries),  # type: ignore[arg-type]
@@ -163,11 +171,9 @@ async def _tui_offers(summaries: tuple[ConversationSummary, ...]) -> set[str]:
         )
     )
     async with app.run_test() as pilot:
-        await app.action_resume()
         await pilot.pause()
         await app.screen.choose(_PROJECT_ID)
-        await pilot.pause()
-        await app.screen.choose("claude")
+        await app.workers.wait_for_complete()
         await pilot.pause()
         rows = app.screen.query_one("#choices", OptionList)
         references = {str(summary.reference) for summary in summaries}
@@ -192,7 +198,7 @@ async def _tui_said(summaries: tuple[ConversationSummary, ...]) -> str:
     app = RemoteAgentsTui(
         TuiContext(
             backend=backend_for(
-                sessions=object(),  # type: ignore[arg-type]
+                sessions=_NoSessions(),
                 projects=object(),  # type: ignore[arg-type]
                 refresh_catalogue=lambda: (_PROJECT,),
                 conversations=_Conversations(summaries),  # type: ignore[arg-type]
@@ -203,13 +209,12 @@ async def _tui_said(summaries: tuple[ConversationSummary, ...]) -> str:
         )
     )
     async with app.run_test() as pilot:
-        await app.action_resume()
         await pilot.pause()
         await app.screen.choose(_PROJECT_ID)
+        await app.workers.wait_for_complete()
         await pilot.pause()
-        await app.screen.choose("claude")
-        await pilot.pause()
-        return str(app.screen.query_one("#status").content)
+        rows = app.screen.query_one("#choices", OptionList).options
+        return "\n".join(str(row.prompt) for row in rows)
 
 
 #: Each surface with the sentence it must actually produce for an emptied page. Spelled out
@@ -219,7 +224,7 @@ async def _tui_said(summaries: tuple[ConversationSummary, ...]) -> str:
 #: testing that some text exists. Caught by the Stage 3 gate's Tier-2 re-review.
 SAYING_SURFACES = surface_pairs(
     telegram=(_telegram_said, "this agent has no resumable conversation for this project."),
-    tui=(_tui_said, "no saved conversations for this agent and project."),
+    tui=(_tui_said, "no earlier sessions"),
 )
 
 
@@ -398,7 +403,7 @@ async def test_both_surfaces_ask_the_catalogue_for_the_same_page_size() -> None:
     app = RemoteAgentsTui(
         TuiContext(
             backend=backend_for(
-                sessions=object(),  # type: ignore[arg-type]
+                sessions=_NoSessions(),
                 projects=object(),  # type: ignore[arg-type]
                 refresh_catalogue=lambda: (_PROJECT,),
                 conversations=tui_port,  # type: ignore[arg-type]
@@ -409,11 +414,9 @@ async def test_both_surfaces_ask_the_catalogue_for_the_same_page_size() -> None:
         )
     )
     async with app.run_test() as pilot:
-        await app.action_resume()
         await pilot.pause()
         await app.screen.choose(_PROJECT_ID)
-        await pilot.pause()
-        await app.screen.choose("claude")
+        await app.workers.wait_for_complete()
         await pilot.pause()
 
     assert telegram_port.asked and tui_port.asked, (

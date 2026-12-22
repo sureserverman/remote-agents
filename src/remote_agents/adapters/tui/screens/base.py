@@ -900,7 +900,7 @@ class ChoiceScreen(Screen[None]):
         The example used to be the force confirmation, which was pushed through here. It is a
         `ModalScreen` awaited through `ask_to_confirm` now and does not come this way at all,
         so the hazard is the same and the illustration had to change with the call sites: the
-        inspect screen and the three resume pushes are what still travel through this.
+        inspect screen is what still travels through this.
 
         **The navigation guard narrows this window; it does not close it, and the callers'
         comments should not be read as saying otherwise.** Holding the guard across a fetch
@@ -1165,7 +1165,7 @@ class ChoiceScreen(Screen[None]):
         "renders an ambiguous list" into "raises uncaught inside the fill".
 
         That matters at exactly one call site today and it is the one fed by data this app does
-        not own: the resume conversation list keys its rows on `ConversationReference`s built by
+        not own: a project's history keys its rows on `ConversationReference`s built by
         the agent adapters from on-disk provider state. Its `try/except` covers the catalogue
         await, not the fill below it, so a provider reporting one conversation twice on a
         page would crash the screen. Every other caller keys on ids this app controls.

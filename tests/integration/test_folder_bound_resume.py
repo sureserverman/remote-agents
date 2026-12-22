@@ -290,11 +290,9 @@ async def test_both_resume_surfaces_offer_the_real_folder_catalogue(rig, surface
             )
         )
         async with app.run_test() as pilot:
-            await app.action_resume()
             await pilot.pause()
             await app.screen.choose(str(PROJECT))
-            await pilot.pause()
-            await app.screen.choose("codex")
+            await app.workers.wait_for_complete()
             await pilot.pause()
             offered = {
                 option.id

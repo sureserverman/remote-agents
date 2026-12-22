@@ -1,8 +1,8 @@
 """How much of a conversation catalogue one page shows, and which agents may be offered.
 
 Two values the resume flow needs before either surface can draw anything, and both were
-written more than once. The page size existed three times — `_RESUME_PAGE_SIZE = 10` in
-`adapters/tui/screens/resume.py`, an unread second copy of the same constant in
+written more than once. The page size used to exist three times — `_RESUME_PAGE_SIZE = 10` in
+the local surface's old resume screen, an unread second copy of the same constant in
 `adapters/tui/app.py`, and a bare positional `10` inside the bot's
 `ConversationCatalogueQuery(page, 10, ...)`. The capability filter existed three times too:
 inside the bot's per-profile condition in `_resume_profiles_reply`, and as the same anonymous

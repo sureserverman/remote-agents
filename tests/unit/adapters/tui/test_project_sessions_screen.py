@@ -83,6 +83,32 @@ class _Conversations:
         return ConversationCataloguePage(self.rows, query.page, 1, unanswered=self.unanswered)
 
 
+class _Paged(_Conversations):
+    """A history longer than one page, cut the way the real catalogue cuts it."""
+
+    def __init__(self, *rows: ConversationSummary) -> None:
+        super().__init__(*rows)
+        self.asked: list[int] = []
+        self.failure: Exception | None = None
+
+    async def catalogue(self, query) -> ConversationCataloguePage:
+        self.asked.append(query.page)
+        await self.answered.wait()
+        if self.failure is not None:
+            raise self.failure
+        start = (query.page - 1) * query.page_size
+        return ConversationCataloguePage(
+            self.rows[start : start + query.page_size],
+            query.page,
+            max(1, -(-len(self.rows) // query.page_size)),
+            unanswered=self.unanswered,
+        )
+
+
+def _long_history(count: int = 25) -> tuple[ConversationSummary, ...]:
+    return tuple(_past("claude", hours, f"conversation {hours}") for hours in range(1, count + 1))
+
+
 def _session(profile: str, sequence: int) -> SessionRecord:
     return SessionRecord(
         SessionId.new(),
@@ -144,12 +170,12 @@ async def _settled(app: RemoteAgentsTui, pilot) -> None:
 
 
 def _rows(choices: OptionList) -> list[str]:
-    return [str(option.prompt) for option in choices.options]
+    return [str(option.prompt).rstrip() for option in choices.options]
 
 
 def _under_cursor(choices: OptionList) -> str:
     assert choices.highlighted is not None
-    return str(choices.get_option_at_index(choices.highlighted).prompt)
+    return str(choices.get_option_at_index(choices.highlighted).prompt).rstrip()
 
 
 @pytest.mark.parametrize("width", [100, 50])
@@ -301,3 +327,117 @@ async def test_a_host_that_keeps_no_schedules_offers_none() -> None:
         choices = await _open(app, pilot)
         await _settled(app, pilot)
         assert not any("chedule" in row for row in _rows(choices))
+
+
+async def _down_to(app: RemoteAgentsTui, pilot, wanted: str, presses: int) -> int:
+    """Arrow down as the owner does, and answer how many presses reached the row."""
+    choices = app.screen.query_one("#choices", OptionList)
+    for pressed in range(1, presses + 1):
+        await pilot.press("down")
+        await _settled(app, pilot)
+        if _under_cursor(choices).endswith(wanted):
+            return pressed
+    raise AssertionError(f"{presses} presses did not reach {wanted!r}: {_rows(choices)}")
+
+
+async def test_a_long_history_scrolls_to_its_last_row() -> None:
+    """DEC-050: nothing says "older"; the next page is read as the cursor nears the end, and it
+    goes under the rows already there without moving the cursor."""
+    conversations = _Paged(*_long_history())
+    app = _app(conversations=conversations)
+    async with app.run_test() as pilot:
+        choices = await _open(app, pilot)
+        await _settled(app, pilot)
+        assert conversations.asked == [1], "opening the screen reads one page"
+
+        await _down_to(app, pilot, "conversation 7", 7)
+        assert conversations.asked == [1]
+        await _down_to(app, pilot, "conversation 8", 1)
+        assert conversations.asked == [1, 2], "read before the cursor reaches the end"
+        assert _under_cursor(choices).endswith("conversation 8"), "and the cursor stayed"
+
+        assert await _down_to(app, pilot, "conversation 25", 17) == 17, "one press per row"
+        assert conversations.asked == [1, 2, 3]
+        rows = _rows(choices)
+        assert [row.split()[-1] for row in rows[1:-1]] == [str(n) for n in range(1, 26)]
+        assert rows[-1] == "Back"
+
+
+async def test_reading_again_keeps_every_loaded_page_and_the_cursor() -> None:
+    conversations = _Paged(*_long_history())
+    app = _app(conversations=conversations)
+    async with app.run_test() as pilot:
+        choices = await _open(app, pilot)
+        await _settled(app, pilot)
+        await _down_to(app, pilot, "conversation 15", 15)
+        conversations.asked.clear()
+
+        await app.screen.refresh_contents()
+        await _settled(app, pilot)
+
+        assert conversations.asked == [1, 2]
+        assert _under_cursor(choices).endswith("conversation 15")
+
+
+async def test_a_conversation_that_moved_a_page_down_is_listed_once() -> None:
+    conversations = _Paged(*_long_history())
+    app = _app(conversations=conversations)
+    async with app.run_test() as pilot:
+        choices = await _open(app, pilot)
+        await _settled(app, pilot)
+        conversations.rows = (_past("codex", 0, "just started"), *conversations.rows)
+        await _down_to(app, pilot, "conversation 12", 12)
+
+        words = [row.split()[-1] for row in _rows(choices)]
+        assert words.count("10") == 1
+
+
+async def test_a_slow_older_page_holds_neither_the_cursor_nor_a_second_read() -> None:
+    conversations = _Paged(*_long_history())
+    app = _app(conversations=conversations)
+    async with app.run_test() as pilot:
+        choices = await _open(app, pilot)
+        await _settled(app, pilot)
+        conversations.answered.clear()
+        await pilot.press(*["down"] * 10)
+        await pilot.pause()
+        assert _under_cursor(choices).endswith("conversation 10")
+        assert conversations.asked == [1, 2], "one read, not one for each press"
+        assert "older" in _status(app)
+
+        conversations.answered.set()
+        await _settled(app, pilot)
+        assert _under_cursor(choices).endswith("conversation 10")
+        assert "older" not in _status(app)
+        assert any(row.endswith("conversation 20") for row in _rows(choices))
+
+
+async def test_an_older_page_that_cannot_be_read_keeps_the_rows_and_is_asked_again() -> None:
+    conversations = _Paged(*_long_history())
+    app = _app(conversations=conversations)
+    async with app.run_test() as pilot:
+        choices = await _open(app, pilot)
+        await _settled(app, pilot)
+        conversations.failure = OSError("the disk is gone")
+        await _down_to(app, pilot, "conversation 8", 8)
+        assert any("the disk is gone" in text for text in announcements(app))
+        assert any(row.endswith("conversation 10") for row in _rows(choices))
+
+        conversations.failure = None
+        await _down_to(app, pilot, "conversation 9", 1)
+        assert any(row.endswith("conversation 20") for row in _rows(choices))
+
+
+async def test_resume_in_the_palette_returns_to_the_projects() -> None:
+    """The way to an earlier session is its project now."""
+    app = _app(conversations=_Conversations(_past("claude", 1, "Fix it")))
+    async with app.run_test() as pilot:
+        await _open(app, pilot)
+        await _settled(app, pilot)
+        await pilot.press("enter")
+        await pilot.pause()
+        assert isinstance(app.screen, ProfilesScreen)
+
+        await app.action_resume()
+        await pilot.pause()
+        assert isinstance(app.screen, DashboardScreen)

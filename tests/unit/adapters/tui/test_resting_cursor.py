@@ -211,18 +211,10 @@ async def _drive_to_the_agent_list(app: RemoteAgentsTui) -> None:
     await app.screen.choose("launch")
 
 
-async def _drive_to_the_conversation_list(app: RemoteAgentsTui) -> None:
-    """The resume flow's commit position, which is the list itself now.
-
-    It used to be a confirmation standing after this screen, and this file had an entry for it
-    with the same "abort under the cursor" shape as the two destructive confirms. Removing that
-    screen made choosing a row here the act, and took the entry with it — so for a while the
-    resume flow's commit point rested on the mutating row and nothing in this file noticed. A
-    gate evaluator caught it by pressing enter twice from the agent list.
-    """
-    await app.action_resume()
+async def _drive_to_the_project(app: RemoteAgentsTui) -> None:
+    """A project's sessions, where a row under the cursor would open or resume at once."""
     await app.screen.choose("opaque-existing")
-    await app.screen.choose("claude")
+    await app.workers.wait_for_complete()
 
 
 async def _drive_to_project_review(app: RemoteAgentsTui) -> None:
@@ -253,11 +245,8 @@ async def _drive_to_session_detail(app: RemoteAgentsTui) -> None:
 _RESTING = (
     pytest.param(_drive_to_force_confirm, "Cancel", "FORCE_MODAL", id="force-confirm"),
     pytest.param(_drive_to_the_agent_list, "Back", "PROFILES", id="agent-list"),
-    # The resume flow's commit position. Restored after the confirmation it used to sit on was
-    # removed: the rows here lead nowhere else now, so the cursor must not rest on one.
-    pytest.param(
-        _drive_to_the_conversation_list, "Back", "RESUME_CONVERSATIONS", id="resume-conversations"
-    ),
+    # Every row here but this one and the last opens or resumes a session on one press.
+    pytest.param(_drive_to_the_project, "New session", "PROJECT_SESSIONS", id="project-sessions"),
     pytest.param(_drive_to_project_review, "Back", "PROJECT_REVIEW", id="project-review"),
     # Not a confirmation, and the only entry here that is not: this position offers reads and
     # stops side by side with no separator, so which row the cursor rests on is what decides
@@ -407,36 +396,21 @@ async def test_a_superseded_cursor_placement_stands_down() -> None:
 
 
 async def test_one_key_from_the_resting_row_reaches_the_first_conversation() -> None:
-    """The resting cursor is only affordable because Down wraps, so that is pinned too.
-
-    Resting the conversation list on Back is safe, and it is *cheap* only because Textual's
-    `OptionList.action_cursor_down` routes through `find_next_enabled`, which wraps from the
-    last row to the first — so one Down reaches conversation 1 whether the page holds one row
-    or twelve plus paging rows. `find_next_enabled_no_wrap` ships beside it.
-
-    Without this, a future widget change turns "one key" into "a page-length of keys" and every
-    other test still passes: the safety property this file asserts would hold while the
-    affordance that made it acceptable had quietly gone.
-    """
+    """Resting on `New session` costs one Down, whatever runs above it."""
     app = RemoteAgentsTui(_context())
     async with app.run_test(size=(100, 30)) as pilot:
         await pilot.pause()
-        await _drive_to_the_conversation_list(app)
+        await _drive_to_the_project(app)
         await settle(app, pilot)
-        assert position(app) == "RESUME_CONVERSATIONS"
-
         marked, rows = _highlighted(app)
-        assert marked == "Back", f"the fixture did not start on the resting row; rows were {rows}"
+        assert marked == "New session", f"the fixture did not start there; rows were {rows}"
 
         await pilot.press("down")
         await pilot.pause()
         landed, rows = _highlighted(app)
 
-    assert landed == rows[0], (
-        f"one Down from the resting row landed on {landed!r}, not the first conversation "
-        f"{rows[0]!r} — the cursor no longer wraps, so reaching a conversation now costs a "
-        f"keypress per row and resting on Back has become expensive"
-    )
+    assert landed == rows[rows.index("New session") + 1]
+    assert "a saved conversation" in landed
 
 
 async def test_the_dashboard_sessions_pane_rests_its_cursor_and_answers_bare_keys() -> None:

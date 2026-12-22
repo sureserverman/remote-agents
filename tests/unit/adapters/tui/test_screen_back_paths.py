@@ -47,9 +47,6 @@ from remote_agents.adapters.tui.screens import (
     ProjectsPaneScreen,
     QueueReplaceScreen,
     RenameScreen,
-    ResumeConversationsScreen,
-    ResumeProfilesScreen,
-    ResumeProjectsScreen,
     ScheduleScreen,
     SchedulesScreen,
     SessionDetailScreen,
@@ -160,12 +157,6 @@ async def _captured() -> str:
     return "some output"
 
 
-_CAPABLE = (
-    ProfileResumeCapability(
-        ProfileId("claude"), catalogue_available=True, selected_resume_available=True
-    ),
-)
-_PAGE = ConversationCataloguePage((_summary(),), 1, 1)
 _RESOLVED = ResolvedConversation(_summary(), None)  # type: ignore[arg-type]
 
 
@@ -228,9 +219,6 @@ _DIRECT: dict[type[Screen], Callable[[], Screen]] = {
     # Reached from a session's detail, so the arrangement is a form the caller would have read.
     SessionFormScreen: lambda: SessionFormScreen(str(_SESSION_ID), _one_field_form()),
     QueueReplaceScreen: lambda: QueueReplaceScreen(str(_SESSION_ID), _queue_entry()),
-    ResumeProjectsScreen: ResumeProjectsScreen,
-    ResumeProfilesScreen: lambda: ResumeProfilesScreen(_PROJECT, _CAPABLE),
-    ResumeConversationsScreen: lambda: ResumeConversationsScreen(_PROJECT, "claude", _PAGE),
     ForceConfirmModal: lambda: ForceConfirmModal.for_record(_record()),
 }
 
