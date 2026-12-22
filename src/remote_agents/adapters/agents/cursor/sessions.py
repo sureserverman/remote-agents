@@ -2,8 +2,9 @@
 
 Grok lists nothing in a structured form (`sessions list` has no `--json`, 2.0.25), so the list
 is read from its session records (`grok_conversations`), and never from its interactive picker.
-A listed session is reopened by its exact id. Both hold only while the `cursor-agent` alias runs
-Grok, which is what the capability reports: another program would read the id as its own.
+A listed session is reopened by its exact id, measured on 2.0.25 in
+`docs/acceptance-2026-12-21-grok-session-list.md`. Both hold only while the `cursor-agent` alias
+runs Grok, which is what the capability reports: another program would read the id as its own.
 """
 
 from __future__ import annotations

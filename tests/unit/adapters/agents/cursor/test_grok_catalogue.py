@@ -7,6 +7,7 @@ is never opened: opening it, even read-only, creates two files next to it (2026-
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sys
 from datetime import UTC, datetime
@@ -21,6 +22,7 @@ from remote_agents.domain.conversations import ConversationCataloguePage, Conver
 from remote_agents.domain.models import ProfileId, ProjectId
 
 FIXTURES = Path(__file__).parents[4] / "fixtures" / "grok_migration" / "sessions"
+MEASURED = Path(__file__).parents[5] / "docs" / "acceptance-2026-12-21-grok-session-list.md"
 GROK = ProfileId("cursor-agent")
 ALPHA, BETA = ProjectId("alpha"), ProjectId("beta")
 PROJECTS = {ALPHA: Path("/srv/work/alpha"), BETA: Path("/srv/work/beta")}
@@ -242,11 +244,16 @@ async def test_an_alias_that_is_not_grok_lists_nothing_and_offers_nothing(home: 
     assert capability.reason == "catalogue_unavailable"
 
 
-async def test_grok_is_offered_as_an_agent_whose_past_sessions_resume(home: Path) -> None:
+async def test_grok_s_sessions_are_offered_for_resume_as_the_live_measurement_found(
+    home: Path,
+) -> None:
+    """The record of one real session, listed and then reopened, decides the flag (Task 1.2)."""
+    (verdict,) = re.findall(r"^Verdict: (.+)$", MEASURED.read_text("utf-8"), re.MULTILINE)
     (capability,) = await catalogue(home).resume_capabilities()
 
     assert capability.profile_id == GROK
-    assert (capability.catalogue_available, capability.selected_resume_available) == (True, True)
+    assert capability.catalogue_available
+    assert capability.selected_resume_available is (verdict == "resumes")
     assert capability.reason is None
 
 
