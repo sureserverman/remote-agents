@@ -1,0 +1,323 @@
+"""A Grok that a usage limit stopped leaves evidence for BL-112, and nothing the owner wrote.
+
+No real limit has been seen (OD-25: none is provoked). The payload's fields are Grok's own hook
+document's (2.0.25, `10-hooks.md`): `error`, `errorDetails`, `lastAssistantMessage`,
+`subagentType`. The screens are the recorded ones, with a limit's sentence written into them.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import stat
+from datetime import UTC, datetime, timedelta
+from functools import partial
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from cursor_generation import runs_grok
+from owner_channels import channels_over
+
+from remote_agents.adapters.agents.activity_spool import spool_agent_event
+from remote_agents.adapters.agents.cursor.grok_hooks import HOOK_LICENCE
+from remote_agents.adapters.agents.cursor.limit_evidence import limit_screen
+from remote_agents.adapters.agents.evidence_files import (
+    EVIDENCE_DIRECTORY,
+    FileEvidence,
+    add_screens,
+)
+from remote_agents.adapters.agents.registry import profile_composers
+from remote_agents.adapters.tmux.gateway import TmuxGateway
+from remote_agents.adapters.tmux.runtime import TmuxTerminal
+from remote_agents.application.activity import drain_activity
+from remote_agents.composition.service import ServiceComposition, _watch_activity_once
+from remote_agents.ports.session_identity import SESSION_ID_VARIABLE
+
+from .test_grok_context_reading import Pane
+
+_FIXTURES = Path(__file__).resolve().parents[4] / "fixtures" / "grok_migration"
+_SESSION = "0badcafe-0000-4000-8000-000000000001"
+_NOON = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+_PROMPT = "refactor the secret billing module"
+
+
+def _payload(**changed: object) -> dict[str, object]:
+    return {
+        "hookEventName": "stop_failure",
+        "hook_event_name": "StopFailure",
+        "sessionId": "c0ffee00-0000-4000-8000-000000000002",
+        "session_id": "c0ffee00-0000-4000-8000-000000000002",
+        "promptId": "7",
+        "cwd": "/home/someone/projects/billing",
+        "transcript_path": "/home/someone/.grok/sessions/x.jsonl",
+        "prompt": _PROMPT,
+        "error": "rate_limit",
+        "errorDetails": "429: monthly limit reached for someone@example.com, resets Jan 1",
+        "lastAssistantMessage": "You've hit your usage limit. It resets on Jan 1.",
+        **changed,
+    }
+
+
+def _report(
+    directory: Path,
+    payload: dict[str, object],
+    at: datetime = _NOON,
+    session: str = _SESSION,
+) -> None:
+    assert (
+        spool_agent_event(
+            io.BytesIO(json.dumps(payload).encode()),
+            activity_directory=directory,
+            environment={SESSION_ID_VARIABLE: session},
+            licence=lambda: HOOK_LICENCE,
+            now=lambda: at,
+        )
+        == 0
+    )
+
+
+class _Notifier:
+    def __init__(self) -> None:
+        self.delivered: list = []
+
+    async def deliver(self, activities) -> None:
+        self.delivered.extend(activities)
+
+
+def _terminal(pane: Pane) -> TmuxTerminal:
+    return TmuxTerminal(
+        TmuxGateway("remote-agents-test-limit-evidence", pane),
+        {},
+        {},
+        startup_timeout=0.05,
+        composers=profile_composers(),
+        generation_of=runs_grok,
+    )
+
+
+def _kept(directory: Path) -> list[Path]:
+    return sorted((directory / EVIDENCE_DIRECTORY).glob("*.json"))
+
+
+def test_a_rate_limit_keeps_its_own_words_and_none_of_the_owner_s(tmp_path: Path) -> None:
+    _report(tmp_path, _payload())
+
+    (kept,) = _kept(tmp_path)
+    text = kept.read_text(encoding="utf-8")
+    document = json.loads(text)
+    assert document["payload"]["error"] == "rate_limit"
+    assert "usage limit. It resets on Jan 1." in document["payload"]["lastAssistantMessage"]
+    assert "monthly limit reached" in document["payload"]["errorDetails"]
+    assert "prompt" in document["fields"], "which fields a real one carries is evidence"
+    for private in (_PROMPT, "someone@example.com", "/home/someone", "c0ffee00"):
+        assert private not in text
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o600
+
+
+def test_an_error_that_quotes_the_prompt_loses_it(tmp_path: Path) -> None:
+    _report(tmp_path, _payload(errorDetails=f"429 while running: {_PROMPT}"))
+
+    (kept,) = _kept(tmp_path)
+    assert _PROMPT not in kept.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "authentication_failed",
+        "invalid_request",
+        "server_error",
+        "max_output_tokens",
+        "unknown",
+        None,
+        ["rate_limit"],
+    ],
+)
+def test_any_other_class_keeps_nothing(tmp_path: Path, error: object) -> None:
+    _report(tmp_path, _payload(error=error))
+
+    assert _kept(tmp_path) == []
+
+
+def test_another_event_naming_a_rate_limit_keeps_nothing(tmp_path: Path) -> None:
+    _report(tmp_path, _payload(hook_event_name="StopCancelled", hookEventName="stop_cancelled"))
+
+    assert _kept(tmp_path) == []
+
+
+def test_a_session_leaves_at_most_one_an_hour(tmp_path: Path) -> None:
+    for minutes in (0, 1, 59):
+        _report(tmp_path, _payload(), _NOON + timedelta(minutes=minutes))
+    assert len(_kept(tmp_path)) == 1
+
+    _report(tmp_path, _payload(), _NOON + timedelta(minutes=61))
+    assert len(_kept(tmp_path)) == 2
+
+
+def test_no_stop_is_declared_from_it(tmp_path: Path) -> None:
+    """No limit is measured, so nothing tells the owner there was one (DEC-061)."""
+    _report(tmp_path, _payload())
+
+    assert drain_activity(tmp_path) == ()
+
+
+def test_evidence_that_cannot_be_kept_costs_the_turn_s_end_nothing(tmp_path: Path) -> None:
+    from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
+
+    markers = FileTurnMarkers(tmp_path)
+    markers.start(_SESSION, owner="c0ffee00-0000-4000-8000-000000000002")
+    (tmp_path / EVIDENCE_DIRECTORY).write_text("in the way", encoding="utf-8")
+
+    _report(tmp_path, _payload())
+
+    assert markers.started_at(_SESSION) is None
+
+
+# --- the screen beside it ------------------------------------------------------------------
+
+
+def _limited(name: str) -> str:
+    screen = (_FIXTURES / name).read_text(encoding="utf-8")
+    head, box, foot = screen.rpartition("  ╭")
+    return f"{head}     You've hit your usage limit. It resets on Jan 1.\n{box}{foot}"
+
+
+def test_the_screen_keeps_the_limit_s_words_and_the_layout() -> None:
+    screen = _limited("signed_in_draft_100.txt")
+
+    kept = limit_screen(screen)
+
+    assert "You've hit your usage limit. It resets on Jan 1." in kept
+    assert [len(row) for row in kept.split("\n")] == [len(row) for row in screen.split("\n")]
+    assert "  │ ❯ " in kept, "whether the composer holds a draft is what BL-112 asks"
+    assert "Shift+Tab:mode" in kept
+
+
+@pytest.mark.parametrize(
+    ("name", "private"),
+    [
+        ("signed_in_draft_100.txt", "draft marker only"),
+        ("signed_in_quoted_prompt_100.txt", "Reply with exactly"),
+        ("signed_in_quoted_prompt_100.txt", "/fixture/workspace"),
+        ("signed_in_quoted_prompt_100.txt", "I can't reply"),
+    ],
+)
+def test_the_screen_keeps_no_words_of_the_conversation(name: str, private: str) -> None:
+    screen = _limited(name)
+    assert private in screen
+
+    assert private not in limit_screen(screen)
+
+
+def test_a_prompt_about_limits_is_still_the_owner_s() -> None:
+    screen = (
+        "  /w                                   17k / 256k │ [Dashboard]\n"
+        "     ❯ fix the rate limit bug in billing       4:45 PM\n"
+        "       and the usage limit page\n"
+        "     You've hit your usage limit.\n"
+        "  ╭───────────────────────────────╮\n"
+        "  │ ❯ now raise the limit         │\n"
+        "  ╰───────────────────────────────╯\n"
+        "  Shift+Tab:mode\n"
+    )
+
+    kept = limit_screen(screen)
+
+    assert "You've hit your usage limit." in kept
+    for private in ("billing", "usage limit page", "raise the limit"):
+        assert private not in kept
+
+
+def test_the_screen_is_saved_beside_the_payload_once(tmp_path: Path) -> None:
+    _report(tmp_path, _payload())
+    evidence = FileEvidence(tmp_path)
+
+    ((session, name),) = evidence.without_screen()
+    assert session == _SESSION
+    evidence.add_screen(name, "the screen\n")
+
+    (kept,) = _kept(tmp_path)
+    screen = kept.with_suffix(".screen.txt")
+    assert screen.read_text(encoding="utf-8") == "the screen\n"
+    assert stat.S_IMODE(screen.stat().st_mode) == 0o600
+    assert evidence.without_screen() == ()
+
+
+def test_only_the_newest_few_are_kept(tmp_path: Path) -> None:
+    for hours in range(25):
+        _report(tmp_path, _payload(), _NOON + timedelta(hours=2 * hours))
+        for _session, name in FileEvidence(tmp_path).without_screen():
+            FileEvidence(tmp_path).add_screen(name, "s\n")
+
+    assert len(_kept(tmp_path)) == 20
+    assert len(list((tmp_path / EVIDENCE_DIRECTORY).iterdir())) == 40
+
+
+# --- the service's half ---------------------------------------------------------------------
+
+
+async def test_the_activity_pass_puts_the_redacted_screen_beside_it(tmp_path: Path) -> None:
+    """One pass of the service over a real terminal adapter: the pane is looked at once, the
+    owner is told nothing, and the next pass looks at nothing."""
+    pane = Pane(_limited("signed_in_quoted_prompt_100.txt"))
+    _report(tmp_path, _payload(), session=str(pane.session_id))
+    notifier = _Notifier()
+    composition = ServiceComposition(
+        channels_over(SimpleNamespace(notifier=notifier)),
+        None,
+        None,
+        activity_directory=tmp_path,
+        limit_evidence=partial(
+            add_screens,
+            FileEvidence(tmp_path),
+            _terminal(pane).limit_evidence_screen,
+            now=lambda: _NOON + timedelta(seconds=3),
+        ),
+    )
+
+    await _watch_activity_once(composition)
+    await _watch_activity_once(composition)
+
+    (kept,) = _kept(tmp_path)
+    text = kept.with_suffix(".screen.txt").read_text(encoding="utf-8")
+    assert text.startswith("3 s after the stop\n")
+    assert "You've hit your usage limit. It resets on Jan 1." in text
+    assert "Reply with exactly" not in text
+    assert pane.captures == 1
+    assert notifier.delivered == []
+
+
+async def test_a_screen_seen_long_after_the_stop_is_not_kept_as_its_screen(tmp_path: Path) -> None:
+    pane = Pane(_limited("signed_in_draft_100.txt"))
+    _report(tmp_path, _payload(), session=str(pane.session_id))
+    evidence = FileEvidence(tmp_path)
+
+    await add_screens(
+        evidence,
+        _terminal(pane).limit_evidence_screen,
+        now=lambda: _NOON + timedelta(minutes=10),
+    )
+
+    (kept,) = _kept(tmp_path)
+    assert kept.with_suffix(".screen.txt").read_text(encoding="utf-8") == (
+        "600 s after the stop\nno screen: too late\n"
+    )
+    assert pane.captures == 0
+
+
+async def test_a_pane_that_is_gone_or_not_grok_is_never_kept(tmp_path: Path) -> None:
+    gone = Pane(_limited("signed_in_draft_100.txt"), listed=False)
+    claude = Pane(_limited("signed_in_draft_100.txt"), "claude")
+
+    for pane in (gone, claude):
+        assert await _terminal(pane).limit_evidence_screen(pane.session_id) is None
+    assert claude.captures == 0
+
+
+async def test_a_wide_pane_s_sidebar_is_not_kept() -> None:
+    pane = Pane((_FIXTURES / "wide_idle_183.txt").read_text(encoding="utf-8"))
+
+    kept = await _terminal(pane).limit_evidence_screen(pane.session_id)
+
+    assert kept is not None and "session" not in kept.lower() and "◇" not in kept

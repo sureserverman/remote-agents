@@ -380,6 +380,18 @@ class HookIdentity(Enum):
 
 
 @dataclass(frozen=True, slots=True, eq=False)
+class LimitEvidence:
+    """How an agent whose usage limit nobody has measured leaves a record of one, already redacted
+    by its vertical. For a developer to declare the limit from (BL-112): it raises no activity."""
+
+    payload: Callable[[Mapping[str, object]], Mapping[str, object] | None]
+    """What to keep of a payload that names a limit, or None for any other payload."""
+
+    screen: Callable[[str], str]
+    """The agent's screen, unstyled and without its side panel, with the owner's words gone."""
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class HookLicence:
     """What one provider's activity hook may admit and keep, declared by its vertical (BL-050).
 
@@ -437,6 +449,10 @@ class HookLicence:
     admits: Callable[[Mapping[str, object]], bool] | None = None
     """A predicate over the whole payload, checked after the event is admitted; None admits
     every listed event. Codex's reviewer rule (DEC-112) and Grok's finished turn."""
+
+    limit_evidence: LimitEvidence | None = None
+    """What to keep when the hook hears of a limit this agent's vertical cannot read yet. Grok's
+    alone."""
 
     foreign: Callable[[Mapping[str, object]], bool] | None = None
     """A predicate naming a payload another agent sent through this provider's hook format, or

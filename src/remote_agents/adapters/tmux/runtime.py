@@ -2107,6 +2107,23 @@ class TmuxTerminal:
         except (TerminalTargetMissing, RuntimeError):
             return None
 
+    async def limit_evidence_screen(self, session_id: SessionId) -> str | None:
+        """One capture of a verified pane as its agent's vertical redacts it for a limit nobody
+        has measured (BL-112), or None. A look, never an act; no capture is taken where the agent
+        keeps no such evidence."""
+        observation = await self.inspect(session_id)
+        if observation is None or not observation.live:
+            return None
+        descriptor = await self._screens(session_id, observation.profile_id)
+        licence = None if descriptor is None else descriptor.activity
+        if descriptor is None or licence is None or licence.limit_evidence is None:
+            return None
+        try:
+            capture = await self._gateway.capture(session_id)
+        except (TerminalTargetMissing, RuntimeError):
+            return None
+        return licence.limit_evidence.screen(main_area(capture, descriptor))
+
     async def owner_dialog(self, session_id: SessionId) -> str | None:
         """What the dialog on this pane is called, when only the owner may answer it (BL-146).
 

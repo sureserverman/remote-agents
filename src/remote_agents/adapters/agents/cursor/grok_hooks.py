@@ -21,6 +21,8 @@ the conversation over.
 
 The record keeps the event, the notification's type, the session and the time, and no other field
 of the payload: the prompt, answer, transcript path and tool input never leave the hook (DEC-013).
+A `StopFailure` that names a limit also leaves the error's own words, redacted, in a private folder
+no notice is read from (`limit_evidence`, BL-112).
 """
 
 from __future__ import annotations
@@ -28,8 +30,14 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
+from remote_agents.adapters.agents.cursor.limit_evidence import limit_payload, limit_screen
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
-from remote_agents.ports.provider_descriptor import EventLicence, HookLicence, TurnEdge
+from remote_agents.ports.provider_descriptor import (
+    EventLicence,
+    HookLicence,
+    LimitEvidence,
+    TurnEdge,
+)
 
 
 def _finished_turn(document: Mapping[str, object]) -> bool:
@@ -103,6 +111,7 @@ HOOK_LICENCE = HookLicence(
         {ActivityKind.COMPLETED, ActivityKind.INTERRUPTED, ActivityKind.NEEDS_ANSWER}
     ),
     admits=_finished_turn,
+    limit_evidence=LimitEvidence(payload=limit_payload, screen=limit_screen),
     once_per_turn_field="promptId",
     conversation_events=("SessionStart",),
     oversized=_from_prefix,

@@ -22,6 +22,7 @@ from functools import partial
 from pathlib import Path
 
 from remote_agents import __version__
+from remote_agents.adapters.agents.evidence_files import FileEvidence, add_screens
 from remote_agents.adapters.agents.registry import (
     SharedServerContainment,
     adopt_templates,
@@ -322,6 +323,10 @@ class ServiceComposition:
     None where nothing wires it -- every composition but the bot's -- and then Codex
     stops go unobserved, exactly as they did before it existed.
     """
+
+    limit_evidence: Callable[[], Awaitable[None]] | None = None
+    """Puts the redacted screen beside what a hook kept of an unmeasured limit (BL-112), or None
+    where nothing wires it. It reports nothing: such a stop is not declared."""
 
     limit_lift_watcher: LimitLiftWatcher | None = None
     """The pass that notices a limit stop has lifted and retires its line, or None.
@@ -1612,6 +1617,11 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
             activities.extend(await composition.approval_watcher.poll())
         except Exception:
             _LOG.exception("the Codex approval watch failed")
+    if composition.limit_evidence is not None:
+        try:
+            await composition.limit_evidence()
+        except Exception:
+            _LOG.exception("keeping the screen of a usage limit failed")
     if composition.limit_screen_watcher is not None:
         try:
             activities.extend(await composition.limit_screen_watcher.poll())
@@ -2129,6 +2139,9 @@ def compose_service(
             None
             if backend.limits is None
             else LimitStopClassifier(store, backend.limits, profile_limit_screens(descriptors))
+        ),
+        limit_evidence=partial(
+            add_screens, FileEvidence(paths.activity_directory), terminal.limit_evidence_screen
         ),
         # Codex reports no limit event, so its stop is read off the pane.
         limit_screen_watcher=LimitScreenWatcher(
