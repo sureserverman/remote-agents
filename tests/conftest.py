@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import os
 import socket as unix_socket
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import live_network_gate
@@ -221,6 +223,22 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     for item in items:
         if item.get_closest_marker(live_network_gate.MARKER) is not None:
             item.add_marker(skip)
+
+
+@pytest.fixture
+def codex_home_scans_alone() -> Iterator[None]:
+    """One test at a time on this host among those that retire or reap a Codex home.
+
+    That scan reads every process of this user and refuses after two seconds of one it cannot
+    read. Some tests start such a process, so beside another xdist worker, or another checkout's
+    run, a home was kept that should have gone. The lock is on a folder, so it leaves no file.
+    """
+    held = os.open("/tmp", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(held)
 
 
 @pytest.fixture(autouse=True)
