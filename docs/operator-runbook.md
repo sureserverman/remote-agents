@@ -1409,7 +1409,7 @@ scripts/dev/drill_tmux.sh limits bash -c 'tmux -L "$RA_DRILL_SOCKET" send-keys -
 
 The server is private, named `ra-drill-<pid>-limits`, and holds one session, `drill`. It and its
 socket are removed when the command ends, fails or is stopped, and on Linux also when it is killed
-outright. The drill does not see the pane it was started from: `TMUX` and
+outright. A command that is stopped has five seconds for its own cleanup. The drill does not see the pane it was started from: `TMUX` and
 `REMOTE_AGENTS_SESSION_ID` are cleared.
 
 To see what earlier drills and killed test runs left, and to remove it:

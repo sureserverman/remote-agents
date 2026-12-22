@@ -160,13 +160,16 @@ def read_processes(proc: Path = Path("/proc")) -> dict[int, Process]:
 def read_process(
     pid: int, proc: Path = Path("/proc"), *, paths: Mapping[str, Path] | None = None
 ) -> Process | None:
-    """One process, or None when it is gone or only waits to be collected."""
+    """One process, or None when it is gone, only waits to be collected, or is another user's.
+
+    Any other failure stops the tool: a process left out here is one whose servers look ownerless.
+    """
     folder = proc / str(pid)
     try:
         head, _, rest = (folder / "stat").read_text(errors="replace").rpartition(")")
         fields = rest.split()
         arguments = (folder / "cmdline").read_bytes().decode(errors="replace").split("\0")
-    except OSError:
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
         return None
     if fields[0] in "ZX":
         return None

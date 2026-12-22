@@ -29,11 +29,12 @@ export RA_DRILL_SOCKET="ra-drill-$$-$name"
 socket_path="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$RA_DRILL_SOCKET"
 command_pid=
 
-# Asked first and then made to: a command still running could open the server again.
+# Asked first and then made to: a command still running could open the server again. Five seconds
+# are for a drill's own cleanup.
 end_process() {
   local tries
   kill "$1" 2>/dev/null || return
-  for ((tries = 0; tries < 20; tries++)); do
+  for ((tries = 0; tries < 50; tries++)); do
     sleep 0.1
     kill -0 "$1" 2>/dev/null || return
   done

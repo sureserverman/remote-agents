@@ -112,7 +112,7 @@ def test_the_command_hears_an_interrupt_as_it_would_without_the_helper(drill) ->
     assert _name(child) == "True"
 
 
-def test_a_command_that_ignores_the_stop_is_ended_before_the_server_goes(drill) -> None:
+def test_a_command_that_ignores_the_stop_is_ended_all_the_same(drill) -> None:
     child = drill(f"trap '' TERM; {_SAY}; echo $$; while :; do sleep 0.1; done")
     name = _name(child)
     command = int(_name(child))

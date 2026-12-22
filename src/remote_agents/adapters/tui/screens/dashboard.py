@@ -1312,8 +1312,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         if not self.showing:
             return
         self._draw_session_rows(self._session_records)
-        self._redraw_header()
-        self._draw_limits()
+        self._draw_limits()  # and the header with it
         self.redraw_feed()
 
     def compose(self) -> ComposeResult:

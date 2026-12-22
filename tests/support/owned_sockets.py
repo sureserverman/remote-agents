@@ -78,14 +78,14 @@ def namespace() -> int:
         return 0
 
 
-def started_at(pid: int) -> int | None:
+def started_at(pid: int, proc: Path = Path("/proc")) -> int | None:
     """When a process started, in the system's own unit, or None when there is none.
 
     Raises where the system would not say, which is no sign that the process is gone.
     """
-    if Path("/proc/self/stat").is_file():
+    if (proc / "self/stat").is_file():
         try:
-            fields = Path(f"/proc/{pid}/stat").read_text(errors="replace").rpartition(")")[2]
+            fields = (proc / f"{pid}/stat").read_text(errors="replace").rpartition(")")[2]
         except (FileNotFoundError, ProcessLookupError):
             return None
         state, *rest = fields.split()

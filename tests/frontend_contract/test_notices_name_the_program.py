@@ -134,5 +134,4 @@ def test_a_program_nobody_verified_is_called_what_the_sessions_screens_call_it(l
     record = replace(_record(), cli_generation=None, display=display)
     assert controls_key(record.profile_id, record.cli_generation) is None
 
-    assert program_unverified(record) == f"{record.display.agent_label}'s program is not verified"
-    assert record.display.agent_label == label
+    assert program_unverified(record) == f"{label}'s program is not verified"

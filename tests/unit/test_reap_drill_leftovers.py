@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from owned_sockets import OWNER_VARIABLE, PREFIX, Owner, is_gone, namespace
+from owned_sockets import OWNER_VARIABLE, PREFIX, Owner, is_gone, namespace, started_at
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "dev" / "reap_drill_leftovers.py"
 _spec = importlib.util.spec_from_file_location("reap_drill_leftovers", _SCRIPT)
@@ -92,6 +92,71 @@ def test_an_owner_that_cannot_be_looked_up_is_not_called_gone() -> None:
 
     assert is_gone(Owner(400, 400, namespace()), lambda _pid: None)
     assert not is_gone(Owner(400, 400, namespace()), fails)
+
+
+def _stat(proc: Path, pid: str) -> Path:
+    (proc / pid).mkdir(parents=True)
+    (proc / pid / "stat").write_text(f"{pid} (a) b) S 1 " + " ".join(map(str, range(5, 53))))
+    return proc / pid / "stat"
+
+
+def test_a_start_time_the_system_will_not_give_is_an_error_and_no_process_is_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stat(tmp_path, "self")
+    kept = _stat(tmp_path, "400")
+    assert started_at(400, tmp_path) == 22
+    assert started_at(401, tmp_path) is None
+
+    whole = Path.read_text
+
+    def refused(path: Path, *args, **kwargs) -> str:
+        if path == kept:
+            raise PermissionError(path)
+        return whole(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", refused)
+    with pytest.raises(PermissionError):
+        started_at(400, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("status", "out", "err", "shown"),
+    [
+        (0, "Mon Dec 22 09:00:00 2026\n", "", 1797930000),
+        (1, "", "", None),
+        (1, "", "ps: cannot read the process table\n", subprocess.CalledProcessError),
+        (2, "", "", subprocess.CalledProcessError),
+        (0, "", "", ValueError),
+    ],
+)
+def test_where_there_is_no_proc_only_a_plain_no_from_ps_means_no_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status, out, err, shown
+) -> None:
+    answer = subprocess.CompletedProcess(["ps"], status, out, err)
+    monkeypatch.setattr(subprocess, "run", lambda *_args, **_kwargs: answer)
+
+    if isinstance(shown, type):
+        with pytest.raises(shown):
+            started_at(400, tmp_path)
+    else:
+        assert started_at(400, tmp_path) == shown
+
+
+def test_a_process_that_cannot_be_read_stops_the_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Left out of the table, a live run would look gone, and its servers would be listed."""
+    stat = _stat(tmp_path, "400")
+    assert reap.read_process(401, tmp_path) is None
+
+    def broken(path: Path, *_args, **_kwargs) -> str:
+        assert path == stat
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(Path, "read_text", broken)
+    with pytest.raises(OSError, match="Input/output"):
+        reap.read_process(400, tmp_path)
 
 
 def test_a_pid_given_to_somebody_else_since_is_not_the_run() -> None:
