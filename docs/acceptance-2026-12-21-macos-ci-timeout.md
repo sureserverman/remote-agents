@@ -42,8 +42,14 @@ worker's block. v0.88.0:
 v0.85.0, v0.85.1 and v0.86.0 were cancelled the same way; their logs were not read.
 
 **Not measured:** the lookup itself, on a runner. The logs show only dots, and the owner's own Mac
-answers it in 0.02 s. The macOS job of the next tag, v0.89.0, is the test of this record: it
-should take about as long as v0.81.2's.
+answers it in 0.02 s. The macOS job of the next tag is the test of this record: it should take
+about as long as v0.81.2's.
+
+**v0.89.0 did not answer it.** Its macOS job (run 51043680794) was cancelled twice on 2026-12-22
+after 15 minutes in the queue, before any step ran: "The job was not acquired by Runner of type
+hosted even after multiple attempts", with a notice about macOS arm64 capacity. That is GitHub's
+queue, not this fault and not our 30-minute limit. The fix stays unmeasured on a runner until a
+macOS job of v0.89.0 or later runs its tests.
 
 ## What was changed
 
