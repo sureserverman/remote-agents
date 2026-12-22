@@ -25,12 +25,19 @@ def _rules(effect: str, *actions: str) -> list[dict[str, str]]:
 
 RULES: Mapping[PermissionPreset, list[dict[str, str]]] = {
     # Everything that acts, and nothing that only reads the project: a rule here outranks the
-    # owner's own, so an `allow` would undo a file they denied. `*_*` is every MCP tool
+    # owner's own, so an `allow` would undo a file they denied. An action they denied is asked
+    # about instead, and their answer can allow it: `LIMITS` says so. `*_*` is every MCP tool
     # (`<server>_<tool>`), `external_directory` and `generate_image`.
     PermissionPreset.ASK: _rules("ask", "edit", "shell", "webfetch", "websearch", "*_*"),
     # Outranks denials too, the plan agent's on edits among them.
     PermissionPreset.FULL_ACCESS: _rules("allow", "*"),
 }
+
+LIMITS = (
+    "Ask me and Full access replace what you denied in OpenCode: Ask me asks about it, Full access "
+    "allows it. Either stays with the conversation until it is started here with the agent's own "
+    "configuration. A new conversation opened inside the pane has neither."
+)
 
 
 class OpenCodeSessionRules:
@@ -42,6 +49,10 @@ class OpenCodeSessionRules:
     @property
     def presets(self) -> Collection[PermissionPreset]:
         return tuple(RULES)
+
+    @property
+    def limits(self) -> str:
+        return LIMITS
 
     async def set(
         self,

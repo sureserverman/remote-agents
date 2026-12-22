@@ -7,7 +7,8 @@ data, and `app.py` re-exports them so existing importers keep working.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
@@ -47,9 +48,8 @@ class LaunchSelection:
 
     project: CatalogProject | None = None
     profile: ProfileAvailability | None = None
-    permissions: PermissionPreset | None = None
-    permissions_for: ProfileId | None = None
-    """The agent `permissions` was picked for: a pick for one never reaches another."""
+    permissions: Mapping[ProfileId, PermissionPreset] = field(default_factory=dict)
+    """What was picked for each agent for this launch: a pick for one never reaches another."""
 
 
 @dataclass(frozen=True, slots=True)

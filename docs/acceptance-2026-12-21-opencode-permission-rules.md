@@ -42,7 +42,7 @@ other configurations differ, because the last matching rule wins and a session's
 | Asks about everything | also asks about reads | asks about nothing |
 | Denies the shell and one file | asks about the command; **the file stays denied** | **runs the command and reads the file** |
 
-So Ask me holds only `ask` rules: an `allow` for reads would undo a denied file. Asking about every
+So Ask me turns a denied command into a question, which the owner can allow. It holds only `ask` rules: an `allow` for reads would undo a denied file. Asking about every
 action (`ask` on `*` for `*`) was tried and asks about each read and `grep` too.
 
 **Full access lifts denials.** A session of the plan agent, which may not edit, wrote the file under it.
@@ -52,6 +52,8 @@ action (`ask` on `*` for `*`) was tried and asks about each read and `grep` too.
 - They are kept when the server restarts, and a child session asks as its parent does.
 - `POST` with an existing id answers 200 and leaves its rules unchanged, so a resume uses `PATCH`.
 - `PATCH` with `[]` clears them. `PATCH` with `null` changes nothing.
+- **A conversation opened with `/new` in the pane has no rules.** From a session on Ask me, its first
+  command ran unasked. The old conversation kept its rules.
 - A saved "Always allow" answers a later ask: OpenCode's own documents say so; it was not measured.
 
 ## Through this project's code

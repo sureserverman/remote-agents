@@ -22,6 +22,12 @@ class ServerPermissions(Protocol):
         """The presets this agent's rules can express, the agent's own configuration aside."""
         ...
 
+    @property
+    def limits(self) -> str:
+        """What the owner must know before choosing one: which rules it outranks, how long it
+        lasts. Shown with the choices on both surfaces."""
+        ...
+
     async def set(
         self,
         address: AgentServerAddress,

@@ -577,6 +577,64 @@ async def test_a_choice_for_one_agent_never_reaches_another(every, picked, start
         assert [(c.profile_id, c.permissions) for c in sessions.commands] == [(started, expected)]
 
 
+async def test_a_second_pick_keeps_the_first(every):
+    """Claude's default here is Full access: losing its `Ask me` would start it unasked."""
+    sessions = Sessions()
+    bot, chat = _every_bot(every, sessions), FakeChat()
+    await bot.launch_command(chat.message_update("/launch"), None)
+    picks = ("Claude launch permissions", "Ask me", "Codex launch permissions", "Full access")
+    for label in ("fixture", "New session", *picks):
+        await press(bot, chat, label)
+    rows = _bot_rows(chat.content_messages[-1], ": ")
+    assert (rows["Claude launch permissions"], rows["Codex launch permissions"]) == (
+        "Ask me",
+        "Full access",
+    )
+    # Opening a picker and going back changes neither; the shared default takes one pick away.
+    for label in ("Claude launch permissions", "Cancel", "Codex launch permissions"):
+        await press(bot, chat, label)
+    await press(bot, chat, "Current default")
+    assert _bot_rows(chat.content_messages[-1], ": ") == {
+        **ROWS,
+        "Claude launch permissions": "Ask me",
+    }
+    await press(bot, chat, "Claude")
+
+    app = _every_app(every, sessions)
+    async with app.run_test() as pilot:
+        app.selection = LaunchSelection(project=PROJECT)
+        await app.push_screen(ProfilesScreen())
+        await pilot.pause()
+        for key in ("permissions:claude", "ask", "permissions:codex", "full_access"):
+            await select(app, pilot, key)
+        assert _app_rows(app)["Claude launch permissions"] == "Ask me"
+        await select(app, pilot, "claude")
+    assert [(c.profile_id, c.permissions) for c in sessions.commands] == [
+        (CLAUDE, PermissionPreset.ASK)
+    ] * 2
+
+
+async def test_what_an_agent_says_about_its_choices_is_on_both_pickers(every):
+    """OpenCode's rules outrank the owner's denials and end with the conversation."""
+    limited = PermissionSettings(
+        every._setting, profiles=every.profiles, names=AGENTS, limits={CODEX: "Mind this."}
+    )
+    bot, chat = _every_bot(limited, Sessions()), FakeChat()
+    await bot.settings_command(chat.message_update("/settings"), None)
+    await press(bot, chat, PERMISSION_TITLE)
+    await press(bot, chat, "Codex launch permissions")
+    assert "Mind this." in chat.content_messages[-1].text
+    app = _every_app(limited, Sessions())
+    async with app.run_test() as pilot:
+        app.selection = LaunchSelection(project=PROJECT)
+        await app.push_screen(ProfilesScreen())
+        await pilot.pause()
+        await select(app, pilot, "permissions:codex")
+        from tui_feedback import status
+
+        assert "Mind this." in status(app)
+
+
 async def test_a_choice_drawn_before_it_named_its_agent_is_dropped(every):
     """`pp1:<preset>:<project>` from 0.91.0: it was Codex's, and the rows drawn say the default."""
     bot = _every_bot(every, Sessions())

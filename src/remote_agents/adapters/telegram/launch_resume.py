@@ -8,7 +8,12 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from html import escape
 
-from remote_agents.adapters.telegram.callbacks import permission_entity, split_permission_entity
+from remote_agents.adapters.telegram.callbacks import (
+    launch_picks,
+    permission_entity,
+    picks_entity,
+    split_permission_entity,
+)
 from remote_agents.adapters.telegram.navigation import _button_rows
 from remote_agents.adapters.telegram.presenters import Button, RenderedMessage
 from remote_agents.adapters.telegram.screen import ScreenActions
@@ -781,22 +786,24 @@ class LaunchResumeScreens(ScreenActions):
     async def _profiles_reply(self, entity_id: str) -> RenderedMessage:
         """The agents of one project, each with the permissions it would start with.
 
-        The entity is the project, or `project|agent` in the envelope of the preset picked for
-        that agent for this launch. A pick names its agent: one made for an agent never reaches
-        another, whose own default its row shows. A pick from a message drawn before a pick named
-        its agent is dropped, and the rows drawn here say so."""
+        The entity is the project and what was picked for this launch (`launch_picks`). A pick
+        names its agent: one made for an agent never reaches another, whose own default its row
+        shows. A pick from a message drawn before a pick named its agent is dropped, and the rows
+        drawn here say so."""
         try:
-            entity, permissions = split_permission_entity(entity_id)
+            project_id, picks = launch_picks(entity_id)
         except ValueError:
             return self._message("That permission choice is no longer available.")
-        project_id, _, picked_for = entity.partition("|")
-        if not picked_for and self.backend.permission_presets is not None:
-            permissions = None
         if not any(project.opaque_id == project_id for project in self.get_catalogue()):
             return self._message(PROJECT_UNAVAILABLE)
         settings = self.backend.permission_presets
-        if permissions is not None and (
-            settings is None or permissions not in settings.profiles.get(ProfileId(picked_for), ())
+        if (
+            split_permission_entity(entity_id)[1] is not None or picks
+            if settings is None
+            else any(
+                pick not in settings.profiles.get(ProfileId(agent), ())
+                for agent, pick in picks.items()
+            )
         ):
             return self._message("Launch permissions are unavailable for this agent.")
         buttons = tuple(
@@ -813,7 +820,7 @@ class LaunchResumeScreens(ScreenActions):
                     "launch.profile",
                     permission_entity(
                         f"{project_id}|{profile.profile_id}",
-                        permissions if profile.profile_id == picked_for else None,
+                        picks.get(profile.profile_id),
                     ),
                     mutation=True,
                 ),
@@ -825,28 +832,31 @@ class LaunchResumeScreens(ScreenActions):
         if self.backend.schedules is not None:
             # Beside launching, not instead of it: the same agents, started later (DEC-114).
             schedule_row = ((Button("⏰ Schedule", self._callback("sched.agents", project_id)),),)
+        unread: list[str] = []
         permission_rows: tuple[tuple[Button, ...], ...] = ()
         for item in self.profiles if settings is not None else ():
             agent = ProfileId(item.profile_id)
             if not item.available or agent not in settings.profiles:
                 continue
-            picked = permissions if item.profile_id == picked_for else None
             try:
-                shown = picked or await settings.read(agent)
+                shown = picks.get(item.profile_id) or await settings.read(agent)
+                label = f"{settings.title(agent)}: {settings.value_label(agent, shown)}"
             except Exception as error:
-                return self._message(f"Launch permissions could not be read: {escape(str(error))}")
+                # Its launch is refused with this reason; the other agents can still start.
+                unread.append(f"{settings.title(agent)} could not be read: {error}")
+                label = settings.title(agent)
             permission_rows += (
                 (
                     Button(
-                        f"{settings.title(agent)}: {settings.value_label(agent, shown)}",
+                        label,
                         self._callback(
-                            "launch.permissions", permission_entity(f"{project_id}|{agent}", picked)
+                            "launch.permissions", picks_entity(project_id, str(agent), picks)
                         ),
                     ),
                 ),
             )
         return self._message(
-            "<b>Select an agent</b>",
+            "\n".join(("<b>Select an agent</b>", *map(escape, unread))),
             _button_rows(buttons)
             + permission_rows
             + schedule_row

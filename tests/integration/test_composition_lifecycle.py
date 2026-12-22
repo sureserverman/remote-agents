@@ -443,6 +443,10 @@ def test_compose_backend_builds_one_backend_from_the_real_helpers(
             "cursor-agent",
             "opencode",
         }
+        presets = backend.permission_presets
+        by_name = {str(profile): profile for profile in presets.profiles}
+        assert {str(p) for p in presets.profiles if presets.changes_live(p)} == {"codex"}
+        assert "inside the pane has neither" in presets.lacks(by_name["opencode"])
         assert backend.max_label_length == 40
         assert callable(backend.refresh_catalogue)
         assert "existing" in {project.name for project in backend.refresh_catalogue()}

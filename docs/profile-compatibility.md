@@ -133,7 +133,7 @@ OpenCode is told on its server, before its pane opens, by the session's own perm
 | Persisted value | Rules on the session |
 | --- | --- |
 | `approve_for_me` | Not offered |
-| `ask` | `ask` for `edit`, `shell`, `webfetch`, `websearch` and `*_*` (MCP tools, paths outside the project) |
+| `ask` | `ask` for `edit`, `shell`, `webfetch`, `websearch` and `*_*` (MCP tools, paths outside the project); a denial of one of these becomes a question |
 | `full_access` | `allow` for `*`; it outranks every denial, the plan agent's on edits among them |
 | `provider_default` | None; rules left by an earlier launch from here are taken away |
 

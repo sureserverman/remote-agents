@@ -596,8 +596,7 @@ class ProfilesScreen(ChoiceScreen):
 
     def _picked(self, profile_id: ProfileId) -> PermissionPreset | None:
         """The preset picked for this agent for this launch, or None for its default."""
-        selection = self.tui.selection
-        return selection.permissions if selection.permissions_for == profile_id else None
+        return self.tui.selection.permissions.get(profile_id)
 
     def _resting_on_nothing(self) -> bool:
         """Whether the list is drawn with no row under the cursor.
@@ -658,11 +657,10 @@ class ProfilesScreen(ChoiceScreen):
                 return
 
             async def save(value: PermissionPreset | None) -> None:
-                self.tui.selection = replace(
-                    self.tui.selection,
-                    permissions=value,
-                    permissions_for=None if value is None else agent,
-                )
+                picks = {k: v for k, v in self.tui.selection.permissions.items() if k != agent}
+                if value is not None:
+                    picks[agent] = value
+                self.tui.selection = replace(self.tui.selection, permissions=picks)
 
             await self.advance_to(
                 PermissionsScreen(

@@ -22,7 +22,7 @@ qualification remains an independent final gate.
   3. A launch offers an optional picker without a new required confirmation step. A project's
      history offers none: a resume takes the current default (WF-CONT-002).
      Cancel leaves the flow unchanged; an explicit choice overrides only the next new process
-     of the agent it was picked for, and never reaches another agent.
+     of the agent it was picked for, and never reaches another agent. Each agent keeps its own pick.
   4. Keep a terminal override on its flow object; keep a Telegram override in opaque durable
      callback state. Re-check provider capability before acting; stale/unavailable choices
      receive a named refusal. A claimed mutation cannot launch twice on redelivery.
@@ -31,7 +31,7 @@ qualification remains an independent final gate.
      For Claude and Grok the builder adds the one argument their vertical declares
      (`LaunchPermissions`), and no state row is written: nothing would confirm it. For
      OpenCode the rules are set on its server and read back before the pane opens
-     (`ServerPermissions`); a mismatch holds the launch. For Codex it
+     (`ServerPermissions`), again with no state row; a mismatch holds the launch. For Codex it
      adds none: any Codex config override runs the TUI on an
      embedded app server, off the shared daemon and out of Remote Control's reach. The
      `serve` pass (`PermissionApplyPass`) then sets the preset on the daemon with

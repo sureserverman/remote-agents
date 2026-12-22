@@ -98,13 +98,16 @@ class PermissionSettings:
         profiles: Mapping[ProfileId, tuple[PermissionPreset, ...]] | None = None,
         names: Mapping[ProfileId, str] | None = None,
         launch_only: Collection[ProfileId] = (),
+        limits: Mapping[ProfileId, str] | None = None,
     ) -> None:
         """`profiles` are the presets each agent takes and `names` what it is called. `launch_only`
-        are the agents told at launch, whose running sessions cannot be changed."""
+        are the agents told at launch, whose running sessions cannot be changed. `limits` is what
+        an agent's vertical says about its own choices."""
         self._setting = setting
         self.profiles = MappingProxyType(dict(profiles or {}))
         self._names = dict(names or {})
         self._launch_only = frozenset(launch_only)
+        self._limits = dict(limits or {})
 
     def changes_live(self, profile_id: ProfileId) -> bool:
         """Whether a running session of this agent can be given another preset."""
@@ -125,9 +128,11 @@ class PermissionSettings:
         return tuple(choice for choice in PERMISSION_CHOICES if choice.value in supported)
 
     def lacks(self, profile_id: ProfileId) -> str | None:
-        """The sentence naming what is not offered for this agent, or None when all are."""
+        """What is not offered for this agent and what its choices do not do, or None."""
         lacking = self._lacking(profile_id)
-        return f"{self._name(profile_id)} has no {' or '.join(lacking)}." if lacking else None
+        said = [f"{self._name(profile_id)} has no {' or '.join(lacking)}."] if lacking else []
+        said += [self._limits[profile_id]] if profile_id in self._limits else []
+        return " ".join(said) or None
 
     def _lacking(self, profile_id: ProfileId) -> tuple[str, ...]:
         supported = self.profiles.get(profile_id, ())

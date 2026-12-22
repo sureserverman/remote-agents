@@ -932,6 +932,12 @@ that agent, including scheduled starts; existing sessions keep their recorded la
 | Full access | No sandbox or approval prompts; choose this option explicitly | `--permission-mode bypassPermissions` | Allows everything, including what your own rules or the plan agent deny |
 | Agent's own configuration | No mode is sent; Codex uses its own configuration | No argument; the agent uses its own settings | No rules are added |
 
+OpenCode keeps **Ask me** and **Full access** on the conversation, and they replace your own rules
+there. **Ask me** asks about an action you denied, so your answer can allow it; **Full access**
+allows it. An "Always allow" you gave OpenCode earlier still answers for you. The choice stays when
+the session is closed, also for a plain `opencode`, until the conversation is resumed here with
+**Agent's own configuration**. A conversation opened with `/new` inside the pane has neither.
+
 A choice an agent has no equivalent for is not offered, and its row says which. Codex is told by
 its daemon after launch, so a running Codex session can be changed from its detail. The other
 agents are told once, when they start.

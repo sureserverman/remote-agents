@@ -660,6 +660,7 @@ def compose_backend(
         },
         names={descriptor.profile_id: descriptor.name for descriptor in descriptors},
         launch_only={**launch_permissions(descriptors), **server_permissions(descriptors)},
+        limits={agent: rules.limits for agent, rules in server_permissions(descriptors).items()},
     )
     thread_hooks = profiles_bound_by_thread(descriptors)
     thread_bindings = FileThreadBindings(paths.activity_directory)
