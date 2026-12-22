@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""Render `docs/agent-parity.md`: what each agent can do here, read off the provider registry.
+
+    uv run --locked python scripts/dev/render_agent_parity.py --write
+
+A row is one thing the owner can do, and answers from the descriptor's own fields, so a changed
+descriptor changes the page. A "no" is written here only as its reason (`GAPS`), which names a
+decision or an open backlog entry; `tests/contract/test_agent_parity_matrix.py` holds the page to
+this output, and each reason to the registers.
+"""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from remote_agents.adapters.agents.registry import provider_descriptors
+from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.provider_descriptor import InterruptKey, ProviderDescriptor
+
+PAGE = Path(__file__).resolve().parents[2] / "docs" / "agent-parity.md"
+
+
+@dataclass(frozen=True)
+class Row:
+    """One capability: how an agent has it, in words, or None when it does not."""
+
+    title: str
+    #: The descriptor fields the answer is read from.
+    fields: tuple[str, ...]
+    how: Callable[[ProviderDescriptor], str | None]
+
+
+def _permissions(agent: ProviderDescriptor) -> str | None:
+    if not agent.permission_presets:
+        return None
+    if agent.launch_permissions is not None:
+        return "yes, as a launch argument"
+    if agent.server_permissions is not None:
+        return "yes, set on its server before the pane opens"
+    return "yes, set on its daemon after launch" if agent.thread_permissions else None
+
+
+def _preset(preset: PermissionPreset) -> Callable[[ProviderDescriptor], str | None]:
+    return lambda agent: "yes" if preset in (agent.permission_presets or ()) else None
+
+
+def _interrupt(agent: ProviderDescriptor) -> str | None:
+    if isinstance(agent.turn_interrupt, InterruptKey):
+        return f"yes, with `{agent.turn_interrupt.key}` in its pane"
+    if agent.turn_interrupt is not None:
+        return "yes, through its daemon"
+    return "yes, through its server" if agent.interrupts else None
+
+
+def _commands(agent: ProviderDescriptor) -> str | None:
+    return "yes" if agent.composer is not None and agent.composer.command_menu else None
+
+
+def _notices(agent: ProviderDescriptor) -> str | None:
+    if agent.hooks is None or agent.activity is None:
+        return None
+    titled = agent.action_required_title is not None
+    return "yes, from its hooks and its pane's title" if titled else "yes, from its hooks"
+
+
+def _answers(agent: ProviderDescriptor) -> str | None:
+    return "yes" if agent.runtime is not None and agent.runtime.control is not None else None
+
+
+def _context(agent: ProviderDescriptor) -> str | None:
+    if agent.context_screen is not None:
+        return "yes, off its header"
+    return "yes, from its own files" if agent.usage is not None else None
+
+
+def _limits(agent: ProviderDescriptor) -> str | None:
+    if agent.usage is None:
+        return None
+    return "yes, always" if agent.limits_source is None else "yes, from the source set in Settings"
+
+
+def _remote(agent: ProviderDescriptor) -> str | None:
+    if agent.remote_control is not None:
+        return "yes, one switch for this computer"
+    if agent.remote_control_default is not None:
+        return "yes, per session, with a default in Settings"
+    paired = agent.runtime is not None and agent.runtime.host_pairing is not None
+    return "yes, by pairing this computer" if paired else None
+
+
+def _turns(agent: ProviderDescriptor) -> str:
+    if agent.daemon is not None:
+        return "in its shared daemon"
+    return "in its pane" if agent.runtime is None else "on its server"
+
+
+def _has(field: str, words: str = "yes") -> Callable[[ProviderDescriptor], str | None]:
+    return lambda agent: words if getattr(agent, field) else None
+
+
+def _nobody(_agent: ProviderDescriptor) -> None:
+    """Nothing in the project offers this for any agent, so no field declares it."""
+
+
+ROWS = (
+    Row("Start a session, and resume an earlier one", ("sessions",), _has("sessions")),
+    Row(
+        "Checked before a resume that the conversation still exists",
+        ("confirm_resume",),
+        _has("confirm_resume"),
+    ),
+    Row(
+        "Choose its permissions at launch",
+        ("permission_presets", "launch_permissions", "server_permissions", "thread_permissions"),
+        _permissions,
+    ),
+    Row(
+        'The "Approve for me" choice',
+        ("permission_presets",),
+        _preset(PermissionPreset.APPROVE_FOR_ME),
+    ),
+    Row('An "edits without asking" choice', (), _nobody),
+    Row(
+        "Change its permission mode mid-session",
+        ("thread_permissions",),
+        _has("thread_permissions", "yes, through its daemon"),
+    ),
+    Row("Set its model and effort", (), _nobody),
+    Row("Send it a message", ("composer",), _has("composer")),
+    Row("Send it a `/` command", ("composer",), _commands),
+    Row("Interrupt a running turn, session kept", ("turn_interrupt", "runtime"), _interrupt),
+    Row(
+        "Told when it finishes or asks",
+        ("hooks", "activity", "action_required_title"),
+        _notices,
+    ),
+    Row("Answer its permission question from the bot", ("runtime",), _answers),
+    Row("Answer its folder-trust question", ("trust_dialog",), _has("trust_dialog")),
+    Row("See how full its context is", ("usage", "context_screen"), _context),
+    Row("See its account's limits", ("usage", "limits_source"), _limits),
+    Row("A usage limit is read off its screen", ("limit_screen",), _has("limit_screen")),
+    Row("Roll a plan over to a fresh session", ("adopt_template",), _has("adopt_template")),
+    Row("Roll over with a note", ("note_rollover",), _has("note_rollover")),
+    Row(
+        "Reach it from its maker's own app",
+        ("remote_control", "remote_control_default", "runtime"),
+        _remote,
+    ),
+    Row("Where its turns run", ("daemon", "runtime"), _turns),
+    Row("A new version's screens are checked", ("screen_check",), _has("screen_check")),
+    Row("The program in its pane is verified before keys", ("program",), _has("program")),
+)
+
+_ALL = ("claude", "codex", "opencode", "cursor-agent")
+
+#: (row, agents) -> the decision or open backlog entry that explains the "no", and its reason.
+GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
+    ("Checked before a resume that the conversation still exists", _ALL[:3]): (
+        "DEC-177",
+        "The check exists because Grok took over the `cursor-agent` command, and an old id could "
+        "belong to the program before it. No other agent's command changed hands.",
+    ),
+    ("The program in its pane is verified before keys", _ALL[:3]): (
+        "DEC-177",
+        "Only `cursor-agent` has named two different programs. The others are known by their own "
+        "command.",
+    ),
+    ('The "Approve for me" choice', ("opencode",)): (
+        "BL-176",
+        "OpenCode has no rule that lets something review a request for you.",
+    ),
+    ('An "edits without asking" choice', _ALL): (
+        "BL-177",
+        "It would be a fifth choice, and the database holds four.",
+    ),
+    ("Change its permission mode mid-session", ("claude", "opencode", "cursor-agent")): (
+        "BL-174",
+        "Not built yet. Claude and Grok change theirs with a key that steps through the modes, so "
+        "the mode has to be read first.",
+    ),
+    ("Set its model and effort", _ALL): (
+        "BL-175",
+        "Each agent starts on its own setting.",
+    ),
+    ("Send it a `/` command", ("opencode",)): (
+        "DEC-176",
+        "Its command menu cannot be read well enough to know what `Enter` would run.",
+    ),
+    ("Answer its permission question from the bot", ("claude", "codex", "cursor-agent")): (
+        "DEC-099",
+        "The bot never types into a question on the screen. OpenCode is answered through its "
+        "server.",
+    ),
+    ("Answer its folder-trust question", ("opencode",)): (
+        "DEC-079",
+        "OpenCode asks no such question.",
+    ),
+    ("A usage limit is read off its screen", ("opencode",)): (
+        "DEC-107",
+        "A limit is read only from words that were measured, and OpenCode's were not.",
+    ),
+    ("A usage limit is read off its screen", ("cursor-agent",)): (
+        "BL-112",
+        "Grok's words at a limit have not been seen yet.",
+    ),
+    ("Reach it from its maker's own app", ("cursor-agent",)): (
+        "BL-173",
+        "Grok has a switch for it. Whether to offer it here is your decision.",
+    ),
+}
+
+
+def gap(title: str, profile: str) -> tuple[str, str] | None:
+    """The reason for one "no", or None when nobody has written it."""
+    found = [why for (row, agents), why in GAPS.items() if row == title and profile in agents]
+    return found[0] if found else None
+
+
+def render() -> str:
+    agents = provider_descriptors()
+    lines = [
+        "# What each agent can do here",
+        "",
+        "Generated from the provider registry; do not edit it by hand. After a change, run",
+        "`uv run --locked python scripts/dev/render_agent_parity.py --write`.",
+        "",
+        "Each **no** names the decision (`DEC`) or open backlog entry (`BL`) that explains it. The",
+        "reasons are below the table.",
+        "",
+        "| | " + " | ".join(agent.name for agent in agents) + " |",
+        "|---" * (len(agents) + 1) + "|",
+    ]
+    for row in ROWS:
+        cells = []
+        for agent in agents:
+            how = row.how(agent)
+            if how is None:
+                why = gap(row.title, str(agent.profile_id))
+                how = "**no** (no reason written)" if why is None else f"**no** ({why[0]})"
+            cells.append(how)
+        lines.append(f"| {row.title} | " + " | ".join(cells) + " |")
+    lines += ["", "## Why not", ""]
+    names = {str(agent.profile_id): agent.name for agent in agents}
+    order = [row.title for row in ROWS]
+    for (title, profiles), (reference, reason) in sorted(
+        GAPS.items(), key=lambda written: order.index(written[0][0])
+    ):
+        everyone = len(profiles) == len(names)
+        who = "every agent" if everyone else ", ".join(names[profile] for profile in profiles)
+        lines.append(f"- **{title}** ({who}): {reason} {reference}.")
+    return "\n".join(lines) + "\n"
+
+
+def main(arguments: list[str]) -> int:
+    if arguments == ["--write"]:
+        PAGE.write_text(render(), encoding="utf-8")
+        return 0
+    if arguments:
+        print("usage: render_agent_parity.py [--write]", file=sys.stderr)
+        return 2
+    sys.stdout.write(render())
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

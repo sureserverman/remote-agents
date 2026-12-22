@@ -21,6 +21,7 @@ uv run --locked pytest -q
 See [the architecture document](docs/architecture.md) for how the code behind both surfaces is
 arranged: the layers, the dependency rule `tests/architecture/check_imports.py` enforces, and the
 process model the terminal and the service share.
+[The parity page](docs/agent-parity.md) says what each agent can and cannot do here, and why not.
 
 ## Installing
 
