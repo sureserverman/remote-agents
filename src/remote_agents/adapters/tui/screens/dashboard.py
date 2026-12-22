@@ -1371,7 +1371,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         console's left pane rather than copied into it.
         """
         if key.startswith(_SESSION_KEY_PREFIX):
-            await self.tui._open_or_leave(key.removeprefix(_SESSION_KEY_PREFIX))
+            await self.tui.open_session(key.removeprefix(_SESSION_KEY_PREFIX))
             return
         if key.startswith((_LIMITS_OPEN_PREFIX, _LIMITS_BLOCK_PREFIX)):
             await self.open_limits_row(key)

@@ -146,6 +146,9 @@ class _Listing(_Launcher):
             raise OSError("the store is locked")
         return (self.record,) if self.listed else ()
 
+    async def copy_attach(self, _session_id):
+        return "tmux attach-session"
+
 
 def _context(conversations: _Conversations, launcher: _Launcher) -> TuiContext:
     return TuiContext(

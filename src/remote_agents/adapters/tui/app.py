@@ -195,6 +195,8 @@ _FAILURE_TIMEOUT = 20.0
 #: sessions cursor resting on nothing is one condition however the position reached it
 #: (DEC-052, DEC-062: a vanished row rests on nothing rather than falling back to row 0).
 _NOTHING_SELECTED = "No session is selected."
+#: A row of a session with nothing to hand the terminal to. Its detail offers what is left.
+NO_PANE_TO_OPEN = "This session has no pane on this host, so there is nothing to open."
 
 
 #: Every key that means quit. The warning `action_quit` arms is disarmed by *any other* key,
@@ -439,10 +441,10 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         Binding("ctrl+q", "quit", "quit", show=False, tooltip="Leave the terminal surface"),
         # **`ctrl+n`, `ctrl+s` and `ctrl+o` are gone**, and only one of the three is replaced by
         # a key. Add project is F7. Sessions and Resume have no F-key at all: the owner's key
-        # map spends the row on what acts on a *session*, and the two flows that start one are
-        # reached from the command palette (`:` or `ctrl+p`), where every navigation entry
-        # already lives. `ctrl+r`, `ctrl+q` and `ctrl+p` stay -- each is the key its act is
-        # called by everywhere else, and none of them was a flow jump.
+        # map spends the row on what acts on a *session*. Both are command palette entries (`:`
+        # or `ctrl+p`), where every navigation entry already lives. `ctrl+r`, `ctrl+q` and
+        # `ctrl+p` stay -- each is the key its act is called by everywhere else, and none of
+        # them was a flow jump.
         # Declared here rather than on `DashboardScreen`, which is where it lived until this
         # sub-plan. On a console the dashboard is one pane of four, so binding it there gave
         # three of the four panes no route to this screen at all (BL-057). An app binding is
@@ -1107,6 +1109,31 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         """
         self._leaving = True
         self.exit(request)
+
+    async def open_session(self, session_id: str) -> None:
+        """Open the session behind a row the owner chose, or say it has no pane and stay.
+
+        A row can be of a session with no pane: a launch refused before one existed is listed
+        as failed. The console refuses that itself. A bare terminal hands itself over, which
+        cannot be taken back, so the pane is asked for first, by the rule the detail's Attach
+        asks (`copy_attach`, DEC-021).
+        """
+        if self._services.open_in_console is None:
+            self._busy = True
+            try:
+                command = await self._services.backend.sessions.copy_attach(
+                    SessionId.parse(session_id)
+                )
+            except Exception as error:
+                _LOG.exception("a session's pane could not be read before opening it")
+                self.announce(f"That session could not be opened: {error}")
+                return
+            finally:
+                self._busy = False
+            if command is None:
+                self.announce(NO_PANE_TO_OPEN, severity="warning")
+                return
+        await self._open_or_leave(session_id)
 
     async def _open_or_leave(self, session_id: str) -> None:
         """Open one ready session by the route the composition wired, in one place.

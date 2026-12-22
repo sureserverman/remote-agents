@@ -306,7 +306,7 @@ class ProjectSessionsScreen(ChoiceScreen):
             self.announce("That session is no longer available.", severity="warning")
             self._start_reading()
             return
-        await self.tui._open_or_leave(session_id)
+        await self.tui.open_session(session_id)
 
     async def _resume(self, key: str) -> None:
         """Resume the conversation behind a history row, with the agent it belongs to.
