@@ -250,6 +250,9 @@ _TEXT_ENTRY_ACTIONS = frozenset(
 #: against the durable trust question before adopting an otherwise unknown screen.
 _TRUST_MESSAGE_ACTIONS = frozenset({"session.trust", "session.decline", "session.detail"})
 
+#: The actions that draw a project's screen.
+_PROJECT_READS = frozenset({"projects.show", "projects.older", "projects.newer"})
+
 _PENDING_NOTICES = {
     "graceful": "Stopping the session — waiting for the agent to exit…",
     "cleanup": "Cleaning up the session…",
@@ -284,10 +287,12 @@ _PENDING_NOTICES = {
     "host.remote.set": "Changing this machine's Remote Control — waiting for the daemon…",
     # The same press from a button an older bot drew under its question (DEC-169).
     "host.remote.confirm": "Changing this machine's Remote Control — waiting for the daemon…",
+    # A project's screen asks every agent for its sessions and waits up to five seconds for one.
+    **dict.fromkeys(_PROJECT_READS, "Reading the project's sessions…"),
 }
 """The actions that make the owner wait, and what to show them while they do.
 
-Each of these reaches a terminal and then polls it: a launch waits for its profile's
+All but a project's screen reach a terminal and then poll it: a launch waits for its profile's
 readiness marker, a graceful stop waits for the pane to exit, and both are bounded by the
 same startup timeout — twenty seconds in the deployed composition. Everything absent from
 this table answers from the store or from one tmux call, fast enough that a notice would
@@ -1332,7 +1337,7 @@ class PrivateBotBoundary:
         # Set once, before any branch below draws: inspect, a text step, the pending screen
         # and `_reply_for` all render, and a flow set inside only one of them would leave the
         # bar unmarked on the others.
-        pending = self._pending_notice(state.action)
+        pending = self._pending_notice(state.action, state.entity_id)
         await query.answer(pending)
         await self.view.ensure_keyboard(query.get_bot())
         try:
@@ -1435,6 +1440,16 @@ class PrivateBotBoundary:
             # The pending screen carries no buttons, so failing after it is drawn would
             # strand the owner on a dead message. Put them back on something they can act on.
             _LOG.exception("callback action failed while its pending notice was on screen")
+            if as_drawn_now(state.action, state.entity_id)[0] in _PROJECT_READS:
+                await self._render(
+                    query,
+                    _reply_arguments(
+                        self._message(
+                            "That project could not be read.", self.launch_resume._projects_button()
+                        )
+                    ),
+                )
+                return
             await self._render(
                 query,
                 _reply_arguments(
@@ -2304,7 +2319,7 @@ class PrivateBotBoundary:
         await self._render(query, _reply_arguments(self._entry_screen(entry)))
         self._save_entry(entry)
 
-    def _pending_notice(self, action: str) -> str | None:
+    def _pending_notice(self, action: str, entity_id: str = "") -> str | None:
         """What to show while `action` runs, or None when it answers fast enough not to.
 
         A bare `force` is absent from the table on purpose: the first press only opens the
@@ -2312,7 +2327,7 @@ class PrivateBotBoundary:
         action. That used to be a lookup of remembered confirmation state; it is now readable
         from the action alone.
         """
-        return _PENDING_NOTICES.get(action)
+        return _PENDING_NOTICES.get(as_drawn_now(action, entity_id)[0])
 
     async def _records(self) -> tuple[SessionRecord, ...]:
         """The listable records, without the readiness pass.

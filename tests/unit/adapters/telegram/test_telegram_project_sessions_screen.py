@@ -298,3 +298,48 @@ async def test_a_history_row_drawn_before_a_restart_still_resumes() -> None:
 
     assert sessions.resumed == (past.reference,)
     assert "Session resumed" in _text(chat, bot)
+
+
+@pytest.mark.parametrize(
+    "unanswered,said,ways",
+    [
+        ((), "That conversation is no longer available.", ["Projects"]),
+        (
+            ("codex",),
+            "That conversation could not be found: codex did not answer.",
+            ["Try again", "Projects"],
+        ),
+    ],
+)
+async def test_a_row_nobody_resolves_names_the_agent_that_did_not_answer(
+    unanswered: tuple[str, ...], said: str, ways: list[str]
+) -> None:
+    """After a restart the project is read again to find the row. An agent that is slow just then
+    has not lost the conversation."""
+
+    class _Restarted(_Conversations):
+        async def resolve_for_resume(self, _reference):
+            return None
+
+    bot = _bot(conversations=_Restarted(unanswered=unanswered))
+    row = _past("codex", 1, "Fix")
+    reply = await bot.launch_resume._resume_reply(f"{row.reference}|p-demo", "token", 1)
+
+    assert reply["text"] == said
+    assert [unpadded(line[0].text) for line in reply["reply_markup"].inline_keyboard] == ways
+
+
+async def test_a_project_that_cannot_be_read_says_so_and_offers_projects() -> None:
+    bot = _bot()
+
+    async def locked():
+        raise OSError("the store is locked")
+
+    chat = await _open(bot)
+    bot.backend.sessions.list_sessions = locked
+    anchor = bot.view.anchor()
+    token = bot.callbacks.create("projects.show", "p-demo", OWNER, CHAT, anchor)
+    await bot.callback(chat.press(token, on=anchor), None)
+
+    assert _text(chat, bot) == "That project could not be read."
+    assert _labels(chat, bot) == [["Projects"]]

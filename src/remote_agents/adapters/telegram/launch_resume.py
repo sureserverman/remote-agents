@@ -399,10 +399,19 @@ class LaunchResumeScreens(ScreenActions):
             # An agent resolves only what this process listed, and the button outlives the
             # process (DEC-011). Its reference is the same one after the project is read again.
             try:
-                await project_sessions(self.backend, project_id)
+                view = await project_sessions(self.backend, project_id)
             except ProjectUnavailable as gone:
                 return _reply_arguments(self._message(str(gone), self._projects_button()))
             resolved = await self._resolve_resume(reference_value)
+            if resolved is None and view.history.note is not None:
+                # The row may be of the agent that was silent just now, so it is not called gone.
+                again = Button("Try again", self._callback("projects.show", project_id))
+                return _reply_arguments(
+                    self._message(
+                        f"That conversation could not be found: {view.history.note}.",
+                        ((again,), *self._projects_button()),
+                    )
+                )
         if resolved is None or resolved.summary.project_id is None:
             return _reply_arguments(
                 self._message("That conversation is no longer available.", self._projects_button())

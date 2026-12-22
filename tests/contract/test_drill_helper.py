@@ -197,7 +197,6 @@ def test_a_name_that_is_no_file_name_is_refused(name: str) -> None:
     assert "usage" in asked.stderr
 
 
-@pytest.mark.skipif(not Path("/proc").is_dir(), reason="the reaper reads /proc")
 @pytest.mark.parametrize("path", ["scripts/dev/drill_tmux.sh", "docs/operator-runbook.md"])
 def test_a_drill_of_the_program_is_told_what_keeps_it_off_the_owners_server(path: str) -> None:
     """A drill's server is not one the program takes for its own, so a `remote-agents` started
@@ -207,6 +206,7 @@ def test_a_drill_of_the_program_is_told_what_keeps_it_off_the_owners_server(path
     assert "a scratch `TMUX_TMPDIR`" in text or "a scratch TMUX_TMPDIR" in text
 
 
+@pytest.mark.skipif(not Path("/proc").is_dir(), reason="the reaper reads /proc")
 def test_the_reaper_lists_a_drills_server_only_once_its_pid_is_gone(drill) -> None:
     child = drill(f"{_SAY}; exec sleep 60")
     name = _name(child)

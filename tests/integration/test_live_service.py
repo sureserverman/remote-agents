@@ -223,7 +223,7 @@ async def test_private_bot_boundary_launches_on_the_agent_press_and_drops_a_repe
     project = projects.edits[0]["reply_markup"].inline_keyboard[0][0].callback_data
     screen = _Callback(project)
     await boundary.callback(_trusted_update(callback=screen), None)
-    new_session = screen.edits[0]["reply_markup"].inline_keyboard[0][0].callback_data
+    new_session = screen.edits[-1]["reply_markup"].inline_keyboard[0][0].callback_data
     profiles = _Callback(new_session)
     await boundary.callback(_trusted_update(callback=profiles), None)
     profile = profiles.edits[0]["reply_markup"].inline_keyboard[0][0].callback_data
@@ -392,7 +392,7 @@ async def test_private_bot_boundary_searches_projects_and_launches_from_a_result
     project = result.replies[0]["reply_markup"].inline_keyboard[0][0].callback_data
     screen = _Callback(project)
     await boundary.callback(_trusted_update(callback=screen), None)
-    new_session = screen.edits[0]["reply_markup"].inline_keyboard[0][0].callback_data
+    new_session = screen.edits[-1]["reply_markup"].inline_keyboard[0][0].callback_data
     profiles = _Callback(new_session)
     await boundary.callback(_trusted_update(callback=profiles), None)
     profile = profiles.edits[0]["reply_markup"].inline_keyboard[0][0].callback_data
@@ -1232,6 +1232,10 @@ def test_only_the_actions_that_make_the_owner_wait_get_a_pending_notice() -> Non
     assert boundary._pending_notice("graceful") is not None
     # Selecting the agent is the launch now, so the wait it causes is announced there.
     assert boundary._pending_notice("launch.profile") is not None
+    # Opening a project asks every agent for its sessions, by today's button or an older one.
+    for opens in ("projects.show", "projects.older", "projects.newer", "launch.project"):
+        assert boundary._pending_notice(opens) is not None, opens
+    assert boundary._pending_notice("projects.open") is None
     assert boundary._pending_notice("launch.confirm") is None, "the review step is gone"
     assert boundary._pending_notice("session.detail") is None
     # A first press on force only opens the confirmation, so nothing is running yet — and

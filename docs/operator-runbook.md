@@ -177,6 +177,9 @@ on stdout, under `onboarding complete. Still to do, and not part of onboarding:`
 run `remote-agents upgrade --version v0.80.0` first, following that tag's own runbook, and let the
 service start once.
 
+**Rolling back from 0.90.0 or later while the bot waits for a project name:** 0.89.0 does not know
+that step and leaves the next typed word unanswered. Press Cancel, Back or any keyboard button.
+
 `remote-agents upgrade` does all of this in one command (`--version vX.Y.Z` to name a tag). By
 hand: re-run the bootstrap at a newer tag, then re-run onboarding, which re-registers the daemon
 and restarts it if it is running:

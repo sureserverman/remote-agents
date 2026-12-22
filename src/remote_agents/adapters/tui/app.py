@@ -2119,6 +2119,8 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         if self.busy or not self.offers("resume") or self._services.backend.conversations is None:
             return
         self.return_to_projects()
+        # Said because on the projects themselves nothing else would change.
+        self.announce("Choose a project to see its earlier sessions.", severity="information")
 
     async def issue_resume(
         self,

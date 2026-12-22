@@ -409,6 +409,9 @@ async def test_resume_in_the_palette_returns_to_the_projects() -> None:
         await pilot.pause()
         assert isinstance(app.screen, ProfilesScreen)
 
+        said: list[str] = []
+        app.announce = lambda message, **_: said.append(message)  # type: ignore[method-assign]
         await app.action_resume()
         await pilot.pause()
         assert isinstance(app.screen, DashboardScreen)
+        assert said == ["Choose a project to see its earlier sessions."]
