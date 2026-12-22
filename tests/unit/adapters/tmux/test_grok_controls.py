@@ -400,10 +400,21 @@ def test_the_declared_exit_is_the_recorded_verdict() -> None:
     assert composer.interrupt == ()
 
 
+@pytest.mark.parametrize("columns", [100, 50])
+def test_a_stop_reaches_a_grok_pane_that_shows_only_a_suggestion(columns: int) -> None:
+    """The suggestion is not the owner's text: a stop refused over it named a draft nobody typed."""
+    pane = _pane(f"suggestion_{columns}.txt")
+
+    asyncio.run(_terminal(pane, GROK_PROGRAM).graceful_stop(pane.session_id, _PROFILE))
+
+    assert pane.keys
+
+
 @pytest.mark.parametrize(
     ("name", "detail"),
     [
         ("signed_in_draft_100.txt", None),
+        ("suggestion_typed_over_100.txt", None),
         ("signed_in_permission_100.txt", None),
         ("signed_in_plan_approval_50.txt", None),
         ("trust_100.txt", None),

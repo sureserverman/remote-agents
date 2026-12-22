@@ -34,6 +34,7 @@ from enum import Enum
 from pathlib import Path
 from re import Pattern
 from types import MappingProxyType
+from typing import Literal
 
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import LaunchPermissions, PermissionPreset
@@ -176,6 +177,9 @@ class ComposerScreen:
     placeholders: tuple[str, ...] = ()
     """Patterns a whole draft may fully match that mean the composer is empty (Codex's
     `Ask Codex to do anything`)."""
+    suggestion: Literal["dim", "italic"] = "dim"
+    """The style the agent draws a suggested next message in, inside its empty composer. A draft
+    that is wholly in it is the agent's own words, never typed ones."""
     busy: tuple[str, ...] = ()
     """Patterns (multiline) any of which, found on the screen, means a turn is running."""
     busy_title: tuple[str, ...] = ()

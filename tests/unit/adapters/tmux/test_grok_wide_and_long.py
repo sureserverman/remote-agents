@@ -83,7 +83,7 @@ def test_every_recorded_screen_reads_the_same_beside_a_sidebar(name: str, dim: b
     draft = composer_draft(alone, _GROK) or "hello"
     assert enter_refusal(beside, _GROK, draft) is enter_refusal(alone, _GROK, draft)
     # The header is read off a plain capture.
-    assert header_context(unstyled(main_area(beside, _GROK))) == header_context(alone)
+    assert header_context(unstyled(main_area(beside, _GROK))) == header_context(unstyled(alone))
 
 
 @pytest.mark.parametrize(

@@ -25,7 +25,9 @@ from remote_agents.adapters.tmux.composer import (
     in_shell_mode,
     shell_line_refusal,
     turn_ended,
+    unstyled,
 )
+from remote_agents.ports.provider_descriptor import ProviderDescriptor
 
 _PANES = Path(__file__).resolve().parents[3] / "fixtures" / "panes"
 
@@ -336,6 +338,36 @@ def test_claude_s_dim_suggestion_reads_as_an_idle_composer_only_when_styled() ->
 
     assert classify(styled, _descriptor("claude")) is PaneState.IDLE
     assert classify(plain, _descriptor("claude")) is PaneState.COMPOSING
+
+
+def _grok() -> ProviderDescriptor:
+    return next(d for d in provider_descriptors() if str(d.profile_id) == "cursor-agent")
+
+
+@pytest.mark.parametrize("columns", [100, 50])
+def test_grok_s_italic_suggestion_reads_as_an_idle_composer(columns: int) -> None:
+    """Grok 2.0.25 draws its suggested next message in italics, not dim, so a pane left on one
+    read COMPOSING, and a message, a stop and a rollover were each refused over text nobody typed.
+    Text typed or pasted over it is never italic (2026-12-22, a stand-in model)."""
+    grok = _PANES.parent / "grok_migration"
+    suggested = (grok / f"suggestion_{columns}.txt").read_text(encoding="utf-8")
+    typed = (grok / f"suggestion_typed_over_{columns}.txt").read_text(encoding="utf-8")
+
+    assert classify(suggested, _grok()) is PaneState.IDLE
+    assert classify(unstyled(suggested), _grok()) is PaneState.COMPOSING
+    assert classify(typed, _grok()) is PaneState.COMPOSING
+
+
+def test_only_the_style_an_agent_draws_a_suggestion_in_is_read_as_one() -> None:
+    """Claude's italics and Grok's dim text are not suggestions, so a draft in them is a draft."""
+    claude = (_PANES / "claude" / "idle_suggestion.txt").read_text(encoding="utf-8")
+    grok = (_PANES.parent / "grok_migration" / "suggestion_100.txt").read_text(encoding="utf-8")
+    row = next(line for line in claude.splitlines() if "❯" in line)
+    assert "\x1b[2m" in row and "\x1b[3m" in grok
+    claude = claude.replace(row, row.replace("\x1b[2m", "\x1b[3m"))
+
+    assert classify(claude, _descriptor("claude")) is PaneState.COMPOSING
+    assert classify(grok.replace("\x1b[3m", "\x1b[2m"), _grok()) is PaneState.COMPOSING
 
 
 # --- A named session draws its name into the composer's top rule ---------------------------------
