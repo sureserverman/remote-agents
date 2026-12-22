@@ -593,6 +593,9 @@ class ProfilesScreen(ChoiceScreen):
                     + permission_label(self.tui.selection.permissions or self._permission_default),
                 ),
             )
+        if self.services.backend.schedules is not None and self.tui.selection.project is not None:
+            # Beside launching, not instead of it: the same agents, started later (DEC-114).
+            entries += (("schedule", "Schedule a session"),)
         self.show_choices(
             entries,
             highlight=len(entries) if resting else None,
@@ -660,6 +663,12 @@ class ProfilesScreen(ChoiceScreen):
                 self.tui.selection = replace(self.tui.selection, permissions=value)
 
             await self.advance_to(PermissionsScreen(current, save, allow_inherit=True))
+            return
+        if key == "schedule":
+            from remote_agents.adapters.tui.screens.schedule import ScheduleScreen
+
+            if self.tui.selection.project is not None:
+                await self.advance_to(ScheduleScreen(self.tui.selection.project))
             return
         profile = next((item for item in self.services.profiles if item.profile_id == key), None)
         if profile is None or not profile.available:

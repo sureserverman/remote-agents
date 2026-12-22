@@ -176,7 +176,7 @@ class ProjectSessionsScreen(ChoiceScreen):
             if view.history.footnote is not None:
                 entries.append((_EMPTY, view.history.footnote))
         if self.services.backend.schedules is not None:
-            entries += [("schedule", "Schedule a session"), ("schedules", "All schedules")]
+            entries.append(("schedules", "All schedules"))
         return (*entries, (_BACK, "Back"))
 
     def _draw(self) -> None:
@@ -235,11 +235,6 @@ class ProjectSessionsScreen(ChoiceScreen):
             # must not survive.
             self.tui.selection = replace(LaunchSelection(), project=self.project)
             await self.advance_to(ProfilesScreen())
-            return
-        if key == "schedule":
-            from remote_agents.adapters.tui.screens.schedule import ScheduleScreen
-
-            await self.advance_to(ScheduleScreen(self.project))
             return
         if key == "schedules":
             from remote_agents.adapters.tui.screens.schedule import SchedulesScreen

@@ -7,20 +7,23 @@ launches nothing.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pytest
 from backends import tui_context_for
+from textual.widgets import OptionList
 from tui_feedback import announcements, status
 from tui_positions import position
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.application.commands import LaunchCommand
+from remote_agents.application.permission_presets import PERMISSION_TITLE, permission_label
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.services import LaunchOutcome
 from remote_agents.application.session_folders import SERVER_HOLD_SENTENCES
-from remote_agents.domain.models import SessionId, SessionState
+from remote_agents.domain.models import ProfileId, SessionId, SessionState
+from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.agent_server import ServerHold
 
 _PROJECT = CatalogProject("opaque-existing", "existing", "dev-area", "Registered")
@@ -67,17 +70,27 @@ class _NoCreation:
         return ()
 
 
-def _app(launcher: _Launcher) -> RemoteAgentsTui:
-    return RemoteAgentsTui(
-        tui_context_for(
-            sessions=launcher,
-            projects=_NoCreation(),
-            profiles=(ProfileAvailability("claude", True),),
-            refresh_catalogue=lambda: (_PROJECT,),
-            attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
-            catalogue=(_PROJECT,),
-        )
+class _Presets:
+    profiles = {ProfileId("codex"): (PermissionPreset.ASK,)}
+
+    async def read(self) -> PermissionPreset:
+        return PermissionPreset.ASK
+
+
+def _app(launcher: _Launcher, *agents: str, **capabilities: object) -> RemoteAgentsTui:
+    context = tui_context_for(
+        sessions=launcher,
+        projects=_NoCreation(),
+        profiles=tuple(ProfileAvailability(agent, True) for agent in agents or ("claude",)),
+        refresh_catalogue=lambda: (_PROJECT,),
+        attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
+        catalogue=(_PROJECT,),
     )
+    return RemoteAgentsTui(replace(context, backend=replace(context.backend, **capabilities)))
+
+
+def _rows(app: RemoteAgentsTui) -> list[str]:
+    return [str(option.prompt) for option in app.screen.query_one("#choices", OptionList).options]
 
 
 async def _choose(app: RemoteAgentsTui, pilot, key: str) -> None:
@@ -89,6 +102,42 @@ async def _to_profiles(app: RemoteAgentsTui, pilot) -> None:
     await _choose(app, pilot, "opaque-existing")
     await _choose(app, pilot, "launch")
     assert position(app) == "PROFILES"
+
+
+async def test_new_session_offers_the_agents_then_permissions_then_a_schedule() -> None:
+    """Everything a new session can be started with is on one screen, as on the bot. The fourth
+    row the old route had, the worktree, is asked after the agent and only on contention
+    (DEC-124): the tests under this one."""
+    app = _app(
+        _Launcher(offered=False),
+        "claude",
+        "codex",
+        "opencode",
+        "cursor-agent",
+        permission_presets=_Presets(),
+        schedules=object(),
+    )
+    async with app.run_test() as pilot:
+        await _choose(app, pilot, "opaque-existing")
+        assert not any("Schedule a" in row for row in _rows(app)), "moved, not repeated"
+        await _choose(app, pilot, "launch")
+
+        assert _rows(app) == [
+            "claude",
+            "codex",
+            "opencode",
+            "grok",
+            f"{PERMISSION_TITLE} · {permission_label(PermissionPreset.ASK)}",
+            "Schedule a session",
+            "Back",
+        ]
+        choices = app.screen.query_one("#choices", OptionList)
+        assert choices.highlighted == len(_rows(app)) - 1, "rests on Back (DEC-007)"
+        await _choose(app, pilot, "schedule")
+        assert position(app) == "SCHEDULE"
+        await pilot.press("escape")
+        await pilot.pause()
+        assert position(app) == "PROFILES"
 
 
 async def test_with_no_contention_enter_on_a_profile_launches_regular() -> None:

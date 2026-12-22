@@ -854,6 +854,9 @@ async def _drive(app: RemoteAgentsTui, pilot, step: str) -> asyncio.Task[None] |
         # Through the project screen's own rows, as the launch flow is reached above.
         await app.screen.choose("opaque-existing")
         await pilot.pause()
+        if step == "SCHEDULE":
+            await app.screen.choose("launch")
+            await pilot.pause()
         await app.screen.choose("schedule" if step == "SCHEDULE" else "schedules")
         await pilot.pause()
         return None

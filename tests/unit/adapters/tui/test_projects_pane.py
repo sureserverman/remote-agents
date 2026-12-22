@@ -9,9 +9,9 @@ sessions" rather than two that drift.
 
 What is pinned here is the pane's own shape: it rests on the projects position, it has no
 sessions or feed region, the filter narrows, a project opens its sessions, New session
-reaches the agent list, its empty state is declared (DEC-009), and the cursor rests drawn on a non-mutating
-row with the keyboard in the filter, which is what `test_resting_cursor.py` requires of every
-list this surface shows.
+reaches the agent list, its empty state is declared (DEC-009), and the cursor rests drawn on
+a non-mutating row with the keyboard in the filter, which is what `test_resting_cursor.py`
+requires of every list this surface shows.
 """
 
 from __future__ import annotations

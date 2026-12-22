@@ -581,7 +581,9 @@ async def test_every_choice_list_hands_the_keyboard_to_the_list() -> None:
 
         await pilot.press("enter")
         await pilot.pause()
-        assert app.screen.query_one("#choices").has_focus, "the project's sessions take the keyboard"
+        assert app.screen.query_one("#choices").has_focus, (
+            "the project's sessions take the keyboard"
+        )
 
         await pilot.press("enter")
         await pilot.pause()

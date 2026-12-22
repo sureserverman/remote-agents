@@ -75,6 +75,8 @@ def _rows(app) -> list[str]:
 async def _to_message_step(app, pilot) -> None:
     await app.screen.choose("opaque-infra")
     await pilot.pause()
+    await app.screen.choose("launch")
+    await pilot.pause()
     await app.screen.choose("schedule")
     await pilot.pause()
     assert position(app) == "SCHEDULE"
@@ -151,6 +153,8 @@ async def test_a_typed_time_that_is_not_one_is_refused_in_words() -> None:
         await pilot.pause()
         await app.screen.choose("opaque-infra")
         await pilot.pause()
+        await app.screen.choose("launch")
+        await pilot.pause()
         await app.screen.choose("schedule")
         await pilot.pause()
         await app.screen.choose("claude")
@@ -195,6 +199,9 @@ async def test_escape_steps_back_one_question_and_keeps_the_choices() -> None:
         assert "How often" in _status(app), "back at the repeat, with the time kept"
         await pilot.press("escape")
         await pilot.press("escape")
+        await pilot.press("escape")
+        await pilot.pause()
+        assert position(app) == "PROFILES", "the agent choice it was opened from"
         await pilot.press("escape")
         await pilot.pause()
         assert isinstance(app.screen, ProjectSessionsScreen)
