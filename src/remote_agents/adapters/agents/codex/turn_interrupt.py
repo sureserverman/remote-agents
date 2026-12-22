@@ -1,9 +1,9 @@
 """End a Codex turn through the shared daemon, by the turn's own id.
 
-Measured on 0.179.0 (2026-12-22, a private CODEX_HOME with a stand-in model): `thread/turns/list`
-names the running turn of an active thread, and `turn/interrupt` answers once it has ended. The
-attached pane draws `Conversation interrupted` and keeps its draft. Another turn's id is refused.
-No key is sent, so a session off the daemon has nothing to end here.
+Measured on 0.179.0 (`docs/acceptance-2026-12-21-codex-interrupt.md`): `thread/turns/list` names
+the running turn of an active thread, and `turn/interrupt` answers once it has ended. The attached
+pane draws `Conversation interrupted` and keeps its draft. Another turn's id is refused. No key is
+sent, so a session off the daemon has nothing to end here.
 """
 
 from __future__ import annotations
