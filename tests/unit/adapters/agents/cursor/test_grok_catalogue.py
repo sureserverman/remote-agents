@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from remote_agents.adapters.agents.cursor import descriptor
+from remote_agents.adapters.agents.cursor import descriptor, grok_conversations
 from remote_agents.adapters.agents.cursor.grok_conversations import GrokConversations
 from remote_agents.adapters.agents.cursor.sessions import CursorSessionCatalogue
 from remote_agents.domain.conversations import ConversationCataloguePage, ConversationReference
@@ -239,9 +239,42 @@ async def test_an_alias_that_is_not_grok_lists_nothing_and_offers_nothing(home: 
     page = await listed(source)
     (capability,) = await source.resume_capabilities()
 
-    assert (page.conversations, page.unavailable_reason) == ((), "catalogue_unavailable")
+    # Not a failure: a project's history would otherwise say `grok did not answer` every time.
+    assert (page.conversations, page.unavailable_reason) == ((), None)
     assert (capability.catalogue_available, capability.selected_resume_available) == (False, False)
     assert capability.reason == "catalogue_unavailable"
+
+
+async def test_an_alias_that_could_not_say_what_it_is_did_not_answer(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No program answered `--version`, which is not the same as another program did."""
+    monkeypatch.setattr(grok_conversations, "_locate", lambda _home: None)
+    source = CursorSessionCatalogue(GrokConversations(home), PROJECTS)
+
+    page = await listed(source)
+    (capability,) = await source.resume_capabilities()
+
+    assert (page.conversations, page.unavailable_reason) == ((), "catalogue_unavailable")
+    assert capability.selected_resume_available is False
+
+
+async def test_opening_a_second_project_leaves_the_first_ones_rows_resumable(home: Path) -> None:
+    """The phone can hold two projects' histories at once, each with its buttons."""
+    source = catalogue(home)
+    first = await listed(source, ALPHA)
+    await listed(source, BETA)
+
+    assert len(await ids(source, first)) == len(first.conversations) > 0
+
+
+async def test_a_session_that_left_the_list_is_no_longer_resumable(home: Path) -> None:
+    source = catalogue(home)
+    gone = (await listed(source)).conversations[0]
+    shutil.rmtree(sessions_of(home))
+    await listed(source)
+
+    assert await source.resolve_conversation(gone.reference) is None
 
 
 async def test_grok_s_sessions_are_offered_for_resume_as_the_live_measurement_found(

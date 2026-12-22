@@ -593,6 +593,14 @@ async def test_a_projects_history_asks_the_installed_agents_and_knows_what_is_op
     )
     session_id = SessionId.new()
     FileConversationMarks(paths.activity_directory).record(str(session_id), "conversation-1")
+    # A Codex session whose hook never reported is known by the thread it was bound to.
+    bound = SessionId.new()
+    binding = paths.activity_directory / "thread-binding"
+    binding.mkdir(mode=0o700)
+    threads = binding / "threads"
+    threads.mkdir(mode=0o700)
+    (threads / "thread-1").write_text(str(bound), encoding="ascii")
+    (threads / "thread-1").chmod(0o600)
     connection = open_database(tmp_path / "sessions.sqlite3")
     try:
         backend = compose_backend(load_config(_config_file(home, paths)), connection, paths)
@@ -600,6 +608,7 @@ async def test_a_projects_history_asks_the_installed_agents_and_knows_what_is_op
         capabilities = await backend.conversations.capabilities()
         assert [item.profile_id for item in capabilities] == [ProfileId("claude")]
         assert backend.conversation_of(session_id) == "conversation-1"
+        assert backend.conversation_of(bound) == "thread-1"
         assert backend.conversation_of(SessionId.new()) is None
     finally:
         connection.close()

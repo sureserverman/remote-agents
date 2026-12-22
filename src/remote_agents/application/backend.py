@@ -144,8 +144,8 @@ class Backend:
     """Resume catalogue and resolution, or None on a host that offers no resume."""
 
     conversation_of: Callable[[SessionId], str | None] | None = None
-    """The provider conversation a session is in now, as its agent's hook last named it, or None
-    when no hook has. A project's history leaves these out: they are already open."""
+    """The provider conversation a session is in now: the one its agent's hook last named, else
+    the one it was bound to, else None. A project's history leaves these out: they are open."""
 
     catalogue: tuple[CatalogProject, ...] = ()
     """The catalogue snapshot this process started with."""

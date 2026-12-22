@@ -4,11 +4,13 @@ Decided once for both surfaces (DEC-043, DEC-091): which rows there are, their o
 history row says and what is said when an agent does not answer. Each surface draws its own
 session rows, buttons and keys around it.
 
-**A conversation is listed once.** The catalogues list every finished conversation of the
-project, the one a session is in now included, and opening that from the history would put a
-second pane on it. So the conversations the listed sessions hold are left out before the pages
-are cut. A resumed session holds the one it was resumed from; a launched one holds the one its
-agent's hook last named (`Backend.conversation_of`).
+**A conversation an open session is known to hold is listed once.** The catalogues list every
+conversation of the project, the one a session is in now included, and opening that from the
+history would put a second pane on it. So those are left out before the pages are cut. A resumed
+session holds the one it was resumed from, for as long as its record stands: a press on it would
+be refused. A live session also holds the one its agent reported or was bound to
+(`Backend.conversation_of`). One whose agent runs no hook of ours and was launched, not resumed,
+is not known, and its conversation is listed in the history too.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.relative_time import age_short
 from remote_agents.application.resume_flow import RESUME_PAGE_SIZE
 from remote_agents.application.session_views import listed_sessions, with_project_names
+from remote_agents.application.thread_binding import LIVE_STATES
 from remote_agents.domain.cli_generation import launch_token
 from remote_agents.domain.conversations import ConversationSummary
 from remote_agents.domain.models import ProfileId, ProjectId, SessionRecord
@@ -121,8 +124,9 @@ async def project_sessions(backend: Backend, project_id: str, *, page: int = 1) 
 
 
 async def history_page(backend: Backend, view: ProjectSessions, page: int) -> HistoryPage:
-    """Another page of the history `view` opened, without the same conversations: what a session
-    holds is not asked again, so a page boundary does not move under the reader."""
+    """Another page of the history `view` opened, without the same conversations: what the
+    sessions hold is not asked again, so opening or ending one meanwhile moves no page. The
+    agents are asked again, so a new conversation does."""
     return await _history(backend, view.project.opaque_id, view.held, page)
 
 
@@ -148,7 +152,9 @@ def _held(backend: Backend, records: Iterable[SessionRecord]) -> Held:
     held = set()
     for record in records:
         current = (
-            None if backend.conversation_of is None else backend.conversation_of(record.session_id)
+            backend.conversation_of(record.session_id)
+            if backend.conversation_of is not None and record.state in LIVE_STATES
+            else None
         )
         for conversation in (current, record.resume_source_id):
             if conversation is not None:

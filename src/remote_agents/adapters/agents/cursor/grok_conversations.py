@@ -83,16 +83,21 @@ class GrokConversations:
     """Grok's own record of its sessions under `home`, read for one question at a time."""
 
     def __init__(
-        self, home: Path | None = None, *, alias_is_grok: Callable[[], bool] | None = None
+        self, home: Path | None = None, *, alias_is_grok: Callable[[], bool | None] | None = None
     ):
         self._home = home if home is not None else Path.home()
         self._alias_is_grok = alias_is_grok
-        self._known: tuple[float, bool] | None = None
+        self._known: tuple[float, bool | None] | None = None
         self._lock = threading.Lock()
 
     def alias_is_grok(self) -> bool:
         """Whether the `cursor-agent` a launch would run says it is Grok, as of the last
         `_ALIAS_MEMO_SECONDS`."""
+        return self.alias_answer() is True
+
+    def alias_answer(self) -> bool | None:
+        """`alias_is_grok`, with None when the program could not be asked: absent, too slow or
+        failing, which is a reading that failed and not another program's answer."""
         if self._alias_is_grok is not None:
             return self._alias_is_grok()
         with self._lock:
@@ -104,20 +109,22 @@ class GrokConversations:
             self._known = (time.monotonic(), answer)
         return answer
 
-    def _ask_alias(self) -> bool:
+    def _ask_alias(self) -> bool | None:
         try:
             program = _locate(self._home)
             if program is None:
-                return False
+                return None
             code, out, _ = _run(
                 (program, "--version"),
                 _VERSION_SECONDS,
                 {"HOME": str(self._home), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
             )
         except Exception:  # noqa: BLE001 -- a program that cannot say what it is, is not Grok
-            return False
+            return None
         lines = out.decode("utf-8", "replace").splitlines()
-        return code == 0 and bool(lines) and bool(_GROK_VERSION.match(lines[0].strip()))
+        if code != 0 or not lines:
+            return None
+        return bool(_GROK_VERSION.match(lines[0].strip()))
 
     def holds(self, conversation_id: str, folder: Path) -> bool:
         """Whether Grok would reopen `conversation_id` in `folder` (module docstring)."""

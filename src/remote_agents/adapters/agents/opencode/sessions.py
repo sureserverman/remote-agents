@@ -12,7 +12,11 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Protocol
 
-from remote_agents.adapters.agents.catalogue import project_folders, unique_conversations
+from remote_agents.adapters.agents.catalogue import (
+    KnownConversations,
+    project_folders,
+    unique_conversations,
+)
 from remote_agents.adapters.agents.executables import resolve_profile_executable
 from remote_agents.adapters.agents.opencode.server import servable_version
 from remote_agents.adapters.agents.protocols import ProtocolError
@@ -33,7 +37,9 @@ _MAX_CATALOGUE_ITEMS = 250
 
 #: One budget for the whole read, not one per folder. Ten folders that each hang cost ten
 #: timeouts before this existed, and the surface waiting on the catalogue paid all of them.
-CATALOGUE_BUDGET_SECONDS = 15.0
+#: Below the limit a project's history puts on each agent (`catalogue.ANSWER_SECONDS`): cut off
+#: from outside, a read loses the folders it had already listed.
+CATALOGUE_BUDGET_SECONDS = 4.0
 
 #: How much of a listing is kept. A machine-readable list of 250 sessions is far inside this;
 #: a run that exceeds it is not one of ours and is refused rather than parsed.
@@ -119,7 +125,7 @@ class OpenCodeSessionCatalogue:
         # project, filed under that worktree. None maps the project folders alone (BL-116).
         self._worktree_folders = worktree_folders
         self._runner = runner
-        self._resolved: dict[ConversationReference, ResolvedConversation] = {}
+        self._known = KnownConversations()
 
     async def list_conversations(
         self,
@@ -159,16 +165,16 @@ class OpenCodeSessionCatalogue:
                 # worth showing, and the budget is already spent by the time a timeout lands.
                 continue
         if folders and not read_any:
-            self._resolved.clear()
+            self._known.replace([key for key, _path in projects], ())
             return ConversationCataloguePage((), page, 1, "catalogue_unavailable")
         entries = unique_conversations(entries, self._project_paths)[:_MAX_CATALOGUE_ITEMS]
-        self._resolved = {entry.summary.reference: entry for entry in entries}
+        self._known.replace([key for key, _path in projects], entries)
         return _page(entries, page, page_size)
 
     async def resolve_conversation(
         self, reference: ConversationReference
     ) -> ResolvedConversation | None:
-        return self._resolved.get(reference)
+        return self._known.get(reference)
 
     async def resume_capabilities(self) -> tuple[ProfileResumeCapability, ...]:
         return (ProfileResumeCapability(ProfileId("opencode"), True, True),)

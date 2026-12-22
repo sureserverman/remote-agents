@@ -95,11 +95,16 @@ def display_description(value: object) -> str | None:
 
     "Owner-approved" was the old wording and it overstated the case: nothing approves this
     text. It is whatever the owner last typed at the agent, read back out of the provider's
-    own transcript. Bounding and whitespace collapsing are the whole of what happens to it.
+    own transcript. It is bounded, its whitespace is collapsed, and characters that do not print
+    are dropped (the joiner inside an emoji, a byte-order mark, an escape): `ConversationSummary`
+    refuses them, and one such title would cost its agent's whole list.
     """
     if not isinstance(value, str):
         return None
-    normalized = " ".join(value.split())
+    printed = "".join(
+        character for character in value if character.isprintable() or character.isspace()
+    )
+    normalized = " ".join(printed.split())
     if not normalized:
         return None
     return normalized[:_MAX_DISPLAY_DESCRIPTION]

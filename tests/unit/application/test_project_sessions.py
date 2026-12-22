@@ -167,6 +167,21 @@ async def test_a_conversation_a_listed_session_holds_is_left_out_of_the_history(
     assert history.queries[0].held == view.held == held
 
 
+@pytest.mark.parametrize("state", [SessionState.FAILED, SessionState.PRESERVED])
+async def test_a_session_with_no_live_agent_gives_its_conversation_back(state) -> None:
+    """Nothing runs in it, so its history row is the way back in. One it was resumed from stays
+    out: that record still owns the conversation, and a press would only be refused."""
+    launched, resumed = session("claude", state), session("codex", state, resumed_from="thread-1")
+    history = Conversations()
+
+    view = await project_sessions(
+        backend(Sessions(launched, resumed), history, marks={launched.session_id: "uuid-2"}),
+        "p-alpha",
+    )
+
+    assert view.held == {(ProfileId("codex"), "thread-1")}
+
+
 async def test_a_later_page_leaves_out_the_same_conversations() -> None:
     history = Conversations(past("claude", 30), pages=2)
     services = backend(Sessions(session("codex", resumed_from="thread-1")), history)

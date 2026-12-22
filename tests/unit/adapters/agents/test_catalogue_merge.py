@@ -5,11 +5,17 @@ from __future__ import annotations
 import asyncio
 import sys
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from remote_agents.adapters.agents.catalogue import ProfileConversationCatalogue
+from remote_agents.adapters.agents.catalogue import (
+    ANSWER_SECONDS,
+    KnownConversations,
+    ProfileConversationCatalogue,
+)
+from remote_agents.adapters.agents.opencode.sessions import CATALOGUE_BUDGET_SECONDS
 from remote_agents.adapters.agents.protocols import JsonRpcProcess
 from remote_agents.domain.conversations import (
     ConversationCataloguePage,
@@ -138,12 +144,58 @@ async def test_when_no_agent_answers_every_one_is_named() -> None:
 
 
 async def test_a_cancelled_read_is_cancelled_and_not_an_agent_that_failed() -> None:
-    read = asyncio.create_task(history(merged(Agent("claude", waits=30))))
-    await asyncio.sleep(0)
+    asked, ended = asyncio.Event(), []
+
+    class Waits(Agent):
+        async def list_conversations(self, **query: object) -> ConversationCataloguePage:
+            asked.set()
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                ended.append(self.profile)
+                raise
+            raise AssertionError("it was never cancelled")
+
+    read = asyncio.create_task(history(merged(Waits("claude"))))
+    await asyncio.wait_for(asked.wait(), 5)
     read.cancel()
 
     with pytest.raises(asyncio.CancelledError):
         await read
+    assert ended == [ProfileId("claude")]
+
+
+async def test_a_project_the_agents_do_not_know_is_not_agents_that_did_not_answer() -> None:
+    page = await history(
+        merged(Agent("claude", fails="project_not_available"), Agent("opencode", 1))
+    )
+
+    assert (page.conversations, page.unanswered) == ((), ())
+    assert page.unavailable_reason == "project_not_available"
+
+
+def test_conversations_of_the_projects_not_listed_now_are_kept_up_to_a_bound() -> None:
+    def entry(project: str) -> ResolvedConversation:
+        row = replace(Agent(project, 1).rows[0], project_id=ProjectId(project))
+        return ResolvedConversation(row, ProviderConversationId("source"))
+
+    known = KnownConversations(projects=2)
+    first, second, third = entry("one"), entry("two"), entry("three")
+    for item in (first, second, third):
+        known.replace([item.summary.project_id], [item])
+
+    assert known.get(first.summary.reference) is None
+    assert known.get(second.summary.reference) == second
+    known.replace([ProjectId("two")], [])
+    assert known.get(second.summary.reference) is None
+    assert known.get(third.summary.reference) == third
+    known.replace([ProjectId(name) for name in ("one", "two", "three")], [first, second, third])
+    assert known.get(first.summary.reference) == first, "one listing is never cut"
+
+
+def test_opencodes_own_budget_ends_before_the_limit_on_an_agent() -> None:
+    """Cut from outside it loses the folders it had read; on its own budget it returns them."""
+    assert CATALOGUE_BUDGET_SECONDS < ANSWER_SECONDS
 
 
 async def test_rows_of_the_same_instant_keep_one_order() -> None:

@@ -1317,7 +1317,8 @@ this. The terminal never does.
   If you interrupt a turn, run `/clear`, or submit a new prompt before the old turn's marker has
   ended, the older conversation can stay marked. A restart then resumes and nudges that one.
 - **What is skipped, and why.** Each skip is listed in the notice:
-  - `not-resumable`: the agent has no resume (`cursor-agent` while its alias does not run Grok).
+  - `not-resumable`: the agent has no resume (`cursor-agent` while its alias does not run Grok),
+    or its program was not found when the service started.
   - `no-conversation`: no mark and no `resume_source_id`. For example, an OpenCode session that
     never started a turn, or one whose plugin predates the build that writes a turn's start mark.
   - `not-held` (0.80.0 and later): a conversation was recorded, but the program the profile now

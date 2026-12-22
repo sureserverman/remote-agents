@@ -31,7 +31,11 @@ from remote_agents.adapters.agents.registry import (
     remote_control_defaults,
     usage_readers,
 )
-from remote_agents.adapters.agents.thread_binding import FileThreadBindings
+from remote_agents.adapters.agents.thread_binding import (
+    FileThreadBindings,
+    UntrustedBinding,
+    thread_of,
+)
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks
 from remote_agents.adapters.git.checkout import GitCli
 from remote_agents.adapters.projects.registry import load_registry
@@ -624,6 +628,15 @@ def compose_backend(
     thread_bindings = FileThreadBindings(paths.activity_directory)
     marks = FileConversationMarks(paths.activity_directory)
 
+    def conversation_of(session_id: SessionId) -> str | None:
+        latest = marks.latest(str(session_id))
+        if latest is not None:
+            return latest
+        try:
+            return thread_of(paths.activity_directory, str(session_id))
+        except (OSError, UntrustedBinding):
+            return None
+
     def binding_verified(record):
         hook = thread_hooks.get(str(record.profile_id))
         return thread_bindings.names(str(record.session_id), hook) if hook is not None else None
@@ -757,7 +770,7 @@ def compose_backend(
             versions={result.profile_id: result.version for result in runtime.compatibility},
             installed={result.profile_id for result in runtime.compatibility if result.available},
         ),
-        conversation_of=lambda session_id: marks.latest(str(session_id)),
+        conversation_of=conversation_of,
         catalogue=catalogue,
         refresh_catalogue=lambda: projects.refresh().catalogue,
         registry_error=lambda: projects.snapshot.registry_error,

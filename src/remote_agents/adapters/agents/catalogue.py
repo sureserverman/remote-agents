@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -21,11 +21,46 @@ from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 _LOG = logging.getLogger(__name__)
 
 #: How long one agent may take when every agent is asked. Measured on 2026-12-22 on a host with
-#: real histories, the slowest (OpenCode, a process per read) answered in under 0.4 s.
+#: real histories, the slowest (OpenCode, a process per folder) answered in under 0.4 s.
 ANSWER_SECONDS = 5.0
 
 #: The most each catalogue holds, so one read is all of it.
 _MAX_CATALOGUE_ITEMS = 250
+
+#: How many projects' listings one catalogue keeps resumable at a time.
+_KNOWN_PROJECTS = 32
+
+
+class KnownConversations:
+    """What one agent's listings issued, by project, so an opaque reference can be resolved.
+
+    By project because a surface holds several listings at once: the phone's chat keeps an older
+    project's buttons above a newer one's, and both must still resume. Listing a project again
+    replaces its own rows, so one that has gone stops resolving. The least recently listed
+    projects are dropped past the bound, never one of the listing being recorded.
+    """
+
+    def __init__(self, projects: int = _KNOWN_PROJECTS) -> None:
+        self._projects = projects
+        self._known: dict[ProjectId, dict[ConversationReference, ResolvedConversation]] = {}
+
+    def replace(
+        self, projects: Iterable[ProjectId], entries: Iterable[ResolvedConversation]
+    ) -> None:
+        listed: dict[ProjectId, dict[ConversationReference, ResolvedConversation]] = {
+            project_id: {} for project_id in projects
+        }
+        for entry in entries:
+            listed[entry.summary.project_id][entry.summary.reference] = entry
+        kept = [(key, rows) for key, rows in self._known.items() if key not in listed]
+        room = max(0, self._projects - len(listed))
+        self._known = dict(kept[len(kept) - room :] if room < len(kept) else kept) | listed
+
+    def get(self, reference: ConversationReference) -> ResolvedConversation | None:
+        for rows in self._known.values():
+            if reference in rows:
+                return rows[reference]
+        return None
 
 
 class ProfileConversationCatalogue:

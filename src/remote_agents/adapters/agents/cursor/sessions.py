@@ -14,7 +14,11 @@ from collections.abc import Mapping
 from hashlib import sha256
 from pathlib import Path
 
-from remote_agents.adapters.agents.catalogue import project_folders, unique_conversations
+from remote_agents.adapters.agents.catalogue import (
+    KnownConversations,
+    project_folders,
+    unique_conversations,
+)
 from remote_agents.adapters.agents.cursor.grok_conversations import GrokConversations, GrokSession
 from remote_agents.domain.conversations import (
     ConversationCataloguePage,
@@ -48,7 +52,7 @@ class CursorSessionCatalogue:
         # A project's worktree folders, each a folder of its own to Grok. None lists the
         # project folders alone (BL-116).
         self._worktree_folders = worktree_folders
-        self._resolved: dict[ConversationReference, ResolvedConversation] = {}
+        self._known = KnownConversations()
 
     async def list_conversations(
         self,
@@ -74,13 +78,13 @@ class CursorSessionCatalogue:
             return ConversationCataloguePage((), page, 1, "catalogue_unavailable")
         entries = unique_conversations(_entries(sessions, folders), self._project_paths)
         entries = entries[:_MAX_CATALOGUE_ITEMS]
-        self._resolved = {entry.summary.reference: entry for entry in entries}
+        self._known.replace([key for key, _path in projects], entries)
         return _page(entries, page, page_size)
 
     async def resolve_conversation(
         self, reference: ConversationReference
     ) -> ResolvedConversation | None:
-        return self._resolved.get(reference)
+        return self._known.get(reference)
 
     async def resume_capabilities(self) -> tuple[ProfileResumeCapability, ...]:
         reopens = await asyncio.to_thread(self._conversations.alias_is_grok)
@@ -91,9 +95,13 @@ class CursorSessionCatalogue:
         )
 
     def _read(self) -> tuple[GrokSession, ...] | None:
-        """The records, or None while the alias runs something that is not Grok."""
-        if not self._conversations.alias_is_grok():
+        """The records; none while the alias runs another program, and None when it could not
+        be asked what it runs."""
+        grok = self._conversations.alias_answer()
+        if grok is None:
             return None
+        if not grok:
+            return ()
         return self._conversations.finished_sessions()
 
     def _projects_for(
