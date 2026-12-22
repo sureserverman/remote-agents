@@ -7,6 +7,7 @@ so it holds for every agent and ends with the question.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import html
 import re
 from datetime import UTC, datetime
@@ -15,6 +16,7 @@ import pytest
 from backends import SessionUseCaseDouble, backend_for
 from fake_telegram import FakeChat
 from surfaces import surface_pairs
+from telegram.error import TimedOut
 from textual.widgets import OptionList
 
 from remote_agents.adapters.telegram.service import build_private_bot
@@ -192,6 +194,27 @@ async def test_the_open_bot_page_drops_the_word_with_no_change_in_the_store() ->
     reads = pane.reads
     await boundary.redraw_while_waiting()
     assert pane.reads == reads, "a page that says nothing waits is left alone"
+
+
+async def test_an_edit_that_failed_is_tried_again_on_the_same_clock() -> None:
+    record, pane, chat = _record(), _Pane("Approval requested"), FakeChat()
+    boundary = build_private_bot(
+        7,
+        11,
+        backend=backend_for(sessions=_Sessions(record), waiting_reason=pane.waiting_reason),
+    )
+    boundary.attach_bot(chat.bot)
+    await boundary.sessions_command(chat.message_update("/sessions"), None)
+    pane.question = None
+    chat.bot.edit_error = TimedOut()
+    with contextlib.suppress(TimedOut):
+        await boundary.redraw_while_waiting()
+    assert boundary._session_list_state.waiting != frozenset()
+
+    chat.bot.edit_error = None
+    boundary._redraw_allowed_at = 0.0
+    await boundary.redraw_while_waiting()
+    assert boundary._session_list_state.waiting == frozenset()
 
 
 async def test_the_bot_s_project_page_says_which_session_waits() -> None:

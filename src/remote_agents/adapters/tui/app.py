@@ -1787,7 +1787,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         if cycle is None or not await self._holds_console_slot():
             return
         try:
-            message = await cycle(await self.load_sessions(), step)
+            message = await cycle(await self.load_sessions(panes=False), step)
         except Exception as error:
             message = f"Could not switch session: {error}"
         if message:
@@ -2981,8 +2981,11 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             if read is not None
         }
 
-    async def load_sessions(self) -> tuple[SessionRecord, ...]:
+    async def load_sessions(self, *, panes: bool = True) -> tuple[SessionRecord, ...]:
         """Refresh readiness, then return the sessions worth showing.
+
+        `panes` reads what each running session's pane asks, for the rows. A key that draws no
+        list leaves it out, so no slow pane holds it up.
 
         Order is whatever the store returns; nothing here sorts, and the row's age column
         is what tells the owner how old a session is.
@@ -3010,7 +3013,8 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         # and while naming touches only `display.project_slug` and no id, handing it the
         # exact tuple it saw before this task removes the question entirely.
         await self.refresh_rollover_marks(records)
-        await self.refresh_waiting(records)
+        if panes:
+            await self.refresh_waiting(records)
         return await self._with_names(records)
 
     async def raw_sessions(self) -> tuple[SessionRecord, ...]:

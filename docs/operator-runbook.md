@@ -1073,9 +1073,9 @@ if it is not needed.
 A session that runs no plan has no workflow to hand off, so **Rollover now** would only wait
 for a plan that never comes (`request-unanswered`). **Rollover with a note** moves it instead (BL-119, WF-CONT-007):
 the button on the bot's session screen, or the row of the same name in the terminal's session
-detail. It is offered on a running `claude` or `codex` session with no rollover open, **whatever
-the auto-rollover switch says**: your press is the consent for this one rollover. OpenCode and
-Grok sessions do not offer it.
+detail. It is offered on a running `claude`, `codex` or Grok session (Grok since 0.91.0) with no
+rollover open, **whatever the auto-rollover switch says**: your press is the consent for this one
+rollover. OpenCode sessions do not offer it.
 
 1. Once the session is idle, the service makes a folder for this one rollover in the
    session's folder, `.remote-agents-note-<id>/` (git ignores it), and types one fixed
@@ -3019,7 +3019,9 @@ the keys named below first.
 **Rolling back below 0.91.0: take Grok's hooks out first, while the newer version is still
 installed.** Run `remote-agents install-agent-hooks --provider grok --remove`, roll back, then run
 it without `--remove`. An older version knows four of the six events. It leaves the other two in
-the file, where they record nothing and its own `--remove` misses them.
+the file, where they record nothing and its own `--remove` misses them. Let a note rollover of a
+Grok session finish first, or cancel it: an older version refuses one that was only asked for, and
+may not manage to type the note's message into the new session.
 
 **Rolling back below 0.84.0**
 

@@ -37,11 +37,12 @@ _PRIVATE = (
         ),
         "<path>",
     ),
-    # `clients/acme` too, but not an address of the web, nor a rate such as `tokens/day`.
+    # `clients/acme` too, but not Grok's own site, a rate such as `tokens/day`, or a date.
     (
         re.compile(
-            r"(?<![\w/.:<-])(?!https?://)(?!\w+/(?:s|sec|min|minute|hour|day|week|month)\b)"
-            r"(?![\w-]+(?:\.[\w-]+)+/)[\w.@-]+(?:/[\w.@-]+)+"
+            r"(?<![\w/.<-])(?!\w+/(?:s|sec|min|minute|hour|day|week|month)\b)"
+            r"(?!\d+(?:/\d+)+\b)(?!(?:[\w-]+\.)*(?:grok\.com|x\.ai|x\.com)/)"
+            r"[\w.@-]+(?:/[\w.@-]+)+"
         ),
         "<path>",
     ),

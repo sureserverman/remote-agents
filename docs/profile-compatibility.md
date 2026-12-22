@@ -39,7 +39,9 @@ and doctor's `grok_hook` reports `missing`, `installed` or `unusable` (an entry 
 the six is unusable). A completion is a `Stop` with `reason: end_turn` and a `promptId`, from the
 session's conversation, counted once per `promptId`. `SessionStart` names the conversation
 while no turn holds the session: at launch, and on `/new`, which starts a new Grok session id
-(measured 2026-12-08). A quit, a cancel, a child agent and a duplicate record nothing. A
+(measured 2026-12-08). A
+cancelled turn records `interrupted` (since 0.91.0), a quit in the middle of one included. A quit
+from idle, a child agent and a duplicate record nothing. A
 `Stop` past the 32 KiB bound still completes: Grok sends `hookEventName`, `sessionId`,
 `promptId` and `reason` before its answer. A completion releases a queued message only after
 the pane reads idle with an empty composer.

@@ -196,6 +196,8 @@ def test_evidence_that_cannot_be_kept_costs_the_hook_nothing(tmp_path: Path, mon
         ("Usage limit reached in ../acme/billing", "acme"),
         ("Usage limit reached in clients/acme", "acme"),
         ("Usage limit reached in ~someone/acme", "acme"),
+        ("Usage limit reached in acme.example/billing", "acme"),
+        ("Usage limit reached in cwd:clients/acme", "acme"),
         ("Here is the refactored billing module. Usage limit reached.", "refactored"),
         ("I moved the invoices table.\nUsage limit reached.", "invoices"),
     ],
@@ -216,6 +218,7 @@ def test_only_the_sentence_of_a_limit_is_kept(tmp_path: Path, text: str, private
     [
         "Usage limit reached: 100 requests/day, see https://grok.com/limits.",
         "Rate limit exceeded at 5.5 tokens/min.",
+        "Your credits reset on 12/24/2026, see grok.com/plans.",
     ],
 )
 def test_a_rate_and_a_web_address_are_not_paths(tmp_path: Path, sentence: str) -> None:

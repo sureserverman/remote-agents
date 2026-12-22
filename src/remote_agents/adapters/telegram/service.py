@@ -1800,8 +1800,11 @@ class PrivateBotBoundary:
         """Take `waiting for input` off the open sessions page once the question is answered.
 
         An answer given in the pane writes nothing to the store, so nothing else would redraw the
-        page. Costs a flag test unless the page on screen says that a session waits."""
-        if self._session_list_state.waiting and self.view.showing(self._SESSIONS_SCREEN):
+        page. Costs a flag test unless the page on screen says that a session waits, or an edit
+        that failed left it unknown what the page says."""
+        if self._session_list_state.waiting != frozenset() and self.view.showing(
+            self._SESSIONS_SCREEN
+        ):
             await self.redraw_sessions_if_open()
 
     async def redraw_schedules_if_open(self, bot: Bot | None = None) -> bool:
