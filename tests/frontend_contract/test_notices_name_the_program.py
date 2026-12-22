@@ -9,6 +9,7 @@ launch list shows (`launch_token`). Found at a gate: a schedule skipped for a li
 from __future__ import annotations
 
 from datetime import UTC, datetime, time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -18,8 +19,9 @@ from remote_agents.adapters.telegram.rollover_notifications import rollover_mess
 from remote_agents.adapters.telegram.schedule_notifications import schedule_message
 from remote_agents.adapters.telegram.schedules import ScheduleScreens
 from remote_agents.application.permission_apply import permissions_notice
-from remote_agents.application.rollover import RolloverReport
+from remote_agents.application.rollover import RolloverReport, program_unverified
 from remote_agents.application.schedules import FireOutcome, FireReport
+from remote_agents.application.session_folders import FreshTarget, fresh_sentence
 from remote_agents.application.session_views import schedule_lines
 from remote_agents.application.thread_binding import unbound_notice
 from remote_agents.domain.cli_generation import CliGeneration
@@ -95,7 +97,19 @@ def _heading() -> str:
     return ScheduleScreens._schedule_heading(SimpleNamespace(catalogue=()), draft)  # type: ignore[arg-type]
 
 
+def _unverified() -> str:
+    """The two rollover failures that say why, as the pass writes them to the owner."""
+    return program_unverified(_record())
+
+
+def _fresh() -> str:
+    target = FreshTarget(Path("/work/demo"), None)
+    return fresh_sentence(_record().display, target, None)
+
+
 SENTENCES = {
+    "fresh": _fresh,
+    "rollover of an unverified program": _unverified,
     "schedule skipped for a limit": lambda: schedule_message(
         FireReport(_schedule(), FireOutcome.SKIPPED_LIMIT, NOW), project_name="demo"
     ),

@@ -2408,9 +2408,7 @@ class SessionDetailScreen(ChoiceScreen):
                         await self.services.console_flash(message)
                     return
                 # One press acts (DEC-169): the question's facts are the press's result.
-                said = fresh_sentence(
-                    str(record.profile_id), target, preset, record.display.rendered
-                )
+                said = fresh_sentence(record.display, target, preset)
                 self.announce(said, severity="information")
                 if self.services.console_flash:
                     await self.services.console_flash(said)

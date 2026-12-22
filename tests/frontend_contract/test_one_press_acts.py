@@ -837,7 +837,7 @@ async def test_fresh_names_the_folder_it_opens_in_and_its_permissions(
 
     said = await meet(sessions)
 
-    expected = fresh_sentence("claude", sessions.target, preset, sessions.record.display.rendered)
+    expected = fresh_sentence(sessions.record.display, sessions.target, preset)
     assert " ".join(expected.split()) in said, f"{surface}: {said!r}"
     assert ("is gone" in said) is (gone is not None), f"{surface}: {said!r}"
     ((_source, folder, origin),) = sessions.fresh_calls
