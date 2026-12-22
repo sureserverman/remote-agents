@@ -579,12 +579,13 @@ def profile_pairing(
 
 
 def launch_permissions(
-    descriptors: tuple[ProviderDescriptor, ...],
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
 ) -> dict[ProfileId, LaunchPermissions]:
     """How each agent that takes a permission preset at launch is told it."""
+    built = provider_descriptors() if descriptors is None else descriptors
     return {
         descriptor.profile_id: descriptor.launch_permissions
-        for descriptor in descriptors
+        for descriptor in built
         if descriptor.launch_permissions is not None
     }
 
@@ -607,12 +608,13 @@ def turn_interrupts(
 
 
 def server_permissions(
-    descriptors: tuple[ProviderDescriptor, ...],
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
 ) -> dict[ProfileId, ServerPermissions]:
     """How each agent that takes a permission preset on its server is told it."""
+    built = provider_descriptors() if descriptors is None else descriptors
     return {
         descriptor.profile_id: descriptor.server_permissions
-        for descriptor in descriptors
+        for descriptor in built
         if descriptor.server_permissions is not None
     }
 
