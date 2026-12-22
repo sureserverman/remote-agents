@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from owned_sockets import OWNER_VARIABLE, PREFIX, Owner, namespace
+from owned_sockets import OWNER_VARIABLE, PREFIX, Owner, is_gone, namespace
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "dev" / "reap_drill_leftovers.py"
 _spec = importlib.util.spec_from_file_location("reap_drill_leftovers", _SCRIPT)
@@ -84,6 +84,14 @@ def test_a_run_in_another_pid_namespace_is_never_called_gone() -> None:
     sandboxed = {"HOME": "/home/owner", OWNER_VARIABLE: str(Owner(400, 400, namespace() + 1))}
 
     assert _pids(_server(500, "remote-agents-test-1", environment=sandboxed)) == set()
+
+
+def test_an_owner_that_cannot_be_looked_up_is_not_called_gone() -> None:
+    def fails(_pid: int) -> int | None:
+        raise PermissionError
+
+    assert is_gone(Owner(400, 400, namespace()), lambda _pid: None)
+    assert not is_gone(Owner(400, 400, namespace()), fails)
 
 
 def test_a_pid_given_to_somebody_else_since_is_not_the_run() -> None:

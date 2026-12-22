@@ -64,7 +64,10 @@ def is_gone(owner: Owner, started: Callable[[int], int | None] | None = None) ->
     """Whether that very process has ended. False wherever it cannot be told from here."""
     if owner.namespace != namespace():
         return False
-    return (started or started_at)(owner.pid) != owner.started
+    try:
+        return (started or started_at)(owner.pid) != owner.started
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
 
 
 def namespace() -> int:
@@ -76,19 +79,25 @@ def namespace() -> int:
 
 
 def started_at(pid: int) -> int | None:
-    """When a process started, in the system's own unit, or None when there is none."""
+    """When a process started, in the system's own unit, or None when there is none.
+
+    Raises where the system would not say, which is no sign that the process is gone.
+    """
     if Path("/proc/self/stat").is_file():
         try:
             fields = Path(f"/proc/{pid}/stat").read_text(errors="replace").rpartition(")")[2]
-        except OSError:
+        except (FileNotFoundError, ProcessLookupError):
             return None
         state, *rest = fields.split()
         return None if state in "ZX" else int(rest[18])
-    shown = subprocess.run(
+    asked = subprocess.run(
         ["ps", "-o", "lstart=", "-p", str(pid)],
         env={**os.environ, "LC_ALL": "C", "TZ": "UTC"},
         capture_output=True,
         text=True,
         timeout=10,
-    ).stdout.split()
-    return int(calendar.timegm(time.strptime(" ".join(shown)))) if shown else None
+    )
+    if asked.returncode == 1 and not asked.stdout.strip() and not asked.stderr.strip():
+        return None
+    asked.check_returncode()
+    return int(calendar.timegm(time.strptime(" ".join(asked.stdout.split()))))

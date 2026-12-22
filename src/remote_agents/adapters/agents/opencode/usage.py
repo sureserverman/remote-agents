@@ -103,12 +103,12 @@ class ModelWindows:
 
     One list for every session, kept five minutes; a service that has none to give yet is asked
     again after ten seconds. A service that just started lists one provider after another, so a
-    model missing from a list not seen before is asked for six times more, a quarter of a second
-    apart, once per list; a model that is there costs no wait. The last list given stands until
-    another is: a service that is restarting has not changed its models. Until there is one, a
-    session's row keeps its count alone. A session on a private server is answered from the same
-    list, since both read the same model catalogue; with no shared service on the host there is
-    no list to ask for.
+    model missing from a list not seen before is asked for again, for a second and a half and once
+    per list, plus the answer then under way; a model that is there costs no wait. The last list
+    given stands until another is: a service that is restarting has not changed its models. Until
+    there is one, a session's row keeps its count alone. A session on a private server is answered
+    from the same list, since both read the same model catalogue; with no shared service on the
+    host there is no list to ask for.
 
     The list is the host's. A project whose own `opencode.json` gives a model another window is
     measured against the host's figure (2.6.4 answers with the project's only when asked for
@@ -145,9 +145,12 @@ class ModelWindows:
             # Both ends, so a clock set back asks again rather than waiting out the difference.
             if self._asked is None or not timedelta(0) <= now - self._asked[0] < self._asked[1]:
                 self._read(now)
+            until = time.monotonic() + _MODELS_FILL_STEPS * _MODELS_FILL_STEP_SECONDS
             for _ in range(_MODELS_FILL_STEPS):
                 if model in self._windows or not self._may_fill:
                     return self._windows.get(model)
+                if time.monotonic() >= until:
+                    break
                 self._wait(_MODELS_FILL_STEP_SECONDS)
                 self._read(now)
             if self._may_fill:
@@ -156,6 +159,8 @@ class ModelWindows:
 
     def _read(self, now: datetime) -> None:
         given, keep = self._ask()
+        if given is None and self._may_fill:
+            keep = _MODELS_NOT_READY_SECONDS  # it answered a moment ago: starting, not broken
         self._windows = given or self._windows
         self._asked = (now, timedelta(seconds=keep))
         self._may_fill = given is not None and self._windows != self._filled

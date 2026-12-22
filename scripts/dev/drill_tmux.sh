@@ -29,6 +29,17 @@ export RA_DRILL_SOCKET="ra-drill-$$-$name"
 socket_path="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$RA_DRILL_SOCKET"
 command_pid=
 
+# Asked first and then made to: a command still running could open the server again.
+end_command() {
+  local tries
+  kill "$1" 2>/dev/null || return
+  for ((tries = 0; tries < 20; tries++)); do
+    sleep 0.1
+    kill -0 "$1" 2>/dev/null || return
+  done
+  kill -KILL "$1" 2>/dev/null
+}
+
 remove_server() {
   tmux -L "$RA_DRILL_SOCKET" kill-server 2>/dev/null
   rm -f -- "$socket_path"
@@ -42,19 +53,19 @@ watch_script() {
   trap '' HUP INT TERM
   while IFS= read -r line; do last=$line; done
   [[ $last == finished ]] && return
-  [[ $last =~ ^[1-9][0-9]*$ ]] && kill "$last" 2>/dev/null
+  [[ $last =~ ^[1-9][0-9]*$ ]] && end_command "$last"
   remove_server
 }
 own_session=$(command -v setsid || true)
 exec 9> >(
   export socket_path
-  export -f watch_script remove_server
+  export -f watch_script end_command remove_server
   exec ${own_session:+"$own_session"} bash -c watch_script >/dev/null 2>&1
 )
 
 finish() {
   trap '' HUP INT TERM
-  [[ -n $command_pid ]] && kill "$command_pid" 2>/dev/null
+  [[ -n $command_pid ]] && end_command "$command_pid"
   remove_server
   echo finished >&9
 }
@@ -64,7 +75,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 tmux -L "$RA_DRILL_SOCKET" -f /dev/null new-session -d -s drill -x 200 -y 50 9>&- || exit 1
-"$@" <&0 9>&- &
+# A background command starts deaf to an interrupt, with everything below it, unless told not to.
+(trap - INT QUIT; exec "$@") <&0 9>&- &
 command_pid=$!
 echo "$command_pid" >&9
 wait "$command_pid"

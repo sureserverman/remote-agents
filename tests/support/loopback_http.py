@@ -7,10 +7,14 @@ runners that question takes about 35 seconds each time.
 from __future__ import annotations
 
 from http.server import HTTPServer
-from socketserver import TCPServer
+from socketserver import TCPServer, ThreadingMixIn
 
 
 class LoopbackServer(HTTPServer):
     def server_bind(self) -> None:
         TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
+
+
+class ThreadingLoopbackServer(ThreadingMixIn, LoopbackServer):
+    daemon_threads = True

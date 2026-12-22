@@ -3,7 +3,8 @@
 Date: 2026-12-22. Runs read: the `suites (macos-latest)` jobs of tags v0.81.0 to v0.88.1.
 
 Cause: 42 test servers each waited about 35 seconds for a host name lookup on GitHub's macOS
-runner. Python's `HTTPServer` asks for the name of the address it binds.
+runner. This is inferred from the logs below, not measured on a runner. Python's `HTTPServer`
+asks for the name of the address it binds.
 `tests/unit/adapters/agents/opencode/test_shared.py`, new in v0.84.0, starts such a server in
 nearly every test and waits for it without a limit. So nothing failed, and no single test came
 near the 300-second limit: one worker was simply busy for 25 minutes.
@@ -32,8 +33,9 @@ worker's block. v0.88.0:
   by running it at each.
 - The same end to within three seconds, in four separate runs, is a fixed wait repeated a
   fixed number of times. A slow machine or a growing suite does not do that.
-- v0.88.1 was still running when the cause was named, and fitted it: it added two such servers in
-  a neighbouring test file, and its silence ended 38 seconds later than before.
+- v0.88.1 was still running when the cause was named. It added two such servers in a neighbouring
+  test file, and its silence ended 38 seconds later than before. One more wait fits that; both on
+  the same worker would have been about 70.
 - A related fault of these images is on record: a reverse lookup of the runner's own host name
   fails ([runner-images 8649](https://github.com/actions/runner-images/issues/8649)).
 

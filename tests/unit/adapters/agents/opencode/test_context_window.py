@@ -226,6 +226,31 @@ def test_a_service_that_stops_answering_while_it_fills_is_not_waited_for(home: P
     assert windows.of(PRO) == 262_144, "what it gave stands"
 
 
+def test_a_failure_while_the_list_fills_is_asked_again_within_ten_seconds(home: Path) -> None:
+    server, clock = Filling(model_list({})), Clock()
+
+    def fails(_seconds: float) -> None:
+        server.status = 0
+
+    windows = _windows(home, server, clock, wait=fails)
+    assert windows.of(FLASH) is None
+
+    clock.forward(10)
+    server.status, server.document = 200, model_list()
+    assert windows.of(FLASH) == 1_048_576
+
+
+def test_a_service_that_answers_slowly_is_not_followed_for_long(home: Path) -> None:
+    """Every session's reading waits behind this one."""
+    server = Filling(model_list({PRO: 262_144}))
+    server.takes = 0.5
+    begun = time.monotonic()
+
+    assert _windows(home, server, wait=time.sleep).of(FLASH) is None
+
+    assert time.monotonic() - begun < 3
+
+
 def test_one_malformed_row_does_not_lose_the_others(home: Path) -> None:
     document = model_list()
     document["data"].insert(0, {"id": FLASH[1], "providerID": FLASH[0], "limit": None})

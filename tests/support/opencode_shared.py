@@ -25,9 +25,11 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
+
+from loopback_http import ThreadingLoopbackServer
 
 VERSION = "opencode v2.5.1"
 FIXED_PORT = 49374
@@ -240,7 +242,7 @@ class _Model(BaseHTTPRequestHandler):
         )
 
 
-class _ModelServer(ThreadingHTTPServer):
+class _ModelServer(ThreadingLoopbackServer):
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), _Model)
         self.continued: list[str] = []
