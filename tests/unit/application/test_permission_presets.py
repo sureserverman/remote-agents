@@ -91,10 +91,11 @@ def test_the_string_schema_and_typed_choices_have_the_same_closed_values():
 
 
 def _resume_rig(tmp_path: Path):
+    from fake_tmux import FakeTerminal
+
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.adapters.sqlite.permission_bindings import SQLitePermissionBindings
     from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-    from remote_agents.adapters.tmux.fake import FakeTerminal
     from remote_agents.application.permission_presets import SessionPermissions
     from remote_agents.application.services import SessionService
     from remote_agents.domain.models import ProfileId
@@ -434,7 +435,8 @@ async def test_a_rollover_after_a_change_inherits_the_changed_preset(change_rig)
 
 
 async def test_the_backend_change_reaches_the_session_use_case(change_rig):
-    from remote_agents.adapters.tmux.fake import FakeTerminal
+    from fake_tmux import FakeTerminal
+
     from remote_agents.application.backend import Backend
     from remote_agents.application.services import SessionService
 

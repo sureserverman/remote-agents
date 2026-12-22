@@ -867,8 +867,9 @@ async def test_both_surfaces_offer_interrupt_only_for_a_verified_running_turn(
 async def _stopping_service(tmp_path):
     """A real session service over a real store, its rollover book wired as composition wires
     it, a launched session, and its "Rollover now" request still open."""
+    from fake_tmux import FakeTerminal
+
     from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-    from remote_agents.adapters.tmux.fake import FakeTerminal
     from remote_agents.application.commands import LaunchCommand
     from remote_agents.application.services import SessionService
 

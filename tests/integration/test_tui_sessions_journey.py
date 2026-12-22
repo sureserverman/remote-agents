@@ -25,13 +25,13 @@ from pathlib import Path
 
 import pytest
 from backends import backend_for
+from fake_tmux import FakeTerminal
 from textual.widgets import OptionList
 from tui_positions import position
 
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.tmux.codec import attach_argv
-from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.application.commands import LaunchCommand

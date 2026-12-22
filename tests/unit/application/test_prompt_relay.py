@@ -13,13 +13,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from fake_tmux import FakeTerminal
 
 from remote_agents.adapters.agents.registry import profiles_with_finished_events
 from remote_agents.adapters.sqlite.database import open_database, open_ui_database
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
 from remote_agents.adapters.sqlite.queued_prompt_store import SQLiteQueuedPromptStore
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.application.prompt_relay import PromptRelay
 from remote_agents.domain.models import (
     ProfileId,

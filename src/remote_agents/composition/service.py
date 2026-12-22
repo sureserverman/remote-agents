@@ -602,10 +602,8 @@ async def _serve_with_reconciliation(
     the pass is skipped, because a service that stops polling is worse than one whose
     records are briefly stale.
 
-    RuntimeCoordinator composes the same three parts, but it treats polling returning as a
-    failure; a channel's `run` returns normally on SIGTERM (the bot's long-poll does), so
-    adopting it would mean moving signal handling out of the channel. That is a larger change
-    to the shutdown path than this repair warrants.
+    A channel's `run` returning is a normal stop, not a failure: the bot's long-poll returns on
+    SIGTERM, and the drain and the cancels below follow from it.
 
     Refuses a composition with no owner channel, before any pass starts: `serve` ends when its
     channels' `run` does, and with none it would end at once, run nothing and exit cleanly -- a

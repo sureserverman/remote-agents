@@ -8,107 +8,10 @@ from pathlib import Path
 import pytest
 from owner_channels import bot_boundary, channels_over, served
 
-from remote_agents.application.runtime import RuntimeCoordinator
-
-
-class FakePolling:
-    def __init__(self, events: list[str]) -> None:
-        self.events = events
-        self.started = asyncio.Event()
-        self._stopped = asyncio.Event()
-
-    async def run_forever(self) -> None:
-        self.events.append("polling-start")
-        self.started.set()
-        await self._stopped.wait()
-        self.events.append("telegram-shutdown")
-
-    def request_stop(self) -> None:
-        self.events.append("polling-stop-requested")
-        self._stopped.set()
-
 
 class FakeTerminal:
     async def managed_observations(self) -> tuple[str, ...]:
         return ("trusted-session",)
-
-
-class FakeReconciler:
-    def __init__(self, events: list[str]) -> None:
-        self.events = events
-        self.observations: list[tuple[str, ...]] = []
-
-    async def reconcile(self, observations: tuple[str, ...]) -> None:
-        self.events.append("reconcile")
-        self.observations.append(observations)
-
-
-class FakeDrainer:
-    def __init__(self, events: list[str]) -> None:
-        self.events = events
-
-    async def drain(self) -> None:
-        self.events.append("mutations-drained")
-
-
-async def test_runtime_reconciles_before_polling_and_drains_after_telegram_shutdown() -> None:
-    events: list[str] = []
-    polling = FakePolling(events)
-    reconciler = FakeReconciler(events)
-    runtime = RuntimeCoordinator(
-        polling=polling,
-        reconciler=reconciler,
-        terminal=FakeTerminal(),
-        drainer=FakeDrainer(events),
-        reconcile_interval=3600,
-    )
-
-    task = asyncio.create_task(runtime.run())
-    await polling.started.wait()
-
-    assert events[:2] == ["reconcile", "polling-start"]
-    assert reconciler.observations == [("trusted-session",)]
-
-    runtime.request_stop()
-    await task
-
-    assert events[-3:] == [
-        "polling-stop-requested",
-        "telegram-shutdown",
-        "mutations-drained",
-    ]
-
-
-async def test_runtime_propagates_periodic_reconciliation_failure_and_stops_polling() -> None:
-    events: list[str] = []
-    polling = FakePolling(events)
-    reconciler = FailingReconciler(events)
-    runtime = RuntimeCoordinator(
-        polling=polling,
-        reconciler=reconciler,
-        terminal=FakeTerminal(),
-        drainer=FakeDrainer(events),
-        reconcile_interval=0,
-    )
-
-    with pytest.raises(RuntimeError, match="synthetic reconciliation failure"):
-        await runtime.run()
-
-    assert events == [
-        "reconcile",
-        "polling-start",
-        "reconcile",
-        "polling-stop-requested",
-        "telegram-shutdown",
-        "mutations-drained",
-    ]
-
-
-class FailingReconciler(FakeReconciler):
-    async def reconcile(self, observations: tuple[str, ...]) -> None:
-        await super().reconcile(observations)
-        if len(self.observations) == 2:
-            raise RuntimeError("synthetic reconciliation failure")
 
 
 _UI_CONNECTIONS = []
@@ -1342,10 +1245,10 @@ async def test_service_shutdown_reports_usage_closed_within_the_bounded_timeout(
 async def test_the_tui_reports_usage_closed_when_it_unmounts(tmp_path: Path) -> None:
     """The terminal has no `finally`; its app closes the readers as it unmounts."""
     from backends import backend_for
+    from fake_tmux import FakeTerminal
 
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-    from remote_agents.adapters.tmux.fake import FakeTerminal
     from remote_agents.adapters.tui.app import RemoteAgentsTui
     from remote_agents.adapters.tui.context import TuiContext
     from remote_agents.application.services import SessionService
@@ -1381,10 +1284,10 @@ async def test_the_tui_gives_up_on_a_close_that_hangs_and_still_unmounts(
 ) -> None:
     """Bounded like the service's: a pane must not be kept from exiting by a wedged child."""
     from backends import backend_for
+    from fake_tmux import FakeTerminal
 
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-    from remote_agents.adapters.tmux.fake import FakeTerminal
     from remote_agents.adapters.tui import app as app_module
     from remote_agents.adapters.tui.app import RemoteAgentsTui
     from remote_agents.adapters.tui.context import TuiContext
@@ -1502,9 +1405,9 @@ def _held_launch_composition(store, locks, held: asyncio.Event, started: asyncio
     The real `SessionLocks` and `SessionService` carry the gate; only the terminal is faked.
     """
     from backends import backend_for
+    from fake_tmux import FakeTerminal
 
     from remote_agents.adapters.telegram.service import build_private_bot
-    from remote_agents.adapters.tmux.fake import FakeTerminal
     from remote_agents.application.commands import LaunchCommand
     from remote_agents.application.reconcile import ReconciliationService
     from remote_agents.application.services import SessionService
@@ -1635,12 +1538,12 @@ async def test_shutdown_abandons_an_enable_holding_the_codex_lock_after_the_drai
     """BL-130 meets BL-037: a Remote Control change holds the Codex lock and runs inside the
     drained gate. One that never finishes costs the drain bound, like any wedged operation."""
     from backends import backend_for
+    from fake_tmux import FakeTerminal
 
     from remote_agents.adapters.agents.codex.launch_lock import CodexLaunchLock
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
     from remote_agents.adapters.telegram.service import build_private_bot
-    from remote_agents.adapters.tmux.fake import FakeTerminal
     from remote_agents.application.host_remote_control import (
         HostRemoteControlCommand,
         HostRemoteControlService,

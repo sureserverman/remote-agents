@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from backends import backend_for
 from fake_telegram import FakeChat
+from fake_tmux import FakeTerminal
 from opencode_parity import EvidenceWriter, cli_version, measured_controls
 from textual.widgets import Input, OptionList
 from tui_feedback import announcements
@@ -28,7 +29,6 @@ from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.telegram.service import build_private_bot
-from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.adapters.tmux.profiles import build_launch_profile
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext

@@ -10,6 +10,7 @@ from unittest.mock import create_autospec
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for
+from fake_tmux import FakeTerminal
 from owned_sockets import owned_socket
 
 from remote_agents.adapters.projects.registry_writer import RegistryProjectRecorder
@@ -17,7 +18,6 @@ from remote_agents.adapters.projects.workspace import FilesystemProjectWorkspace
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.telegram.service import PrivateBotBoundary, build_private_bot
-from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import TmuxTerminal
 from remote_agents.application.commands import InspectQuery, LaunchCommand
