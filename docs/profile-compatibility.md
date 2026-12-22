@@ -34,9 +34,9 @@ otherwise carries force alone.
 
 Since 0.89.0 the service drives Grok Build alone behind the `cursor-agent` alias, and verifies it
 per pane; 0.80.0 to 0.88.1 also drove the older Cursor program. It has a native Grok hook installer (`install-agent-hooks --provider grok`). It registers
-`SessionStart`, `UserPromptSubmit`, `Stop` and `StopCancelled`, and doctor's `grok_hook`
-reports `missing`, `installed` or `unusable` (an entry missing for any of the four is
-unusable). A completion is a `Stop` with `reason: end_turn` and a `promptId`, from the
+`SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `StopCancelled` and `Notification`,
+and doctor's `grok_hook` reports `missing`, `installed` or `unusable` (an entry missing for any of
+the six is unusable). A completion is a `Stop` with `reason: end_turn` and a `promptId`, from the
 session's conversation, counted once per `promptId`. `SessionStart` names the conversation
 while no turn holds the session: at launch, and on `/new`, which starts a new Grok session id
 (measured 2026-12-08). A quit, a cancel, a child agent and a duplicate record nothing. A

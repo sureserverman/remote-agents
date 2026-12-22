@@ -40,7 +40,9 @@ _EVENTS_BY_CAMEL = MappingProxyType(
         "session_start": "SessionStart",
         "user_prompt_submit": "UserPromptSubmit",
         "stop": "Stop",
+        "stop_failure": "StopFailure",
         "stop_cancelled": "StopCancelled",
+        "notification": "Notification",
     }
 )
 
@@ -74,6 +76,10 @@ HOOK_LICENCE = HookLicence(
             "Stop": EventLicence(kind=ActivityKind.COMPLETED, turn=TurnEdge.ENDS),
             # Ends the turn and means nothing else: it is never a completion.
             "StopCancelled": EventLicence(turn=TurnEdge.ENDS),
+            # Runs instead of `Stop` when an API error ended the turn (Grok's own hook document,
+            # 2.0.25). Without it the turn read as running until the screen ended it.
+            "StopFailure": EventLicence(turn=TurnEdge.ENDS),
+            "Notification": EventLicence(means_nothing=True),
         }
     ),
     source=ActivitySource.HOOK_EXCLUSIVE,

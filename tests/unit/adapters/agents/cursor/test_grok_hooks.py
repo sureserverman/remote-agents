@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from remote_agents.adapters.agents import registry
+from remote_agents.adapters.agents.cursor.grok_hooks import HOOK_LICENCE
 from remote_agents.bootstrap import main
 
 
@@ -218,3 +219,23 @@ def test_the_installed_grok_hook_sends_every_event_its_licence_reads(tmp_path):
     del installed["UserPromptSubmit"]
     path.write_text(json.dumps({"hooks": installed}))
     assert registry.grok_hook_state(path) == "unusable"
+
+
+_EVENTS = {
+    "SessionStart",
+    "UserPromptSubmit",
+    "Stop",
+    "StopFailure",
+    "StopCancelled",
+    "Notification",
+}
+
+
+def test_every_installed_event_is_licensed_and_remove_takes_all_of_them(tmp_path):
+    """An installed event with no licence would run a hook on every turn and record nothing."""
+    (tmp_path / ".grok").mkdir()
+    path = registry.default_settings_path(tmp_path, provider="grok", environment={})
+    registry.install_agent_hooks(path, provider="grok")
+    assert set(json.loads(path.read_text())["hooks"]) == _EVENTS == set(HOOK_LICENCE.events)
+    registry.remove_agent_hooks(path, provider="grok")
+    assert not path.exists() or not json.loads(path.read_text()).get("hooks")

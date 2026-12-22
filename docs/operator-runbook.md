@@ -1631,7 +1631,8 @@ no limit event. A running OpenCode 2 server loads a reinstalled plugin by itself
 `install-agent-hooks --provider grok` (0.80.0 and later) writes its own file,
 `~/.grok/hooks/remote-agents.json` (under `$GROK_HOME` when that is set), for Grok Build, which
 the `cursor-agent` alias runs. It registers
-`SessionStart`, `UserPromptSubmit`, `Stop` and `StopCancelled`; the file is the installer's alone,
+`SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `StopCancelled` and `Notification` (the
+last and `StopFailure` since 0.91.0); the file is the installer's alone,
 and the installer refuses a symlink at the file, at `hooks/` or at the Grok root. `doctor`'s
 `grok_hook` reports `missing`, `installed` or `unusable`. Since 0.89.0 the same command, with or
 without `--remove`, also takes out the one `stop` entry an older release may have left in
@@ -1698,6 +1699,10 @@ uv run --locked remote-agents install-agent-hooks --provider grok
 > `install-agent-hooks --provider cursor`.** That provider is gone, so the `stop` entry it wrote in
 > `~/.cursor/hooks.json` now fails (exit 2) each time the older Cursor program ends a turn. The
 > `grok` line takes the entry out. On a host without Grok, add `--remove`.
+
+> **Upgrading to 0.91.0 or later: run the `grok` line again.** Grok's hook gained two events. Until
+> it is re-run, `doctor` reports `grok_hook: unusable`, and a Grok that waits for your permission
+> sends no notice; finished turns are reported as before.
 
 `--remove` takes any of them back out. For opencode that deletes the generated plugin file as
 well as its entry, and it deletes only a file carrying this project's own generated-file marker:
