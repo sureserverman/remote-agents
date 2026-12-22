@@ -626,7 +626,8 @@ lands where `/sessions` lands.
     project is selectable from Launch without restarting the service, and that a second create
     with the same area and name is refused.
 
-The bot keeps one message in the chat and edits it, so a restart leaves nothing behind. A step
+The bot keeps one message in the chat and edits it. A restart also sends one silent message that
+carries the navigation keyboard, in place of the earlier one. A step
 that waits for typing is asked on that same message and is still open after a restart.
 Messages the owner sends unprompted are left in place rather than deleted, which is deliberate:
 only the command messages the bot answers are removed. Telegram also stops permitting an edit 48
@@ -1397,6 +1398,32 @@ onboarding and read the log files the plist names:
 remote-agents onboard --install-daemon
 tail -n 100 ~/.local/state/remote-agents/remote-agents.err
 ```
+
+## Drills
+
+A drill never opens a tmux server by hand. It goes through one helper:
+
+```bash
+scripts/dev/drill_tmux.sh limits bash -c 'tmux -L "$RA_DRILL_SOCKET" send-keys -t drill date Enter'
+```
+
+The server is private, named `ra-drill-<pid>-limits`, and holds one session, `drill`. It and its
+socket are removed when the command ends, fails or is stopped, and on Linux also when it is killed
+outright. The drill does not see the pane it was started from: `TMUX` and
+`REMOTE_AGENTS_SESSION_ID` are cleared.
+
+To see what earlier drills and killed test runs left, and to remove it:
+
+```bash
+python3 scripts/dev/reap_drill_leftovers.py            # list only
+python3 scripts/dev/reap_drill_leftovers.py --check    # the same, exit 1 when there is anything
+python3 scripts/dev/reap_drill_leftovers.py --apply    # stop and remove what is listed
+```
+
+It lists a tmux server only when the drill or test run it names is gone, so read the list for
+what it says and not for what it leaves out: a server opened by hand names nobody and is never
+listed. The live service, its console and the default tmux server are never listed either. The
+next test run also ends the servers of a killed one by itself.
 
 ## Drill: does the macOS daemon behave like the Linux one?
 

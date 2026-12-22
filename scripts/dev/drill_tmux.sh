@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Run a command against a private tmux server that cannot outlive it.
+#
+#   scripts/dev/drill_tmux.sh NAME COMMAND [ARGUMENT...]
+#
+# The server is `ra-drill-<this script's pid>-NAME`. COMMAND finds that in $RA_DRILL_SOCKET, with
+# one session, `drill`, already in it:
+#
+#   scripts/dev/drill_tmux.sh limits bash -c 'tmux -L "$RA_DRILL_SOCKET" send-keys -t drill date Enter'
+#
+# When COMMAND ends, fails, or this script is stopped or killed, the server and its socket are
+# removed. Where there is no `setsid` (macOS), an outright kill of the whole process group is the
+# one end that leaves them. What the panes started and detached is not followed.
+#
+# TMUX and REMOTE_AGENTS_SESSION_ID are cleared: started from a managed pane, a drill would
+# otherwise speak for that pane's session on the owner's console.
+# shellcheck disable=SC2329  # the functions run from traps and in the watcher
+set -uo pipefail
+
+name=${1-}
+if [[ $# -lt 2 || ! $name =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then
+  echo "usage: ${0##*/} NAME COMMAND [ARGUMENT...]   (NAME: letters, digits, . _ -)" >&2
+  exit 2
+fi
+shift
+unset TMUX TMUX_PANE REMOTE_AGENTS_SESSION_ID
+
+export RA_DRILL_SOCKET="ra-drill-$$-$name"
+socket_path="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$RA_DRILL_SOCKET"
+command_pid=
+
+remove_server() {
+  tmux -L "$RA_DRILL_SOCKET" kill-server 2>/dev/null
+  rm -f -- "$socket_path"
+}
+
+# The watcher reads until this script is gone, which a SIGKILL cannot prevent: the pipe closes.
+# In a session of its own, a kill of the whole group misses it. It is told the command's pid, and
+# `finished` once there is nothing left to stop.
+watch_script() {
+  local line last=
+  trap '' HUP INT TERM
+  while IFS= read -r line; do last=$line; done
+  [[ $last == finished ]] && return
+  [[ $last =~ ^[1-9][0-9]*$ ]] && kill "$last" 2>/dev/null
+  remove_server
+}
+own_session=$(command -v setsid || true)
+exec 9> >(
+  export socket_path
+  export -f watch_script remove_server
+  exec ${own_session:+"$own_session"} bash -c watch_script >/dev/null 2>&1
+)
+
+finish() {
+  trap '' HUP INT TERM
+  [[ -n $command_pid ]] && kill "$command_pid" 2>/dev/null
+  remove_server
+  echo finished >&9
+}
+trap finish EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+tmux -L "$RA_DRILL_SOCKET" -f /dev/null new-session -d -s drill -x 200 -y 50 9>&- || exit 1
+"$@" <&0 9>&- &
+command_pid=$!
+echo "$command_pid" >&9
+wait "$command_pid"
+status=$?
+command_pid=
+exit "$status"
