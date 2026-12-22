@@ -706,7 +706,6 @@ class SettingsScreens(ScreenActions):
         back_action = {
             "settings": "settings.open",
             "launch": "launch.agents",
-            "resume": "resume.page",
         }[flow]
         choices = tuple(
             (

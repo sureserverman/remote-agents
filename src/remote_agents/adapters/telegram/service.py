@@ -223,11 +223,8 @@ _GUIDED_TEXT_ENTRY = {
 """What each typed step asks. Drawn in the live view: a typed step sends no message of its own,
 because Telegram keeps one reply markup per chat and any other one takes the navigation
 keyboard's place."""
-_SEARCH_ACTIONS = {
-    "projects.search": "projects",
-    "launch.search": "projects",
-    "resume.search": "resume",
-}
+#: The last two are what a search opened before 0.90.0 is stored as.
+_SEARCH_ACTIONS = frozenset({"projects.search", "launch.search", "resume.search"})
 _TEXT_ENTRY_ACTIONS = frozenset(
     {
         "projects.search",
@@ -632,14 +629,14 @@ class PrivateBotBoundary:
         The read itself, and the ranking it applies, are `_reread_catalogue`'s — this is that
         read plus the one thing only a picker-open wants, below.
 
-        Called when a picker **opens** — `launch.open`, `resume.open`, `/launch` — and not on
-        a timer. `self.catalogue` is read by those two screens and by search, so re-reading it
+        Called when the list of projects **opens** — `projects.open`, `/projects` — and not on
+        a timer. `self.catalogue` is read by that screen and by search, so re-reading it
         where it is about to be rendered makes it fresh exactly when that matters, at a moment
         the owner is already waiting for a screen to draw. Before this it was refreshed only by
         `nav.refresh` and by the end of project creation, which left one real gap: a project
         created outside the bot stayed invisible until the owner thought to press Refresh.
 
-        Deliberately not called from `launch.page` or `resume.page`. Paging must not re-read —
+        Deliberately not called from `projects.page`. Paging must not re-read —
         this clears `_project_views` and re-ranks, so a refresh under a thumb would reshuffle
         the list being paged through. Opening is the boundary where a new order is expected.
         """
@@ -650,7 +647,7 @@ class PrivateBotBoundary:
         # the harm; `_close_catalogue_gap` re-reads on a path that is not a picker at all, and
         # would do exactly that harm if it cleared these too. A remembered view is a snapshot
         # of a message already sent, and a row in one that has since left the catalogue is
-        # caught where it is pressed -- `_resume_profiles_reply` checks membership before it
+        # caught where it is pressed -- `project_sessions` checks membership before it
         # offers anything.
         self._project_views.clear()
 
@@ -660,11 +657,10 @@ class PrivateBotBoundary:
         The registry read and development-root walk run on a thread, so refreshing never
         stalls unrelated Telegram interactions or tmux polling.
 
-        The recency ranking is applied **here**, once, rather than in either picker. Launch,
-        Resume and search all render `self.catalogue` -- the two pickers share
-        `_projects_reply` and search filters the same tuple -- so ordering it at the source
-        reaches all three without a ranking call per rendered row, and without either picker
-        knowing that a ranking exists. It is also why a session launched during the run
+        The recency ranking is applied **here**, once, rather than in the picker. The list
+        and its search both render `self.catalogue`, so ordering it at the source reaches both
+        without a ranking call per rendered row, and without the picker knowing that a ranking
+        exists. It is also why a session launched during the run
         changes the next render's order: the usage read happens on the refresh that follows it.
 
         Separated from `refresh_catalogue` so that the two things that want a fresh catalogue
@@ -686,10 +682,10 @@ class PrivateBotBoundary:
         """Re-read the catalogue when a session names a project this snapshot never had.
 
         **The same hole the console's sessions pane had, one surface over.** `self.catalogue`
-        is refreshed when a *picker* opens -- `launch.open`, `resume.open`, `/launch` -- and
+        is refreshed when the *list of projects* opens -- `projects.open`, `/projects` -- and
         the sessions list is not a picker. So a project registered while this service was
         running, whose sessions were launched from the local surface, rendered in Telegram as
-        the raw 24-character opaque id until the owner happened to open Launch. Milder than
+        the raw 24-character opaque id until the owner happened to open Projects. Milder than
         the pane's version, which could never recover at all, and the same defect.
 
         The gap test and the retry bound are `application/session_views`', shared with the
@@ -813,17 +809,11 @@ class PrivateBotBoundary:
             if not projects:
                 await self._ask_again(bot, entry, message, "No projects found. Try another name.")
                 return
-            # The search returns to the flow it was opened from, so a project picked here
-            # resumes a conversation rather than silently starting a fresh session.
             await self._finish_entry(
                 bot,
                 entry,
                 message,
-                _reply_arguments(
-                    self.launch_resume._projects_reply(
-                        projects, view_id="search", flow=_SEARCH_ACTIONS[entry.action]
-                    )
-                ),
+                _reply_arguments(self.launch_resume._projects_reply(projects, view_id="search")),
             )
             return
         if entry.action == "project.name":
@@ -1007,9 +997,6 @@ class PrivateBotBoundary:
             # `project.name` is what the *step* is called; `project.area` is the button that
             # opens it. Abandoning the name returns to the area picker that asked for it.
             return _reply_arguments(await self.launch_resume._project_areas_reply())
-        flow = _SEARCH_ACTIONS.get(entry.action, "projects")
-        if flow == "resume":
-            return _reply_arguments(self.launch_resume._resume_projects_reply())
         return _reply_arguments(self.launch_resume._projects_reply(self.catalogue, view_id="all"))
 
     async def _finish_entry(self, bot, entry: _TextEntry, message, arguments) -> None:
@@ -1482,8 +1469,6 @@ class PrivateBotBoundary:
     async def _reply_for(
         self, action: str, entity_id: str, *, token: str = "", message_id: int = 0
     ) -> dict[str, object]:
-        if action == "resume.open" and self.backend.conversations is None:
-            return _reply_arguments(self._message("Resume is unavailable."))
         if action.startswith("pair."):
             return await self.settings.reply_for(action, entity_id, token, message_id)
         if action == "limits.page":

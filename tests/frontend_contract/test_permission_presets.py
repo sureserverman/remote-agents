@@ -438,7 +438,6 @@ async def test_open_surfaces_refresh_after_another_process_saves(settings, tmp_p
     [
         ("launch.agents", PROJECT.opaque_id),
         ("launch.profile", f"{PROJECT.opaque_id}|codex"),
-        ("resume.page", f"{PROJECT.opaque_id}|codex|1"),
         ("resume.confirm", str(SUMMARY.reference)),
     ],
 )

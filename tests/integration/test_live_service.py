@@ -997,58 +997,31 @@ def _catalogue(count: int) -> tuple[CatalogProject, ...]:
     )
 
 
-def test_resume_picks_a_project_the_same_way_launch_does() -> None:
-    """Resume rendered the whole catalogue as one button per project, unpaged.
-
-    At 94 projects that was 95 keyboard rows against launch's 14, and Telegram refuses a
-    keyboard past 100 buttons, so the screen was a few projects away from not rendering.
-    Both flows now share one renderer; only the action each button carries differs.
-    """
+def test_the_list_of_projects_is_paged() -> None:
+    """One button per project for the whole catalogue once stopped rendering: Telegram refuses
+    a keyboard past 100 buttons."""
     boundary = build_private_bot(7, 11, backend=backend_for(catalogue=_catalogue(94)))
 
-    resume = boundary.launch_resume._resume_projects_reply()
-    launch = boundary.launch_resume._projects_reply(boundary.catalogue, view_id="all")
+    listed = boundary.launch_resume._projects_reply(boundary.catalogue, view_id="all")
 
-    assert len(resume.keyboard) == len(launch.keyboard)
-    assert resume.text.startswith("<b>Resume 1/10</b>")
+    assert listed.text.startswith("<b>Projects 1/10</b>")
     # No Back: the picker is reachable in one press from every screen, so it has no single
     # parent for Back to name, and the bar is the way out.
-    assert [[unpadded(button.text) for button in row] for row in resume.keyboard[-2:]] == [
+    assert [[unpadded(button.text) for button in row] for row in listed.keyboard[-2:]] == [
         ["Next"],
         ["Search"],
     ]
 
 
-def test_a_resume_project_page_stays_inside_the_resume_flow() -> None:
-    """A project chosen after paging or searching must still resume, never launch."""
+def test_a_search_nobody_kept_is_refused_and_the_whole_list_is_not() -> None:
+    """A restart empties the stored views while the buttons that page them survive it."""
     boundary = build_private_bot(7, 11, backend=backend_for(catalogue=_catalogue(30)))
-    boundary.launch_resume._resume_projects_reply()
 
-    second = boundary.launch_resume._project_page_reply("all|2", flow="resume")
-
-    def _action(token: str) -> str | None:
-        boundary.callbacks.bind_pending(11, 1)
-        state = boundary.callbacks.resolve(token, owner_id=7, chat_id=11, message_id=1)
-        return None if state is None else state.action
-
-    assert second.text.startswith("<b>Resume 2/3</b>")
-    assert _action(second.keyboard[0][0].callback_data) == "resume.project"
-    assert _action(second.keyboard[-1][0].callback_data) == "resume.search"
-
-
-def test_the_two_flows_cannot_page_into_each_others_stored_views() -> None:
-    """Projects and resume both store a view called "all"; keying by flow keeps them apart."""
-    boundary = build_private_bot(7, 11, backend=backend_for(catalogue=_catalogue(30)))
-    boundary.launch_resume._projects_reply(_catalogue(30), view_id="search")
-
-    # Resume never stored a "search" view, so paging into one is refused rather than
-    # silently answered with the other flow's results. Only a search is refused: an "all"
-    # view is reconstructible from the catalogue and re-renders instead.
-    assert boundary.launch_resume._project_page_reply("search|2", flow="resume").text == (
+    assert boundary.launch_resume._project_page_reply("search|2").text == (
         "That search is no longer open. Search again."
     )
-    assert boundary.launch_resume._project_page_reply("all|2", flow="resume").text.startswith(
-        "<b>Resume 2/3</b>"
+    assert boundary.launch_resume._project_page_reply("all|2").text.startswith(
+        "<b>Projects 2/3</b>"
     )
 
 

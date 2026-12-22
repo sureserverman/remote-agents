@@ -464,19 +464,6 @@ def test_add_project_on_launch_is_absent_when_no_creator_is_wired() -> None:
     assert "Add Project" not in labels
 
 
-def test_add_project_on_launch_never_appears_in_the_resume_picker() -> None:
-    """Both flows share one renderer, so this is the regression that renderer invites: you
-    cannot resume a conversation in a project that does not exist yet."""
-    boundary = _picker_boundary(creator=_Creator())
-
-    rendered = boundary.launch_resume._projects_reply(
-        boundary.catalogue, view_id="all", flow="resume"
-    )
-
-    labels = {label for row in rendered.keyboard for label in [b.text for b in row]}
-    assert "Add Project" not in labels
-
-
 @pytest.mark.asyncio
 async def test_start_lands_on_sessions_whatever_is_running() -> None:
     """Unconditionally, not "sessions if anything is running, else launch". A landing screen

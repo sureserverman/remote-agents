@@ -639,7 +639,7 @@ async def test_a_project_registered_since_the_service_started_is_named_in_the_se
 ):
     """The console pane's defect, one surface over and milder.
 
-    The bot refreshes its catalogue when a *picker* opens -- `launch.open`, `resume.open`,
+    The bot refreshes its catalogue when a *picker* opens -- `projects.open`, `/projects`,
     `/launch` -- and the sessions list is not a picker. So a project registered while the
     service was running, launched into from the local surface, rendered here as the raw
     24-character opaque id until the owner happened to open Launch.
@@ -710,12 +710,12 @@ async def test_closing_the_catalogue_gap_keeps_a_remembered_project_view() -> No
         ),
     )
     remembered = (CatalogProject("b" * 24, "Searched", "tests", "Registered"),)
-    boundary._project_views["launch:search"] = remembered
+    boundary._project_views["search"] = remembered
     chat = FakeChat()
 
     await boundary.sessions_command(chat.message_update("/sessions"), None)
 
-    assert boundary._project_views.get("launch:search") == remembered
+    assert boundary._project_views.get("search") == remembered
 
 
 @pytest.mark.asyncio

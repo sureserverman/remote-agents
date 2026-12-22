@@ -664,8 +664,9 @@ def test_the_shared_use_case_set_is_read_from_its_modules() -> None:
     # pane toggle says it found and did, now that no question names the direction (DEC-169).
     # 32 -> 31 on 2026-12-22: `resume_flow.resume_capable_profiles` went with the terminal's
     # Resume agent list, its one caller; a project's history asks every agent at once.
-    assert len(names) == 31, (
-        f"the shared use-case modules now define {len(names)} public names, not 31. Adding one "
+    # 31 -> 30 the same day: `resume_flow.resume_capable` went with the phone's.
+    assert len(names) == 30, (
+        f"the shared use-case modules now define {len(names)} public names, not 30. Adding one "
         "is ordinary; this assertion exists so that adding one is *noticed*, because every "
         "name here is a name no adapter may define."
     )

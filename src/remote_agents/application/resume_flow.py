@@ -1,25 +1,9 @@
-"""How much of a conversation catalogue one page shows, and which agents may be offered.
+"""What the resume flow needs before either surface can draw anything, decided once.
 
-Two values the resume flow needs before either surface can draw anything, and both were
-written more than once. The page size used to exist three times — `_RESUME_PAGE_SIZE = 10` in
-the local surface's old resume screen, an unread second copy of the same constant in
-`adapters/tui/app.py`, and a bare positional `10` inside the bot's
-`ConversationCatalogueQuery(page, 10, ...)`. The capability filter existed three times too:
-inside the bot's per-profile condition in `_resume_profiles_reply`, and as the same anonymous
-comprehension in both of the local surface's capability reads.
-
-**Neither of these is a step in the flow, and this module deliberately does not contain one.**
-The flow itself stays where it is: the bot composes its own unavailability reasons and mints
-its own callback tokens, and the local surface keeps its reads inside the navigation guard
-(DEC-024) with `advance_to` called from inside that block. What moves here is only what both
-surfaces were answering separately and had no mechanism keeping in agreement — ARCH-B4's
-shape, an already-decided input in and a value to render out, with no callback into a screen
-and nothing imported from either frontend.
-
-`resume_available` — whether a *conversation* may be reopened — is the third value in this
-flow and it already lives beside `ConversationService` in `application/conversations.py`,
-where it was centralized by BL-004. It stays there: it is a policy question about one record,
-which is the division that entry's docstring already draws.
+How many saved conversations a page of a project's history shows, and which agents a restart
+may reopen. No step of the flow is here: each surface keeps its own screens and its own reads,
+and `resume_available` -- whether one *conversation* may be reopened -- lives beside
+`ConversationService` in `application/conversations.py`, a policy question about one record.
 """
 
 from __future__ import annotations
@@ -36,30 +20,11 @@ from remote_agents.domain.conversations import ProfileResumeCapability
 RESUME_PAGE_SIZE = 10
 
 
-def resume_capable(capability: ProfileResumeCapability) -> bool:
-    """Whether an agent may be offered as somewhere to reopen a saved conversation.
-
-    Both halves are required and the second is the one that is easy to lose:
-    `catalogue_available` says the provider can *list* what it has saved, and
-    `selected_resume_available` says a chosen one can actually be reopened. A provider that
-    answers yes to the first and no to the second is a list of conversations none of which
-    can be resumed, which is worse than an empty list because the owner presses one to find
-    out.
-
-    Truthful per profile, never a version allowlist — DEC-002, which is why this reads flags
-    the provider answered rather than a table of what each agent is believed to support. This
-    is the predicate only; the bot's unavailability wording composes `reason` around it and
-    stays the bot's, because nothing on the local surface renders a refused agent at all.
-    """
-    return capability.catalogue_available and capability.selected_resume_available
-
-
 def restart_resumable(capability: ProfileResumeCapability) -> bool:
     """Whether the restart resume may reopen this agent's sessions after a lost server.
 
-    Only the second half of `resume_capable`: the pass reopens the session's own marked
-    conversation, so it needs no list to choose from. Every agent here answers the two halves
-    alike today; the question is still the narrower one.
+    Not whether the agent can *list* what it saved (`catalogue_available`): the pass reopens
+    the session's own marked conversation, so it needs no list to choose from.
     """
     return capability.selected_resume_available
 

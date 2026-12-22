@@ -67,7 +67,7 @@ class ConversationSummary:
     for length and printability and never for content, so it can carry a filesystem path
     the owner typed. Neither surface filters it: the terminal renders as much as fits
     (`adapters/tui/rows.py` `history_contents`) and Telegram a 48-character prefix
-    (`adapters/telegram/service.py` `_resume_button_text`) -- shorter, but not screened.
+    (`adapters/telegram/launch_resume.py` `_history_button_text`) -- shorter, but not screened.
     Filtering was considered and declined -- "path-shaped" has no clean definition, and a
     picker row redacted into ambiguity is worse at the one job the list has (BL-007).
     """

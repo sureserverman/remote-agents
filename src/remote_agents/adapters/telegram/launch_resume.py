@@ -6,7 +6,6 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
 from html import escape
 
 from remote_agents.adapters.telegram.callbacks import permission_entity, split_permission_entity
@@ -16,7 +15,7 @@ from remote_agents.adapters.telegram.screen import ScreenActions
 from remote_agents.adapters.telegram.screen import reply_arguments as _reply_arguments
 from remote_agents.adapters.telegram.trust_notifications import TrustNotifier, render_trust_question
 from remote_agents.application.commands import LaunchCommand, ResumeCommand
-from remote_agents.application.conversations import ConversationCatalogueQuery, resume_available
+from remote_agents.application.conversations import resume_available
 from remote_agents.application.errors import ProjectCreationError
 from remote_agents.application.permission_presets import PERMISSION_TITLE, permission_label
 from remote_agents.application.profiles import ProfileAvailability
@@ -36,7 +35,6 @@ from remote_agents.application.project_sessions import (
 from remote_agents.application.resume_flow import (
     RESUME_PAGE_SIZE,
     RESUME_PANE_UNAVAILABLE_MESSAGE,
-    resume_capable,
 )
 from remote_agents.application.session_actions import state_word
 from remote_agents.application.session_folders import (
@@ -61,48 +59,35 @@ _LOG = logging.getLogger(__name__)
 _DESCRIPTION_LENGTH = 48
 
 
-@dataclass(frozen=True, slots=True)
-class _ProjectPicker:
-    """The callbacks and wording one project list needs, so both flows share a renderer.
-
-    Launch and resume both begin by choosing a project from the same catalogue, and only
-    the action each button carries differs. Resume had its own renderer that emitted one
-    button per project for the whole catalogue with no paging and no search: 95 rows
-    against launch's 14 on this host, and Telegram refuses a keyboard past 100 buttons, so
-    it would have stopped rendering entirely a few projects later.
-    """
-
-    select: str
-    page: str
-    search: str
-    title: str
-    instruction: str
-    creates_projects: bool = False
-    """Whether this flow may offer Add Project beside Search.
-
-    Launch only. You cannot resume a prior conversation in a project that does not exist
-    yet, so offering it there would be a route to a guaranteed dead end -- and since both
-    flows share one renderer, that is exactly the regression sharing invites.
-    """
+#: Names a button drawn before 0.90.0 still sends: a stored token outlives the release that drew
+#: it (DEC-011). Launch's and Resume's own lists are the one list of projects now, and the steps
+#: between a project and its saved conversations are the project's screen.
+_RETIRED_LISTS = frozenset(
+    {"launch.open", "launch.page", "resume.open", "resume.projects", "resume.select"}
+)
+_RETIRED_STEPS = frozenset(
+    {
+        "launch.project",
+        "resume.project",
+        "resume.profile",
+        "resume.page",
+        "resume.permissions",
+        "resume.permissions.set",
+    }
+)
 
 
-_PROJECT_PICKERS = {
-    "projects": _ProjectPicker(
-        select="projects.show",
-        page="projects.page",
-        search="projects.search",
-        title="Projects",
-        instruction="Select a project.",
-        creates_projects=True,
-    ),
-    "resume": _ProjectPicker(
-        select="resume.project",
-        page="resume.projects",
-        search="resume.search",
-        title="Resume",
-        instruction="Select the project for the prior conversation.",
-    ),
-}
+def _as_drawn_now(action: str, entity_id: str) -> tuple[str, str]:
+    """The action and entity a retired button means today; any other passes through."""
+    if action in _RETIRED_LISTS and entity_id.startswith("all|"):
+        return "projects.page", entity_id
+    if action in _RETIRED_STEPS:
+        try:
+            entity, _ = split_permission_entity(entity_id)
+        except ValueError:
+            return "projects.open", "projects"
+        return "projects.show", entity.partition("|")[0]
+    return ("projects.open", "projects") if action in _RETIRED_LISTS else (action, entity_id)
 
 
 @dataclass(slots=True)
@@ -121,36 +106,6 @@ def _split_launch(value: str) -> tuple[str, str]:
     if not separator:
         raise ValueError("launch callback is invalid")
     return project_id, profile_id
-
-
-def _split_resume_page(value: str) -> tuple[str, str, int] | None:
-    project_id, separator, remainder = value.partition("|")
-    profile_id, separator2, page_value = remainder.partition("|")
-    if not separator or not separator2:
-        return None
-    try:
-        page = int(page_value)
-    except ValueError:
-        return None
-    return (project_id, profile_id, page) if page > 0 else None
-
-
-def _resume_button_text(description: str | None, updated_at: datetime) -> str:
-    """Keep a resume title useful without overflowing the compact keyboard.
-
-    "Owner-approved" was the old wording here and it implied a vetting step that does not
-    exist: this is the owner's own last instruction to the agent, read back out of the
-    provider's transcript and truncated to fit a button (BL-007). See
-    `domain/conversations.py` `ConversationSummary` for what is and is not screened.
-
-    The obvious word for that text is one `tests/architecture/check_telegram_actions.py`
-    forbids anywhere in this package, comments included, because its presence here would
-    otherwise mean this adapter had grown a way to *send* one. The check is a plain substring
-    scan and cannot tell prose from a call, which is the right trade for a guard on the
-    control surface -- so the wording works around it rather than the guard being narrowed.
-    """
-    prefix = description[:48].rstrip() if description else "Resumable"
-    return f"{prefix} · {updated_at:%Y-%m-%d %H:%M UTC}"
 
 
 def _history_button_text(row: HistoryRow) -> str:
@@ -655,26 +610,19 @@ class LaunchResumeScreens(ScreenActions):
         *,
         view_id: str,
         page: int = 1,
-        flow: str = "projects",
     ) -> RenderedMessage:
-        """Render one page of the project catalogue for whichever flow asked for it.
-
-        The stored view is keyed by flow as well as view id, so a search inside Resume
-        cannot be paged into by Launch and vice versa.
-        """
-        picker = _PROJECT_PICKERS[flow]
-        self._project_views[f"{flow}:{view_id}"] = projects
+        """Render one page of the project catalogue, or of a search in it."""
+        self._project_views[view_id] = projects
         try:
             rendered = paginate_catalogue(projects, page, self.project_page_size)
         except ValueError:
             return self._message("That project list is no longer open. Open Projects again.")
-        if flow == "projects":
-            self._project_place.view_id, self._project_place.page = view_id, rendered.page
+        self._project_place.view_id, self._project_place.page = view_id, rendered.page
         buttons = [
             (
                 Button(
                     project.name,
-                    self._callback(picker.select, project.opaque_id),
+                    self._callback("projects.show", project.opaque_id),
                 ),
             )
             for project in rendered.projects
@@ -682,19 +630,21 @@ class LaunchResumeScreens(ScreenActions):
         navigation = []
         if rendered.page > 1:
             navigation.append(
-                Button("Previous", self._callback(picker.page, f"{view_id}|{rendered.page - 1}"))
+                Button(
+                    "Previous", self._callback("projects.page", f"{view_id}|{rendered.page - 1}")
+                )
             )
         if rendered.page < rendered.page_count:
             navigation.append(
-                Button("Next", self._callback(picker.page, f"{view_id}|{rendered.page + 1}"))
+                Button("Next", self._callback("projects.page", f"{view_id}|{rendered.page + 1}"))
             )
         if navigation:
             buttons.append(tuple(navigation))
         # Beside Search, because they answer the same moment: the project you wanted is not
         # on this screen. Add Project used to live on Home, one level up from the only screen
         # that can tell you it is missing.
-        finders = [Button("Search", self._callback(picker.search, "search"))]
-        if picker.creates_projects and self.backend.projects is not None:
+        finders = [Button("Search", self._callback("projects.search", "search"))]
+        if self.backend.projects is not None:
             finders.append(Button("Add Project", self._callback("project.open", "areas")))
         buttons.append(tuple(finders))
         # No `back`. This screen had exactly one parent when Home was the only way to reach
@@ -704,13 +654,13 @@ class LaunchResumeScreens(ScreenActions):
         # and a screen reachable from everywhere has none. The bar is the way out.
         read = self.backend.registry_error
         problem = registry_problem(read() if read is not None else None)
-        instruction = escape(problem) if problem and not rendered.projects else picker.instruction
+        instruction = escape(problem) if problem and not rendered.projects else "Select a project."
         return self._message(
-            f"<b>{picker.title} {rendered.page}/{rendered.page_count}</b>\n{instruction}",
+            f"<b>Projects {rendered.page}/{rendered.page_count}</b>\n{instruction}",
             tuple(buttons),
         )
 
-    def _project_page_reply(self, entity_id: str, flow: str = "projects") -> RenderedMessage:
+    def _project_page_reply(self, entity_id: str) -> RenderedMessage:
         view_id, separator, page_value = entity_id.partition("|")
         if not separator or view_id not in {"all", "search"}:
             return self._message("That project list is no longer open. Open Projects again.")
@@ -718,7 +668,7 @@ class LaunchResumeScreens(ScreenActions):
             page = int(page_value)
         except ValueError:
             return self._message("That project list is no longer open. Open Projects again.")
-        projects = self._project_views.get(f"{flow}:{view_id}")
+        projects = self._project_views.get(view_id)
         if projects is None and view_id == "all":
             # The stored view is process-local, so a restart empties it while the button that
             # reads it now survives. "all" is reconstructible -- it is the current catalogue --
@@ -727,7 +677,7 @@ class LaunchResumeScreens(ScreenActions):
             projects = self.get_catalogue()
         if projects is None:
             return self._message("That search is no longer open. Search again.")
-        return self._projects_reply(projects, view_id=view_id, page=page, flow=flow)
+        return self._projects_reply(projects, view_id=view_id, page=page)
 
     async def _project_sessions_reply(
         self, project_id: str, mark: str | None = None, *, older: bool = True
@@ -789,160 +739,6 @@ class LaunchResumeScreens(ScreenActions):
             lines.append(history.footnote)
         return self._message("\n".join(lines), tuple(rows), back=back)
 
-    def _resume_projects_reply(self) -> RenderedMessage:
-        return self._projects_reply(self.get_catalogue(), view_id="all", flow="resume")
-
-    async def _resume_profiles_reply(self, project_id: str) -> RenderedMessage:
-        if not any(project.opaque_id == project_id for project in self.get_catalogue()):
-            return self._message(PROJECT_UNAVAILABLE)
-        if self.backend.conversations is None:
-            return self._message("Resume is unavailable.")
-        capabilities = {
-            str(item.profile_id): item for item in await self.backend.conversations.capabilities()
-        }
-        buttons = []
-        unavailable = []
-        for profile in self.profiles:
-            capability = capabilities.get(profile.profile_id)
-            # `profile.available` and the `None` capability stay the bot's own: the local
-            # surface renders no row at all for an agent it cannot offer, so it never asks
-            # either question. `resume_capable` is the part both surfaces were answering
-            # separately, and the `reason` composed in the `else` below is what the bot does
-            # with the answer rather than part of it.
-            if profile.available and capability is not None and resume_capable(capability):
-                buttons.append(
-                    Button(
-                        self._provider_name(profile.profile_id),
-                        self._callback("resume.profile", f"{project_id}|{profile.profile_id}|1"),
-                    )
-                )
-            else:
-                # `any_reason` is the blocking reason when there is one and the probe note
-                # otherwise -- this branch is reached with `available` true whenever the
-                # catalogue is not resume-capable, and it has always shown the note there.
-                reason = profile.any_reason or (
-                    capability.reason if capability is not None else "catalogue_unavailable"
-                )
-                unavailable.append(f"{self._provider_name(profile.profile_id)} ({reason})")
-        text = "<b>Select a resumable agent</b>"
-        if unavailable:
-            text += "\nUnavailable: " + escape(", ".join(unavailable))
-        return self._message(
-            text,
-            _button_rows(tuple(buttons))
-            + ((Button("Back", self._callback("resume.open", "projects")),),),
-        )
-
-    async def _resume_catalogue_reply(self, entity_id: str) -> RenderedMessage:
-        try:
-            entity, permissions = split_permission_entity(entity_id)
-        except ValueError:
-            return self._message("That permission choice is no longer available.")
-        parsed = _split_resume_page(entity)
-        if parsed is None or self.backend.conversations is None:
-            return self._message("That conversation list is no longer open.")
-        project_id, profile_id, page = parsed
-        settings = self.backend.permission_presets
-        if permissions is not None and (
-            settings is None or permissions not in settings.profiles.get(ProfileId(profile_id), ())
-        ):
-            return self._message("Launch permissions are unavailable for this agent.")
-        if not any(project.opaque_id == project_id for project in self.get_catalogue()):
-            return self._message(PROJECT_UNAVAILABLE)
-        try:
-            result = await self.backend.conversations.catalogue(
-                ConversationCatalogueQuery(
-                    page, RESUME_PAGE_SIZE, ProfileId(profile_id), ProjectId(project_id)
-                )
-            )
-        except ValueError:
-            return self._message("That conversation list is no longer open.")
-        if result.unavailable_reason is not None:
-            return self._message(f"Resume is unavailable ({escape(result.unavailable_reason)}).")
-        buttons = tuple(
-            (
-                Button(
-                    _resume_button_text(summary.description, summary.updated_at),
-                    # The act, not a step toward it. Launch stopped asking for a review when
-                    # choosing the agent became the act; choosing a *named conversation* is a
-                    # more specific choice than choosing an agent, so resume was charging an
-                    # extra press for less ambiguity.
-                    #
-                    # An earlier version of this comment claimed DEC-008 made the single
-                    # press safe. It does not, and the error mattered: DEC-008 is about
-                    # *repeats* — `claim_mutation` admits one caller per token, which makes
-                    # the **second** press safe and says nothing about the first, unintended
-                    # one. What the first press costs here is not what it costs on launch:
-                    # `SessionService._resume_locked` binds a conversation to the session it
-                    # creates. Migration 8 is what stops that being *permanent* — the unique
-                    # index is partial on `state <> 'ended'`, so the conversation binds again
-                    # once its session has ended. An unwanted resume therefore costs a
-                    # session to stop, not a conversation forever.
-                    self._callback(
-                        "resume.confirm",
-                        permission_entity(str(summary.reference), permissions),
-                        mutation=True,
-                    ),
-                ),
-            )
-            for summary in result.conversations
-            if resume_available(summary)
-        )
-        navigation = []
-        if result.page > 1:
-            navigation.append(
-                Button(
-                    "Previous",
-                    self._callback(
-                        "resume.page",
-                        permission_entity(
-                            f"{project_id}|{profile_id}|{result.page - 1}", permissions
-                        ),
-                    ),
-                )
-            )
-        if result.page < result.page_count:
-            navigation.append(
-                Button(
-                    "Next",
-                    self._callback(
-                        "resume.page",
-                        permission_entity(
-                            f"{project_id}|{profile_id}|{result.page + 1}", permissions
-                        ),
-                    ),
-                )
-            )
-        # Back belongs in the navigation rows `_message` appends, like every other screen,
-        # rather than as a body button — and the empty case needs it most, since it used to
-        # offer nothing but a row restating that there was nothing.
-        back = self._callback("resume.project", project_id)
-        if not buttons:
-            return self._message(
-                "<b>Prior conversations</b>\nThis agent has no resumable conversation "
-                "for this project.",
-                back=back,
-            )
-        rows = list(buttons)
-        settings = self.backend.permission_presets
-        if settings is not None and ProfileId(profile_id) in settings.profiles:
-            rows.append(
-                (
-                    Button(
-                        f"{PERMISSION_TITLE}: {permission_label(permissions)}",
-                        self._callback("resume.permissions", entity_id),
-                    ),
-                )
-            )
-        if navigation:
-            rows.append(tuple(navigation))
-        return self._message(
-            f"<b>Prior conversations {result.page}/{result.page_count}</b>\n"
-            "Select a resumable conversation.",
-            tuple(rows),
-            back=back,
-        )
-
     async def _resolve_resume(self, reference_value: str):
         if self.backend.conversations is None:
             return None
@@ -978,9 +774,7 @@ class LaunchResumeScreens(ScreenActions):
                 # Sub-plan 1 made that claim durable rather than process-local. It says
                 # nothing about the first, unintended press; what makes that acceptable here
                 # is specific to launch, namely that an unwanted launch creates a disposable
-                # session and costs a stop. The resume path thirty lines below carries the
-                # same correction, because assuming DEC-008 covered the first press is exactly
-                # the error that let a one-press resume ship and become a gate escalation.
+                # session and costs a stop.
                 self._callback(
                     "launch.profile",
                     permission_entity(
@@ -1039,14 +833,15 @@ class LaunchResumeScreens(ScreenActions):
         if action == "project.open":
             return _reply_arguments(await self._project_areas_reply())
 
-        if action in {"projects.open", "launch.open"}:
+        action, entity_id = _as_drawn_now(action, entity_id)
+        if action == "projects.open":
             await self.refresh_catalogue()
             return _reply_arguments(self._projects_reply(self.get_catalogue(), view_id="all"))
 
-        if action in {"projects.page", "launch.page"}:
+        if action == "projects.page":
             return _reply_arguments(self._project_page_reply(entity_id))
 
-        if action in {"projects.show", "launch.project"}:
+        if action == "projects.show":
             return _reply_arguments(await self._project_sessions_reply(entity_id))
 
         if action in {"projects.older", "projects.newer"}:
@@ -1060,21 +855,17 @@ class LaunchResumeScreens(ScreenActions):
         if action == "launch.agents":
             return _reply_arguments(await self._profiles_reply(entity_id))
 
-        if action in {"launch.permissions", "resume.permissions"}:
-            return _reply_arguments(await self.permission_question(action.split(".")[0], entity_id))
+        if action == "launch.permissions":
+            return _reply_arguments(await self.permission_question("launch", entity_id))
 
-        if action in {"launch.permissions.set", "resume.permissions.set"}:
+        if action == "launch.permissions.set":
             try:
                 split_permission_entity(entity_id)
             except ValueError:
                 return _reply_arguments(
                     self._message("That permission choice is no longer available.")
                 )
-            return _reply_arguments(
-                await self._profiles_reply(entity_id)
-                if action.startswith("launch.")
-                else await self._resume_catalogue_reply(entity_id)
-            )
+            return _reply_arguments(await self._profiles_reply(entity_id))
 
         if action == "launch.profile":
             return await self._launch_reply(entity_id, token, message_id)
@@ -1084,31 +875,5 @@ class LaunchResumeScreens(ScreenActions):
             return await self._launch_reply(
                 entity_id, token, message_id, mode="worktree" if mode == "w" else "regular"
             )
-
-        if action == "resume.select":
-            # Retired with the review screen, and kept rather than dropped for the reason
-            # `nav.refresh` is kept: tokens live in SQLite and are valid for their message
-            # rather than for a clock (DEC-011), so a conversation list drawn before this
-            # deploy still has rows carrying it. Answering with what changed beats the
-            # generic "no longer available", which reads as though the conversation went.
-            return _reply_arguments(
-                self._message(
-                    "Resuming no longer has a review step — choosing a conversation starts "
-                    "it. Open Resume and choose it again."
-                )
-            )
-
-        if action == "resume.open":
-            await self.refresh_catalogue()
-            return _reply_arguments(self._resume_projects_reply())
-
-        if action == "resume.projects":
-            return _reply_arguments(self._project_page_reply(entity_id, flow="resume"))
-
-        if action == "resume.project":
-            return _reply_arguments(await self._resume_profiles_reply(entity_id))
-
-        if action in {"resume.profile", "resume.page"}:
-            return _reply_arguments(await self._resume_catalogue_reply(entity_id))
 
         return _reply_arguments(self._message("That action is no longer available."))
