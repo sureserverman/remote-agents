@@ -129,6 +129,7 @@ class ProjectSessionsScreen(ChoiceScreen):
         try:
             view = await project_sessions(self.services.backend, self.project.opaque_id)
             await self.tui.refresh_rollover_marks(view.sessions)
+            await self.tui.refresh_waiting(view.sessions)
         except ProjectUnavailable:
             if self._is_current(number):
                 self.view = None

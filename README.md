@@ -520,7 +520,8 @@ finished turn, which is what lets the prompt relay queue a message for a busy Gr
 cancelled turn, and a permission prompt that waits for you. They carry no closing sentence, no
 command and no limits: the prompt, the answer and the transcript path never leave the hook. One
 exception waits for a usage limit, which nobody has seen Grok reach: such a stop leaves the error's
-sentence about the limit and a screen with every other word blanked, in
+sentences about the limit, and a screen that keeps those, Grok's own key hints and the model's name
+and blanks every other word, in
 `~/.local/state/remote-agents/activity/limit-evidence/`, for a developer to read. Run
 the install command again after upgrading to 0.91.0, which added the permission prompt.
 
@@ -655,7 +656,7 @@ which both begin by choosing a project. The sessions and feed panes offer neithe
 | F1 | Open Help. Escape returns to the previous view. |
 | F2 | Open Settings in the left pane. |
 | F3 | Hide or show the three right panes. |
-| F4 | Show sessions waiting for your answer. Each row gives a current reason. Enter opens that session. In every session list, here and on the bot, such a session reads *waiting for input* in place of *running*, as the list last read its pane. |
+| F4 | Show sessions waiting for your answer. Each row gives a current reason. Enter opens that session. In the other session lists, here and on the bot, such a session reads *waiting for input*. A list follows an answer within about a minute, the bot’s open Sessions page within seconds. |
 | F5 | Refresh the current screen. From an agent, refresh the console session list and keep typing in the agent. Use it to check an external change before the next automatic update. |
 | F6 | Open a fresh session in the displayed agent’s exact working folder, with the same project, profile and effective permissions. It acts on one press; the result names the source and folder. The original closes gracefully once the replacement has a verified empty prompt. Enter your execution command yourself. |
 | F7 | Open Add Project. |

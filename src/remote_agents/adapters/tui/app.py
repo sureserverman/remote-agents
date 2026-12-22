@@ -604,7 +604,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         #: rows themselves stay pure functions of what they are handed (DEC-091).
         self._rollover_marks: dict[str, RolloverMark] = {}
         #: The listed sessions whose pane asks the owner something, as the last read saw them.
-        self._waiting: frozenset[str] = frozenset()
+        self._waiting: dict[str, str] = {}
         #: Each listed session's `agent said:` line, re-read with the rollover marks -- one
         #: feed read per listing (BL-122) -- and drawn where a row has room for a second line.
         self._agent_said: dict[str, str] = {}
@@ -2886,18 +2886,25 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         """The session's `agent said:` line, as the last listing read it, or None."""
         return self._agent_said.get(str(session_id))
 
+    async def refresh_waiting(self, records: Iterable[SessionRecord]) -> None:
+        """Read again what each running session's pane asks. A list's own read and no other: it
+        captures the panes, so the context tick's `read_sessions` leaves it alone."""
+        self._waiting = await waiting_sessions(self._services.backend.waiting_reason, records)
+
+    def waiting_reason_for(self, session_id: object) -> str | None:
+        """What a running session's pane asked at the last list read, or None."""
+        return self._waiting.get(str(session_id))
+
     async def refresh_rollover_marks(self, records: Iterable[SessionRecord]) -> None:
         """Re-read the listed sessions' rollovers through `Backend.rollovers` (DEC-046).
 
         Total like the context read: a rollover read that fails costs the notes, never the
         list. Rebuilt rather than updated, so a rollover that ended stops being drawn. The
         agents' last words are re-read here too, in one read for the same records, so every
-        list read refreshes both and nothing else has to remember to. So is whether each
-        pane asks something, which nothing in the store says.
+        list read refreshes both and nothing else has to remember to.
         """
         backend = self._services.backend
         records = tuple(records)
-        self._waiting = await waiting_sessions(backend.waiting_reason, records)
         try:
             self._agent_said = await agent_said(
                 backend.last_words, [str(record.session_id) for record in records]
@@ -3003,6 +3010,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         # and while naming touches only `display.project_slug` and no id, handing it the
         # exact tuple it saw before this task removes the question entirely.
         await self.refresh_rollover_marks(records)
+        await self.refresh_waiting(records)
         return await self._with_names(records)
 
     async def raw_sessions(self) -> tuple[SessionRecord, ...]:

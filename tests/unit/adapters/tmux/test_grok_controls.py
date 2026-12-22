@@ -335,6 +335,19 @@ def test_the_exit_notice_quoted_on_the_screen_is_not_the_notice() -> None:
         assert classify(screen, profile_composers()[_GROK]) is PaneState.IDLE
 
 
+@pytest.mark.parametrize("hint", ["Ctrl+d:press again to quit", "Ctrl+c:cancel"])
+def test_a_hint_in_a_card_a_thought_or_the_box_is_not_grok_s_hint_row(hint: str) -> None:
+    """Those rows start two columns in as well, behind a `┃` or the box's own `│`."""
+    descriptor = profile_composers()[_GROK]
+    idle = _capture("signed_in_idle_100.txt")
+    thought = _quoting(idle, "").replace("     \n", f"  ┃  │ echo {hint}\n", 1)
+    typed, count = re.subn(r"│ ❯ {40}", f"│ ❯ why {hint}".ljust(43), idle)
+    assert hint in thought and count == 1
+
+    assert classify(thought, descriptor) is PaneState.IDLE
+    assert classify(typed, descriptor) is PaneState.COMPOSING
+
+
 def test_a_wide_pane_s_own_exit_notice_is_the_notice() -> None:
     wide = "wide_exit_confirm_183.txt"
     pane = _pane("wide_idle_183.txt", wide, wide)

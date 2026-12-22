@@ -6,18 +6,21 @@ so it holds for every agent and ends with the question.
 
 from __future__ import annotations
 
+import asyncio
 import html
 import re
-from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for
+from fake_telegram import FakeChat
 from surfaces import surface_pairs
 from textual.widgets import OptionList
 
-from remote_agents.adapters.telegram.service import PrivateBotBoundary, build_private_bot
+from remote_agents.adapters.telegram.service import build_private_bot
+from remote_agents.application import session_views
 from remote_agents.application.profiles import ProfileAvailability
+from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.session_views import waiting_sessions
 from remote_agents.domain.models import (
     ProfileId,
@@ -143,22 +146,72 @@ async def test_only_a_running_session_s_pane_is_read(surface: str, draw) -> None
     assert "preserved" in row and pane.reads == 0, surface
 
 
-async def test_a_read_that_fails_costs_the_word_and_never_the_list() -> None:
-    first, second = _record(), _record()
+async def test_a_read_that_fails_or_hangs_costs_the_word_and_never_the_list(monkeypatch) -> None:
+    monkeypatch.setattr(session_views, "WAITING_READ_SECONDS", 0.05)
+    failing, hanging, asking = _record(), _record(), _record()
 
     async def read(session_id: SessionId) -> str | None:
-        if session_id == first.session_id:
+        if session_id == failing.session_id:
             raise RuntimeError("tmux went away")
+        if session_id == hanging.session_id:
+            await asyncio.sleep(30)
         return "Approval requested"
 
-    assert await waiting_sessions(read, (first, second)) == {str(second.session_id)}
-    assert await waiting_sessions(None, (first, second)) == frozenset()
+    assert await waiting_sessions(read, (failing, hanging, asking)) == {
+        str(asking.session_id): "Approval requested"
+    }
+    assert await waiting_sessions(None, (asking,)) == {}
 
 
-def test_an_open_bot_page_is_drawn_again_when_a_question_comes_or_goes() -> None:
-    record = _record()
-    asked = frozenset({str(record.session_id)})
+async def test_the_open_bot_page_drops_the_word_with_no_change_in_the_store() -> None:
+    """An answer in the pane writes nothing, so the page is asked again on a clock while it says
+    that a session waits -- also when a press drew it."""
+    record, pane, chat = _record(), _Pane("Approval requested"), FakeChat()
+    boundary = build_private_bot(
+        7,
+        11,
+        backend=backend_for(sessions=_Sessions(record), waiting_reason=pane.waiting_reason),
+    )
+    boundary.attach_bot(chat.bot)
+    pane.question = None
+    await boundary.sessions_command(chat.message_update("/sessions"), None)
+    assert await boundary.redraw_sessions_if_open(chat.bot) is True  # leaves a key with no word
+    pane.question = "Approval requested"
+    await boundary.sessions_command(chat.message_update("/sessions"), None)
+    assert boundary._session_list_state.waiting == {str(record.session_id)}
 
-    quiet = PrivateBotBoundary._page_key((record,), 1, frozenset())
-    assert PrivateBotBoundary._page_key((record,), 1, asked) != quiet
-    assert PrivateBotBoundary._page_key((replace(record),), 1, frozenset()) == quiet
+    reads = pane.reads
+    boundary._redraw_allowed_at = 0.0
+    await boundary.redraw_while_waiting()
+    assert pane.reads == reads + 1 and boundary._session_list_state.waiting
+
+    pane.question = None
+    boundary._redraw_allowed_at = 0.0
+    await boundary.redraw_while_waiting()
+    assert boundary._session_list_state.waiting == frozenset()
+    reads = pane.reads
+    await boundary.redraw_while_waiting()
+    assert pane.reads == reads, "a page that says nothing waits is left alone"
+
+
+async def test_the_bot_s_project_page_says_which_session_waits() -> None:
+    record, pane = _record(), _Pane("Approval requested")
+    project = CatalogProject("editor", "Editor", "tools", "Registered")
+    boundary = build_private_bot(
+        7,
+        11,
+        backend=backend_for(
+            sessions=_Sessions(record),
+            catalogue=(project,),
+            refresh_catalogue=lambda: (project,),
+            waiting_reason=pane.waiting_reason,
+        ),
+    )
+
+    async def labels() -> list[str]:
+        page = await boundary.launch_resume._project_sessions_reply("editor")
+        return [button.text for row in page.keyboard for button in row]
+
+    assert any("#1" in label and label.endswith(WAITS) for label in await labels())
+    pane.question = None
+    assert not any(WAITS in label for label in await labels())

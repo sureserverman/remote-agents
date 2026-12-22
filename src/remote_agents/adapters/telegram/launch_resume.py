@@ -46,6 +46,7 @@ from remote_agents.application.session_views import (
     selectable_area,
     session_identity,
     state_emoji,
+    waiting_sessions,
     with_project_names,
 )
 from remote_agents.domain.conversations import ConversationReference
@@ -723,12 +724,15 @@ class LaunchResumeScreens(ScreenActions):
             return self._message("That page of sessions is no longer open.", back=back)
         shown = history.rows[start : start + RESUME_PAGE_SIZE]
         buttons = []
+        waiting = await waiting_sessions(self.backend.waiting_reason, view.sessions)
         for record in view.sessions:
+            asks = str(record.session_id) in waiting
+            word = f" · {state_word(record.state, None, waiting=True)}" if asks else ""
             glyph = self.glyphs.get(str(record.profile_id), "")
             buttons.append(
                 Button(
                     f"{state_emoji(record.state)} {glyph + ' ' if glyph else ''}"
-                    f"#{record.display.sequence} {session_identity(record)}",
+                    f"#{record.display.sequence} {session_identity(record)}{word}",
                     self._callback("session.detail", str(record.session_id)),
                 )
             )

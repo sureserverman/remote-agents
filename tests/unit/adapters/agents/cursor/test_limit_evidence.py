@@ -13,6 +13,7 @@ import stat
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
+from time import monotonic
 from types import SimpleNamespace
 
 import pytest
@@ -21,7 +22,7 @@ from owner_channels import channels_over
 
 from remote_agents.adapters.agents.activity_spool import spool_agent_event
 from remote_agents.adapters.agents.cursor.grok_hooks import HOOK_LICENCE
-from remote_agents.adapters.agents.cursor.limit_evidence import limit_screen
+from remote_agents.adapters.agents.cursor.limit_evidence import limit_payload, limit_screen
 from remote_agents.adapters.agents.evidence_files import (
     EVIDENCE_DIRECTORY,
     FileEvidence,
@@ -189,6 +190,12 @@ def test_evidence_that_cannot_be_kept_costs_the_hook_nothing(tmp_path: Path, mon
         ("Usage limit reached in cwd:/home/someone/billing", "someone"),
         ("Usage limit reached, see file:///home/someone/billing/a.py", "someone"),
         ("Usage limit reached in /home/someone/My Client/billing", "Client"),
+        ("Usage limit reached in /home/someone/Acme Client Work/billing", "Work"),
+        ("Usage limit reached in /home/someone/Client Alpha", "Alpha"),
+        ("Usage limit reached in ./clients/acme", "acme"),
+        ("Usage limit reached in ../acme/billing", "acme"),
+        ("Usage limit reached in clients/acme", "acme"),
+        ("Usage limit reached in ~someone/acme", "acme"),
         ("Here is the refactored billing module. Usage limit reached.", "refactored"),
         ("I moved the invoices table.\nUsage limit reached.", "invoices"),
     ],
@@ -202,6 +209,44 @@ def test_only_the_sentence_of_a_limit_is_kept(tmp_path: Path, text: str, private
     document = kept.read_text(encoding="utf-8")
     assert "Usage limit reached" in document
     assert private not in document
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Usage limit reached: 100 requests/day, see https://grok.com/limits.",
+        "Rate limit exceeded at 5.5 tokens/min.",
+    ],
+)
+def test_a_rate_and_a_web_address_are_not_paths(tmp_path: Path, sentence: str) -> None:
+    _report(tmp_path, _payload(lastAssistantMessage=sentence))
+
+    (kept,) = _kept(tmp_path)
+    assert sentence in kept.read_text(encoding="utf-8")
+
+
+def test_a_path_ends_with_its_sentence(tmp_path: Path) -> None:
+    _report(tmp_path, _payload(lastAssistantMessage="Limit hit in /srv/a.b/My X. Resets at 5pm."))
+
+    (kept,) = _kept(tmp_path)
+    assert "Limit hit in <path>. Resets at 5pm." in kept.read_text(encoding="utf-8")
+
+
+def test_a_long_hostile_text_is_cut_quickly(tmp_path: Path) -> None:
+    """The hook runs inside the agent's own turn."""
+    started = monotonic()
+    for text in ("a" * 30_000, "a/" * 15_000, "/a " * 10_000, "a.b-" * 7_500, "~" * 30_000):
+        limit_payload(
+            {"hook_event_name": "StopFailure", "error": "rate_limit", "errorDetails": text}
+        )
+
+    assert monotonic() - started < 3
+
+
+def test_a_thought_or_a_command_about_limits_keeps_no_word() -> None:
+    kept = limit_screen("  ┃  the client's usage limit\n     You've hit your usage limit.\n" + _BOX)
+
+    assert "client" not in kept and "You've hit your usage limit." in kept
 
 
 # --- the screen beside it ------------------------------------------------------------------

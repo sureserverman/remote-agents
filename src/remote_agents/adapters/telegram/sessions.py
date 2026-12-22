@@ -363,6 +363,8 @@ def read_time() -> datetime:
 @dataclass
 class SessionListState:
     page: int = 1
+    waiting: frozenset[str] | None = frozenset()
+    """The sessions the page on screen says wait for input; None while that is not known."""
 
 
 @dataclass(kw_only=True)
@@ -394,7 +396,7 @@ class SessionScreens(ScreenActions):
         notice: str | None = None,
         mark: bool = True,
         records: tuple[SessionRecord, ...] | None = None,
-        waiting: frozenset[str] | None = None,
+        waiting: Mapping[str, str] | None = None,
     ) -> RenderedMessage:
         """Render one page of managed sessions: grouped, two lines a row, a picker per row.
 
@@ -461,6 +463,7 @@ class SessionScreens(ScreenActions):
             self.mark_screen("sessions")
         if not records:
             self.list_state.page = 1
+            self.list_state.waiting = frozenset()
             # No way on in the body: the keyboard carries Projects.
             return self._message(
                 f"{notice_line(notice)}<b>Sessions</b>{heading_counts}\n"
@@ -473,8 +476,7 @@ class SessionScreens(ScreenActions):
         # it has to be a page that exists. A request past the end renders the last one, and
         # remembering the request rather than the render would send Back somewhere emptier.
         self.list_state.page = index
-        start = (index - 1) * self.session_page_size
-        shown = records[start : start + self.session_page_size]
+        shown = self.on_page(records, index)
         sections: list[str] = []
         pickers: list[Button] = []
         # Through the one backend, as the local surface reads it (DEC-046, DEC-091), and as
@@ -492,6 +494,7 @@ class SessionScreens(ScreenActions):
         gits = await self._git_reads(shown)
         if waiting is None:
             waiting = await waiting_sessions(self.backend.waiting_reason, shown)
+        self.list_state.waiting = frozenset(waiting)
         said = await self._agent_said(shown)
         for group in StateGroup:
             members = [record for record in shown if session_row_parts(record).group is group]
@@ -557,6 +560,12 @@ class SessionScreens(ScreenActions):
             f"{notice_line(notice)}<b>{title}</b>{heading_counts}\n\n{body}{spent}{host}{claude}",
             tuple(buttons) + self._schedules_entry(),
         )
+
+    def on_page(self, records: tuple[SessionRecord, ...], page: int) -> tuple[SessionRecord, ...]:
+        """The records one page of the list shows; a page past the end is the last one."""
+        last = max(1, ceil(len(records) / self.session_page_size))
+        start = (min(max(page, 1), last) - 1) * self.session_page_size
+        return records[start : start + self.session_page_size]
 
     def _schedules_entry(self) -> tuple[tuple[Button, ...], ...]:
         """The sessions page's way to the schedules, where this host manages any."""

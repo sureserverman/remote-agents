@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from enum import Enum
@@ -675,28 +675,38 @@ def session_lines(
     return f"{parts.identity} #{parts.sequence}", tail
 
 
-async def waiting_sessions(
-    read: Callable[[SessionId], Awaitable[str | None]] | None, records: Iterable[SessionRecord]
-) -> frozenset[str]:
-    """The ids of the running sessions whose pane asks the owner something now.
+#: How long one pane may hold up a list for its word, and how many are read at once.
+WAITING_READ_SECONDS = 2.0
+_WAITING_READS = 4
 
-    Read off the pane at each draw and never stored, so the word ends with the question. Side by
-    side, and total: a pane that cannot be read costs its row the word, never the list."""
+
+async def waiting_sessions(
+    read: Callable[[SessionId], Awaitable[str | None]] | None,
+    records: Iterable[SessionRecord],
+    *,
+    states: Collection[SessionState] = (SessionState.RUNNING,),
+) -> dict[str, str]:
+    """What the pane of each session in one of `states` asks the owner now, by session id.
+
+    Read off the pane and never stored, so the word ends with the question. A few at a time, each
+    bounded: a pane that fails or hangs costs its row the word, never the list."""
     if read is None:
-        return frozenset()
+        return {}
+    turns = asyncio.Semaphore(_WAITING_READS)
 
     async def one(session_id: SessionId) -> str | None:
-        try:
-            return await read(session_id)
-        except Exception:
-            _LOG.debug("a session's question could not be read", exc_info=True)
-            return None
+        async with turns:
+            try:
+                return await asyncio.wait_for(read(session_id), WAITING_READ_SECONDS)
+            except Exception:
+                _LOG.debug("a session's question could not be read", exc_info=True)
+                return None
 
-    running = [record.session_id for record in records if record.state is SessionState.RUNNING]
-    asked = await asyncio.gather(*(one(session_id) for session_id in running))
-    return frozenset(
-        str(session_id) for session_id, reason in zip(running, asked, strict=True) if reason
-    )
+    asked = [record.session_id for record in records if record.state in states]
+    reasons = await asyncio.gather(*(one(session_id) for session_id in asked))
+    return {
+        str(session_id): reason for session_id, reason in zip(asked, reasons, strict=True) if reason
+    }
 
 
 def with_project_names(

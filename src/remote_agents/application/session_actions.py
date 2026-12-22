@@ -314,7 +314,7 @@ def explain_state(
     if _is_adopted_orphan(state, orphan_provenance):
         return _ADOPTED_ORPHAN_EXPLANATION
     if waiting and state is SessionState.RUNNING:
-        return "The agent asked something in its pane and waits for your answer."
+        return "Its pane shows a question and waits for your answer."
     return _EXPLANATIONS[state]
 
 

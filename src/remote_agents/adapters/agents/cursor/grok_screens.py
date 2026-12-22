@@ -39,9 +39,10 @@ GROK_TRUST_DIALOG = TrustDialog(
     answer_keys=("y", "n"),
 )
 
-#: Up to a hint in Grok's own hint row, which starts two columns in; a transcript line starts at
-#: five, so one quoting a hint is not one.
-_HINT_ROW = r"^  (?:[^ \n][^\n]*)?"
+#: Up to a hint in Grok's own hint row: two columns in, after whole hints alone. A card's or a
+#: thought's row starts there too, but with `┃`, and the box's with `│`; other text starts
+#: further in.
+_HINT_ROW = r"^  (?:[^ \n│┃]+:[^\n│┃]*│  )*"
 _EXIT_NOTICE = _HINT_ROW + r"Ctrl\+d:press again to quit"
 _SIGN_IN = OwnerDialog(r"Choose a sign-in method", "Grok Build's sign-in screen")
 _SIGNED_OUT = OwnerDialog(r"^ *Signed out: /feedback works", "a signed-out Grok Build")

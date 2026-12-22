@@ -18,6 +18,9 @@ _LIMIT = "rate_limit"
 _KEPT = ("error", "errorDetails", "lastAssistantMessage", "subagentType")
 _TEXTS = ("errorDetails", "lastAssistantMessage")
 _MAXIMUM_TEXT = 300
+#: What is read of a text: the patterns are slow on a very long one, and the agent waits for
+#: its hook.
+_READ_TEXT = 4_000
 _MAXIMUM_FIELDS = 40
 #: Below this a value such as a turn number would be cut out of ordinary words.
 _SHORTEST_QUOTE = 8
@@ -25,10 +28,20 @@ _SHORTEST_QUOTE = 8
 _PRIVATE = (
     (re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), "<email>"),
     (re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.IGNORECASE), "<id>"),
-    # A folder's name may hold a space, so what follows one is part of the path while it holds `/`.
+    # A folder's name may hold spaces, and nothing says where such a path ends: what follows one
+    # goes with it, up to a mark or the sentence's end.
     (
         re.compile(
-            r"(?<![\w/.])(?:file://)?~?/[^\s/,;\"'`<>][^\s,;\"'`<>]*(?: [^\s,;\"'`<>]*/\S*)*"
+            r"(?<![\w/.~])(?:file://|~\w*(?=/)|\.{1,2}(?=/))?/[^\s/,;\"'`<>]"
+            r"(?:[^,;\"'`<>\n.!?]|[.!?](?!\s|$))*"
+        ),
+        "<path>",
+    ),
+    # `clients/acme` too, but not an address of the web, nor a rate such as `tokens/day`.
+    (
+        re.compile(
+            r"(?<![\w/.:<-])(?!https?://)(?!\w+/(?:s|sec|min|minute|hour|day|week|month)\b)"
+            r"(?![\w-]+(?:\.[\w-]+)+/)[\w.@-]+(?:/[\w.@-]+)+"
         ),
         "<path>",
     ),
@@ -74,6 +87,9 @@ def limit_payload(document: Mapping[str, object]) -> Mapping[str, object] | None
             continue
         for other in others:
             value = value.replace(other, "<another field>")
+        if len(value) > _READ_TEXT:
+            # Up to a space, so that no half of a path or an address is left at the end.
+            value = value[:_READ_TEXT].rpartition(" ")[0]
         value = _without_private(value)
         kept[name] = (_of_a_limit(value) if name in _TEXTS else value)[:_MAXIMUM_TEXT]
     return {
@@ -108,7 +124,8 @@ def _last_block(rows: list[str]) -> set[int]:
     block: set[int] = set()
     while number >= 0 and rows[number].strip() and len(block) < _LAST_BLOCK:
         row = rows[number]
-        if len(row) - len(row.lstrip()) <= _MARGIN and not _PROMPT.match(row):
+        # `┃` rows are Grok's thinking and its commands, never an error of the service.
+        if len(row) - len(row.lstrip()) <= _MARGIN and not _PROMPT.match(row) and "┃" not in row:
             block.add(number)
         number -= 1
     return block

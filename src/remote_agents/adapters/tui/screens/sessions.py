@@ -83,6 +83,7 @@ from remote_agents.application.session_actions import (
     remote_control_reading,
     remote_control_target,
     rollover_outcome,
+    state_word,
 )
 from remote_agents.application.session_folders import fresh_sentence
 from remote_agents.application.session_form import answerable_form
@@ -939,20 +940,17 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         read = self.services.backend.waiting_reason
         if read is None:
             raise RuntimeError("Live session prompts are unavailable.")
-        waiting = []
-        reasons = {}
+        # `load_sessions` has just read the running ones.
+        reasons = await waiting_sessions(
+            read,
+            records,
+            states=(SessionState.STARTING, SessionState.UNTRUSTED, SessionState.FAILED),
+        )
         for record in records:
-            if record.state in (
-                SessionState.STARTING,
-                SessionState.UNTRUSTED,
-                SessionState.RUNNING,
-                SessionState.FAILED,
-            ):
-                if reason := await read(record.session_id):
-                    waiting.append(record)
-                    reasons[str(record.session_id)] = reason
+            if reason := self.tui.waiting_reason_for(record.session_id):
+                reasons[str(record.session_id)] = reason
         self._waiting_reasons = reasons
-        return tuple(waiting)
+        return tuple(record for record in records if str(record.session_id) in reasons)
 
     async def _auto_reload(self) -> None:
         """The interval's re-read: quiet, cursor-preserving, and never over work in flight.
@@ -2133,7 +2131,7 @@ class SessionDetailScreen(ChoiceScreen):
                 "." if applied is None else f"; {applied}."
             )
         self.set_status(
-            f"State: {'waiting for input' if asks else record.state.value}. "
+            f"State: {state_word(record.state, None, waiting=asks)}. "
             f"{explain_state(record.state, record.orphan_provenance, waiting=asks)}"
             + (f" {STUCK_PANE} {RECONNECT_WARNING}" if stuck else "")
             + permission_fact
