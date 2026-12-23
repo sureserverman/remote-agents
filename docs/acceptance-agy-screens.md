@@ -2,12 +2,12 @@
 
 Antigravity CLI 1.6.3 (`agy`) on Linux, tmux 3.4 with no configuration file. Every `agy` ran in a
 throwaway folder, on a server opened with `scripts/dev/drill_tmux.sh`, in the owner's own home and
-on the owner's login: a throwaway home reaches no prompt (see Signed out). The owner's
-`settings.json` was put back afterwards (`tests/support/agy_drill.py`).
+on the owner's login: a new home opens on first-run pages whose terms only the owner can accept
+(see Signed out). The owner's `settings.json` was put back afterwards (`tests/support/agy_drill.py`).
 
-Each state was captured at 100 and at 50 columns, on panes of 40 rows. The captures are in
-`tests/fixtures/panes/agy/`; a name ending in `_50` is the narrow one, and `_styled` keeps the
-colours. The account's address, the drill's folder and one skill's name were changed, each to
+Every state was captured at 100 columns, on panes of 40 rows, and the main ones at 50 too. The
+captures are in `tests/fixtures/panes/agy/`; a name ending in `_50` is the narrow one, and `_styled`
+keeps the colours. A state with no `_50` file was not seen at 50 columns. The account's address, the drill's folder and one skill's name were changed, each to
 another of the same length.
 
 ## Launch arguments
@@ -17,7 +17,8 @@ the pane's own process and whose divider carries the context mark. Both work tog
 `--conversation <id>`. `--resume` and `-r` are other names for `--conversation`.
 
 - `--settings` saves nothing: after eight launches `settings.json` differed only by the trusted
-  folder.
+  folder. A folder named in its `trustedWorkspaces` is trusted for that session, and the file is
+  not touched at all.
 - A launch leaves an empty file in `crashes/`, a log in `log/`, and rows in
   `conversation_summaries.db`, all under `~/.gemini/antigravity-cli/`. A conversation's own file
   comes with its first message.
@@ -38,14 +39,20 @@ answer, and never on the trust question or on a first-run screen. A resumed conv
 Two full-width rules with one row between them that holds `>` alone. The lower rule ends in the
 context mark. The last row says `? for shortcuts` on the left and names the model on the right.
 
-- After `Ctrl+D` or `Ctrl+C` the left of the last row says `press ctrl+d again to exit` instead
-  (`exit_confirm.txt`). It was still there after 8 seconds.
+- After `Ctrl+D` the left of the last row says `press ctrl+d again to exit` instead
+  (`exit_confirm.txt`), and after `Ctrl+C` `press ctrl+c again to exit`. The first was still there
+  after 8 seconds.
+- **While a command runs in the background** a panel stands between the lower rule and the last row:
+  `● [20:58:31] sleep 25 running` and a third rule. The box is empty and takes a message. The last
+  row still begins `? for shortcuts`, and at 100 columns ends `· 1 task(s) · /tasks`
+  (`background_running.txt`, `background_running_50.txt`).
 - The rules stay when a turn ends, and `? for shortcuts` comes back.
 
 ## Draft
 
-The draft stands after `> `, and its further rows are indented by two. With any draft the left of
-the last row is empty.
+The draft stands after `> `, and its further rows are indented by two. With a draft in an
+idle box the left of the last row is empty. During a turn, in shell mode and over the command list it
+is not: it says what those sections say.
 
 - It is wrapped at a word. The box grows with it: 15 lines were drawn whole (`draft_lines.txt`).
 - A long paste is folded: 60 lines to `[Pasted text #1 +60 lines]`, 3,000 characters to
@@ -78,6 +85,8 @@ A list **below** the box, five entries at a time, the chosen one marked `>`. Its
 - A pasted command opens it too: `/changelog` alone shows one entry. `/model` shows `/model` first
   and other matches below (`menu_pasted.txt`), and the match is loose: `/agent` lists `/agents`
   first and `/dispatching-parallel-agents` third.
+- `Enter` runs a command that is typed whole. On a loose match it only writes the chosen name into the
+  box, and a second `Enter` runs it: `/chlog` became `/changelog` (`menu_fuzzy.txt`).
 - With arguments there is no list (`menu_arguments.txt`), and `Enter` submits the draft.
 - An unknown command shows `No matches` (`menu_none.txt`).
 - `/changelog` and `?` open a page that takes the whole screen, with the box above it for `?`
@@ -107,8 +116,12 @@ At 50 columns the folder's path wraps or is cut, and both answers stand whole on
 | A turn is running, text in the box | The turn ended. The text stayed (`draft_after_interrupt.txt`). |
 | A turn is running, one message queued | The turn ended. The message went back into the box, unsent. |
 | A turn is running, the command list is open | **Only the list closed.** The turn went on. |
-| A permission card waits | The card closed and the turn ended. The command did not run. |
-| Nothing is running, text in the box or not | Nothing, but a news band above the box is dismissed. |
+| A command or new-file card waits | The card closed and the turn ended. The command did not run. |
+| An edit card waits | **Nothing.** The card says that `Escape` is disabled. |
+| A question of Antigravity's own waits | **Only the question is skipped.** The turn goes on. |
+| Nothing is running, text in the box or not | A news band above the box is dismissed. Over an empty box it can arm `press esc again to rewind`. |
+
+The `Interrupted` line stands directly above the box, and goes when the next message is sent.
 
 `Ctrl+C` ends a turn too, and was not chosen: on an idle box it arms `press ctrl+c again to exit`,
 so a press that comes just after the turn's end begins to close the session.

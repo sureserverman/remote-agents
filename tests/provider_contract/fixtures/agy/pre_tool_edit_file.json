@@ -1,0 +1,23 @@
+{
+  "artifactDirectoryPath": "/home/owner/.gemini/antigravity-cli/brain/00000001-0000-4000-8000-000000000001",
+  "conversationId": "00000001-0000-4000-8000-000000000001",
+  "cwd": "/home/owner/project",
+  "hookEventName": "PreToolUse",
+  "lastUserInput": "Use your file tool to edit hello.txt so that it says welcome instead of goodbye",
+  "modelName": "gemini-helium-high",
+  "rootConversationId": "00000001-0000-4000-8000-000000000001",
+  "stepIdx": 8,
+  "toolCall": {
+    "args": {
+      "Path": "/home/owner/project/hello.txt",
+      "Replacement": "welcome",
+      "Target": "goodbye"
+    },
+    "id": "call_1",
+    "name": "edit_file"
+  },
+  "transcriptPath": "/home/owner/.gemini/antigravity-cli/brain/00000001-0000-4000-8000-000000000001/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+    "/home/owner/project"
+  ]
+}

@@ -1,0 +1,40 @@
+  says welcome instead of goodbye
+
+● Explored 1 file (hello.txt)
+● Edited 1 file (hello.txt) (ctrl+o to expand)
+
+Pending edit
+  ⎿  User declined the tool call
+
+───────────────────────────────────────────────
+> Run this exact shell command in the background,
+  do not wait for it, then reply started: sleep
+  25
+
+○ Thought for 2.0s (Write action denied by po...)
+● Ran (sleep 25) failed (ctrl+o to expand)
+
+Command
+  ⎿  User declined the tool call
+
+───────────────────────────────────────────────
+> 1 words about a harbour, no tools
+
+  Shelter
+
+───────────────────────────────────────────────
+> Run this exact shell command in the background,
+  do not wait for it, then reply started: sleep
+  25
+
+● Running (sleep 25) (ctrl+o to expand)
+
+  started
+
+──────────────────────────────────────────────────
+>
+──────────────────────────────────────── ctx 5% ──
+  ● [20:58:31] sleep 25 running
+──────────────────────────────────────────────────
+? for shortcuts               Gemini Helium · high
+

@@ -27,7 +27,8 @@ above are for reading.
 
 ## Folder of a conversation
 
-`workspace_uris`, a JSON list in text: `["file:///home/owner/project"]`. Two of the owner's rows held
+`workspace_uris`, a JSON list in text: `["file:///home/owner/project"]`, percent-encoded: `with space`
+is `with%20space`. Two of the owner's rows held
 two folders. The first folder stays: a conversation resumed and answered from another folder kept its
 own.
 
@@ -49,8 +50,10 @@ the `-wal` alone. When the last `agy` ends, both are folded in and removed.
 "Nothing" is the size and time of every file beside it, listed before and after. A plain read-only
 open was not tried: it shares the `-shm` with Antigravity.
 
-So the read is the private copy. The `.db` is copied before the `-wal`, because rows move from the
-second to the first.
+So the read is the private copy. A checkpoint moves rows from the `-wal` into the `.db`, and no order
+of copying is safe across one: the last `agy` may end between the two copies. So both files are
+compared, by size and time, before and after, and copied again if either changed. No copy was taken
+across a checkpoint here.
 
 ## Resume
 
@@ -65,6 +68,9 @@ second to the first.
 
 `agy usage --json` prints one JSON object in about three seconds, and spends nothing. The fixture is
 `tests/provider_contract/fixtures/agy/usage.json`.
+
+With no login it prints `Error: Please sign in to view account usage. Launch the CLI without arguments
+to sign in.` and ends with status 1.
 
 `command.data.groups[]` has a `name` and `buckets[]`. A bucket has `id`, `name`, `description`,
 `window`, `remaining_fraction` (from 0 to 1, what is **left**) and `reset_time` (UTC). This account

@@ -316,8 +316,8 @@ CURRENT_DIALOG_CAPTURES = {
 
 
 #: Antigravity opens its trust question with claude's pre-trust line, `Accessing workspace:`, which
-#: alone makes a claude pane read as awaiting trust. No key follows from that line: a pane is read
-#: with its own agent's profile, and an answer needs the whole declared dialog.
+#: alone makes a claude pane read as awaiting trust. A pane is read with its own agent's profile, so
+#: no Antigravity pane meets it, and an answer's key needs the whole declared dialog.
 PRE_TRUST_LINE_OF_ANOTHER = {
     "claude": frozenset(
         {"trust_dialogs/agy.txt", "panes/agy/dialog_trust.txt", "panes/agy/dialog_trust_50.txt"}
@@ -498,6 +498,7 @@ def test_no_declared_dialog_is_recognised_on_a_capture_of_another_screen(
         shared = PRE_TRUST_LINE_OF_ANOTHER.get(profile_id, frozenset())
         for relative, text in _captures().items():
             if relative in shared:
+                assert _awaiting(terminal, profile_id, text), f"{relative} no longer needs its row"
                 awaiting = classify_trust_capture(text, dialog) is TrustState.AWAITING
             else:
                 awaiting = _awaiting(terminal, profile_id, text)

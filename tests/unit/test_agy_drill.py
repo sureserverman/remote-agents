@@ -18,14 +18,14 @@ def owned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     settings = tmp_path / "antigravity" / "settings.json"
     settings.parent.mkdir()
     settings.write_text(OWNERS)
-    settings.chmod(0o600)
+    settings.chmod(0o640)
     monkeypatch.setattr(agy_drill, "SETTINGS", settings)
     return settings
 
 
 def _trust(settings: Path, folder: Path) -> None:
     held = json.loads(settings.read_text())
-    held["trustedWorkspaces"].append(str(folder))
+    held.setdefault("trustedWorkspaces", []).append(str(folder))
     settings.write_text(json.dumps(held))
 
 
@@ -34,8 +34,43 @@ def test_the_owners_file_comes_back_byte_for_byte(owned: Path, tmp_path: Path) -
         _trust(owned, tmp_path / "drill" / "project")
         assert not agy_drill.settings_unchanged()
     assert owned.read_text() == OWNERS
-    assert owned.stat().st_mode & 0o777 == 0o600
+    assert owned.stat().st_mode & 0o777 == 0o640
     assert agy_drill.settings_unchanged()
+    assert not (agy_drill.KEPT / "running").exists()
+
+
+def test_a_file_that_named_no_folder_comes_back(owned: Path, tmp_path: Path) -> None:
+    owned.write_text('{"model": "a"}\n')
+    with agy_drill.restored_settings(tmp_path / "drill"):
+        _trust(owned, tmp_path / "drill" / "project")
+    assert owned.read_text() == '{"model": "a"}\n'
+
+
+def test_a_linked_file_stays_a_link(owned: Path, tmp_path: Path) -> None:
+    real = owned.rename(tmp_path / "real.json")
+    owned.symlink_to(real)
+    with agy_drill.restored_settings(tmp_path / "drill"):
+        _trust(owned, tmp_path / "drill" / "project")
+    assert owned.is_symlink()
+    assert real.read_text() == OWNERS
+
+
+def test_a_second_drill_is_refused_and_the_first_still_restores(
+    owned: Path, tmp_path: Path
+) -> None:
+    with agy_drill.restored_settings(tmp_path / "drill"):
+        _trust(owned, tmp_path / "drill" / "project")
+        with (
+            pytest.raises(agy_drill.DrillRunning),
+            agy_drill.restored_settings(tmp_path / "other"),
+        ):
+            pass
+        assert not agy_drill.settings_unchanged()
+    assert owned.read_text() == OWNERS
+
+
+def test_every_checkout_keeps_the_copy_in_the_same_place() -> None:
+    assert not agy_drill.KEPT.is_relative_to(Path(agy_drill.__file__).resolve().parents[2])
 
 
 def test_it_comes_back_after_a_failure_too(owned: Path, tmp_path: Path) -> None:
@@ -56,15 +91,19 @@ def test_a_run_that_died_is_put_right_by_the_next(owned: Path, tmp_path: Path) -
     assert owned.read_text() == OWNERS
 
 
-def test_a_change_of_the_owners_own_is_never_overwritten(owned: Path, tmp_path: Path) -> None:
-    with (
-        pytest.raises(agy_drill.SettingsNotRestored),
-        agy_drill.restored_settings(tmp_path / "drill"),
-    ):
-        held = json.loads(owned.read_text())
-        held["model"] = "b"
-        owned.write_text(json.dumps(held))
-    assert json.loads(owned.read_text())["model"] == "b"
+@pytest.mark.parametrize("change", [{"model": "b"}, {"trustedWorkspaces": ["/home/me/new"]}])
+def test_a_change_of_the_owners_own_is_never_overwritten(
+    change: dict[str, object], owned: Path, tmp_path: Path
+) -> None:
+    changed = json.dumps(json.loads(OWNERS) | change)
+    for _ in range(2):
+        with (
+            pytest.raises(agy_drill.SettingsNotRestored, match="running"),
+            agy_drill.restored_settings(tmp_path / "drill"),
+        ):
+            owned.write_text(changed)
+        assert owned.read_text() == changed
+        assert (agy_drill.KEPT / "settings.json").read_text() == OWNERS, "the first copy is kept"
 
 
 def test_nothing_saved_reads_as_unchanged(owned: Path) -> None:

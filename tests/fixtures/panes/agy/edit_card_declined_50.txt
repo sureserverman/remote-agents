@@ -1,0 +1,40 @@
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+
+  Antigravity CLI 1.6.3
+  someonexx@example.com (Antigravity Starter Quota
+  Gemini Helium (High)
+  /tmp/a-throwaway-folder/of-one-drill/for-agy/x/p
+
+───────────────────────────────────────────────
+> Use your ask_question tool to ask me whether I
+  prefer tea or coffee
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions that are
+     now required, so some requests may fail. Run
+     /logout to sign in again.
+
+? Do you prefer tea or coffee?
+(skipped)
+
+  Looks like you skipped the question! Feel
+  free to let me know if you prefer tea,
+  coffee, or something else—or what you'd like
+  to work on next.
+
+───────────────────────────────────────────────
+> Use your file tool to edit hello.txt so that it
+  says welcome instead of goodbye
+
+● Explored 1 file (hello.txt)
+● Edited 1 file (hello.txt) (ctrl+o to expand)
+
+Pending edit
+  ⎿  User declined the tool call
+
+  ⎿  Interrupted · What should Antigravity CLI do
+──────────────────────────────────────────────────
+>
+──────────────────────────────────────── ctx 5% ──
+? for shortcuts               Gemini Helium · high

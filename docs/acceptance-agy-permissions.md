@@ -12,7 +12,7 @@ Permission** (`toolPermission`).
 |---|---|---|
 | no argument | request review | request-review |
 | `--settings '{"agentMode":"","toolPermission":"request-review"}'` | request review | request-review |
-| `--mode auto`, alone and with `--sandbox` | request review | not read |
+| `--mode auto`, alone and with `--sandbox` | request review | the account's own |
 | `--dangerously-skip-permissions` | request review | `always-proceed (overridden by dangerously-skip-permissions)` |
 | `--settings '{"agentMode":"accept-edits","toolPermission":"always-proceed"}'` | accept-edits | always-proceed |
 
@@ -28,8 +28,9 @@ with `TMPDIR` pointing elsewhere. A drill that expects one must do the same.
 Verdict ask: offered
 
 `--settings '{"agentMode":"","toolPermission":"request-review"}'`. It holds against the account's own
-default: a home whose `settings.json` said `accept-edits` showed `accept-edits` without the argument
-and not with it. The tool permission was read with the argument against a file that does not set it.
+defaults: in a home whose `settings.json` said `accept-edits` and `always-proceed`, both were in force
+without the argument, and neither with it. The mode was read off the last row, and the tool
+permission off Antigravity's own log: `CLI settings initialized: … toolPermission=request-review`.
 `--settings` is for the session only and is never saved.
 
 `--mode default` is **not** an argument. It prints
@@ -40,16 +41,20 @@ without one.
 
 ## Approve for me
 
-`--mode auto`. It needs Antigravity's own sandbox and a personal account. **On this computer it is
-not available**, and the session asks as above. `/config` says why:
+`--settings '{"toolPermission":"request-review"}' --mode auto`. **Both are needed.** `--mode auto` alone
+leaves the tool permission as the account has it, and against the looser home above that was
+`always-proceed`: every command would have run unasked. With both it was `request-review`.
+
+The mode needs Antigravity's own sandbox and a personal account. **On this computer it is not
+available**, and the session starts in request review instead. `/config` says why:
 
 ```
 Warning: 'auto' mode unavailable: AppArmor restricts unprivileged user namespaces
 (kernel.apparmor_restrict_unprivileged_userns = 1; ...)
 ```
 
-Nothing is said at launch. `--sandbox` changes nothing about it. So this choice is safe where it
-does not work: it asks more, never less. The working mode was not seen.
+Nothing is said at launch. `--sandbox` changes nothing about it. So with both arguments this choice asks
+more where it does not work, and not less. The working mode was not seen.
 
 ## Full access
 
@@ -105,6 +110,22 @@ scrollback (`command_card_long.txt`). The whole command is in `PreToolUse`
 
 `No` is `2` here and `4` on the command card.
 
+## A subagent's question
+
+`subagent_card.txt`. It is not a card but a block above the box, with no numbers:
+
+```
+┃ self: Shell Command Runner needs approval for Bash
+┃ ──────────
+┃
+┃ <the command>
+┃
+┃ ctrl+k approve · alt+j manage
+```
+
+The box under it is empty and the last row begins `? for shortcuts`, because the main turn has ended.
+`Ctrl+K` allowed it. It is not one of the cards the bot can answer.
+
 ## Waiting signal
 
 While a command card, a file card or a question of Antigravity's own waits, two things are true, and
@@ -113,12 +134,14 @@ neither is at any other time:
 - the pane's title is `⚑ 1 needs you · Antigravity CLI · <title>`;
 - the last row holds `⚑ 1 needs you`, at 50 columns too.
 
+A subagent's question raises both as well. The number was 1 each time; it reads as a count.
+
 The title followed the card within 0.75 s. After an answer it stayed for up to half a second. The
 first-start trust question does not raise it. `PreToolUse` cannot serve: it comes for calls that
 draw no card as well.
 
 A question of Antigravity's own is `question_card.txt`: `Question 1/1: …`, numbered choices, a
-`Write-in...`, and `esc Skip`.
+`Write-in...`, and `esc Skip`. At 50 columns it is `question_card_50.txt`.
 
 ## Answer by key
 
@@ -139,9 +162,14 @@ The digit alone answers; no `Enter` is needed.
 `3` on the command card writes the owner's `settings.json`. It was not pressed and is not for us to
 offer.
 
-**A `No` ends the turn**, with `⎿  Interrupted · What should Antigravity CLI do instead?` and no
-`Stop` event. Antigravity does not go on without the call.
+**A `No` ends the turn**, on the command card and on the edit card, with
+`⎿  Interrupted · What should Antigravity CLI do instead?` above the box and no `Stop` event
+(`command_card_declined.txt`, `edit_card_declined_50.txt`). That line goes with the next message; the
+`User declined` line stays. Antigravity does not go on without the call.
 
-The command card is told from every other screen by its question and its numbered options together. It
+**Text typed while a card is up answers it:** a `4` inside a relayed message cancelled a command.
+
+The command card is told from every other screen by its question and its numbered options together, at
+the bottom of the pane, since an answer can quote one. The command wraps at a word. It
 can be answered only while `Run this command?` and options 1 and 4 are all on the pane; a longer card
 is for the owner's own hands.

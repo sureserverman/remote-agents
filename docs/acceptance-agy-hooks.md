@@ -32,7 +32,8 @@ conversation**, and again with the first message after `/clear`, with a new `con
 
 **It does not fire on `--conversation`.** The first event of a resumed session is `PreInvocation`
 (`pre_invocation_resumed.json`). Every event carries `conversationId`, so the conversation is
-learned from `PreInvocation`, not from `SessionStart` alone.
+learned from `PreInvocation`, not from `SessionStart` alone. **Only an event whose
+`rootConversationId` is the same counts:** a subagent sends both events with its own id.
 
 ## Turn start and end
 
@@ -51,7 +52,7 @@ end**, and it says `fullyIdle: true` (`stop_subagent.json`).
 ## Cancelled turn
 
 **Nothing is sent.** The vendor's page lists `USER_CANCELED` as a reason of `Stop`, but no `Stop`
-came after any of six cancels:
+came after any of seven cancels:
 
 | What was cancelled | With |
 |---|---|
@@ -59,6 +60,7 @@ came after any of six cancels:
 | An answer | `Ctrl+C` |
 | A running command | `Escape` |
 | A command card | its own `4. No, cancel` |
+| An edit card | its own `2. No, reject this change` |
 | A long answer, two seconds in | `Escape` |
 
 `PostToolUse` and `PostInvocation` did not come either. So a cancelled turn is seen on the screen
@@ -87,8 +89,11 @@ answer as well. `PostToolUse` comes once the call has run.
 |---|---|---|
 | A command | `run_command` | `CommandLine`, `WaitMsBeforeAsync`, `toolSummary` |
 | A new file | `write_file` | `Path`, `Content` |
+| An edit | `edit_file` | `Path`, `Target`, `Replacement` |
+| Reading a file | `read_file` | `Path` |
 | A question of its own | `ask_question` | `questions`: each `question`, `options`, `is_multi_select` |
-| A subagent | `invoke_subagent` | `Subagents` |
+| A subagent | `invoke_subagent` | not kept |
+| A subagent's answer to its parent | `send_message` | `Recipient`, `Message` (`pre_tool_subagent.json`) |
 
 A command's `CommandLine` is whole. Nothing in the payload says whether a card will follow.
 
@@ -98,7 +103,8 @@ A command's `CommandLine` is whole. Nothing in the payload says whether a card w
 subagent's too. Antigravity adds `ANTIGRAVITY_CONVERSATION_ID`. A handler runs in the folder that
 holds its `hooks.json`, not in the project; the project is in `cwd` and `workspacePaths`.
 
-`lastUserInput` holds the owner's last message in every payload.
+`lastUserInput` holds the owner's last message in every payload of the main conversation. In a
+subagent's it is empty.
 
 ## Timing
 
@@ -111,6 +117,11 @@ Antigravity waits for a handler before it goes on.
   reads idle.
 - A handler that exits with 3 stops nothing, on `SessionStart`, `PreInvocation` and `Stop`. The turn
   went on, and the screen said nothing about it.
+- On `PreToolUse` and `PostToolUse`, five bad handlers together stopped nothing either: exit 1, exit 2
+  with words on standard error, a program that does not exist, words that are not JSON, and one
+  ended by its `timeout`. The card was drawn as ever, and the command ran once it was allowed. The
+  handlers of one event run one after another, so each one's time adds up.
+- The vendor gives 30 seconds as the timeout of a handler that names none. It was not measured.
 
 ## Global file
 
