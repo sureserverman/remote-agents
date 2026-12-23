@@ -110,6 +110,17 @@ The profile arguments are defined in the closed catalogue. Telegram can select a
 permission preset; it does not accept an executable, path, raw argument or arbitrary keystroke
 as launch configuration.
 
+## Permission asks
+
+What each agent accepts as an answer from outside its pane, measured on 2026-12-23. In all three the
+pane shows its own question meanwhile and can answer it.
+
+| Agent | The answer | Never answered from outside | Record |
+| --- | --- | --- | --- |
+| Claude 2.1.357 | what the `PermissionRequest` hook prints | a question with choices | [record](acceptance-2026-12-21-claude-ask-answer.md) |
+| Codex 0.180.0 | a second client's reply on its daemon | a file edit: the request does not name the file | [record](acceptance-2026-12-21-codex-ask-answer.md) |
+| Grok 2.0.25 | the digit before the row on its card | a card that cuts the command | [record](acceptance-2026-12-21-grok-ask-answer.md) |
+
 ## Permission presets
 
 Both surfaces use one closed catalogue and one persisted remote-agents default per agent. No
