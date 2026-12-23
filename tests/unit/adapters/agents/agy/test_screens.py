@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -109,6 +110,43 @@ def test_a_draft_taller_than_its_box_is_submitted_by_the_end_it_shows(name: str,
     assert enter_refusal(shown, AGY, words(size) + " more") is PromptReason.DRAFT_NOT_SEEN
     unmarked = shown.replace(" more lines\n", " more words\n")
     assert enter_refusal(unmarked, AGY, words(size)) is PromptReason.DRAFT_NOT_SEEN
+
+
+DRAFTS = json.loads((PANES.parents[1] / "agy_draft_rows.json").read_text(encoding="utf-8"))[
+    "drafts"
+]
+
+
+def scrolled(drawn: list[str], width: int, above: int) -> str:
+    """The box as it is drawn with no room for its first rows."""
+    marked = [f"> ↑ {above} more line{'s' * (above > 1)}", *drawn[above:]] if above else drawn
+    rule = "─" * width
+    return "\n".join([rule, *marked, f"{rule[10:]} ctx 0% ──", " " * 20 + "Gemini"])
+
+
+@pytest.mark.parametrize("name", DRAFTS)
+def test_a_draft_is_known_by_where_its_rows_break_wherever_it_is_cut(name: str) -> None:
+    text, rows, width = (DRAFTS[name][key] for key in ("text", "rows", "w"))
+    for above in range(len(rows)):
+        if "".join(rows[above:]).strip():
+            assert enter_refusal(scrolled(rows, width, above), AGY, text) is None, above
+    for above in range(1, len(rows)):
+        if not rows[above].strip():
+            continue  # nothing tells one row more from it
+        wrong = scrolled(rows, width, above).replace(f"↑ {above} ", f"↑ {above + 1} ")
+        assert enter_refusal(wrong, AGY, text) is PromptReason.DRAFT_NOT_SEEN, above
+
+
+@pytest.mark.parametrize(
+    ("name", "size"), [("draft_scrolled_80", 1000), ("draft_scrolled_39", 800)]
+)
+@pytest.mark.parametrize("typed", [1, 2, 12, 30])
+def test_words_typed_in_front_of_a_message_are_noticed_though_out_of_sight(
+    name: str, size: int, typed: int
+) -> None:
+    """The first words drawn here were typed by the owner just before the rest was pasted."""
+    message = words(size).split(" ", typed)[-1]
+    assert enter_refusal(screen(name), AGY, message) is PromptReason.DRAFT_NOT_SEEN
 
 
 def test_a_message_goes_to_the_main_agent_while_a_subagent_s_question_waits() -> None:

@@ -55,7 +55,8 @@ AGY_COMPOSER = ComposerScreen(
     ),
     folded=(r"\[Pasted text #\d+ (?:\+\d+ lines|\d+ chars)\]",),
     # On the mark's own row, over the end of a draft the pane has no room for.
-    scrolled=r"^ ↑ \d+ more lines?$",
+    scrolled=r"^ ↑ (?P<above>\d+) more lines?$",
+    scrolled_margin=3,
     command_menu=rf"^{_LOWER}\n> (?P<first>/\S+)",
     space_closes_file_list=True,
     # A row of the list starts at most three columns in, and the model's name on the last row far

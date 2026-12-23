@@ -230,6 +230,18 @@ def test_antigravity_s_question_with_anything_under_it_is_not_asking(
         assert plan_trust_keys(screen, _agy(), accept=accept) is None
 
 
+@pytest.mark.parametrize("asked", AGY_ASKS, ids=["100", "50", "39", "24"])
+def test_antigravity_s_question_without_its_answers_takes_no_key(asked: str) -> None:
+    """As a pane too short for it draws it: the top stays."""
+    rows = asked.rstrip().splitlines()
+    first_answer = next(at for at, row in enumerate(rows) if row.startswith("> "))
+    for shown in range(1, first_answer + 2):
+        screen = "\n".join(rows[:shown])
+        assert classify_trust_capture(screen, _agy()) is TrustState.UNKNOWN
+        for accept in (True, False):
+            assert plan_trust_keys(screen, _agy(), accept=accept) is None
+
+
 def test_no_two_providers_identify_themselves_by_the_same_string() -> None:
     declared = [(profile, dialog.identifies_by) for profile, dialog in _dialogs().items() if dialog]
     identifiers = [identifier for _, identifier in declared]

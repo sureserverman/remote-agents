@@ -311,6 +311,32 @@ async def test_a_list_of_which_no_row_can_be_read_is_unavailable_and_not_empty(
     assert await listed(source) == [(2, "title 2")]
 
 
+@pytest.mark.parametrize(
+    "changed",
+    [{"workspace_uris": '[{"uri": "file:///home"}]'}, {"last_modified_time": 1766500000.5}],
+    ids=["a folder nobody can name", "this project's folder and no time"],
+)
+async def test_what_can_be_read_of_another_project_does_not_make_this_one_empty(
+    tmp_path, running, project, changed
+) -> None:
+    other = tmp_path / "work" / "another"
+    held(running, 0, project, **changed)
+    held(running, 1, other)
+
+    page = await ask(catalogue(tmp_path / "home", project))
+    assert (page.conversations, page.unavailable_reason) == ((), "catalogue_unavailable")
+    assert await listed(catalogue(tmp_path / "home", other)) == [(1, "title 1")]
+
+
+async def test_a_row_that_is_surely_not_this_project_s_leaves_it_empty(
+    tmp_path, running, project
+) -> None:
+    held(running, 0, tmp_path / "work" / "another", last_modified_time="yesterday")
+    held(running, 1, workspace_uris="[]")
+
+    assert await listed(catalogue(tmp_path / "home", project)) == []
+
+
 async def test_a_list_of_nothing_to_go_back_to_is_empty(tmp_path, running, project) -> None:
     held(running, 1, project, parent_conversation_id=IDS[0], nesting_depth=1)
     held(running, 2, project, step_count=0, last_modified_time="0001-01-01 00:00:00+00:00")
@@ -358,6 +384,10 @@ async def test_a_conversation_deleted_after_it_was_listed_is_not_opened(
     assert await source.resolve_conversation(deleted.reference) is None
     found = await source.resolve_conversation(kept.reference)
     assert found is not None and found.provider_conversation_id.value == IDS[1]
+
+    running.execute("UPDATE conversation_summaries SET last_modified_time = 1766500000.5")
+    running.commit()
+    assert await source.resolve_conversation(kept.reference) == found
 
     (folder / "conversation_summaries.db-wal").unlink()
     (folder / "conversation_summaries.db").write_text("no list, so nothing says it is gone")

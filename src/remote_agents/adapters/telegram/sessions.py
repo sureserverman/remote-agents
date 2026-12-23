@@ -2594,9 +2594,9 @@ class SessionScreens(ScreenActions):
                 )
             return _reply_arguments(
                 self._message(
-                    "Nothing was sent — its pane is no longer showing the question. It may "
-                    "already have been answered, or the session may no longer be live. Open "
-                    "the session to see where it stands."
+                    "Nothing was sent — the question cannot be read on its pane. It may already "
+                    "have been answered, the pane may be too small to show it, or the session "
+                    "may no longer be live. Open the session to see where it stands."
                 )
             )
         # Past here a key was sent, so the pane state is an outcome. UNKNOWN is the expected
@@ -2655,8 +2655,9 @@ class SessionScreens(ScreenActions):
         except StopNotPermittedError:
             return _reply_arguments(
                 self._message(
-                    "That question has already been answered, so the session is running. "
-                    "Stop it from its own screen if you meant to end it."
+                    "Nothing was ended — the question cannot be read on its pane. It has "
+                    "already been answered, or the pane is too small to show it. Stop the "
+                    "session from its own screen if you meant to end it."
                 )
             )
         return _reply_arguments(await self._sessions_reply(notice="Closed without trusting."))

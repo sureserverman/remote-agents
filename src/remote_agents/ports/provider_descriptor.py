@@ -227,6 +227,11 @@ class ComposerScreen:
     for an agent whose composer scrolls a draft taller than its box. Under one the rows drawn are
     the draft's end, and that much is checked against the pasted text. None when the agent draws
     no bar: a draft that shows only its end is then refused."""
+    scrolled_margin: int | None = None
+    """How many columns of the pane a draft's rows leave free, for an agent that breaks them as the
+    Bubbles text area does. `scrolled` then has a group `above`, the number of rows out of sight,
+    and what is drawn has to begin where the pasted text's own rows do: words the owner typed just
+    before the paste move every break after them. None where the breaks are not known."""
     side_panel: str | None = None
     """A pattern matching one row of a panel the agent draws down the left of its screen, from
     the row's start up to the `│` that closes it. The panel is cut off before anything above is
