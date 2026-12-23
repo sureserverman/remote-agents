@@ -18,6 +18,7 @@ from remote_agents.adapters.agents.catalogue import ProfileConversationCatalogue
 from remote_agents.adapters.agents.hook_identity import FileHookRoster
 from remote_agents.adapters.agents.registry import (
     ProfileUsageReaders,
+    ask_answers,
     codex_daemon_guard,
     launch_permissions,
     profile_composers,
@@ -105,6 +106,7 @@ from remote_agents.domain.profiles import ProfileCompatibility, closed_profiles
 from remote_agents.ports.agent_activity import AgentActivity
 from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, ContextWindow, UsageQuery
+from remote_agents.ports.ask_answer import AskAnswerContext
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout, GitError, GitSummary
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
@@ -751,6 +753,15 @@ def compose_backend(
             control=controls,
             interrupts=turn_interrupts(
                 runtime.terminal, paths.activity_directory, resumed_from, descriptors
+            ),
+            asks=ask_answers(
+                AskAnswerContext(
+                    paths.activity_directory,
+                    resumed_from,
+                    runtime.terminal,
+                    SQLiteActivityStore(connection).newest_kind,
+                ),
+                descriptors,
             ),
             cancel_rollover=rollover_book.cancel_for_owner,
             binding_verified=binding_verified,

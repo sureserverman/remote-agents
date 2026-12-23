@@ -34,6 +34,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
+from remote_agents.application.ask_answers import AskOutcome, AskReading
 from remote_agents.application.backend import Backend
 from remote_agents.application.errors import DuplicateCommandError
 from remote_agents.application.host_remote_control import (
@@ -259,6 +260,16 @@ class SessionUseCaseDouble:
         """No server to ask, which is every host whose agents answer in their own pane."""
         del session_id
         return None
+
+    async def waiting_ask(self, session_id: object) -> AskReading:
+        """What `pending_permission` says, so a double models an ask in one place."""
+        return AskReading(await self.pending_permission(session_id))
+
+    async def answer_ask(self, session_id: object, expected: object, answer: object) -> AskOutcome:
+        taken = await self.answer_permission(
+            session_id, expected.request_id, answer, expected=expected
+        )
+        return AskOutcome.ANSWERED if taken else AskOutcome.UNCONFIRMED
 
     async def pending_form(self, session_id: object) -> None:
         del session_id

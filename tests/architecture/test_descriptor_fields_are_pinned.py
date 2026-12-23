@@ -108,12 +108,17 @@ import typing
 #: on its server, before its pane (`server_permissions`, Task 1.3, the 27th).
 #: It moved 27 -> 28 on 2026-12-22 by the same plan (Task 2.1): `turn_interrupt` is how a running
 #: turn is ended with its session kept. A real `None`: OpenCode's `runtime` control does it.
+#: It moved 28 -> 29 on 2026-12-23 by the plan
+#: `2026-12-21-project-first-and-parity-sub-07-bot-answers-plan.md` (Task 2.1), which grew the
+#: capability half: `ask_answers` reads and answers an agent's permission asks from outside its
+#: pane. A real `None`: OpenCode's `runtime` control does it.
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
     "launch_permissions",
     "server_permissions",
     "turn_interrupt",
+    "ask_answers",
     "sessions",
     "usage",
     "hooks",

@@ -1715,6 +1715,41 @@ class TmuxTerminal:
             return None
         return classify(capture, descriptor, title) is PaneState.DIALOG
 
+    async def screen(self, session_id: SessionId) -> str | None:
+        """`AskPane.screen`: the plain text of a pane verified to run its program (DEC-177)."""
+        observation = await self.inspect(session_id)
+        if observation is None or not observation.live:
+            return None
+        descriptor = await self._screens(session_id, observation.profile_id)
+        if descriptor is None:
+            return None
+        try:
+            return main_area(await self._gateway.capture(session_id), descriptor)
+        except (RuntimeError, TerminalTargetMissing):
+            return None
+
+    async def press_when(
+        self, session_id: SessionId, key: str, allowed: Callable[[str], bool]
+    ) -> bool:
+        """`AskPane.press_when`: read and pressed under one hold of the session's key lock."""
+        observation = await self.inspect(session_id)
+        if observation is None or not observation.live:
+            return False
+        descriptor = await self._screens(session_id, observation.profile_id)
+        if descriptor is None:
+            return False
+
+        def still_shown(capture: str) -> bool:
+            return allowed(_plain(main_area(capture, descriptor)))
+
+        try:
+            refused = await self._gateway.send_keys_when(
+                session_id, (key,), still_shown, between=still_shown
+            )
+        except (KeysBusy, TerminalTargetMissing):
+            return False
+        return refused is None
+
     async def pane_idle(self, session_id: SessionId) -> bool:
         """Whether one managed pane shows its agent's empty composer, with no turn running and
         no dialog up -- the screen the rollover launches and stops against (DEC-115).

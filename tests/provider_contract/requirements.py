@@ -49,6 +49,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "permission_presets": (SUPPORTED, "four closed permission presets, said at launch"),
         "launch_permissions": (SUPPORTED, "`--permission-mode`, measured 2026-12-22"),
         "server_permissions": (UNSUPPORTED, "told by a launch argument"),
+        "ask_answers": (UNSUPPORTED, "declared with its Stage 2 task"),
         "turn_interrupt": (SUPPORTED, "one `Esc`, measured 2026-12-22 on 2.1.356"),
         "sessions": (SUPPORTED, "transcript catalogue over the workspace mapping"),
         "usage": (SUPPORTED, "transcript accounting plus the status-line hop's recording"),
@@ -80,6 +81,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "permission_presets": (SUPPORTED, "four closed permission presets, applied after launch"),
         "launch_permissions": (UNSUPPORTED, "a launch flag takes it off its daemon (DEC-139)"),
         "server_permissions": (UNSUPPORTED, "told on its daemon, after launch"),
+        "ask_answers": (UNSUPPORTED, "declared with its Stage 2 task"),
         "turn_interrupt": (SUPPORTED, "`turn/interrupt` by the turn's id, measured 2026-12-22"),
         "sessions": (SUPPORTED, "rollout catalogue via the app-server client"),
         "usage": (
@@ -114,6 +116,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "permission_presets": (SUPPORTED, "three presets; nothing reviews a request for the owner"),
         "launch_permissions": (UNSUPPORTED, "takes no permission mode as a launch argument"),
         "server_permissions": (SUPPORTED, "session rules, measured 2026-12-22 on 2.6.4"),
+        "ask_answers": (UNSUPPORTED, "its runtime control answers them"),
         "turn_interrupt": (UNSUPPORTED, "its runtime control interrupts (DEC-155)"),
         "sessions": (SUPPORTED, "opencode.db catalogue via the CLI runner"),
         "usage": (SUPPORTED, "opencode.db message-token accounting"),
@@ -157,6 +160,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "permission_presets": (SUPPORTED, "four closed permission presets, said at launch"),
         "launch_permissions": (SUPPORTED, "`--permission-mode`, measured 2026-12-22"),
         "server_permissions": (UNSUPPORTED, "told by a launch argument"),
+        "ask_answers": (UNSUPPORTED, "declared with its Stage 2 task"),
         "turn_interrupt": (SUPPORTED, "one `Ctrl+C`, measured 2026-12-22 on 2.0.25"),
         "sessions": (SUPPORTED, "Grok's own session records, `meta.json` only, 2.0.25, 2026-12-22"),
         "usage": (

@@ -1,0 +1,91 @@
+"""Answering a permission ask from outside the pane that draws it.
+
+The half of `AgentControl` that an agent without a server of its own can still offer: read the
+one ask a session waits on, and give it one answer. Each vertical says how: what a waiting hook
+prints (Claude), a reply on its daemon (Codex), or one key onto a card that was read (Grok). An
+agent with an `AgentControl` (OpenCode) offers the same two calls there.
+
+The rule is `application.ask_answers`, once for every agent. An adapter never decides to answer.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import Protocol
+
+from remote_agents.domain.models import SessionId
+from remote_agents.ports.agent_activity import ActivityKind
+from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
+from remote_agents.ports.turn_interrupt import ResumedFrom
+
+
+class AskUnreadable(RuntimeError):
+    """The agent could not be asked what it waits on. Never raised once an answer went out."""
+
+
+class AskDelivery(StrEnum):
+    """What became of one answer handed to an agent."""
+
+    TAKEN = "taken"
+    """The agent was seen to take it."""
+    NOT_SENT = "not-sent"
+    """It never left. The ask was over, had changed, or the agent could not be reached."""
+    UNCONFIRMED = "unconfirmed"
+    """It left, and the agent was not seen to take it. It may have."""
+
+
+class AskAnswers(Protocol):
+    """One agent's permission asks, read and answered without its pane being typed into."""
+
+    async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
+        """The ask this session waits on, whole, or None when there is none that may be answered
+        from outside. Raises `AskUnreadable` when that cannot be told.
+
+        `generation` and `request_id` together name one ask and no other, a later one with the same
+        text included: an ask is answered once, and these two are what that is counted by."""
+        ...
+
+    async def answer_permission(
+        self,
+        session_id: SessionId,
+        request_id: str,
+        answer: PermissionAnswer,
+        *,
+        expected: PendingPermission,
+    ) -> AskDelivery:
+        """Answer `expected` and nothing else, once. An `AskUnreadable` here means not sent."""
+        ...
+
+
+class AskPane(Protocol):
+    """What an answer may ask of a session's pane."""
+
+    async def shows_dialog(self, session_id: SessionId) -> bool | None:
+        """Whether the pane shows a question its agent declares, or None if unreadable."""
+        ...
+
+    async def screen(self, session_id: SessionId) -> str | None:
+        """The pane's text, less decorations beside the conversation. None for a pane that is
+        gone, unreadable, or not verified to run its program (DEC-177)."""
+        ...
+
+    async def press_when(
+        self, session_id: SessionId, key: str, allowed: Callable[[str], bool]
+    ) -> bool:
+        """Send one key, once, onto a screen `allowed` accepts at that moment. False: not sent.
+        Any raise means that is not known."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class AskAnswerContext:
+    """What the composition root hands each vertical to build its `AskAnswers`."""
+
+    activity_directory: Path
+    resumed_from: ResumedFrom
+    pane: AskPane
+    newest_kind: Callable[[str], Awaitable[ActivityKind | None]]
+    """What the session last reported (DEC-162)."""

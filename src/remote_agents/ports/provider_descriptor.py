@@ -42,6 +42,7 @@ from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
 from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.agent_usage import ContextWindow
+from remote_agents.ports.ask_answer import AskAnswerContext, AskAnswers
 from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
@@ -838,6 +839,10 @@ class ProviderDescriptor:
     a factory over the service's activity directory and what a session resumed, for an agent told
     over its own server. None
     for an agent whose `runtime` control interrupts, and for one with no safe way."""
+
+    ask_answers: Callable[[AskAnswerContext], AskAnswers] | None = None
+    """Reads and answers this agent's permission asks from outside its pane, or None for an agent
+    whose `runtime` control does and for one that declares no way."""
 
     thread_permissions: ThreadPermissions | None = None
     """Applies a permission preset to a running thread on the provider's shared server, or None

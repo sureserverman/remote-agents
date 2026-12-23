@@ -20,7 +20,9 @@ from pathlib import Path
 
 from kit import drive_or_skip
 
+from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_usage import AgentUsage, UsageQuery
+from remote_agents.ports.ask_answer import AskAnswerContext, AskUnreadable
 from remote_agents.ports.provider_descriptor import TurnEdge
 from remote_agents.ports.turn_interrupt import InterruptKey
 
@@ -278,6 +280,33 @@ async def test_remote_control_default_contract(descriptor, tmp_path: Path) -> No
     port = spec.port(tmp_path / "absent" / "settings.json")
     assert isinstance(await port.read(), RemoteControlDefault)
     assert not (tmp_path / "absent").exists(), "a read created the settings file"
+
+
+async def test_ask_answers_contract(descriptor, tmp_path) -> None:
+    """One way to answer an ask per provider, and a session nothing is known of has no ask."""
+    declared = drive_or_skip(descriptor, "ask_answers")
+    assert descriptor.runtime is None or descriptor.runtime.control is None
+    assert descriptor.activity is not None, "the owner is told of an ask by the agent's hook"
+
+    class Pane:
+        async def shows_dialog(self, _session_id) -> None:
+            return None
+
+        async def screen(self, _session_id) -> None:
+            return None
+
+        async def press_when(self, *_args) -> bool:
+            raise AssertionError("reading an ask pressed a key")
+
+    async def nothing(_value) -> None:
+        return None
+
+    built = declared(AskAnswerContext(tmp_path, nothing, Pane(), nothing))
+    session = SessionId.new()
+    try:
+        assert await built.pending_permission(session) is None
+    except AskUnreadable:
+        pass
 
 
 def test_turn_interrupt_contract(descriptor, tmp_path) -> None:

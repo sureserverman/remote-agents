@@ -142,6 +142,12 @@ _GUARDED: dict[tuple[str, str], tuple[str, str, str]] = {
         "unread screen, another turn, and a draft where the key would delete it (one key, so "
         "nothing is ever sent after the first)",
     ),
+    ("press_when", "(key,)"): (
+        "still_shown",
+        "still_shown",
+        "anything but the permission card the owner was shown, whole and unchanged, as the agent's "
+        "own vertical reads it (one key, so nothing is ever sent after the first)",
+    ),
     ("_interrupt_running_turn", "interrupt"): (
         "running",
         "running",
