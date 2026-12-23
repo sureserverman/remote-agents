@@ -6,7 +6,11 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from remote_agents.adapters.agents.pi.hooks import HOOK_LICENCE
-from remote_agents.adapters.agents.pi.screens import PI_COMPOSER, PI_TRUST_DIALOG
+from remote_agents.adapters.agents.pi.screens import (
+    PI_COMPOSER,
+    PI_INTERRUPT,
+    PI_TRUST_DIALOG,
+)
 from remote_agents.adapters.agents.pi.sessions import PiSessionCatalogue
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
@@ -43,6 +47,7 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
         glyph="🥧",
         name="Pi",
         sessions=sessions,
+        turn_interrupt=PI_INTERRUPT,
         hooks="pi",
         activity=HOOK_LICENCE,
         composer=PI_COMPOSER,

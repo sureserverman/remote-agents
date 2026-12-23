@@ -29,6 +29,7 @@ from remote_agents.adapters.tmux.composer import (
     owner_dialog,
     prompt_refusal,
     shell_line_refusal,
+    shows,
     stale_shell_line,
     transcript_above_box,
     turn_ended,
@@ -1425,6 +1426,9 @@ class TmuxTerminal:
         (Claude, before its first output). Claude fires no hook for it, so its marker is ended
         here, once the screen has stayed ended. A screen not shown over keeps it, with a new
         start: a message queued in Claude starts at once under the same marker.
+
+        A key that ended a wait of the agent's own (`InterruptKey.waits`) is not watched: the
+        marker is left to the agent's hook, and the answer is that nothing confirmed it.
         """
         observation = await self.inspect(session_id)
         if observation is None:
@@ -1438,10 +1442,11 @@ class TmuxTerminal:
         if not isinstance(interrupt, InterruptKey):
             return InterruptOutcome.UNAVAILABLE
         refusal: InterruptOutcome | None = None
-        drawn, drafted = 0, ""
+        drawn, drafted, waiting = 0, "", False
 
         def running(capture: str) -> bool:
-            nonlocal refusal, drawn, drafted
+            nonlocal refusal, drawn, drafted, waiting
+            waiting = shows(interrupt.waits, capture, descriptor)
             drawn = _count(interrupt.cut_off, capture)
             drafted = composer_draft(capture, descriptor) or ""
             refusal = self._interrupt_refusal(
@@ -1460,6 +1465,8 @@ class TmuxTerminal:
             return InterruptOutcome.NOT_RUNNING
         if refusal is not None:
             return refusal
+        if waiting:
+            return InterruptOutcome.UNAVAILABLE
 
         async def look() -> tuple[int, bool, str]:
             """The cut-off lines drawn, whether the screen shows the turn over, and the prompt it

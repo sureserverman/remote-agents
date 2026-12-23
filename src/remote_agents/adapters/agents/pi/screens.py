@@ -7,6 +7,7 @@ Measured on 0.85.1 at 100 and 50 columns (`docs/acceptance-pi-screens.md`); the 
 from __future__ import annotations
 
 from remote_agents.ports.provider_descriptor import ComposerScreen, TrustDialog
+from remote_agents.ports.turn_interrupt import InterruptKey
 
 #: Asked before anything else is drawn. The mark opens on `Trust`, which Pi saves for this folder.
 #: `Escape` is the "no" that saves nothing; Pi then stays open, and the pane is ended for it.
@@ -68,11 +69,14 @@ _PICKERS = (
     rf"^  Type to search:[^\n]*\n{_PLAIN}",  # /tree
 )
 
+#: Pi's own wait: for its next try, or while it shortens the conversation.
+_WAITING = rf"{_STATUS}(?:(?!─)[^\n]*\n)*(?:{_PLAIN}|{_BELOW}){_END}"
+
 PI_COMPOSER = ComposerScreen(
     composer=_BOX,
     busy=(
         rf"{_WORKING}\n(?:(?!{_PLAIN}$)[^\n]*\n)*(?:{_PLAIN}|{_BELOW}){_END}",
-        rf"{_STATUS}(?:(?!─)[^\n]*\n)*(?:{_PLAIN}|{_BELOW}){_END}",
+        _WAITING,
     ),
     dialogs=tuple(picker + _REST for picker in _PICKERS),
     folded=(r"\[paste #\d+ (?:\+\d+ lines|\d+ chars)\]",),
@@ -82,4 +86,14 @@ PI_COMPOSER = ComposerScreen(
     menu_absent=rf"(?:\A|\n)(?:{_PLAIN}|{_BELOW}) *{_KEPT_UNDER}{_FOOTER_ROWS}",
     pasted_command_opens_no_menu=True,
     draft_line=r"^\s*",
+)
+
+#: One `Escape`. A draft stays, and messages waiting in Pi go back to the box. A second within half
+#: a second on an empty box opens `/tree`. In a wait it cancels the wait: the turn's outcome came
+#: before it, and Pi may go on with a message queued behind it.
+PI_INTERRUPT = InterruptKey(
+    "Escape",
+    keeps_draft=True,
+    cut_off=r"^ (?:Operation aborted|Error: This operation was aborted) *$",
+    waits=(_WAITING,),
 )

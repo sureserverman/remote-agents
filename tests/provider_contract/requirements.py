@@ -208,7 +208,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "launch_permissions": (UNSUPPORTED, "Pi has no permission modes"),
         "server_permissions": (UNSUPPORTED, "Pi has no permission modes"),
         "ask_answers": (UNSUPPORTED, "Pi asks for no permission"),
-        "turn_interrupt": (UNSUPPORTED, "built in Task 3.4"),
+        "turn_interrupt": (SUPPORTED, "one `Escape`, measured 2026-12-23 on 0.85.1"),
         "sessions": (SUPPORTED, "Pi's own session files, 0.85.1, 2026-12-23"),
         "usage": (UNSUPPORTED, "built in Task 3.5"),
         "hooks": (SUPPORTED, "one generated extension; 0.85.1, 2026-12-23"),

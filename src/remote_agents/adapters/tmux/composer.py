@@ -499,6 +499,12 @@ REFUSAL_FOR: dict[PaneState, PromptReason] = {
 """The reason a pane that is not IDLE gives for refusing a message."""
 
 
+def shows(patterns: tuple[str, ...], capture: str, descriptor: ProviderDescriptor) -> bool:
+    """Whether any of an agent's own screen patterns is on the capture, read as `classify` does."""
+    declared = descriptor.composer
+    return declared is not None and _found(patterns, _screen(capture, declared))
+
+
 def busy_on_screen(capture: str, descriptor: ProviderDescriptor) -> bool:
     """Whether the capture shows the line the agent draws only while a turn runs
     (`ComposerScreen.running_turn`)."""
