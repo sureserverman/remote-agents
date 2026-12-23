@@ -279,6 +279,91 @@ async def test_a_row_that_cannot_be_read_costs_only_itself(
     assert await listed(catalogue(tmp_path / "home", project)) == [(0, "title 0")]
 
 
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"workspace_uris": '[{"uri": "file:///home/owner/project"}]'},
+        {"workspace_uris": '["file://"]'},
+        {"workspace_uris": '["file:///home/%00/project"]'},
+        {"last_modified_time": 1766500000.5},
+        {"last_modified_time": 1701011234},
+    ],
+    ids=[
+        "folders as objects",
+        "no folder",
+        "a folder no path can hold",
+        "times as numbers",
+        "a number like a date",
+    ],
+)
+async def test_a_list_of_which_no_row_can_be_read_is_unavailable_and_not_empty(
+    tmp_path, running, project, changed
+) -> None:
+    """As after an update of Antigravity that writes a folder or a time in another way."""
+    held(running, 0, project, **changed)
+    held(running, 1, project, **changed)
+    source = catalogue(tmp_path / "home", project)
+
+    page = await ask(source)
+    assert (page.conversations, page.unavailable_reason) == ((), "catalogue_unavailable")
+
+    held(running, 2, project)
+    assert await listed(source) == [(2, "title 2")]
+
+
+async def test_a_list_of_nothing_to_go_back_to_is_empty(tmp_path, running, project) -> None:
+    held(running, 1, project, parent_conversation_id=IDS[0], nesting_depth=1)
+    held(running, 2, project, step_count=0, last_modified_time="0001-01-01 00:00:00+00:00")
+
+    assert await listed(catalogue(tmp_path / "home", project)) == []
+
+
+async def test_no_parent_may_be_written_as_nothing_at_all(tmp_path, running, project) -> None:
+    """1.6.3 writes an empty text and forbids NULL; a later table may not."""
+    running.execute("DROP TABLE conversation_summaries")
+    running.execute(TABLE.replace(" NOT NULL", ""))
+    held(running, 0, project, parent_conversation_id=None, nesting_depth=None)
+    held(running, 1, project, parent_conversation_id=IDS[0], nesting_depth=None)
+
+    assert await listed(catalogue(tmp_path / "home", project)) == [(0, "title 0")]
+
+
+async def test_a_folder_reached_through_a_link_is_the_same_folder(
+    tmp_path, running, project
+) -> None:
+    link, loop = tmp_path / "linked", tmp_path / "loop"
+    link.symlink_to(project)
+    loop.symlink_to(loop)
+    held(running, 0, link, minute=1)
+    held(running, 1, project)
+    held(running, 2, loop)
+
+    for registered in (link, project):
+        source = catalogue(tmp_path / "home", registered)
+        assert await listed(source) == [(0, "title 0"), (1, "title 1")]
+
+
+async def test_a_conversation_deleted_after_it_was_listed_is_not_opened(
+    tmp_path, folder, running, project
+) -> None:
+    """Antigravity opens a new, empty conversation for an id it does not hold, and says nothing."""
+    held(running, 0, project, minute=1)
+    held(running, 1, project)
+    source = catalogue(tmp_path / "home", project)
+    deleted, kept = (await ask(source)).conversations
+
+    running.execute("DELETE FROM conversation_summaries WHERE conversation_id = ?", [IDS[0]])
+    running.commit()
+
+    assert await source.resolve_conversation(deleted.reference) is None
+    found = await source.resolve_conversation(kept.reference)
+    assert found is not None and found.provider_conversation_id.value == IDS[1]
+
+    (folder / "conversation_summaries.db-wal").unlink()
+    (folder / "conversation_summaries.db").write_text("no list, so nothing says it is gone")
+    assert await source.resolve_conversation(kept.reference) == found
+
+
 async def test_a_conversation_belongs_to_the_first_of_its_folders(
     tmp_path, running, project
 ) -> None:

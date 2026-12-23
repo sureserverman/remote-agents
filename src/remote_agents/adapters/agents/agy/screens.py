@@ -1,7 +1,8 @@
 """How Antigravity draws its prompt box, its work and its questions.
 
-Measured on 1.6.3 at 100 and 50 columns (`docs/acceptance-agy-screens.md`,
-`docs/acceptance-agy-permissions.md`); the captures are in `tests/fixtures/panes/agy/`.
+Measured on 1.6.3 at 100 and 50 columns, and a few screens narrower or shorter
+(`docs/acceptance-agy-screens.md`, `docs/acceptance-agy-permissions.md`); the captures are in
+`tests/fixtures/panes/agy/`.
 """
 
 from __future__ import annotations
@@ -16,6 +17,10 @@ AGY_TRUST_DIALOG = TrustDialog(
     negative="No, exit",
     cursor=">",
     identifies_by="\nAntigravity CLI requires",
+    # Its keys, the model's row, and room for a notice. The further rows of a card's command start
+    # at the left edge as well, but the card's own answers and keys are under them.
+    last_row=r" +↑/↓ Navigate(?: · |\n +)enter Confirm[^\n]*"
+    r"(?:\n(?![─>!]|esc to cancel|\? for|Keyboard:| *(?:↑/↓|←/→))[^\n]*){0,3}",
 )
 
 _RULE = r"─{10,}"
@@ -49,6 +54,8 @@ AGY_COMPOSER = ComposerScreen(
         r"^Keyboard: [^\n]*(?:\n[^\n]*){0,3}\Z",
     ),
     folded=(r"\[Pasted text #\d+ (?:\+\d+ lines|\d+ chars)\]",),
+    # On the mark's own row, over the end of a draft the pane has no room for.
+    scrolled=r"^ ↑ \d+ more lines?$",
     command_menu=rf"^{_LOWER}\n> (?P<first>/\S+)",
     space_closes_file_list=True,
     # A row of the list starts at most three columns in, and the model's name on the last row far

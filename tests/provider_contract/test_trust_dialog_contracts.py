@@ -176,10 +176,17 @@ def _agy() -> TrustDialog:
     return dialog
 
 
-AGY_ASKS = [_CAPTURES["agy"], (AGY_PANES / "dialog_trust_50.txt").read_text(encoding="utf-8")]
+#: At 39 columns the question is on two rows, and at 24 its first answer is as well.
+AGY_ASKS = [
+    _CAPTURES["agy"],
+    *(
+        (AGY_PANES / f"dialog_trust_{width}.txt").read_text(encoding="utf-8")
+        for width in (50, 39, 24)
+    ),
+]
 
 
-@pytest.mark.parametrize("screen", AGY_ASKS, ids=["100", "50"])
+@pytest.mark.parametrize("screen", AGY_ASKS, ids=["100", "50", "39", "24"])
 def test_antigravity_s_question_is_answered_from_the_row_its_mark_is_on(screen: str) -> None:
     assert classify_trust_capture(screen, _agy()) is TrustState.AWAITING
     assert plan_trust_keys(screen, _agy()) == ("Enter",)
@@ -199,6 +206,28 @@ def test_a_screen_that_shows_antigravity_s_question_in_words_is_not_asking() -> 
         screen = f"{asked}\n{shown[shown.index('─' * 100) :]}"
         assert classify_trust_capture(screen, _agy()) is TrustState.UNKNOWN, under
         assert plan_trust_keys(screen, _agy(), accept=False) is None
+
+
+@pytest.mark.parametrize("asked", AGY_ASKS, ids=["100", "50", "39", "24"])
+@pytest.mark.parametrize(
+    "under",
+    ["command_card", "command_card_50", "edit_card_50", "question_card", "dialog_diff"]
+    + ["idle", "draft", "busy", "subagent_card", "shell_mode"],
+)
+def test_antigravity_s_question_with_anything_under_it_is_not_asking(
+    asked: str, under: str
+) -> None:
+    """The further lines of a command start at the left edge, so a card can hold the question as it
+    is drawn, and `Enter` there runs the command."""
+    shown = (AGY_PANES / f"{under}.txt").read_text(encoding="utf-8")
+    rows = shown.splitlines()
+    # From the box or a card's first answer down; a page has neither, and stands whole.
+    marked = [at for at, row in enumerate(rows) if row.startswith(("─" * 40, "> "))]
+    screen = "\n".join([asked.rstrip(), *rows[marked[-1] if marked else 0 :]])
+    assert classify_trust_capture(asked, _agy()) is TrustState.AWAITING
+    assert classify_trust_capture(screen, _agy()) is TrustState.UNKNOWN
+    for accept in (True, False):
+        assert plan_trust_keys(screen, _agy(), accept=accept) is None
 
 
 def test_no_two_providers_identify_themselves_by_the_same_string() -> None:

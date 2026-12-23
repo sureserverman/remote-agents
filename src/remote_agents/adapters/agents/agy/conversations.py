@@ -53,7 +53,8 @@ _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,255}")
 _CONVERSATIONS = """
 SELECT conversation_id, title, preview, last_modified_time, workspace_uris
 FROM conversation_summaries
-WHERE parent_conversation_id = '' AND nesting_depth = 0 AND step_count > 0
+WHERE coalesce(parent_conversation_id, '') = '' AND coalesce(nesting_depth, 0) = 0
+AND step_count > 0
 """
 
 
@@ -110,7 +111,16 @@ class AgyConversationCatalogue:
     async def resolve_conversation(
         self, reference: ConversationReference
     ) -> ResolvedConversation | None:
-        return self._known.get(reference)
+        known = self._known.get(reference)
+        if known is None:
+            return None
+        try:
+            rows = await asyncio.to_thread(self._rows)
+        except (OSError, sqlite3.Error):
+            return known  # nothing says that it is gone
+        # Antigravity opens a new, empty conversation for an id it no longer holds, without a word.
+        held = any(row.conversation == known.provider_conversation_id for row in rows)
+        return known if held else None
 
     async def resume_capabilities(self) -> tuple[ProfileResumeCapability, ...]:
         # A host where it was never used has no database: an empty history, not an unreadable one.
@@ -120,6 +130,7 @@ class AgyConversationCatalogue:
         self, folders: tuple[tuple[ProjectId, Path, Path | None], ...]
     ) -> list[ResolvedConversation]:
         rows = self._rows()
+        begun_in = {folder: _real(Path(folder)) for folder in {row.folder for row in rows}}
         found = [
             ResolvedConversation(
                 ConversationSummary(
@@ -134,9 +145,9 @@ class AgyConversationCatalogue:
                 worktree,
             )
             for project_id, path, worktree in folders
-            for folder in (str(path.resolve(strict=False)),)
+            for folder in (_real(path),)
             for row in rows
-            if row.folder == folder
+            if begun_in[row.folder] == folder
         ]
         return unique_conversations(found, self._project_paths)[:_MAX_CATALOGUE_ITEMS]
 
@@ -173,6 +184,14 @@ class AgyConversationCatalogue:
         return None if path is None else ((project_id, path),)
 
 
+def _real(folder: Path) -> Path:
+    """The folder behind any link, or as it is written where its links lead nowhere."""
+    try:
+        return folder.resolve()
+    except (OSError, RuntimeError):
+        return folder
+
+
 def _state(file: Path) -> tuple[int, int, int] | None:
     """What tells one state of a file from the next; None for a file that is not there."""
     try:
@@ -190,7 +209,10 @@ def _conversations(copy: Path) -> tuple[_Held, ...]:
         # Text that is not UTF-8 spoils its own row, not the whole read.
         connection.text_factory = lambda raw: raw.decode("utf-8", "replace")
         rows = connection.execute(_CONVERSATIONS).fetchall()
-    return tuple(held for row in rows if (held := _held(*row)) is not None)
+    held = tuple(each for row in rows if (each := _held(*row)) is not None)
+    if rows and not held:
+        raise OSError("Antigravity's list is written in a way that is not known here")
+    return held
 
 
 def _held(
@@ -199,12 +221,14 @@ def _held(
     """One row as it is listed, or None for one that cannot be read."""
     if not isinstance(conversation, str) or _ID.fullmatch(conversation) is None:
         return None
+    if not isinstance(modified, str):
+        return None  # a number of seconds can read as a day of another century
     try:
-        updated_at = datetime.fromisoformat(str(modified))
+        updated_at = datetime.fromisoformat(modified)
         first = json.loads(str(folders))[0]
     except (ValueError, LookupError, TypeError, RecursionError):
         return None
-    if not isinstance(first, str) or not first.startswith("file://"):
+    if not isinstance(first, str) or not first.startswith("file:///") or "%00" in first:
         return None
     return _Held(
         ProviderConversationId(conversation),

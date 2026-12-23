@@ -305,6 +305,11 @@ def _captures() -> dict[str, str]:
     return captures
 
 
+_ANTIGRAVITY_ASKS = frozenset(
+    {"trust_dialogs/agy.txt", "panes/agy/dialog_trust.txt"}
+    | {f"panes/agy/dialog_trust_{width}.txt" for width in (50, 39, 24)}
+)
+
 #: Each declared dialog's current measured capture. Named rather than inferred from file names,
 #: because two captures named for an agent are not its current dialog: `trust_dialogs/
 #: claude.txt` is a claude 2.1.266 pane that raised no dialog, and `panes/codex/
@@ -316,9 +321,7 @@ CURRENT_DIALOG_CAPTURES = {
     "pi": frozenset(
         {"trust_dialogs/pi.txt", "panes/pi/dialog_trust.txt", "panes/pi/dialog_trust_50.txt"}
     ),
-    "agy": frozenset(
-        {"trust_dialogs/agy.txt", "panes/agy/dialog_trust.txt", "panes/agy/dialog_trust_50.txt"}
-    ),
+    "agy": _ANTIGRAVITY_ASKS,
 }
 
 
@@ -326,9 +329,7 @@ CURRENT_DIALOG_CAPTURES = {
 #: alone makes a claude pane read as awaiting trust. A pane is read with its own agent's profile, so
 #: no Antigravity pane meets it, and an answer's key needs the whole declared dialog.
 PRE_TRUST_LINE_OF_ANOTHER = {
-    "claude": frozenset(
-        {"trust_dialogs/agy.txt", "panes/agy/dialog_trust.txt", "panes/agy/dialog_trust_50.txt"}
-    ),
+    "claude": _ANTIGRAVITY_ASKS,
 }
 
 

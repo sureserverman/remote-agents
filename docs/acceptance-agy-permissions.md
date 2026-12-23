@@ -127,6 +127,9 @@ scrollback (`command_card_long.txt`). The whole command is in `PreToolUse`
 The box under it is empty and the last row begins `? for shortcuts`, because the main turn has ended.
 `Ctrl+K` allowed it. It is not one of the cards the bot can answer.
 
+What is typed meanwhile goes into the box: `hello`, `1` and `y` stood there as a draft, the question
+stayed and the command did not run (`draft_subagent.txt`). So the pane takes a message.
+
 ## Waiting signal
 
 While a command card, a file card, a question of Antigravity's own or a subagent's question waits, two things are true, and

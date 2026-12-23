@@ -94,6 +94,30 @@ def test_a_draft_is_read_as_typed() -> None:
     assert composer_draft(screen("idle_after_turn"), AGY) == ""
 
 
+def words(size: int) -> str:
+    return " ".join(f"w{number:04}" for number in range(size // 6 + 1))[:size]
+
+
+@pytest.mark.parametrize(
+    ("name", "size"), [("draft_scrolled_80", 1000), ("draft_scrolled_39", 800)]
+)
+def test_a_draft_taller_than_its_box_is_submitted_by_the_end_it_shows(name: str, size: int) -> None:
+    """Up to 1,000 characters are not folded, and a small pane shows the end of them alone."""
+    shown = screen(name)
+    assert " more lines\n" in shown and "w0000" not in shown
+    assert enter_refusal(shown, AGY, words(size)) is None
+    assert enter_refusal(shown, AGY, words(size) + " more") is PromptReason.DRAFT_NOT_SEEN
+    unmarked = shown.replace(" more lines\n", " more words\n")
+    assert enter_refusal(unmarked, AGY, words(size)) is PromptReason.DRAFT_NOT_SEEN
+
+
+def test_a_message_goes_to_the_main_agent_while_a_subagent_s_question_waits() -> None:
+    """Measured: `1` and `y` typed there stay in the box, and the question is not answered."""
+    assert classify(screen("subagent_card"), AGY) is PaneState.IDLE
+    assert "ctrl+k approve" in screen("draft_subagent")
+    assert enter_refusal(screen("draft_subagent"), AGY, "hello1y") is None
+
+
 @pytest.mark.parametrize("words", ["+60 lines", "3000 chars"])
 def test_a_folded_paste_is_submitted(words: str) -> None:
     shown = screen("draft_folded").replace("+60 lines", words)

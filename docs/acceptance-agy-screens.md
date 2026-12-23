@@ -59,7 +59,10 @@ is not: it says what those sections say.
 
 - It is wrapped at a word. The box grows with it: 15 lines were drawn whole (`draft_lines.txt`).
 - A long paste is folded: 60 lines to `[Pasted text #1 +60 lines]`, 3,000 characters to
-  `[Pasted text #2 3000 chars]` (`draft_folded.txt`). 22 lines are folded too, 15 are not.
+  `[Pasted text #2 3000 chars]` (`draft_folded.txt`). 17 lines are folded too, 15 are not. At 80x24
+  1,001 characters were folded and 1,000 were not.
+- **A draft the pane has no room for shows its end**, under `↑ 2 more lines` on the row of the mark:
+  1,000 characters at 80x24 (`draft_scrolled_80.txt`), 800 at 39x24 (`draft_scrolled_39.txt`).
 - `!` at the start is shell mode: the mark becomes `!`, and the last row says
   `activated bash mode · esc to cancel` (`shell_mode.txt`).
 - `Ctrl+U` deletes one row of a draft. `Escape` and `Ctrl+C` leave a draft as it is.
@@ -130,6 +133,8 @@ Asked before anything else in a folder that is not in `trustedWorkspaces`, on a 
 | `No, exit` | `Down`, `Enter` | `agy` ends with status 0, and nothing is written |
 
 At 50 columns the folder's path wraps or is cut, and both answers stand whole on their own rows.
+Rows are broken at a word: the question from 41 columns down (`dialog_trust_39.txt`), and at 24 the
+first answer and the row of keys too (`dialog_trust_24.txt`).
 
 ## Interrupt
 

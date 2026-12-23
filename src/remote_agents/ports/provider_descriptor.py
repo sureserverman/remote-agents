@@ -72,9 +72,9 @@ class TrustDialog:
     its own agent draws, cross-checked in `tests/provider_contract` against every other agent's
     real capture rather than against its siblings' declarations.
 
-    Short strings, deliberately. A pane capture wraps at the pane's width, so a long sentence
-    can be split across two rows at a width nobody measured — and an identifier that wraps is
-    an identifier that vanishes exactly when the dialog is on screen.
+    Short strings, deliberately. An agent breaks a long row at the pane's width. The classifier
+    puts a phrase broken at a word on one row again, but not one broken inside a word or by the
+    border of a box.
     """
 
     question: str
@@ -109,8 +109,9 @@ class TrustDialog:
     five answers and `Trust` is in every one, so only the whole row tells them apart. Such a
     dialog is answered by its `answer_keys`, and no mark is moved: its rows are not adjacent."""
     last_row: str | None = None
-    """A pattern the whole last row drawn has to match, for an agent that asks before it draws
-    anything else. A conversation that shows the dialog has the agent's own box under it."""
+    """A pattern the end of the screen has to match, from the start of a row, for an agent that
+    asks before it draws anything else. A conversation or a card that shows the dialog has the
+    agent's own rows under it."""
 
 
 @dataclass(frozen=True, slots=True)
