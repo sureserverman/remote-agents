@@ -972,7 +972,11 @@ class TmuxTerminal:
             elif self._has_readiness_evidence(session_id, profile, capture):
                 if profile.trust_settle_seconds <= 0.0:
                     return observation
-                if ready is None:
+                # Without a marker, as on a resume, a live pane that is still blank proves only
+                # that the program was started: a busy host leaves it so for longer than the
+                # settle, and the question then came after it (Pi, 2026-12-23).
+                undrawn = profile.readiness_marker is None and not capture.strip()
+                if ready is None or (undrawn and now < deadline):
                     ready = observation
                     settle_deadline = now + profile.trust_settle_seconds
             await asyncio.sleep(0.01)

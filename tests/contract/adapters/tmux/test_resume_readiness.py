@@ -1,6 +1,8 @@
 """A resumed agent proves itself by its pane, because it reprints no banner."""
 
+import asyncio
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -21,6 +23,7 @@ from remote_agents.ports.terminal import (
 )
 
 _EXECUTABLE = "/usr/bin/claude"
+_PANES = Path(__file__).parents[3] / "fixtures" / "panes"
 
 
 def _profile(marker: str | None, blockers: tuple[str, ...] = ()) -> LaunchProfile:
@@ -857,3 +860,53 @@ async def test_a_folder_lookup_that_fails_refuses_the_launch_with_no_pane(tmp_pa
 
     assert observation.detail == "invalid_intent"
     assert gateway.launched == 0
+
+
+class _SlowToDraw(Gateway):
+    """A resumed agent whose pane is live and blank for a while, then shows what it draws."""
+
+    def __init__(self, session_id: SessionId, tmp_path: Path, blank_for: float, then: str) -> None:
+        super().__init__(session_id, then, tmp_path)
+        self._draws_at = asyncio.get_running_loop().time() + blank_for
+
+    async def capture(self, _session_id: SessionId) -> str:
+        return self._capture if asyncio.get_running_loop().time() >= self._draws_at else "\n\n"
+
+
+async def _settled(tmp_path: Path, *, blank_for: float, budget: float, then: str):
+    """What a resume is reported as when its wait for a trust question is 0.05 s."""
+    session_id = SessionId.new()
+    terminal = TmuxTerminal(
+        _SlowToDraw(session_id, tmp_path, blank_for, then),
+        {},
+        {},
+        startup_timeout=budget,
+        trust_dialogs=profile_trust_dialogs(),
+    )
+    profile = replace(_profile(None), trust_settle_seconds=0.05)
+    began = asyncio.get_running_loop().time()
+    settled = await terminal._settle_readiness(session_id, ProfileId("claude"), profile)
+    return settled, asyncio.get_running_loop().time() - began
+
+
+async def test_a_resume_waits_for_the_question_from_its_first_drawing(tmp_path: Path) -> None:
+    """A busy host starts an agent slowly: Pi's question came after the wait, 12 times of 12."""
+    question = (_PANES / "claude" / "dialog_trust.txt").read_text(encoding="utf-8")
+
+    settled, _ = await _settled(tmp_path, blank_for=0.3, budget=5.0, then=question)
+
+    assert settled.live and settled.awaiting_trust
+
+
+async def test_a_resume_that_draws_no_question_is_ready_soon_after(tmp_path: Path) -> None:
+    settled, took = await _settled(tmp_path, blank_for=0.1, budget=5.0, then="> ")
+
+    assert settled.live and not settled.awaiting_trust
+    assert took < 2.0, "it waited for the whole budget"
+
+
+async def test_a_resume_that_draws_nothing_is_never_failed_for_it(tmp_path: Path) -> None:
+    settled, took = await _settled(tmp_path, blank_for=60.0, budget=0.3, then="")
+
+    assert settled.live and not settled.awaiting_trust
+    assert took >= 0.3

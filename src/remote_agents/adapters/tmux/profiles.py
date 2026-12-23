@@ -136,8 +136,8 @@ _PRE_TRUST_SCREENS = {
 #: repos (2026-10-09), and 13 of them returned ready over a pane that then drew the dialog.
 #: 0.75 s is the owner's ruling, about 1.6x the worst gap measured, and was re-measured
 #: against the same drill (`docs/acceptance-2026-10-09-codex-trust-settle.md`). **Launches
-#: only:** a resume has no readiness marker, so its window opens at the first live pane rather
-#: than at a banner, and no resume was measured.
+#: only:** a resume has no readiness marker, so its window opens at the first thing its pane
+#: draws rather than at a banner, and no resume was measured.
 #:
 #: `claude` is 0.0 because ten launches produced **no dialog at all** on this host, which makes
 #: its gap *undefined* rather than zero. The number is a floor chosen in the absence of the
@@ -152,7 +152,7 @@ _PRE_TRUST_SCREENS = {
 #:
 #: `pi` asks before it draws its ready sign, 0.23 s after the launch (six launches, 0.85.1,
 #: 2026-12-23), so a launch has no gap. A resume has no ready sign and opens its window at the
-#: first live pane: 0.23 s times about 1.6, Codex's rule.
+#: first thing drawn, which is the question itself. 0.23 s times about 1.6, Codex's rule.
 #:
 #: `opencode` is absent rather than zero, because an unmeasured agent and an agent measured at
 #: zero are different things and the `.get` default is where the first belongs.
