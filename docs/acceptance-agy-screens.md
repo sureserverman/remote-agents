@@ -98,16 +98,24 @@ A list **below** the box, five entries at a time, the chosen one marked `>`. Its
 - `/skills` draws a hint of its own in the box, `/skills reload`, in grey. The box then does not hold
   what was pasted, so a relayed `/skills` is not submitted and stays there. No other command did.
 
+- **`@name` at the end of a draft opens the same kind of list, of files** (`draft_file_list.txt`). `Enter`
+  then writes the first match into the draft and sends nothing: `look at @he` became
+  `look at @hello.txt`. A space after the name closes the list. An address such as
+  `me@example.org` opens none.
+
 ## Pages under the box
 
 `/hooks`, `/resume`, `/model`, `/config`, `/agents`, `/tasks`, `/mcp`, `/usage`, `/artifact` and
 `/permissions` open a page **below an empty box that is still drawn**, and the page has the keys
-(`dialog_hooks.txt`, `dialog_tasks.txt`, `dialog_resume_50.txt`). So an empty box is not enough to
+(`dialog_hooks.txt`, `dialog_tasks.txt`, `dialog_usage.txt`,
+`dialog_resume_50.txt`). So an empty box is not enough to
 call the prompt idle: only the command list, the background panel and the last row belong under it.
 Most pages end in a row that begins `Keyboard:`; `/hooks` ends in `↑/↓ Navigate · enter Select`,
-`/usage` in `↑/↓ Scroll`, `/diff` in `←/→ switch view · esc dismiss`.
+`/usage` in `↑/↓ Scroll`, and `/diff`, which takes the whole screen, in
+`←/→ switch view · esc dismiss` (`dialog_diff.txt`).
 
-`/statusline` is not a page: it switches the status line off and saves that in `settings.json`.
+`/statusline` is not a page: it switches the status line off and saves that in `settings.json`. The
+last row and the context mark are drawn as before, so the prompt is still read.
 `/schedule` and `/goal` start a turn. No drill may send one of them.
 
 ## Trust question
@@ -154,7 +162,7 @@ At 50 columns the line is cut: `⎿  Interrupted · What should Antigravity CLI 
 |---|---|---|
 | An empty box | ends | ends |
 | A draft | nothing, the draft stays | ends |
-| A running turn | ends, the turn with it | interrupts, then arms; a third press ends |
+| A running turn, a message queued or not | ends, the turn with it (`busy_exit_confirm.txt`) | interrupts, then arms; a third press ends |
 
 - `agy` ends with status 0 and prints `agy --conversation=<id>` when the conversation has a message.
 - Three `Ctrl+C` in a row end it from everywhere, but from an empty box the third can arrive while

@@ -47,7 +47,7 @@ _MAX_CATALOGUE_ITEMS = 250
 #: A checkpoint between the two copies loses rows, so files that changed are copied again.
 _COPIES = 5
 #: It becomes an argument of a launch, where a leading dash would be read as an option.
-_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,255}")
 #: A subagent has a parent, and a session where only a command was typed has no step. The same
 #: database holds every conversation's words, in tables that are not read.
 _CONVERSATIONS = """

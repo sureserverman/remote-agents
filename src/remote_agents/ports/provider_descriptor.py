@@ -249,6 +249,10 @@ class ComposerScreen:
     """A pasted `/` command, bare or with arguments, opens no menu and `Enter` runs exactly it
     (Pi). It is submitted only where `menu_absent` matches, which such an agent has to declare:
     a menu that is there after all counts as one that disagrees. `command_menu` is not read."""
+    space_closes_file_list: bool = False
+    """An `@name` at the end of a draft opens a list whose first file `Enter` writes into the draft,
+    sending nothing, and a space after the name closes it (Antigravity). The relay types that
+    space."""
     busy_outside_a_turn: bool = False
     """The screen also reads busy, or shows a dialog, over work that ends in no "finished" event: a
     shell command of the owner's, a compaction (Pi). A message is then queued only while a turn is

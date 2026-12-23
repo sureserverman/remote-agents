@@ -44,11 +44,13 @@ AGY_COMPOSER = ComposerScreen(
     # Every card, list and page ends in its keys, and then the last row. The command list does too,
     # but its keys are for the draft in the box.
     dialogs=(
-        r"^ {2,3}↑/↓ Navigate(?! · enter Select · tab)[^\n]*(?:\n[^\n]*){0,3}\Z",
+        r"^ {2,3}↑/↓ (?:Scroll|Navigate(?! · enter Select · tab))[^\n]*(?:\n[^\n]*){0,3}\Z",
+        r"^ {2,3}←/→ switch view[^\n]*(?:\n[^\n]*){0,3}\Z",
         r"^Keyboard: [^\n]*(?:\n[^\n]*){0,3}\Z",
     ),
     folded=(r"\[Pasted text #\d+ (?:\+\d+ lines|\d+ chars)\]",),
     command_menu=rf"^{_LOWER}\n> (?P<first>/\S+)",
+    space_closes_file_list=True,
     # A row of the list starts at most three columns in, and the model's name on the last row far
     # beyond.
     menu_absent=rf"\n{_LOWER} *\n(?:{_BACKGROUND})?(?: *\n)* {{4,}}\S[^\n]*\s*\Z",

@@ -153,6 +153,29 @@ def test_an_idle_pane_gets_the_text_through_a_buffer_then_one_enter() -> None:
     assert pane.keys == ["Enter"], "exactly one key, and it is Enter"
 
 
+@pytest.mark.parametrize(
+    ("profile", "text", "typed"),
+    [
+        ("agy", "look at @he", "look at @he "),
+        ("agy", "see @a.py\nand @b.py", "see @a.py\nand @b.py "),
+        ("agy", "/btw look at @he", "/btw look at @he "),
+        ("agy", "@he is a file", "@he is a file"),
+        ("agy", "mail me@example.org", "mail me@example.org"),
+        ("agy", "/model", "/model"),
+        ("claude", "look at @he", "look at @he"),
+    ],
+)
+def test_a_file_named_last_is_closed_with_a_space_where_its_list_takes_enter(
+    profile: str, text: str, typed: str
+) -> None:
+    """Antigravity opens a list on it, and `Enter` picks a file and sends nothing."""
+    pane = PromptPane([_screen(profile, "idle")], profile=profile)
+
+    _send(pane, text)
+
+    assert pane.stdin == [typed]
+
+
 def test_a_one_program_pane_is_typed_into_with_no_lookup() -> None:
     """BL-151 leaves only a profile running several programs unverified without a lookup:
     a Claude pane on a terminal composed with none still gets its prompt."""

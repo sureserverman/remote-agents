@@ -32,7 +32,9 @@ async def test_a_session_is_trusted_told_stopped_listed_and_resumed(tmp_path: Pa
         await drill.screen(first, lambda _: True)
         assert await drill.history() == []
 
-        sent = await drill.terminal.send_prompt(first, "Reply with the single word hello")
+        # Named last, the file opens a list that would take the `Enter`.
+        (drill.project / "word.txt").write_text("hello")
+        sent = await drill.terminal.send_prompt(first, "Reply with only the word in @word.txt")
         assert sent.outcome is PromptOutcome.SENT, sent
         await drill.screen(first, lambda shown: _answers(shown, "hello") == 1)
 

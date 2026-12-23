@@ -201,9 +201,19 @@ async def test_a_file_that_never_holds_still_is_said_to_be_unavailable(
 
 async def test_a_locked_database_is_listed_all_the_same(tmp_path, running, project) -> None:
     held(running, 0, project)
-    running.execute("BEGIN EXCLUSIVE")
+    running.execute("PRAGMA locking_mode=EXCLUSIVE")
+    held(running, 1, project, minute=1)
+    database = tmp_path / "home/.gemini/antigravity-cli/conversation_summaries.db"
+    with (
+        closing(sqlite3.connect(database, timeout=0)) as other,
+        pytest.raises(sqlite3.OperationalError, match="locked"),
+    ):
+        other.execute("SELECT * FROM conversation_summaries")
 
-    assert await listed(catalogue(tmp_path / "home", project)) == [(0, "title 0")]
+    assert await listed(catalogue(tmp_path / "home", project)) == [
+        (1, "title 1"),
+        (0, "title 0"),
+    ]
 
 
 async def test_a_host_where_antigravity_was_never_used_has_an_empty_history(
@@ -255,6 +265,7 @@ async def test_what_is_not_a_conversation_to_go_back_to_is_left_out(
         {"last_modified_time": "yesterday"},
         {"conversation_id": "--dangerously-skip-permissions"},
         {"conversation_id": "a b"},
+        {"conversation_id": "a" * 257},
         {"conversation_id": None},
         {"conversation_id": b"\xff"},
     ],

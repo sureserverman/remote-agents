@@ -1855,7 +1855,9 @@ class TmuxTerminal:
         refusal = pre_paste_refusal(text, None if descriptor is None else descriptor.composer)
         if refusal is not None:
             return PromptDelivery(PromptOutcome.REFUSED, refusal)
-        assert descriptor is not None
+        assert descriptor is not None and descriptor.composer is not None
+        names_a_file_last = text.split()[-1].startswith("@")
+        closing = " " if descriptor.composer.space_closes_file_list and names_a_file_last else ""
         judged: list[PaneState] = []
 
         def may_paste(capture: str, title: str) -> bool:
@@ -1865,7 +1867,7 @@ class TmuxTerminal:
         try:
             steps = await self._gateway.deliver_prompt(
                 session_id,
-                text,
+                text + closing,
                 may_paste=may_paste,
                 may_enter=lambda capture: enter_refusal(capture, descriptor, text) is None,
                 settle=self._waits.prompt_settle,

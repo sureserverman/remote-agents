@@ -110,7 +110,7 @@ GENERATION_UNVERIFIED = "generation_unverified"
 (`cursor-agent`: Grok Build), and another program would take the keys otherwise (DEC-177)."""
 TURN_RUNNING = "turn_running"
 """A stop was not sent because the screen read as nothing known, for an agent whose exit goes only
-onto a screen it was measured on (Grok Build's double `Ctrl+D`), or because a turn was running and
+onto a screen it was measured on (`ComposerScreen.exit_confirm`), or because a turn was running and
 that exit was not measured ending one (`ComposerScreen.exit_ends_turn`)."""
 OWNERSHIP_LOST = "ownership_lost"
 TURN_MAY_CONTINUE = "turn_may_continue"

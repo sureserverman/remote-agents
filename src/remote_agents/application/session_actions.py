@@ -809,7 +809,7 @@ _GRACEFUL_FAILURES: dict[str, tuple[str, str]] = {
     ),
     TURN_RUNNING: (
         "The stop was not sent: the agent's screen could not be read.",
-        "Grok Build's exit keys go only onto a screen this host recognises, and this one is not. "
+        "This agent's exit keys go only onto a screen this host recognises, and this one is not. "
         "Nothing was typed and the session is still running. Look at the session, then stop it "
         "again, or force stop it.",
     ),

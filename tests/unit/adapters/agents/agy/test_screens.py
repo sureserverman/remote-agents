@@ -27,7 +27,7 @@ STATES = {
     "edit_card_declined": PaneState.IDLE,
     "background_running": PaneState.IDLE,
     "exit_confirm": PaneState.IDLE,
-    # The main turn is over, and no key typed into the box answers the subagent.
+    # The main turn is over and its box takes a message; `Ctrl+K` is what answers the subagent.
     "subagent_card": PaneState.IDLE,
     "idle": PaneState.IDLE,
     "busy": PaneState.BUSY,
@@ -67,12 +67,14 @@ def test_no_message_is_ever_submitted_onto_a_card(name: str) -> None:
     assert enter_refusal(screen(name), AGY, "4") is PromptReason.DIALOG
 
 
-@pytest.mark.parametrize("name", ["dialog_hooks", "dialog_resume_50", "dialog_tasks"])
+@pytest.mark.parametrize(
+    "name", ["dialog_hooks", "dialog_resume_50", "dialog_tasks", "dialog_usage"]
+)
 def test_a_page_under_an_empty_box_is_never_an_idle_prompt(name: str) -> None:
     """The box is still drawn, and what is typed goes to the page."""
     shown = screen(name)
     assert "\n>" in shown and classify(shown, AGY) is PaneState.DIALOG
-    keys = ("Keyboard:", "tab Switch Tab", "↑/↓ Navigate")
+    keys = ("Keyboard:", "tab Switch Tab", "↑/↓ Navigate", "↑/↓ Scroll")
     rows = [row for row in shown.splitlines() if not any(key in row for key in keys)]
     assert classify("\n".join(rows), AGY) is PaneState.UNKNOWN
 
@@ -160,6 +162,7 @@ def test_the_question_of_a_second_quit_key_is_read_off_the_last_row_alone() -> N
     assert AGY.composer is not None and AGY.composer.exit_confirm is not None
     asked = re.compile(AGY.composer.exit_confirm, re.MULTILINE)
     assert asked.search(screen("exit_confirm")) and asked.search(screen("exit_confirm_50"))
+    assert asked.search(screen("busy_exit_confirm")), "in a running turn, over a queued message"
     assert not asked.search(f"press ctrl+d again to exit\n{RULE}\n>\n{CONTEXT}\n{LAST}")
     assert not asked.search(screen("idle"))
     assert AGY.composer.exit_ends_turn, "measured: the turn ends with the program"
