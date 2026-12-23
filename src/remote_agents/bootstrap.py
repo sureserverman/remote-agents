@@ -1068,6 +1068,10 @@ def _hooks_lines(paths: ProductionPaths) -> dict[str, str]:
         waiting = None
         try:
             state = hook_state(name, default_settings_path(paths.home, provider=name))
+        except HookInstallError as error:
+            # Only the path can be refused here, and the installer would refuse it too.
+            lines[str(descriptor.profile_id)] = f"{HookState.UNREADABLE.value} ({error})"
+            continue
         except Exception:
             _LOG.exception("could not read the hooks of %s", descriptor.profile_id)
             state = HookState.UNREADABLE
@@ -1160,6 +1164,8 @@ def _opencode_plugin_state(paths: ProductionPaths) -> str | None:
     """
     try:
         state = opencode_plugin_state(default_settings_path(paths.home, provider="opencode"))
+    except HookInstallError as error:
+        return f"OpenCode plugin could not be read: {error}"
     except Exception:
         _LOG.exception("could not read the installed OpenCode plugin")
         return "OpenCode plugin could not be read"

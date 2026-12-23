@@ -167,7 +167,6 @@ _PI_NOT_YET = (
     'The "Approve for me" choice',
     "Change its permission mode mid-session",
     "Interrupt a running turn, session kept",
-    "Told when it finishes or asks",
     "Answer its permission question from the bot",
     "See how full its context is",
     "See its account's limits",

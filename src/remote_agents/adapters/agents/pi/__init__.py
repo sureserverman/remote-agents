@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from remote_agents.adapters.agents.pi.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.pi.screens import PI_COMPOSER, PI_TRUST_DIALOG
 from remote_agents.adapters.agents.pi.sessions import PiSessionCatalogue
 from remote_agents.domain.models import ProfileId, ProjectId
@@ -42,6 +43,8 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
         glyph="🥧",
         name="Pi",
         sessions=sessions,
+        hooks="pi",
+        activity=HOOK_LICENCE,
         composer=PI_COMPOSER,
         trust_dialog=PI_TRUST_DIALOG,
     )

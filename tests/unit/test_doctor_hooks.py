@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -23,7 +25,7 @@ PROVIDERS = {
 
 @pytest.fixture(autouse=True)
 def _own_home(monkeypatch) -> None:
-    for name in ("XDG_CONFIG_HOME", "CODEX_HOME", "GROK_HOME"):
+    for name in ("XDG_CONFIG_HOME", "CODEX_HOME", "GROK_HOME", "PI_CODING_AGENT_DIR"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -57,7 +59,7 @@ def _lines(home: Path, monkeypatch, waiting=0) -> dict[str, str]:
 
 def test_every_curated_agent_that_takes_hooks_has_a_line(tmp_path, monkeypatch) -> None:
     lines = _lines(tmp_path, monkeypatch)
-    assert set(lines) == set(PROVIDERS) >= {"claude", "codex", "cursor-agent", "opencode"}
+    assert set(lines) == set(PROVIDERS) >= {"claude", "codex", "cursor-agent", "opencode", "pi"}
     for profile, provider in PROVIDERS.items():
         advice = f"(run remote-agents install-agent-hooks --provider {provider})"
         assert lines[profile] == f"missing {advice}"
@@ -69,6 +71,50 @@ def test_what_the_installer_wrote_reads_installed(tmp_path, monkeypatch, profile
     lines = _lines(tmp_path, monkeypatch)
     assert lines.pop(profile) == "installed"
     assert all(line.startswith("missing ") for line in lines.values())
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
+@pytest.mark.parametrize("profile", PROVIDERS)
+def test_a_closed_folder_reads_unreadable_and_logs_no_error(
+    tmp_path, monkeypatch, caplog, profile
+) -> None:
+    folder = _install(tmp_path, PROVIDERS[profile]).parent
+    folder.chmod(0o000)
+    try:
+        line = _lines(tmp_path, monkeypatch)[profile]
+    finally:
+        folder.chmod(0o700)
+    assert line.startswith("unreadable ")
+    assert caplog.records == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
+def test_the_lines_beside_it_agree_that_a_closed_folder_cannot_be_read(
+    tmp_path, monkeypatch, caplog
+) -> None:
+    grok, opencode = _install(tmp_path, "grok"), _install(tmp_path, "opencode")
+    (plugin,) = (item for item in opencode.parent.iterdir() if item.is_dir())
+    for closed in (grok.parent, plugin):
+        closed.chmod(0o000)
+    try:
+        assert registry.grok_hook_state(grok) == "unusable"
+        said = bootstrap._opencode_plugin_state(ProductionPaths.for_home(tmp_path))
+        assert _lines(tmp_path, monkeypatch)["opencode"].startswith("unreadable ")
+    finally:
+        for closed in (grok.parent, plugin):
+            closed.chmod(0o700)
+    assert said is not None and said.startswith("OpenCode plugin could not be read: ")
+    assert "Permission denied" in said
+    assert caplog.records == []
+
+
+def test_a_folder_variable_the_installer_refuses_says_so(tmp_path, monkeypatch, caplog) -> None:
+    """Advice to run the installer would only meet the same refusal."""
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", "moved")
+    line = _lines(tmp_path, monkeypatch)["pi"]
+    assert line.startswith("unreadable (PI_CODING_AGENT_DIR is 'moved'; ")
+    assert "install-agent-hooks" not in line
+    assert caplog.records == []
 
 
 def _drop_an_event(document) -> None:
@@ -110,6 +156,31 @@ def test_grok_hooks_of_another_install_are_stale(tmp_path, monkeypatch) -> None:
     assert _lines(tmp_path, monkeypatch)["cursor-agent"] == "installed"
 
 
+def _older(text: str) -> str:
+    return text + "// older\n"
+
+
+def _of_another_install(text: str) -> str:
+    return text.replace(json.dumps(sys.executable), '"/gone/bin/python"')
+
+
+def _cut_short(text: str) -> str:
+    return text.splitlines()[0] + "\n"
+
+
+@pytest.mark.parametrize("change", [_older, _of_another_install, _cut_short])
+def test_pi_s_extension_of_another_release_or_install_is_stale(
+    tmp_path, monkeypatch, change
+) -> None:
+    path = _install(tmp_path, "pi")
+    path.write_text(change(path.read_text(encoding="utf-8")), encoding="utf-8")
+    assert _lines(tmp_path, monkeypatch)["pi"] == (
+        "stale (run remote-agents install-agent-hooks --provider pi)"
+    )
+    install_agent_hooks(path, provider="pi")
+    assert _lines(tmp_path, monkeypatch)["pi"] == "installed"
+
+
 def _opencode_plugin(settings: Path) -> Path:
     (plugin,) = (p for p in settings.parent.rglob("*.mjs") if p.is_file())
     return plugin
@@ -143,9 +214,11 @@ def test_a_file_that_is_not_ours_under_our_name_is_not_called_stale(tmp_path, mo
     grok = _install(tmp_path, "grok")
     grok.rename(grok.with_suffix(".kept"))
     grok.symlink_to(grok.with_suffix(".kept"))
+    _install(tmp_path, "pi").write_text("export default 1\n", encoding="utf-8")
     lines = _lines(tmp_path, monkeypatch)
     assert lines["opencode"].startswith("unreadable ")
     assert lines["cursor-agent"].startswith("unreadable ")
+    assert lines["pi"].startswith("unreadable ")
 
 
 @pytest.mark.parametrize("profile", ["claude", "codex", "cursor-agent"])

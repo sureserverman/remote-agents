@@ -212,7 +212,8 @@ def test_the_session_dependent_set_is_not_empty() -> None:
 #: these DO run in CI -- `ci.yml` asserts `node --version` -- and the marker exists so a
 #: developer machine without node skips an enumerable set rather than an unlisted one.
 NODE_MARKER = "requires_node"
-_NODE_PROBE = 'shutil.which("node")'
+#: What a module says that runs node itself, or through `tests/support/pi_extension.py`.
+_NODE_PROBES = ('shutil.which("node")', "from pi_extension import")
 
 
 def _collected(*args: str) -> set[str]:
@@ -237,7 +238,7 @@ def test_every_node_dependent_test_carries_the_marker_and_nothing_else_does() ->
         for path in Path("tests").rglob("test_*.py")
         # This file names the probe as a string to sweep for; it does not run node.
         if path.resolve() != Path(__file__).resolve()
-        and _NODE_PROBE in path.read_text(encoding="utf-8")
+        and any(probe in path.read_text(encoding="utf-8") for probe in _NODE_PROBES)
     )
     assert probing, "no test module probes for node, so this contract would assert nothing"
 

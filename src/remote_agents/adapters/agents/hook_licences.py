@@ -1,12 +1,12 @@
 """The one door from the activity hook to a vertical's hook licence (BL-050).
 
 The hook runs inside every agent turn on the machine, so it must not pay for what it does not
-use. `registry` imports all four verticals at its top level -- 279 modules measured on
+use. `registry` imports every vertical at its top level -- 279 modules measured on
 2026-10-10 against a budget of 300 -- and constructing a descriptor would also build usage
 readers. So this module imports one vertical's `hooks` module, the one the hook was installed
 for, and reads the `HOOK_LICENCE` value that vertical's descriptor also points at. Importing
 `<vertical>.hooks` runs the vertical package's `__init__` too, so that one vertical loads whole
-(208-232 modules in a managed session); the other three do not.
+(208-232 modules in a managed session); the others do not.
 
 It is the second module allowed to import a vertical (`IMPORT_ALLOWLIST`), widened as a
 deliberate, recorded act in the spirit of DEC-070's accepted cost 3 (which speaks of the package
@@ -32,6 +32,7 @@ _LICENSING_MODULES = MappingProxyType(
         "codex": "remote_agents.adapters.agents.codex.hooks",
         "opencode": "remote_agents.adapters.agents.opencode.hooks",
         "grok": "remote_agents.adapters.agents.cursor.grok_hooks",
+        "pi": "remote_agents.adapters.agents.pi.hooks",
     }
 )
 

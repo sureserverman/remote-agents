@@ -126,6 +126,9 @@ _ASKS: dict[str, dict[str, object]] = {
         "notification_type": "permission_prompt",
     },
 }
+#: Measured to ask nothing its hook could tell of: Pi has no permission questions, and its one
+#: question, about a folder's trust, is read off the pane (docs/acceptance-pi-events.md).
+_ASKS_NOTHING = {"pi"}
 _AT = datetime(2026, 12, 22, tzinfo=UTC)
 
 
@@ -155,6 +158,9 @@ def test_every_agent_with_a_hook_has_its_ask_heard_on_both_surfaces(
     tmp_path: Path, descriptor
 ) -> None:
     """A later agent needs a measured ask here, or it fails instead of waiting in silence."""
+    if descriptor.hooks in _ASKS_NOTHING:
+        assert ActivityKind.NEEDS_ANSWER not in descriptor.activity.reports
+        return
     assert descriptor.hooks in _ASKS, f"no measured ask for {descriptor.profile_id}"
 
     (ask,) = _heard(tmp_path, descriptor.hooks, _ASKS[descriptor.hooks])

@@ -18,7 +18,7 @@ reasons are below the table.
 | Send it a message | yes | yes | yes | yes | yes |
 | Send it a `/` command | yes | yes | **no** (DEC-176) | yes | yes |
 | Interrupt a running turn, session kept | yes, with `Escape` in its pane | yes, through its daemon | yes, through its server | yes, with `C-c` in its pane | **no** (DEC-061) |
-| Told when it finishes or asks | yes, from its hooks | yes, from its hooks and its pane's title | yes, from its hooks | yes, from its hooks | **no** (DEC-061) |
+| Told when it finishes or asks | yes, from its hooks | yes, from its hooks and its pane's title | yes, from its hooks | yes, from its hooks | yes, from its hooks |
 | Answer its permission question from the bot | yes | yes | yes | yes | **no** (DEC-061) |
 | Answer its folder-trust question | yes | yes | **no** (DEC-079) | yes | yes |
 | See how full its context is | yes, from its own files | yes, from its own files | yes, from its own files | yes, off its header | **no** (DEC-061) |
@@ -43,7 +43,6 @@ reasons are below the table.
 - **Set its model and effort** (every agent): Each agent starts on its own setting. BL-175.
 - **Send it a `/` command** (OpenCode): Its command menu cannot be read well enough to know what `Enter` would run. DEC-176.
 - **Interrupt a running turn, session kept** (Pi): Not wired for Pi yet, and declared absent until it is. DEC-061.
-- **Told when it finishes or asks** (Pi): Not wired for Pi yet, and declared absent until it is. DEC-061.
 - **Answer its permission question from the bot** (Pi): Not wired for Pi yet, and declared absent until it is. DEC-061.
 - **Answer its folder-trust question** (OpenCode): OpenCode asks no such question. DEC-079.
 - **See how full its context is** (Pi): Not wired for Pi yet, and declared absent until it is. DEC-061.

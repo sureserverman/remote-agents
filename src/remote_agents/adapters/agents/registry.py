@@ -104,16 +104,21 @@ from remote_agents.adapters.agents.hook_settings import (
     _is_our_group,
     _is_our_plugin_entry,
     _mentions_our_subcommand,
+    _OwnedFile,
     _read_settings,
+    _refuse_a_path_we_may_not_look_at,
     _refuse_a_planted_plugin_path,
     _refuse_a_spool_others_can_reach,
     _refuse_if_changed_since_it_was_read,
     _refuse_when_removal_would_not_restore,
+    _remove_owned_file,
     _remove_plugin,
     _with_ours,
     _without_ours,
     _write_atomically,
+    _write_owned_file,
     _write_plugin,
+    embedded_command,
     read_hook_document,
     read_settings_document,
 )
@@ -128,6 +133,7 @@ from remote_agents.adapters.agents.opencode.plugin import (
     rendered_by_this_build,
 )
 from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
+from remote_agents.adapters.agents.pi.hooks import PROVIDER as _PI
 from remote_agents.domain.cli_generation import ProgramTable
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.domain.profiles import LaunchPermissions, closed_profiles
@@ -1130,7 +1136,9 @@ see the comment on Claude's licence (``claude/hooks.py`` ``_RECORD``) for what t
 """
 
 
-_PROVIDERS = {provider.name: provider for provider in (_CLAUDE, _CODEX, _OPENCODE, GROK_PROVIDER)}
+_PROVIDERS = {
+    provider.name: provider for provider in (_CLAUDE, _CODEX, _OPENCODE, GROK_PROVIDER, _PI)
+}
 
 
 def _provider(name: str) -> _HookProvider:
@@ -1218,17 +1226,23 @@ def opencode_plugin_state(settings_path: Path) -> str | None:
     without the marker, which the installer refuses to overwrite; None when nothing is there.
 
     Read as the turn markers are: without following a link, without blocking on a pipe, a
-    regular file only, and bounded, so no file at this path can hang or exhaust `doctor`.
+    regular file only, and bounded, so no file at this path can hang or exhaust `doctor`. A
+    folder this user may not search raises `HookInstallError`: what it holds is not known.
     """
+    _refuse_closed_folders(settings_path, _OPENCODE)
     path = _plugin_path(settings_path, _OPENCODE)
-    state = _plugin_file_state(path)
+    state = _plugin_file_state(path, PLUGIN_MARKER, rendered_by_this_build)
     if state is None:
-        state = _plugin_file_state(settings_path.parent / LEGACY_PLUGIN_PATH)
+        state = _plugin_file_state(
+            settings_path.parent / LEGACY_PLUGIN_PATH, PLUGIN_MARKER, rendered_by_this_build
+        )
         return "out_of_date" if state == "current" else state
     return state
 
 
-def _plugin_file_state(path: Path) -> str | None:
+def _plugin_file_state(
+    path: Path, marker: str, rendered_by_this_build: Callable[[str], bool]
+) -> str | None:
     if path.parent.is_symlink():
         return "not_ours"
     try:
@@ -1250,7 +1264,7 @@ def _plugin_file_state(path: Path) -> str | None:
         return "not_ours"
     finally:
         os.close(descriptor)
-    if not data.startswith(PLUGIN_MARKER.encode("utf-8")):
+    if not data.startswith(marker.encode("utf-8")):
         return "not_ours"
     if len(data) > _PLUGIN_READ_LIMIT:
         return "out_of_date"
@@ -1282,7 +1296,8 @@ def default_settings_path(
     relative = selected.configuration_relative_path
     resolved = os.environ if environment is None else environment
     if selected.root_variable and (root := resolved.get(selected.root_variable)):
-        return Path(root).absolute().joinpath(*relative.parts[1:])
+        rooted = selected.read_root(root, home) if selected.read_root else Path(root).absolute()
+        return rooted.joinpath(*relative.parts[selected.root_parts :])
     if relative.parts and relative.parts[0] == ".config":
         # Resolved here rather than bound as a default at import: `os.environ` as a default
         # argument is a live mapping and so reads correctly for `monkeypatch.setenv`, but it
@@ -1365,6 +1380,16 @@ def _plugin_path(settings_path: Path, provider: _HookProvider) -> Path:
     return settings_path.parent / provider.plugin.relative_path
 
 
+def _refuse_closed_folders(settings_path: Path, provider: _HookProvider) -> None:
+    """Ask of every file this provider's install may touch, before any is read or changed."""
+    paths = [settings_path]
+    if provider.plugin is not None:
+        paths.append(_plugin_path(settings_path, provider))
+        paths.append(settings_path.parent / provider.plugin.legacy_relative_path)
+    for path in paths:
+        _refuse_a_path_we_may_not_look_at(path)
+
+
 def _check_dedicated_hook_path(path: Path, *, create_directory: bool = False) -> None:
     # Only what this installer owns is checked: the file, its hook directory and the Grok
     # root above it. A link higher up (a symlinked `/tmp`, `/var` or home) is the host's.
@@ -1385,6 +1410,7 @@ def _check_dedicated_hook_path(path: Path, *, create_directory: bool = False) ->
 def grok_hook_state(path: Path) -> str:
     """Whether the owned entry is there for every event the Grok licence reads, and runnable."""
     try:
+        _refuse_closed_folders(path, GROK_PROVIDER)
         _check_dedicated_hook_path(path)
         if not path.exists():
             return "missing"
@@ -1421,6 +1447,9 @@ def hook_state(provider: str, path: Path) -> HookState:
     Edited runs our command in a group the installer does not claim: it would add a second."""
     selected = _provider(provider)
     try:
+        _refuse_closed_folders(path, selected)
+        if selected.owned_file is not None:
+            return _owned_file_state(path, selected.owned_file)
         if selected.dedicated_file:
             _check_dedicated_hook_path(path)
         if not path.exists():
@@ -1457,6 +1486,25 @@ def hook_state(provider: str, path: Path) -> HookState:
     programs = {Path(shlex.split(entry[0]["command"])[0]) for entry in entries}
     runnable = programs == {Path(sys.executable)} and os.access(sys.executable, os.X_OK)
     return HookState.INSTALLED if runnable else HookState.STALE
+
+
+def _owned_file_state(path: Path, owned: _OwnedFile) -> HookState:
+    def current(text: str) -> bool:
+        command = embedded_command(text)
+        return (
+            command is not None
+            and command[:1] == [sys.executable]
+            and os.access(sys.executable, os.X_OK)
+            and owned.render(command) == text
+        )
+
+    _check_dedicated_hook_path(path)
+    state = _plugin_file_state(path, owned.marker, current)
+    if state is None:
+        return HookState.MISSING
+    return {"current": HookState.INSTALLED, "out_of_date": HookState.STALE}.get(
+        state, HookState.UNREADABLE
+    )
 
 
 def _plugin_state(path: Path, document: Mapping[str, object], provider: _HookProvider) -> HookState:
@@ -1501,6 +1549,18 @@ def install_agent_hooks(
     """Add one group per event — or one plugin entry — replacing any left behind previously."""
     _refuse_a_spool_others_can_reach(activity_directory)
     selected = _provider(provider)
+    _refuse_closed_folders(settings_path, selected)
+    if selected.owned_file is not None:
+        interpreter = Path(sys.executable) if executable is None else executable
+        source = selected.owned_file.render(
+            _agent_event_argv(interpreter, activity_directory, selected)
+        )
+        _check_dedicated_hook_path(settings_path)
+        changed = _write_owned_file(settings_path, source, selected.owned_file.marker)
+        said = "installed the" if changed else "already current: the"
+        return HookInstallOutcome(
+            settings_path, changed, f"{said} {selected.name} activity extension at {settings_path}"
+        )
     if selected.dedicated_file:
         _check_dedicated_hook_path(settings_path, create_directory=True)
     if selected.plugin is not None:
@@ -1664,6 +1724,15 @@ def _may_hold_our_command(path: Path, file: _HookProvider) -> bool:
 
 def _remove_hooks(settings_path: Path, selected: _HookProvider) -> HookInstallOutcome:
     """`remove_agent_hooks`, for a provider value: a retired file's is in no table of names."""
+    _refuse_closed_folders(settings_path, selected)
+    if selected.owned_file is not None:
+        _check_dedicated_hook_path(settings_path)
+        removed = _remove_owned_file(settings_path, selected.owned_file.marker)
+        said = "removed the" if removed else "there is no"
+        summary = f"{said} {selected.name} activity extension at {settings_path}"
+        if not removed and settings_path.exists():
+            summary += "; the file there was not written by this project and was left alone"
+        return HookInstallOutcome(settings_path, removed, summary)
     if selected.dedicated_file:
         _check_dedicated_hook_path(settings_path)
     our_plugin = _plugin_path(settings_path, selected) if selected.plugin is not None else None

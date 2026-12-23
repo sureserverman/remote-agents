@@ -657,7 +657,7 @@ def test_doctor_prints_a_hooks_line_for_every_agent_beside_the_verdict(
     _arrange(tmp_path, monkeypatch, _SYSTEMD, liveness_exit_zero=True)
     assert main(["doctor", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
-    assert set(report["hooks"]) == {"claude", "codex", "cursor-agent", "opencode"}
+    assert set(report["hooks"]) == {"claude", "codex", "cursor-agent", "opencode", "pi"}
     assert report["hooks"]["codex"].startswith("missing (run remote-agents install-agent-hooks")
     assert report["healthy"] is True and "hooks" not in report["components"]
 

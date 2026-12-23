@@ -103,8 +103,8 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # (project-first Sub-plan 7). Its contract drives it.
     # 38 -> 62 on 2026-12-23: Pi joined with every capability declared unsupported, each until
     # the change that wires it (the Pi plan, Task 2.1). 62 -> 61 the same day: its `sessions`;
-    # 60, its `composer`; 59, its `trust_dialog`.
-    assert expected_skips() == 59, (
+    # 60, its `composer`; 59, its `trust_dialog`; 57, its `hooks` and `activity`.
+    assert expected_skips() == 57, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

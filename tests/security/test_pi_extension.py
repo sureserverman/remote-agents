@@ -16,6 +16,8 @@ from pi_extension import SECRET, run_extension, saved
 
 from remote_agents.adapters.agents.pi.extension import extension_source
 
+pytestmark = pytest.mark.requires_node
+
 #: What each report may hold (DEC-037): which event, which conversation, how a turn ended, and
 #: the last words of an answer.
 _LICENSED = {
@@ -98,7 +100,6 @@ def _beyond_the_licence(reports: list[dict]) -> list[str]:
     ]
 
 
-@pytest.mark.requires_node
 def test_it_sends_the_licensed_fields_and_nobody_elses_words(tmp_path: Path) -> None:
     reports = run_extension(tmp_path, _full_of_secrets(tmp_path)).reports
 
@@ -107,7 +108,6 @@ def test_it_sends_the_licensed_fields_and_nobody_elses_words(tmp_path: Path) -> 
     assert SECRET not in json.dumps(reports)
 
 
-@pytest.mark.requires_node
 def test_a_turn_that_ends_on_a_commands_output_does_not_send_it(tmp_path: Path) -> None:
     steps = _full_of_secrets(tmp_path)
     output = {"role": "toolResult", "content": [{"type": "text", "text": SECRET}]}
@@ -119,7 +119,6 @@ def test_a_turn_that_ends_on_a_commands_output_does_not_send_it(tmp_path: Path) 
     assert SECRET not in json.dumps(reports)
 
 
-@pytest.mark.requires_node
 def test_the_check_above_sees_a_field_added_to_a_report(tmp_path: Path) -> None:
     edit = ('hook_event_name: "agent_start",', 'hook_event_name: "agent_start", cwd: ctx.cwd,')
 
@@ -129,7 +128,6 @@ def test_the_check_above_sees_a_field_added_to_a_report(tmp_path: Path) -> None:
     assert SECRET in json.dumps(reports)
 
 
-@pytest.mark.requires_node
 def test_no_handler_answers_pi(tmp_path: Path) -> None:
     ran = run_extension(tmp_path, _full_of_secrets(tmp_path))
 
