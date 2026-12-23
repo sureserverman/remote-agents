@@ -160,7 +160,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "permission_presets": (SUPPORTED, "four closed permission presets, said at launch"),
         "launch_permissions": (SUPPORTED, "`--permission-mode`, measured 2026-12-22"),
         "server_permissions": (UNSUPPORTED, "told by a launch argument"),
-        "ask_answers": (UNSUPPORTED, "declared with its Stage 2 task"),
+        "ask_answers": (SUPPORTED, "one key on its own card, read back (2.0.25)"),
         "turn_interrupt": (SUPPORTED, "one `Ctrl+C`, measured 2026-12-22 on 2.0.25"),
         "sessions": (SUPPORTED, "Grok's own session records, `meta.json` only, 2.0.25, 2026-12-22"),
         "usage": (

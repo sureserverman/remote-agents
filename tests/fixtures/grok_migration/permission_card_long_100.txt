@@ -1,34 +1,34 @@
+[48;5;233m
+  [38;5;251m/fixture/workspace[39m                                                 [38;5;254m8 / 100k[38;5;244m │ [Dashboard][39m
 
-  /fixture/workspace                                                        8 / 100k │ [Dashboard]
+  [48;5;235m                                                                                                [48;5;233m
+  [48;5;235m   [38;5;251m❯ [38;5;254mDOLONG[39m                                                                          [38;5;244m  6:44 AM[39m  [48;5;233m
+  [48;5;235m                                                                                                [48;5;233m
 
-
-     ❯ DOLONG                                                                            6:44 AM
-
-
-     ◆ Running long
-
-
+     [38;5;141m◆ [1m[38;5;244mRunning [0m[38;5;244m[48;5;233mlong[39m
 
 
 
 
 
 
-   ◆ long… 1.1s                                                                  1.3s ⇣8 [↓][stop]
 
-  ┃
-  ┃  ›  long
-  ┃  │ cp /etc/hostname·
-  ┃  ┆ averylongfilename_averylongfilename_averylongfilename_averylongfilename_averylongfilename
-  ┃  ┆ _averylongfilename_averylongfilename_averylongfilename_averylongfilename_averylongfilenam
-  ┃  ┆ e_averylongfilename_averylongfilename_averylongfilename_averylongfilename_.txt
-  ┃  ←/→ widen/narrow scope
-  ┃
-  ┃  2 (●) Yes, proceed
-  ┃  3 (○) No, reject (type to add feedback)
-  ┃  4 (○) Never allow: cp /etc/hostname
-  ┃    (○) Yes, and don't ask again for anything (always-approve mode)
-  ┃
 
-  2/4:select  │  Tab:next option  │  ←/→:scope  │  Ctrl+c:cancel  │  Esc:scrollback      [unified]
+   [38;5;239m◆ [38;5;251mlong…[38;5;244m 1.1s[39m                                                                  [38;5;244m1.3s ⇣8 [↓][stop][39m
+
+  [38;5;251m[48;5;235m┃[39m                                                                                               [48;5;233m
+  [38;5;251m[48;5;235m┃[39m  [38;5;244m›[39m  [1;3m[38;5;251mlong[0m[48;5;235m                                                                                      [48;5;233m
+  [38;5;251m[48;5;235m┃[39m  [38;5;244m│[39m [38;5;111mcp /etc/hostname[4m[38;5;179m·[0m[48;5;235m                                                                          [48;5;233m
+  [38;5;251m[48;5;235m┃[39m  [38;5;244m┆[39m [38;5;111maverylongfilename_averylongfilename_averylongfilename_averylongfilename_averylongfilename[39m  [48;5;233m
+  [38;5;251m[48;5;235m┃[39m  [38;5;244m┆[39m [38;5;111m_averylongfilename_averylongfilename_averylongfilename_averylongfilename_averylongfilenam[39m  [48;5;233m
+  [38;5;251m[48;5;235m┃[39m  [38;5;244m┆[39m [38;5;111me_averylongfilename_averylongfilename_averylongfilename_averylongfilename_.txt[39m             [48;5;233m
+  [38;5;251m[48;5;235m┃[39m  [38;5;251m←/→[38;5;244m widen/narrow scope[39m                                                                       [48;5;233m
+  [38;5;251m[48;5;235m┃[39m                                                                                               [48;5;233m
+  [38;5;251m[48;5;235m┃[39m  [38;5;251m[48;5;237m2 [1m[38;5;254m(●) Yes, proceed[0m[48;5;237m                                                                         [48;5;235m  [48;5;233m
+  [38;5;251m[48;5;235m┃[39m  [38;5;251m3 [38;5;244m(○) No, reject (type to add feedback)[39m                                                      [48;5;233m
+  [38;5;251m[48;5;235m┃[39m  [38;5;251m4 [38;5;244m(○) [38;5;254mNever allow: [38;5;111mcp /etc/hostname[39m                                                          [48;5;233m
+  [38;5;251m[48;5;235m┃[39m  [38;5;251m  [38;5;244m(○) [38;5;254mYes, and don't ask again for anything (always-approve mode)[39m                            [48;5;233m
+  [38;5;251m[48;5;235m┃[39m                                                                                               [48;5;233m
+
+  [1m[38;5;251m2[0m[38;5;244m[48;5;233m/[1m[38;5;251m4[0m[38;5;244m[48;5;233m:select[2m  │  [0;1m[38;5;251m[48;5;233mTab[0m[38;5;244m[48;5;233m:next option[2m  │  [0;1m[38;5;251m[48;5;233m←[0m[38;5;244m[48;5;233m/[1m[38;5;251m→[0m[38;5;244m[48;5;233m:scope[2m  │  [0;1m[38;5;251m[48;5;233mCtrl+c[0m[38;5;244m[48;5;233m:cancel[2m  │  [0;1m[38;5;251m[48;5;233mEsc[0m[38;5;244m[48;5;233m:scrollback      [unified][39m
 

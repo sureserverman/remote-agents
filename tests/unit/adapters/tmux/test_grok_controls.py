@@ -638,3 +638,27 @@ def test_no_grok_screen_without_a_menu_reads_as_one() -> None:
             assert not absent, name
         elif re.search(r"^  │ ❯", shown, re.M):
             assert absent, name
+
+
+def test_a_permission_card_reads_as_a_dialog_with_its_keys_or_without() -> None:
+    """After an `Esc`, or while a refusal's reason is typed, the card still waits and its hint row
+    no longer says `N/M:select`."""
+    grok = profile_composers()["cursor-agent"]
+    cards = {
+        path.stem
+        for path in _FIXTURES.glob("*.txt")
+        if "reject (type to" in unstyled(path.read_text()) or "(●) ❯" in unstyled(path.read_text())
+    }
+    assert {
+        f"permission_card_{state}_100" for state in ("unfocused", "feedback", "pattern")
+    } <= cards
+    for path in _FIXTURES.glob("*.txt"):
+        screen = path.read_text()
+        if path.stem in cards:
+            assert classify(screen, grok, "") is PaneState.DIALOG, path.stem
+        elif "permission_card" in path.stem:
+            assert classify(screen, grok, "") is not PaneState.DIALOG, path.stem
+        else:
+            assert "Tab:permission" not in unstyled(screen), path.stem
+            assert "Enter:send  │  Esc:back" not in unstyled(screen), path.stem
+            assert "Enter:save  │  Esc:cancel" not in unstyled(screen), path.stem

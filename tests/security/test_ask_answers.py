@@ -8,11 +8,14 @@ from pathlib import Path
 from ask_rule import ask_rule
 from claude_ask import BASH, ClaudePane, ended, run_hook, until
 from codex_ask import ASK, AskingDaemon, asking, codex_answers
+from interrupt_pane import FIXTURES, InterruptPane
 
 from remote_agents.adapters.agents.claude.ask_answer import ClaudeAskAnswers
+from remote_agents.adapters.agents.cursor.ask_answer import GrokAskAnswers
 from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
 from remote_agents.application.ask_answers import AskOutcome
 from remote_agents.domain.models import SessionId
+from remote_agents.ports.agent_activity import ActivityKind
 from remote_agents.ports.agent_control import PermissionAnswer
 
 SESSION = SessionId.new()
@@ -72,3 +75,25 @@ async def test_codex_gets_one_reply_for_one_press_on_the_request_that_was_shown(
         assert await rule.answer(SESSION, new, PermissionAnswer.REJECT) is AskOutcome.ANSWERED
         assert await rule.answer(SESSION, new, PermissionAnswer.ONCE) is not AskOutcome.ANSWERED
         assert daemon.replies == [{"id": 4, "result": {"decision": "decline"}}]
+
+
+async def test_grok_gets_one_key_for_one_press_on_the_card_that_was_shown(tmp_path) -> None:
+    def screen(name: str) -> str:
+        return (FIXTURES / "grok_migration" / f"permission_card_{name}_100.txt").read_text()
+
+    pane = InterruptPane(tmp_path, "cursor-agent", screen("command"), screen("refused"))
+    session, report = pane.session_id, 7
+
+    async def newest(_session):
+        return ActivityKind.NEEDS_ANSWER, report
+
+    rule = ask_rule(GrokAskAnswers(pane.terminal, newest, gone_within=0.4))
+    old = (await rule.read(session)).pending
+    pane.before, report = screen("lines"), 8
+    assert await rule.answer(session, old, PermissionAnswer.ONCE) is AskOutcome.GONE
+    new = (await rule.read(session)).pending
+    assert new.resources[-1].endswith("rm c.txt") and pane.keys == []
+
+    assert await rule.answer(session, new, PermissionAnswer.REJECT) is AskOutcome.ANSWERED
+    assert await rule.answer(session, new, PermissionAnswer.ONCE) is not AskOutcome.ANSWERED
+    assert pane.keys == ["3"]

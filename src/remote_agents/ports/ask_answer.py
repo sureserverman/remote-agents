@@ -21,6 +21,9 @@ from remote_agents.ports.agent_activity import ActivityKind
 from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
 from remote_agents.ports.turn_interrupt import ResumedFrom
 
+type NewestReport = Callable[[str], Awaitable[tuple[ActivityKind, int] | None]]
+"""What a session last reported (DEC-162), and that report's own number: a later one's is higher."""
+
 
 class AskUnreadable(RuntimeError):
     """The agent could not be asked what it waits on. Never raised once an answer went out."""
@@ -68,15 +71,15 @@ class AskPane(Protocol):
         ...
 
     async def screen(self, session_id: SessionId) -> str | None:
-        """The pane's text, less decorations beside the conversation. None for a pane that is
-        gone, unreadable, or not verified to run its program (DEC-177)."""
+        """The pane as drawn, escapes included, less decorations beside the conversation. None for
+        a pane that is gone, unreadable, or not verified to run its program (DEC-177)."""
         ...
 
     async def press_when(
         self, session_id: SessionId, key: str, allowed: Callable[[str], bool]
     ) -> bool:
-        """Send one key, once, onto a screen `allowed` accepts at that moment. False: not sent.
-        Any raise means that is not known."""
+        """Send one key, once, onto a `screen` that `allowed` accepts at that moment. False: not
+        sent. Any raise means that is not known."""
         ...
 
 
@@ -87,5 +90,4 @@ class AskAnswerContext:
     activity_directory: Path
     resumed_from: ResumedFrom
     pane: AskPane
-    newest_kind: Callable[[str], Awaitable[ActivityKind | None]]
-    """What the session last reported (DEC-162)."""
+    newest: NewestReport

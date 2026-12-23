@@ -1716,7 +1716,7 @@ class TmuxTerminal:
         return classify(capture, descriptor, title) is PaneState.DIALOG
 
     async def screen(self, session_id: SessionId) -> str | None:
-        """`AskPane.screen`: the plain text of a pane verified to run its program (DEC-177)."""
+        """`AskPane.screen`: a pane verified to run its program (DEC-177), as it is drawn."""
         observation = await self.inspect(session_id)
         if observation is None or not observation.live:
             return None
@@ -1724,7 +1724,7 @@ class TmuxTerminal:
         if descriptor is None:
             return None
         try:
-            return main_area(await self._gateway.capture(session_id), descriptor)
+            return main_area(await self._gateway.capture(session_id, styled=True), descriptor)
         except (RuntimeError, TerminalTargetMissing):
             return None
 
@@ -1740,7 +1740,7 @@ class TmuxTerminal:
             return False
 
         def still_shown(capture: str) -> bool:
-            return allowed(_plain(main_area(capture, descriptor)))
+            return allowed(main_area(capture, descriptor))
 
         try:
             refused = await self._gateway.send_keys_when(

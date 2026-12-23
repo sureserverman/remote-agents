@@ -759,7 +759,7 @@ def compose_backend(
                     paths.activity_directory,
                     resumed_from,
                     runtime.terminal,
-                    SQLiteActivityStore(connection).newest_kind,
+                    SQLiteActivityStore(connection).newest,
                 ),
                 descriptors,
             ),
