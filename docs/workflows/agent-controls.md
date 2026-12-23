@@ -58,8 +58,8 @@ still required before these become canonical.
   output puts your message back in its input. OpenCode ends the turn of the session's own conversation:
   a subagent it started may work on (BL-179). A permission question that Codex or OpenCode was waiting
   on ends with the turn. Messages waiting in Pi go back into its box, unsent. A press while Pi waits
-  to try the model again, or shortens the conversation by itself, ends that wait; a message queued
-  behind it is then sent.
+  to try the model again, or shortens the conversation by itself, ends that wait; a message
+  the owner had typed into Pi behind it is then sent.
 - **Invariants:**
   - Sent once, never repeated.
   - A press whose turn's start time has changed since the button was drawn is refused. A message queued

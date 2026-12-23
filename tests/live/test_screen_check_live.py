@@ -71,6 +71,23 @@ def test_the_installed_agent_reads_pass(profile, tmp_path) -> None:
     assert not any(tmp_path.glob("run-*"))
 
 
+def test_pi_reads_pass_under_a_folder_that_holds_skills(tmp_path) -> None:
+    """As in the service's own folder: under the real home, whose `.agents/skills` Pi asks to
+    trust once the home it is given is another."""
+    if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1":
+        pytest.skip("BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled")
+    if not sys.platform.startswith("linux"):
+        pytest.skip("BLOCKED: Linux only (DEC-155)")
+    executable = shutil.which("pi")
+    if executable is None:
+        pytest.skip("BLOCKED: pi is not installed")
+    (descriptor,) = [d for d in provider_descriptors() if str(d.profile_id) == "pi"]
+    (tmp_path / ".agents" / "skills").mkdir(parents=True)
+    checker = TmuxScreenChecker(tmp_path / "checks", idle_seconds=10)
+    result = checker.check(descriptor, Path(executable), "0")
+    assert result.outcome is ScreenCheckOutcome.PASS, result
+
+
 def test_pi_s_recipe_over_another_program_reads_fail(tmp_path) -> None:
     """What the owner is told of when a new Pi draws a screen no pattern reads."""
     if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1":

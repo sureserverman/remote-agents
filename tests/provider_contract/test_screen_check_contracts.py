@@ -192,6 +192,8 @@ def test_pi_s_recipe_stays_offline_and_reads_its_signed_out_screen() -> None:
     recipe = pi.screen_check
     # With no login and no such word Pi would ask the network for its newest version.
     assert recipe.environment == {"PI_OFFLINE": "1"}
+    # The check runs under the owner's home, whose `.agents/skills` Pi would ask to trust.
+    assert recipe.arguments == ("--no-approve",)
     folder = Path(__file__).resolve().parents[1] / "fixtures" / "panes" / "pi"
     signed_out = (folder / "idle_signed_out.txt").read_text(encoding="utf-8")
     assert reads_idle(signed_out, "", pi, recipe)

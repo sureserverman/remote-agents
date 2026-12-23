@@ -414,10 +414,10 @@ means the text went in and was not seen to be submitted, so it may still be sitt
 it is never retried. A Cancel that lands while a waiting message is already being typed cannot
 stop it, and the bot says so. A message is never typed into
 a dialog, and `Enter` is never pressed on one. A message starting with `!` is refused, because
-Claude and Codex would run it as a shell command. A `/` command is sent only to an agent whose
-command menu the project can read (Claude, Codex and Grok), and only when the menu offers exactly
-that command, or when arguments after the command have closed the menu. Pi opens no menu for a
-command that is pasted, so there it is sent only while no menu is drawn. For Codex the arguments
+Claude, Codex and Pi would run it as a shell command. A `/` command is sent only where the project
+can tell what `Enter` would run. In Claude, Codex and Grok the menu has to offer exactly that
+command, or arguments after the command have to have closed it. Pi opens no menu for a pasted
+command, so there none may be drawn. OpenCode gets no `/` command. For Codex the arguments
 start on the command's own line, because Codex would run a bare first line and drop the rest. One
 that opens a panel, such as Codex's `/status`, runs and reads as *not confirmed*;
 the panel stays open until you press `Esc` in the session. An agent with no "finished" event refuses a busy

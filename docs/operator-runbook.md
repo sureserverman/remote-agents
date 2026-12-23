@@ -923,7 +923,7 @@ One key or one request is sent, never two.
 |---|---|---|
 | Claude | `Esc` in its pane | Text you had typed stays. A message queued in Claude starts at once. Interrupted before its first output, Claude puts your message back in the input. |
 | Grok | `Ctrl+C` in its pane | Not sent while its input holds text, which the key would delete. |
-| Pi | `Esc` in its pane, once | Text you had typed stays. Messages waiting in Pi go back into its input, unsent. While Pi waits to try the model again, or shortens the conversation by itself, the press ends that wait and is answered "did not confirm"; a message queued behind it is then sent. |
+| Pi | `Esc` in its pane, once | Text you had typed stays. Messages waiting in Pi go back into its input, unsent. While Pi waits to try the model again, or shortens the conversation by itself, the press ends that wait and is answered "did not confirm"; a message you had typed into Pi behind it is then sent. |
 | Codex | its shared daemon, by the turn's id | Only for a session whose thread runs on the daemon. One started with a permission flag in its own command runs outside it and is not offered Interrupt. After `/new` or `/resume` in the session, Interrupt still looks at the conversation before it (BL-180). |
 | OpenCode | its server | A subagent it started may work on: look at the session. See the OpenCode section on its queue and interrupt. |
 
@@ -1378,7 +1378,9 @@ this. The terminal never does.
   `resume <id>` / `--session <id>` of its last conversation, in its worktree if it had one,
   labelled *resumed after restart*. The conversation is the agent's own id, which the hook writes
   at each turn's start to `~/.local/state/remote-agents/activity/conversations/<session>`. With
-  no such mark, the session's `resume_source_id` is used. OpenCode's plugin writes the mark when
+  no such mark, the session's `resume_source_id` is used. Pi's extension writes the mark when a
+  turn ends, and when a conversation that already has an answer is opened: after `/new`, a crash
+  during the first turn brings the earlier conversation back. OpenCode's plugin writes the mark when
   a turn ends, from OpenCode's own session id; on OpenCode 2 it also marks the turn's start, so a
   turn interrupted by a crash is known to have been running. A sub-agent's session is never
   marked, nor is an `opencode run` started inside another agent's running turn. That needs the
@@ -1746,7 +1748,8 @@ It reports only for a session this project started, and only while Pi runs on a 
 `pi -p`. It listens to `session_start`, `agent_start`, `agent_end` and `agent_settled`, and sends the
 session's id, the outcome and Pi's last words, bounded; never your prompt. Its handlers return
 nothing, so it can neither block a tool call nor answer a question. A report that fails or is slow
-costs Pi nothing. A link where the file or its folder must be is refused. Run it with
+costs Pi nothing. A link is refused where the file, the `extensions` folder or `~/.pi/agent` must
+be, so a `~/.pi/agent` linked from a dotfiles folder is too. Run it with
 `PI_CODING_AGENT_DIR` unset: managed panes never carry that variable, so they always read
 `~/.pi/agent`. Sessions already running load the extension once they are started again, or on
 `/reload` in Pi. Until
@@ -1800,6 +1803,9 @@ while it works is refused, and there is no Interrupt.
 > **Upgrading to 0.91.0 or later: run the `grok` line again.** Grok's hook gained two events. Until
 > it is re-run, `doctor` reports `grok_hook: unusable`, and a Grok that waits for your permission
 > sends no notice; finished turns are reported as before.
+
+> **Upgrading to 0.94.0 or later: run the `pi` line if you use Pi.** It is new. Until it is run, Pi's
+> rows read *activity not reported*.
 
 > **Upgrading to 0.93.0 or later: run the `claude` line again.** Its `PermissionRequest` entry gained
 > a longer limit, so that the hook can wait for your press. Until it is re-run, `doctor` calls it
@@ -3128,6 +3134,11 @@ Rolling the *code* back is the upgrade path run at the earlier tag, down to
 nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
+
+**Rolling back below 0.94.0: end the Pi sessions, delete their schedules and take Pi's reporting out
+first**, while the newer version is still installed: `remote-agents install-agent-hooks --provider pi
+--remove`. An older version does not know Pi: it cannot remove that file, and it refuses a
+`config.toml` whose `mark_at` names `pi`.
 
 **Rolling back below 0.93.0: re-run `remote-agents install-agent-hooks --provider claude`** with the
 older version afterwards. Claude's hook entry of 0.93.0 may run for a day; the older hook never needs

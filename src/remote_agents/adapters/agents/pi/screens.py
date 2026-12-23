@@ -110,4 +110,6 @@ PI_INTERRUPT = InterruptKey(
 #: The check of a new version, in a throwaway home. Pi opens on its box with no login. Told to be
 #: offline, it asks the network for no update and draws no notice of one. No shell step: nothing
 #: here types a `!` line into Pi.
-PI_SCREEN_CHECK = ScreenCheck(environment={"PI_OFFLINE": "1"})
+#: `--no-approve` keeps the trust question away. Pi asks it under any folder that holds
+#: `.agents/skills`, its own home apart, and the owner's real home is one above the throwaway one.
+PI_SCREEN_CHECK = ScreenCheck(environment={"PI_OFFLINE": "1"}, arguments=("--no-approve",))

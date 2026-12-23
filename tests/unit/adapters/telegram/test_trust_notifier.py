@@ -1048,7 +1048,8 @@ async def test_legacy_trust_anchor_is_recovered_only_when_its_keyboard_still_own
 async def test_each_drawn_button_that_ends_a_session_takes_its_trust_question_away(
     tmp_path, state, labels
 ):
-    """Pressed as the session's page draws it: a stop's token names the profile too (BL-182)."""
+    """Pressed as the session's page draws it: a stop's token names the profile too (BL-182),
+    and "Don't trust" names the session alone."""
     from contextlib import closing
 
     from backends import SessionUseCaseDouble, backend_for
