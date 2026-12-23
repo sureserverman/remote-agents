@@ -12,8 +12,9 @@ beside an answer is the one way to give it. Hence three rules, all of them here:
   an ask, and the screen under the key lock shows that very card (DEC-177). Only Grok's input box,
   or another command's card, says afterwards that it was answered.
 
-A card is told from a later one with the same command by the report that announced it. For the
-moment between such a card and its report, a press on the earlier notice answers the later card.
+A card is told from a later one with the same command by the report that announced it. The
+service reads reports twice a minute: until it has read that one, a press on the earlier notice,
+if its own card was answered in the pane, answers the later card with the very same command.
 """
 
 from __future__ import annotations

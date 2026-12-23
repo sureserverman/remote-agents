@@ -285,8 +285,9 @@ sweeps for the *write into the container* rather than for the type of what is wr
 
 ## DEC-099 — the one path that types an owner's text into a pane
 
-The Telegram adapter drives lifecycle actions and one message relay; it sends no keystrokes,
-paths, arguments or shell commands. The relay amends DEC-004, DEC-005 and ARCH-08 for that one
+The Telegram adapter drives lifecycle actions, one message relay and the owner's answer to a
+permission request (`application/ask_answers.py`); it sends no keystrokes of its own, paths,
+arguments or shell commands. The relay amends DEC-004, DEC-005 and ARCH-08 for that one
 action on managed panes, and is built so the bot never decides anything about a pane:
 
 - `adapters/telegram/service.py` asks `ports/message_relay.py` (`MessageRelay`). The port is

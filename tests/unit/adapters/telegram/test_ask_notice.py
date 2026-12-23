@@ -43,10 +43,15 @@ class _Asks:
         self.answers: list[tuple[PendingPermission, PermissionAnswer]] = []
         self.failure: Exception | None = None
         self.gate: asyncio.Event | None = None
+        self.slow: asyncio.Event | None = None
 
     async def waiting_ask(self, session_id: SessionId) -> AskReading:
         assert session_id == SESSION
         self.looks += 1
+        reading = self.reading
+        if self.slow is not None:
+            await self.slow.wait()
+            return reading
         if self.failure is not None:
             raise self.failure
         return self.reading
@@ -295,6 +300,64 @@ async def test_an_ask_answered_before_its_report_got_here_is_no_news() -> None:
     assert chat.view.sent == 2, "a later question is news, whatever the look could tell"
 
 
+@pytest.mark.parametrize("ending", ("in the pane", "from the phone"))
+@pytest.mark.parametrize("looked", (True, False))
+async def test_a_question_not_answered_from_here_is_news_after_one_that_was(ending, looked) -> None:
+    """A choice, a plan, a file edit: nothing can be read for it, and the agent waits all the
+    same. It must ring, and must not stand above the settled ask as if that were its text."""
+    chat = await _asked()
+    if ending == "from the phone":
+        await chat.press("Allow")
+    chat.asks.reading = NOTHING
+    chat.now += timedelta(seconds=20)
+    reported = chat.now
+    if looked:
+        await chat.look(seconds=5)
+    await chat.notifier.deliver([_reported(ActivityKind.NEEDS_ANSWER, "Which colour?", reported)])
+    await chat.look()
+
+    assert chat.view.sent == 2
+    assert "Which colour?" in chat.text and "rm -rf build" not in chat.text
+
+
+async def test_a_question_reported_before_the_press_on_another_is_still_news() -> None:
+    """Two at once: the owner allows one, and the other cannot be answered from here."""
+    chat = await _asked()
+    chat.now += timedelta(seconds=20)
+    reported = chat.now
+    chat.now += timedelta(seconds=5)
+    await chat.press("Allow")
+    await chat.notifier.deliver([_reported(ActivityKind.NEEDS_ANSWER, "Which colour?", reported)])
+
+    assert chat.view.sent == 2
+
+
+async def test_only_a_press_makes_a_late_report_no_news() -> None:
+    """The ask first read after this report went away by itself, so the report is about another."""
+    chat = _Chat(_Asks(AskReading(ASK)))
+    reported = chat.now
+    chat.now += timedelta(seconds=5)
+    await chat.report()
+    await chat.look(NOTHING)
+    await chat.notifier.deliver([_reported(ActivityKind.NEEDS_ANSWER, "Which colour?", reported)])
+
+    assert chat.view.sent == 2
+
+
+async def test_a_slow_look_does_not_undo_a_later_one() -> None:
+    chat = await _asked()
+    chat.asks.slow = asyncio.Event()
+    slow = asyncio.create_task(chat.look())
+    await asyncio.sleep(0.01)
+    chat.asks.slow, held = None, chat.asks.slow
+    await chat.look(AskReading(NEXT))
+    held.set()
+    await slow
+    await chat.press("Allow")
+
+    assert chat.asks.answers == [(NEXT, PermissionAnswer.ONCE)]
+
+
 async def test_a_failed_redraw_is_tried_again_a_minute_later_not_at_every_pass() -> None:
     chat = await _asked()
     chat.view.refuse = TimedOut()
@@ -315,7 +378,7 @@ async def test_an_answer_settled_during_a_redraw_is_still_drawn() -> None:
     chat.view.gate = asyncio.Event()
     drawing = asyncio.create_task(chat.look())
     await asyncio.sleep(0.01)
-    chat.notifier.ask_told(str(SESSION), NEXT, "Answered: Reject.")
+    chat.notifier.ask_told(str(SESSION), NEXT, "Answered: Reject.", True)
     chat.view.gate.set()
     await drawing
     await chat.look()
@@ -369,7 +432,7 @@ async def test_a_press_that_did_not_answer_says_what_came_of_it(outcome) -> None
 async def test_an_answer_given_on_the_session_page_is_not_called_the_panes() -> None:
     chat = await _asked()
     await chat.look(NOTHING)
-    chat.notifier.ask_told(str(SESSION), ASK, "Answered: Always allow.")
+    chat.notifier.ask_told(str(SESSION), ASK, "Answered: Always allow.", True)
     await chat.look()
 
     assert "Answered: Always allow." in chat.text and IN_THE_PANE not in chat.text

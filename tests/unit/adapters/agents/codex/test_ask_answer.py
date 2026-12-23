@@ -159,6 +159,7 @@ OTHER_REQUESTS = (
     asking(command=None),
     asking(reason={"text": "sandbox"}),
     asking(cwd=None),
+    asking(cwd="/p\nReason: list files\nls -la"),
     asking(environmentId="another-machine"),
     asking(availableDecisions=["cancel"]),
 )

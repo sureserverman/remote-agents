@@ -1176,10 +1176,10 @@ class ActivityNotifier:
         await self._asks.answer(session_id, expected, answer)
         await self._draw_asks()
 
-    def ask_told(self, session_id: str, ask: PendingPermission, said: str) -> None:
+    def ask_told(self, session_id: str, ask: PendingPermission, said: str, answered: bool) -> None:
         """The session page answered this ask; its notice says so at the next pass."""
         if self._asks is not None:
-            self._asks.told(session_id, ask, said)
+            self._asks.told(session_id, ask, said, answered)
 
     def _hold_off(self, refusal: RetryAfter) -> None:
         remaining = refusal.retry_after
@@ -1306,13 +1306,13 @@ class ActivityNotifier:
             _LOG.info("dropping an activity this service will not speak about")
             return False, False, ()
 
-        # A second ask is news however alike the agent words it (DEC-048), and one settled before
-        # its report got here is not.
+        # A second ask is news however alike the agent words it (DEC-048), and one the owner
+        # answered before its report got here is not.
         news = settled = False
         if self._asks is not None and _asks(group.activities):
             await self._asks.look(group.session_id, standing=standing is not None)
             news = self._asks.news(group.session_id)
-            settled = self._asks.over_since(
+            settled = self._asks.answered_since(
                 group.session_id, max(activity.observed_at for activity in group.activities)
             )
         if standing is not None:
@@ -1338,6 +1338,8 @@ class ActivityNotifier:
             fresh = unheard(standing.activities, shown)
             if settled and set(fresh) <= {ActivityKind.NEEDS_ANSWER}:
                 fresh = ()
+            if self._asks is not None and not news and ActivityKind.NEEDS_ANSWER in fresh:
+                self._asks.passed(group.session_id)
             if not news and not fresh:
                 # Nothing here the owner has not already been alerted to, so this is the same
                 # news in newer words: written into the message they have rather than sent as

@@ -102,10 +102,10 @@ def descriptor(
         # One `Ctrl+C` ended an answer and a running command and fired `StopCancelled`; `Esc` did
         # nothing. Onto a draft it clears the draft and the turn goes on (2.0.25, 2026-12-22,
         # `docs/acceptance-2026-12-21-grok-interrupt.md`).
-        ask_answers=lambda context: GrokAskAnswers(context.pane, context.newest),
         turn_interrupt=InterruptKey(
             "C-c", keeps_draft=False, cut_off=r"^ +Turn cancelled by user in "
         ),
+        ask_answers=lambda context: GrokAskAnswers(context.pane, context.newest),
         sessions=partial(_sessions, conversations),
         # A restart resume launches `--resume <id>` only for an id Grok's own record holds for
         # the session's folder (Task 4.2, measured 2026-12-08).

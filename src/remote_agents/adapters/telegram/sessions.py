@@ -231,7 +231,6 @@ _FORM_OPTIONS_PER_PAGE = 8
 
 #: What one approval view may carry. Beyond it the message cannot show the request faithfully,
 #: and an action nobody can read is not one this surface offers.
-_ASK_TEXT_LIMIT = ASK_TEXT_LIMIT
 
 
 #: What each answer is called on its button and in the sentence that replaces it -- one word for
@@ -393,7 +392,7 @@ class SessionScreens(ScreenActions):
     stops: StopController
     ask_bindings: dict[str, AskBinding]
     form_progress: dict[str, FormProgress]
-    ask_told: Callable[[str, PendingPermission, str], None]
+    ask_told: Callable[[str, PendingPermission, str, bool], None]
 
     async def _sessions_reply(
         self,
@@ -780,7 +779,7 @@ class SessionScreens(ScreenActions):
             if shown is None:
                 ask_block = f"\n\n<b>{REQUEST_TITLE}</b>\n{PERMISSION_TOO_LONG}"
             else:
-                grants = whole_request(pending_permission.save, _ASK_TEXT_LIMIT)
+                grants = whole_request(pending_permission.save, ASK_TEXT_LIMIT)
                 lines = ["", "", shown]
                 if grants is not None and pending_permission.save:
                     lines.append(f"Always allow would permit: <code>{escape(grants)}</code>")
@@ -1952,13 +1951,13 @@ class SessionScreens(ScreenActions):
                 back=back,
                 back_label="Back",
             )
-        if action == "session.ask.always" and whole_request(pending.save, _ASK_TEXT_LIMIT) is None:
+        if action == "session.ask.always" and whole_request(pending.save, ASK_TEXT_LIMIT) is None:
             return self._message(PERMISSION_GRANT_UNSHOWN, back=back)
         answer = ASK_CALLBACKS[action]
         outcome = await self.backend.sessions.answer_ask(session_id, pending, answer)
         said = NOT_ANSWERED.get(outcome) or f"Answered: {ASK_LABELS[action.rsplit('.', 1)[-1]]}."
         if outcome is not AskOutcome.UNREACHABLE:
-            self.ask_told(binding.session_value, pending, said)
+            self.ask_told(binding.session_value, pending, said, outcome is AskOutcome.ANSWERED)
         return self._message(escape(said), back=back, back_label="Back")
 
     async def _turn(self, record: SessionRecord) -> tuple[bool, object | None]:

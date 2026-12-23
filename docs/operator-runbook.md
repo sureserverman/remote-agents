@@ -935,6 +935,37 @@ When nothing was sent, the answer says why:
 *The agent did not confirm the interrupt* is different: it **was** sent, once. Look at the session
 before you press again.
 
+### Answering a permission request from the bot
+
+The "needs your input" notice shows the whole request, with **Allow** and **Deny**. Allow is for
+this one time; only the session's page has **Always allow**, and only for OpenCode. All four agents
+have it. What it needs:
+
+- **Claude:** its hooks, installed by 0.93.0 or later. Its hook waits for your press while the pane
+  shows the same question; whichever comes first wins. It waits for a day at most.
+- **Codex:** a session on its daemon. One started with its own permission flag has no buttons.
+- **Grok:** its hooks, and a card that is whole on the screen.
+- **OpenCode:** its server, as before.
+
+> **Upgrading to 0.93.0: re-run `remote-agents install-agent-hooks --provider claude`.** With the
+> older entry Claude ends the waiting hook after ten minutes. The notice then says "Answered in the
+> pane, or no longer waiting here." while the question may still be open in the pane.
+> `remote-agents doctor` reports the older entry as out of date.
+
+What the notice can say after a press or a look:
+
+- "Answered: Allow." or "Answered: Deny." The agent took it.
+- "Answered in the pane, or no longer waiting here." There was no press from the bot.
+- "Nothing was sent: that request is no longer waiting."
+- "The agent cannot be reached, so nothing was sent." The buttons stay, so you can try again.
+- "The answer did not reach the agent." or "The decision was not confirmed." It is not tried again.
+  Answer in the pane, or look there first.
+- "Cannot be shown whole here." The request is too long, or has characters you would not see or would
+  see in another order, such as right-to-left letters. There are no buttons.
+
+A file edit in Codex or Grok, a question with choices, and a plan have no buttons either. A button on
+an older notice answers nothing once another request has taken its place.
+
 ## Scheduled sessions
 
 Schedules are rows in the domain store (`schedules`, migration 17). Only the bot's service fires

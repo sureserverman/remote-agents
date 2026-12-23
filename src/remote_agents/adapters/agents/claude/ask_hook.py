@@ -48,6 +48,7 @@ _PLAIN_BASH = frozenset({"command", "description", "timeout", "run_in_background
 
 _MAXIMUM_BYTES = 64 * 1024
 _DECISIONS = ("allow", "deny")
+_ENDINGS = (signal.SIGTERM, signal.SIGHUP)
 
 
 def asked_for(tool: object, given: object) -> tuple[str, ...] | None:
@@ -75,10 +76,11 @@ class WaitingHook:
         self._session = session
         self._turn = self._turns.started_at(session)
         self._parent = os.getppid()
-        # Claude ends the hook with SIGTERM when the owner presses `Esc`. Only noted: the event
-        # is still recorded, and the wait then ends as on any other end.
+        # Claude ends the hook with SIGTERM when the owner presses `Esc`, and a pane that is
+        # closed sends SIGHUP. Only noted: the event is still recorded, and the wait then ends
+        # as on any other end, taking what was asked off the disk.
         self._ended = False
-        self._previous = signal.signal(signal.SIGTERM, self._end)
+        self._previous = {one: signal.signal(one, self._end) for one in _ENDINGS}
 
     @classmethod
     def open(
@@ -131,7 +133,8 @@ class WaitingHook:
             if self._is_ours():
                 _remove(self._ask)
             os.close(self._descriptor)
-            signal.signal(signal.SIGTERM, self._previous)
+            for one, handler in self._previous.items():
+                signal.signal(one, handler)
 
     def _end(self, *_: object) -> None:
         self._ended = True
@@ -154,10 +157,13 @@ class WaitingHook:
             return False
 
     def _taken(self) -> str | None:
-        """The decision left for this very ask, taken by removing it. Anything else left there is
-        removed and answers nothing."""
+        """The decision left for this very ask, taken by removing it. One left for another ask is
+        the service's to take back; anything else there is removed and answers nothing."""
         said = private_document(self._answer)
         if said is _ABSENT:
+            return None
+        left_for = said.get("ask") if isinstance(said, dict) else None
+        if isinstance(left_for, str) and left_for != self._token:
             return None
         try:
             os.unlink(self._answer)
@@ -166,7 +172,7 @@ class WaitingHook:
         if not isinstance(said, dict) or set(said) != {"ask", "decision"}:
             return None
         decision = said["decision"]
-        return decision if said["ask"] == self._token and decision in _DECISIONS else None
+        return decision if decision in _DECISIONS else None
 
 
 def _asks_in_the_pane(

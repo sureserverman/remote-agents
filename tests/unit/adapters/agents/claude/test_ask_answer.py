@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import stat
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -126,7 +128,6 @@ def _bad(token: str) -> dict[str, bytes]:
         "not-json": b"allow",
         "a-word": b'"allow"',
         "a-list": json.dumps([token, "allow"]).encode(),
-        "another-ask": json.dumps({**allow, "ask": "f" * 32}).encode(),
         "no-ask": json.dumps({"decision": "allow"}).encode(),
         "another-word": json.dumps({**allow, "decision": "yes"}).encode(),
         "a-truth": json.dumps({**allow, "decision": True}).encode(),
@@ -267,6 +268,45 @@ async def test_an_ask_whose_hook_died_is_no_ask_and_its_text_is_not_kept(activit
     )
     assert said is AskDelivery.NOT_SENT
     assert not (activity / "asks" / f"{SESSION}.answer").exists(), "taken back, not left behind"
+
+
+async def test_an_answer_left_for_another_ask_is_not_taken_and_not_called_taken(
+    activity, hook
+) -> None:
+    """A newer ask's hook came between the service's comparison and its answer."""
+    process = hook()
+    service = ClaudeAskAnswers(activity, ClaudePane(), taken_within=0.6)
+    older = replace(await service.pending_permission(SESSION), request_id="f" * 32)
+    said = await service.answer_permission(
+        SESSION, older.request_id, PermissionAnswer.ONCE, expected=older
+    )
+    assert said is AskDelivery.NOT_SENT
+    assert not (activity / "asks" / f"{SESSION}.answer").exists()
+    assert process.poll() is None
+
+
+@pytest.mark.parametrize("ending", (signal.SIGTERM, signal.SIGHUP))
+def test_a_hook_that_is_ended_takes_what_was_asked_off_the_disk(activity, hook, ending) -> None:
+    process = hook()
+    process.send_signal(ending)
+    assert ended(process) == b""
+    assert not list((activity / "asks").iterdir())
+
+
+async def test_what_a_killed_hook_left_is_cleared_whichever_session_is_read(activity, hook) -> None:
+    process = hook()
+    process.kill()
+    process.wait()
+    asks = activity / "asks"
+    old, young = asks / ".pending-old", asks / ".pending-young"
+    for path in (old, young):
+        path.write_text("rm -rf build")
+    os.utime(old, (1, 1))
+
+    assert await _service(activity).pending_permission(SessionId.new()) is None
+
+    assert (asks / f"{SESSION}.ask").read_bytes() == b""
+    assert not old.exists() and young.exists(), "a young one may still be being written"
 
 
 async def test_an_answer_claude_did_not_act_on_is_not_called_taken(activity, hook) -> None:

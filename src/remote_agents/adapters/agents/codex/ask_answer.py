@@ -192,6 +192,7 @@ def _shown(request: Mapping[str, object]) -> PendingPermission | None:
         or not isinstance(command, str)
         or not command
         or not isinstance(folder, str)
+        or "\n" in folder  # it would pass for the lines below it
         or not isinstance(reason, str | None)
         or params.get("environmentId") not in (None, "local")
         or (offered is not None and not (isinstance(offered, list) and "accept" in offered))

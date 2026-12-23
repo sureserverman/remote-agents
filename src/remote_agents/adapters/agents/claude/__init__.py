@@ -102,12 +102,12 @@ def descriptor(
         # One `Esc` ended an answer and a running command, and a typed draft stayed (2.1.356,
         # 2026-12-22, `docs/acceptance-2026-12-21-claude-interrupt.md`). `Ctrl+C` did too, but
         # Claude exits on a second one.
-        ask_answers=_ask_answers,
         turn_interrupt=InterruptKey(
             "Escape",
             keeps_draft=True,
             cut_off=r"^(?:\s+⎿\s+|∷ )Interrupted · What should Claude do instead\?$",
         ),
+        ask_answers=_ask_answers,
         sessions=_sessions,
         usage=_usage(
             ClaudeUsageReader(

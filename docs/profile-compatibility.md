@@ -113,13 +113,15 @@ as launch configuration.
 ## Permission asks
 
 What each agent accepts as an answer from outside its pane, measured on 2026-12-23. In all three the
-pane shows its own question meanwhile and can answer it.
+pane shows its own question meanwhile and can answer it. Since 0.93.0 the bot's Allow and Deny go
+this way ([the runbook](operator-runbook.md#answering-a-permission-request-from-the-bot)). OpenCode
+is answered through its server, below.
 
 | Agent | The answer | Never answered from outside | Record |
 | --- | --- | --- | --- |
 | Claude 2.1.357 | what the `PermissionRequest` hook prints | a question with choices | [record](acceptance-2026-12-21-claude-ask-answer.md) |
 | Codex 0.180.0 | a second client's reply on its daemon | a file edit: the request does not name the file | [record](acceptance-2026-12-21-codex-ask-answer.md) |
-| Grok 2.0.25 | the digit before the row on its card | a card that cuts the command | [record](acceptance-2026-12-21-grok-ask-answer.md) |
+| Grok 2.0.25 | the digit before the row on its card | a card that cuts the command, a file edit | [record](acceptance-2026-12-21-grok-ask-answer.md) |
 
 ## Permission presets
 

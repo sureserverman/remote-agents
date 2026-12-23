@@ -39,8 +39,9 @@ NOTICE_ANSWERS = {
 _LABELS = {PermissionAnswer.ONCE: ALLOW_LABEL, PermissionAnswer.REJECT: DENY_LABEL}
 
 NO_LONGER_WAITING = "Nothing was sent: that request is no longer waiting."
-#: An ask that ended without a press here. An interrupted turn ends its ask too.
-IN_THE_PANE = "Answered in the pane, or its turn ended."
+#: An ask that is not there any more, without a press here. An interrupted turn ends its ask too,
+#: and a hook that stopped waiting leaves the question open in the pane.
+IN_THE_PANE = "Answered in the pane, or no longer waiting here."
 #: What a press that did not answer is told, on this notice and on the session page.
 NOT_ANSWERED = {
     AskOutcome.GONE: NO_LONGER_WAITING,
@@ -112,6 +113,13 @@ class _Ask:
     """It replaced an ask the owner was shown, so its report must reach their phone."""
     over: bool = False
     """The last look found nothing waiting but what is already settled here."""
+    seen: datetime | None = None
+    """When this ask was first read."""
+    answered: bool = False
+    """The owner's press, here or on the session page, answered it."""
+    looks: int = 0
+    applied: int = 0
+    """Looks started, and the newest one whose finding is in here."""
     draw_from: datetime | None = None
     """A redraw failed; not again before this."""
 
@@ -156,10 +164,24 @@ class AskBook:
         ask = self._held.get(session_id)
         return ask is not None and ask.news
 
-    def over_since(self, session_id: str, reported_at: datetime) -> bool:
-        """Whether a question reported then has been settled since, with nothing else waiting."""
+    def answered_since(self, session_id: str, reported_at: datetime) -> bool:
+        """Whether a question reported then is the one the owner has answered since. Not for one
+        that ended in any other way: the agent may wait on a question this cannot read."""
         ask = self._held.get(session_id)
-        return ask is not None and ask.over and ask.said is not None and ask.since >= reported_at
+        return (
+            ask is not None
+            and ask.over
+            and ask.answered
+            and ask.seen is not None
+            and reported_at <= ask.seen
+        )
+
+    def passed(self, session_id: str) -> None:
+        """Another question arrived, one not answered from here: the settled ask is not its."""
+        ask = self._held.get(session_id)
+        if ask is not None and ask.over:
+            ask.pending, ask.said, ask.answered = None, None, False
+            ask.revision += 1
 
     async def look(self, session_id: str, *, standing: bool) -> None:
         """Read what the session waits on. `standing` says a message about it is in the chat."""
@@ -169,12 +191,15 @@ class AskBook:
             # A message an earlier process sent may show an ask that is over, with its buttons.
             ask = self._held[session_id] = _Ask(now, now, revision=int(standing))
         ask.next_look = now + min(max((now - ask.since) / 10, _SOONEST), _LATEST)
+        ask.looks = number = ask.looks + 1
         try:
             reading = await self._asks.waiting_ask(SessionId.parse(session_id))
         except Exception as error:  # the notice goes out without its ask rather than not at all
             _LOG.warning("no ask could be read for %s: %s", session_id, type(error).__name__)
             reading = AskReading(None, readable=False)
-        ask.over = False
+        if number < ask.applied:
+            return  # a later look has already told
+        ask.applied, ask.over = number, False
         if not reading.readable or ask.answering:
             return
         if reading.pending is None:
@@ -189,7 +214,7 @@ class AskBook:
         else:
             ask.news = ask.pending is not None
             ask.pending, ask.waiting, ask.said = reading.pending, True, None
-            ask.tokens = {}
+            ask.tokens, ask.answered, ask.seen = {}, False, self._now()
             ask.revision += 1
             ask.since, ask.next_look = now, now + _SOONEST
 
@@ -268,7 +293,7 @@ class AskBook:
         No await in here: two presses cannot both be given it."""
         ask = self._held.get(session_id)
         if ask is None:
-            return "Not ready yet. Try again in a few seconds."
+            return "New buttons are on their way. Use them in a few seconds."
         if token in ask.spent:
             return ""
         answer = ask.tokens.get(token)
@@ -300,10 +325,12 @@ class AskBook:
             ask.revision += 1
         else:
             self._settle(ask, NOT_ANSWERED.get(outcome) or f"Answered: {_LABELS[answer]}.")
+            ask.answered = outcome is AskOutcome.ANSWERED
 
-    def told(self, session_id: str, ask: PendingPermission, said: str) -> None:
+    def told(self, session_id: str, ask: PendingPermission, said: str, answered: bool) -> None:
         """The session page settled this ask."""
         held = self._held.get(session_id)
         open_ended = (None, IN_THE_PANE, NOT_ANSWERED[AskOutcome.UNREACHABLE])
         if held is not None and held.pending == ask and held.said in open_ended:
             self._settle(held, said)
+            held.answered = answered

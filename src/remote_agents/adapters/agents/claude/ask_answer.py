@@ -32,8 +32,14 @@ _DRAWN_WITHIN = 5.0
 _DECISIONS = {PermissionAnswer.ONCE: "allow", PermissionAnswer.REJECT: "deny"}
 
 
+#: A file older than this that its writer never put in place, or nobody took, is nobody's.
+_ABANDONED_AFTER = 3600.0
+
+
 def ask_answers(context: AskAnswerContext) -> ClaudeAskAnswers:
-    return ClaudeAskAnswers(context.activity_directory, context.pane)
+    answers = ClaudeAskAnswers(context.activity_directory, context.pane)
+    answers.clear_abandoned()
+    return answers
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +56,7 @@ class ClaudeAskAnswers:
     closed_within: float = 5.0
 
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
+        self.clear_abandoned()
         waiting = self._waiting(session_id)
         if waiting is None:
             return None
@@ -105,6 +112,24 @@ class ClaudeAskAnswers:
             await self.sleep(0.2)
         return AskDelivery.UNCONFIRMED
 
+    def clear_abandoned(self) -> None:
+        """Take what was asked off the disk where a hook was killed before it could, whichever
+        session it was for. Done at every start and at every look for an ask."""
+        directory = self.activity_directory / ASKS_DIRECTORY
+        try:
+            left = [Path(entry.path) for entry in os.scandir(directory)]
+        except OSError:
+            return
+        for path in left:
+            if path.suffix == ".ask":
+                self._asked(path)
+                continue
+            try:
+                if self.now() - path.lstat().st_mtime > _ABANDONED_AFTER:
+                    path.unlink()
+            except OSError:
+                pass
+
     def _end_if_over(self, session_id: SessionId, token: str) -> None:
         """Take away an ask whose question is not on the pane, so that its hook leaves and no
         later dialog can pass for it. A young one may only not have been drawn yet."""
@@ -134,9 +159,11 @@ class ClaudeAskAnswers:
         return place
 
     def _waiting(self, session_id: SessionId) -> tuple[str, str, tuple[str, ...]] | None:
+        return self._asked(self.activity_directory / ASKS_DIRECTORY / f"{session_id}.ask")
+
+    def _asked(self, path: Path) -> tuple[str, str, tuple[str, ...]] | None:
         """The ask a live hook is waiting on. One whose hook has died is emptied: what it held is
         no longer needed, and through its own descriptor a newer ask is never touched."""
-        path = self.activity_directory / ASKS_DIRECTORY / f"{session_id}.ask"
         try:
             descriptor = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
         except OSError:
