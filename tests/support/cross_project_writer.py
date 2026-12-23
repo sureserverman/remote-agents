@@ -101,6 +101,16 @@ class WriterJourney:
         )
         return result.stdout.strip()
 
+    @staticmethod
+    def sheet(root: Path, plan: Path, stage: int, task: str) -> None:
+        """The cases a stage starts with since planning 5.5.0. A synthetic task builds no check."""
+        sheet = root / "proof" / Path(plan).stem / f"stage-{stage}" / "checks.md"
+        sheet.parent.mkdir(parents=True, exist_ok=True)
+        sheet.write_text(
+            f"# Stage {stage} checks\n\n## Task {task}: Work\n"
+            "- **Decides:** nothing — synthetic work\n- **Cases:** one — it builds no check\n"
+        )
+
     def state(self, root, plan, operation="init", revision=0, payload=None):
         payload = payload or {
             "plan": str(plan),
@@ -109,6 +119,8 @@ class WriterJourney:
             "stage": 1,
             "task": "1.1",
         }
+        if "task" in payload:
+            self.sheet(root, plan, payload["stage"], payload["task"])
         result = subprocess.run(
             [
                 sys.executable,
