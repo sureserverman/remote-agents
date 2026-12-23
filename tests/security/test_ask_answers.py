@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import json
+import logging
+from dataclasses import replace
 from pathlib import Path
 
+import pytest
+from ask_phone import ANSWERED, asked_phone
 from ask_rule import ask_rule
 from claude_ask import BASH, ClaudePane, ended, run_hook, until
 from codex_ask import ASK, AskingDaemon, asking, codex_answers
@@ -14,7 +18,7 @@ from remote_agents.adapters.agents.claude.ask_answer import ClaudeAskAnswers
 from remote_agents.adapters.agents.cursor.ask_answer import GrokAskAnswers
 from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
 from remote_agents.application.ask_answers import AskOutcome
-from remote_agents.domain.models import SessionId
+from remote_agents.domain.models import SessionId, SessionState
 from remote_agents.ports.agent_activity import ActivityKind
 from remote_agents.ports.agent_control import PermissionAnswer
 
@@ -97,3 +101,68 @@ async def test_grok_gets_one_key_for_one_press_on_the_card_that_was_shown(tmp_pa
     assert await rule.answer(session, new, PermissionAnswer.REJECT) is AskOutcome.ANSWERED
     assert await rule.answer(session, new, PermissionAnswer.ONCE) is not AskOutcome.ANSWERED
     assert pane.keys == ["3"]
+
+
+async def _another_user(phone, token) -> None:
+    update = phone.chat.press(token)
+    update.effective_user.id += 1
+    await phone.boundary.callback(update, None)
+
+
+async def _another_message(phone, token) -> None:
+    """A button's data sent from a message that never carried it."""
+    other = await phone.chat.bot.send_message(chat_id=phone.chat.chat_id, text="another")
+    await phone.boundary.callback(phone.chat.press(token, on=other.message_id), None)
+
+
+async def _after_its_ask_ended(phone, token) -> None:
+    phone.sessions.agent.pending = None
+    await phone.later()
+    await phone.press(token)
+
+
+async def _after_a_restart(phone, token) -> None:
+    """The token still resolves; the ask it was minted for is known to nobody."""
+    phone.boundary.notifier._asks.keep(())  # noqa: SLF001
+    await phone.press(token)
+
+
+async def _after_the_session_closed(phone, token) -> None:
+    phone.sessions.record = replace(phone.sessions.record, state=SessionState.ENDED)
+    await phone.press(token)
+
+
+@pytest.mark.parametrize("profile", ANSWERED)
+@pytest.mark.parametrize("label", ("Allow", "Deny"))
+@pytest.mark.parametrize(
+    "press",
+    (
+        _another_user,
+        _another_message,
+        _after_its_ask_ended,
+        _after_a_restart,
+        _after_the_session_closed,
+    ),
+)
+async def test_a_press_that_is_not_the_owners_on_a_waiting_ask_reaches_no_agent(
+    profile, label, press
+) -> None:
+    phone = await asked_phone(profile)
+    await press(phone, phone.buttons[label])
+
+    assert phone.sessions.agent.told == []
+
+
+@pytest.mark.parametrize("profile", ANSWERED)
+async def test_the_journal_never_holds_the_command(profile, caplog) -> None:
+    """Whatever comes of the press, an agent that fails with the command in its words included."""
+    caplog.set_level(logging.DEBUG)
+    for failure in (None, RuntimeError("could not run rm -rf build")):
+        phone = await asked_phone(profile)
+        phone.sessions.agent.failure = failure
+        await phone.press(phone.buttons["Allow"])
+        await phone.later()
+        phone.sessions.agent.unread = failure
+        await phone.later()
+
+    assert "rm -rf build" not in caplog.text

@@ -77,8 +77,12 @@ class AskAnswering:
             return await self._reading(session_id, agent)
         except AskUnreadable:
             return AskReading(None, readable=False)
-        except Exception:
-            _LOG.exception("reading the pending permission for %s failed", session_id)
+        except Exception as error:  # by its type alone: its words may hold the request's
+            _LOG.warning(
+                "reading the pending permission for %s failed: %s",
+                session_id,
+                type(error).__name__,
+            )
             return AskReading(None, readable=False)
 
     async def answer(

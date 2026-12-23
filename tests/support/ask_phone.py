@@ -53,10 +53,13 @@ class AskingAgent:
         self.reachable = True
         self.told: list[tuple[str, PermissionAnswer]] = []
         self.failure: Exception | None = None
+        self.unread: Exception | None = None
 
     async def pending_permission(self, _session_id) -> PendingPermission | None:
         if not self.reachable:
             raise AskUnreadable("gone")
+        if self.unread is not None:
+            raise self.unread
         return self.pending
 
     async def asking(self, _session_id) -> bool | None:
