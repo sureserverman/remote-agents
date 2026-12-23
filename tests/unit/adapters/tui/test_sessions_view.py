@@ -868,12 +868,16 @@ async def test_a_resize_that_does_not_change_the_width_redraws_nothing() -> None
     is the instrument that can see the old body: a clear-and-refill takes a new generation, a
     skipped resize takes none.
     """
-    first, second, third = _record(), _record(), _record()
+    # Minutes old: an age in seconds re-renders the rows by itself, once a second.
+    first, second, third = _record(minutes=5), _record(minutes=5), _record(minutes=5)
     launcher = _Listing((first, second, third))
     app = RemoteAgentsTui(_context(launcher))
 
     async with app.run_test(size=(100, 30)) as pilot:
         await app.action_sessions()
+        # The screen's own first layout columns the rows too, and one pause may end before it.
+        while app.screen._laid_out_width is None:
+            await pilot.pause(0.01)
         await pilot.pause()
         choices = app.screen.query_one("#choices", OptionList)
 
