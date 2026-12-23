@@ -188,6 +188,7 @@ class AskBook:
         if ask.answering and ask.seen is not None and reported_at <= ask.seen:
             return
         ask.pending, ask.said, ask.answered, ask.waiting, ask.tokens = None, None, False, False, {}
+        ask.since = ask.next_look = self._now()  # the new question is looked for at once
         ask.revision += 1
 
     async def look(self, session_id: str, *, standing: bool) -> None:

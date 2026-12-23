@@ -942,7 +942,8 @@ this one time; only the session's page has **Always allow**, and only for OpenCo
 have it. What it needs:
 
 - **Claude:** its hooks, installed by 0.93.0 or later. Its hook waits for your press while the pane
-  shows the same question; whichever comes first wins. It waits for a day at most.
+  shows the same question; whichever comes first wins. It waits for a day at most, and only for the
+  newest question of the session: if a helper agent asks meanwhile, answer the older one in the pane.
 - **Codex:** a session on its daemon. One started with its own permission flag has no buttons.
 - **Grok:** its hooks, and a card that is whole on the screen.
 - **OpenCode:** its server, as before.
@@ -953,7 +954,8 @@ have it. What it needs:
 > `remote-agents doctor` calls the older entry `stale`. A Claude session that was already
 > running may keep the older limit until it is started again.
 
-What the notice can say after a press or a look:
+What the notice can say after a press or a look, unless another question is reported at that moment
+and takes its place:
 
 - "Answered: Allow." or "Answered: Deny." The agent took it. If you answered in the pane at the same
   moment, look there: the pane's answer may have been first.

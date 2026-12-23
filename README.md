@@ -394,7 +394,8 @@ The bot runs no shell command.
 shows the whole request and two buttons. Allow is for this one time. Claude is answered through its
 own hook, Codex through its daemon, OpenCode through its server, and Grok by the number beside the
 answer on its card. An answer goes only to the request you were shown, only while it still waits,
-and only once; the notice then says what came of it, also when you answered in the pane. Grok has one
+and only once; the notice then says what came of it, also when you answered in the pane. If the agent
+asks something else at that moment, the notice is about the new question instead. Grok has one
 exception, for the very same command asked twice. A request that cannot be shown whole has no buttons:
 open the session and answer it there. The same goes for a file edit in Codex or Grok, a question with
 choices, a plan, and what a helper agent of Claude's asks. For a file edit in OpenCode the notice

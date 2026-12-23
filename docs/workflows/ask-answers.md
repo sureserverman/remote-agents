@@ -20,11 +20,14 @@ four agents have it. Human review is still required before these become canonica
   5. The answer goes the agent's own way: Claude's waiting hook prints it, Codex's daemon and
      OpenCode's server are told, and Grok's card gets the number beside the answer.
   6. The notice says what came of it, and the buttons go. They stay if the agent could not be reached.
+     If another question is reported before the answer is through, its notice replaces this one and says
+     nothing of this answer.
 - **Postconditions:** The agent did or did not run what was shown, or the notice says that nothing was
   sent or that the answer is not confirmed.
 - **Side effects:** One row that says this ask was answered, with no words of the request. While Claude
-  waits, its request is in a file only the owner can read; it is emptied or removed afterwards. The report of the
-  ask waits in another until the service reads it, half a minute at most.
+  waits, its request is in a file only the owner can read; it is emptied or removed
+  afterwards. The report of the ask waits in another until the service reads it, about half a minute
+  while it runs.
 - **Invariants:**
   - Allow is for this one time. No notice grants anything lasting.
   - What cannot be shown whole, or not in its own order, is not answered here.
@@ -74,7 +77,7 @@ four agents have it. Human review is still required before these become canonica
 - **Invariants:**
   - A press never answers a request other than the one shown above it. One exception is known: Grok
     names no ask, so if a card was answered in the pane and the very same command is asked again, the
-    old button answers the new card until its report is read, about half a minute.
+    old button answers the new card until its report is read, about half a minute, or longer while Telegram is slow.
   - A press from another person, another chat or another message reaches no agent.
   - A session that has closed is not started again by a press.
 - **See also:** DEC-011, DEC-122, DEC-192.

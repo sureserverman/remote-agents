@@ -377,6 +377,7 @@ async def test_a_question_that_comes_while_a_press_is_on_its_way_is_not_shown_as
     found,
 ) -> None:
     chat = await _asked()
+    chat.now += timedelta(minutes=20)
     chat.asks.gate = asyncio.Event()
     press = asyncio.create_task(chat.press("Allow"))
     await asyncio.sleep(0.01)
@@ -386,6 +387,9 @@ async def test_a_question_that_comes_while_a_press_is_on_its_way_is_not_shown_as
     chat.asks.gate.set()
     await press
     assert "Answered: Allow." not in chat.text
+
+    await chat.look(AskReading(NEXT), seconds=5)
+    assert chat.answers() == ["Allow", "Deny"], "an old ask's slow looks are not the new one's"
 
 
 async def test_the_late_report_of_an_ask_being_answered_keeps_it() -> None:
