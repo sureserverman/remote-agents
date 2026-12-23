@@ -170,8 +170,6 @@ _ONE_PROGRAM = ("claude", "codex", "opencode", "pi", "agy")
 _AGY_NOT_YET = (
     "Choose its permissions at launch",
     'The "Approve for me" choice',
-    "Send it a message",
-    "Send it a `/` command",
     "Interrupt a running turn, session kept",
     "Told when it finishes or asks",
     "Answer its permission question from the bot",

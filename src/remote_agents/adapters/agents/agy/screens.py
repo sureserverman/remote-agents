@@ -1,0 +1,48 @@
+"""How Antigravity draws its prompt box, its work and its questions.
+
+Measured on 1.6.3 at 100 and 50 columns (`docs/acceptance-agy-screens.md`,
+`docs/acceptance-agy-permissions.md`); the captures are in `tests/fixtures/panes/agy/`.
+"""
+
+from __future__ import annotations
+
+from remote_agents.ports.provider_descriptor import ComposerScreen
+
+_RULE = r"─{10,}"
+#: The box's lower rule carries the context mark, which the launch asks for. No other line does.
+_LOWER = r"─+ ctx \d+% ─+"
+#: Between it and the last row stand the panel of what runs in the background, the command list, or
+#: nothing. Any other row there is a page that has the keys, over a box that is still drawn empty.
+_BACKGROUND = rf"  ● [^\n]*\n(?:  [^\n]*\n)*{_RULE} *\n"
+_COMMANDS = r"(?:[^\n]*\n){1,8}  ↑/↓ Navigate · enter Select · tab[^\n]*\n"
+_UNDER = rf"\n(?:{_BACKGROUND}|{_COMMANDS})?[^\n]*\Z"
+_MARK_AND_DRAFT = r"[^\n]*(?:\n  [^\n]*)*"
+
+AGY_COMPOSER = ComposerScreen(
+    # `!` in place of `>` is shell mode. It is left in the draft, so an empty one is not idle.
+    composer=(rf"^{_RULE}\n(?:>|(?=!))(?P<draft>{_MARK_AND_DRAFT})\n{_LOWER}{_UNDER}"),
+    shell=rf"^{_RULE}\n!{_MARK_AND_DRAFT}\n{_LOWER}{_UNDER}",
+    busy=(
+        # The words beside the spinner are the model's own. A tip, queued messages and a news band
+        # may stand between it and the box.
+        rf"^[\u2800-\u28ff] [^\n]*\n(?:(?!─)[^\n]*\n){{0,20}}?{_RULE}\n"
+        rf"[>!]{_MARK_AND_DRAFT}\n{_LOWER}{_UNDER}",
+        # Directly under the box: the command list has the same words, with rows in between.
+        rf"^{_LOWER}\n(?:{_BACKGROUND})?esc to cancel[^\n]*\Z",
+        r"^  Press up to edit queued messages[^\n]*\Z",
+    ),
+    # Every card, list and page ends in its keys, and then the last row. The command list does too,
+    # but its keys are for the draft in the box.
+    dialogs=(
+        r"^ {2,3}↑/↓ Navigate(?! · enter Select · tab)[^\n]*(?:\n[^\n]*){0,3}\Z",
+        r"^Keyboard: [^\n]*(?:\n[^\n]*){0,3}\Z",
+    ),
+    folded=(r"\[Pasted text #\d+ (?:\+\d+ lines|\d+ chars)\]",),
+    command_menu=rf"^{_LOWER}\n> (?P<first>/\S+)",
+    # A row of the list starts at most three columns in, and the model's name on the last row far
+    # beyond.
+    menu_absent=rf"\n{_LOWER} *\n(?:{_BACKGROUND})?(?: *\n)* {{4,}}\S[^\n]*\s*\Z",
+    # Still drawn after 8 seconds, so it is no dialog: a message or a second Stop may follow it.
+    exit_confirm=r"^press ctrl\+d again to exit[^\n]*\s*\Z",
+    exit_ends_turn=True,
+)

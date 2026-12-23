@@ -244,7 +244,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "remote_control": (UNSUPPORTED, "built by the next sub-plan"),
         "activity": (UNSUPPORTED, "built in Task 3.2"),
         "trust_dialog": (UNSUPPORTED, "built in Task 2.4"),
-        "composer": (UNSUPPORTED, "built in Task 2.3"),
+        "composer": (SUPPORTED, "idle/busy/dialog patterns measured on 1.6.3, 2026-12-23"),
         "limit_screen": (UNSUPPORTED, "its limit screen has not been seen"),
         "context_screen": (UNSUPPORTED, "built in Task 3.4"),
         "adopt_template": (UNSUPPORTED, "no handoff writer runs under Antigravity"),

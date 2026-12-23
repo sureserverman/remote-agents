@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from remote_agents.adapters.agents.agy.conversations import AgyConversationCatalogue
+from remote_agents.adapters.agents.agy.screens import AGY_COMPOSER
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
@@ -40,4 +41,5 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
         glyph="🛸",
         name="Antigravity",
         sessions=sessions,
+        composer=AGY_COMPOSER,
     )

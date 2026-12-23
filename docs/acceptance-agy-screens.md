@@ -59,7 +59,7 @@ is not: it says what those sections say.
 
 - It is wrapped at a word. The box grows with it: 15 lines were drawn whole (`draft_lines.txt`).
 - A long paste is folded: 60 lines to `[Pasted text #1 +60 lines]`, 3,000 characters to
-  `[Pasted text #2 3000 chars]` (`draft_folded.txt`). 15 lines were not.
+  `[Pasted text #2 3000 chars]` (`draft_folded.txt`). 22 lines are folded too, 15 are not.
 - `!` at the start is shell mode: the mark becomes `!`, and the last row says
   `activated bash mode · esc to cancel` (`shell_mode.txt`).
 - `Ctrl+U` deletes one row of a draft. `Escape` and `Ctrl+C` leave a draft as it is.
@@ -94,6 +94,21 @@ A list **below** the box, five entries at a time, the chosen one marked `>`. Its
 - An unknown command shows `No matches` (`menu_none.txt`).
 - `/changelog` and `?` open a page that takes the whole screen, with the box above it for `?`
   (`dialog_changelog.txt`, `dialog_shortcuts.txt`). `Escape` closes both.
+
+- `/skills` draws a hint of its own in the box, `/skills reload`, in grey. The box then does not hold
+  what was pasted, so a relayed `/skills` is not submitted and stays there. No other command did.
+
+## Pages under the box
+
+`/hooks`, `/resume`, `/model`, `/config`, `/agents`, `/tasks`, `/mcp`, `/usage`, `/artifact` and
+`/permissions` open a page **below an empty box that is still drawn**, and the page has the keys
+(`dialog_hooks.txt`, `dialog_tasks.txt`, `dialog_resume_50.txt`). So an empty box is not enough to
+call the prompt idle: only the command list, the background panel and the last row belong under it.
+Most pages end in a row that begins `Keyboard:`; `/hooks` ends in `↑/↓ Navigate · enter Select`,
+`/usage` in `↑/↓ Scroll`, `/diff` in `←/→ switch view · esc dismiss`.
+
+`/statusline` is not a page: it switches the status line off and saves that in `settings.json`.
+`/schedule` and `/goal` start a turn. No drill may send one of them.
 
 ## Trust question
 

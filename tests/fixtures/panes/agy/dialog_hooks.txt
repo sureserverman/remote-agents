@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.6.3
+     ▀▀▀▀▀▀       someonexx@example.com (Antigravity Starter Quota)
+    ▀▀▀▀▀▀▀▀      Gemini Helium (High)
+   ▄▀▀    ▀▀▄     /tmp/a-throwaway-folder/of-one-drill/for-agy/x/pxxxxx
+  ▄▀▀      ▀▀▄
+
+> /config
+  ⎿  Exited /config command
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions that are now required, so some requests may fail. Run
+     /logout to sign in again.
+
+> /model
+  ⎿  Exited /model command
+
+> /agents
+  ⎿  Exited /agents command
+
+> /tasks
+  ⎿  Exited /tasks command
+
+> /help
+  ⎿  Exited /help command
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────── ctx 0% ──
+ Hooks
+   5 hook types
+
+ > PreToolUse      Before tool execution
+   PostToolUse     After tool execution
+   PreInvocation   Before each LLM invocation
+   PostInvocation  After each LLM invocation
+   Stop            When agent tries to exit
+
+   ↑/↓ Navigate · enter Select
+                                                                                Gemini Helium · high
