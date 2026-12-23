@@ -11,14 +11,16 @@ the signed-out captures' paths was changed, to another of the same length.
 
 ## Ready
 
-`0.0%/` is the sign that Pi has started. It is the context figure on the last row, drawn with the
-prompt box about 0.27 s after the launch.
+`%/` is the sign that Pi has started. It is part of the context figure on the last row, `0.0%/128k`
+at first, drawn with the prompt box about 0.27 s after the launch.
 
 - The words `pi v0.85.1` are not used: with `quietStartup` set, Pi draws no header
   (`idle_quiet.txt`).
 - `(auto)` is not used either: it goes away when automatic compaction is off
   (`idle_no_auto_compact.txt`).
 - The figure is there with no login too, as `0.0%/0`.
+- A session opened with `--session` starts with its own figure, `1.0%/128k`, which `0.0%/` would
+  miss.
 
 ## Idle
 
@@ -36,31 +38,41 @@ and then the figures with the model's name on the right.
 The draft stands between the two rules, from the first column, with no mark in front of it. It is
 wrapped at a word.
 
-- Ten lines or fewer are shown as they are. A paste of 15 lines is folded to
-  `[paste #1 +15 lines]`, and one of 1,500 characters to `[paste #1 1500 chars]`. The model gets
-  the whole text.
-- A draft taller than the box shows its end, and the upper rule reads `─── ↑ 3 more ───`. With
-  the cursor moved up, the lower rule reads `↓ 5 more`.
+- A paste of more than ten lines, or of more than 1,000 characters, is folded: 15 lines to
+  `[paste #1 +15 lines]`, 1,500 characters to `[paste #1 1500 chars]`. Ten lines and 1,000
+  characters were not. The model gets the whole text.
+- The box shows at most three tenths of the pane's rows, by Pi's own rule: 7 rows were drawn on a
+  pane of 24, 9 on one of 30, and all ten of the draft on one of 40. So a message well under the
+  folding limit can be taller than its box, above all on a narrow pane.
+- A draft taller than the box shows its end, and **the upper rule itself** reads `─── ↑ 3 more ───`:
+  the sign is not on a row of the draft. With the cursor moved up, the lower rule reads
+  `↓ 5 more`. `draft_scrolled.txt` and `busy_draft_scrolled.txt` are of a pane of 24 rows, and
+  every other capture is of 40.
 - `Enter` sends a draft of several lines whole.
 - `!` at the start makes the draft a shell command. Only the colour of the rules changes.
 
 ## Busy
 
-While a turn runs, the upper rule carries the word: `── ⠧ Working ───`. It is there from the first
-moment to the last, during an answer and during a command. Other work is named on a row above the
-box:
+While the model answers or a command of its runs, the upper rule carries the word:
+`── ⠧ Working ───`. For other work both rules are plain, and a row above the box names it:
 
-| What runs | The words |
-|---|---|
-| A shell command the owner typed with `!` | `⠹ Running... (escape/ctrl+c to cancel)` |
-| `/compact` | `⠇ Compacting context... (escape to cancel)` |
-| A wait before trying the model again | `⠼ Retrying (1/3) in 1s... (escape to cancel)` |
+| What runs | The words | Part of a turn |
+|---|---|---|
+| A wait before trying the model again | `⠼ Retrying (1/3) in 3s... (escape to cancel)` | yes |
+| A compaction Pi starts by itself | `⠧ Auto-compacting... (escape to cancel)` | yes |
+| `/compact` | `⠇ Compacting context... (escape to cancel)` | no |
+| A shell command the owner typed with `!` | `⠹ Running... (escape/ctrl+c to cancel)` | no |
 
-Pi's own code also has `Auto-compacting... (escape to cancel)` and
-`Summarizing branch... (escape to cancel)`. Those two were read there and not seen.
+So `Working` is **not** there for the whole of a turn. Pi is busy when the upper rule carries it
+**or** one of these rows stands above the box, and a reader that knows the word alone would type
+into a turn that is waiting or compacting (`busy_retrying.txt`, `busy_auto_compacting.txt`).
+
+Pi's own code also has `Summarizing branch... (escape to cancel)`, read there and not seen. An
+extension can put its own word in place of `Working`, or hide it.
 
 A message sent during a turn is taken at once: Pi shows `Steering: <text>` above the box and gives
-it to the running turn. So the relay must see `Working` before it types.
+it to the running turn. During a compaction it says `Queued message for after compaction`. So the
+relay may type only when none of the signs above is on the screen.
 
 ## Command menu
 
@@ -86,9 +98,15 @@ a box holding a draft of many lines. What tells each apart, at both widths:
 
 ## Trust question
 
-Pi asks `Trust project folder?` before it draws anything else, about 0.23 s after the launch, and
-only in a folder with its own `.pi/` resources and no saved answer. The ready sign was never on
-screen before it, in six launches.
+Pi asks `Trust project folder?` before it draws anything else, about 0.23 s after the launch. The
+ready sign was never on screen before it, in six launches. It asks when there is no saved answer
+and the folder has one of these:
+
+- its own resources in `.pi/`, such as `settings.json`; an empty `.pi/` asks nothing;
+- `.agents/skills`, in the folder **or in any folder above it**. The one in the home folder itself
+  does not count.
+
+`AGENTS.md` and `.claude/skills` ask nothing.
 
 | Row | Saved in `trust.json` |
 |---|---|
@@ -99,9 +117,14 @@ screen before it, in six launches.
 | `Do not trust (this session only)` | no |
 
 - `Enter` on the first row trusts, and Pi goes on to its prompt box.
+- The question and the first three rows all hold the word `Trust`, and both of the last two rows
+  begin with `Do not trust`. So a row is told only by its whole text, and `Trust` and `Do not trust`
+  are three rows apart.
 - Three `Down` and `Enter` choose `Do not trust`. Pi **does not quit**: it opens its prompt box and
-  says it ignores the folder's resources.
-- `Escape` and `Ctrl+C` do the same without saving anything. `Ctrl+D` does nothing.
+  says it ignores the folder's resources (`idle_after_decline.txt`). The saved no is not asked
+  about again.
+- `Escape` and `Ctrl+C` do the same without saving anything, wherever the mark is. `Ctrl+D` does
+  nothing.
 - At 50 columns the parent's path wraps, and every answer's words still stand on their own row.
 
 ## Interrupt
@@ -113,17 +136,18 @@ screen before it, in six launches.
 | An answer is streaming | It ended in about 0.06 s. The answer so far stays, with `Operation aborted` under it. |
 | A command is running | It ended, the command with it: `Command aborted`, then `Error: This operation was aborted`. |
 | A turn is running, text in the box | The turn ended. The text stayed. |
-| A turn is running, two messages waiting | The turn ended. Both messages went back into the box, unsent. |
+| A turn is running, two messages waiting | The turn ended. Both messages went back into the box, unsent (`draft_restored_by_interrupt.txt`). |
 | Pi waits to try the model again | It stopped: `Retry failed after 1 attempts: Retry cancelled`. |
+| Pi is compacting by itself | The compaction stopped. A message queued behind it was then sent. |
 | A shell command typed with `!` is running | It ended: `(cancelled)`. |
 | The command list is open | Only the list closed. |
-| Nothing is running, text in the box or not | Nothing. |
+| Nothing is running, text in the box or not | Nothing, once. **Twice within half a second on an empty box opens `/tree`**; a second apart it does not. |
 
 `Ctrl+C` does not interrupt. It clears the box.
 
 ## Quit
 
-`Ctrl+C`, then `Ctrl+D`. Pressed together they ended Pi in about 0.1 s from every state tried: an
+`Ctrl+C`, then `Ctrl+D`. Sent together they ended Pi in about 0.1 s from each of these states: an
 empty box, a draft, the command list, a picker, a running answer with and without a draft, a
 running command, and a shell command. The running command ended with it each time.
 
@@ -132,7 +156,9 @@ running command, and a shell command. The running command ended with it each tim
 - `Ctrl+C` clears the draft first. Two of them within half a second end Pi too.
 - `/quit` works from an empty box.
 
-On the trust question `Ctrl+C` answers "no" for this session, and Pi then opens its prompt box.
+On the trust question `Ctrl+C` answers "no" for this session, and Pi then opens its prompt box. Sent
+together, the `Ctrl+D` came before the box was there and was lost, and Pi stayed open, three times
+of three. With 0.15 s between the two keys Pi ended, three times of three.
 
 ## Footer
 
@@ -143,7 +169,10 @@ The figure is `<percent>%/<window>`, before the model's name: `0.0%/128k (auto)`
 - With no login it reads `0.0%/0`.
 - The window is rounded: under 10,000 it has one decimal (`8.2k`), then whole thousands, then
   `1.0M`.
-- At 50 columns it is whole. The model's name is cut before the figure is.
+- The figure stands last, after the tokens, the cache and the price, and a row that is too long is
+  cut at its end with `...`. The model's name goes first, then `(auto)`, then **the figure itself**:
+  `51.1%/12...` (`idle_footer_figure_cut_50.txt`; its price is made up). So a window is read only
+  when it is whole.
 
 ## Function keys
 
@@ -161,4 +190,5 @@ word and the figures are the same in both (`idle_fullscreen.txt`).
 With no login Pi opens on the same empty box, under
 `Warning: No models available. Use /login to log into a provider via OAuth or API key.` The figures
 read `0.0%/0 (auto)` and the model `unknown`. A message sent there gets
-`Error: No API key found for the selected model.`, and no turn starts.
+`Error: No API key found for the selected model.`, and no turn starts
+(`idle_signed_out_after_message.txt`).

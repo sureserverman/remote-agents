@@ -1,0 +1,96 @@
+{
+  "event": {
+    "type": "agent_end",
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "please run a command"
+          }
+        ],
+        "timestamp": 1798035120149
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "toolCall",
+            "id": "stand-in-call",
+            "name": "bash",
+            "arguments": {
+              "command": "echo begun; sleep 1"
+            }
+          }
+        ],
+        "api": "openai-completions",
+        "provider": "stand-in",
+        "model": "stand-in-model",
+        "usage": {
+          "input": 1200,
+          "output": 80,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 1280,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "toolUse",
+        "timestamp": 1798035120150,
+        "responseId": "chatcmpl-stand-in",
+        "rawStopReason": "tool_calls"
+      },
+      {
+        "role": "toolResult",
+        "toolCallId": "stand-in-call",
+        "toolName": "bash",
+        "content": [
+          {
+            "type": "text",
+            "text": "begun\n\n\nCommand aborted"
+          }
+        ],
+        "details": {},
+        "isError": true,
+        "timestamp": 1798035120765
+      },
+      {
+        "role": "assistant",
+        "content": [],
+        "api": "openai-completions",
+        "provider": "stand-in",
+        "model": "stand-in-model",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "error",
+        "errorMessage": "This operation was aborted",
+        "timestamp": 1798035120766
+      }
+    ]
+  },
+  "context": {
+    "session_id": "01a2a33e-7c63-7711-a131-d7756313a5aa",
+    "mode": "tui",
+    "idle": false,
+    "aborted": true
+  }
+}

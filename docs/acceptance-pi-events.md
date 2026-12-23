@@ -23,6 +23,9 @@ conversation's id (`ctx.sessionManager.getSessionId()`). The event itself holds 
 
 `session_shutdown` comes before each change, and at the end with the reason `quit`.
 
+The new id of `/new` and `/fork` is told at once, but its file is written only when an answer ends
+(see Session files). Until then nothing can be resumed by it.
+
 ## Turn start and end
 
 | The turn | The events |
@@ -30,32 +33,53 @@ conversation's id (`ctx.sessionManager.getSessionId()`). The event itself holds 
 | A plain answer | `agent_start`, `agent_end`, `agent_settled` |
 | A command and an answer | the same three, once |
 | An answer, with two messages sent during it | the same three, once. Pi answers both in the same run. |
-| The model fails, two tries more | `agent_start` and `agent_end` three times, then `agent_settled` once |
+| The model fails, with Pi set to two tries more | `agent_start` and `agent_end` three times, then `agent_settled` once. Pi's own setting is three tries more. |
 | An answer that fills the context | `agent_start`, `agent_end`, the compaction, `agent_settled` |
 
 So `agent_settled` is the end of a turn, and `agent_end` is not: more may follow it. A second
 `agent_start` before the `agent_settled` belongs to the same turn.
 
-`agent_settled` holds nothing but its own name. How the turn ended is in the `agent_end` before it,
-on the last message of its `messages`: `stopReason` is `stop`, `aborted` or `error`, and the
-answer's words are that message's `content`. An error's words are its `errorMessage`.
+`agent_settled` holds nothing but its own name. How the turn ended is told by the `agent_end` before
+it, so an extension has to keep that until the turn settles:
+
+- **Interrupted** is the handler's own context, `ctx.signal.aborted`, and never the message (next
+  section).
+- Otherwise it is the `stopReason` of the last **assistant** message in `messages`. Seen: `stop`;
+  `length`, an answer cut at the model's limit, which is an ordinary end; and `error`, whose words
+  are in `errorMessage`. Pi's types name others, `toolUse` among them, so a value not in this list
+  is to be read as an ordinary end.
+- The answer's words are that message's `content`.
 
 A shell command typed with `!` and `/compact` start no turn.
 
 ## Interrupted turn
 
-After `Escape` the same three events come. The last message in `agent_end` has
-`stopReason: "aborted"` and `errorMessage: "Operation aborted"`. `agent_settled` does **not** say
-so: the plan's research expected an `aborted` field on it, and there is none.
+After `Escape` the same three events come. The message does not always say that it was `Escape`:
+
+| What `Escape` ended | `stopReason` | `errorMessage` | `ctx.signal.aborted` |
+|---|---|---|---|
+| A streaming answer | `aborted` | `Operation aborted` | true |
+| A running command | **`error`** | `This operation was aborted` | true |
+| A wait to try the model again | `error` | the model's own error | false |
+
+`ctx.signal` is there in the `agent_end` handler and gone in the `agent_settled` one. It was false
+at the end of every turn nobody interrupted.
+
+The third row is a turn that failed, and the owner stopped the further tries. Nothing in the events
+tells it from one that failed by itself.
+
+`agent_settled` does **not** say that a turn was interrupted: the plan's research expected an
+`aborted` field on it, and there is none.
 
 ## Questions
 
 - **An extension's question** (a choice, yes or no, or a line of text) fires `ui_prompt_start` when
   it is drawn and `ui_prompt_end` when it is gone. Both carry its `kind` and `title`.
 - **The project-trust question** fires `project_trust` before it is drawn. The event has the folder
-  and no conversation id. A handler for it must return an answer, and one that says yes or no
-  takes the question away from the owner. So the project's extension must not listen to it, and
-  the question is found on the pane.
+  and no conversation id. A handler for it must return an answer, `undecided` at the least. One
+  that says yes or no takes the question away from the owner, and one that returns nothing draws an
+  error in the pane. So the project's extension must not listen to it, and the question is found on
+  the pane.
 - **Pi's own pickers** (`/model` and others) fire nothing.
 
 ## Environment
@@ -91,10 +115,14 @@ decides whose a file is.
 - The first line is `{"type":"session","version":3,"id":…,"timestamp":…,"cwd":…}`. A fork's also has
   `parentSession`.
 - A name given with `/name` is a later line, `{"type":"session_info",…,"name":…}`. The last one
-  counts. Without one, Pi's own list shows the first message.
+  counts, and an empty one takes the name away (read in Pi's code). Without a name, Pi's own list
+  shows the first message.
+- A message is `{"type":"message",…,"message":{"role":"user","content":[{"type":"text","text":…}]}}`.
+  `tests/provider_contract/fixtures/pi/session.jsonl` is a whole file.
 - **The file is written when the first answer ends**, not when the first message is sent. During
   the first answer there is no file; after an interrupt there is one. A Pi that is killed during
-  its first answer leaves nothing to resume.
+  its first answer leaves nothing to resume, and neither does a `/new` that got no answer: its id
+  ended the next Pi at once.
 - `PI_CODING_AGENT_DIR` moves the agent folder. `PI_CODING_AGENT_SESSION_DIR` and the setting
   `sessionDir` move the sessions alone, and then without a folder for each project.
 

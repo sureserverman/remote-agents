@@ -10,7 +10,7 @@
             "text": "hello"
           }
         ],
-        "timestamp": 1798034259852
+        "timestamp": 1798035112331
       },
       {
         "role": "assistant",
@@ -39,15 +39,16 @@
           }
         },
         "stopReason": "stop",
-        "timestamp": 1798034259864,
+        "timestamp": 1798035112345,
         "responseId": "chatcmpl-stand-in",
         "rawStopReason": "stop"
       }
     ]
   },
   "context": {
-    "session_id": "01a2a331-7a70-73bc-823f-1c5421a4f697",
+    "session_id": "01a2a33e-7c63-7711-a131-d7756313a5aa",
     "mode": "tui",
-    "idle": false
+    "idle": false,
+    "aborted": false
   }
 }

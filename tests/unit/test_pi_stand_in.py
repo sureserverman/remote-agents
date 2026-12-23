@@ -7,12 +7,12 @@ import stat
 import time
 import urllib.request
 
+import pi_stand_in
 import pytest
 from pi_stand_in import (
     ANSWER,
     COMMAND,
     RUN_A_COMMAND,
-    SLOW_SECONDS,
     TAKE_YOUR_TIME,
     pi_agent_folder,
     stand_in_model,
@@ -28,7 +28,7 @@ def _ask(address: str, *messages: dict) -> list[dict]:
         headers={"Content-Type": "application/json"},
     )
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(request, timeout=SLOW_SECONDS + 10) as answer:
+    with opener.open(request, timeout=20) as answer:
         assert answer.headers["Content-Type"] == "text/event-stream"
         lines = [line for line in answer.read().decode().split("\n\n") if line]
     assert lines.pop() == "data: [DONE]"
@@ -78,11 +78,12 @@ def test_a_command_is_asked_for_once_and_then_answered() -> None:
     assert _ending(again) == "tool_calls", "an earlier turn's result answers no later prompt"
 
 
-def test_the_slow_answer_streams_for_its_whole_time() -> None:
+def test_the_slow_answer_streams_for_its_whole_time(monkeypatch) -> None:
+    monkeypatch.setattr(pi_stand_in, "SLOW_SECONDS", 1.0)
     with stand_in_model() as model:
         began = time.monotonic()
         chunks = _ask(model.address, _user(TAKE_YOUR_TIME))
-    assert time.monotonic() - began >= SLOW_SECONDS
+    assert time.monotonic() - began >= 1.0
     assert len(chunks) > 5 and _said(chunks).endswith(ANSWER)
 
 

@@ -10,7 +10,7 @@
             "text": "hi"
           }
         ],
-        "timestamp": 1798034280186
+        "timestamp": 1798035138544
       },
       {
         "role": "assistant",
@@ -33,14 +33,15 @@
           }
         },
         "stopReason": "error",
-        "timestamp": 1798034280194,
+        "timestamp": 1798035138554,
         "errorMessage": "Connection error."
       }
     ]
   },
   "context": {
-    "session_id": "01a2a331-c9d3-7576-b660-7079c7fe3b51",
+    "session_id": "01a2a33e-e313-737d-ac71-04825e6c888b",
     "mode": "tui",
-    "idle": false
+    "idle": false,
+    "aborted": false
   }
 }

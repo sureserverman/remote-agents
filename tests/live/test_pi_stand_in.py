@@ -51,4 +51,5 @@ def test_without_the_stand_ins_address_there_is_no_answer(tmp_path) -> None:
     with stand_in_model() as model:
         ran = _print(tmp_path, "http://127.0.0.1:9/v1")
     assert ran.returncode != 0 and ANSWER not in ran.stdout
+    assert "Connection error" in ran.stderr, "it failed before it asked for a model"
     assert model.prompts == []
