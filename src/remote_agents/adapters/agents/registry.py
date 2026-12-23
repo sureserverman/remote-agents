@@ -85,7 +85,7 @@ from pathlib import Path
 from re import Pattern
 from types import MappingProxyType
 
-from remote_agents.adapters.agents import claude, codex, cursor, opencode
+from remote_agents.adapters.agents import claude, codex, cursor, opencode, pi
 from remote_agents.adapters.agents.claude.hooks import PROVIDER as _CLAUDE
 from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
 from remote_agents.adapters.agents.codex.account_limits import CodexAccountLimitsReader
@@ -356,6 +356,7 @@ def provider_descriptors(
     claude_home: Path | None = None,
     cursor_home: Path | None = None,
     opencode_home: Path | None = None,
+    pi_home: Path | None = None,
 ) -> tuple[ProviderDescriptor, ...]:
     """One descriptor per provider, in stable UI order, each built by its own vertical.
 
@@ -367,7 +368,7 @@ def provider_descriptors(
 
     `limits_switch_for` builds each limits switch from the spec its vertical declares
     (ARCH-10, BL-164): composition hands one factory over its config file, and the registry
-    asks it for every declared spec. A fifth provider's switch costs its spec and its
+    asks it for every declared spec. Another provider's switch costs its spec and its
     `config.py` key, and no argument here.
     """
 
@@ -389,6 +390,7 @@ def provider_descriptors(
             home=opencode_home,
         ),
         cursor.descriptor(limits_switch=switch(cursor.LIMITS_SOURCE), home=cursor_home),
+        pi.descriptor(home=pi_home),
     )
 
 

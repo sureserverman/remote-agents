@@ -18,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from agent_set import AGENT_IDS
 
 from remote_agents.adapters.agents.registry import (
     default_settings_path,
@@ -102,15 +103,11 @@ def _arrange(tmp_path, monkeypatch, supervisor, *, liveness_exit_zero: bool) -> 
     monkeypatch.setattr("remote_agents.composition.backend.build_catalogue", lambda *_a, **_k: ())
     monkeypatch.setattr(
         "remote_agents.bootstrap.probe_profiles",
-        lambda *_a, **_k: tuple(
-            _compatibility(name) for name in ("claude", "codex", "opencode", "cursor-agent")
-        ),
+        lambda *_a, **_k: tuple(_compatibility(name) for name in AGENT_IDS),
     )
     monkeypatch.setattr(
         "remote_agents.composition.tui.probe_profiles",
-        lambda *_a, **_k: tuple(
-            _compatibility(name) for name in ("claude", "codex", "opencode", "cursor-agent")
-        ),
+        lambda *_a, **_k: tuple(_compatibility(name) for name in AGENT_IDS),
     )
     return invoked
 

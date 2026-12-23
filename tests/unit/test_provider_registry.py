@@ -9,6 +9,8 @@ capability asymmetry between providers is *declared* (`None`), never invented (D
 
 from __future__ import annotations
 
+from agent_set import AGENT_IDS
+
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.domain.profiles import closed_profiles
 
@@ -16,8 +18,7 @@ from remote_agents.domain.profiles import closed_profiles
 def test_exactly_one_descriptor_per_provider() -> None:
     descriptors = provider_descriptors()
 
-    assert len(descriptors) == 4
-    assert len({descriptor.profile_id for descriptor in descriptors}) == 4
+    assert tuple(str(descriptor.profile_id) for descriptor in descriptors) == AGENT_IDS
 
 
 def test_the_registry_covers_the_curated_provider_set_exactly() -> None:
@@ -86,5 +87,6 @@ def test_the_fold_keeps_cursor_answering_rather_than_absent(tmp_path) -> None:
 
 
 def test_every_provider_declares_a_session_source() -> None:
-    """All four providers have a conversation catalogue today; a None here is a wiring gap."""
-    assert all(descriptor.sessions is not None for descriptor in provider_descriptors())
+    """Every provider has a conversation catalogue; a None here is a wiring gap."""
+    without = [str(d.profile_id) for d in provider_descriptors() if d.sessions is None]
+    assert without == ["pi"], "Pi's is built in Task 2.2"

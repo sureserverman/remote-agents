@@ -593,6 +593,7 @@ def compose_backend(
         # The Cursor CLI's own login, read only when the owner switched Cursor's limits on.
         cursor_home=paths.home,
         opencode_home=paths.home,
+        pi_home=paths.home,
     )
     # Which folder each session works in (BL-116), asked by the pane, the usage reader and the
     # histories alike, over the one set of worktree rows this process was handed.

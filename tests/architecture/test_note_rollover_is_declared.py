@@ -25,7 +25,13 @@ def test_only_the_measured_agents_declare_the_note_rollover() -> None:
     from remote_agents.adapters.agents.registry import provider_descriptors
 
     declared = {str(d.profile_id): d.note_rollover for d in provider_descriptors()}
-    assert declared == {"claude": True, "codex": True, "opencode": True, "cursor-agent": True}
+    assert declared == {
+        "claude": True,
+        "codex": True,
+        "opencode": True,
+        "cursor-agent": True,
+        "pi": False,
+    }
 
 
 @pytest.mark.parametrize("profile", _RECORDS)

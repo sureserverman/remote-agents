@@ -6,6 +6,8 @@ import os
 import shlex
 from pathlib import Path
 
+from agent_set import AGENT_IDS
+
 from remote_agents.adapters.tmux.profiles import (
     build_launch_profile,
     build_resume_profile,
@@ -284,7 +286,7 @@ def test_a_readiness_marker_is_a_string_the_agent_actually_draws() -> None:
     against a **real capture** here — the same committed pane dumps the trust parser is driven
     over, so the assertion is about what the agent draws rather than about what somebody typed.
 
-    **All four providers, and getting there took the drill.** The first version of this checked
+    **Every provider, and getting there took the drill.** The first version of this checked
     claude and opencode only, because the captures this repository had for codex and
     cursor-agent were of their *folder-trust dialogs* — a screen that appears instead of the
     banner — and there was no way to launch either past that dialog without answering it. The
@@ -298,7 +300,8 @@ def test_a_readiness_marker_is_a_string_the_agent_actually_draws() -> None:
     from remote_agents.adapters.tmux.profiles import _READINESS_MARKERS
 
     captures = Path(__file__).resolve().parents[3] / "fixtures" / "ready_screens"
-    for profile in ("claude", "codex", "cursor-agent", "opencode"):
+    assert set(_READINESS_MARKERS) == set(AGENT_IDS)
+    for profile in AGENT_IDS:
         drawn = captures / f"{profile}.txt"
         if profile == "cursor-agent":  # Grok Build's captures are kept together
             drawn = captures.parent / "grok_migration" / "signed_in_idle_100.txt"

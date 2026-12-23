@@ -6,6 +6,7 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from agent_set import AGENT_IDS
 from owner_channels import bot_boundary, channels_over, served
 
 
@@ -437,12 +438,7 @@ def test_compose_backend_builds_one_backend_from_the_real_helpers(
             "must carry it -- a None here would render 'unavailable' on a host that has it"
         )
         assert "existing" in {project.name for project in backend.catalogue}
-        assert {str(profile.profile_id) for profile in backend.profiles} == {
-            "claude",
-            "codex",
-            "cursor-agent",
-            "opencode",
-        }
+        assert {str(profile.profile_id) for profile in backend.profiles} == set(AGENT_IDS)
         presets = backend.permission_presets
         by_name = {str(profile): profile for profile in presets.profiles}
         assert {str(p) for p in presets.profiles if presets.changes_live(p)} == {"codex"}
@@ -1860,12 +1856,7 @@ def test_the_bot_composition_wires_the_screen_check_pass(tmp_path: Path, monkeyp
 
     checks = composition.screen_check_pass
     assert isinstance(checks, ScreenCheckPass)
-    assert {str(d.profile_id) for d in checks._descriptors} == {
-        "claude",
-        "codex",
-        "opencode",
-        "cursor-agent",
-    }
+    assert {str(d.profile_id) for d in checks._descriptors} == set(AGENT_IDS)
     assert isinstance(checks._checker, TmuxScreenChecker)
     assert checks._checker._root == paths.state_directory / "screen-checks"
     assert isinstance(checks._ledger, JsonScreenCheckLedger)

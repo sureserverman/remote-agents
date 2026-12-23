@@ -496,6 +496,7 @@ def local_context(config, connection, paths: ProductionPaths):
         # The Cursor CLI's own login, read only when the owner switched Cursor's limits on.
         cursor_home=paths.home,
         opencode_home=paths.home,
+        pi_home=paths.home,
     )
     # One git boundary and one set of worktree rows for this process (DEC-046). Built before
     # the runtime because the terminal asks it where each pane starts.

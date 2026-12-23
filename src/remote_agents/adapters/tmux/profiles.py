@@ -39,6 +39,9 @@ _RESUME_ARGUMENTS = {
     # resume `GrokConversations.holds` confirmed, or by a session its catalogue listed.
     "cursor-agent": ("--resume",),
     "opencode": ("--session",),
+    # From the folder the conversation was held in: from another one Pi asks whether to fork it,
+    # and an id with no file ends it at once (`docs/acceptance-pi-events.md`, 0.85.1).
+    "pi": ("--session",),
 }
 
 
@@ -86,6 +89,10 @@ _READINESS_MARKERS = {
     # dots — or a change of the prompt that follows — costs nothing.
     "opencode": "Ask anything",
     "cursor-agent": "Grok Build",
+    # The context figure on the last row, `0.0%/128k`, drawn with the prompt box. Not the version
+    # line, which `quietStartup` hides, and not `0.0%/`, which only a fresh session shows
+    # (`docs/acceptance-pi-screens.md`, 0.85.1).
+    "pi": "%/",
 }
 #: The fixed variables a profile's launch adds for the program it declares are the vertical's
 #: (`VerifiedProgram.environment`), read from the declared program table.

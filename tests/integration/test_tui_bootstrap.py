@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from agent_set import AGENT_IDS
 from textual.widgets import OptionList
 
 from remote_agents.adapters.sqlite.database import open_database
@@ -70,12 +71,7 @@ def test_the_local_context_offers_the_catalogue_profiles_and_creation_service(
 
         assert isinstance(context, TuiContext)
         assert "existing" in {project.name for project in context.backend.catalogue}
-        assert {profile.profile_id for profile in context.profiles} == {
-            "claude",
-            "codex",
-            "cursor-agent",
-            "opencode",
-        }
+        assert {profile.profile_id for profile in context.profiles} == set(AGENT_IDS)
         assert context.max_label_length == 40
         assert context.backend.projects.available_areas() == ("infra",)
     finally:
@@ -190,7 +186,9 @@ def test_the_probe_note_survives_all_the_way_to_the_surface(
     try:
         context = local_context(config, connection, paths)
 
-        assert len(context.profiles) == 4, "the curated set is what the surface renders"
+        assert len(context.profiles) == len(AGENT_IDS), (
+            "the curated set is what the surface renders"
+        )
         for profile in context.profiles:
             assert profile.available is True, (
                 f"{profile.profile_id}: an installed executable is available; "
@@ -233,7 +231,7 @@ def test_both_surfaces_are_handed_the_same_profile_tuple(
         backend = compose_backend(config, connection, paths)
 
         assert context.profiles == backend.profiles
-        assert len(backend.profiles) == 4
+        assert len(backend.profiles) == len(AGENT_IDS)
     finally:
         connection.close()
 
@@ -373,6 +371,7 @@ def test_the_local_context_carries_every_agents_own_name(
             "codex": "Codex",
             "opencode": "OpenCode",
             "cursor-agent": "Grok",
+            "pi": "Pi",
         }
     finally:
         connection.close()

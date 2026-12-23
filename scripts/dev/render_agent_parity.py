@@ -156,16 +156,39 @@ ROWS = (
     Row("The program in its pane is verified before keys", ("program",), _has("program")),
 )
 
-_ALL = ("claude", "codex", "opencode", "cursor-agent")
+_ALL = ("claude", "codex", "opencode", "cursor-agent", "pi")
+#: The agents whose command has only ever named one program.
+_ONE_PROGRAM = ("claude", "codex", "opencode", "pi")
+
+#: What Pi has no answer for yet. Each row leaves with the change that wires it.
+_PI_NOT_YET = (
+    "Start a session, and resume an earlier one",
+    "Choose its permissions at launch",
+    'The "Approve for me" choice',
+    "Change its permission mode mid-session",
+    "Send it a message",
+    "Send it a `/` command",
+    "Interrupt a running turn, session kept",
+    "Told when it finishes or asks",
+    "Answer its permission question from the bot",
+    "Answer its folder-trust question",
+    "See how full its context is",
+    "See its account's limits",
+    "A usage limit is read off its screen",
+    "Roll a plan over to a fresh session",
+    "Roll over with a note",
+    "Reach it from its maker's own app",
+    "A new version's screens are checked",
+)
 
 #: (row, agents) -> the decision or open backlog entry that explains the "no", and its reason.
 GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
-    ("Checked before a restart resumes it that its conversation still exists", _ALL[:3]): (
+    ("Checked before a restart resumes it that its conversation still exists", _ONE_PROGRAM): (
         "DEC-127",
         "The check exists because Grok took over the `cursor-agent` command, and an old id could "
         "belong to the program before it. No other agent's command changed hands.",
     ),
-    ("The program in its pane is verified before keys", _ALL[:3]): (
+    ("The program in its pane is verified before keys", _ONE_PROGRAM): (
         "DEC-177",
         "Only `cursor-agent` has named two different programs. The others are known by their own "
         "command.",
@@ -207,6 +230,10 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
         "BL-173",
         "Grok has a switch for it. Whether to offer it here is your decision.",
     ),
+    **{
+        (title, ("pi",)): ("DEC-061", "Not wired for Pi yet, and declared absent until it is.")
+        for title in _PI_NOT_YET
+    },
 }
 
 

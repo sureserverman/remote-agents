@@ -146,7 +146,11 @@ def _heard(
     return tuple(drain_activity(directory))
 
 
-@pytest.mark.parametrize("descriptor", provider_descriptors(), ids=lambda d: str(d.profile_id))
+@pytest.mark.parametrize(
+    "descriptor",
+    [d for d in provider_descriptors() if d.hooks is not None],
+    ids=lambda d: str(d.profile_id),
+)
 def test_every_agent_with_a_hook_has_its_ask_heard_on_both_surfaces(
     tmp_path: Path, descriptor
 ) -> None:

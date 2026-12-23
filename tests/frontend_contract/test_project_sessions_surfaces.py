@@ -58,7 +58,13 @@ PROJECT = CatalogProject("p-demo", "demo", "infra", "Registered")
 
 #: Every curated profile by the name an owner knows it by, written out so that a surface showing
 #: a stored id is red.
-SHOWN = {"claude": "claude", "codex": "codex", "cursor-agent": "grok", "opencode": "opencode"}
+SHOWN = {
+    "claude": "claude",
+    "codex": "codex",
+    "cursor-agent": "grok",
+    "opencode": "opencode",
+    "pi": "pi",
+}
 PROFILES = tuple(SHOWN)
 
 #: More than two of the bot's pages, so an order that only holds on the first one is seen.
@@ -141,10 +147,11 @@ def _backend(
         refresh_catalogue=lambda: (PROJECT,),
         schedules=object(),
     )
-    every_agent = {ProfileId(name): tuple(PermissionPreset) for name in PROFILES}
+    # Pi has no permission modes, so no surface may offer it a choice.
+    choosers = {ProfileId(name): tuple(PermissionPreset) for name in PROFILES if name != "pi"}
     presets = PermissionSettings(
         _AskMe(),
-        profiles=every_agent,
+        profiles=choosers,
         names={ProfileId(name): shown.capitalize() for name, shown in SHOWN.items()},
     )
     return replace(backend, permission_presets=presets)
@@ -277,6 +284,7 @@ async def test_the_same_rows_in_the_same_order_to_the_last_one(surface: str, dra
         ("session", "2", "codex"),
         ("session", "3", "grok"),
         ("session", "4", "opencode"),
+        ("session", "5", "pi"),
         (NEW_SESSION,),
         *(("history", SHOWN[name], ages[hours], said) for name, hours, said in HISTORY),
     ), surface
@@ -293,6 +301,7 @@ async def test_new_session_offers_the_same_agents_and_the_same_rows_beside_them(
         "claude",
         "codex",
         "grok",
+        "pi",
         "claude launch permissions ask me",
         "codex launch permissions ask me",
         "grok launch permissions ask me",
