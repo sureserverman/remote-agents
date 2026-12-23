@@ -15,6 +15,9 @@ In the notices below the first line, `❓ Waiting for an answer · 0s`, is left 
 run is written `/work/`. The report was made by the test, without the command's line that a real hook
 adds. OpenCode was not run here: its answers are older, and its record is DEC-161's.
 
+Repeated after the review's fixes, each allow and deny with the same result: Codex and Grok on
+`e507a22d`, Claude on `774fa4ad`. The screens below are the first run's.
+
 
 ## Claude 2.1.357
 
