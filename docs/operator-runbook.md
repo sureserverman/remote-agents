@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.92.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.93.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -198,7 +198,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.92.0 bash
+  | REMOTE_AGENTS_VERSION=v0.93.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -3094,6 +3094,10 @@ Rolling the *code* back is the upgrade path run at the earlier tag, down to
 nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
+
+**Rolling back below 0.93.0: re-run `remote-agents install-agent-hooks --provider claude`** with the
+older version afterwards. Claude's hook entry of 0.93.0 may run for a day; the older hook never needs
+that. Nothing in the database has to be undone.
 
 **Rolling back below 0.92.0: remove the `[permissions]` table** from `config.toml`. An older version
 refuses the file while it is there. OpenCode keeps **Ask me** and **Full access** on each conversation
