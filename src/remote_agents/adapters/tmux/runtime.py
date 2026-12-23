@@ -1538,6 +1538,8 @@ class TmuxTerminal:
             # Only a marker still young reads BUSY here: a turn over before its hook said so, or
             # one not drawn yet. Which of them cannot be told.
             return InterruptOutcome.UNKNOWN
+        if shows(interrupt.closes, capture, descriptor):
+            return InterruptOutcome.ASKING
         if not interrupt.keeps_draft and composer_draft(capture, descriptor):
             return InterruptOutcome.HOLDS_TEXT
         return None

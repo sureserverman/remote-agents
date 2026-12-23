@@ -121,6 +121,29 @@ async def test_a_draft_does_not_stop_the_key_which_leaves_it_there(tmp_path) -> 
     assert pane.keys == ["Escape"]
 
 
+@pytest.mark.parametrize("before", ["busy_menu", "busy_menu_50"])
+async def test_no_key_while_the_list_it_would_close_is_open(tmp_path, before: str) -> None:
+    """`Escape` closes the list a typed `/` opens, and the turn runs on (0.85.1)."""
+    pane = _pane(tmp_path, before)
+    assert await _press(pane) is InterruptOutcome.ASKING
+    assert pane.keys == []
+    assert pane.started is not None
+
+
+@pytest.mark.parametrize(
+    "before",
+    sorted(
+        path.stem
+        for path in (FIXTURES / "panes" / "pi").glob("busy*.txt")
+        if not path.stem.startswith("busy_menu") and not path.stem.endswith("_40")
+    ),
+)
+async def test_every_other_busy_screen_takes_the_key(tmp_path, before: str) -> None:
+    pane = _pane(tmp_path, before, on_key=_hook_ended_it)
+    await _press(pane)
+    assert pane.keys == ["Escape"]
+
+
 async def test_messages_waiting_in_pi_go_back_to_the_box_and_the_turn_is_over(tmp_path) -> None:
     pane = _pane(tmp_path, "busy_queued_50", "draft_restored_by_interrupt_50")
     assert await _press(pane) is InterruptOutcome.INTERRUPTED

@@ -50,6 +50,9 @@ class InterruptKey:
     """The busy screens on which the key ends a wait of the agent's own, as patterns like
     `ComposerScreen.busy`. How the turn ended was settled before the wait, so what the agent
     reports next confirms nothing: the key is sent there, and never said to have interrupted."""
+    closes: tuple[str, ...] = ()
+    """The busy screens on which the key closes something the owner opened and leaves the turn
+    running, as patterns like `ComposerScreen.busy`. No key is sent there."""
 
 
 class TurnInterrupt(Protocol):

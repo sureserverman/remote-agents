@@ -125,6 +125,27 @@ async def test_interrupt_ends_the_turn_and_pi_says_it_was_interrupted(tmp_path: 
         assert (await _told(drill)).kind is ActivityKind.COMPLETED
 
 
+async def test_interrupt_sends_nothing_while_a_list_is_open_under_the_box(tmp_path: Path) -> None:
+    """The key would close the list and leave the turn running."""
+    async with pi_drill(tmp_path) as drill:
+        drill.report()
+        session_id = await _open(drill)
+        await drill.terminal.send_prompt(session_id, TAKE_YOUR_TIME)
+        started = await _turn_marked(drill, session_id)
+        await drill.gateway.send_keys(session_id, ("/",))
+        for _ in range(50):
+            shown = await drill.gateway.capture(session_id)
+            if "Open settings menu" in shown:
+                break
+            await asyncio.sleep(0.1)
+
+        assert await drill.terminal.interrupt_turn(session_id, started) is InterruptOutcome.ASKING
+
+        still = await drill.gateway.capture(session_id)
+        assert "Open settings menu" in still and "Working" in still, still
+        assert (await _told(drill)).kind is ActivityKind.COMPLETED
+
+
 async def test_a_message_sent_into_a_turn_is_held_and_sent_when_it_ends(tmp_path: Path) -> None:
     async with pi_drill(tmp_path) as drill:
         drill.report()

@@ -80,6 +80,9 @@ _WAITING = (
     rf"(?=^ [\u2800-\u28ff] [^\n]*(?:\n [^\n]*)?(?:Retrying \(|Auto-compacting\.)){_BUSY_ROW}"
 )
 
+#: The list a typed `/` opens, with a row in it. `Escape` closes that and not the turn.
+_LIST_OPEN = rf"^(?:{_PLAIN}|{_BELOW})(?:\n(?:→ |  )[^\n]*)+{_KEPT_UNDER}{_FOOTER}\Z"
+
 PI_COMPOSER = ComposerScreen(
     composer=_BOX,
     busy=(
@@ -105,6 +108,7 @@ PI_INTERRUPT = InterruptKey(
     keeps_draft=True,
     cut_off=r"^ (?:Operation aborted|Error: This operation was aborted) *$",
     waits=(_WAITING,),
+    closes=(_LIST_OPEN,),
 )
 
 #: The check of a new version, in a throwaway home. Pi opens on its box with no login. Told to be

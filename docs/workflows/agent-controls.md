@@ -65,8 +65,9 @@ still required before these become canonical.
   - A press whose turn's start time has changed since the button was drawn is refused. A message queued
     in Claude that starts under the same time cannot be told apart.
   - No key is sent to a pane whose program is not verified, onto a question or the Remote Control
-    menu, or over a draft the key would delete. A `/` menu open in Claude is not looked for: the key
-    is expected to go to it, and the press is then answered "not confirmed".
+    menu, or over a draft the key would delete. A `/` menu open in Pi counts as such
+    a menu. One open in Claude is not looked for: the key is expected to go to it, and the press is
+    then answered "not confirmed".
   - "Interrupted" is said only when the turn was seen to end, or its daemon or server said so. A press
     that ended a wait of Pi's own is answered "not confirmed".
 - **See also:** DEC-155, DEC-177, DEC-191; the runbook's "Interrupting a turn".
