@@ -75,12 +75,16 @@ def _answers(agent: ProviderDescriptor) -> str | None:
 
 def _context(agent: ProviderDescriptor) -> str | None:
     if agent.context_screen is not None:
-        return "yes, off its header"
+        return "yes, off its screen"
     return "yes, from its own files" if agent.usage is not None else None
 
 
+#: Whose usage reader is a constant "not reported", with no source to switch on instead.
+_PUBLISH_NO_LIMITS = ("pi",)
+
+
 def _limits(agent: ProviderDescriptor) -> str | None:
-    if agent.usage is None:
+    if agent.usage is None or str(agent.profile_id) in _PUBLISH_NO_LIMITS:
         return None
     return "yes, always" if agent.limits_source is None else "yes, from the source set in Settings"
 
@@ -167,7 +171,6 @@ _PI_NOT_YET = (
     'The "Approve for me" choice',
     "Change its permission mode mid-session",
     "Answer its permission question from the bot",
-    "See how full its context is",
     "See its account's limits",
     "A usage limit is read off its screen",
     "Roll a plan over to a fresh session",

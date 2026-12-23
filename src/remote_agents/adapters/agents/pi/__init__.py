@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from remote_agents.adapters.agents.pi.context import footer_context
 from remote_agents.adapters.agents.pi.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.pi.screens import (
     PI_COMPOSER,
@@ -12,6 +13,7 @@ from remote_agents.adapters.agents.pi.screens import (
     PI_TRUST_DIALOG,
 )
 from remote_agents.adapters.agents.pi.sessions import PiSessionCatalogue
+from remote_agents.adapters.agents.pi.usage import PiUsageReader
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
@@ -47,6 +49,8 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
         glyph="🥧",
         name="Pi",
         sessions=sessions,
+        usage=PiUsageReader(),
+        context_screen=footer_context,
         turn_interrupt=PI_INTERRUPT,
         hooks="pi",
         activity=HOOK_LICENCE,

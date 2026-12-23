@@ -104,8 +104,8 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # 38 -> 62 on 2026-12-23: Pi joined with every capability declared unsupported, each until
     # the change that wires it (the Pi plan, Task 2.1). 62 -> 61 the same day: its `sessions`;
     # 60, its `composer`; 59, its `trust_dialog`; 57, its `hooks` and `activity`; 56, its
-    # `turn_interrupt`.
-    assert expected_skips() == 56, (
+    # `turn_interrupt`; 54, its `usage` and `context_screen`.
+    assert expected_skips() == 54, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

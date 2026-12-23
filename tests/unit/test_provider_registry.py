@@ -83,6 +83,7 @@ def test_the_fold_keeps_cursor_answering_rather_than_absent(tmp_path) -> None:
         "codex",
         "opencode",
         "cursor-agent",
+        "pi",
     ]
 
 

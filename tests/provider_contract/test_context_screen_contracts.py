@@ -12,7 +12,10 @@ from kit import drive_or_skip
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 #: A captured conversation screen of each agent that declares one, and what a person reads on it.
-_CAPTURED = {"cursor-agent": ("grok_migration/signed_in_quoted_prompt_50.txt", 17_000, 256_000)}
+_CAPTURED = {
+    "cursor-agent": ("grok_migration/signed_in_quoted_prompt_50.txt", 17_000, 256_000),
+    "pi": ("panes/pi/idle_after_turn_50.txt", 1_280, 128_000),
+}
 
 
 def test_context_screen_contract(descriptor) -> None:
@@ -23,4 +26,6 @@ def test_context_screen_contract(descriptor) -> None:
 
     assert (context.used_tokens, context.limit_tokens) == (used, limit)
     for other in sorted((_FIXTURES / "panes").rglob("*.txt")):
+        if other.is_relative_to(_FIXTURES / "panes" / str(descriptor.profile_id)):
+            continue
         assert read(other.read_text(encoding="utf-8")) is None, other

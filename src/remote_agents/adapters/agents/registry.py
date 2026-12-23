@@ -134,6 +134,7 @@ from remote_agents.adapters.agents.opencode.plugin import (
 )
 from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
 from remote_agents.adapters.agents.pi.hooks import PROVIDER as _PI
+from remote_agents.adapters.agents.pi.usage import PiUsageReader
 from remote_agents.domain.cli_generation import ProgramTable
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.domain.profiles import LaunchPermissions, closed_profiles
@@ -208,6 +209,7 @@ class ProfileUsageReaders:
                 CodexAccountLimitsReader(),
                 OpenCodeUsageReader(),
                 CursorUsageReader(),
+                PiUsageReader(),
             )
         )
         self._readers = resolved

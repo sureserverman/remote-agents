@@ -69,6 +69,9 @@ _PICKERS = (
     rf"^  Type to search:[^\n]*\n{_PLAIN}",  # /tree
 )
 
+#: The box's lower edge, as one row.
+BOX_END = rf"(?:{_PLAIN}|{_BELOW})"
+
 #: Pi's own wait: for its next try, or while it shortens the conversation.
 _WAITING = rf"{_STATUS}(?:(?!─)[^\n]*\n)*(?:{_PLAIN}|{_BELOW}){_END}"
 
