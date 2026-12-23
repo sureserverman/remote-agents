@@ -28,7 +28,7 @@ reasons are below the table.
 | Roll over with a note | yes | yes | yes | yes | **no** (DEC-061) |
 | Reach it from its maker's own app | yes, per session, with a default in Settings | yes, one switch for this computer | yes, by pairing this computer | **no** (BL-173) | **no** (DEC-061) |
 | Where its turns run | in its pane | in its shared daemon | on its server | in its pane | in its pane |
-| A new version's screens are checked | yes | yes | yes | yes | **no** (DEC-061) |
+| A new version's screens are checked | yes | yes | yes | yes | yes |
 | The program in its pane is verified before keys | **no** (DEC-177) | **no** (DEC-177) | **no** (DEC-177) | yes | **no** (DEC-177) |
 
 ## Why not
@@ -52,5 +52,4 @@ reasons are below the table.
 - **Roll over with a note** (Pi): Not wired for Pi yet, and declared absent until it is. DEC-061.
 - **Reach it from its maker's own app** (Grok): Grok has a switch for it. Whether to offer it here is your decision. BL-173.
 - **Reach it from its maker's own app** (Pi): Not wired for Pi yet, and declared absent until it is. DEC-061.
-- **A new version's screens are checked** (Pi): Not wired for Pi yet, and declared absent until it is. DEC-061.
 - **The program in its pane is verified before keys** (Claude, Codex, OpenCode, Pi): Only `cursor-agent` has named two different programs. The others are known by their own command. DEC-177.

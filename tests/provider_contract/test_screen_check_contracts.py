@@ -82,7 +82,7 @@ def test_the_environment_points_only_into_the_throwaway_home(descriptor) -> None
             assert value.startswith(("{home}", "{project}")), f"{name}={value}"
 
 
-def test_the_declared_checks_are_the_four_measured_agents() -> None:
+def test_the_declared_checks_are_the_measured_agents() -> None:
     declared = {
         str(descriptor.profile_id): descriptor.screen_check for descriptor in provider_descriptors()
     }
@@ -91,9 +91,11 @@ def test_the_declared_checks_are_the_four_measured_agents() -> None:
         "claude",
         "opencode",
         "cursor-agent",
+        "pi",
     }
     assert declared["codex"].shell_mode and declared["claude"].shell_mode
-    assert not declared["opencode"].shell_mode and not declared["cursor-agent"].shell_mode
+    for profile in ("opencode", "cursor-agent", "pi"):
+        assert not declared[profile].shell_mode, profile
 
 
 @pytest.mark.parametrize("profile", ["codex", "claude"])
@@ -129,9 +131,9 @@ def test_a_dialog_standing_in_for_idle_is_one_the_screens_leave_to_the_owner(key
     assert recipe.idle_dialog in screens.composer.owner_dialogs, key
 
 
-def test_the_three_measured_agents_open_on_their_composer_as_before() -> None:
+def test_the_agents_with_no_sign_in_screen_open_on_their_composer() -> None:
     declared = {str(d.profile_id): d.screen_check for d in provider_descriptors()}
-    for profile in ("codex", "claude", "opencode"):
+    for profile in ("codex", "claude", "opencode", "pi"):
         assert declared[profile].opening_keys == (), profile
         assert declared[profile].idle_dialog is None, profile
 
@@ -181,3 +183,17 @@ def test_the_signed_out_notice_stands_in_for_idle_only_when_nothing_else_is_draw
     at = next(i for i, line in enumerate(lines) if "Signed out:" in line) + 1
     capture = "\n".join([*lines[:at], extra, *lines[at:]])
     assert not reads_idle(capture, "", grok, grok.screen_check)
+
+
+def test_pi_s_recipe_stays_offline_and_reads_its_signed_out_screen() -> None:
+    from remote_agents.adapters.tmux.screen_check import reads_idle
+
+    (pi,) = [screens for key, screens in _every_screen_check() if key == "pi"]
+    recipe = pi.screen_check
+    # With no login and no such word Pi would ask the network for its newest version.
+    assert recipe.environment == {"PI_OFFLINE": "1"}
+    folder = Path(__file__).resolve().parents[1] / "fixtures" / "panes" / "pi"
+    signed_out = (folder / "idle_signed_out.txt").read_text(encoding="utf-8")
+    assert reads_idle(signed_out, "", pi, recipe)
+    for other in ("draft.txt", "busy.txt", "menu.txt"):
+        assert not reads_idle((folder / other).read_text(encoding="utf-8"), "", pi, recipe), other

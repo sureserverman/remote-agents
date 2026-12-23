@@ -7,6 +7,7 @@ Measured on 0.85.1 at 100 and 50 columns (`docs/acceptance-pi-screens.md`); the 
 from __future__ import annotations
 
 from remote_agents.ports.provider_descriptor import ComposerScreen, TrustDialog
+from remote_agents.ports.screen_check import ScreenCheck
 from remote_agents.ports.turn_interrupt import InterruptKey
 
 #: Asked before anything else is drawn. The mark opens on `Trust`, which Pi saves for this folder.
@@ -105,3 +106,8 @@ PI_INTERRUPT = InterruptKey(
     cut_off=r"^ (?:Operation aborted|Error: This operation was aborted) *$",
     waits=(_WAITING,),
 )
+
+#: The check of a new version, in a throwaway home. Pi opens on its box with no login. Told to be
+#: offline, it asks the network for no update and draws no notice of one. No shell step: nothing
+#: here types a `!` line into Pi.
+PI_SCREEN_CHECK = ScreenCheck(environment={"PI_OFFLINE": "1"})

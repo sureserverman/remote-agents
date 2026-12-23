@@ -176,7 +176,6 @@ _PI_NOT_YET = (
     "Roll a plan over to a fresh session",
     "Roll over with a note",
     "Reach it from its maker's own app",
-    "A new version's screens are checked",
 )
 
 #: (row, agents) -> the decision or open backlog entry that explains the "no", and its reason.

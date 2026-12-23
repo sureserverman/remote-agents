@@ -1,6 +1,6 @@
 """Opt-in: the screen check reads PASS for the agents installed on this host.
 
-Starts the real `codex`, `claude` and `opencode` in a throwaway home with a dummy key or none,
+Starts the real `codex`, `claude`, `opencode` and `pi` in a throwaway home with a dummy key or none,
 types a draft and pastes a `!` line, and presses no `Enter`: no turn runs, no quota is spent,
 and no login is read. Legacy Cursor is not checked: it needs a login (OD-1). The `cursor-agent`
 alias that runs Grok Build is checked over Grok's signed-out screens (BL-155).
@@ -27,6 +27,7 @@ _LOGINS = (
     Path.home() / ".codex" / "auth.json",
     Path.home() / ".claude" / ".credentials.json",
     Path.home() / ".local" / "share" / "opencode" / "auth.json",
+    Path.home() / ".pi" / "agent" / "auth.json",
 )
 
 
@@ -42,7 +43,7 @@ def _owner() -> tuple[str, dict[Path, int | None]]:
     return sessions, {p: p.stat().st_mtime_ns if p.exists() else None for p in _LOGINS}
 
 
-@pytest.mark.parametrize("profile", ["codex", "claude", "opencode"])
+@pytest.mark.parametrize("profile", ["codex", "claude", "opencode", "pi"])
 def test_the_installed_agent_reads_pass(profile, tmp_path) -> None:
     if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1":
         pytest.skip("BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled")
@@ -68,6 +69,22 @@ def test_the_installed_agent_reads_pass(profile, tmp_path) -> None:
     )
     assert result.outcome is ScreenCheckOutcome.PASS, f"{result}\n{kept}"
     assert not any(tmp_path.glob("run-*"))
+
+
+def test_pi_s_recipe_over_another_program_reads_fail(tmp_path) -> None:
+    """What the owner is told of when a new Pi draws a screen no pattern reads."""
+    if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1":
+        pytest.skip("BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled")
+    if not sys.platform.startswith("linux"):
+        pytest.skip("BLOCKED: Linux only (DEC-155)")
+    (descriptor,) = [d for d in provider_descriptors() if str(d.profile_id) == "pi"]
+    other = tmp_path / "pi"
+    other.write_text("#!/bin/sh\necho 'another program'\nexec sleep 60\n", encoding="utf-8")
+    other.chmod(0o700)
+    checker = TmuxScreenChecker(tmp_path / "checks", idle_seconds=2)
+    result = checker.check(descriptor, other, "9.9.9")
+    assert (result.outcome, result.step) == (ScreenCheckOutcome.FAIL, "idle"), result
+    assert "another program" in (result.captures / "idle.txt").read_text(encoding="utf-8")
 
 
 def test_the_cursor_alias_reads_pass_as_grok(tmp_path) -> None:

@@ -223,7 +223,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "daemon": (UNSUPPORTED, "turns run in the pane; the registry declares None"),
         "confirm_resume": (UNSUPPORTED, "resumes its catalogued id; the registry declares None"),
         "action_required_title": (UNSUPPORTED, "no approval title: Pi asks for no permission"),
-        "screen_check": (UNSUPPORTED, "built in Task 4.1"),
+        "screen_check": (SUPPORTED, "opens on its box with no login; 0.85.1, 2026-12-23"),
         "limits_source": (
             UNSUPPORTED,
             "Pi publishes no account limits; the registry declares None",
