@@ -17,7 +17,7 @@ returning the provider's conversation catalogue, `usage` a reader shaped like
 the provider name the hook-install surface in `adapters.agents.registry` accepts (each
 vertical's `hooks.py` holds the configuration value), `activity` the `HookLicence` the
 same `hooks.py` declares — what its hook may record, which turn it marks, how it is observed
-and which kinds it reports, wired by all four since BL-050 — and `remote_control` the
+and which kinds it reports, wired by every vertical since BL-050 — and `remote_control` the
 host-level Remote Control object, wired only by Codex because only Codex has a toggle
 whose subject is the machine rather than a pane.
 
@@ -898,8 +898,8 @@ class ProviderDescriptor:
     """How to start the agent with no login so a new version's screens can be checked, or None
     when it cannot reach its composer without one.
 
-    All four agents reach it: Codex, Claude and OpenCode with a dummy key or none (measured
-    2026-12-06), Grok Build signed out (2026-12-20)."""
+    Every agent reaches it: Codex, Claude and OpenCode with a dummy key or none (measured
+    2026-12-06), Grok Build signed out (2026-12-20), Pi with no login (2026-12-23)."""
 
     limits_source: LimitsSourceSpec | None = None
     """The switch that decides whether, or from where, this provider's account limits are
@@ -926,7 +926,7 @@ class ProviderDescriptor:
     binding takes that key from every pane on that server — including a pane whose agent had
     already bound it. OpenCode (`model_cycle_recent`) and Grok Build bind `F2`, so each reserves
     that one key: plain `F2` opens Settings, and the prefix followed by `F2` reaches their panes
-    (DEC-178). The other two bind no function key and declare the empty set. The console learns
+    (DEC-178). The others bind no function key and declare the empty set. The console learns
     this here and nowhere else (DEC-070): the provider that took the key is the one that knows
     it took it.
 
@@ -952,9 +952,9 @@ class ProviderDescriptor:
     handoff note and a fresh session is asked to read it (BL-119, DEC-122).
 
     A flag, not a capability: `False` is the declared answer, never DEC-061's absence, so it
-    admits no `None`, as `reserved_keys` admits none. All four declare `True`; a provider whose
-    agent was never measured carrying on from a note declares `False`, and neither surface offers
-    the action on its sessions.
+    admits no `None`, as `reserved_keys` admits none. All declare `True` but Pi: a
+    provider whose agent was never measured carrying on from a note declares `False`, and neither
+    surface offers the action on its sessions.
     """
 
     marks_unreported: bool = False

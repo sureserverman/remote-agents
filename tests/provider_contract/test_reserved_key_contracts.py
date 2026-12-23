@@ -4,7 +4,7 @@ The F-key console binds eleven function keys as tmux **root** bindings on its ow
 a root binding takes that key from every pane on that server. OpenCode binds `F2`
 (`model_cycle_recent`, opencode.ai/docs/keybinds; Shift+F2 is the reverse, and its leader is
 Ctrl+X) -- so a console that bound `F2` for itself would silently remove a keybind from a live
-agent. Claude Code and Codex bind no function key at all, so their panes lose nothing.
+agent. Claude Code, Codex and Pi bind no function key at all, so their panes lose nothing.
 Grok Build, which the `cursor-agent` profile runs, binds `F2`, so that profile reserves it.
 
 `reserved_keys` is how that reaches the forwarding script, and the contracts here are what keep
@@ -42,6 +42,9 @@ _MEASURED: dict[str, frozenset[str]] = {
     # Grok Build binds F2 (docs.grok.com/build/keyboard-shortcuts, read for the Grok
     # migration plan 2026-12-07).
     "cursor-agent": frozenset({"F2"}),
+    # Pi's own list of bindings names none, and none of `F1` to `F12` changed its screen
+    # (docs/acceptance-pi-screens.md, 0.85.1, 2026-12-23).
+    "pi": frozenset(),
 }
 
 
@@ -76,7 +79,7 @@ def test_the_reservation_is_not_a_capability_anywhere_in_the_kit() -> None:
 
     `requirements.py`'s SUPPORTED/UNSUPPORTED/CONDITIONAL table exists to describe capabilities
     whose absence is a declared `None` (DEC-061). A reservation has no such absence: three of the
-    four providers declare `frozenset()`, and that is an answer they were measured for, not a
+    five providers declare `frozenset()`, and that is an answer they were measured for, not a
     capability they lack. Declaring it UNSUPPORTED would turn three real answers into three
     skips, and SUPPORTED would make `frozenset()` a contradiction.
     """
@@ -127,7 +130,7 @@ def test_the_registry_answers_for_every_curated_profile() -> None:
         assert isinstance(reserved, frozenset), f"{profile} answered {type(reserved).__name__}"
     assert by_profile["opencode"] == frozenset({"F2"})
     assert by_profile["cursor-agent"] == frozenset({"F2"}), "Grok Build binds F2"
-    assert all(by_profile[profile] == frozenset() for profile in ("claude", "codex"))
+    assert all(by_profile[profile] == frozenset() for profile in ("claude", "codex", "pi"))
 
 
 def test_the_registry_answers_nothing_for_a_profile_no_vertical_declares() -> None:
