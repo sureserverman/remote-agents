@@ -238,7 +238,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "server_permissions": (UNSUPPORTED, "told by a launch argument"),
         "ask_answers": (UNSUPPORTED, "built in Task 4.3"),
         "turn_interrupt": (UNSUPPORTED, "built in Task 3.3"),
-        "sessions": (UNSUPPORTED, "built in Task 2.2"),
+        "sessions": (SUPPORTED, "its own list of conversations, read from a copy; 1.6.3"),
         "usage": (UNSUPPORTED, "built in Task 5.1"),
         "hooks": (UNSUPPORTED, "built in Task 3.1"),
         "remote_control": (UNSUPPORTED, "built by the next sub-plan"),

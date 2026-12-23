@@ -168,7 +168,6 @@ _MODES = ("claude", "codex", "opencode", "cursor-agent", "agy")
 _ONE_PROGRAM = ("claude", "codex", "opencode", "pi", "agy")
 #: What Antigravity's vertical does not declare yet. A row leaves with the task that wires it.
 _AGY_NOT_YET = (
-    "Start a session, and resume an earlier one",
     "Choose its permissions at launch",
     'The "Approve for me" choice',
     "Send it a message",

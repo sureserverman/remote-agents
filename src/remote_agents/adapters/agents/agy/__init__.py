@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
-from remote_agents.domain.models import ProfileId
+from remote_agents.adapters.agents.agy.conversations import AgyConversationCatalogue
+from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
+from remote_agents.ports.worktree_store import ProjectWorktreeFolders
+
+#: Antigravity's own folder under the home.
+_AGENT_FOLDER = Path(".gemini") / "antigravity-cli"
 
 
 def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
@@ -14,9 +20,24 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
     Its screens, keys, hooks and files were measured on Antigravity CLI 1.6.3
     (`docs/acceptance-agy-screens.md` and the three beside it).
     """
+    agent_folder = (home or Path.home()) / _AGENT_FOLDER
+
+    def sessions(
+        project_paths: Mapping[ProjectId, Path],
+        worktree_folders: ProjectWorktreeFolders | None = None,
+        *,
+        version: str | None = None,
+    ) -> AgyConversationCatalogue:
+        return AgyConversationCatalogue(
+            project_paths,
+            database=agent_folder / "conversation_summaries.db",
+            worktree_folders=worktree_folders,
+        )
+
     return ProviderDescriptor(
         ProfileId("agy"),
         # Told by its shape from the other agents' marks (DEC-010).
         glyph="🛸",
         name="Antigravity",
+        sessions=sessions,
     )

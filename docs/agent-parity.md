@@ -8,7 +8,7 @@ reasons are below the table.
 
 | | Claude | Codex | OpenCode | Grok | Pi | Antigravity |
 |---|---|---|---|---|---|---|
-| Start a session, and resume an earlier one | yes | yes | yes | yes | yes | **no** (DEC-061) |
+| Start a session, and resume an earlier one | yes | yes | yes | yes | yes | yes |
 | Checked before a restart resumes it that its conversation still exists | **no** (DEC-127) | **no** (DEC-127) | **no** (DEC-127) | yes | **no** (DEC-127) | **no** (DEC-127) |
 | Choose its permissions at launch | yes, as a launch argument | yes, set on its daemon after launch | yes, set on its server before the pane opens | yes, as a launch argument | **no** (DEC-193) | **no** (DEC-061) |
 | The "Approve for me" choice | yes | yes | **no** (BL-176) | yes | **no** (DEC-193) | **no** (DEC-061) |
@@ -33,7 +33,6 @@ reasons are below the table.
 
 ## Why not
 
-- **Start a session, and resume an earlier one** (Antigravity): Not wired for Antigravity yet, and declared absent until it is. DEC-061.
 - **Checked before a restart resumes it that its conversation still exists** (Claude, Codex, OpenCode, Pi, Antigravity): The check exists because Grok took over the `cursor-agent` command, and an old id could belong to the program before it. No other agent's command changed hands. DEC-127.
 - **Choose its permissions at launch** (Pi): Pi has no permission modes. A session runs with the access Pi gives. DEC-193.
 - **Choose its permissions at launch** (Antigravity): Not wired for Antigravity yet, and declared absent until it is. DEC-061.

@@ -9,9 +9,14 @@ def test_session_catalogue_adapters_keep_provider_ids_out_of_selection_metadata(
     # asserts nothing about the code that actually runs.
     sources = "\n".join(
         (
-            root / "src" / "remote_agents" / "adapters" / "agents" / provider / "sessions.py"
+            root / "src" / "remote_agents" / "adapters" / "agents" / provider / f"{module}.py"
         ).read_text(encoding="utf-8")
-        for provider in ("claude", "codex", "pi")
+        for provider, module in (
+            ("claude", "sessions"),
+            ("codex", "sessions"),
+            ("pi", "sessions"),
+            ("agy", "conversations"),
+        )
     )
 
     assert ".read_text(" not in sources
