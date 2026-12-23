@@ -115,7 +115,8 @@ as launch configuration.
 What each agent accepts as an answer from outside its pane, measured on 2026-12-23. In all three the
 pane shows its own question meanwhile and can answer it. Since 0.93.0 the bot's Allow and Deny go
 this way ([the runbook](operator-runbook.md#answering-a-permission-request-from-the-bot)). OpenCode
-is answered through its server, below.
+is answered through its server, below. The built control on the three real programs:
+[record](acceptance-2026-12-21-ask-answers-built.md).
 
 | Agent | The answer | Never answered from outside | Record |
 | --- | --- | --- | --- |
