@@ -129,6 +129,8 @@ def _bad(token: str) -> dict[str, bytes]:
         "a-word": b'"allow"',
         "a-list": json.dumps([token, "allow"]).encode(),
         "no-ask": json.dumps({"decision": "allow"}).encode(),
+        "an-empty-ask": json.dumps({**allow, "ask": None}).encode(),
+        "a-list-for-an-ask": json.dumps({**allow, "ask": [token]}).encode(),
         "another-word": json.dumps({**allow, "decision": "yes"}).encode(),
         "a-truth": json.dumps({**allow, "decision": True}).encode(),
         "one-field-more": json.dumps({**allow, "updatedInput": {}}).encode(),

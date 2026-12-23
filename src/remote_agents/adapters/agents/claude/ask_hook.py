@@ -172,7 +172,7 @@ class WaitingHook:
         if not isinstance(said, dict) or set(said) != {"ask", "decision"}:
             return None
         decision = said["decision"]
-        return decision if decision in _DECISIONS else None
+        return decision if said["ask"] == self._token and decision in _DECISIONS else None
 
 
 def _asks_in_the_pane(
