@@ -524,6 +524,39 @@ def _app_rows(app):
     return dict(label.split(" · ", 1) for label in labels if "launch permissions" in label)
 
 
+async def test_both_surfaces_say_that_an_agent_with_no_choice_runs_as_it_is(tmp_path):
+    """An agent that takes no preset is said to run as it is, and gets no choice to press."""
+    from tui_feedback import announcements
+
+    pi = ProfileId("pi")
+    path = tmp_path / "config.toml"
+    path.write_text("")
+    settings = PermissionSettings(
+        ConfigPermissionSetting(path),
+        profiles={CODEX: tuple(PermissionPreset)},
+        names={CODEX: "Codex", pi: "Pi"},
+    )
+    said = "Pi has no permissions to choose here. It runs with the access Pi gives."
+    assert settings.unoffered == {pi: said}
+
+    bot, chat = bot_for(settings), FakeChat()
+    await bot.settings_command(chat.message_update("/settings"), None)
+    await press(bot, chat, PERMISSION_TITLE)
+    screen = chat.content_messages[-1]
+    assert said in unescape(screen.text)
+    assert set(_bot_rows(screen, ": ")) == {"Codex launch permissions"}
+
+    app = app_for(settings)
+    async with app.run_test() as pilot:
+        await app.show_settings()
+        await pilot.pause()
+        assert _app_rows(app)["Pi launch permissions"] == "none, it runs with the access Pi gives"
+        await select(app, pilot, "settings:pi-permissions")
+        assert app.screen.position == "SETTINGS"
+        assert announcements(app)[-1] == said
+    assert path.read_text() == ""
+
+
 async def test_both_surfaces_draw_each_agent_with_its_own_default_and_what_it_lacks(every):
     bot, chat = _every_bot(every, Sessions()), FakeChat()
     await bot.settings_command(chat.message_update("/settings"), None)

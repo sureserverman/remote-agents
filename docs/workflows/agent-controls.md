@@ -1,7 +1,7 @@
 # Agent controls
 
-Contracts for three controls: an agent's permissions at launch and Interrupt, which all five agents
-have, and a `/` command, which OpenCode does not take. What each agent has and lacks is in [the parity page](../agent-parity.md). Human review is
+Contracts for three controls: an agent's permissions at launch, which Pi does not have; Interrupt,
+which every agent has; and a `/` command, which OpenCode does not take. What each agent has and lacks is in [the parity page](../agent-parity.md). Human review is
 still required before these become canonical.
 
 ## WF-CTRL-001 — Choose an agent's permissions
@@ -12,8 +12,10 @@ still required before these become canonical.
   them: `launch_permissions`, `server_permissions` or `thread_permissions`.
 - **Steps:**
   1. Settings draws one row per agent with its default. A choice the agent has no equivalent for is
-     not drawn, and the row names it (OpenCode has no "Approve for me").
-  2. The agent choice offers a permissions row for that agent. A pick is for the next launch of that
+     not drawn, and the row names it (OpenCode has no "Approve for me"). An agent with no permission
+     modes (Pi) has no choice: the bot's page has a line, and the terminal a row, saying that it runs
+     with the access Pi gives.
+  2. The agent choice offers a permissions row for that agent, and none for Pi. A pick is for the next launch of that
      agent only. No pick means the default.
   3. The choice is saved with the session before anything starts.
   4. It reaches the agent its own way. Claude and Grok get one launch argument. OpenCode's session
@@ -27,12 +29,14 @@ still required before these become canonical.
   - A pick for one agent never reaches another.
   - OpenCode rules that do not read back as sent open no pane.
   - Codex is given no permission argument at launch (DEC-139).
+  - An agent with no permission modes is never drawn with a choice, and a pick for it is refused.
   - The detail says what was asked for at launch. A change made inside the agent is not seen.
 - **See also:** WF-CONT-001 and WF-CONT-002 for storage and inheritance, WF-CONT-006 for a change on a
-  running Codex session, DEC-191.
+  running Codex session, DEC-191, DEC-193.
 - **Last verified:** 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Stages 1 and 4),
   by the tests of both surfaces and the records it cites:
-  `docs/acceptance-2026-12-21-opencode-permission-rules.md`.
+  `docs/acceptance-2026-12-21-opencode-permission-rules.md`. Pi: 2026-12-23 on branch `pi-agent`, by
+  the tests of both surfaces.
 
 ## WF-CTRL-002 — Interrupt a running turn
 
@@ -94,4 +98,5 @@ still required before these become canonical.
   - A message that starts with `!` is always refused.
 - **See also:** DEC-099, DEC-103, DEC-176.
 - **Last verified:** 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Stage 3): on a
-  private Codex 0.179.0 with a stand-in model, and by the relay tests.
+  private Codex 0.179.0 with a stand-in model, and by the relay tests. Pi: 2026-12-23 on branch
+  `pi-agent`, on the real Pi 0.85.1 with a stand-in model.

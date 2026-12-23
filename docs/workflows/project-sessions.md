@@ -53,8 +53,9 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
   (`launch.profile`) → `LaunchResumeScreens._launch_reply`. Terminal: `ProfilesScreen.choose`.
 - **Preconditions:** The project is still in the catalogue. The agent is available on this host.
 - **Steps:**
-  1. Draw the curated agents, with permissions and scheduling where the host offers them. An
-     agent that cannot be launched says why on the terminal.
+  1. Draw the curated agents (Claude, Codex, OpenCode, Grok, Pi), with permissions and scheduling
+     where the host offers them. Pi has no permission row (DEC-193). An agent that cannot be
+     launched says why on the terminal.
   2. Choosing an agent launches it. No name is asked for.
   3. Where another session is working in the project, ask first: its folder, or a worktree of
      its own. The bot's agent press spends nothing in that case.
@@ -70,7 +71,7 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
   - The terminal's agent list rests on Back, so a repeated enter launches nothing.
   - A second press of the same bot button is dropped.
   - A failed check claims nothing, so the button can be pressed again.
-- **Last verified:** 2026-12-22 against commit `f9e828b4`
+- **Last verified:** 2026-12-22 against commit `f9e828b4`. Pi: 2026-12-23 on branch `pi-agent`.
 
 ## WF-PROJ-003 — An earlier session is resumed from the history
 
@@ -85,7 +86,7 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
      checks the project and the agent.
   3. The bot claims the button. Both surfaces then send one `ResumeCommand`, with the row's own
      agent.
-  4. The permission is the current default. The history has no permission choice. A bot button
+  4. The permission is the current default; Pi has none. The history has no permission choice. A bot button
      drawn before 0.90.0 may carry one, which counts if step 1 finds its conversation.
   5. The bot says whether the press resumed the conversation or found it attached to a session
      already. The terminal goes to that session's pane either way.
@@ -100,7 +101,8 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
   - A second press of the same bot button is dropped.
   - The bot never says "Session resumed" about a session the press did not start.
   - A failed terminal resume is not repeated by a second enter.
-- **Last verified:** 2026-12-22 against commit `6383b632`
+- **Last verified:** 2026-12-22 against commit `6383b632`. Pi: 2026-12-23 on branch `pi-agent`, on the
+  real Pi 0.85.1: `pi --session` in the folder its session file records.
 
 ## WF-PROJ-004 — A typed step keeps the keyboard
 

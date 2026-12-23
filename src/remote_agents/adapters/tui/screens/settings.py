@@ -200,7 +200,9 @@ def settings_rows(backend: Backend) -> tuple[str, ...]:
     return (
         *(remote_default_row(s) for s in backend.remote_control_defaults.values()),
         *_MACHINE_ROWS,
-        *map(permissions_row, presets.profiles if presets is not None else ()),
+        *map(
+            permissions_row, (*presets.profiles, *presets.unoffered) if presets is not None else ()
+        ),
         *(limits_row(s) for s in backend.limits_sources.values()),
         *_RECOVERY_ROWS,
         *_TERMINAL_ROWS,
@@ -450,6 +452,7 @@ class SettingsScreen(ChoiceScreen):
         if not self.showing:
             return
         backend = self.services.backend
+        presets = backend.permission_presets
         entries: tuple[tuple[str, str], ...] = (
             *(
                 (remote_default_row(setting), self._remote_defaults[setting.profile_id].line())
@@ -466,6 +469,10 @@ class SettingsScreen(ChoiceScreen):
                     else ()
                 )
                 if profile_id in self._permissions
+            ),
+            *(
+                (permissions_row(profile_id), presets.unoffered_line(profile_id))
+                for profile_id in (presets.unoffered if presets is not None else ())
             ),
             *(
                 (limits_row(setting), self._limits[setting.profile_id].line())
@@ -523,6 +530,10 @@ class SettingsScreen(ChoiceScreen):
         for profile_id in presets.profiles if presets is not None else ():
             if key == permissions_row(profile_id):
                 await self.choose_permissions(profile_id)
+                return
+        for profile_id, said in presets.unoffered.items() if presets is not None else ():
+            if key == permissions_row(profile_id):
+                self.announce(said)
                 return
         for setting in backend.limits_sources.values():
             if key == limits_row(setting):
