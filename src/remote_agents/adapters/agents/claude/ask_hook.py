@@ -205,7 +205,7 @@ def _reader_gone() -> bool:
     """Whether the other end of the hook's own output is closed: Claude is not there any more."""
     try:
         poller = select.poll()
-        poller.register(1, 0)
+        poller.register(1, select.POLLHUP)  # macOS tells of a hang-up only when asked
         return bool(poller.poll(0))
     except (OSError, ValueError):
         return True

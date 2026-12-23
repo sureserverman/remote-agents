@@ -1438,7 +1438,9 @@ class PrivateBotBoundary:
                 await self.notifier.retire_finished()
                 if self.trust_notifier is not None:
                     try:
-                        await self.trust_notifier.retire_if_finished(state.entity_id)
+                        await self.trust_notifier.retire_if_finished(
+                            _session_scope(state.entity_id)
+                        )
                     except Exception:
                         _LOG.exception("deferring cleanup of a stopped session’s trust question")
         except Exception:
