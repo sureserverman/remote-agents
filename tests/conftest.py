@@ -92,6 +92,15 @@ def _reap_abandoned_socket(path: Path) -> None:
         return
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _pi_never_opens_the_owners_folder(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Composing the service asks each installed agent for its version, and Pi 0.85.1 takes a lock
+    file in its agent folder to answer. A test that means another folder names it itself."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PI_CODING_AGENT_DIR", str(tmp_path_factory.mktemp("pi-agent")))
+        yield
+
+
 def pytest_sessionstart(session: pytest.Session) -> None:
     """Claim the test sockets, and clear what earlier runs left.
 
