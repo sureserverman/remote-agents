@@ -1,0 +1,147 @@
+# Antigravity's permission modes and cards, measured (2026-12-23)
+
+Antigravity CLI 1.6.3 on Linux with `--no-server`, on the owner's login, in throwaway folders. The
+screens are in `tests/fixtures/panes/agy/`. The vendor's pages are
+[Modes](https://antigravity.google/docs/cli/modes.md) and
+[Permissions](https://antigravity.google/docs/permissions.md).
+
+Two settings decide together, and `/config` shows both: **Agent Mode** (`agentMode`) and **Tool
+Permission** (`toolPermission`).
+
+| Launch | Agent Mode | Tool Permission |
+|---|---|---|
+| no argument | request review | request-review |
+| `--settings '{"agentMode":"","toolPermission":"request-review"}'` | request review | request-review |
+| `--mode auto`, alone and with `--sandbox` | request review | not read |
+| `--dangerously-skip-permissions` | request review | `always-proceed (overridden by dangerously-skip-permissions)` |
+| `--settings '{"agentMode":"accept-edits","toolPermission":"always-proceed"}'` | accept-edits | always-proceed |
+
+The last status row names a mode other than request review: `accept-edits · Gemini Helium · high`. It
+says nothing of the tool permission.
+
+**A folder under the temp folder is not a fair test of the file cards.** Files under `$TMPDIR`, or
+`/tmp` when it is unset, are written without a card in every mode. The file cards below were drawn
+with `TMPDIR` pointing elsewhere. A drill that expects one must do the same.
+
+## Ask
+
+Verdict ask: offered
+
+`--settings '{"agentMode":"","toolPermission":"request-review"}'`. It holds against the account's own
+default: a home whose `settings.json` said `accept-edits` showed `accept-edits` without the argument
+and not with it. The tool permission was read with the argument against a file that does not set it.
+`--settings` is for the session only and is never saved.
+
+`--mode default` is **not** an argument. It prints
+`warning: unrecognized --mode value "default" (valid: accept-edits, auto, plan)` and goes on.
+
+A command, an edit and a new file each drew their card. A few plain commands, such as `ls`, run
+without one.
+
+## Approve for me
+
+`--mode auto`. It needs Antigravity's own sandbox and a personal account. **On this computer it is
+not available**, and the session asks as above. `/config` says why:
+
+```
+Warning: 'auto' mode unavailable: AppArmor restricts unprivileged user namespaces
+(kernel.apparmor_restrict_unprivileged_userns = 1; ...)
+```
+
+Nothing is said at launch. `--sandbox` changes nothing about it. So this choice is safe where it
+does not work: it asks more, never less. The working mode was not seen.
+
+## Full access
+
+`--dangerously-skip-permissions`. A command and an edit both ran with no card.
+
+## Agent default
+
+A launch with no permission argument follows the owner's own `settings.json`. With neither setting in
+it, this computer gives request review.
+
+## Command card
+
+`command_card.txt` and `command_card_50.txt`.
+
+```
+Command
+────────────────────────────────
+Requesting permission for:
+   <the command>
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation for commands that start with 'cp'
+  3. Yes, and always allow for commands that start with 'cp' (Persist to settings.json)
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
+```
+
+At 50 columns the options wrap to the left edge and the footer is cut.
+
+**The whole command is not always on it.** It wraps at the pane's width with no mark, so the
+wrapped lines cannot be joined back with certainty. A long one is worse: options 2 and 3 repeat its
+first 50 characters or so, line breaks included. A command of 139 characters in 42 lines left
+neither `Run this command?` nor option 1 on a pane of 40 rows, and the lines above were not in the
+scrollback (`command_card_long.txt`). The whole command is in `PreToolUse`
+(`docs/acceptance-agy-hooks.md` § Tool calls), which comes just before the card.
+
+## File edit card
+
+`edit_card.txt`, `edit_card_50.txt`, `create_card.txt`, `create_card_50.txt`.
+
+| | An edit | A new file |
+|---|---|---|
+| Header | `Pending edit` | `Create file` |
+| Question | `Accept this file edit?` | `Allow creation of this file?` |
+| `1` | `Yes, accept this change` | `Yes, allow creation` |
+| `2` | `No, reject this change` | `No, deny creation` |
+| `Escape` | refused | denies, and ends the turn |
+
+`Escape` on an edit draws `Esc disabled during file edits — press 1 to accept or 2 to reject.`
+(`edit_card_after_escape.txt`). **So Interrupt cannot end a turn that waits on an edit card.**
+
+`No` is `2` here and `4` on the command card.
+
+## Waiting signal
+
+While a command card, a file card or a question of Antigravity's own waits, two things are true, and
+neither is at any other time:
+
+- the pane's title is `⚑ 1 needs you · Antigravity CLI · <title>`;
+- the last row holds `⚑ 1 needs you`, at 50 columns too.
+
+The title followed the card within 0.75 s. After an answer it stayed for up to half a second. The
+first-start trust question does not raise it. `PreToolUse` cannot serve: it comes for calls that
+draw no card as well.
+
+A question of Antigravity's own is `question_card.txt`: `Question 1/1: …`, numbered choices, a
+`Write-in...`, and `esc Skip`.
+
+## Answer by key
+
+Verdict answer: offered
+
+The digit alone answers; no `Enter` is needed.
+
+| Card | Key | The screen afterwards |
+|---|---|---|
+| Command | `1` | the card is gone and the command ran |
+| Command | `2` | the same; `cp` is not asked about again in this conversation |
+| Command | `4` | `Command` / `⎿  User declined the tool call`, and the turn ends |
+| Command | `Escape` | the turn ends |
+| Edit | `1` | read from the option's own words; the new-file card's `1` was pressed |
+| Edit | `2` | `Pending edit` / `⎿  User declined the tool call`, and the turn ends |
+| New file | `1` | the card is gone and the file is there |
+
+`3` on the command card writes the owner's `settings.json`. It was not pressed and is not for us to
+offer.
+
+**A `No` ends the turn**, with `⎿  Interrupted · What should Antigravity CLI do instead?` and no
+`Stop` event. Antigravity does not go on without the call.
+
+The command card is told from every other screen by its question and its numbered options together. It
+can be answered only while `Run this command?` and options 1 and 4 are all on the pane; a longer card
+is for the owner's own hands.

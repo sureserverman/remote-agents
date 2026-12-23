@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.6.3
+     ▀▀▀▀▀▀       someonexx@example.com (Antigravity Starter Quota)
+    ▀▀▀▀▀▀▀▀      Gemini Helium (High)
+   ▄▀▀    ▀▀▄     /tmp/a-throwaway-folder/of-one-drill/for-agy/x/project
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Use your file tool to edit hello.txt so that it says welcome instead of goodbye
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions that are now required, so some requests may fail. Run
+     /logout to sign in again.
+
+● Explored 1 file (hello.txt)
+● Edited 1 file (hello.txt) (ctrl+o to expand)
+
+Pending edit
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/tmp/a-throwaway-folder/of-one-drill/for-agy/x/project/hello.txt  +1 -1
+  1  -  goodbye
+  1  +  welcome
+
+  shift+tab to auto-approve file edits
+Accept this file edit?
+> 1. Yes, accept this change
+  2. No, reject this change
+
+  ↑/↓ Navigate · f full diff
+esc to cancel                                    Gemini Helium · high · ⚑ 1 needs you · alt+[ agents
+
+
+
+
+
+
+
+
+
