@@ -1,0 +1,12 @@
+{
+  "event": {
+    "type": "session_start",
+    "reason": "resume",
+    "previousSessionFile": "/home/owner/.pi/agent/sessions/--home-owner-project--/2026-12-23T13-57-49-015Z_01a2a331-a357-73bc-823f-1c57f92d35c7.jsonl"
+  },
+  "context": {
+    "session_id": "01a2a331-7a70-73bc-823f-1c5421a4f697",
+    "mode": "tui",
+    "idle": true
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "event": {
+    "type": "agent_end",
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "hello"
+          }
+        ],
+        "timestamp": 1798034259852
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "The stand-in model answered."
+          }
+        ],
+        "api": "openai-completions",
+        "provider": "stand-in",
+        "model": "stand-in-model",
+        "usage": {
+          "input": 1200,
+          "output": 80,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 1280,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "stop",
+        "timestamp": 1798034259864,
+        "responseId": "chatcmpl-stand-in",
+        "rawStopReason": "stop"
+      }
+    ]
+  },
+  "context": {
+    "session_id": "01a2a331-7a70-73bc-823f-1c5421a4f697",
+    "mode": "tui",
+    "idle": false
+  }
+}

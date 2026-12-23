@@ -1,0 +1,52 @@
+{
+  "event": {
+    "type": "agent_end",
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "please take your time"
+          }
+        ],
+        "timestamp": 1798034261466
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "word0 word1 word2 word3 word4 "
+          }
+        ],
+        "api": "openai-completions",
+        "provider": "stand-in",
+        "model": "stand-in-model",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "aborted",
+        "timestamp": 1798034261468,
+        "responseId": "chatcmpl-stand-in",
+        "errorMessage": "Operation aborted"
+      }
+    ]
+  },
+  "context": {
+    "session_id": "01a2a331-7a70-73bc-823f-1c5421a4f697",
+    "mode": "tui",
+    "idle": false
+  }
+}
