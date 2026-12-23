@@ -1309,12 +1309,11 @@ class ActivityNotifier:
         # A second ask is news however alike the agent words it (DEC-048), and one the owner
         # answered before its report got here is not.
         news = settled = False
+        newest = max(activity.observed_at for activity in group.activities)
         if self._asks is not None and _asks(group.activities):
             await self._asks.look(group.session_id, standing=standing is not None)
             news = self._asks.news(group.session_id)
-            settled = self._asks.answered_since(
-                group.session_id, max(activity.observed_at for activity in group.activities)
-            )
+            settled = self._asks.answered_since(group.session_id, newest)
         if standing is not None:
             carried = merged(standing.activities, group.activities)
             if carried == standing.activities and not news:
@@ -1339,7 +1338,7 @@ class ActivityNotifier:
             if settled and set(fresh) <= {ActivityKind.NEEDS_ANSWER}:
                 fresh = ()
             if self._asks is not None and not news and ActivityKind.NEEDS_ANSWER in fresh:
-                self._asks.passed(group.session_id)
+                self._asks.passed(group.session_id, newest)
             if not news and not fresh:
                 # Nothing here the owner has not already been alerted to, so this is the same
                 # news in newer words: written into the message they have rather than sent as

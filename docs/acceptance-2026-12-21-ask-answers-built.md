@@ -11,6 +11,10 @@ seen on a phone.
 Each run used a throwaway home and an empty folder. The command was `cp /etc/hostname made.txt`. For
 each allow the file was there afterwards; for each deny it was not. No run failed.
 
+In the notices below the first line, `❓ Waiting for an answer · 0s`, is left out, and the folder of a
+run is written `/work/`. The report was made by the test, without the command's line that a real hook
+adds. OpenCode was not run here: its answers are older, and its record is DEC-161's.
+
 
 ## Claude 2.1.357
 

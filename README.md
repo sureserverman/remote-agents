@@ -385,8 +385,9 @@ a graceful stop that did not take effect says which of two unrelated things went
 was never sent, because no agent profile could be resolved on this host, or no clean exit was
 seen before the wait ran out. One is fixed with `doctor --profiles`, the other is waited out or
 forced, and both surfaces use the same words for them. Your own words reach a
-pane only through Send message, below. Every other key is part of an action you chose: an answer to
-a question you were shown, an interrupt, a stop, Remote Control, or resuming after a usage limit.
+pane only through Send message, below, and a schedule's first message. Every other key is part of an
+action you chose: an answer to a question you were shown, an interrupt, a stop, Remote Control, a
+rollover, or resuming after a usage limit.
 The bot runs no shell command.
 
 **Allow and Deny on a "needs your input" notice.** When an agent asks for permission, the notice
@@ -396,7 +397,8 @@ answer on its card. An answer goes only to the request you were shown, only whil
 and only once; the notice then says what came of it, also when you answered in the pane. Grok has one
 exception, for the very same command asked twice. A request that cannot be shown whole has no buttons:
 open the session and answer it there. The same goes for a file edit in Codex or Grok, a question with
-choices, and a plan. The cases are in the
+choices, and a plan. For a file edit in OpenCode the notice names the file and not the change. The
+cases are in the
 [operator runbook](docs/operator-runbook.md#answering-a-permission-request-from-the-bot).
 
 **Send message** (DEC-099) sits on a running session's screen when its agent has a composer
@@ -508,10 +510,9 @@ relay reads it, because Claude draws nothing busy while it streams an answer. **
 the relay reads the screen alone, as before. Codex 0.154.0 calls `PermissionRequest` for every
 escalation (measured on that build); for an approval that hook does not reach, the managed tmux pane's
 content-free `Action Required` title (either frame of its animated marker) produces one inferred
-`needs_answer` notification until it clears. Neither path exposes a
-remote approval action or retains the command, prompt, path, or transcript. A completed Codex
-turn does carry the agent's own last line, bounded as Claude's is; an approval carries no words at
-all — it names the class of thing being waited on, "about a shell command", and never the command.
+`needs_answer` notification until it clears. The hook's report carries one shortened line of the
+command, as Claude's does, and it is kept for the feed; the title's carries no words. A completed Codex
+turn carries the agent's own last line, bounded as Claude's is.
 Codex does not claim rate- or output-limit notifications.
 OpenCode installs a generated plugin instead of hook commands, with
 `remote-agents install-agent-hooks --provider opencode`; the same command with `--remove` deletes

@@ -372,6 +372,46 @@ async def test_only_a_press_makes_a_late_report_no_news() -> None:
     assert chat.view.sent == 2
 
 
+@pytest.mark.parametrize("found", (NOTHING, AskReading(NEXT)), ids=("unread", "read"))
+async def test_a_question_that_comes_while_a_press_is_on_its_way_is_not_shown_as_the_last(
+    found,
+) -> None:
+    chat = await _asked()
+    chat.asks.gate = asyncio.Event()
+    press = asyncio.create_task(chat.press("Allow"))
+    await asyncio.sleep(0.01)
+    chat.asks.reading = found
+    await chat.report(detail="Which colour?")
+    assert chat.view.sent == 2 and "rm -rf build" not in chat.text
+    chat.asks.gate.set()
+    await press
+    assert "Answered: Allow." not in chat.text
+
+
+async def test_the_late_report_of_an_ask_being_answered_keeps_it() -> None:
+    chat = _Chat(_Asks(NOTHING))
+    await chat.report(detail="Which colour?")
+    chat.now += timedelta(seconds=20)
+    reported = chat.now
+    await chat.look(AskReading(ASK))
+    chat.asks.gate = asyncio.Event()
+    press = asyncio.create_task(chat.press("Allow"))
+    await asyncio.sleep(0.01)
+    await chat.notifier.deliver([_reported(ActivityKind.NEEDS_ANSWER, "rm", reported)])
+    chat.asks.gate.set()
+    await press
+    await chat.look()
+
+    assert "rm -rf build" in chat.text and "Answered: Allow." in chat.text
+
+
+async def test_a_request_that_does_not_say_what_it_is_has_no_buttons() -> None:
+    chat = _Chat(_Asks(AskReading(replace(ASK, action=None))))
+    await chat.report()
+
+    assert PERMISSION_TOO_LONG in chat.text and chat.answers() == []
+
+
 async def test_a_slow_look_does_not_undo_a_later_one() -> None:
     chat = await _asked()
     chat.asks.slow = asyncio.Event()

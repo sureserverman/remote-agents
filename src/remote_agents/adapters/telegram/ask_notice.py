@@ -69,7 +69,7 @@ _ACTION_LIMIT = 80
 def request_markup(ask: PendingPermission) -> str | None:
     """The whole request as Telegram markup: what kind of action it is, and all of its text. None
     when a message cannot hold it."""
-    action = whole_request((ask.action,), _ACTION_LIMIT)
+    action = whole_request((ask.action or "",), _ACTION_LIMIT)
     shown = shown_whole(ask)
     if shown is None or action is None or "\n" in action:
         return None
@@ -178,11 +178,14 @@ class AskBook:
             and reported_at <= ask.seen
         )
 
-    def passed(self, session_id: str) -> None:
+    def passed(self, session_id: str, reported_at: datetime) -> None:
         """A question was reported that is not the one held here, unless the last look found that
-        one still there: its words and its buttons must not stand under the report."""
+        one still there: its words and its buttons must not stand under the report. A press on its
+        way to the agent keeps it only from the report of that ask itself."""
         ask = self._held.get(session_id)
-        if ask is None or ask.pending is None or ask.current or ask.answering:
+        if ask is None or ask.pending is None or ask.current:
+            return
+        if ask.answering and ask.seen is not None and reported_at <= ask.seen:
             return
         ask.pending, ask.said, ask.answered, ask.waiting, ask.tokens = None, None, False, False, {}
         ask.revision += 1
@@ -203,7 +206,10 @@ class AskBook:
             reading = AskReading(None, readable=False)
         if number < ask.applied:
             return  # a later look has already told
-        ask.applied, ask.over, ask.current = number, False, reading.pending is not None
+        ask.applied, ask.over = number, False
+        ask.current = reading.pending is not None and (
+            not ask.answering or reading.pending == ask.pending
+        )
         if not reading.readable or ask.answering:
             return
         if reading.pending is None:

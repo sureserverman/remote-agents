@@ -950,11 +950,13 @@ have it. What it needs:
 > **Upgrading to 0.93.0: re-run `remote-agents install-agent-hooks --provider claude`.** With the
 > older entry Claude ends the waiting hook after ten minutes. The notice then says "Answered in the
 > pane, or no longer waiting here." while the question may still be open in the pane.
-> `remote-agents doctor` reports the older entry as out of date.
+> `remote-agents doctor` calls the older entry `stale`. A Claude session that was already
+> running may keep the older limit until it is started again.
 
 What the notice can say after a press or a look:
 
-- "Answered: Allow." or "Answered: Deny." The agent took it.
+- "Answered: Allow." or "Answered: Deny." The agent took it. If you answered in the pane at the same
+  moment, look there: the pane's answer may have been first.
 - "Answered in the pane, or no longer waiting here." There was no press from the bot.
 - "Nothing was sent: that request is no longer waiting."
 - "The agent cannot be reached, so nothing was sent." The buttons stay, so you can try again.
@@ -963,11 +965,18 @@ What the notice can say after a press or a look:
 - "Cannot be shown whole here." The request is too long, or has characters you would not see or would
   see in another order, such as right-to-left letters. There are no buttons.
 
-A file edit in Codex or Grok, a question with choices, and a plan have no buttons either. A button on
+A file edit in Codex or Grok, a Codex request for network access or wider permissions, any Grok card
+that is not for a command, a question with choices, and a plan have no buttons either, and the notice
+does not say why. For a file edit in OpenCode the notice names the file and not the change, because
+that is all the request says: open the session if you want to see it first. A button on
 an older notice answers nothing once another request has taken its place. Grok does not name its
 requests, so there is one exception: if you answered its card in the pane and it asks for the very
 same command again, the older button answers the new card until the service has read the new report,
-half a minute at most.
+about half a minute, or longer while Telegram is slow.
+
+An agent that Claude runs in the background asks in the same pane, and is answered the same way. If
+the conversation itself finishes while that agent waits, the notice changes to "Finished its work"
+without the request. The session still reads `waiting for input`, and its page has the answers.
 
 ## Scheduled sessions
 
@@ -1772,6 +1781,10 @@ uv run --locked remote-agents install-agent-hooks --provider grok
 > **Upgrading to 0.91.0 or later: run the `grok` line again.** Grok's hook gained two events. Until
 > it is re-run, `doctor` reports `grok_hook: unusable`, and a Grok that waits for your permission
 > sends no notice; finished turns are reported as before.
+
+> **Upgrading to 0.93.0 or later: run the `claude` line again.** Its `PermissionRequest` entry gained
+> a longer limit, so that the hook can wait for your press. Until it is re-run, `doctor` calls it
+> `stale`, and the buttons stop working ten minutes after the question.
 
 `--remove` takes any of them back out. For opencode that deletes the generated plugin file as
 well as its entry, and it deletes only a file carrying this project's own generated-file marker:

@@ -221,6 +221,17 @@ def test_an_ask_that_ended_elsewhere_ends_the_hook_in_silence(activity, hook, en
     assert _files(activity) == []
 
 
+async def test_a_helper_agent_still_asks_when_the_turn_beside_it_ends(activity, hook) -> None:
+    process = hook({**BASH, "agent_id": "helper-1", "agent_type": "general-purpose"})
+    FileTurnMarkers(activity).end(str(SESSION))
+    time.sleep(0.6)
+    service = _service(activity)
+    ask = await service.pending_permission(SESSION)
+    assert ask is not None and process.poll() is None
+    await service.answer_permission(SESSION, ask.request_id, PermissionAnswer.ONCE, expected=ask)
+    assert b'"behavior": "allow"' in ended(process)
+
+
 @pytest.mark.parametrize("tool", ("AskUserQuestion", "ExitPlanMode"))
 async def test_a_question_is_reported_and_not_waited_on(activity, hook, tool) -> None:
     earlier = hook()
