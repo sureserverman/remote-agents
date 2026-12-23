@@ -7,5 +7,7 @@
   finished-request cleanup, live permissions, note rollover and fresh same-folder sessions.
 - [Agent controls](agent-controls.md) — WF-CTRL-001 through WF-CTRL-003: an agent's permissions,
   Interrupt, and a `/` command where the agent takes one.
+- [Answering a permission ask](ask-answers.md) — WF-ASK-001 through WF-ASK-003: from the bot, in the
+  pane, and with a stale button.
 - [Project sessions](project-sessions.md) — WF-PROJ-001 through WF-PROJ-004: what a project opens
   on, a new session, a resume from the history, and a typed step that keeps the bot's keyboard.
