@@ -316,6 +316,9 @@ CURRENT_DIALOG_CAPTURES = {
     "pi": frozenset(
         {"trust_dialogs/pi.txt", "panes/pi/dialog_trust.txt", "panes/pi/dialog_trust_50.txt"}
     ),
+    "agy": frozenset(
+        {"trust_dialogs/agy.txt", "panes/agy/dialog_trust.txt", "panes/agy/dialog_trust_50.txt"}
+    ),
 }
 
 

@@ -243,7 +243,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "hooks": (UNSUPPORTED, "built in Task 3.1"),
         "remote_control": (UNSUPPORTED, "built by the next sub-plan"),
         "activity": (UNSUPPORTED, "built in Task 3.2"),
-        "trust_dialog": (UNSUPPORTED, "built in Task 2.4"),
+        "trust_dialog": (SUPPORTED, "asks about project trust, two rows; 1.6.3, 2026-12-23"),
         "composer": (SUPPORTED, "idle/busy/dialog patterns measured on 1.6.3, 2026-12-23"),
         "limit_screen": (UNSUPPORTED, "its limit screen has not been seen"),
         "context_screen": (UNSUPPORTED, "built in Task 3.4"),

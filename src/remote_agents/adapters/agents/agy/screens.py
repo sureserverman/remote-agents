@@ -6,7 +6,17 @@ Measured on 1.6.3 at 100 and 50 columns (`docs/acceptance-agy-screens.md`,
 
 from __future__ import annotations
 
-from remote_agents.ports.provider_descriptor import ComposerScreen
+from remote_agents.ports.provider_descriptor import ComposerScreen, TrustDialog
+
+#: Asked before anything else is drawn, in a folder Antigravity does not know. Its rows start at the
+#: left edge; an answer that shows them is indented, so the line break is a part of the mark.
+AGY_TRUST_DIALOG = TrustDialog(
+    question="Do you trust the contents of this project?",
+    affirmative="Yes, I trust this folder",
+    negative="No, exit",
+    cursor=">",
+    identifies_by="\nAntigravity CLI requires",
+)
 
 _RULE = r"─{10,}"
 #: The box's lower rule carries the context mark, which the launch asks for. No other line does.
