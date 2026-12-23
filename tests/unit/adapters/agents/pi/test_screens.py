@@ -102,11 +102,41 @@ def test_a_screen_that_is_not_pi_s_box_reads_unknown(text: str) -> None:
     assert classify(text, PI) is PaneState.UNKNOWN
 
 
-def test_what_the_conversation_quotes_decides_nothing() -> None:
-    quoted = "── ⠧ Working ───\n ⠼ Retrying (1/3) in 3s... (escape to cancel)\n"
-    pickers = " ↑↓ navigate  enter select  escape/ctrl+c cancel\n Escape/Ctrl+C to cancel\n"
-    shown = f"{quoted}{pickers} I am done.\n\n{RULE}\n\n{RULE}\n{FOOT}"
-    assert classify(shown, PI) is PaneState.IDLE
+@pytest.mark.parametrize(
+    "quoted",
+    [
+        " - Press Esc (escape to cancel)",
+        " > Running... (escape/ctrl+c to cancel)",
+        " Retrying (1/3) in 3s... (escape to cancel)",
+        "── ⠧ Working ───",
+        " ↑↓ navigate  enter select  escape/ctrl+c cancel",
+        " Escape/Ctrl+C to cancel",
+    ],
+)
+def test_what_the_last_words_of_an_answer_quote_decides_nothing(quoted: str) -> None:
+    assert classify(f"{quoted}\n\n{RULE}\n\n{RULE}\n{FOOT}", PI) is PaneState.IDLE
+
+
+def test_a_status_row_the_conversation_has_moved_past_decides_nothing() -> None:
+    row = " ⠼ Retrying (1/3) in 3s... (escape to cancel)\n"
+    since = "".join(f" line {number}\n" for number in range(14))
+    assert classify(f"{row}{since}\n{RULE}\n\n{RULE}\n{FOOT}", PI) is PaneState.IDLE
+
+
+@pytest.mark.parametrize("above", [f"── ↑ 3 more {'─' * 88}\n", f"{RULE}\n"])
+def test_a_tall_draft_whose_drawn_rows_are_blank_is_not_an_empty_box(above: str) -> None:
+    """The rest of the draft is out of sight, and a message would be sent joined to it."""
+    below = RULE if "more" in above else f"── ↓ 3 more {'─' * 88}"
+    shown = f"{above}\n\n\n{below}\n{FOOT}"
+    assert classify(shown, PI) is PaneState.COMPOSING
+    assert enter_refusal(shown, PI, "") is PromptReason.DRAFT_NOT_SEEN
+
+
+def test_a_command_runs_with_an_extension_s_rows_under_the_box() -> None:
+    shown = screen("idle_widget_below").replace(f"{RULE}\n\n{RULE}", f"{RULE}\n/session\n{RULE}")
+    assert enter_refusal(shown, PI, "/session") is None
+    listed = shown.replace(" Plan: 2 of 5 done", "→ session        Show the session")
+    assert enter_refusal(listed, PI, "/session") is PromptReason.MENU
 
 
 def test_a_draft_that_ends_in_a_line_of_its_own_is_never_taken_for_an_empty_box() -> None:

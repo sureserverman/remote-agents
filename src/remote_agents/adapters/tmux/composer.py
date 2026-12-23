@@ -201,9 +201,23 @@ def _draft(screen: str, declared: ComposerScreen) -> str | None:
         rows = [re.sub(declared.scrolled, "", row) for row in rows]
     lines = [re.sub(declared.draft_line, "", row).strip() for row in rows]
     draft = "\n".join(line for line in lines if line)
+    if not draft and _scrolls(screen, declared):
+        return _OUT_OF_SIGHT
     if any(re.fullmatch(pattern, draft) for pattern in declared.placeholders):
         return ""
     return draft
+
+
+_OUT_OF_SIGHT = "\N{HORIZONTAL ELLIPSIS}"
+"""What a draft reads as when every row of it that is drawn is blank and the rest is scrolled
+away: text is held, and it is not the empty box a message may be pasted into."""
+
+
+def _scrolls(screen: str, declared: ComposerScreen) -> bool:
+    pattern = declared.scrolled
+    return pattern is not None and any(
+        re.search(pattern, row) for row in _draft_rows(screen, declared) or []
+    )
 
 
 def _held(capture: str, declared: ComposerScreen) -> str | None:
@@ -516,9 +530,7 @@ def _ends_under_a_scroll_bar(screen: str, declared: ComposerScreen, draft: str, 
     is the same: the text was pasted whole onto a composer just seen empty."""
     if declared.scrolled is None or not draft:
         return False
-    rows = _draft_rows(screen, declared) or []
-    scrolled = any(re.search(declared.scrolled, row) for row in rows)
-    return scrolled and "".join(text.split()).endswith("".join(draft.split()))
+    return _scrolls(screen, declared) and "".join(text.split()).endswith("".join(draft.split()))
 
 
 def enter_refusal(capture: str, descriptor: ProviderDescriptor, text: str) -> PromptReason | None:
@@ -529,7 +541,7 @@ def enter_refusal(capture: str, descriptor: ProviderDescriptor, text: str) -> Pr
     dialog opens on its yes option, so an `Enter` on a dialog that arrived after the idle check
     would approve it (DEC-099). A message beginning with `/` needs one thing more -- a command
     menu whose first entry is the command typed, because `Enter` runs the menu's
-    entry rather than the text.
+    entry rather than the text -- or no menu at all, for an agent whose pasted command opens none.
     """
     declared = descriptor.composer
     if declared is None:

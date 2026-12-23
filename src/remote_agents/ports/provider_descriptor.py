@@ -101,12 +101,16 @@ class TrustDialog:
     """The key that answers *yes* and the key that answers *no*, for a dialog with no row to
     move to. Grok Build 2.0.13 draws its two options with nothing marking either and moves
     nothing on an arrow; `y` trusts and `n` quits (measured 2026-12-07). Such a dialog leaves
-    `cursor` empty. None for every dialog answered by moving its cursor and pressing `Enter`.
-    With `whole_rows`, the *yes* key is sent only where `cursor` marks `affirmative`."""
+    `cursor` empty. With `whole_rows` it does not: the *yes* key is sent only where `cursor`
+    marks `affirmative`. None for every dialog answered by moving its cursor and
+    pressing `Enter`."""
     whole_rows: bool = False
     """`affirmative` and `negative` are each all the words of their row, its mark aside. Pi draws
     five answers and `Trust` is in every one, so only the whole row tells them apart. Such a
     dialog is answered by its `answer_keys`, and no mark is moved: its rows are not adjacent."""
+    last_row: str | None = None
+    """A pattern the whole last row drawn has to match, for an agent that asks before it draws
+    anything else. A conversation that shows the dialog has the agent's own box under it."""
 
 
 @dataclass(frozen=True, slots=True)

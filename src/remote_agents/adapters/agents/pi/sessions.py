@@ -43,7 +43,9 @@ _PROFILE = ProfileId("pi")
 _MAX_CATALOGUE_ITEMS = 250
 _BLOCK = 262_144
 #: How far back from its end a file is searched for the name. An older one reads as unnamed.
-_NAME_SEARCH = 16 * 1024 * 1024
+_NAME_SEARCH = 4 * 1024 * 1024
+#: Pi opens anything with a slash or a `.jsonl` end as a file, wherever it is, and not as an id.
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 #: How Pi begins a line that names the session. No message can hold it: inside a JSON string the
 #: line break and the quotes are escaped.
 _NAME_LINE = b'\n{"type":"session_info",'
@@ -63,6 +65,8 @@ class PiSessionCatalogue:
         self._sessions_root = sessions_root
         self._worktree_folders = worktree_folders
         self._known = KnownConversations()
+        #: Each file's description, with the size and time it was read at.
+        self._described: dict[Path, tuple[tuple[int, int], str | None]] = {}
 
     async def list_conversations(
         self,
@@ -127,11 +131,23 @@ class PiSessionCatalogue:
                 entry,
                 summary=replace(
                     entry.summary,
-                    description=_description(files[entry.summary.reference, entry.folder]),
+                    description=self._describe(files[entry.summary.reference, entry.folder]),
                 ),
             )
             for entry in kept
         ]
+
+    def _describe(self, file: Path) -> str | None:
+        """`_description`, read again only once the file has changed."""
+        try:
+            status = file.stat()
+        except OSError:
+            return None
+        written = status.st_size, status.st_mtime_ns
+        before = self._described.get(file)
+        if before is None or before[0] != written:
+            before = self._described[file] = written, _description(file)
+        return before[1]
 
     def _projects_for(
         self, project_id: ProjectId | None
@@ -159,7 +175,7 @@ def _session_of(file: Path, folder: Path) -> tuple[ProviderConversationId, datet
         if header.get("type") != "session" or header.get("cwd") != str(folder):
             return None
         conversation = header.get("id")
-        if not isinstance(conversation, str):
+        if not isinstance(conversation, str) or _ID.fullmatch(conversation) is None:
             return None
         return ProviderConversationId(conversation), datetime.fromtimestamp(status.st_mtime, UTC)
     except (OSError, ValueError):

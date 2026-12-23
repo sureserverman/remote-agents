@@ -24,6 +24,7 @@ see `plan_trust_keys`.
 """
 
 import logging
+import re
 
 from remote_agents.domain.trust import TrustState
 from remote_agents.ports.provider_descriptor import TrustDialog
@@ -74,6 +75,10 @@ def classify_trust_capture(capture: str, dialog: TrustDialog) -> TrustState:
     """
     if dialog.identifies_by not in capture:
         return TrustState.UNKNOWN
+    if dialog.last_row is not None:
+        last = capture.rstrip().rpartition("\n")[2]
+        if re.fullmatch(dialog.last_row, last) is None:
+            return TrustState.UNKNOWN
     asked_at = capture.rfind(dialog.question)
     if asked_at < 0:
         return TrustState.UNKNOWN

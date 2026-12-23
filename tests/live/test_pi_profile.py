@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 from owned_sockets import owned_socket
-from pi_stand_in import ANSWER, StandInModel, pi_agent_folder, stand_in_model
+from pi_stand_in import ANSWER, TAKE_YOUR_TIME, StandInModel, pi_agent_folder, stand_in_model
 
 from remote_agents.adapters.agents.registry import (
     profile_composers,
@@ -30,7 +30,7 @@ from remote_agents.domain.conversations import ProviderConversationId, ResolvedC
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.profiles import closed_profiles
 from remote_agents.domain.trust import TrustState
-from remote_agents.ports.terminal import PromptOutcome
+from remote_agents.ports.terminal import PromptOutcome, PromptReason
 
 pytestmark = pytest.mark.live_acceptance
 
@@ -147,6 +147,25 @@ async def test_a_session_is_launched_told_stopped_listed_and_resumed(tmp_path: P
         assert resumed.live and not resumed.awaiting_trust, resumed.detail
         await drill.screen(second, lambda shown: ANSWER in shown)
         assert drill.model.prompts == [TWO_LINES], "a resume asked the model something"
+
+
+async def test_a_message_sent_into_a_running_turn_is_refused_and_not_typed(tmp_path: Path) -> None:
+    async with _drill(tmp_path) as drill:
+        session_id = SessionId.new()
+        await drill.terminal.launch(session_id, PROJECT, PI)
+        await drill.screen(session_id, lambda _: True)
+        await drill.terminal.send_prompt(session_id, TAKE_YOUR_TIME)
+
+        for _ in range(5):
+            sent = await drill.terminal.send_prompt(session_id, "typed too early")
+            assert (sent.outcome, sent.reason) == (PromptOutcome.REFUSED, PromptReason.BUSY)
+            assert "typed too early" not in await drill.gateway.capture(session_id)
+            await asyncio.sleep(1)
+
+        await drill.screen(session_id, lambda shown: ANSWER in shown)
+        assert (await drill.terminal.send_prompt(session_id, "now")).outcome is PromptOutcome.SENT
+        await drill.screen(session_id, lambda shown: shown.count(ANSWER) == 2)
+        assert drill.model.prompts == [TAKE_YOUR_TIME, "now"]
 
 
 async def test_the_trust_question_is_seen_and_answered_from_outside(tmp_path: Path) -> None:

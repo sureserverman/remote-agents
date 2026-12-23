@@ -70,6 +70,12 @@ into a turn that is waiting or compacting (`busy_retrying.txt`, `busy_auto_compa
 Pi's own code also has `Summarizing branch... (escape to cancel)`, read there and not seen. An
 extension can put its own word in place of `Working`, or hide it.
 
+An extension can also keep rows of its own (`ctx.ui.setWidget`): between this row and the box, or
+between the box and the folder (`busy_retrying_widget_above.txt`, `idle_widget_below.txt`). Pi cuts
+one extension's at ten. A running `!` command draws a rule under its row first, and the extension's
+rows come after that (`busy_shell_widget_above.txt`). At 40 columns the row itself wraps, before
+`cancel)` (`busy_retrying_bare_40.txt`).
+
 A message sent during a turn is taken at once: Pi shows `Steering: <text>` above the box and gives
 it to the running turn. During a compaction it says `Queued message for after compaction`. So the
 relay may type only when none of the signs above is on the screen.

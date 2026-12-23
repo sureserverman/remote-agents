@@ -162,6 +162,13 @@ def test_a_screen_that_quotes_pi_s_words_is_not_its_question() -> None:
         assert plan_trust_keys(shown, _pi(), accept=False) is None
 
 
+def test_a_conversation_that_shows_pi_s_whole_question_is_not_asking() -> None:
+    """A "no" to a session read as asking would end it, and this repository holds the question."""
+    working = (PI_PANES / "idle.txt").read_text(encoding="utf-8")
+    shown = f"{PI_ASKS[0].rstrip()}\n{working.lstrip()}"
+    assert classify_trust_capture(shown, _pi()) is TrustState.UNKNOWN
+
+
 def test_no_two_providers_identify_themselves_by_the_same_string() -> None:
     declared = [(profile, dialog.identifies_by) for profile, dialog in _dialogs().items() if dialog]
     identifiers = [identifier for _, identifier in declared]

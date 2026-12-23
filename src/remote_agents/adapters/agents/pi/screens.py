@@ -18,29 +18,45 @@ PI_TRUST_DIALOG = TrustDialog(
     identifies_by="This allows pi to load",
     answer_keys=("Enter", "Escape"),
     whole_rows=True,
+    last_row=r"─+",
 )
 
 #: The box is what stands between two rules. The upper one may carry the work in progress and how
 #: much of a tall draft is out of sight, `── ⠧ Working ─── ↑ 3 more ───`; the lower one, how much
 #: is below. Two plain rules are as wide as each other, which a shorter line the owner typed is not.
+#: What is out of sight counts as a part of the draft: the rows drawn may all be blank.
 _PLAIN = r"─{10,}"
 _ABOVE = r"─+ ↑ \d+ more ─+"
 _BELOW = r"─+ ↓ \d+ more ─+"
 _WORKING = r"── (?!↑ \d)[^\n]* ─+"
-_LOWER = rf"(?:(?(rule)(?P=rule)|{_PLAIN})|{_BELOW})"
-#: The list a typed `/` opens stands below the box.
+_LOWER = rf"(?(rule)(?P=rule)|{_PLAIN})"
+#: Under the box, the list a typed `/` opens, or up to a dozen rows an extension keeps there. Their
+#: first column is blank and the next is not, which no row of the list is.
 _LIST = r"(?:\n(?:→ |  )[^\n]*)*"
+_KEPT_UNDER = r"(?:\n [^ \n][^\n]*){0,12}"
 #: Then the folder, the figures, and what an extension may add under them.
 _FOOTER = r"\n[~/][^\n]*\n[^\n]*(?:%/|\?/|\.\.\.)[^\n]*(?:\n[^\n]*){0,3}"
+_FOOTER_ROWS = _FOOTER.removesuffix("{0,3}") + r"*\Z"
+_END = rf"{_LIST}{_KEPT_UNDER}{_FOOTER}\Z"
 _BOX = (
     rf"^(?:(?P<rule>{_PLAIN})\n|{_WORKING}\n|(?={_ABOVE}\n))"
-    rf"(?P<draft>(?:{_ABOVE}\n)?(?:(?!{_LOWER}$|{_WORKING}$)[^\n]*\n)*?)"
-    rf"{_LOWER}{_LIST}{_FOOTER}\Z"
+    rf"(?P<draft>(?:{_ABOVE}\n)?(?:(?!(?:{_LOWER}|{_BELOW}|{_WORKING})$)[^\n]*\n)*?"
+    rf"(?:{_BELOW}|(?={_LOWER}$)))(?:{_LOWER})?{_END}"
+)
+#: `Working` is gone while Pi waits to try the model again and while it compacts. A row above the
+#: box says so instead, as one does for a shell command of the owner's:
+#: ` ⠼ Retrying (1/3) in 3s... (escape to cancel)`. It wraps under about 46 columns. A command
+#: draws a rule of its own next, and an extension may keep rows between that and the box. A dozen
+#: rows are allowed for, about what Pi gives one extension: with more, a row that an answer quoted
+#: long ago would count.
+_STATUS = (
+    r"^ [\u2800-\u28ff] [^\n]*(?:\n [^\n]*)?cancel\)\n"
+    r"(?:─[^\n]*\n)?(?:(?!─)[^\n]*\n){0,12}?─[^\n]*\n"
 )
 
 #: From a picker's own line down to the rule under it, and the end of the screen. The trust
 #: question at the start has no footer yet.
-_REST = rf"[^\n]*(?:\n(?!─)[^\n]*)*\n{_PLAIN}(?:{_FOOTER})?\Z"
+_REST = rf"[^\n]*(?:\n(?!─)[^\n]*)*\n{_PLAIN}(?:{_KEPT_UNDER}{_FOOTER})?\Z"
 _PICKERS = (
     r"^ ↑↓ navigate  enter (?:select|save)",  # /login, /trust, the trust question, an extension's
     r"^ enter submit  escape/ctrl\+c cancel",  # an extension's line of text
@@ -54,20 +70,16 @@ _PICKERS = (
 
 PI_COMPOSER = ComposerScreen(
     composer=_BOX,
-    # `Working` is gone while Pi waits to try the model again and while it compacts, so the row it
-    # draws above the box for those counts too, and for a shell command of the owner's.
     busy=(
-        rf"{_WORKING}\n(?:(?!{_PLAIN}$)[^\n]*\n)*(?:{_PLAIN}|{_BELOW}){_LIST}{_FOOTER}\Z",
-        rf"^ \S [^\n]*\((?:escape|escape/ctrl\+c) to cancel\)\n(?:─[^\n]*\n)+?"
-        rf"(?:(?!─)[^\n]*\n)*(?:{_PLAIN}|{_BELOW}){_LIST}{_FOOTER}\Z",
+        rf"{_WORKING}\n(?:(?!{_PLAIN}$)[^\n]*\n)*(?:{_PLAIN}|{_BELOW}){_END}",
+        rf"{_STATUS}(?:(?!─)[^\n]*\n)*(?:{_PLAIN}|{_BELOW}){_END}",
     ),
     dialogs=tuple(picker + _REST for picker in _PICKERS),
     folded=(r"\[paste #\d+ (?:\+\d+ lines|\d+ chars)\]",),
-    scrolled=rf"^{_ABOVE}$",
+    scrolled=rf"^(?:{_ABOVE}|{_BELOW})$",
     # A pasted command opens no list, and `Enter` runs what was pasted: so it is pressed only where
-    # no list is drawn, that is where the folder stands right under the box.
-    menu_absent=rf"(?:\A|\n)(?:{_PLAIN}|{_BELOW}) *\n[~/][^\n]*\n[^\n]*(?:%/|\?/|\.\.\.)[^\n]*"
-    r"(?:\n[^\n]*)*\Z",
+    # no row of a list is drawn under the box.
+    menu_absent=rf"(?:\A|\n)(?:{_PLAIN}|{_BELOW}) *{_KEPT_UNDER}{_FOOTER_ROWS}",
     pasted_command_opens_no_menu=True,
     draft_line=r"^\s*",
 )

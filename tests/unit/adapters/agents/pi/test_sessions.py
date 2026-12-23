@@ -171,6 +171,36 @@ async def test_a_file_with_a_broken_first_line_costs_only_itself(tmp_path, proje
     assert await listed(catalogue(tmp_path, project)) == [(0, "hello")]
 
 
+@pytest.mark.parametrize("planted", ["/tmp/other", "..\\other", "other.jsonl", "a b", ""])
+async def test_an_id_pi_would_open_as_a_file_is_not_listed(tmp_path, project, planted) -> None:
+    file = session(tmp_path, project, 0)
+    file.write_text(file.read_text().replace(IDS[0], json.dumps(planted)[1:-1]))
+    session(tmp_path, project, 1)
+
+    assert await listed(catalogue(tmp_path, project)) == [(1, "hello")]
+
+
+async def test_a_file_is_read_again_only_when_it_has_changed(
+    tmp_path, project, monkeypatch
+) -> None:
+    """Every row's name is looked for backwards through its file, and most have none."""
+    from remote_agents.adapters.agents.pi import sessions as module
+
+    looked: list[Path] = []
+    describe = module._description
+    monkeypatch.setattr(module, "_description", lambda f: looked.append(f) or describe(f))
+    source = catalogue(tmp_path, project)
+    session(tmp_path, project, 0, age=1)
+    changing = session(tmp_path, project, 1)
+    await listed(source)
+    await listed(source)
+    assert len(looked) == 2
+
+    session(tmp_path, project, 1, named("renamed"))
+    assert await listed(source) == [(1, "renamed"), (0, "hello")]
+    assert looked[2:] == [changing]
+
+
 async def test_only_files_are_opened(tmp_path, project) -> None:
     """A named pipe under a session's name would hold its reader for ever."""
     file = session(tmp_path, project, 0)
