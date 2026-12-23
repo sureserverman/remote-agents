@@ -333,13 +333,14 @@ async def test_a_question_reported_before_the_press_on_another_is_still_news() -
 
 
 async def test_only_a_press_makes_a_late_report_no_news() -> None:
-    """The ask first read after this report went away by itself, so the report is about another."""
-    chat = _Chat(_Asks(AskReading(ASK)))
+    """An ask was read and went away by itself. The report may be about another question."""
+    chat = _Chat(_Asks(NOTHING))
+    await chat.report(detail="Which colour?")
+    chat.now += timedelta(seconds=20)
     reported = chat.now
-    chat.now += timedelta(seconds=5)
-    await chat.report()
+    await chat.look(AskReading(ASK))
     await chat.look(NOTHING)
-    await chat.notifier.deliver([_reported(ActivityKind.NEEDS_ANSWER, "Which colour?", reported)])
+    await chat.notifier.deliver([_reported(ActivityKind.NEEDS_ANSWER, "Which size?", reported)])
 
     assert chat.view.sent == 2
 
