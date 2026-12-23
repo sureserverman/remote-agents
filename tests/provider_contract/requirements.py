@@ -49,7 +49,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "permission_presets": (SUPPORTED, "four closed permission presets, said at launch"),
         "launch_permissions": (SUPPORTED, "`--permission-mode`, measured 2026-12-22"),
         "server_permissions": (UNSUPPORTED, "told by a launch argument"),
-        "ask_answers": (UNSUPPORTED, "declared with its Stage 2 task"),
+        "ask_answers": (SUPPORTED, "its own `PermissionRequest` hook waits, measured 2026-12-23"),
         "turn_interrupt": (SUPPORTED, "one `Esc`, measured 2026-12-22 on 2.1.356"),
         "sessions": (SUPPORTED, "transcript catalogue over the workspace mapping"),
         "usage": (SUPPORTED, "transcript accounting plus the status-line hop's recording"),

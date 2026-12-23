@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import MappingProxyType
 
@@ -73,10 +73,19 @@ session on the machine, that nothing ever consumed.
 """
 
 
+ASK_TIMEOUT_SECONDS = 86_400
+"""How long Claude lets the hook of a permission ask run: it waits there for the owner's answer.
+Past Claude's own ten minutes, which a hook that waited 700 s was measured outliving with this."""
+
 #: Flagless: claude's hook commands predate `--provider` and a flagged reinstall would add a
 #: second entry beside every existing one instead of replacing it.
 PROVIDER = _HookProvider(
-    "claude", Path(".claude/settings.json"), INSTALLED_EVENTS, RETIRED_EVENTS, flagless=True
+    "claude",
+    Path(".claude/settings.json"),
+    INSTALLED_EVENTS,
+    RETIRED_EVENTS,
+    flagless=True,
+    timeouts=(("PermissionRequest", ASK_TIMEOUT_SECONDS),),
 )
 
 #: What every Claude event other than an ask may keep: the field that discriminates it into a
@@ -189,6 +198,19 @@ At the front because the console cuts a detail at its own width (`feed._elide`),
 before it can be the opening words of a long prompt. Stored in the detail, the field both
 surfaces already render, so nothing new is stored (owner, 2026-11-18)."""
 
+
+def _wait_for_the_owner(
+    activity_directory: Path, session_id: str, document: Mapping[str, object]
+) -> Callable[[], str | None] | None:
+    """The wait of a permission ask, or None for any other event and an ask not answered here."""
+    if document.get("hook_event_name") != "PermissionRequest":
+        return None
+    from remote_agents.adapters.agents.claude.ask_hook import WaitingHook
+
+    waiting = WaitingHook.open(activity_directory, session_id, document)
+    return None if waiting is None else waiting.wait
+
+
 HOOK_LICENCE = HookLicence(
     events=MappingProxyType(
         {
@@ -235,5 +257,6 @@ HOOK_LICENCE = HookLicence(
     paused=_paused_on_background_work,
     foreign=_sent_by_grok,
     started_event="SessionStart",
+    awaits_answer=_wait_for_the_owner,
 )
 """What Claude's activity hook may record (BL-050); the descriptor's `activity` is this value."""

@@ -1082,6 +1082,35 @@ def test_claude_installs_the_permission_request_event(tmp_path: Path) -> None:
     assert len(document["hooks"]["PermissionRequest"]) == 1
 
 
+def test_only_the_permission_hook_is_given_a_day_to_wait_and_doctor_names_an_older_one(
+    tmp_path: Path,
+) -> None:
+    """The hook waits for the owner's answer, past Claude's ten minutes. An install from before
+    that still reports the ask and is called stale; installing again replaces it."""
+    settings = tmp_path / "settings.json"
+    settings.write_text("{}\n", encoding="utf-8")
+    install_agent_hooks(settings)
+    document = json.loads(settings.read_text(encoding="utf-8"))
+    given = {
+        event: entry.get("timeout")
+        for event, groups in document["hooks"].items()
+        for group in groups
+        for entry in group["hooks"]
+    }
+    assert given.pop("PermissionRequest") == 86_400
+    assert set(given.values()) == {None}
+    assert hook_install.hook_state("claude", settings).value == "installed"
+
+    del document["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"]
+    settings.write_text(json.dumps(document), encoding="utf-8")
+    assert hook_install.hook_state("claude", settings).value == "stale"
+
+    install_agent_hooks(settings)
+    assert hook_install.hook_state("claude", settings).value == "installed"
+    remove_agent_hooks(settings)
+    assert json.loads(settings.read_text(encoding="utf-8")) == {}
+
+
 def test_claude_installs_the_user_prompt_submit_event_beside_the_owners_own(tmp_path: Path) -> None:
     """BL-108's turn marker starts on `UserPromptSubmit` (DEC-104); DEC-051 governs how it joins.
 

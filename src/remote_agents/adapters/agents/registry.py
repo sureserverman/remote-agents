@@ -1450,6 +1450,8 @@ def hook_state(provider: str, path: Path) -> HookState:
     entries = [group["hooks"] for groups in ours.values() for group in groups]
     if any(len(entry) != 1 for entry in entries):
         return HookState.STALE
+    if any(ours[event][0]["hooks"][0].get("timeout") != s for event, s in selected.timeouts):
+        return HookState.STALE
     programs = {Path(shlex.split(entry[0]["command"])[0]) for entry in entries}
     runnable = programs == {Path(sys.executable)} and os.access(sys.executable, os.X_OK)
     return HookState.INSTALLED if runnable else HookState.STALE

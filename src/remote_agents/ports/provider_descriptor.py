@@ -502,6 +502,17 @@ class HookLicence:
     prefix_fields: tuple[str, ...] = ()
     """The fields `oversized` needs from the prefix, beyond the marker's own."""
 
+    awaits_answer: (
+        Callable[[Path, str, Mapping[str, object]], Callable[[], str | None] | None] | None
+    ) = None
+    """How this provider's hook waits for the owner's answer to an ask, or None for never.
+
+    Claude's alone. Given the activity directory, the session and the payload (only the ids of
+    one past the bound), it returns the wait, or None for an event that has none. The wait is run
+    once the event is recorded, so the owner has been told of what it waits on. What it returns
+    is printed for the agent; None prints nothing, which leaves the question in the pane.
+    """
+
     identity: HookIdentity = HookIdentity.ENVIRONMENT
     """Where the hook learns its session: the pane's environment, or its payload (DEC-126).
 
