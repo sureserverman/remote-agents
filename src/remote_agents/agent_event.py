@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 #: handoff writer reads it as "unsupervised" and writes nothing; 2 stays argparse's usage error.
 NOT_MANAGED = 3
 
-HOOK_PROVIDERS = ("claude", "codex", "opencode", "grok")
+HOOK_PROVIDERS = ("claude", "codex", "opencode", "grok", "pi")
 """Hook names on the currently launchable profile descriptors (including shell identity)."""
 
 

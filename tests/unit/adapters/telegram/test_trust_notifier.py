@@ -1033,3 +1033,77 @@ async def test_legacy_trust_anchor_is_recovered_only_when_its_keyboard_still_own
                     assert callbacks.resolve(
                         button.callback_data, owner_id=7, chat_id=11, message_id=msg_id
                     )
+
+
+@pytest.mark.parametrize(
+    ("state", "labels"),
+    [
+        (SessionState.RUNNING, ("Stop and close",)),
+        (SessionState.PRESERVED, ("Clean up",)),
+        (SessionState.RUNNING, ("Force stop", "Force stop")),
+        (SessionState.UNTRUSTED, ("Don't trust",)),
+    ],
+    ids=["graceful", "cleanup", "confirmed-force", "decline"],
+)
+async def test_each_drawn_button_that_ends_a_session_takes_its_trust_question_away(
+    tmp_path, state, labels
+):
+    """Pressed as the session's page draws it: a stop's token names the profile too (BL-182),
+    and "Don't trust" names the session alone."""
+    from contextlib import closing
+
+    from backends import SessionUseCaseDouble, backend_for
+    from fake_telegram import FakeChat
+    from stop_results import a_clean_stop
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+
+    from remote_agents.adapters.sqlite.database import open_ui_database
+    from remote_agents.adapters.sqlite.trust_notifications import SQLiteTrustNotificationStore
+    from remote_agents.adapters.telegram.service import build_private_bot
+
+    class Ending(SessionUseCaseDouble):
+        record = _record(state)
+
+        async def refresh_readiness(self):
+            pass
+
+        async def list_sessions(self):
+            return (self.record,)
+
+        async def _end(self, _command):
+            self.record = replace(self.record, state=SessionState.ENDED)
+            return a_clean_stop(_SESSION)
+
+        graceful_stop = cleanup = force_stop = decline_trust = _end
+
+    chat, sessions = FakeChat(), Ending()
+    with closing(open_ui_database(tmp_path / "ui.sqlite3")) as db:
+        store = SQLiteTrustNotificationStore(db)
+        boundary = build_private_bot(
+            chat.owner_id, chat.chat_id, backend=backend_for(sessions=sessions), trust_store=store
+        )
+        boundary.trust_notifier.attach(chat.bot)
+        question = await chat.bot.send_message(chat_id=chat.chat_id, text="the trust question")
+        await store.remember(_SESSION, chat_id=chat.chat_id, message_id=question.message_id)
+        open_page = boundary.callbacks.create(
+            "session.detail", str(_SESSION), chat.owner_id, chat.chat_id, question.message_id + 1
+        )
+        board = await chat.bot.send_message(
+            chat_id=chat.chat_id,
+            text="Sessions",
+            reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton("open", callback_data=open_page)]]
+            ),
+        )
+        await boundary.callback(chat.press(open_page), None)
+        for label in labels:
+            (token,) = (
+                button.callback_data
+                for row in chat.messages[board.message_id].reply_markup.inline_keyboard
+                for button in row
+                if label in button.text
+            )
+            await boundary.callback(chat.press(token), None)
+
+        assert sessions.record.state is SessionState.ENDED
+        assert await store.standing_for(_SESSION) is None

@@ -80,7 +80,7 @@ find `uv`, verify it, and sequence what follows, not to install anything differe
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.93.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.94.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -296,7 +296,7 @@ A session's detail also reports what its agent has spent: the context window it 
 carrying. **The rate-limit windows are not there**, and deliberately — they belong to the whole
 agent rather than to any one session, so they are reported once per agent instead: under the
 counts on the Sessions list in Telegram, and in the local terminal's own Limits pane. Both are read from the working
-files the provider itself writes, Grok's context excepted (below) — nothing is asked of the agent,
+files the provider itself writes, Grok's and Pi's context excepted (below) — nothing is asked of the agent,
 and nothing leaves the host.
 The providers publish very different amounts, and the screen says which case it is in rather
 than filling a gap: codex reports its context against a stated window and both its rate limits;
@@ -308,7 +308,7 @@ not list shows the count alone, and a window a project's own `opencode.json` ove
 seen; Grok writes neither down, so a running session's figures are read off the header it draws,
 one look at its pane per read. The detail then says `read from the screen` and how long ago: a
 screen with no header, such as a plan card, leaves the last reading standing until the session
-starts a new conversation.
+starts a new conversation. Pi's are read the same way, off the last row it draws.
 A rate-limit window belongs to the whole agent rather than to any session, so it is rendered
 once per agent and never under a session, where the same figure read as that session's spend:
 a block on the bot's Sessions screen, and a limits pane on the `tui` dashboard between the
@@ -316,7 +316,7 @@ sessions and notifications panes. The three-pane console does not carry that pan
 are separate processes and the dashboard is not one of them.
 
 **The terminal's pane carries one row per agent it has a limits reader for** — today Claude,
-Codex, Grok and OpenCode. Until their switches are on, Grok's and OpenCode's rows name the
+Codex, Grok and OpenCode. Pi publishes no limits, so it has no row. Until their switches are on, Grok's and OpenCode's rows name the
 switch: *Grok limits: off in Settings*, *OpenCode limits: off in Settings* (a one-line summary cuts the
 end). With OpenCode's switch
 on its own account the row reads *OpenCode limits: withheld, see Settings* while that shape has no
@@ -403,7 +403,7 @@ names the file and not the change. The cases are in the
 [operator runbook](docs/operator-runbook.md#answering-a-permission-request-from-the-bot).
 
 **Send message** (DEC-099) sits on a running session's screen when its agent has a composer
-the project can read — Claude, Codex, OpenCode and Grok today. Type the message when it asks,
+the project can read — Claude, Codex, OpenCode, Grok and Pi today. Type the message when it asks,
 and the bot answers with one of four outcomes. *Sent* means the agent was idle, the text showed
 in its input, and `Enter` cleared it. *Queued* means the agent was working or asking a question:
 the message waits, one per session with a newer one replacing it, and is typed in after that
@@ -414,18 +414,19 @@ means the text went in and was not seen to be submitted, so it may still be sitt
 it is never retried. A Cancel that lands while a waiting message is already being typed cannot
 stop it, and the bot says so. A message is never typed into
 a dialog, and `Enter` is never pressed on one. A message starting with `!` is refused, because
-Claude and Codex would run it as a shell command. A `/` command is sent only to an agent whose
-command menu the project can read (Claude, Codex and Grok), and only when the menu offers exactly
-that command, or when arguments after the command have closed the menu. For Codex the arguments
+Claude, Codex and Pi would run it as a shell command. A `/` command is sent only where the project
+can tell what `Enter` would run. In Claude, Codex and Grok the menu has to offer exactly that
+command, or arguments after the command have to have closed it. Pi opens no menu for a pasted
+command, so there none may be drawn. OpenCode gets no `/` command. For Codex the arguments
 start on the command's own line, because Codex would run a bare first line and drop the rest. One
 that opens a panel, such as Codex's `/status`, runs and reads as *not confirmed*;
 the panel stays open until you press `Esc` in the session. An agent with no "finished" event refuses a busy
-send rather than queueing it, because nothing would ever deliver it; Claude, Codex, OpenCode and
-Grok each have one once their hooks are installed.
+send rather than queueing it, because nothing would ever deliver it; Claude, Codex, OpenCode, Grok
+and Pi each have one once their hooks are installed.
 
 **Interrupt ends the running turn and keeps the session.** Every agent has it, on the session's
 screen in the bot and in the console, above the stops, while a turn is known to be running. It acts
-on that turn only: if another has started since, it refuses. Claude is sent `Esc` and Grok
+on that turn only: if another has started since, it refuses. Claude and Pi are sent `Esc` and Grok
 `Ctrl+C`, once; Codex and OpenCode are asked through their own servers. When it cannot be sent, or
 the agent does not confirm it, the answer says which. The cases are in the
 [operator runbook](docs/operator-runbook.md#interrupting-a-turn).
@@ -465,8 +466,8 @@ The service also speaks first when a managed agent reports an outcome: it has
 finished, it hit a usage limit, one reply hit its output length limit, or it is waiting for an
 answer. Those are the kinds a provider can report about a session. The service's own messages —
 a scheduled run, a failed rollover, a provider resetting its limits early — are separate, and the
-operator runbook's *What each notification means* lists them. `claude`, `codex`, `opencode` and
-`cursor-agent` each report for themselves. Grok, which `cursor-agent` runs, reports two of
+operator runbook's *What each notification means* lists them. `claude`, `codex`, `opencode`,
+`cursor-agent` and `pi` each report for themselves. Grok, which `cursor-agent` runs, reports two of
 the four through its hooks: it has finished, and (since 0.91.0) it is waiting for an answer to a
 permission prompt. It also reports a cancelled turn. OpenCode joined
 on 2026-09-06 through a generated plugin rather than a hook command. OpenCode 1 reports two of
@@ -550,6 +551,19 @@ sentences about the limit, and a screen that keeps those, Grok's own key hints a
 and blanks every other word, in
 `~/.local/state/remote-agents/activity/limit-evidence/`, for a developer to read. Run
 the install command again after upgrading to 0.91.0, which added the permission prompt.
+Pi takes no hooks. It loads extensions, so this project generates one,
+`~/.pi/agent/extensions/remote-agents.js`:
+
+```bash
+remote-agents install-agent-hooks --provider pi            # install, or bring up to date
+remote-agents install-agent-hooks --provider pi --remove   # take it out
+```
+
+It reports a finished turn with Pi's last words, bounded, and an interrupted one, and which
+conversation the session is in. It never sends your prompt. Every Pi on this computer loads it, and
+it reports only for the sessions started here. Without it Pi still starts and takes messages; its
+row reads *activity not reported*, and there is no Interrupt and no queued message.
+Run the install again after each `remote-agents` upgrade: `doctor` says when it is out of date.
 
 Two things the service says unprompted are not about a live session. One is a scheduled run
 that did not start (see **Scheduled sessions**, DEC-114). The other: when a provider clears a
@@ -946,7 +960,7 @@ starts one.
 
 ## Launch permissions
 
-**Launch permissions** in Settings holds one default for each agent, shared by Telegram and the
+**Launch permissions** in Settings holds one default for each agent but Pi, shared by Telegram and the
 terminal. Codex starts with **Approve for me**; the others start with **Agent's own
 configuration**, which launches them as before. Saving a choice affects future managed sessions of
 that agent, including scheduled starts; existing sessions keep their recorded launch preset.
@@ -963,6 +977,10 @@ there. **Ask me** asks about an action you denied, so your answer can allow it; 
 allows it. An "Always allow" you gave OpenCode earlier still answers for you. The choice stays when
 the session is closed, also for a plain `opencode`, until the conversation is resumed here with
 **Agent's own configuration**. A conversation opened with `/new` inside the pane has neither.
+
+**Pi has no permission modes, so there is nothing to choose.** It runs with the access Pi gives: it
+edits files and runs commands as you, without asking, also in a session started from your phone.
+Settings says so (DEC-193). Its question about trusting a project limits none of that.
 
 A choice an agent has no equivalent for is not offered, and its row says which. Codex is told by
 its daemon after launch, so a running Codex session can be changed from its detail. The other
@@ -984,7 +1002,7 @@ The closed values are `approve_for_me`, `ask`, `full_access` and `provider_defau
 invalid value or an unknown agent is refused. Neither surface changes an agent's own configuration
 or hook trust.
 
-The agent list under New session has an optional permissions control for each agent.
+The agent list under New session has an optional permissions control for each agent but Pi.
 Choose there to override one new session of that agent, or leave the normal launch unchanged.
 Cancel saves nothing. A project's history has no such control: a session resumed from it takes
 the current default. A restart or a rollover keeps the preset of its source session; a new
@@ -1027,7 +1045,7 @@ note, starts a fresh session of the same agent in the same folder, types it the 
 session once the new one has finished its first turn. It needs no switch: the press is the
 consent. The service types only its two fixed sentences, never the note's words.
 
-All four hosts need a compatible staged-planning writer. Cross-project destinations require a
+Claude, Codex, OpenCode and Grok each need a compatible staged-planning writer; Pi has none yet (BL-183). Cross-project destinations require a
 reader advertising protocol v2; existing sessions keep the capability advertised at launch.
 The reader still supports v1 and rejects the retired protocol identity. Grok Build, behind
 `cursor-agent`, rolls over with staged-planning's Grok host; a `cursor-agent` session whose program was never verified does not roll
@@ -1167,7 +1185,7 @@ already exists.
 
 ## Curated profiles and recovery
 
-This host enables only four fixed interactive profiles. Their installed versions are
+This host enables only five fixed interactive profiles. Their installed versions are
 operator-managed and reported for diagnosis, not used as a launch gate. Check the current
 machine's non-secret profile record with:
 
@@ -1178,6 +1196,9 @@ uv run --locked remote-agents doctor --profiles --json | python -m json.tool
 The command reports `AVAILABLE` when the executable is present. A version probe is informative
 only: local updates remain launchable and each launch must still reach its profile's readiness
 state. A missing executable is `BLOCKED`; one blocked profile does not affect the others.
+
+**Pi needs your own login first.** Start `pi` in a terminal, type `/login` and choose a provider. Until
+then a Pi session opens on its prompt box and answers a message with *No API key found*.
 
 The full doctor command reads only the private credential-file boundary, not its values. It
 reports the core registry, SQLite store, fixed tmux command, active user service, Telegram

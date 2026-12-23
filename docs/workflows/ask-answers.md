@@ -1,7 +1,8 @@
 # Answering a permission ask
 
-Contracts for what happens when an agent asks for permission and the owner is not at its pane. All
-four agents have it. Human review is still required before these become canonical.
+Contracts for what happens when an agent asks for permission and the owner is not at its pane.
+Claude, Codex, OpenCode and Grok have it. Pi asks for no permission (DEC-193). Human review is still
+required before these become canonical.
 
 ## WF-ASK-001 — Answer from the bot
 

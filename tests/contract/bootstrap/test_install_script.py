@@ -819,7 +819,7 @@ def test_the_release_version_agrees_across_all_mirrors() -> None:
     declared = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"][
         "version"
     ]
-    assert declared == "0.93.0"
+    assert declared == "0.94.0"
     assert __version__ == declared
 
     script = (root / "scripts" / "install.sh").read_text(encoding="utf-8")

@@ -803,11 +803,11 @@ def test_a_reader_that_fails_costs_one_usage_line_and_nothing_else(workspace: Pa
 
 
 def test_the_default_reader_set_covers_every_curated_profile() -> None:
-    """Read from the closed profile set rather than a list here, so a sixth profile fails this.
+    """Read from the closed profile set rather than a list here, so a new profile fails this.
 
     A curated profile with no reader answers `None` forever, and the bot renders that as "no
     conversation matched yet" — which tells the owner to wait for a number nothing will ever
-    produce. Restating the five names here would make this test agree with itself instead.
+    produce. Restating the names here would make this test agree with itself instead.
     """
     covered = ProfileUsageReaders().profiles
 

@@ -34,7 +34,10 @@ from remote_agents.ports.agent_control import PermissionAnswer
 
 def test_every_curated_agent_is_answered_one_way_and_only_one() -> None:
     assert SERVED and IN_PANE
-    assert sorted(ANSWERED) == sorted(str(one.profile_id) for one in provider_descriptors())
+    asks_nothing = ["pi"]  # it has no permission modes (docs/acceptance-pi-events.md)
+    assert sorted(ANSWERED + asks_nothing) == sorted(
+        str(one.profile_id) for one in provider_descriptors()
+    )
 
 
 @pytest.mark.parametrize("profile", ANSWERED)

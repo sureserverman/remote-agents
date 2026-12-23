@@ -1,0 +1,40 @@
+
+ pi v0.85.1
+ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more
+ Press ctrl+o to show full startup help and loaded resources.
+
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ $ sleep 3
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+ hello
+
+
+ The stand-in model answered.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+~/project
+↑1.2k ↓80 1.0%/128k (auto)                                                            stand-in-model
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

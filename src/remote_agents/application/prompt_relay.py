@@ -12,6 +12,9 @@ The owner's rulings, in order:
 - **An agent with no "finished" event this project drains refuses rather than queues**, because
   nothing would ever deliver the message. Which agents those are is the composition's to say
   (`queues_for`), read off what each provider installs -- never a provider's name here.
+- **An agent whose screen also reads busy over work that is no turn** -- a command of the owner's,
+  a compaction -- queues only while a turn of its is on record (`busy_outside_a_turn`): that work
+  ends in no "finished" event, so the message would wait for some later, unrelated turn.
 - An unconfirmed delivery is never retried: a double submit is worse than an unconfirmed one. A
   retry interrupted mid-delivery -- the service stopping -- counts as unconfirmed, and so drops
   the message rather than leaving its claim to be taken again after a restart.
@@ -60,6 +63,7 @@ class PromptRelay:
         turn_markers: TurnMarkers | None = None,
         stuck: Callable[[SessionId], Awaitable[bool]] | None = None,
         turn_running: TurnRunning | None = None,
+        busy_outside_a_turn: Callable[[ProfileId], bool] | None = None,
     ) -> None:
         self._terminal = terminal
         self._queue = queue
@@ -68,6 +72,7 @@ class PromptRelay:
         self._turn_markers = turn_markers
         self._stuck = stuck
         self._turn_running = turn_running
+        self._busy_outside_a_turn = busy_outside_a_turn
 
     async def submit(self, session_id: SessionId, text: str) -> RelayResult:
         record = await self._sessions.get(session_id)
@@ -76,7 +81,7 @@ class PromptRelay:
             return RelayResult(RelayOutcome.REFUSED, PromptReason.NOT_RUNNING)
         delivery = await self._send(session_id, text)
         if delivery.outcome is PromptOutcome.REFUSED:
-            if delivery.reason in WAITABLE and self._queues_for(record.profile_id):
+            if delivery.reason in WAITABLE and self._will_finish(session_id, record.profile_id):
                 replaced = self._queue.queue(str(session_id), text)
                 return RelayResult(RelayOutcome.QUEUED, delivery.reason, replaced=replaced)
             return RelayResult(RelayOutcome.REFUSED, delivery.reason)
@@ -84,6 +89,15 @@ class PromptRelay:
         # an older one still waiting must not fire after it (newest wins).
         self._queue.clear(str(session_id))
         return _result(delivery)
+
+    def _will_finish(self, session_id: SessionId, profile_id: ProfileId) -> bool:
+        """Whether a "finished" event is coming, for a message to go out on."""
+        if not self._queues_for(profile_id):
+            return False
+        if self._busy_outside_a_turn is None or not self._busy_outside_a_turn(profile_id):
+            return True
+        markers = self._turn_markers
+        return markers is not None and markers.started_at(str(session_id)) is not None
 
     async def retry(self, session_id: SessionId) -> RelayResult | None:
         prompt = self._queue.claim(str(session_id))

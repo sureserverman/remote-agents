@@ -17,6 +17,7 @@ from typing import Literal
 
 from remote_agents.adapters.tmux.trust import classify_trust_capture
 from remote_agents.domain.trust import TrustState
+from remote_agents.ports.prompt_rules import takes_commands
 from remote_agents.ports.provider_descriptor import (
     ComposerScreen,
     HookIdentity,
@@ -200,9 +201,23 @@ def _draft(screen: str, declared: ComposerScreen) -> str | None:
         rows = [re.sub(declared.scrolled, "", row) for row in rows]
     lines = [re.sub(declared.draft_line, "", row).strip() for row in rows]
     draft = "\n".join(line for line in lines if line)
+    if not draft and _scrolls(screen, declared):
+        return _OUT_OF_SIGHT
     if any(re.fullmatch(pattern, draft) for pattern in declared.placeholders):
         return ""
     return draft
+
+
+_OUT_OF_SIGHT = "\N{HORIZONTAL ELLIPSIS}"
+"""What a draft reads as when every row of it that is drawn is blank and the rest is scrolled
+away: text is held, and it is not the empty box a message may be pasted into."""
+
+
+def _scrolls(screen: str, declared: ComposerScreen) -> bool:
+    pattern = declared.scrolled
+    return pattern is not None and any(
+        re.search(pattern, row) for row in _draft_rows(screen, declared) or []
+    )
 
 
 def _held(capture: str, declared: ComposerScreen) -> str | None:
@@ -484,6 +499,12 @@ REFUSAL_FOR: dict[PaneState, PromptReason] = {
 """The reason a pane that is not IDLE gives for refusing a message."""
 
 
+def shows(patterns: tuple[str, ...], capture: str, descriptor: ProviderDescriptor) -> bool:
+    """Whether any of an agent's own screen patterns is on the capture, read as `classify` does."""
+    declared = descriptor.composer
+    return declared is not None and _found(patterns, _screen(capture, declared))
+
+
 def busy_on_screen(capture: str, descriptor: ProviderDescriptor) -> bool:
     """Whether the capture shows the line the agent draws only while a turn runs
     (`ComposerScreen.running_turn`)."""
@@ -515,9 +536,7 @@ def _ends_under_a_scroll_bar(screen: str, declared: ComposerScreen, draft: str, 
     is the same: the text was pasted whole onto a composer just seen empty."""
     if declared.scrolled is None or not draft:
         return False
-    rows = _draft_rows(screen, declared) or []
-    scrolled = any(re.search(declared.scrolled, row) for row in rows)
-    return scrolled and "".join(text.split()).endswith("".join(draft.split()))
+    return _scrolls(screen, declared) and "".join(text.split()).endswith("".join(draft.split()))
 
 
 def enter_refusal(capture: str, descriptor: ProviderDescriptor, text: str) -> PromptReason | None:
@@ -528,7 +547,7 @@ def enter_refusal(capture: str, descriptor: ProviderDescriptor, text: str) -> Pr
     dialog opens on its yes option, so an `Enter` on a dialog that arrived after the idle check
     would approve it (DEC-099). A message beginning with `/` needs one thing more -- a command
     menu whose first entry is the command typed, because `Enter` runs the menu's
-    entry rather than the text.
+    entry rather than the text -- or no menu at all, for an agent whose pasted command opens none.
     """
     declared = descriptor.composer
     if declared is None:
@@ -546,8 +565,10 @@ def enter_refusal(capture: str, descriptor: ProviderDescriptor, text: str) -> Pr
     ):
         return PromptReason.DRAFT_NOT_SEEN
     if text.startswith("/"):
-        if declared.command_menu is None:
+        if not takes_commands(declared):
             return PromptReason.MENU
+        if declared.pasted_command_opens_no_menu:
+            return None if _no_menu(capture, declared) else PromptReason.MENU
         # Fails closed: a menu the pattern cannot read is not a menu that agreed with the text.
         menu = re.search(declared.command_menu, screen, re.MULTILINE)
         if menu is not None:
@@ -566,6 +587,11 @@ def _no_menu_for_arguments(capture: str, declared: ComposerScreen, text: str) ->
     as typed then, which is what the menu rule protects. A bare command is not covered -- its
     menu is drawn, so one not read did not agree -- and neither is a screen with a menu-like row
     (`  /`) directly above the composer, which may be a menu this cannot read."""
-    if declared.menu_absent is None or len(text.split()) < 2:
+    return len(text.split()) >= 2 and _no_menu(capture, declared)
+
+
+def _no_menu(capture: str, declared: ComposerScreen) -> bool:
+    """Whether the agent's `menu_absent` pattern shows the screen menu-free."""
+    if declared.menu_absent is None:
         return False
     return re.search(declared.menu_absent, unstyled(_beside_panel(capture, declared))) is not None

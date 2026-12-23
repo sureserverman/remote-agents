@@ -14,6 +14,7 @@ from remote_agents.domain.profiles import closed_profiles
         ("claude", ("--resume", "source-123")),
         ("codex", ("resume", "source-123")),
         ("opencode", ("--session", "source-123")),
+        ("pi", ("--session", "source-123")),
     ),
 )
 def test_resume_profile_uses_only_closed_provider_argv(profile_id, expected) -> None:

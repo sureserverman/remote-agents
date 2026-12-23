@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.93.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.94.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -198,7 +198,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.93.0 bash
+  | REMOTE_AGENTS_VERSION=v0.94.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -529,7 +529,7 @@ or restart, reopen the replacement in Sessions. Its card identifies the original
 tells you if it already closed. Retrying from an open original reuses the same live replacement.
 
 Each row's picker button reads `<state> <mark> #<sequence> <project>`, the mark being the agent's own — ✳️ Claude
-(both spellings), 🔷 Codex, 🔺 OpenCode, 🔶 Grok (the `cursor-agent` profile; a row says `unverified` when its pane was not read to run Grok) — so two sessions of different
+(both spellings), 🔷 Codex, 🔺 OpenCode, 🔶 Grok (the `cursor-agent` profile; a row says `unverified` when its pane was not read to run Grok), 🥧 Pi — so two sessions of different
 agents in one project are told apart on the keyboard and not only in the row text above it.
 A profile that declares no mark renders the label without one, unchanged. There is no Home screen and
 no Refresh: every
@@ -666,7 +666,8 @@ screen. Send Cancel or Back instead to leave the step without sending.
 - **Busy — queued.** Working, or asking a question: the message waits in `ui.sqlite3`. Only
   these two are queued, because only they end in a "finished" event. There is one per session; a newer message replaces it, and the reply says so. It
   is typed after that session's next "finished" event (Claude and Codex `Stop`, OpenCode's
-  `session.execution.succeeded` on v2 or `session.idle` on v1, Grok's `Stop`), and the
+  `session.execution.succeeded` on v2 or `session.idle` on v1, Grok's `Stop`, Pi's
+  `agent_settled`), and the
   pane is checked again first. Still busy means it keeps waiting. On
   Claude and Codex, since 0.49.0 and once the hooks are re-installed, a turn that is streaming
   its answer counts as busy too, and a message queued behind a turn stopped with Esc -- which
@@ -684,9 +685,11 @@ screen. Send Cancel or Back instead to leave the step without sending.
   not recognised, or another sender was typing into the pane. Those last three can sit on an idle
   agent indefinitely, so a message queued behind one would fire hours later, out of context. An
   agent this service has no "finished" event for refuses a busy send rather than queueing it,
-  because nothing would deliver it. Claude, Codex, OpenCode and Grok all have one once
+  because nothing would deliver it. Claude, Codex, OpenCode, Grok and Pi all have one once
   their hooks are installed; without the install, nothing
-  arrives to deliver a queued message.
+  arrives to deliver a queued message, so a busy send is refused then too. Pi also reads busy over
+  a compaction or a shell command of yours, which end in no "finished" event: a message is queued
+  only while a turn of Pi's is running, and refused as busy otherwise.
 - **Unconfirmed.** The text was pasted but the composer was not seen to take it or clear. The
   reply says *Typed, but not confirmed*: the text may still be in the agent's input, where the
   next `Enter` at the desk would submit it. Check the session before sending again; it is never
@@ -700,7 +703,8 @@ screen. Send Cancel or Back instead to leave the step without sending.
 
 What the relay never does: type into a dialog, press `Enter` on one, send a keystroke or a key
 name, run a `!` shell command, or answer an approval. Slash commands are reachable where the
-agent shows a command menu this project reads (Claude, Codex and Grok). So a compromised Telegram
+agent shows a command menu this project reads (Claude, Codex and Grok), and in Pi, which opens no
+menu for a pasted one. So a compromised Telegram
 account can `/clear`, `/logout` or `/exit` such a session; that is the accepted cost recorded in
 DEC-099. A command that opens a panel (Codex's `/status`) runs and is reported as not confirmed,
 because the input is no longer on the screen; until someone presses `Esc` in the pane, later
@@ -830,7 +834,8 @@ the owner tried the bot. The service now checks for this itself.
 `--version`. For an agent version, or a remote-agents version, it has not checked, it starts
 that agent in a throwaway folder under `~/.local/state/remote-agents/screen-checks/run-*/`:
 
-- its own home, with a dummy key or none and, where the agent asks, the project marked trusted;
+- its own home, with a dummy key or none and, where the agent asks, the project marked trusted (Pi
+  gets no key and is told to stay offline);
 - `env -i` with only `PATH`, `TERM`, `HOME`, the XDG folders and the agent's own variables;
 - a tmux server of its own (`ra-screen-check-*`), never `remote-agents`.
 
@@ -918,11 +923,12 @@ One key or one request is sent, never two.
 |---|---|---|
 | Claude | `Esc` in its pane | Text you had typed stays. A message queued in Claude starts at once. Interrupted before its first output, Claude puts your message back in the input. |
 | Grok | `Ctrl+C` in its pane | Not sent while its input holds text, which the key would delete. |
+| Pi | `Esc` in its pane, once | Not sent while the list a typed `/` opens is drawn: the key would close that. Text you had typed stays. Messages waiting in Pi go back into its input, unsent. While Pi waits to try the model again, or shortens the conversation by itself, the press ends that wait and is answered "did not confirm"; a message you had typed into Pi behind it is then sent. |
 | Codex | its shared daemon, by the turn's id | Only for a session whose thread runs on the daemon. One started with a permission flag in its own command runs outside it and is not offered Interrupt. After `/new` or `/resume` in the session, Interrupt still looks at the conversation before it (BL-180). |
 | OpenCode | its server | A subagent it started may work on: look at the session. See the OpenCode section on its queue and interrupt. |
 
-Claude, Grok and OpenCode need their hooks installed (`remote-agents install-agent-hooks --provider
-claude`, `--provider grok`, `--provider opencode`): the hook is what says a turn started. Without it
+Claude, Grok, OpenCode and Pi need their hooks installed (`remote-agents install-agent-hooks --provider
+claude`, `--provider grok`, `--provider opencode`, `--provider pi`): the hook is what says a turn started. Without it
 there is no Interrupt button.
 
 When nothing was sent, the answer says why:
@@ -938,8 +944,8 @@ before you press again.
 ### Answering a permission request from the bot
 
 The "needs your input" notice shows the whole request, with **Allow** and **Deny**. Allow is for
-this one time; only the session's page has **Always allow**, and only for OpenCode. All four agents
-have it. What it needs:
+this one time; only the session's page has **Always allow**, and only for OpenCode. Claude, Codex,
+OpenCode and Grok have it. Pi asks for no permission (DEC-193). What it needs:
 
 - **Claude:** its hooks, installed by 0.93.0 or later. Its hook waits for your press while the pane
   shows the same question; whichever comes first wins. It waits for a day at most, and only for the
@@ -1146,8 +1152,8 @@ if it is not needed.
 A session that runs no plan has no workflow to hand off, so **Rollover now** would only wait
 for a plan that never comes (`request-unanswered`). **Rollover with a note** moves it instead (BL-119, WF-CONT-007):
 the button on the bot's session screen, or the row of the same name in the terminal's session
-detail. It is offered on a running session of any of the four agents (Grok since 0.91.0, OpenCode
-since 0.92.0) with no rollover open, **whatever the auto-rollover switch says**: your press is the
+detail. It is offered on a running session of Claude, Codex, Grok (since 0.91.0) or OpenCode
+(since 0.92.0), not of Pi (BL-183), with no rollover open, **whatever the auto-rollover switch says**: your press is the
 consent for this one rollover.
 
 1. Once the session is idle, the service makes a folder for this one rollover in the
@@ -1372,7 +1378,9 @@ this. The terminal never does.
   `resume <id>` / `--session <id>` of its last conversation, in its worktree if it had one,
   labelled *resumed after restart*. The conversation is the agent's own id, which the hook writes
   at each turn's start to `~/.local/state/remote-agents/activity/conversations/<session>`. With
-  no such mark, the session's `resume_source_id` is used. OpenCode's plugin writes the mark when
+  no such mark, the session's `resume_source_id` is used. Pi's extension writes the mark when a
+  turn ends, and when a conversation that already has an answer is opened: after `/new`, a crash
+  during the first turn brings the earlier conversation back. OpenCode's plugin writes the mark when
   a turn ends, from OpenCode's own session id; on OpenCode 2 it also marks the turn's start, so a
   turn interrupted by a crash is known to have been running. A sub-agent's session is never
   marked, nor is an `opencode run` started inside another agent's running turn. That needs the
@@ -1731,7 +1739,22 @@ uv run --locked remote-agents install-agent-hooks
 uv run --locked remote-agents install-agent-hooks --provider codex
 uv run --locked remote-agents install-agent-hooks --provider opencode
 uv run --locked remote-agents install-agent-hooks --provider grok
+uv run --locked remote-agents install-agent-hooks --provider pi
 ```
+
+The `pi` line writes one generated file, `~/.pi/agent/extensions/remote-agents.js`, mode 0600, and
+changes no setting of Pi's. Pi loads it into every session on this computer, inside its own process.
+It reports only for a session this project started, and only while Pi runs on a screen, not for
+`pi -p`. It listens to `session_start`, `agent_start`, `agent_end` and `agent_settled`, and sends the
+session's id, the outcome and Pi's last words, bounded; never your prompt. Its handlers return
+nothing, so it can neither block a tool call nor answer a question. A report that fails or is slow
+costs Pi nothing. A link is refused where the file, the `extensions` folder or `~/.pi/agent` must
+be, so a `~/.pi/agent` linked from a dotfiles folder is too. Run it with
+`PI_CODING_AGENT_DIR` unset: managed panes never carry that variable, so they always read
+`~/.pi/agent`. Sessions already running load the extension once they are started again, or on
+`/reload` in Pi. Until
+it is installed, Pi starts and takes messages, its row reads *activity not reported*, a message sent
+while it works is refused, and there is no Interrupt.
 
 > **Upgrading to 0.45.0 or later: re-run the `claude` line.** Claude gained a
 > `PermissionRequest` hook on 2026-09-19 (DEC-098), and that is the hook that makes an approval
@@ -1784,6 +1807,9 @@ uv run --locked remote-agents install-agent-hooks --provider grok
 > **Upgrading to 0.93.0 or later: run the `claude` line again.** Its `PermissionRequest` entry gained
 > a longer limit, so that the hook can wait for your press. Until it is re-run, `doctor` calls it
 > `stale`, and the buttons stop working ten minutes after the question.
+
+> **Upgrading to 0.94.0 or later: run the `pi` line if you use Pi.** It is new. Until it is run, Pi's
+> rows read *activity not reported*.
 
 `--remove` takes any of them back out. For opencode that deletes the generated plugin file as
 well as its entry, and it deletes only a file carrying this project's own generated-file marker:
@@ -1943,10 +1969,12 @@ uv run --locked remote-agents install-agent-hooks --remove
 uv run --locked remote-agents install-agent-hooks --provider codex --remove
 uv run --locked remote-agents install-agent-hooks --provider opencode --remove
 uv run --locked remote-agents install-agent-hooks --provider grok --remove
+uv run --locked remote-agents install-agent-hooks --provider pi --remove
 ```
 
 Use the first command for Claude (the default provider), the second for Codex, the third for
-OpenCode, and the last for Grok Build; removal must name the same provider that installed the hooks. Each deletes only the
+OpenCode, the fourth for Grok Build, and the last for Pi; removal must name the same provider that installed the hooks. Pi's
+deletes its one generated file, only when it carries this project's marker, and leaves every other extension. Each of the others deletes only the
 groups — for OpenCode, the one `plugin` entry — its installer wrote, and
 restores that provider settings file to its pre-install content **byte for byte** — the file's own
 indentation, separators and trailing newline are recovered from its original bytes rather than
@@ -2101,11 +2129,11 @@ notifications are still delivered and the menu simply stays where it was.
 
 | Kind | Headline the owner sees | Source | Reported or inferred |
 |---|---|---|---|
-| `completed` | ✅ **Finished its work** | Claude's `Stop` hook | reported |
+| `completed` | ✅ **Finished its work** | Claude's `Stop` hook; Pi's `agent_settled` with the outcome `finished` | reported |
 | `limit_reached` | ⛽ **Hit a usage limit** | Claude's `StopFailure` hook, `error: rate_limit` | reported |
 | `output_limit` | 📏 **Hit its output ceiling** | Claude's `StopFailure` hook, `error: max_output_tokens` | reported |
 | `needs_answer` | ❓ **Waiting for an answer** | Claude's `PermissionRequest` hook (since 2026-09-19); `Notification` with `notification_type: agent_needs_input`; OpenCode 2's `permission.asked`/`form.created`; Grok's `Notification` with `notification_type: permission_prompt` (since 0.91.0), without the command | reported |
-| `interrupted` | ⏹ **Interrupted** | OpenCode 2's `session.execution.interrupted` (2026-12-16); Grok's `StopCancelled` (since 0.91.0), also after "No, reject" | reported |
+| `interrupted` | ⏹ **Interrupted** | OpenCode 2's `session.execution.interrupted` (2026-12-16); Grok's `StopCancelled` (since 0.91.0), also after "No, reject"; Pi's `agent_settled` with the outcome `interrupted` | reported |
 
 OpenCode reports its own kinds through the generated plugin: `completed` on OpenCode 2 carries
 bounded final words from `session.text.ended`, `needs_answer` carries the permission command or
@@ -2381,7 +2409,7 @@ Four facts that are easy to get wrong when a key appears not to work:
   console pane that owns the act.
 - **An agent that binds `F2` gets it behind the prefix.** OpenCode binds `F2` to
   `model_cycle_recent`, and Grok Build binds `F2` too. At either pane, press the tmux prefix
-  (usually `Ctrl-b`), then `F2`. Claude Code and Codex bind no function key.
+  (usually `Ctrl-b`), then `F2`. Claude Code, Codex and Pi bind no function key.
 - **`F2` is not forwarded to the pane you are in.** It always opens Settings in the projects
   pane and selects that pane. With an agent in the left slot it runs `console projects` first
   (F12's exchange), so the agent goes back to its own window. `,` and the palette in a
@@ -2851,8 +2879,8 @@ uv run --locked remote-agents tui
 ```
 
 1. Check the `Plan limits` pane before anything else: it shows one row per agent with a
-   limits reader — Claude, Codex, Grok and OpenCode — with the window columns aligned by
-   kind. Until their opt-in switches are on, Cursor's and OpenCode's rows read `Grok limits: off
+   limits reader — Claude, Codex, Grok and OpenCode; Pi publishes none and has no row — with the
+   window columns aligned by kind. Until their opt-in switches are on, Cursor's and OpenCode's rows read `Grok limits: off
    in Settings` and `OpenCode limits: off in Settings`; OpenCode's then reads `OpenCode limits:
    withheld, see Settings` while no measured sample qualifies its account shape. Enter on
    either row lists the switch's other values. Each row shows its gauges or says which silence it is, `no reading yet`,
@@ -3106,6 +3134,11 @@ Rolling the *code* back is the upgrade path run at the earlier tag, down to
 nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
+
+**Rolling back below 0.94.0: end the Pi sessions, delete their schedules and take Pi's reporting out
+first**, while the newer version is still installed: `remote-agents install-agent-hooks --provider pi
+--remove`. An older version does not know Pi: it cannot remove that file, and it refuses a
+`config.toml` that names `pi` under `mark_at` or `[permissions]`.
 
 **Rolling back below 0.93.0: re-run `remote-agents install-agent-hooks --provider claude`** with the
 older version afterwards. Claude's hook entry of 0.93.0 may run for a day; the older hook never needs

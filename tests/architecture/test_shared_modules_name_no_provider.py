@@ -41,7 +41,7 @@ import ast
 import pathlib
 
 _SOURCE = pathlib.Path(__file__).resolve().parents[2] / "src" / "remote_agents"
-_VERTICALS = ("claude", "codex", "opencode", "cursor")
+_VERTICALS = ("claude", "codex", "opencode", "cursor", "pi")
 
 #: Module, assigned name: the one place a list of provider names is the point. `HOOK_PROVIDERS`
 #: is the `--provider` choices, spelled in `agent_event.py` so the hook stays importable without
@@ -192,7 +192,7 @@ def test_no_shared_module_compares_or_lists_provider_names() -> None:
 def test_the_names_cover_every_hook_name_and_profile_id() -> None:
     """Grok's hook is `grok` and its profile `cursor-agent`; both spellings are names."""
     names = _provider_names()
-    assert {"claude", "codex", "opencode", "grok", "cursor-agent"} <= names
+    assert {"claude", "codex", "opencode", "grok", "cursor-agent", "pi"} <= names
 
 
 def test_the_allowed_tuple_is_still_there_to_allow() -> None:

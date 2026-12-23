@@ -18,6 +18,7 @@ from pathlib import Path
 
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.prompt_rules import takes_commands
 from remote_agents.ports.provider_descriptor import InterruptKey, ProviderDescriptor
 
 PAGE = Path(__file__).resolve().parents[2] / "docs" / "agent-parity.md"
@@ -56,7 +57,7 @@ def _interrupt(agent: ProviderDescriptor) -> str | None:
 
 
 def _commands(agent: ProviderDescriptor) -> str | None:
-    return "yes" if agent.composer is not None and agent.composer.command_menu else None
+    return "yes" if agent.composer is not None and takes_commands(agent.composer) else None
 
 
 def _notices(agent: ProviderDescriptor) -> str | None:
@@ -74,12 +75,16 @@ def _answers(agent: ProviderDescriptor) -> str | None:
 
 def _context(agent: ProviderDescriptor) -> str | None:
     if agent.context_screen is not None:
-        return "yes, off its header"
+        return "yes, off its screen"
     return "yes, from its own files" if agent.usage is not None else None
 
 
+#: Whose usage reader is a constant "not reported", with no source to switch on instead.
+_PUBLISH_NO_LIMITS = ("pi",)
+
+
 def _limits(agent: ProviderDescriptor) -> str | None:
-    if agent.usage is None:
+    if agent.usage is None or str(agent.profile_id) in _PUBLISH_NO_LIMITS:
         return None
     return "yes, always" if agent.limits_source is None else "yes, from the source set in Settings"
 
@@ -156,16 +161,20 @@ ROWS = (
     Row("The program in its pane is verified before keys", ("program",), _has("program")),
 )
 
-_ALL = ("claude", "codex", "opencode", "cursor-agent")
+_ALL = ("claude", "codex", "opencode", "cursor-agent", "pi")
+#: The agents with permission modes.
+_MODES = ("claude", "codex", "opencode", "cursor-agent")
+#: The agents whose command has only ever named one program.
+_ONE_PROGRAM = ("claude", "codex", "opencode", "pi")
 
 #: (row, agents) -> the decision or open backlog entry that explains the "no", and its reason.
 GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
-    ("Checked before a restart resumes it that its conversation still exists", _ALL[:3]): (
+    ("Checked before a restart resumes it that its conversation still exists", _ONE_PROGRAM): (
         "DEC-127",
         "The check exists because Grok took over the `cursor-agent` command, and an old id could "
         "belong to the program before it. No other agent's command changed hands.",
     ),
-    ("The program in its pane is verified before keys", _ALL[:3]): (
+    ("The program in its pane is verified before keys", _ONE_PROGRAM): (
         "DEC-177",
         "Only `cursor-agent` has named two different programs. The others are known by their own "
         "command.",
@@ -174,7 +183,7 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
         "BL-176",
         "OpenCode has no rule that lets something review a request for you.",
     ),
-    ('An "edits without asking" choice', _ALL): (
+    ('An "edits without asking" choice', _MODES): (
         "BL-177",
         "It would be a fifth choice, and the database holds four.",
     ),
@@ -206,6 +215,42 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     ("Reach it from its maker's own app", ("cursor-agent",)): (
         "BL-173",
         "Grok has a switch for it. Whether to offer it here is your decision.",
+    ),
+    **{
+        (title, ("pi",)): (
+            "DEC-193",
+            "Pi has no permission modes. A session runs with the access Pi gives.",
+        )
+        for title in (
+            "Choose its permissions at launch",
+            'The "Approve for me" choice',
+            'An "edits without asking" choice',
+            "Change its permission mode mid-session",
+        )
+    },
+    ("Answer its permission question from the bot", ("pi",)): (
+        "DEC-193",
+        "Pi asks for no permission.",
+    ),
+    ("See its account's limits", ("pi",)): (
+        "DEC-193",
+        "Pi publishes none. It runs on whichever provider you log in to.",
+    ),
+    ("A usage limit is read off its screen", ("pi",)): (
+        "BL-184",
+        "The words differ by provider, and none have been seen yet.",
+    ),
+    ("Roll a plan over to a fresh session", ("pi",)): (
+        "BL-183",
+        "staged-planning cannot write a handoff under Pi yet.",
+    ),
+    ("Roll over with a note", ("pi",)): (
+        "BL-183",
+        "Pi has not been measured writing a note, or going on from one.",
+    ),
+    ("Reach it from its maker's own app", ("pi",)): (
+        "DEC-193",
+        "Pi has no such app.",
     ),
 }
 

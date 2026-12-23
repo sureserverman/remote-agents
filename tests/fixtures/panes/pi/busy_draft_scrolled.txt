@@ -1,0 +1,24 @@
+ row 7
+ row 8
+ row 9
+
+
+ The stand-in model answered.
+
+
+ please take your time
+
+
+ word0 word1 word2 word3 word4 word5
+
+── ⠧ Working ──────────────────────────────── ↑ 3 more ─────────────────────────────────────────────
+row 3
+row 4
+row 5
+row 6
+row 7
+row 8
+row 9
+────────────────────────────────────────────────────────────────────────────────────────────────────
+~/project
+↑1.2k ↓80 1.0%/128k (auto)                                                            stand-in-model

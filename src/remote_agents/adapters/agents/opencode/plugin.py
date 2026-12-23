@@ -52,8 +52,9 @@ that trusts nothing it reads.
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
+
+from remote_agents.adapters.agents.hook_settings import embedded_command
 
 #: Both generations resolve the package directory to its index module.
 PLUGIN_RELATIVE_PATH = Path("remote-agents-activity/index.mjs")
@@ -404,9 +405,6 @@ def plugin_source(command: list[str]) -> str:
     return _SOURCE % {"command": json.dumps(command), "wait": _WAIT_MILLISECONDS}
 
 
-_COMMAND_LINE = re.compile(r"^const COMMAND = (\[.*\]);$", re.MULTILINE)
-
-
 def rendered_by_this_build(text: str) -> bool:
     """Whether `text` is exactly what this build renders around the command it embeds.
 
@@ -414,14 +412,5 @@ def rendered_by_this_build(text: str) -> bool:
     `plugin_source` of that same command: any other difference means another build wrote it,
     and its host needs `install-agent-hooks` again. Text with no readable command is not ours.
     """
-    found = _COMMAND_LINE.search(text)
-    if found is None:
-        return False
-    try:
-        command = json.loads(found.group(1))
-    except (ValueError, RecursionError):
-        # RecursionError: a deeply nested array, which `json.loads` does not report as ValueError.
-        return False
-    if not isinstance(command, list) or not all(isinstance(part, str) for part in command):
-        return False
-    return plugin_source(command) == text
+    command = embedded_command(text)
+    return command is not None and plugin_source(command) == text

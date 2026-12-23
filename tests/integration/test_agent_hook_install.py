@@ -33,8 +33,10 @@ from remote_agents.adapters.agents.hook_settings import (
     HookInstallError,
     _without_our_groups,
 )
+from remote_agents.adapters.agents.pi.extension import EXTENSION_MARKER, extension_source
 from remote_agents.adapters.agents.registry import (
     agent_event_command,
+    default_settings_path,
     install_agent_hooks,
     provider_descriptors,
     remove_agent_hooks,
@@ -592,6 +594,11 @@ _FINISHED_TURN = {
         "reason": "end_turn",
         "promptId": "p-1",
     },
+    "pi": {
+        "hook_event_name": "agent_settled",
+        "session_id": "conversation-1",
+        "reason": "finished",
+    },
 }
 #: What must have fired first for that turn to count: Grok's `Stop` is recorded only for the
 #: conversation its pane named at launch.
@@ -694,7 +701,7 @@ def _probe_the_hook(
         "loaded = 'remote_agents.bootstrap' in sys.modules\n"
         "verticals = sorted({name.split('.')[3] for name in sys.modules\n"
         "    if name.startswith('remote_agents.adapters.agents.') and name.count('.') >= 3\n"
-        "    and name.split('.')[3] in ('claude', 'codex', 'opencode', 'cursor')})\n"
+        "    and name.split('.')[3] in ('claude', 'codex', 'opencode', 'cursor', 'pi')})\n"
         "registry = 'remote_agents.adapters.agents.registry' in sys.modules\n"
         "print('loaded' if loaded else 'lean', len(sys.modules), registry,\n"
         "      ','.join(verticals) or '-')\n"
@@ -721,7 +728,6 @@ def test_the_hook_names_are_the_descriptors_hook_names() -> None:
 def test_each_hook_name_reaches_the_licence_its_descriptor_declares() -> None:
     """The hook's lookup and the descriptor are one value, not two copies that must agree."""
     for descriptor in provider_descriptors():
-        assert descriptor.hooks is not None
         assert hook_licence(descriptor.hooks) is descriptor.activity, descriptor.profile_id
 
 
@@ -1683,3 +1689,332 @@ def test_preparing_a_downgrade_waits_for_a_launch_or_binding_in_progress(tmp_pat
         os.close(handle)
     assert "Stop the service" in capsys.readouterr().err
     assert (bindings / held).exists()
+
+
+# --- Pi: one generated file in a folder that other extensions share ------------------------
+
+
+def _pi_home(home: Path) -> tuple[Path, Path]:
+    """Pi's own folder with another extension in it, and where ours goes."""
+    path = default_settings_path(home, provider="pi", environment={})
+    path.parent.mkdir(parents=True)
+    path.parent.chmod(0o755)
+    (path.parent / "theirs.js").write_text("export default () => {};\n", encoding="utf-8")
+    return path.parent, path
+
+
+def _files(root: Path) -> dict[str, tuple[int, bytes | None]]:
+    return {
+        str(item.relative_to(root)): (
+            stat.S_IMODE(item.lstat().st_mode),
+            item.read_bytes() if item.is_file() else None,
+        )
+        for item in root.rglob("*")
+    }
+
+
+def test_pi_gets_one_private_file_and_nothing_else(tmp_path: Path) -> None:
+    folder, path = _pi_home(tmp_path)
+    before = _files(tmp_path)
+
+    outcome = install_agent_hooks(path, provider="pi")
+
+    assert outcome.changed
+    assert path == tmp_path / ".pi" / "agent" / "extensions" / "remote-agents.js"
+    ours = str(path.relative_to(tmp_path))
+    source = extension_source(
+        [sys.executable, "-m", "remote_agents", "agent-event", "--provider", "pi"]
+    )
+    assert _files(tmp_path) == before | {ours: (0o600, source.encode())}
+    assert str(path) in outcome.summary
+
+
+def test_pi_s_file_names_the_spool_it_was_given(tmp_path: Path) -> None:
+    _, path = _pi_home(tmp_path)
+    spool = tmp_path / "spool"
+
+    install_agent_hooks(path, provider="pi", activity_directory=spool)
+
+    assert f'"--activity-dir", "{spool}"]' in path.read_text(encoding="utf-8")
+
+
+def test_a_host_where_pi_has_no_folder_yet_gets_private_ones(tmp_path: Path) -> None:
+    path = default_settings_path(tmp_path, provider="pi", environment={})
+
+    install_agent_hooks(path, provider="pi")
+
+    made = {name: mode for name, (mode, content) in _files(tmp_path).items() if content is None}
+    assert made == {".pi": 0o700, ".pi/agent": 0o700, ".pi/agent/extensions": 0o700}
+
+
+def test_a_second_install_for_pi_replaces_an_older_file_of_ours(tmp_path: Path) -> None:
+    _, path = _pi_home(tmp_path)
+    install_agent_hooks(path, provider="pi")
+    current = path.read_bytes()
+    assert not install_agent_hooks(path, provider="pi").changed
+
+    path.write_text(EXTENSION_MARKER + ", of an older release\n", encoding="utf-8")
+    assert install_agent_hooks(path, provider="pi").changed
+    assert path.read_bytes() == current
+
+    path.chmod(0o666)
+    assert install_agent_hooks(path, provider="pi").changed
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_removal_takes_pi_s_file_and_leaves_every_other_extension(tmp_path: Path) -> None:
+    folder, path = _pi_home(tmp_path)
+    before = _files(tmp_path)
+    install_agent_hooks(path, provider="pi")
+
+    assert remove_agent_hooks(path, provider="pi").changed
+    assert _files(tmp_path) == before
+    assert not remove_agent_hooks(path, provider="pi").changed, "a second removal is quiet"
+
+
+def test_a_file_under_our_name_that_is_not_ours_is_neither_replaced_nor_deleted(
+    tmp_path: Path,
+) -> None:
+    _, path = _pi_home(tmp_path)
+    path.write_text("// mine\nexport default () => {};\n", encoding="utf-8")
+    before = _files(tmp_path)
+
+    with pytest.raises(HookInstallError, match="not written by this project"):
+        install_agent_hooks(path, provider="pi")
+    outcome = remove_agent_hooks(path, provider="pi")
+
+    assert not outcome.changed
+    assert "not written by this project" in outcome.summary
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.parametrize("linked", ["the file", "extensions", "agent"])
+def test_a_symlink_where_pi_s_file_goes_is_refused(tmp_path: Path, linked: str) -> None:
+    folder, path = _pi_home(tmp_path)
+    install_agent_hooks(path, provider="pi")
+    link = {"the file": path, "extensions": folder, "agent": folder.parent}[linked]
+    link.rename(tmp_path / "elsewhere")
+    link.symlink_to(tmp_path / "elsewhere")
+    before = _files(tmp_path)
+
+    for act in (install_agent_hooks, remove_agent_hooks):
+        with pytest.raises(HookInstallError, match="symlink"):
+            act(path, provider="pi")
+
+    assert _files(tmp_path) == before
+
+
+def test_a_link_to_nothing_where_pi_s_file_goes_is_refused(tmp_path: Path) -> None:
+    _, path = _pi_home(tmp_path)
+    path.symlink_to(tmp_path / "nowhere")
+
+    with pytest.raises(HookInstallError, match="symlink"):
+        install_agent_hooks(path, provider="pi")
+
+    assert not (tmp_path / "nowhere").exists()
+
+
+def test_a_pipe_under_our_name_is_refused_and_not_waited_for(tmp_path: Path) -> None:
+    _, path = _pi_home(tmp_path)
+    os.mkfifo(path)
+
+    for act in (install_agent_hooks, remove_agent_hooks):
+        with pytest.raises(HookInstallError, match="regular"):
+            act(path, provider="pi")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
+@pytest.mark.parametrize("mode", [0o000, 0o500], ids=["unreadable", "read-only"])
+@pytest.mark.parametrize("which", ["extensions", "agent"])
+def test_a_pi_folder_that_cannot_be_used_is_refused_with_the_reason(
+    tmp_path: Path, which: str, mode: int
+) -> None:
+    folder, path = _pi_home(tmp_path)
+    install_agent_hooks(path, provider="pi")
+    if which == "agent":
+        folder.rename(tmp_path / "moved")
+    closed = folder if which == "extensions" else folder.parent
+    closed.chmod(mode)
+    nothing_to_remove = which == "agent" and mode == 0o500
+    try:
+        if nothing_to_remove:
+            assert not remove_agent_hooks(path, provider="pi").changed
+        for act in (
+            (install_agent_hooks,)
+            if nothing_to_remove
+            else (
+                install_agent_hooks,
+                remove_agent_hooks,
+            )
+        ):
+            with pytest.raises(HookInstallError) as refused:
+                act(path, provider="pi")
+            assert str(closed) in str(refused.value)
+            assert "ermission" in str(refused.value)
+    finally:
+        closed.chmod(0o700)
+
+
+def test_a_pi_folder_of_another_user_is_refused_with_the_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As `sudo pi` leaves it: root's, and perhaps still writable by this user."""
+    _, path = _pi_home(tmp_path)
+    before = _files(tmp_path)
+    monkeypatch.setattr(os, "geteuid", lambda: tmp_path.stat().st_uid + 1)
+
+    with pytest.raises(HookInstallError, match="belongs to another user"):
+        install_agent_hooks(path, provider="pi")
+
+    assert _files(tmp_path) == before
+
+
+def test_an_agent_folder_of_another_user_is_refused_though_extensions_is_ours(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whoever owns the folder above can put another `extensions` where ours is."""
+    folder, path = _pi_home(tmp_path)
+    before = _files(tmp_path)
+    real = Path.stat
+
+    def owned_by_root(self: Path, **options: bool) -> os.stat_result:
+        found = real(self, **options)
+        if self != folder.parent:
+            return found
+        fields = list(found)
+        fields[stat.ST_UID] = found.st_uid + 1
+        return os.stat_result(fields)
+
+    monkeypatch.setattr(Path, "stat", owned_by_root)
+    with pytest.raises(HookInstallError, match="belongs to another user") as refused:
+        install_agent_hooks(path, provider="pi")
+    monkeypatch.undo()
+
+    assert f"{folder.parent} belongs" in str(refused.value)
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.parametrize(
+    ("spelled", "folder"),
+    [("{home}/moved", "moved"), ("~/moved", "moved"), ("~", "."), ("~//moved", "moved")],
+)
+def test_pi_s_own_variable_moves_the_file(tmp_path: Path, spelled: str, folder: str) -> None:
+    moved = {"PI_CODING_AGENT_DIR": spelled.format(home=tmp_path)}
+
+    path = default_settings_path(tmp_path, provider="pi", environment=moved)
+
+    assert path == tmp_path / folder / "extensions" / "remote-agents.js"
+
+
+@pytest.mark.parametrize("spelled", ["moved", "./moved", "~other/moved", "file:///moved"])
+def test_a_folder_pi_would_look_for_elsewhere_is_refused(tmp_path: Path, spelled: str) -> None:
+    """Pi reads a relative one from the folder of each session, so no one file serves them."""
+    with pytest.raises(HookInstallError, match="PI_CODING_AGENT_DIR"):
+        default_settings_path(tmp_path, provider="pi", environment={"PI_CODING_AGENT_DIR": spelled})
+
+
+@pytest.mark.parametrize(("provider", "variable"), [("codex", "CODEX_HOME"), ("grok", "GROK_HOME")])
+def test_no_other_agent_s_variable_is_read_as_pi_reads_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: str, variable: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    path = default_settings_path(Path("/home/x"), provider=provider, environment={variable: "~/y"})
+
+    assert path.is_relative_to(tmp_path / "~" / "y")
+
+
+def _refused_while_closed(folder: Path, settings: Path, provider: str, named: Path) -> None:
+    """Both acts, with `folder` closed, name the file they may not look at and change nothing."""
+    mode = stat.S_IMODE(folder.stat().st_mode)
+    folder.chmod(0o000)
+    try:
+        for act in (install_agent_hooks, remove_agent_hooks):
+            with pytest.raises(HookInstallError) as refused:
+                act(settings, provider=provider)
+            assert str(refused.value) == f"cannot read {named}: Permission denied"
+    finally:
+        folder.chmod(mode)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
+@pytest.mark.parametrize("provider", ["claude", "codex", "opencode", "grok", "pi"])
+def test_a_closed_folder_is_refused_and_never_called_empty(tmp_path: Path, provider: str) -> None:
+    """On Python 3.12 this was a traceback; on 3.14 removal said there was nothing to remove."""
+    path = default_settings_path(tmp_path, provider=provider, environment={})
+    path.parent.mkdir(parents=True)
+    install_agent_hooks(path, provider=provider)
+    before = _files(tmp_path)
+
+    _refused_while_closed(path.parent, path, provider, path)
+
+    assert _files(tmp_path) == before
+    assert remove_agent_hooks(path, provider=provider).changed
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
+@pytest.mark.parametrize("provider", ["claude", "codex", "opencode"])
+def test_a_settings_file_linked_into_a_closed_folder_is_refused(
+    tmp_path: Path, provider: str
+) -> None:
+    """The link itself can be read, so only its target says the folder is closed."""
+    path = default_settings_path(tmp_path, provider=provider, environment={})
+    path.parent.mkdir(parents=True)
+    install_agent_hooks(path, provider=provider)
+    dotfiles = tmp_path / "dotfiles"
+    dotfiles.mkdir()
+    path.rename(dotfiles / path.name)
+    path.symlink_to(dotfiles / path.name)
+    before = _files(tmp_path)
+
+    _refused_while_closed(dotfiles, path, provider, path)
+
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
+@pytest.mark.parametrize("legacy", [False, True])
+def test_opencode_s_own_plugin_folder_closed_is_refused(tmp_path: Path, legacy: bool) -> None:
+    """Removal took the entry out, left the plugin and said it was done."""
+    from remote_agents.adapters.agents.opencode.plugin import (
+        LEGACY_PLUGIN_PATH,
+        PLUGIN_RELATIVE_PATH,
+    )
+
+    path = default_settings_path(tmp_path, provider="opencode", environment={})
+    path.parent.mkdir(parents=True)
+    install_agent_hooks(path, provider="opencode")
+    plugin = path.parent / (LEGACY_PLUGIN_PATH if legacy else PLUGIN_RELATIVE_PATH)
+    plugin.parent.mkdir(exist_ok=True)
+    before = _files(tmp_path)
+
+    _refused_while_closed(plugin.parent, path, "opencode", plugin)
+
+    assert _files(tmp_path) == before
+
+
+def test_the_subcommand_installs_and_removes_pi_s_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(tmp_path / "agent"))
+    path = tmp_path / "agent" / "extensions" / "remote-agents.js"
+
+    assert main(["install-agent-hooks", "--provider", "pi"]) == 0
+    assert path.is_file()
+    assert main(["install-agent-hooks", "--provider", "pi", "--remove"]) == 0
+    assert not path.exists()
+    assert capsys.readouterr().out.count(str(path)) == 2
+
+
+def test_a_folder_that_appears_while_pi_s_file_is_installed_is_used(tmp_path, monkeypatch) -> None:
+    """Another install, or Pi itself, can make it in between; the file is still written."""
+    path = tmp_path / ".pi" / "agent" / "extensions" / "remote-agents.js"
+    make = Path.mkdir
+
+    def made_twice(self, *args, **kwargs):
+        if self.is_relative_to(tmp_path) and not self.exists():
+            make(self, 0o700)
+        return make(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", made_twice)
+    install_agent_hooks(path, provider="pi", activity_directory=tmp_path / "activity")
+    assert path.read_text(encoding="utf-8").startswith(EXTENSION_MARKER)

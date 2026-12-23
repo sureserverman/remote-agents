@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import signal
 import stat
 import time
@@ -219,6 +220,23 @@ def test_an_ask_that_ended_elsewhere_ends_the_hook_in_silence(activity, hook, en
         assert ended(process) == b""
     assert process.returncode == 0
     assert _files(activity) == []
+
+
+def test_a_hang_up_is_asked_for_because_macos_tells_of_nothing_else(monkeypatch) -> None:
+    """Linux reports a closed pipe unasked. macOS 26.6 did not, measured on 2026-12-23."""
+
+    class OnlyWhatWasAsked:
+        def __init__(self) -> None:
+            self.asked = 0
+
+        def register(self, _descriptor, events) -> None:
+            self.asked = events
+
+        def poll(self, _timeout):
+            return [(1, select.POLLHUP)] if self.asked & select.POLLHUP else []
+
+    monkeypatch.setattr(ask_hook.select, "poll", OnlyWhatWasAsked)
+    assert ask_hook._reader_gone()
 
 
 @pytest.mark.parametrize(

@@ -29,6 +29,7 @@ from remote_agents.adapters.tmux.composer import (
     owner_dialog,
     prompt_refusal,
     shell_line_refusal,
+    shows,
     stale_shell_line,
     transcript_above_box,
     turn_ended,
@@ -972,7 +973,11 @@ class TmuxTerminal:
             elif self._has_readiness_evidence(session_id, profile, capture):
                 if profile.trust_settle_seconds <= 0.0:
                     return observation
-                if ready is None:
+                # Without a marker, as on a resume, a live pane that is still blank proves only
+                # that the program was started: a busy host leaves it so for longer than the
+                # settle, and the question then came after it (Pi, 2026-12-23).
+                undrawn = profile.readiness_marker is None and not capture.strip()
+                if ready is None or (undrawn and now < deadline):
                     ready = observation
                     settle_deadline = now + profile.trust_settle_seconds
             await asyncio.sleep(0.01)
@@ -1421,6 +1426,9 @@ class TmuxTerminal:
         (Claude, before its first output). Claude fires no hook for it, so its marker is ended
         here, once the screen has stayed ended. A screen not shown over keeps it, with a new
         start: a message queued in Claude starts at once under the same marker.
+
+        A key that ended a wait of the agent's own (`InterruptKey.waits`) is not watched: the
+        marker is left to the agent's hook, and the answer is that nothing confirmed it.
         """
         observation = await self.inspect(session_id)
         if observation is None:
@@ -1434,10 +1442,11 @@ class TmuxTerminal:
         if not isinstance(interrupt, InterruptKey):
             return InterruptOutcome.UNAVAILABLE
         refusal: InterruptOutcome | None = None
-        drawn, drafted = 0, ""
+        drawn, drafted, waiting = 0, "", False
 
         def running(capture: str) -> bool:
-            nonlocal refusal, drawn, drafted
+            nonlocal refusal, drawn, drafted, waiting
+            waiting = shows(interrupt.waits, capture, descriptor)
             drawn = _count(interrupt.cut_off, capture)
             drafted = composer_draft(capture, descriptor) or ""
             refusal = self._interrupt_refusal(
@@ -1456,6 +1465,8 @@ class TmuxTerminal:
             return InterruptOutcome.NOT_RUNNING
         if refusal is not None:
             return refusal
+        if waiting:
+            return InterruptOutcome.UNAVAILABLE
 
         async def look() -> tuple[int, bool, str]:
             """The cut-off lines drawn, whether the screen shows the turn over, and the prompt it
@@ -1527,6 +1538,8 @@ class TmuxTerminal:
             # Only a marker still young reads BUSY here: a turn over before its hook said so, or
             # one not drawn yet. Which of them cannot be told.
             return InterruptOutcome.UNKNOWN
+        if shows(interrupt.closes, capture, descriptor):
+            return InterruptOutcome.ASKING
         if not interrupt.keeps_draft and composer_draft(capture, descriptor):
             return InterruptOutcome.HOLDS_TEXT
         return None

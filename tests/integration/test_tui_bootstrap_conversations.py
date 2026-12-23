@@ -317,6 +317,8 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         "usage",
         # What one session's pane asks the owner now: both surfaces word its row by it.
         "waiting_reason",
+        # Whether an agent's turns go unreported here (Pi, Stage 3): both surfaces' rows say so.
+        "activity_unreported",
         # One session's git summary (BL-117), shared for `usage`'s reason: a fact about a
         # session, the same whichever surface asks, and both render it -- the bot as a detail
         # fact and a row mark, the terminal as a detail row and a row mark.

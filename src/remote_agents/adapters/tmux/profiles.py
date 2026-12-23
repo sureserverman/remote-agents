@@ -39,6 +39,9 @@ _RESUME_ARGUMENTS = {
     # resume `GrokConversations.holds` confirmed, or by a session its catalogue listed.
     "cursor-agent": ("--resume",),
     "opencode": ("--session",),
+    # From the folder the conversation was held in: from another one Pi asks whether to fork it,
+    # and an id with no file ends it at once (`docs/acceptance-pi-events.md`, 0.85.1).
+    "pi": ("--session",),
 }
 
 
@@ -86,6 +89,10 @@ _READINESS_MARKERS = {
     # dots — or a change of the prompt that follows — costs nothing.
     "opencode": "Ask anything",
     "cursor-agent": "Grok Build",
+    # The context figure on the last row, `0.0%/128k`, drawn with the prompt box. Not the version
+    # line, which `quietStartup` hides, and not `0.0%/`, which only a fresh session shows
+    # (`docs/acceptance-pi-screens.md`, 0.85.1).
+    "pi": "%/",
 }
 #: The fixed variables a profile's launch adds for the program it declares are the vertical's
 #: (`VerifiedProgram.environment`), read from the declared program table.
@@ -129,8 +136,8 @@ _PRE_TRUST_SCREENS = {
 #: repos (2026-10-09), and 13 of them returned ready over a pane that then drew the dialog.
 #: 0.75 s is the owner's ruling, about 1.6x the worst gap measured, and was re-measured
 #: against the same drill (`docs/acceptance-2026-10-09-codex-trust-settle.md`). **Launches
-#: only:** a resume has no readiness marker, so its window opens at the first live pane rather
-#: than at a banner, and no resume was measured.
+#: only:** a resume has no readiness marker, so its window opens at the first thing its pane
+#: draws rather than at a banner, and no resume was measured.
 #:
 #: `claude` is 0.0 because ten launches produced **no dialog at all** on this host, which makes
 #: its gap *undefined* rather than zero. The number is a floor chosen in the absence of the
@@ -143,12 +150,17 @@ _PRE_TRUST_SCREENS = {
 #: 2026-12-08, times about 1.6, Codex's rule): it costs a launch a third of a second, and a
 #: window too short would record a launch RUNNING over a question.
 #:
+#: `pi` asks before it draws its ready sign, 0.23 s after the launch (six launches, 0.85.1,
+#: 2026-12-23), so a launch has no gap. A resume has no ready sign and opens its window at the
+#: first thing drawn, which is the question itself. 0.23 s times about 1.6, Codex's rule.
+#:
 #: `opencode` is absent rather than zero, because an unmeasured agent and an agent measured at
 #: zero are different things and the `.get` default is where the first belongs.
 _TRUST_SETTLE_SECONDS = {
     "claude": 0.0,
     "codex": 0.75,
     "cursor-agent": 0.35,
+    "pi": 0.4,
 }
 
 #: What each agent draws only after its shared daemon has answered, for an agent whose daemon a

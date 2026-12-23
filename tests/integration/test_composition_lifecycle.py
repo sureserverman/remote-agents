@@ -6,6 +6,7 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from agent_set import AGENT_IDS
 from owner_channels import bot_boundary, channels_over, served
 
 
@@ -126,6 +127,52 @@ def test_the_service_composition_wires_the_limit_stop_watch(tmp_path, monkeypatc
     # Without its history the limit-screen watch seeds a stop printed during a restart, and that
     # stop is never resumed (2026-10-17).
     assert composition.limit_screen_watcher._history is not None
+
+
+def test_a_message_is_queued_only_for_an_agent_whose_hooks_would_release_it(
+    tmp_path, monkeypatch
+) -> None:
+    from remote_agents.adapters.agents.registry import default_settings_path, install_agent_hooks
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+    from remote_agents.bootstrap import _private_boundary
+    from remote_agents.config import AppConfig, load_secrets
+    from remote_agents.domain.models import ProfileId
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.setenv("REMOTE_AGENTS_TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_USER_ID", "7")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_CHAT_ID", "11")
+    monkeypatch.delenv("PI_CODING_AGENT_DIR", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    home = tmp_path / "home"
+    paths = ProductionPaths.for_home(home)
+    paths.ensure_directories()
+    (home / "dev").mkdir()
+    (home / ".claude").mkdir()
+    config = AppConfig(home / "dev", home / "registry.yaml", paths.database_path, 40, 10, 30)
+    connection = open_database(paths.database_path, migrations=MIGRATIONS)
+    try:
+        composition = _private_boundary(
+            config, connection, paths, load_secrets(), ui_connection=_ui(paths)
+        )
+    finally:
+        connection.close()
+    relay, unreported = composition.prompt_relay, composition.backend.activity_unreported
+    pi, claude = ProfileId("pi"), ProfileId("claude")
+
+    assert [relay._queues_for(agent) for agent in (pi, claude)] == [False, False]
+    assert [unreported(agent) for agent in (pi, claude)] == [True, False], "only Pi's row says so"
+
+    for agent in (pi, claude):
+        install_agent_hooks(
+            default_settings_path(home, provider=str(agent)),
+            provider=str(agent),
+            activity_directory=paths.activity_directory,
+        )
+    assert [relay._queues_for(agent) for agent in (pi, claude)] == [True, True]
+    assert not unreported(pi)
+    assert [relay._busy_outside_a_turn(agent) for agent in (pi, claude)] == [True, False]
 
 
 def test_the_service_composition_runs_the_binding_pass_and_tells_the_owner(
@@ -437,12 +484,7 @@ def test_compose_backend_builds_one_backend_from_the_real_helpers(
             "must carry it -- a None here would render 'unavailable' on a host that has it"
         )
         assert "existing" in {project.name for project in backend.catalogue}
-        assert {str(profile.profile_id) for profile in backend.profiles} == {
-            "claude",
-            "codex",
-            "cursor-agent",
-            "opencode",
-        }
+        assert {str(profile.profile_id) for profile in backend.profiles} == set(AGENT_IDS)
         presets = backend.permission_presets
         by_name = {str(profile): profile for profile in presets.profiles}
         assert {str(p) for p in presets.profiles if presets.changes_live(p)} == {"codex"}
@@ -487,8 +529,9 @@ async def test_compose_backend_wires_each_agent_s_own_interrupt(composed_home, t
     ).sessions
 
     wired = {str(profile): how for profile, how in sessions._interrupts.items()}
-    assert set(wired) == {"claude", "codex", "cursor-agent"}, "OpenCode's goes to its server"
-    assert wired["claude"] is wired["cursor-agent"] is sessions._terminal, "a key, on its pane"
+    assert set(wired) == {"claude", "codex", "cursor-agent", "pi"}, "OpenCode's goes to its server"
+    for keyed in ("claude", "cursor-agent", "pi"):
+        assert wired[keyed] is sessions._terminal, "a key, on its pane"
     codex = wired["codex"]
     assert isinstance(codex, CodexTurnInterrupt)
 
@@ -1860,12 +1903,7 @@ def test_the_bot_composition_wires_the_screen_check_pass(tmp_path: Path, monkeyp
 
     checks = composition.screen_check_pass
     assert isinstance(checks, ScreenCheckPass)
-    assert {str(d.profile_id) for d in checks._descriptors} == {
-        "claude",
-        "codex",
-        "opencode",
-        "cursor-agent",
-    }
+    assert {str(d.profile_id) for d in checks._descriptors} == set(AGENT_IDS)
     assert isinstance(checks._checker, TmuxScreenChecker)
     assert checks._checker._root == paths.state_directory / "screen-checks"
     assert isinstance(checks._ledger, JsonScreenCheckLedger)

@@ -112,6 +112,9 @@ import typing
 #: `2026-12-21-project-first-and-parity-sub-07-bot-answers-plan.md` (Task 2.1), which grew the
 #: capability half: `ask_answers` reads and answers an agent's permission asks from outside its
 #: pane. A real `None`: OpenCode's `runtime` control does it.
+#: It moved 29 -> 30 on 2026-12-23 by the plan `2026-12-23-pi-and-antigravity-sub-01-pi-plan.md`
+#: (Stage 3 gate), which grew the flags: `marks_unreported` says whether a row tells the owner that
+#: none of our hooks are in the agent's settings. Pi's does, and no other agent's yet.
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
@@ -140,7 +143,7 @@ _CAPABILITY_FIELDS = (
     "program",
 )
 _RESERVATION_FIELDS = ("reserved_keys",)
-_FLAG_FIELDS = ("note_rollover",)
+_FLAG_FIELDS = ("note_rollover", "marks_unreported")
 
 
 def _descriptor_fields() -> tuple[str, ...]:

@@ -1,0 +1,11 @@
+{
+  "event": {
+    "type": "session_shutdown",
+    "reason": "quit"
+  },
+  "context": {
+    "session_id": "01a2a33e-d7bb-7711-a131-d776959ec59c",
+    "mode": "tui",
+    "idle": true
+  }
+}

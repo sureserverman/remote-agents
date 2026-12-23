@@ -335,11 +335,14 @@ def session_state_line(
     *,
     mark_at: int | None = None,
     waiting: bool = False,
+    unreported: bool = False,
 ) -> str:
     """A row's monospace second line, `state · age[ · gauge][ · note]`, with the git token after
     it when the whole fits `UNIFORM_ROW_WIDTH`. The identity has a line of its own above, so
     the token can never push it out; at the narrow width the token goes first, whole."""
-    _first, second = session_lines(record, context, rollover, mark_at=mark_at, waiting=waiting)
+    _first, second = session_lines(
+        record, context, rollover, mark_at=mark_at, waiting=waiting, unreported=unreported
+    )
     return with_token(second, token, UNIFORM_ROW_WIDTH)
 
 
@@ -508,11 +511,18 @@ class SessionScreens(ScreenActions):
                 read = gits.get(str(record.session_id))
                 mark_at = self.backend.mark_at.get(str(record.profile_id))
                 asks = str(record.session_id) in waiting
+                unreported = self.backend.activity_unreported
                 parts = session_row_parts(
                     record, context, rolled, read and read.summary, mark_at=mark_at
                 )
                 second = session_state_line(
-                    record, context, rolled, parts.git, mark_at=mark_at, waiting=asks
+                    record,
+                    context,
+                    rolled,
+                    parts.git,
+                    mark_at=mark_at,
+                    waiting=asks,
+                    unreported=unreported is not None and unreported(record.profile_id),
                 )
                 # The sequence sits *outside* the bold, so the eye lands on the name and
                 # finds the number beside it, and the state line is monospace so the gauges

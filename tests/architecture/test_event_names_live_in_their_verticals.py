@@ -173,10 +173,10 @@ def test_the_rule_sees_a_name_put_back_into_the_drain() -> None:
     assert offenders_in('_STOP = "Stop"\nif event == _STOP:\n    pass\n', names, "x")
 
 
-def test_the_four_verticals_are_the_only_exempt_packages() -> None:
+def test_the_verticals_are_the_only_exempt_packages() -> None:
     names = {package.name for package in _vertical_packages()}
 
-    assert names == {"claude", "codex", "cursor", "opencode"}
+    assert names == {"claude", "codex", "cursor", "opencode", "pi"}
     assert any(path.name == "activity_spool.py" for path in _shared_files())
 
 

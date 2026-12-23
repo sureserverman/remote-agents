@@ -46,6 +46,13 @@ class InterruptKey:
     cut_off: str
     """The line the agent draws under a turn this key ended, as a pattern over the plain screen.
     Without it, the turn is over by the agent's own hook, or by the prompt back in the box."""
+    waits: tuple[str, ...] = ()
+    """The busy screens on which the key ends a wait of the agent's own, as patterns like
+    `ComposerScreen.busy`. How the turn ended was settled before the wait, so what the agent
+    reports next confirms nothing: the key is sent there, and never said to have interrupted."""
+    closes: tuple[str, ...] = ()
+    """The busy screens on which the key closes something the owner opened and leaves the turn
+    running, as patterns like `ComposerScreen.busy`. No key is sent there."""
 
 
 class TurnInterrupt(Protocol):

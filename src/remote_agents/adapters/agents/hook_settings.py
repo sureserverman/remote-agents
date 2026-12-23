@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import stat
 import tempfile
@@ -77,6 +78,19 @@ class _PluginEntry:
 
 
 @dataclass(frozen=True, slots=True)
+class _OwnedFile:
+    """The third settings shape: a generated file alone, in a folder whose files the agent loads.
+
+    Nothing names the file, so there is no entry to write or to take out. The folder is the
+    agent's and holds other extensions: its mode and its other files are left as they are.
+    `render` and `marker` are what `_PluginEntry`'s are.
+    """
+
+    marker: str
+    render: Callable[[list[str]], str]
+
+
+@dataclass(frozen=True, slots=True)
 class _HookProvider:
     name: str
     configuration_relative_path: Path
@@ -98,8 +112,16 @@ class _HookProvider:
     machinery names no provider (the instances live with the installer).
     """
 
+    owned_file: _OwnedFile | None = None
+    """The one-file shape, or `None` for a provider with a settings file."""
+
     root_variable: str | None = None
-    """An environment override for the first component of the settings path."""
+    """An environment override for the first `root_parts` components of the settings path."""
+
+    root_parts: int = 1
+
+    read_root: Callable[[str, Path], Path] | None = None
+    """How the agent reads that variable, given the home, where it is not a plain path."""
 
     dedicated_file: bool = False
     """This installer owns the file name inside a provider hook directory."""
@@ -1121,6 +1143,104 @@ def _open_our_directory(directory: Path) -> bool:
             "alone and nothing was written"
         ) from error
     return loose
+
+
+_COMMAND_LINE = re.compile(r"^const COMMAND = (\[.*\]);$", re.MULTILINE)
+
+
+def embedded_command(text: str) -> list[str] | None:
+    """The spool command a generated file was rendered around, or None when it holds none."""
+    found = _COMMAND_LINE.search(text)
+    if found is None:
+        return None
+    try:
+        command = json.loads(found.group(1))
+    except (ValueError, RecursionError):
+        # RecursionError: a deeply nested array, which `json.loads` does not report as ValueError.
+        return None
+    if not isinstance(command, list) or not all(isinstance(part, str) for part in command):
+        return None
+    return command
+
+
+def _refuse_a_path_we_may_not_look_at(path: Path) -> None:
+    """Refuse a file behind a folder this user may not search, a link's target included.
+
+    Asked before anything else looks. `Path.exists` and its kin raise there on Python 3.12
+    and answer False on 3.14, so a closed folder was a traceback on one and "nothing is
+    installed" on the other.
+    """
+    try:
+        path.stat()
+    except PermissionError as error:
+        raise HookInstallError(f"cannot read {path}: {error.strerror}") from error
+    except OSError:
+        return
+
+
+def _refuse_a_folder_we_cannot_use(folder: Path) -> bool:
+    """Whether the folder is there, refusing one that is not this user's to write in."""
+    try:
+        found = folder.stat()
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise HookInstallError(f"cannot read {folder}: {error.strerror}") from error
+    if not stat.S_ISDIR(found.st_mode):
+        raise HookInstallError(f"{folder} is not a folder; nothing was written")
+    _refuse_another_users(folder, found)
+    if not os.access(folder, os.R_OK | os.W_OK | os.X_OK):
+        raise HookInstallError(f"permission to read and write {folder} is missing")
+    return True
+
+
+def _refuse_another_users(folder: Path, found: os.stat_result) -> None:
+    if found.st_uid != os.geteuid():
+        raise HookInstallError(f"{folder} belongs to another user; nothing was written")
+
+
+def _write_owned_file(path: Path, source: str, marker: str) -> bool:
+    """Put the file in place owner-only, and report whether anything changed."""
+    missing = []
+    for folder in (path.parent, *path.parent.parents):
+        if _refuse_a_folder_we_cannot_use(folder):
+            break
+        missing.append(folder)
+    if not missing:
+        # Whoever owns the folder above can put another folder where this one is.
+        above = path.parent.parent
+        _refuse_another_users(above, above.stat())
+    _refuse_a_plugin_file_we_did_not_write(path, marker)
+    content = source.encode("utf-8")
+    try:
+        if path.exists() and path.read_bytes() == content:
+            loose = stat.S_IMODE(path.stat().st_mode) != 0o600
+            path.chmod(0o600)
+            return loose
+        for folder in reversed(missing):
+            folder.mkdir(mode=0o700, exist_ok=True)
+    except OSError as error:
+        raise HookInstallError(f"cannot install into {path.parent}: {error}") from error
+    _write_atomically(path, content, 0o600, follow_symlink=False)
+    return True
+
+
+def _remove_owned_file(path: Path, marker: str) -> bool:
+    """Delete the file, and only one that says this project generated it."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise HookInstallError(f"cannot read {path.parent}: {error}") from error
+    expected = marker.encode("utf-8")
+    if _head(path, len(expected)) != expected:
+        return False
+    try:
+        path.unlink()
+    except OSError as error:
+        raise HookInstallError(f"cannot delete {path}: {error}") from error
+    return True
 
 
 def _head(path: Path, size: int) -> bytes:

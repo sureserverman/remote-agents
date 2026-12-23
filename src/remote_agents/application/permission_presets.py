@@ -134,6 +134,23 @@ class PermissionSettings:
         said += [self._limits[profile_id]] if profile_id in self._limits else []
         return " ".join(said) or None
 
+    @property
+    def unoffered(self) -> dict[ProfileId, str]:
+        """Each named agent that takes no preset, and what both surfaces say of it."""
+        return {
+            profile_id: f"{name} has no permissions to choose here. "
+            f"It {self._as_it_is(profile_id)}."
+            for profile_id, name in self._names.items()
+            if profile_id not in self.profiles
+        }
+
+    def unoffered_line(self, profile_id: ProfileId) -> str:
+        """The row the terminal draws for such an agent, where the others show their default."""
+        return f"{self.title(profile_id)} · none, it {self._as_it_is(profile_id)}"
+
+    def _as_it_is(self, profile_id: ProfileId) -> str:
+        return f"runs with the access {self._name(profile_id)} gives"
+
     def _lacking(self, profile_id: ProfileId) -> tuple[str, ...]:
         supported = self.profiles.get(profile_id, ())
         return tuple(c.label for c in PERMISSION_CHOICES if c.value not in supported)

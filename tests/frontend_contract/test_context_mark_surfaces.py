@@ -21,6 +21,7 @@ from textual.widgets import OptionList
 
 from remote_agents.adapters.agents.cursor.grok_context import header_context
 from remote_agents.adapters.agents.opencode.usage import ModelWindows, OpenCodeUsageReader
+from remote_agents.adapters.agents.pi.context import footer_context
 from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.domain.models import (
     ProfileId,
@@ -178,13 +179,17 @@ def _grok_reading(figures: str, minutes: int = 0) -> AgentUsage:
 async def test_a_published_window_draws_the_same_percentage_on_both_surfaces(
     tmp_path: Path, profile: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """OpenCode's and Grok's figures come from their own readers, asked as the service asks."""
+    """Each figure but Claude's and Codex's comes from the agent's own reader."""
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     reading: Reading = 830_000
     if profile == "opencode":
         reading = _opencode_reading(tmp_path, 830_000, {FLASH: 1_000_000})
     if profile == "cursor-agent":
         reading = _grok_reading("830k / 1M")
+    if profile == "pi":
+        context = footer_context(f"{'─' * 50}\n\n{'─' * 50}\n~/project\n83.0%/1.0M (auto)\n")
+        assert context is not None
+        reading = AgentUsage(context=context)
     record = _record(profile=profile)
 
     row = (await _tui(record, reading, {profile: 80})).splitlines()[0]

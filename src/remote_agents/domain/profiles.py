@@ -87,6 +87,7 @@ _EXPECTED_LAUNCHES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...] | None
     "codex": ("codex", ("codex",), None),
     "opencode": ("opencode", ("opencode",), None),
     "cursor-agent": ("cursor-agent", ("cursor-agent",), None),
+    "pi": ("pi", ("pi",), None),
 }
 _GRACEFUL_KEYS = {
     "claude": ("/exit", "Enter"),
@@ -96,6 +97,10 @@ _GRACEFUL_KEYS = {
     # terminal sends it from a verified idle composer or into a running turn, never onto a draft or
     # a question (`ComposerScreen.exit_confirm`, `exit_ends_turn`).
     "cursor-agent": ("C-d", "C-d"),
+    # `Ctrl+D` ends Pi from an empty box alone, and `Ctrl+C` empties it first. Sent together they
+    # ended it from an empty box, a draft, a menu, a picker and a running turn
+    # (`docs/acceptance-pi-screens.md`, 0.85.1).
+    "pi": ("C-c", "C-d"),
 }
 
 
@@ -161,9 +166,9 @@ class ProfileCompatibility:
 
 
 def closed_profiles() -> tuple[ProfileDefinition, ...]:
-    """Return all and only the four reviewed profiles in stable UI order.
+    """Return all and only the reviewed profiles in stable UI order.
 
-    Four since 0.41.0. `claude-remote` was the fifth, and it was `claude --remote-control
+    `claude-remote` was one of them until 0.41.0, and it was `claude --remote-control
     {managed_name}` -- one launch flag modelled as an agent of its own, which put the choice in
     every picker on both surfaces and made it a property of whichever session the owner started.
     It is `ProfileDefinition.remote_control_argv` on `claude` now, chosen once per launch from

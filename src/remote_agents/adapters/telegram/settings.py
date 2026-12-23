@@ -693,7 +693,8 @@ class SettingsScreens(ScreenActions):
         return self._group(lines, rows)
 
     async def _permission_agents(self, notice: str = "") -> RenderedMessage:
-        """One row for each agent that takes presets, with the default it starts with."""
+        """One row for each agent that takes presets, with the default it starts with, and a line
+        for each that takes none."""
         settings = self.backend.permission_presets
         if settings is None:
             return self._message("Launch permissions are unavailable.")
@@ -712,6 +713,7 @@ class SettingsScreens(ScreenActions):
             rows.append(
                 (Button(label, self._callback("settings.permissions.pick", str(profile_id))),)
             )
+        lines += map(escape, settings.unoffered.values())
         return self._group(lines, rows)
 
     async def _permission_question(self, flow: str, entity_id: str) -> RenderedMessage:

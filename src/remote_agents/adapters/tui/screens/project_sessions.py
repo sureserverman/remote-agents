@@ -3,7 +3,7 @@
 Which rows there are, their order and their words are `application/project_sessions.py`'s, the
 same for the phone. This screen draws them, says where the cursor rests, and reads.
 
-**It reads from a worker, not from `populate`.** Asking four agents takes as long as the slowest
+**It reads from a worker, not from `populate`.** Asking every agent takes as long as the slowest
 one, up to its limit. Awaited in `populate` or `on_reveal`, that would hold the pane the owner
 came from, and Escape with it. So the rows that need no read are drawn at once, and the rest
 arrives under them. `_read_number` drops an answer that a later read has replaced.

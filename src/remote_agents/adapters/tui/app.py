@@ -2879,6 +2879,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         surface's cached context reading and rollover mark (DEC-091). One place, so a screen
         cannot draw the row with one of them and another screen without it."""
         read = self._git_reads.get(str(record.session_id))
+        unreported = self._services.backend.activity_unreported
         return session_row_parts(
             record,
             self.context_window_for(record.session_id),
@@ -2886,6 +2887,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             None if read is None else read.summary,
             mark_at=self._services.backend.mark_at.get(str(record.profile_id)),
             waiting=str(record.session_id) in self._waiting,
+            unreported=unreported is not None and unreported(record.profile_id),
         )
 
     def agent_said_for(self, session_id: object) -> str | None:

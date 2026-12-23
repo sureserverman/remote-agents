@@ -18,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from agent_set import AGENT_IDS
 
 from remote_agents.adapters.agents.registry import (
     default_settings_path,
@@ -102,15 +103,11 @@ def _arrange(tmp_path, monkeypatch, supervisor, *, liveness_exit_zero: bool) -> 
     monkeypatch.setattr("remote_agents.composition.backend.build_catalogue", lambda *_a, **_k: ())
     monkeypatch.setattr(
         "remote_agents.bootstrap.probe_profiles",
-        lambda *_a, **_k: tuple(
-            _compatibility(name) for name in ("claude", "codex", "opencode", "cursor-agent")
-        ),
+        lambda *_a, **_k: tuple(_compatibility(name) for name in AGENT_IDS),
     )
     monkeypatch.setattr(
         "remote_agents.composition.tui.probe_profiles",
-        lambda *_a, **_k: tuple(
-            _compatibility(name) for name in ("claude", "codex", "opencode", "cursor-agent")
-        ),
+        lambda *_a, **_k: tuple(_compatibility(name) for name in AGENT_IDS),
     )
     return invoked
 
@@ -660,7 +657,7 @@ def test_doctor_prints_a_hooks_line_for_every_agent_beside_the_verdict(
     _arrange(tmp_path, monkeypatch, _SYSTEMD, liveness_exit_zero=True)
     assert main(["doctor", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
-    assert set(report["hooks"]) == {"claude", "codex", "cursor-agent", "opencode"}
+    assert set(report["hooks"]) == {"claude", "codex", "cursor-agent", "opencode", "pi"}
     assert report["hooks"]["codex"].startswith("missing (run remote-agents install-agent-hooks")
     assert report["healthy"] is True and "hooks" not in report["components"]
 

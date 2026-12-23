@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from agent_set import AGENT_IDS
 
 from remote_agents.adapters.tmux.profiles import build_launch_profile, probe_profiles
 from remote_agents.application.session_folders import SessionFolders
@@ -19,23 +20,21 @@ from remote_agents.domain.profiles import (
 def test_closed_profile_catalogue_has_only_the_approved_fixed_launches() -> None:
     profiles = closed_profiles()
 
-    assert tuple(str(profile.profile_id) for profile in profiles) == (
-        "claude",
-        "codex",
-        "opencode",
-        "cursor-agent",
-    )
+    assert tuple(str(profile.profile_id) for profile in profiles) == AGENT_IDS
+    assert AGENT_IDS == ("claude", "codex", "opencode", "cursor-agent", "pi")
     assert {profile.launch_argv for profile in profiles} == {
         ("claude",),
         ("codex",),
         ("opencode",),
         ("cursor-agent",),
+        ("pi",),
     }
     assert {str(profile.profile_id): profile.graceful_keys for profile in profiles} == {
         "claude": ("/exit", "Enter"),
         "codex": ("/exit", "Enter", "Enter"),
         "opencode": ("C-c",),
         "cursor-agent": ("C-d", "C-d"),
+        "pi": ("C-c", "C-d"),
     }
     # The second curated argv, and which agents have one at all. `None` is the assertion
     # that earns its place: a variant invented for an agent whose remote control nobody
@@ -45,6 +44,7 @@ def test_closed_profile_catalogue_has_only_the_approved_fixed_launches() -> None
         "codex": None,
         "opencode": None,
         "cursor-agent": None,
+        "pi": None,
     }
 
 
@@ -68,12 +68,7 @@ def test_profile_schema_rejects_non_curated_executables_and_dangerous_flags(
 
 def test_one_unavailable_profile_does_not_disable_other_version_probes() -> None:
     profiles = closed_profiles()
-    paths = {
-        "claude": Path("/tools/claude"),
-        "codex": Path("/tools/codex"),
-        "opencode": Path("/tools/opencode"),
-        "cursor-agent": Path("/tools/cursor-agent"),
-    }
+    paths = {name: Path("/tools") / name for name in AGENT_IDS if name != "pi"}
 
     results = probe_profiles(
         profiles,
@@ -86,6 +81,7 @@ def test_one_unavailable_profile_does_not_disable_other_version_probes() -> None
     assert by_id["codex"].version == "codex 1.2.3"
     assert by_id["opencode"].available is True
     assert by_id["cursor-agent"].available is True
+    assert by_id["pi"].available is False and by_id["pi"].reason == "executable_missing"
 
 
 def test_a_remote_control_launch_substitutes_only_the_generated_managed_name() -> None:
@@ -116,6 +112,7 @@ def test_a_remote_control_launch_substitutes_only_the_generated_managed_name() -
         ("codex", ()),
         ("cursor-agent", ()),
         ("opencode", ()),
+        ("pi", ()),
     ),
 )
 def test_no_dialog_wording_is_a_readiness_blocker(
@@ -267,7 +264,7 @@ def test_a_claude_launch_carries_the_remote_control_flag_only_when_it_is_asked_f
     assert plain.argv == ("/tools/claude",)
 
 
-@pytest.mark.parametrize("profile_id", ("codex", "opencode", "cursor-agent"))
+@pytest.mark.parametrize("profile_id", ("codex", "opencode", "cursor-agent", "pi"))
 def test_a_profile_with_no_curated_variant_ignores_the_remote_control_flag(
     profile_id: str,
 ) -> None:
@@ -312,6 +309,9 @@ CURRENT_DIALOG_CAPTURES = {
     "claude": frozenset({"panes/claude/dialog_trust.txt"}),
     "codex": frozenset({"trust_dialogs/codex.txt"}),
     "cursor-agent": frozenset({"grok_migration/trust_100.txt", "grok_migration/trust_50.txt"}),
+    "pi": frozenset(
+        {"trust_dialogs/pi.txt", "panes/pi/dialog_trust.txt", "panes/pi/dialog_trust_50.txt"}
+    ),
 }
 
 

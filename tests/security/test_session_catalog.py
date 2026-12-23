@@ -11,7 +11,7 @@ def test_session_catalogue_adapters_keep_provider_ids_out_of_selection_metadata(
         (
             root / "src" / "remote_agents" / "adapters" / "agents" / provider / "sessions.py"
         ).read_text(encoding="utf-8")
-        for provider in ("claude", "codex")
+        for provider in ("claude", "codex", "pi")
     )
 
     assert ".read_text(" not in sources
