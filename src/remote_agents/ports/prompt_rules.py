@@ -45,6 +45,13 @@ def text_refusal(text: str) -> PromptReason | None:
     return None
 
 
+def takes_commands(composer: ComposerScreen) -> bool:
+    """Whether what `Enter` would run can be told from the screen once a `/` command is pasted."""
+    if composer.pasted_command_opens_no_menu:
+        return composer.menu_absent is not None
+    return composer.command_menu is not None
+
+
 def pre_paste_refusal(text: str, composer: ComposerScreen | None) -> PromptReason | None:
     """Why `text` may not be typed into an agent drawing `composer`, or None when it may.
 
@@ -58,6 +65,6 @@ def pre_paste_refusal(text: str, composer: ComposerScreen | None) -> PromptReaso
         return refusal
     if composer is None:
         return PromptReason.NO_COMPOSER
-    if prompt_text(text).startswith("/") and composer.command_menu is None:
+    if prompt_text(text).startswith("/") and not takes_commands(composer):
         return PromptReason.MENU
     return None

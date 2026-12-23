@@ -215,7 +215,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "remote_control": (UNSUPPORTED, "no remote control of its own; the registry declares None"),
         "activity": (UNSUPPORTED, "built in Task 3.3"),
         "trust_dialog": (UNSUPPORTED, "built in Task 2.4"),
-        "composer": (UNSUPPORTED, "built in Task 2.3"),
+        "composer": (SUPPORTED, "idle/busy/dialog patterns measured on 0.85.1, 2026-12-23"),
         "limit_screen": (UNSUPPORTED, "its limit screen differs by provider and none was seen"),
         "context_screen": (UNSUPPORTED, "built in Task 3.5"),
         "adopt_template": (UNSUPPORTED, "no handoff writer runs under Pi"),

@@ -17,6 +17,7 @@ from typing import Literal
 
 from remote_agents.adapters.tmux.trust import classify_trust_capture
 from remote_agents.domain.trust import TrustState
+from remote_agents.ports.prompt_rules import takes_commands
 from remote_agents.ports.provider_descriptor import (
     ComposerScreen,
     HookIdentity,
@@ -546,8 +547,10 @@ def enter_refusal(capture: str, descriptor: ProviderDescriptor, text: str) -> Pr
     ):
         return PromptReason.DRAFT_NOT_SEEN
     if text.startswith("/"):
-        if declared.command_menu is None:
+        if not takes_commands(declared):
             return PromptReason.MENU
+        if declared.pasted_command_opens_no_menu:
+            return None if _no_menu(capture, declared) else PromptReason.MENU
         # Fails closed: a menu the pattern cannot read is not a menu that agreed with the text.
         menu = re.search(declared.command_menu, screen, re.MULTILINE)
         if menu is not None:
@@ -566,6 +569,11 @@ def _no_menu_for_arguments(capture: str, declared: ComposerScreen, text: str) ->
     as typed then, which is what the menu rule protects. A bare command is not covered -- its
     menu is drawn, so one not read did not agree -- and neither is a screen with a menu-like row
     (`  /`) directly above the composer, which may be a menu this cannot read."""
-    if declared.menu_absent is None or len(text.split()) < 2:
+    return len(text.split()) >= 2 and _no_menu(capture, declared)
+
+
+def _no_menu(capture: str, declared: ComposerScreen) -> bool:
+    """Whether the agent's `menu_absent` pattern shows the screen menu-free."""
+    if declared.menu_absent is None:
         return False
     return re.search(declared.menu_absent, unstyled(_beside_panel(capture, declared))) is not None

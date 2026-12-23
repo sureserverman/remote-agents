@@ -22,6 +22,7 @@ _CAPTURES = {
     "claude": "panes/claude/{}.txt",
     "codex": "panes/codex/{}.txt",
     "opencode": "panes/opencode/{}.txt",
+    "pi": "panes/pi/{}.txt",
     "cursor-agent": "grok_migration/signed_in_{}_100.txt",
 }
 

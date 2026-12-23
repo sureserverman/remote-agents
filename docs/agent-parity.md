@@ -15,8 +15,8 @@ reasons are below the table.
 | An "edits without asking" choice | **no** (BL-177) | **no** (BL-177) | **no** (BL-177) | **no** (BL-177) | **no** (BL-177) |
 | Change its permission mode mid-session | **no** (BL-174) | yes, through its daemon | **no** (BL-174) | **no** (BL-174) | **no** (DEC-061) |
 | Set its model and effort | **no** (BL-175) | **no** (BL-175) | **no** (BL-175) | **no** (BL-175) | **no** (BL-175) |
-| Send it a message | yes | yes | yes | yes | **no** (DEC-061) |
-| Send it a `/` command | yes | yes | **no** (DEC-176) | yes | **no** (DEC-061) |
+| Send it a message | yes | yes | yes | yes | yes |
+| Send it a `/` command | yes | yes | **no** (DEC-176) | yes | yes |
 | Interrupt a running turn, session kept | yes, with `Escape` in its pane | yes, through its daemon | yes, through its server | yes, with `C-c` in its pane | **no** (DEC-061) |
 | Told when it finishes or asks | yes, from its hooks | yes, from its hooks and its pane's title | yes, from its hooks | yes, from its hooks | **no** (DEC-061) |
 | Answer its permission question from the bot | yes | yes | yes | yes | **no** (DEC-061) |
@@ -41,9 +41,7 @@ reasons are below the table.
 - **Change its permission mode mid-session** (Claude, OpenCode, Grok): Not built yet. Claude and Grok change theirs with a key that steps through the modes, so the mode has to be read first. BL-174.
 - **Change its permission mode mid-session** (Pi): Not wired for Pi yet, and declared absent until it is. DEC-061.
 - **Set its model and effort** (every agent): Each agent starts on its own setting. BL-175.
-- **Send it a message** (Pi): Not wired for Pi yet, and declared absent until it is. DEC-061.
 - **Send it a `/` command** (OpenCode): Its command menu cannot be read well enough to know what `Enter` would run. DEC-176.
-- **Send it a `/` command** (Pi): Not wired for Pi yet, and declared absent until it is. DEC-061.
 - **Interrupt a running turn, session kept** (Pi): Not wired for Pi yet, and declared absent until it is. DEC-061.
 - **Told when it finishes or asks** (Pi): Not wired for Pi yet, and declared absent until it is. DEC-061.
 - **Answer its permission question from the bot** (Pi): Not wired for Pi yet, and declared absent until it is. DEC-061.

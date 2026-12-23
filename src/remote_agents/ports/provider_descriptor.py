@@ -236,6 +236,10 @@ class ComposerScreen:
     submits the draft as typed. A `/` command with arguments is submitted when no
     `command_menu` matches and this does; None keeps every `/` command behind a readable
     menu."""
+    pasted_command_opens_no_menu: bool = False
+    """A pasted `/` command, bare or with arguments, opens no menu and `Enter` runs exactly it
+    (Pi). It is submitted only where `menu_absent` matches, which such an agent has to declare:
+    a menu that is there after all counts as one that disagrees. `command_menu` is not read."""
     draft_line: str = r"^\s*"
     """What is stripped from each draft line before the lines are compared: its margin
     (OpenCode draws its composer inside a `┃` box), and any hint the agent draws on the composer

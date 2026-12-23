@@ -18,6 +18,7 @@ from pathlib import Path
 
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.prompt_rules import takes_commands
 from remote_agents.ports.provider_descriptor import InterruptKey, ProviderDescriptor
 
 PAGE = Path(__file__).resolve().parents[2] / "docs" / "agent-parity.md"
@@ -56,7 +57,7 @@ def _interrupt(agent: ProviderDescriptor) -> str | None:
 
 
 def _commands(agent: ProviderDescriptor) -> str | None:
-    return "yes" if agent.composer is not None and agent.composer.command_menu else None
+    return "yes" if agent.composer is not None and takes_commands(agent.composer) else None
 
 
 def _notices(agent: ProviderDescriptor) -> str | None:
@@ -165,8 +166,6 @@ _PI_NOT_YET = (
     "Choose its permissions at launch",
     'The "Approve for me" choice',
     "Change its permission mode mid-session",
-    "Send it a message",
-    "Send it a `/` command",
     "Interrupt a running turn, session kept",
     "Told when it finishes or asks",
     "Answer its permission question from the bot",

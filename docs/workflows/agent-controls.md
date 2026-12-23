@@ -71,13 +71,14 @@ still required before these become canonical.
 
 - **Entry:** A message that starts with `/`, sent to a session from the bot; a schedule's message.
 - **Preconditions:** The session is RUNNING and idle, its input is empty, and its agent declares a
-  command menu that can be read (Claude, Codex, Grok). OpenCode declares none and refuses before
-  anything is typed.
+  command menu that can be read (Claude, Codex, Grok), or that a pasted command opens none (Pi).
+  OpenCode declares neither and refuses before anything is typed.
 - **Steps:**
   1. The text is pasted into the agent's input, whole.
   2. The screen is read. `Enter` is pressed only when the menu's marked entry is exactly the command
      that was typed, or when a command with arguments has closed the menu. Codex opens a second menu
      for some arguments; its marked value has to be the one typed.
+     In Pi it is pressed only when no menu is drawn.
   3. Otherwise nothing is run, and the answer says that the text is waiting in the session's input.
 - **Postconditions:** The command ran as typed, or it did not run.
 - **Side effects:** A command that opens a panel, such as Codex's `/status`, runs and is answered "not
