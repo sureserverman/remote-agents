@@ -15,6 +15,7 @@ import pytest
 from pi_extension import SECRET, run_extension, saved
 
 from remote_agents.adapters.agents.pi.extension import extension_source
+from remote_agents.adapters.agents.pi.hooks import HOOK_LICENCE
 
 pytestmark = pytest.mark.requires_node
 
@@ -98,6 +99,10 @@ def _beyond_the_licence(reports: list[dict]) -> list[str]:
         for report in reports
         for field in report.keys() - _LICENSED.get(report["hook_event_name"], set())
     ]
+
+
+def test_the_events_checked_here_are_the_licensed_ones() -> None:
+    assert set(_LICENSED) == set(HOOK_LICENCE.events)
 
 
 def test_it_sends_the_licensed_fields_and_nobody_elses_words(tmp_path: Path) -> None:

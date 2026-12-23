@@ -49,18 +49,31 @@ PROVIDER = _HookProvider(
     owned_file=_OwnedFile(marker=EXTENSION_MARKER, render=extension_source),
 )
 
+#: Pi settles once a turn is over for good. Each try ends with an `agent_end` of its own, which
+#: Pi may follow with another, so that one is not licensed: its outcome comes with the settling.
+#: A turn that failed ends and is news of nothing, as it is for the other agents.
+#:
+#: Both conversation events name one Pi can open again. A new one has no file until its first
+#: answer, so its start is not reported, and until then the earlier one stays recorded.
 HOOK_LICENCE = HookLicence(
     events=MappingProxyType(
         {
             "session_start": EventLicence(means_nothing=True),
             "agent_start": EventLicence(turn=TurnEdge.STARTS),
             "agent_settled": EventLicence(
-                kinds_by_reason=MappingProxyType({"finished": ActivityKind.COMPLETED}),
+                kinds_by_reason=MappingProxyType(
+                    {
+                        "finished": ActivityKind.COMPLETED,
+                        "interrupted": ActivityKind.INTERRUPTED,
+                    }
+                ),
                 discriminating_fields=("reason",),
+                detail_fields=("detail",),
                 turn=TurnEdge.ENDS,
             ),
         }
     ),
     source=ActivitySource.HOOK_EXCLUSIVE,
-    reports=frozenset({ActivityKind.COMPLETED}),
+    conversation_events=("session_start", "agent_settled"),
+    reports=frozenset({ActivityKind.COMPLETED, ActivityKind.INTERRUPTED}),
 )
