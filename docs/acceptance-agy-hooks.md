@@ -1,0 +1,118 @@
+# Antigravity's hooks, measured (2026-12-23)
+
+Antigravity CLI 1.6.3 on Linux with `--no-server`, on the owner's login, in throwaway folders. A
+recorder wrote down each event with its payload, time and environment. The payloads are in
+`tests/provider_contract/fixtures/agy/`, with paths and ids replaced. The vendor's page is
+[Hooks](https://antigravity.google/docs/hooks.md); where the program did something else, this
+record says so.
+
+## File and format
+
+`hooks.json` maps a name of our choosing to its events:
+
+```json
+{"remote-agents": {
+  "Stop": [{"type": "command", "command": "...", "timeout": 5}],
+  "PreToolUse": [{"matcher": "", "hooks": [{"type": "command", "command": "...", "timeout": 5}]}]
+}}
+```
+
+`PreToolUse` and `PostToolUse` wrap their handlers in a `matcher`; the other four do not. `/hooks`
+lists the six events with a count each. The payload comes on standard input. A handler that prints
+nothing decides nothing: the tool call goes on to Antigravity's own permission check.
+
+**The file is read again at each turn.** One written after a session had answered was used by that
+session's next message, and one deleted before the first message was not used. So installing needs
+no restart.
+
+## Session start
+
+`SessionStart` does not fire when `agy` opens. It fires with the **first message of a new
+conversation**, and again with the first message after `/clear`, with a new `conversationId`.
+
+**It does not fire on `--conversation`.** The first event of a resumed session is `PreInvocation`
+(`pre_invocation_resumed.json`). Every event carries `conversationId`, so the conversation is
+learned from `PreInvocation`, not from `SessionStart` alone.
+
+## Turn start and end
+
+| The turn | The events |
+|---|---|
+| A plain answer | `PreInvocation` 0, `PostInvocation` 0, `Stop` |
+| One tool call | `PreInvocation` 0, `PreToolUse`, `PostToolUse`, `PostInvocation` 0, `PreInvocation` 1, `PostInvocation` 1, `Stop` |
+
+`invocationNum` counts from 0 in each turn. A finished turn's `terminationReason` is
+`NO_TOOL_CALL`, with `error` empty. No other reason was seen.
+
+A subagent sends the same events with its own `conversationId`. Its `rootConversationId` is the
+parent's; in a top-level conversation both are the same. **A subagent's `Stop` is not the turn's
+end**, and it says `fullyIdle: true` (`stop_subagent.json`).
+
+## Cancelled turn
+
+**Nothing is sent.** The vendor's page lists `USER_CANCELED` as a reason of `Stop`, but no `Stop`
+came after any of six cancels:
+
+| What was cancelled | With |
+|---|---|
+| An answer, twice | `Escape` |
+| An answer | `Ctrl+C` |
+| A running command | `Escape` |
+| A command card | its own `4. No, cancel` |
+| A long answer, two seconds in | `Escape` |
+
+`PostToolUse` and `PostInvocation` did not come either. So a cancelled turn is seen on the screen
+alone: `⎿  Interrupted · What should Antigravity CLI do instead?` directly above the box
+(`docs/acceptance-agy-screens.md` § Interrupt).
+
+## Background work
+
+A turn that ends while a command of its own still runs sends `Stop` with `fullyIdle: false`
+(`stop_background.json`). When the command ends, Antigravity wakes by itself: `PostToolUse`,
+`PreInvocation` 0, `PostInvocation` 0, and a `Stop` with `fullyIdle: true`.
+
+After a subagent the last `Stop` of the main conversation said `fullyIdle: false` too: it came
+0.4 s before the subagent's own, and no later one followed. So `fullyIdle: false` can be the last
+word of a session that is done.
+
+An interrupt leaves background commands running, by Antigravity's own log
+(`killBackgroundTasks=false`).
+
+## Tool calls
+
+`PreToolUse` fires 0.05 s **before** the permission card is drawn, and for a call that needs no
+answer as well. `PostToolUse` comes once the call has run.
+
+| Tool | `toolCall.name` | `toolCall.args` |
+|---|---|---|
+| A command | `run_command` | `CommandLine`, `WaitMsBeforeAsync`, `toolSummary` |
+| A new file | `write_file` | `Path`, `Content` |
+| A question of its own | `ask_question` | `questions`: each `question`, `options`, `is_multi_select` |
+| A subagent | `invoke_subagent` | `Subagents` |
+
+A command's `CommandLine` is whole. Nothing in the payload says whether a card will follow.
+
+## Environment
+
+`REMOTE_AGENTS_SESSION_ID`, set on the pane, reaches every handler under `--no-server`, a
+subagent's too. Antigravity adds `ANTIGRAVITY_CONVERSATION_ID`. A handler runs in the folder that
+holds its `hooks.json`, not in the project; the project is in `cwd` and `workspacePaths`.
+
+`lastUserInput` holds the owner's last message in every payload.
+
+## Timing
+
+Antigravity waits for a handler before it goes on.
+
+- A `PreInvocation` handler that slept past its `timeout` of 2 seconds was ended there, and the
+  model was asked then.
+- While a `Stop` handler ran for 3 seconds the screen still showed the spinner. The empty box came
+  0.03 s after the handler ended. So the report of a finished turn is written before the screen
+  reads idle.
+- A handler that exits with 3 stops nothing, on `SessionStart`, `PreInvocation` and `Stop`. The turn
+  went on, and the screen said nothing about it.
+
+## Global file
+
+`~/.gemini/config/hooks.json` is read, by a session in a folder with no hooks of its own. It did not
+exist before this task, was written for one turn, and is gone again.

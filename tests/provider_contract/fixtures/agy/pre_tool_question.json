@@ -1,0 +1,30 @@
+{
+  "artifactDirectoryPath": "/home/owner/.gemini/antigravity-cli/brain/00000004-0000-4000-8000-000000000004",
+  "conversationId": "00000004-0000-4000-8000-000000000004",
+  "cwd": "/home/owner/project",
+  "hookEventName": "PreToolUse",
+  "lastUserInput": "Use your ask_question tool to ask me whether I prefer tea or coffee",
+  "modelName": "gemini-helium-high",
+  "rootConversationId": "00000004-0000-4000-8000-000000000004",
+  "stepIdx": 2,
+  "toolCall": {
+    "args": {
+      "questions": [
+        {
+          "is_multi_select": false,
+          "options": [
+            "Tea",
+            "Coffee"
+          ],
+          "question": "Do you prefer tea or coffee?"
+        }
+      ]
+    },
+    "id": "call_1",
+    "name": "ask_question"
+  },
+  "transcriptPath": "/home/owner/.gemini/antigravity-cli/brain/00000004-0000-4000-8000-000000000004/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+    "/home/owner/project"
+  ]
+}
