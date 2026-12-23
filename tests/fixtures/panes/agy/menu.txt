@@ -1,0 +1,40 @@
+
+
+      ▄▀▀▄        Antigravity CLI 1.6.3
+     ▀▀▀▀▀▀       someonexx@example.com (Antigravity Starter Quota)
+    ▀▀▀▀▀▀▀▀      Gemini Helium (High)
+   ▄▀▀    ▀▀▄     /tmp/a-throwaway-folder/of-one-drill/for-agy/x/project
+  ▄▀▀      ▀▀▄
+
+⚠ Warning
+  ⎿  "Gemini 3.8 Flash (High)" is no longer available. Using "Gemini Helium (High)".
+
+
+ ┃ Introducing Gemini Helium
+ ┃ The next evolution of Gemini models for efficient, fast tasks.
+ ┃ esc to dismiss
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> /
+────────────────────────────────────────────────────────────────────────────────────────── ctx 0% ──
+> /add-dir                                 Add a directory to the workspace
+  /agents                                  Inspect subagents and list custom agents
+  /artifact                                View and review artifacts
+  /btw                                     Ask a side question without interrupting the current task
+  /changelog                               Show release notes and changes
+   ↓ 138 more
+
+  ↑/↓ Navigate · enter Select · tab Complete
+esc to cancel                                                                   Gemini Helium · high
+
+
+
+
+
+
+
+
+
+
+
+
+

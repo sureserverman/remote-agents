@@ -1,0 +1,153 @@
+# Antigravity's screens and keys, measured (2026-12-23)
+
+Antigravity CLI 1.6.3 (`agy`) on Linux, tmux 3.4 with no configuration file. Every `agy` ran in a
+throwaway folder, on a server opened with `scripts/dev/drill_tmux.sh`, in the owner's own home and
+on the owner's login: a throwaway home reaches no prompt (see Signed out). The owner's
+`settings.json` was put back afterwards (`tests/support/agy_drill.py`).
+
+Each state was captured at 100 and at 50 columns, on panes of 40 rows. The captures are in
+`tests/fixtures/panes/agy/`; a name ending in `_50` is the narrow one, and `_styled` keeps the
+colours. The account's address, the drill's folder and one skill's name were changed, each to
+another of the same length.
+
+## Launch arguments
+
+`agy --no-server --settings '{"usageIndicators":["context"]}'` opens a session whose turns run in
+the pane's own process and whose divider carries the context mark. Both work together, and with
+`--conversation <id>`. `--resume` and `-r` are other names for `--conversation`.
+
+- `--settings` saves nothing: after eight launches `settings.json` differed only by the trusted
+  folder.
+- A launch leaves an empty file in `crashes/`, a log in `log/`, and rows in
+  `conversation_summaries.db`, all under `~/.gemini/antigravity-cli/`. A conversation's own file
+  comes with its first message.
+- `--conversation` from another folder works too. The folder's own trust question comes first.
+- A conversation that is open in another `agy` opens all the same, under
+  `⚠ Conversation already open`.
+
+## Ready
+
+`? for shortcuts`, on the last row, under the empty box. It is drawn within 0.3 s of the trust
+answer, and never on the trust question or on a first-run screen. A resumed conversation has it too.
+
+- Notices may stand above the box: `⚠ Warning` for a model that is gone, `⚠ Sign-in update needed`,
+  and a news band of rows that begin with `┃` (`idle_banner.txt`). They change nothing below.
+
+## Idle
+
+Two full-width rules with one row between them that holds `>` alone. The lower rule ends in the
+context mark. The last row says `? for shortcuts` on the left and names the model on the right.
+
+- After `Ctrl+D` or `Ctrl+C` the left of the last row says `press ctrl+d again to exit` instead
+  (`exit_confirm.txt`). It was still there after 8 seconds.
+- The rules stay when a turn ends, and `? for shortcuts` comes back.
+
+## Draft
+
+The draft stands after `> `, and its further rows are indented by two. With any draft the left of
+the last row is empty.
+
+- It is wrapped at a word. The box grows with it: 15 lines were drawn whole (`draft_lines.txt`).
+- A long paste is folded: 60 lines to `[Pasted text #1 +60 lines]`, 3,000 characters to
+  `[Pasted text #2 3000 chars]` (`draft_folded.txt`). 15 lines were not.
+- `!` at the start is shell mode: the mark becomes `!`, and the last row says
+  `activated bash mode · esc to cancel` (`shell_mode.txt`).
+- `Ctrl+U` deletes one row of a draft. `Escape` and `Ctrl+C` leave a draft as it is.
+
+## Busy
+
+A row above the box begins with a braille spinner, and the last row says `esc to cancel`.
+
+| What runs | The spinner's words |
+|---|---|
+| The model answers | `⣟ Generating...` |
+| The model thinks | `⣷ <its own summary, cut with ...> 1s` |
+| A command runs | `⣟ Running command... 1s`, under `● Running (sleep 21)` |
+
+So only the spinner is fixed, not the words. A `└ Tip:` row may stand between it and the box.
+
+**Antigravity queues a message typed during a turn.** It is drawn as
+`▸ <text> (alt+m to send immediately)` between the spinner and the box, and the last row says
+`Press up to edit queued messages` in place of `esc to cancel` (`busy_queued.txt`).
+
+## Command menu
+
+A list **below** the box, five entries at a time, the chosen one marked `>`. Its own footer is
+`↑/↓ Navigate · enter Select · tab Complete`, and the last row says `esc to cancel`.
+
+- A pasted command opens it too: `/changelog` alone shows one entry. `/model` shows `/model` first
+  and other matches below (`menu_pasted.txt`), and the match is loose: `/agent` lists `/agents`
+  first and `/dispatching-parallel-agents` third.
+- With arguments there is no list (`menu_arguments.txt`), and `Enter` submits the draft.
+- An unknown command shows `No matches` (`menu_none.txt`).
+- `/changelog` and `?` open a page that takes the whole screen, with the box above it for `?`
+  (`dialog_changelog.txt`, `dialog_shortcuts.txt`). `Escape` closes both.
+
+## Trust question
+
+Asked before anything else in a folder that is not in `trustedWorkspaces`, on a screen of its own:
+
+`Do you trust the contents of this project?`
+
+| Row | Key | What it does |
+|---|---|---|
+| `Yes, I trust this folder` (marked `>` when it opens) | `Enter` | The prompt opens, and the folder is added to `trustedWorkspaces` |
+| `No, exit` | `Down`, `Enter` | `agy` ends with status 0, and nothing is written |
+
+At 50 columns the folder's path wraps or is cut, and both answers stand whole on their own rows.
+
+## Interrupt
+
+`Escape`, once.
+
+| When it was pressed | What happened |
+|---|---|
+| An answer is streaming | It ended. `⎿  Interrupted · What should Antigravity CLI do instead?` stands above the box. |
+| A command is running | The same, and the command's process ended with it. |
+| A turn is running, text in the box | The turn ended. The text stayed (`draft_after_interrupt.txt`). |
+| A turn is running, one message queued | The turn ended. The message went back into the box, unsent. |
+| A turn is running, the command list is open | **Only the list closed.** The turn went on. |
+| A permission card waits | The card closed and the turn ended. The command did not run. |
+| Nothing is running, text in the box or not | Nothing, but a news band above the box is dismissed. |
+
+`Ctrl+C` ends a turn too, and was not chosen: on an idle box it arms `press ctrl+c again to exit`,
+so a press that comes just after the turn's end begins to close the session.
+
+At 50 columns the line is cut: `⎿  Interrupted · What should Antigravity CLI do`.
+
+## Quit
+
+`Ctrl+D` twice. The first draws `press ctrl+d again to exit` on the last row.
+
+| From | `Ctrl+D`, `Ctrl+D` | `Ctrl+C`, `Ctrl+C` |
+|---|---|---|
+| An empty box | ends | ends |
+| A draft | nothing, the draft stays | ends |
+| A running turn | ends, the turn with it | interrupts, then arms; a third press ends |
+
+- `agy` ends with status 0 and prints `agy --conversation=<id>` when the conversation has a message.
+- Three `Ctrl+C` in a row end it from everywhere, but from an empty box the third can arrive while
+  it is closing, and the program is then killed by it.
+
+## Context mark
+
+The lower rule ends in ` ctx 0% ──` at the start and ` ctx 5% ──` after one short turn, the same at
+50 columns. It is there while a turn runs, over a draft and over the command list. It is not drawn
+on the trust question or while a permission card is up.
+
+## Function keys
+
+`F2` and `F4` do nothing over an empty box; they rename and delete an entry of a list.
+`F5` starts voice dictation; it was not pressed, because it records sound. The
+words are those of Antigravity's own `?` page and `keybindings.json`, which also bind `F6`, `F7` and
+`Shift+F6` to its live voice mode. No other function key is bound.
+
+## Signed out
+
+**The login is in the system keyring, not in the home folder.** In a throwaway home, and even
+under `env -i`, `agy` found the owner's login through the session bus and opened signed in. So an
+empty environment does not sign it out.
+
+With the bus out of reach (`DBUS_SESSION_BUS_ADDRESS` naming no socket) the first-run screens are a
+colour chooser and a page of terms, and then a Google sign-in page that waits for a code. No prompt
+is reached. The sign-in page is not kept as a fixture: it holds a one-time link.
