@@ -1,0 +1,40 @@
+
+ pi v0.85.1
+ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more
+ Press ctrl+o to show full startup help and loaded resources.
+
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.
+
+[Extensions]
+  probe.js
+
+
+ one one one one one one one one one one one one one one one one one one one one one one one one
+ one one one one one one one one one one one one one one one one one one one one one one one one
+ one one one one one one one one one one one one please take your time
+
+
+ word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 word12 word13 word14
+ word15 word16 word17 word18 word19 word20 word21 word22 word23 word24 word25 word26 word27 word28
+ word29 word30 word31 word32 word33 word34 word35 word36 word37 word38 word39 The stand-in model
+ answered.
+
+ Auto-compaction cancelled
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+~/project
+↑1.2k ↓80 1.0%/128k (auto)                                                            stand-in-model
+
+
+
+
+
+
+
+
+
+
+
+

@@ -6,8 +6,8 @@ model at 127.0.0.1 (`tests/support/pi_stand_in.py`), on a server opened with
 `scripts/dev/drill_tmux.sh`. No login was used and no quota was spent.
 
 Each state was captured at 100 and at 50 columns. The captures are in `tests/fixtures/panes/pi/`;
-a name ending in `_50` is the narrow one, and `_styled` keeps the colours. Only the account name in
-the signed-out captures' paths was changed, to another of the same length.
+a name ending in `_50` is the narrow one, and `_styled` keeps the colours. Only the account name and
+the drill's own folder in the paths were changed, each to another name of the same length.
 
 ## Ready
 
@@ -41,7 +41,7 @@ wrapped at a word.
 - A paste of more than ten lines, or of more than 1,000 characters, is folded: 15 lines to
   `[paste #1 +15 lines]`, 1,500 characters to `[paste #1 1500 chars]`. Ten lines and 1,000
   characters were not. The model gets the whole text.
-- The box shows at most three tenths of the pane's rows, by Pi's own rule: 7 rows were drawn on a
+- The box shows at most three tenths of the pane's rows and never fewer than five, by Pi's own rule: 7 rows were drawn on a
   pane of 24, 9 on one of 30, and all ten of the draft on one of 40. So a message well under the
   folding limit can be taller than its box, above all on a narrow pane.
 - A draft taller than the box shows its end, and **the upper rule itself** reads `─── ↑ 3 more ───`:
@@ -137,8 +137,8 @@ and the folder has one of these:
 | A command is running | It ended, the command with it: `Command aborted`, then `Error: This operation was aborted`. |
 | A turn is running, text in the box | The turn ended. The text stayed. |
 | A turn is running, two messages waiting | The turn ended. Both messages went back into the box, unsent (`draft_restored_by_interrupt.txt`). |
-| Pi waits to try the model again | It stopped: `Retry failed after 1 attempts: Retry cancelled`. |
-| Pi is compacting by itself | The compaction stopped. A message queued behind it was then sent. |
+| Pi waits to try the model again | It stopped: `Retry failed after 1 attempts: Retry cancelled`. **A message queued behind it was then sent**, and Pi was busy again. |
+| Pi is compacting by itself | The compaction stopped: `Auto-compaction cancelled`. The answer was complete before it. A message queued behind it was then sent. |
 | A shell command typed with `!` is running | It ended: `(cancelled)`. |
 | The command list is open | Only the list closed. |
 | Nothing is running, text in the box or not | Nothing, once. **Twice within half a second on an empty box opens `/tree`**; a second apart it does not. |

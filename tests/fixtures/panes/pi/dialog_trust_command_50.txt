@@ -16,7 +16,7 @@
 ──────────────────────────────────────────────────
 
  Project trust
- /tmp/claude-1000/s/538694225321/scratchpad/tmp0i
+ /tmp/a-throwaway-folder/of-one-drill/for-p/tmp0i
  gzh17n/p10/home/project
 
  Saved decision: none
@@ -24,7 +24,7 @@
 
  →   Trust
      Trust parent folder
- (/tmp/claude-1000/s/538694225321/scratchpad/tmp0
+ (/tmp/a-throwaway-folder/of-one-drill/for-p/tmp0
  igzh17n/p10/home)
      Do not trust
 

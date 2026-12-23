@@ -18,13 +18,13 @@
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 
  Project trust
- /tmp/claude-1000/s/538694225321/scratchpad/tmp0igzh17n/p1/home/project
+ /tmp/a-throwaway-folder/of-one-drill/for-p/tmp0igzh17n/p1/home/project
 
  Saved decision: none
  Current session: trusted
 
  →   Trust
-     Trust parent folder (/tmp/claude-1000/s/538694225321/scratchpad/tmp0igzh17n/p1/home)
+     Trust parent folder (/tmp/a-throwaway-folder/of-one-drill/for-p/tmp0igzh17n/p1/home)
      Do not trust
 
  ↑↓ navigate  enter save  escape/ctrl+c cancel

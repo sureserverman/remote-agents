@@ -54,19 +54,23 @@ A shell command typed with `!` and `/compact` start no turn.
 
 ## Interrupted turn
 
-After `Escape` the same three events come. The message does not always say that it was `Escape`:
+After `Escape` during an answer or a command the same three events come. The message does not always
+say that it was `Escape`:
 
 | What `Escape` ended | `stopReason` | `errorMessage` | `ctx.signal.aborted` |
 |---|---|---|---|
 | A streaming answer | `aborted` | `Operation aborted` | true |
 | A running command | **`error`** | `This operation was aborted` | true |
 | A wait to try the model again | `error` | the model's own error | false |
+| A compaction Pi started by itself | `stop`, the answer was complete | none | false |
 
 `ctx.signal` is there in the `agent_end` handler and gone in the `agent_settled` one. It was false
 at the end of every turn nobody interrupted.
 
-The third row is a turn that failed, and the owner stopped the further tries. Nothing in the events
-tells it from one that failed by itself.
+In the last two rows `agent_end` came **before** the `Escape`, and only `agent_settled` was still to
+come. The third row is a turn that failed, and the owner stopped the further tries. The fourth is a
+turn that finished. Nothing in these events tells either from one nobody touched. With a message
+queued, Pi goes on to it instead: `agent_start` comes again and no `agent_settled` before it.
 
 `agent_settled` does **not** say that a turn was interrupted: the plan's research expected an
 `aborted` field on it, and there is none.

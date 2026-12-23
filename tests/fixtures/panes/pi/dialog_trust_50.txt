@@ -1,7 +1,7 @@
 ──────────────────────────────────────────────────
 
  Trust project folder?
- /tmp/claude-1000/s/538694225321/scratchpad/tmp0i
+ /tmp/a-throwaway-folder/of-one-drill/for-p/tmp0i
  gzh17n/p18/home/project
 
  This allows pi to load .pi settings and
@@ -10,7 +10,7 @@
 
  → Trust
    Trust parent folder
- (/tmp/claude-1000/s/538694225321/scratchpad/tmp0
+ (/tmp/a-throwaway-folder/of-one-drill/for-p/tmp0
  igzh17n/p18/home)
    Trust (this session only)
    Do not trust
