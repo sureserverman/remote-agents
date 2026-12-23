@@ -83,9 +83,11 @@ def test_pi_reads_pass_under_a_folder_that_holds_skills(tmp_path) -> None:
         pytest.skip("BLOCKED: pi is not installed")
     (descriptor,) = [d for d in provider_descriptors() if str(d.profile_id) == "pi"]
     (tmp_path / ".agents" / "skills").mkdir(parents=True)
-    checker = TmuxScreenChecker(tmp_path / "checks", idle_seconds=10)
-    result = checker.check(descriptor, Path(executable), "0")
+    before = _owner()
+    result = TmuxScreenChecker(tmp_path / "checks").check(descriptor, Path(executable), "0")
+    assert _owner() == before, "the check changed the owner's sessions or a login file"
     assert result.outcome is ScreenCheckOutcome.PASS, result
+    assert not any((tmp_path / "checks").glob("run-*"))
 
 
 def test_pi_s_recipe_over_another_program_reads_fail(tmp_path) -> None:

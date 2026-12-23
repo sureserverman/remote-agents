@@ -1804,12 +1804,12 @@ while it works is refused, and there is no Interrupt.
 > it is re-run, `doctor` reports `grok_hook: unusable`, and a Grok that waits for your permission
 > sends no notice; finished turns are reported as before.
 
-> **Upgrading to 0.94.0 or later: run the `pi` line if you use Pi.** It is new. Until it is run, Pi's
-> rows read *activity not reported*.
-
 > **Upgrading to 0.93.0 or later: run the `claude` line again.** Its `PermissionRequest` entry gained
 > a longer limit, so that the hook can wait for your press. Until it is re-run, `doctor` calls it
 > `stale`, and the buttons stop working ten minutes after the question.
+
+> **Upgrading to 0.94.0 or later: run the `pi` line if you use Pi.** It is new. Until it is run, Pi's
+> rows read *activity not reported*.
 
 `--remove` takes any of them back out. For opencode that deletes the generated plugin file as
 well as its entry, and it deletes only a file carrying this project's own generated-file marker:
@@ -3138,7 +3138,7 @@ the keys named below first.
 **Rolling back below 0.94.0: end the Pi sessions, delete their schedules and take Pi's reporting out
 first**, while the newer version is still installed: `remote-agents install-agent-hooks --provider pi
 --remove`. An older version does not know Pi: it cannot remove that file, and it refuses a
-`config.toml` whose `mark_at` names `pi`.
+`config.toml` that names `pi` under `mark_at` or `[permissions]`.
 
 **Rolling back below 0.93.0: re-run `remote-agents install-agent-hooks --provider claude`** with the
 older version afterwards. Claude's hook entry of 0.93.0 may run for a day; the older hook never needs
