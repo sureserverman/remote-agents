@@ -2,7 +2,7 @@
 
 The row shares the stops' row and comes first, because an interrupt keeps the session. A
 press calls the use case once and answers with the shared outcome sentence; nothing is
-stopped, and no key is typed into the pane.
+stopped.
 """
 
 from __future__ import annotations
@@ -70,7 +70,7 @@ class _Sessions(SessionUseCaseDouble):
     async def working(self, _session_id):
         return self.working_value
 
-    async def turn_started_at(self, _session_id):
+    async def running_turn(self, _session_id):
         return TURN_STARTED if self.working_value is True else None
 
     async def interrupt(self, session_id, *, expected_started_at=None):

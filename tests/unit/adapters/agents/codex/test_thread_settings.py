@@ -359,6 +359,59 @@ async def test_a_socket_that_is_gone_is_named() -> None:
     assert raised.value.reason == "no Codex daemon"
 
 
+def _hook(key: str, status: str) -> dict[str, object]:
+    digest = "sha256:" + "a" * 64
+    return {"key": key, "trustStatus": status, "enabled": True, "currentHash": digest}
+
+
+@pytest.mark.parametrize(
+    ("statuses", "waiting"),
+    [(("untrusted", "modified", "trusted"), 2), (("trusted",), 0), ((), 0)],
+)
+async def test_the_hooks_a_session_would_ask_about_are_counted(statuses, waiting) -> None:
+    folder = Path("/workspace")
+    hooks = [_hook(f"h{at}", status) for at, status in enumerate(statuses)]
+
+    def answer(message):
+        if message.get("method") != "hooks/list":
+            return _cooperative(message)
+        entry = {"cwd": str(folder), "errors": [], "warnings": [], "hooks": hooks}
+        return ({"id": message["id"], "result": {"data": [entry]}},)
+
+    async with FakeDaemon(answer) as daemon:
+        client, _ = _client(daemon.path)
+        assert await client.hooks_waiting(folder) == waiting
+    assert daemon.received[-1]["params"] == {"cwds": [str(folder)]}
+
+
+async def test_a_daemon_that_does_not_say_which_hooks_wait_is_no_count() -> None:
+    def refuse(message):
+        if message.get("method") != "hooks/list":
+            return _cooperative(message)
+        return ({"id": message["id"], "error": {"code": -32600, "message": POISON}},)
+
+    def silent(message):
+        return () if message.get("method") == "hooks/list" else _cooperative(message)
+
+    for answer in (refuse, silent):
+        async with FakeDaemon(answer) as daemon:
+            client, _ = _client(daemon.path, timeout=0.3)
+            assert await client.hooks_waiting(Path("/workspace")) is None
+    none = CodexThreadPermissions(runner=FakeRunner(CommandResult(1, "", "")), timeout=1.0)
+    assert await none.hooks_waiting(Path("/workspace")) is None
+
+
+async def test_a_probe_the_caller_gave_up_on_leaves_no_child(tmp_path) -> None:
+    from remote_agents.adapters.agents.codex.remote_control import AsyncCommandRunner
+
+    pid = tmp_path / "pid"
+    script = f"echo $$ > {pid}; exec sleep 30"
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.5):
+            await AsyncCommandRunner().run(("sh", "-c", script), timeout=30)
+    assert not Path(f"/proc/{pid.read_text().strip()}").exists()
+
+
 def test_the_client_adds_no_dependency() -> None:
     pyproject = (Path(__file__).parents[5] / "pyproject.toml").read_text()
     for library in ("websocket", "aiohttp", "wsproto"):

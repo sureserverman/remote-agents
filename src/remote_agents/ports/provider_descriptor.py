@@ -34,9 +34,10 @@ from enum import Enum
 from pathlib import Path
 from re import Pattern
 from types import MappingProxyType
+from typing import Literal
 
 from remote_agents.domain.models import ProfileId
-from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.domain.profiles import LaunchPermissions, PermissionPreset
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
 from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
@@ -45,7 +46,9 @@ from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 from remote_agents.ports.screen_check import ScreenCheck
+from remote_agents.ports.server_permissions import ServerPermissions
 from remote_agents.ports.thread_permissions import ThreadPermissions
+from remote_agents.ports.turn_interrupt import InterruptKey, ResumedFrom, TurnInterrupt
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +110,10 @@ class HookReviewDialog:
     current_set: Callable[[Path, int], Awaitable[str | None]]
     highlighted: Callable[[str, int], bool]
     trust_row: int
+    title: str
+    """The question's own first line, for telling the owner what to look for."""
+    waiting: Callable[[Path], Awaitable[int | None]]
+    """How many hooks a session in this folder would ask the owner about; None when unknown."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,6 +177,9 @@ class ComposerScreen:
     placeholders: tuple[str, ...] = ()
     """Patterns a whole draft may fully match that mean the composer is empty (Codex's
     `Ask Codex to do anything`)."""
+    suggestion: Literal["dim", "italic"] = "dim"
+    """The style the agent draws a suggested next message in, inside its empty composer. A draft
+    that is wholly in it is the agent's own words, never typed ones."""
     busy: tuple[str, ...] = ()
     """Patterns (multiline) any of which, found on the screen, means a turn is running."""
     busy_title: tuple[str, ...] = ()
@@ -232,8 +242,8 @@ class ComposerScreen:
     decorations: tuple[str, ...] = ()
     """Patterns (one line each) for lines the agent draws only to decorate its layout -- a
     full-width rule, a block band -- removed from the screen before every pattern above is
-    matched except `menu_absent`, which reads the unstyled capture with its blank rows (no agent
-    declaring decorations declares a menu). Codex 0.174 added a rule above and below its
+    matched except `menu_absent`, which reads the unstyled capture with its blank rows and these
+    lines in place. Codex 0.174 added a rule above and below its
     composer and no pane of it was read until each pattern learned it (v0.76.3); a declared
     decoration is one the next update may add, move or drop without changing a reading. Only
     for an agent none of whose patterns name such a line: Claude's composer is found by the
@@ -725,6 +735,16 @@ class ProviderDescriptor:
     permission_presets: tuple[PermissionPreset, ...] | None = None
     """The closed launch policies this provider supports; None means unavailable."""
 
+    launch_permissions: LaunchPermissions | None = None
+    """How this agent takes a preset as a launch argument, or None when it takes none that way.
+
+    A provider that declares presets declares exactly one of this, `server_permissions` and
+    `thread_permissions`. The first two are said once, before the agent starts; the last can be
+    changed on a running session."""
+
+    server_permissions: ServerPermissions | None = None
+    """How a session's preset is set on its server before its pane opens, or None."""
+
     sessions: object | None = None
     """A factory over the live project-path mapping, and optionally each project's live
     worktree folders (`ProjectWorktreeFolders`, BL-116), returning the provider's
@@ -813,12 +833,18 @@ class ProviderDescriptor:
     thereby less capable — the two are different subjects, not two depths of one
     capability."""
 
+    turn_interrupt: InterruptKey | Callable[[Path, ResumedFrom], TurnInterrupt] | None = None
+    """How a running turn is ended without closing its session: the one key measured to do it, or
+    a factory over the service's activity directory and what a session resumed, for an agent told
+    over its own server. None
+    for an agent whose `runtime` control interrupts, and for one with no safe way."""
+
     thread_permissions: ThreadPermissions | None = None
     """Applies a permission preset to a running thread on the provider's shared server, or None
     when the provider takes no preset after launch.
 
     Codex's alone (2026-11-12, v0.70.0). A preset passed as a launch flag runs Codex's TUI off
-    its shared daemon and so without Remote Control, so presets are applied here instead, once
+    its shared daemon and so without Remote Control, so its presets are applied here instead, once
     the service knows the session's thread. Typed, because the port is a ports-layer protocol."""
 
     daemon: AgentDaemon | None = None
@@ -893,10 +919,16 @@ class ProviderDescriptor:
     handoff note and a fresh session is asked to read it (BL-119, DEC-122).
 
     A flag, not a capability: `False` is the declared answer, never DEC-061's absence, so it
-    admits no `None`, as `reserved_keys` admits none. Claude, Codex and Grok declare `True`;
-    a provider whose agent was never measured writing the note where asked declares `False`, and
-    neither surface offers the action on its sessions.
+    admits no `None`, as `reserved_keys` admits none. All four declare `True`; a provider whose
+    agent was never measured carrying on from a note declares `False`, and neither surface offers
+    the action on its sessions.
     """
+
+    @property
+    def interrupts(self) -> bool:
+        """Whether a running turn can be ended with its session kept, either way."""
+        controlled = self.runtime is not None and self.runtime.control is not None
+        return controlled or self.turn_interrupt is not None
 
 
 def capability_fields() -> tuple[str, ...]:

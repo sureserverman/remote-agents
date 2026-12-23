@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from types import MappingProxyType
 
 from remote_agents.domain.models import ProfileId
 
@@ -11,9 +13,10 @@ from remote_agents.domain.models import ProfileId
 class PermissionPreset(StrEnum):
     """A requested session policy, independent of later native permission changes.
 
-    No preset is ever a launch argument. Codex runs a TUI started with any config override on an
-    embedded app server, off the shared daemon, which costs the session Codex Remote Control
-    (`codex-rs/tui/src/daemon_startup.rs`, 0.167).
+    How it reaches the agent is the vertical's fact: a launch argument (`LaunchPermissions`), or a
+    call to the provider's shared server after launch. Codex takes the second way alone: it runs
+    a TUI started with any config override on an embedded app server, off the shared daemon, which
+    costs the session Codex Remote Control (`codex-rs/tui/src/daemon_startup.rs`, 0.167).
     """
 
     APPROVE_FOR_ME = "approve_for_me"
@@ -24,6 +27,45 @@ class PermissionPreset(StrEnum):
 
 class ProfileError(ValueError):
     """Raised when profile data is not one of the reviewed fixed definitions."""
+
+
+#: The one flag a preset may become, and the one value each preset may take. Reviewed data, like
+#: `_EXPECTED_LAUNCHES`: a vertical declares which of these it supports and can spell no other.
+_PERMISSION_FLAG = "--permission-mode"
+_PERMISSION_MODES: Mapping[PermissionPreset, str] = MappingProxyType(
+    {
+        PermissionPreset.ASK: "default",
+        PermissionPreset.APPROVE_FOR_ME: "auto",
+        PermissionPreset.FULL_ACCESS: "bypassPermissions",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class LaunchPermissions:
+    """The presets one agent takes as a launch argument, and the argument each becomes."""
+
+    modes: Mapping[PermissionPreset, str]
+
+    def __post_init__(self) -> None:
+        if not self.modes or any(
+            _PERMISSION_MODES.get(preset) != mode for preset, mode in self.modes.items()
+        ):
+            raise ProfileError("permission arguments must be curated exactly")
+        object.__setattr__(self, "modes", MappingProxyType(dict(self.modes)))
+
+    def arguments(self, preset: PermissionPreset | None) -> tuple[str, ...]:
+        """What a launch or resume adds for `preset`: nothing for the agent's own configuration.
+
+        A preset this agent does not take refuses the launch. Started without the argument, the
+        agent would run with whatever its own configuration allows, under the owner's choice.
+        """
+        if preset is None or preset is PermissionPreset.PROVIDER_DEFAULT:
+            return ()
+        mode = self.modes.get(preset)
+        if mode is None:
+            raise ProfileError("this agent takes no such permission preset at launch")
+        return (_PERMISSION_FLAG, mode)
 
 
 #: Each profile's executable, its ordinary launch argv, and the one remote-control variant

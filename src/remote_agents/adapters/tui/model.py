@@ -7,12 +7,13 @@ data, and `app.py` re-exports them so existing importers keep working.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.session_views import selectable_area, session_lines, session_row
-from remote_agents.domain.models import normalize_label
+from remote_agents.domain.models import ProfileId, normalize_label
 from remote_agents.domain.profiles import PermissionPreset
 
 # Re-exported rather than re-implemented. Both of these used to be defined here *and* in
@@ -47,7 +48,8 @@ class LaunchSelection:
 
     project: CatalogProject | None = None
     profile: ProfileAvailability | None = None
-    permissions: PermissionPreset | None = None
+    permissions: Mapping[ProfileId, PermissionPreset] = field(default_factory=dict)
+    """What was picked for each agent for this launch: a pick for one never reaches another."""
 
 
 @dataclass(frozen=True, slots=True)

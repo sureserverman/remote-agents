@@ -8,6 +8,7 @@ from pathlib import Path
 from remote_agents.adapters.agents.opencode.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.opencode.limits_source import LIMITS_SOURCE
 from remote_agents.adapters.agents.opencode.ollama_usage import OllamaCloudBalanceReader
+from remote_agents.adapters.agents.opencode.permissions import OpenCodeSessionRules
 from remote_agents.adapters.agents.opencode.sessions import (
     OpenCodeCliRunner,
     OpenCodeSessionCatalogue,
@@ -19,6 +20,7 @@ from remote_agents.adapters.agents.opencode.usage import (
     OpenCodeUsageReader,
 )
 from remote_agents.domain.models import ProfileId, ProjectId
+from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.provider_descriptor import (
@@ -161,6 +163,13 @@ def descriptor(
         # colour is only the second signal (DEC-010).
         glyph="🔺",
         name="OpenCode",
+        # No `APPROVE_FOR_ME`: OpenCode has nothing that reviews a request for the owner.
+        permission_presets=(
+            PermissionPreset.ASK,
+            PermissionPreset.FULL_ACCESS,
+            PermissionPreset.PROVIDER_DEFAULT,
+        ),
+        server_permissions=OpenCodeSessionRules(),
         sessions=_sessions,
         usage=_usage(limits_switch, home),
         hooks="opencode",
@@ -223,8 +232,9 @@ def descriptor(
         # no command menu, so the guarded send refuses a text starting with `/` (DEC-099), and
         # OpenCode starts a skill named in plain text: the template names it in plain text.
         adopt_template="run the executing-plans skill with --adopt-handoff {handoff_id}",
-        # Never measured writing a handoff note where asked (BL-119), so not offered.
-        note_rollover=False,
+        # A fresh OpenCode 2.6.4 carried on from the note it was pointed at
+        # (`docs/acceptance-2026-12-21-opencode-note-rollover.md`).
+        note_rollover=True,
         # Measured 2026-12-06 on 1.19.3: it reaches its composer with no login at all. Its
         # shell mode was never measured (`composer.shell` is None), so only the draft is read.
         # `--standalone` since 2.4.5 (measured 2026-12-08): by default the client starts or

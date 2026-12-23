@@ -19,6 +19,7 @@ from remote_agents.adapters.agents.hook_identity import FileHookRoster
 from remote_agents.adapters.agents.registry import (
     ProfileUsageReaders,
     codex_daemon_guard,
+    launch_permissions,
     profile_composers,
     profile_controls,
     profiles_bound_by_thread,
@@ -31,6 +32,8 @@ from remote_agents.adapters.agents.registry import (
     provider_descriptors,
     read_cli_generation,
     remote_control_defaults,
+    server_permissions,
+    turn_interrupts,
     usage_readers,
 )
 from remote_agents.adapters.agents.thread_binding import (
@@ -656,6 +659,9 @@ def compose_backend(
             for descriptor in descriptors
             if descriptor.permission_presets is not None
         },
+        names={descriptor.profile_id: descriptor.name for descriptor in descriptors},
+        launch_only={**launch_permissions(descriptors), **server_permissions(descriptors)},
+        limits={agent: rules.limits for agent, rules in server_permissions(descriptors).items()},
     )
     thread_hooks = profiles_bound_by_thread(descriptors)
     thread_bindings = FileThreadBindings(paths.activity_directory)
@@ -669,6 +675,10 @@ def compose_backend(
             return thread_of(paths.activity_directory, str(session_id))
         except (OSError, UntrustedBinding):
             return None
+
+    async def resumed_from(session_id: SessionId) -> str | None:
+        record = await backend_store.get(session_id)
+        return None if record is None else record.resume_source_id
 
     def binding_verified(record):
         hook = thread_hooks.get(str(record.profile_id))
@@ -739,6 +749,9 @@ def compose_backend(
             # The same servers the launch used, so an answer reaches the session's own server
             # and a second owner never trusts a second record.
             control=controls,
+            interrupts=turn_interrupts(
+                runtime.terminal, paths.activity_directory, resumed_from, descriptors
+            ),
             cancel_rollover=rollover_book.cancel_for_owner,
             binding_verified=binding_verified,
             request_binding=_binding_requester(descriptors, paths.activity_directory),

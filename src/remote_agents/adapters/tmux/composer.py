@@ -13,6 +13,7 @@ import re
 import unicodedata
 from datetime import UTC, datetime
 from enum import Enum
+from typing import Literal
 
 from remote_agents.adapters.tmux.trust import classify_trust_capture
 from remote_agents.domain.trust import TrustState
@@ -132,48 +133,54 @@ def _screen(capture: str, declared: ComposerScreen) -> str:
     )
 
 
-def _without_ghost(capture: str) -> str:
-    """A styled capture with every dim (SGR 2) run removed, then its styling.
+def _without_ghost(capture: str, style: Literal["dim", "italic"]) -> str:
+    """A styled capture with every run in `style` removed, then its styling.
 
     Claude 2.1.280 fills its empty composer with a suggested next message, drawn dim, after a
     turn ends (`idle_suggestion.txt`). As plain text it is indistinguishable from a typed draft,
     so every idle pane with a suggestion read COMPOSING and every relayed message was refused;
-    a typed or pasted draft is never dim. Only the draft is read from this: dim text elsewhere
-    (the status line's separators) changes nothing a pattern here needs.
+    a typed or pasted draft is never dim. Grok's is italic, and did the same. Only the draft is
+    read from this: such text elsewhere (the status line's separators) changes nothing a pattern
+    here needs.
     """
     kept: list[str] = []
-    dim = False
+    ghost = False
     position = 0
     for escape in _ESCAPE.finditer(capture):
-        if not dim:
+        if not ghost:
             kept.append(capture[position : escape.start()])
         else:
             kept.append("".join(c for c in capture[position : escape.start()] if c == "\n"))
         position = escape.end()
         sequence = escape.group()
         if sequence.endswith("m"):
-            dim = _dim_after(sequence[2:-1], dim)
-    kept.append(capture[position:] if not dim else "")
+            ghost = _styled_after(sequence[2:-1], ghost, _SGR[style])
+    kept.append(capture[position:] if not ghost else "")
     return "".join(kept)
 
 
-def _dim_after(parameters: str, dim: bool) -> bool:
-    """Whether text after an SGR sequence with these `parameters` is dim."""
+_SGR = {"dim": ("2", "22"), "italic": ("3", "23")}
+"""The SGR value that starts each style and the one that ends it."""
+
+
+def _styled_after(parameters: str, styled: bool, style: tuple[str, str]) -> bool:
+    """Whether text after an SGR sequence with these `parameters` is in the style."""
+    starts, ends = style
     values = re.split(r"[;:]", parameters) if parameters else ["0"]
     index = 0
     while index < len(values):
         value = values[index]
-        if value in ("", "0", "22"):
-            dim = False
-        elif value == "2":
-            dim = True
+        if value in ("", "0", ends):
+            styled = False
+        elif value == starts:
+            styled = True
         elif value in ("38", "48", "58") and index + 1 < len(values):
-            # An extended colour: its `2;r;g;b` or `5;n` are colour values, not "dim".
+            # An extended colour: its `2;r;g;b` or `5;n` are colour values, not a style.
             # `38;2;r;g;b` is five values and `38;5;n` three.
             index += 5 if values[index + 1] == "2" else 3
             continue
         index += 1
-    return dim
+    return styled
 
 
 def _found(patterns: tuple[str, ...], screen: str) -> bool:
@@ -199,12 +206,14 @@ def _draft(screen: str, declared: ComposerScreen) -> str | None:
 
 
 def _held(capture: str, declared: ComposerScreen) -> str | None:
-    """The composer's draft, with a dim suggestion read as the empty composer it sits in."""
-    # Before the dim text goes: the panel's own is what its edge is counted across.
+    """The composer's draft, with a suggestion read as the empty composer it sits in."""
+    # Before the suggestion goes: the panel's own is what its edge is counted across.
     capture = _beside_panel(capture, declared)
     draft = _draft(_screen(capture, declared), declared)
     if draft and "\x1b[" in capture:
-        unghosted = _draft(_screen(_without_ghost(capture), declared), declared)
+        unghosted = _draft(
+            _screen(_without_ghost(capture, declared.suggestion), declared), declared
+        )
         if unghosted == "":
             return ""
     return draft

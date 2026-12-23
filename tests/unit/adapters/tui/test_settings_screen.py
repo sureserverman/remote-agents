@@ -74,6 +74,7 @@ from remote_agents.adapters.tui.screens.dashboard import (
 )
 from remote_agents.adapters.tui.screens.settings import SettingsScreen
 from remote_agents.application.host_remote_control import HOST_REMOTE_CONTROL_TITLE
+from remote_agents.application.permission_presets import PermissionSettings
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.remote_control_default import (
@@ -708,20 +709,19 @@ async def test_setting_change_requires_verified_prerequisite_and_readback(port_n
 
 
 async def test_permissions_picker_handles_failed_prerequisite_and_unverified_save():
-    from remote_agents.application.permission_presets import PERMISSION_TITLE, PermissionSettings
-
+    title = "Codex launch permissions"
     port = AsyncMock()
     port.read.return_value = PermissionPreset.ASK
     context = _context()
-    backend = replace(context.backend, permission_presets=PermissionSettings(port))
+    backend = replace(context.backend, permission_presets=_presets(port))
     app = RemoteAgentsTui(replace(context, backend=backend))
     async with app.run_test() as pilot:
         await _open_settings(app, pilot)
-        word = _row(app, PERMISSION_TITLE).split(" · ", 1)[1]
+        word = _row(app, title).split(" · ", 1)[1]
         port.read.side_effect = RuntimeError("offline")
-        await _press_row(app, pilot, PERMISSION_TITLE)
+        await _press_row(app, pilot, title)
         port.write.assert_not_awaited()
-        assert _row(app, PERMISSION_TITLE).endswith(f"Last known: {word}")
+        assert _row(app, title).endswith(f"Last known: {word}")
 
         port.read.side_effect = [PermissionPreset.ASK, RuntimeError("lost after write")]
         await pilot.press("enter", "down", "enter")
@@ -729,7 +729,7 @@ async def test_permissions_picker_handles_failed_prerequisite_and_unverified_sav
         assert any("Could not save launch permissions" in msg for msg in announcements(app))
         port.read.side_effect = RuntimeError("still offline")
         await pilot.press("escape")
-        assert _row(app, PERMISSION_TITLE).endswith(f"Last known: {word}")
+        assert _row(app, title).endswith(f"Last known: {word}")
 
 
 async def test_codex_read_failure_cannot_offer_a_direction_from_its_cached_status():
@@ -1125,7 +1125,17 @@ def _wire(backend, name: str, port: object):
         return with_declared_limits(backend, **{_DECLARED_LIMITS[name]: port})
     if name == "claude_remote_control_default":
         return replace(backend, remote_control_defaults=declared_remote_defaults(claude=port))
+    if name == "permission_presets":
+        port = _presets(port)
     return replace(backend, **{name: port})
+
+
+def _presets(port: object) -> PermissionSettings:
+    return PermissionSettings(
+        port,
+        profiles={ProfileId("codex"): tuple(PermissionPreset)},
+        names={ProfileId("codex"): "Codex"},
+    )
 
 
 def _with_limits_source(context: TuiContext, port: object | None) -> TuiContext:
@@ -1148,6 +1158,9 @@ async def test_the_screen_draws_its_rows_in_the_declared_order(tmp_path: Path) -
         cursor_agent=FakeCursorLimitsSource(),
         opencode=FakeCursorLimitsSource(),
     )
+    presets = AsyncMock()
+    presets.read.return_value = PermissionPreset.ASK
+    backend = replace(backend, permission_presets=_presets(presets))
     app = RemoteAgentsTui(replace(context, backend=backend))
     async with app.run_test() as pilot:
         await pilot.pause()

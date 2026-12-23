@@ -92,7 +92,14 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # 31 -> 34 the same day: `context_screen` joined the capability set, declared unsupported for
     # claude, codex and opencode, which keep their figures in files of their own (project-first
     # Sub-plan 5 Task 2.2). Its contract drives it, so the three add three SKIPPED tests.
-    assert expected_skips() == 34, (
+    # 34 -> 36 on 2026-12-22: `permission_presets` became SUPPORTED for claude, opencode and
+    # cursor-agent, and the three ways to say one are three capabilities, of which each provider
+    # declares exactly one: `launch_permissions` adds two and `server_permissions` three (project-
+    # first Sub-plan 6 Tasks 1.1 and 1.3). Their contracts drive them.
+    # 36 -> 39 the same day: `turn_interrupt` joined the capability set, declared by codex alone
+    # (project-first Sub-plan 6 Task 2.1), and 39 -> 37 with cursor-agent's key and claude's
+    # (Tasks 2.2, 2.3). Its contract drives it.
+    assert expected_skips() == 37, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

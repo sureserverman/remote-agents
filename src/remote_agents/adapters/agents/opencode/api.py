@@ -20,6 +20,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -137,6 +138,38 @@ class OpenCodeApi:
     async def session_status(self, conversation: str) -> int:
         """The status of `GET /api/session/{id}`: 200 when this server holds that session."""
         status, _ = await self._request("GET", f"/api/session/{conversation}")
+        return status
+
+    async def permission_rules(self, conversation: str) -> tuple[int, list[object] | None]:
+        """This session's own permission rules, as (status, rules); None when it has none.
+
+        A 200 whose rules cannot be read is answered as status 0: "none" would be a claim.
+        """
+        status, document = await self._request("GET", f"/api/session/{conversation}")
+        if status != 200:
+            return status, None
+        data = document.get("data") if isinstance(document, Mapping) else None
+        rules = data.get("permissions") if isinstance(data, Mapping) else None
+        if not isinstance(data, Mapping) or not isinstance(rules, list | None):
+            return 0, None
+        return status, rules
+
+    async def create_session(
+        self, conversation: str, folder: Path, rules: list[dict[str, str]]
+    ) -> int:
+        """Create a session with its rules. An existing one is answered unchanged (measured)."""
+        status, _ = await self._request(
+            "POST",
+            "/api/session",
+            {"id": conversation, "location": {"directory": str(folder)}, "permissions": rules},
+        )
+        return status
+
+    async def set_permission_rules(self, conversation: str, rules: list[dict[str, str]]) -> int:
+        """Replace a session's rules. An empty list clears them; `null` changes nothing."""
+        status, _ = await self._request(
+            "PATCH", f"/api/session/{conversation}", {"permissions": rules}
+        )
         return status
 
     async def pending_permissions(self, conversation: str) -> list[dict[str, Any]]:

@@ -51,6 +51,7 @@ _NOT_STARTED = {
     "not_ready": "the agent did not become ready",
     "launch_error": "the launch failed",
     "folder_unavailable": "its project folder is unavailable",
+    "server_permissions": "its server did not take the chosen permissions",
     "server_foreign_listener": "another program is using the port its shared service needs",
     "server_unreadable": "its server could not be started or verified",
     "server_state_unreadable": "the state or settings of its shared service could not be read",

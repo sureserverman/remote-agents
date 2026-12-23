@@ -6,30 +6,37 @@ qualification remains an independent final gate.
 
 ## WF-CONT-001 — Default and one-session override
 
-- **Entry:** Telegram Settings tab or `/settings` → Codex launch permissions → `SettingsScreens._settings_permissions_reply` and
+- **Entry:** Telegram Settings tab or `/settings` → Launch permissions → the agent → `SettingsScreens._settings_permissions_reply` and
   the agent choice in `adapters/telegram/launch_resume.py`; terminal Settings →
   `SettingsScreen.choose_permissions` and `ProfilesScreen`.
 - **Preconditions:** A descriptor declares the provider's permission capability; the persisted
   setting can be read. The four values are `approve_for_me`, `ask`, `full_access` and
   `provider_default`.
 - **Steps:**
-  1. Read the default on open, refresh or return. An absent key means `approve_for_me`.
-  2. Settings presents all four shared labels and explanations. Saving uses
+  1. Read the agent's default on open, refresh or return. An absent key means `approve_for_me` for
+     Codex and `provider_default` for any other agent.
+  2. Settings presents one row per agent, and that agent's choices. A choice it has no equivalent
+     for is not drawn, and the row names it. Saving uses
      `PermissionSettings.set` → `ConfigPermissionSetting` → the atomic config writer,
      serialized with cooperating writers; re-read the result. A refused save reports failure.
   3. A launch offers an optional picker without a new required confirmation step. A project's
      history offers none: a resume takes the current default (WF-CONT-002).
-     Cancel leaves the flow unchanged; an explicit choice overrides only the next new process.
+     Cancel leaves the flow unchanged; an explicit choice overrides only the next new process
+     of the agent it was picked for, and never reaches another agent. Each agent keeps its own pick.
   4. Keep a terminal override on its flow object; keep a Telegram override in opaque durable
      callback state. Re-check provider capability before acting; stale/unavailable choices
      receive a named refusal. A claimed mutation cannot launch twice on redelivery.
   5. `SessionService` resolves the choice, then saves the session, its launch snapshot and a
      pending `session_permission_state` row in one SQLite transaction before starting a pane.
-     The builder adds no permission argument: any Codex config override runs the TUI on an
+     For Claude and Grok the builder adds the one argument their vertical declares
+     (`LaunchPermissions`), and no state row is written: nothing would confirm it. For
+     OpenCode the rules are set on its server and read back before the pane opens
+     (`ServerPermissions`), again with no state row; a mismatch holds the launch. For Codex it
+     adds none: any Codex config override runs the TUI on an
      embedded app server, off the shared daemon and out of Remote Control's reach. The
      `serve` pass (`PermissionApplyPass`) then sets the preset on the daemon with
      `thread/settings/update` once the thread is bound; `provider_default` sends nothing.
-- **Postconditions:** A new managed Codex process has one inspectable requested preset.
+- **Postconditions:** A new managed process of an agent with presets has one inspectable requested preset.
   Its default is unchanged by an override. Failed validation starts no pane; failed saves are
   visible. Existing sessions retain their launch metadata. Automatic work (rollover template,
   schedule prompt, restart nudge) waits for the apply; a failed apply holds it and both
@@ -297,14 +304,14 @@ qualification remains an independent final gate.
   `SessionScreens._live_permissions_question` / `_live_permissions_reply`; terminal session
   detail → `Permissions` row → `SessionDetailScreen.show_permissions` → `PermissionsScreen`.
   Both call `Backend.change_session_permissions` → `SessionPermissions.change`.
-- **Preconditions:** A RUNNING session of a provider that declares permission presets, with a
+- **Preconditions:** A RUNNING session of a provider that can be told after launch (Codex), with a
   `session_permission_state` row (launched from v0.70.0), launched with an explicit mode.
 - **Steps:**
   1. Offer `LIVE_CHOICES` (Approve for me, Ask me, Full access; OD-3) with the current request
-     marked. "Use Codex configuration" is launch-only.
+     marked. "Agent's own configuration" is launch-only.
   2. On a pick, refuse by name: a target outside `LIVE_CHOICES`; a provider without presets; a
      session ended or not running; a v0.69.0 session ("launched with flags; relaunch to change
-     permissions"); a session on "Use Codex configuration" (OD-12); a session whose earlier
+     permissions"); a session on "Agent's own configuration" (OD-12); a session whose earlier
      apply is still pending; the mode it already has, confirmed ("it is already <mode>"). A
      re-pick of a mode whose apply failed retries it. A Telegram pick is a claimed mutation
      and runs once.
@@ -331,7 +338,7 @@ qualification remains an independent final gate.
   claimed mutation); terminal session detail → `Rollover with a note` row. Both call
   `RolloverBook.press(NOTE_ROLLOVER, …)`; the pass in `serve` (`RolloverPass`) does the rest.
 - **Preconditions:** A RUNNING session of a profile whose descriptor declares `note_rollover`
-  (Claude, Codex, Grok), with no rollover open. The auto-rollover switch is **not** read: the press
+  (Claude, Codex, Grok, OpenCode), with no rollover open. The auto-rollover switch is **not** read: the press
   is the owner's consent for this one rollover (OD-2). The session has a handoff root (a git
   checkout, or a root its writer reported) whose path can be typed safely.
 - **Steps:**
@@ -372,7 +379,10 @@ qualification remains an independent final gate.
   pane that is not idle. Each sentence is typed at most once, across restarts. "Cancel
   rollover" before the request is typed means nothing is typed. The old session is never
   stopped before its successor's finished turn.
-- **Last verified:** 2026-12-22 on branch `grok-parity` (project-first Sub-plan 5, Task 3.3): one
+- **Last verified:** 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Task 3.3): one
+  live rollover on OpenCode 2.6.4 with a stand-in model, one real turn following a note
+  (`docs/acceptance-2026-12-21-opencode-note-rollover.md`), and the same flow with a fake OpenCode on
+  real tmux. Was: 2026-12-22 on branch `grok-parity` (project-first Sub-plan 5, Task 3.3): one
   live rollover on Grok Build 2.0.25 (`docs/acceptance-2026-12-21-grok-note-rollover.md`) and the same
   flow with a fake Grok on real tmux. Was: 2026-12-20 on branch `backlog-sweep` (backlog-sweep
   Sub-plan 4 Stage 2, Task 2.2): step 2's note folder below the repository's top, by unit tests of the pass and

@@ -90,7 +90,7 @@ async def catalogue(rig, client=None):
 
 async def test_ended_outside_binding_is_discovered_and_resumed_with_the_current_default(rig):
     await ended_binding(rig)
-    await rig.settings.set(PermissionPreset.FULL_ACCESS)
+    await rig.settings.set(CODEX, PermissionPreset.FULL_ACCESS)
     catalog = await catalogue(rig)
     page = await catalog.list_conversations(
         profile_id=CODEX, project_id=PROJECT, page=1, page_size=10
@@ -205,9 +205,10 @@ async def test_restart_reopens_exact_bound_folder_once_with_recorded_preset(rig,
         frozenset({CODEX}),
     )
     await rig.settings.set(
+        CODEX,
         PermissionPreset.FULL_ACCESS
         if preset != PermissionPreset.FULL_ACCESS
-        else PermissionPreset.ASK
+        else PermissionPreset.ASK,
     )
     outcomes = SQLiteInterruptedResumes(rig.connection)
     runner = InterruptedResumePass(

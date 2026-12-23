@@ -1297,6 +1297,14 @@ def _wiring(ports: dict[str, object]) -> dict[str, object]:
     limits = {
         _DECLARED_LIMITS[name]: port for name, port in ports.items() if name in _DECLARED_LIMITS
     }
+    if "permission_presets" in ports:
+        from remote_agents.application.permission_presets import PermissionSettings
+        from remote_agents.domain.models import ProfileId
+        from remote_agents.domain.profiles import PermissionPreset
+
+        fields["permission_presets"] = PermissionSettings(
+            ports["permission_presets"], profiles={ProfileId("codex"): tuple(PermissionPreset)}
+        )
     if limits:
         fields["limits_sources"] = declared_limits(**limits)
     if "claude_remote_control_default" in ports:
@@ -1318,7 +1326,7 @@ def _wiring(ports: dict[str, object]) -> dict[str, object]:
         ("resume_after_limit", "Recovery"),
         ("resume_interrupted", "Recovery"),
         ("auto_rollover", "Recovery"),
-        ("permission_presets", "Codex launch permissions"),
+        ("permission_presets", "Launch permissions"),
     ],
 )
 def test_each_capability_has_one_root_destination_without_reading_it(capability, entry):

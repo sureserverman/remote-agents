@@ -1,0 +1,60 @@
+"""Ending the turn an agent is running, with its session, its pane and its draft kept.
+
+One question and one act for an agent reached without an `AgentControl`: over its own server by
+the turn's id (Codex), or with the one key its screen was measured to take (`InterruptKey`, sent
+by the terminal under its key lock). A turn is named by when it started, as `AgentControl` names
+it: what was offered for one turn must not end the next (DEC-155).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+from typing import Protocol
+
+from remote_agents.domain.models import SessionId
+
+#: The conversation a session was started to resume, or None for one started fresh.
+ResumedFrom = Callable[[SessionId], Awaitable[str | None]]
+
+
+class InterruptOutcome(StrEnum):
+    """What came of asking the agent to interrupt the running turn."""
+
+    INTERRUPTED = "interrupted"
+    NOT_RUNNING = "not-running"
+    ALREADY_DONE = "already-done"
+    STALE = "stale"
+    UNKNOWN = "unknown"
+    UNAVAILABLE = "unavailable"
+    #: For an agent interrupted with a key: why none was sent.
+    UNVERIFIED = "unverified"
+    ASKING = "asking"
+    HOLDS_TEXT = "holds-text"
+    KEYS_BUSY = "keys-busy"
+
+
+@dataclass(frozen=True, slots=True)
+class InterruptKey:
+    """The one key that ends a running turn. Sent once: a second may do something else."""
+
+    key: str
+    keeps_draft: bool
+    """Whether a typed draft survives it. False sends nothing over a draft."""
+    cut_off: str
+    """The line the agent draws under a turn this key ended, as a pattern over the plain screen.
+    Without it, the turn is over by the agent's own hook, or by the prompt back in the box."""
+
+
+class TurnInterrupt(Protocol):
+    async def running_turn(self, session_id: SessionId) -> datetime | None:
+        """When the turn that can be ended now started, or None when there is none. Raises when
+        that could not be read."""
+        ...
+
+    async def interrupt_turn(self, session_id: SessionId, started: datetime) -> InterruptOutcome:
+        """End the turn that started at `started`, and no other. One request or key, never
+        repeated. INTERRUPTED only when the agent was seen to stop."""
+        ...

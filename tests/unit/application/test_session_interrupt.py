@@ -243,7 +243,9 @@ def test_every_outcome_has_its_own_sentence_that_names_the_cost() -> None:
     for outcome, sentence in sentences.items():
         if outcome is InterruptOutcome.INTERRUPTED:
             continue
-        assert "nothing was interrupted" in sentence or "did not confirm" in sentence, sentence
+        said = ("nothing was interrupted", "did not confirm", "The interrupt was not sent")
+        assert any(words in sentence for words in said), sentence
+    assert "Nothing is running" in sentences[InterruptOutcome.ALREADY_DONE]
 
 
 def test_a_stale_record_replaced_under_the_interrupt_is_read_again() -> None:
@@ -294,3 +296,68 @@ async def test_every_stop_says_when_the_turn_may_still_be_running(action: str, l
     if outcome.failure is not None:
         assert outcome.failure.ended
         assert "may still be working" in outcome.failure.summary
+
+
+class _Interrupts:
+    """An agent with no server control: `ports.turn_interrupt.TurnInterrupt`."""
+
+    def __init__(self, started: datetime | Exception | None = TURN_STARTED) -> None:
+        self.started = started
+        self.asked: list[datetime] = []
+
+    async def running_turn(self, _session_id) -> datetime | None:
+        if isinstance(self.started, Exception):
+            raise self.started
+        return self.started
+
+    async def interrupt_turn(self, _session_id, started: datetime) -> InterruptOutcome:
+        if isinstance(self.started, Exception):
+            raise self.started
+        self.asked.append(started)
+        return InterruptOutcome.INTERRUPTED
+
+
+def _without_control(interrupts: _Interrupts | None, record: SessionRecord) -> SessionService:
+    declared = {} if interrupts is None else {PROFILE: interrupts}
+    return SessionService(_Store(record), FakeTerminal(), interrupts=declared)  # type: ignore[arg-type]
+
+
+async def test_an_agent_without_a_control_is_interrupted_by_what_it_declares() -> None:
+    record, interrupts = _record(), _Interrupts()
+    service = _without_control(interrupts, record)
+    assert await service.running_turn(record.session_id) == TURN_STARTED
+    # The screen still decides whether text may be typed: an interrupt is no word on that.
+    assert await service.working(record.session_id) is False
+    said = await service.interrupt(record.session_id, expected_started_at=TURN_STARTED)
+    assert said is InterruptOutcome.INTERRUPTED
+    assert interrupts.asked == [TURN_STARTED]
+
+
+async def test_a_press_that_names_no_turn_asks_nothing() -> None:
+    record, interrupts = _record(), _Interrupts()
+    service = _without_control(interrupts, record)
+    assert await service.interrupt(record.session_id) is InterruptOutcome.STALE
+    assert interrupts.asked == []
+
+
+async def test_a_failed_read_offers_nothing_and_a_failed_press_says_so() -> None:
+    record = _record()
+    service = _without_control(_Interrupts(RuntimeError("no answer")), record)
+    assert await service.running_turn(record.session_id) is None
+    said = await service.interrupt(record.session_id, expected_started_at=TURN_STARTED)
+    assert said is InterruptOutcome.UNKNOWN
+
+
+async def test_nothing_is_offered_without_a_declaration_or_a_running_session() -> None:
+    record = _record()
+    service = _without_control(None, record)
+    assert await service.running_turn(record.session_id) is None
+    said = await service.interrupt(record.session_id, expected_started_at=TURN_STARTED)
+    assert said is InterruptOutcome.UNAVAILABLE
+
+    stopped, interrupts = _record(SessionState.STOP_REQUESTED), _Interrupts()
+    service = _without_control(interrupts, stopped)
+    assert await service.running_turn(stopped.session_id) is None
+    said = await service.interrupt(stopped.session_id, expected_started_at=TURN_STARTED)
+    assert said is InterruptOutcome.NOT_RUNNING
+    assert interrupts.asked == []

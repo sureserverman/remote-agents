@@ -26,7 +26,11 @@ from remote_agents.ports.provider_descriptor import (
 #: If a Codex build renamed it, the marker would simply never start and the relay would read the
 #: screen alone, as before.
 PROVIDER = _HookProvider(
-    "codex", Path(".codex/hooks.json"), ("Stop", "PermissionRequest", "UserPromptSubmit")
+    "codex",
+    Path(".codex/hooks.json"),
+    ("Stop", "PermissionRequest", "UserPromptSubmit"),
+    # Codex reads `hooks.json` there when it is set (0.179.0, 2026-12-22).
+    root_variable="CODEX_HOME",
 )
 
 #: The rollout key naming who answers a Codex escalation. Measured 2026-10-01 on codex-cli

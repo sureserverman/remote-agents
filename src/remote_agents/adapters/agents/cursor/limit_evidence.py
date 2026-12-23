@@ -41,7 +41,7 @@ _PRIVATE = (
     (
         re.compile(
             r"(?<![\w/.<-])(?!\w+/(?:s|sec|min|minute|hour|day|week|month)\b)"
-            r"(?!\d+(?:/\d+)+\b)(?!(?:[\w-]+\.)*(?:grok\.com|x\.ai|x\.com)/)"
+            r"(?!\d+(?:/\d+)+(?!\.?[\w/@-]))(?!(?:[\w-]+\.)*(?:grok\.com|x\.ai|x\.com)/)"
             r"[\w.@-]+(?:/[\w.@-]+)+"
         ),
         "<path>",

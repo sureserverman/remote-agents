@@ -349,6 +349,21 @@ def _production_terminal(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, descri
     ).terminal
 
 
+def test_the_production_terminal_is_told_every_launch_preset(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Without it an agent starts in its own mode while both surfaces show the chosen one."""
+    from remote_agents.adapters.agents.registry import provider_descriptors
+
+    descriptors = provider_descriptors()
+    terminal = _production_terminal(monkeypatch, tmp_path, descriptors)
+    at_launch = {d.profile_id: d.launch_permissions for d in descriptors if d.launch_permissions}
+    on_server = {d.profile_id: d.server_permissions for d in descriptors if d.server_permissions}
+    assert at_launch and on_server
+    assert terminal._launch_permissions == at_launch
+    assert terminal._server_permissions == on_server
+
+
 def _awaiting(terminal, profile_id: str, capture: str) -> bool:
     profile = terminal._profile_factories[ProfileId(profile_id)](SessionId.new(), False, None)
     return terminal._is_awaiting_trust(profile, ProfileId(profile_id), capture)

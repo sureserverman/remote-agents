@@ -61,7 +61,6 @@ from remote_agents.adapters.tui.screens.base import (
     ChoiceScreen,
     row_width,
 )
-from remote_agents.application.permission_presets import PERMISSION_TITLE, permission_label
 from remote_agents.application.project_catalog import (
     REGISTERED_GROUP,
     CatalogProject,
@@ -99,6 +98,10 @@ PROJECTS_PLACEHOLDER = "filter projects"
 #: 120ms is under the ~200ms at which a pause starts to read as lag, and above a fast typist's
 #: inter-key interval, so an ordinary word searches once.
 _FILTER_DEBOUNCE = 0.12
+
+
+#: A permissions row's key, before the id of the agent it is for.
+_PERMISSIONS = "permissions:"
 
 
 class ProjectsScreen(ChoiceScreen):
@@ -528,13 +531,13 @@ class ProfilesScreen(ChoiceScreen):
 
     async def populate(self) -> None:
         self.hide_entry()
-        self._permission_default = None
+        self._permission_defaults: dict[ProfileId, PermissionPreset] = {}
         settings = self.services.backend.permission_presets
-        if settings is not None:
+        for profile_id in settings.profiles if settings is not None else ():
             try:
-                self._permission_default = await settings.read()
+                self._permission_defaults[profile_id] = await settings.read(profile_id)
             except Exception as error:
-                self.announce(f"Launch permissions could not be read: {error}")
+                self.announce(f"{settings.title(profile_id)} could not be read: {error}")
         self.render_profiles()
 
     async def on_reveal(self) -> None:
@@ -571,17 +574,17 @@ class ProfilesScreen(ChoiceScreen):
             for profile in self.services.profiles
         )
         settings = self.services.backend.permission_presets
-        if settings is not None and any(
-            profile.available and ProfileId(profile.profile_id) in settings.profiles
-            for profile in self.services.profiles
-        ):
-            entries += (
-                (
-                    "permissions",
-                    f"{PERMISSION_TITLE} · "
-                    + permission_label(self.tui.selection.permissions or self._permission_default),
-                ),
-            )
+        if settings is not None:
+            for profile in self.services.profiles:
+                agent = ProfileId(profile.profile_id)
+                if profile.available and agent in settings.profiles:
+                    shown = self._picked(agent) or self._permission_defaults.get(agent)
+                    entries += (
+                        (
+                            f"{_PERMISSIONS}{agent}",
+                            f"{settings.title(agent)} · {settings.value_label(agent, shown)}",
+                        ),
+                    )
         if self.services.backend.schedules is not None and self.tui.selection.project is not None:
             # Beside launching, not instead of it: the same agents, started later (DEC-114).
             entries += (("schedule", "Schedule a session"),)
@@ -590,6 +593,10 @@ class ProfilesScreen(ChoiceScreen):
             highlight=len(entries) if resting else None,
             trailing=((_BACK, "Back"),),
         )
+
+    def _picked(self, profile_id: ProfileId) -> PermissionPreset | None:
+        """The preset picked for this agent for this launch, or None for its default."""
+        return self.tui.selection.permissions.get(profile_id)
 
     def _resting_on_nothing(self) -> bool:
         """Whether the list is drawn with no row under the cursor.
@@ -635,23 +642,36 @@ class ProfilesScreen(ChoiceScreen):
             # in flight", and after a failed launch none is. The true statement is about the
             # cursor, so that is what is checked.
             return
-        if key == "permissions":
+        if key.startswith(_PERMISSIONS):
             from remote_agents.adapters.tui.screens.permissions import PermissionsScreen
 
+            agent = ProfileId(key.removeprefix(_PERMISSIONS))
             settings = self.services.backend.permission_presets
-            if settings is None:
+            if settings is None or agent not in settings.profiles:
                 self.announce("Launch permissions are unavailable.")
                 return
             try:
-                current = self.tui.selection.permissions or await settings.read()
+                current = self._picked(agent) or await settings.read(agent)
             except Exception as error:
                 self.announce(f"Launch permissions could not be read: {error}")
                 return
 
             async def save(value: PermissionPreset | None) -> None:
-                self.tui.selection = replace(self.tui.selection, permissions=value)
+                picks = {k: v for k, v in self.tui.selection.permissions.items() if k != agent}
+                if value is not None:
+                    picks[agent] = value
+                self.tui.selection = replace(self.tui.selection, permissions=picks)
 
-            await self.advance_to(PermissionsScreen(current, save, allow_inherit=True))
+            await self.advance_to(
+                PermissionsScreen(
+                    current,
+                    save,
+                    allow_inherit=True,
+                    choices=settings.choices(agent),
+                    title=settings.title(agent),
+                    lacks=settings.lacks(agent),
+                )
+            )
             return
         if key == "schedule":
             from remote_agents.adapters.tui.screens.schedule import ScheduleScreen

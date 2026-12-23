@@ -133,11 +133,11 @@ async def _telegram(record, reconnect, press: int) -> _Seen:  # noqa: ANN001
     return seen
 
 
-async def _tui(record, reconnect, press: int) -> _Seen:  # noqa: ANN001
+def _console(record, reconnect):  # noqa: ANN001, ANN202
     from remote_agents.adapters.tui.app import RemoteAgentsTui
     from remote_agents.adapters.tui.context import TuiContext
 
-    app = RemoteAgentsTui(
+    return RemoteAgentsTui(
         TuiContext(
             backend=backend_for(
                 sessions=_Sessions(record),  # type: ignore[arg-type]
@@ -149,6 +149,10 @@ async def _tui(record, reconnect, press: int) -> _Seen:  # noqa: ANN001
             attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
         )
     )
+
+
+async def _tui(record, reconnect, press: int) -> _Seen:  # noqa: ANN001
+    app = _console(record, reconnect)
     async with app.run_test(size=(120, 50)) as pilot:
         await app.show_detail(str(record.session_id))
         await pilot.pause()
@@ -219,3 +223,16 @@ async def test_a_second_tap_on_the_same_bot_button_reconnects_nothing_more() -> 
     await _telegram(record, reconnect, 2)
 
     assert reconnect.pressed == [record.session_id]
+
+
+@pytest.mark.parametrize("columns", [50, 90, 140])
+async def test_the_console_draws_the_whole_warning_before_the_press(columns: int) -> None:
+    """The page held it and cut it after two rows, before "not sent is lost"."""
+    from tui_feedback import drawn
+
+    record = _record()
+    app = _console(record, _Reconnect())
+    async with app.run_test(size=(columns, 40)) as pilot:
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        assert f"{STUCK_PANE} {RECONNECT_WARNING}" in drawn(app)

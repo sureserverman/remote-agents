@@ -2067,8 +2067,11 @@ class SessionDetailScreen(ChoiceScreen):
         """
         await self.render_detail()
 
-    async def render_detail(self) -> None:
+    async def render_detail(self, *, resting: bool = True) -> None:
         """Show the session's state, re-read from the shared store.
+
+        `resting=False` after a press that acted here: its row may be gone, so a second quick
+        press must find no row under the cursor (`show_choices`, `highlight=None`).
 
         The record is looked up again rather than trusted from the list: the store has two
         writers, so a session can be stopped elsewhere while this list is on screen.
@@ -2122,7 +2125,9 @@ class SessionDetailScreen(ChoiceScreen):
                 )
                 # Whether the daemon confirmed it, in the sentence both surfaces share.
                 applied = permission_state_line(
-                    preset, await sessions.permission_state(record.session_id)
+                    preset,
+                    await sessions.permission_state(record.session_id),
+                    changes_live=settings.changes_live(record.profile_id),
                 )
             except Exception:
                 _LOG.exception("the launch permission snapshot could not be read")
@@ -2154,7 +2159,7 @@ class SessionDetailScreen(ChoiceScreen):
         # The git and agent-said rows are facts: the cursor rests on the first row that does
         # something, so enter on a fresh detail copies the attach command as it always did.
         facts = sum(1 for key, _ in entries if key in FACT_ENTRIES)
-        self.show_choices(entries, highlight=facts)
+        self.show_choices(entries, highlight=facts if resting else None)
 
     async def _context_facts(self, record: SessionRecord) -> tuple[str | None, str | None]:
         """What this detail says of the context, from one read: that the figure was read off the
@@ -2470,7 +2475,7 @@ class SessionDetailScreen(ChoiceScreen):
             return
         done = said == rollover_outcome(action, done=True)
         self.announce(said, severity="information" if done else "warning")
-        await self.render_detail()
+        await self.render_detail(resting=False)
 
     async def confirm_force(self, session_value: str | None = None) -> None:
         """Re-read the record, ask the modal, and issue only on a `True`.
@@ -2674,35 +2679,29 @@ class SessionDetailScreen(ChoiceScreen):
             return ()
 
     async def _turn(self, record: SessionRecord) -> tuple[bool, object | None]:
-        """Whether a turn is verified running, and when it started.
+        """Whether work is known to run, and when the turn an interrupt would end started.
 
-        `True` only when the provider answered that one is, and the start time is what binds a
-        control to *that* turn: the provider's API has no turn identifier. A session that is
-        not running, a pane-only agent (whose turn ends with its pane), an unanswered read and
-        an absent marker all give the surface nothing to aim, so nothing is offered.
+        The start time is that turn's identity: a control that showed turn A must not stop turn B.
+        An agent with no interrupt, a failed read and an ended turn all give nothing to aim at,
+        so no interrupt is offered.
         """
         if record.state is not SessionState.RUNNING:
             return False, None
         sessions = self.services.backend.sessions
+        running, started = False, None
         try:
             running = await sessions.working(record.session_id) is True
+            started = await sessions.running_turn(record.session_id)
         except Exception:
             _LOG.debug("whether the session has a running turn could not be read", exc_info=True)
-            return False, None
-        if not running:
-            return False, None
-        try:
-            return True, await sessions.turn_started_at(record.session_id)
-        except Exception:
-            _LOG.debug("when the running turn started could not be read", exc_info=True)
-            return True, None
+        return running or started is not None, started
 
     async def show_interrupt(self) -> None:
         """Interrupt the running turn, keeping the session, its pane and its draft.
 
         The turn is re-checked inside the use case at press time (DEC-155), and the outcome is
         the provider's own acknowledgement rather than an inference. Nothing here stops the
-        session, presses Escape or touches the composer.
+        session, or knows which agents take a key for it.
         """
         async with self.holding_the_guard():
             try:
@@ -2726,7 +2725,7 @@ class SessionDetailScreen(ChoiceScreen):
             interrupt_sentence(outcome),
             severity="information" if outcome is InterruptOutcome.INTERRUPTED else "warning",
         )
-        await self.render_detail()
+        await self.render_detail(resting=False)
 
     async def confirm_reconnect(self) -> None:
         """Reopen the stuck pane on the press (DEC-169). The stuck notice already said that
@@ -2752,7 +2751,7 @@ class SessionDetailScreen(ChoiceScreen):
                 severity="information" if outcome is ReconnectOutcome.RECONNECTED else "warning",
             )
         if self.showing:
-            await self.render_detail()
+            await self.render_detail(resting=False)
 
     async def cancel_queued(self, entry: QueueEntry) -> None:
         """Cancel one queued item this detail showed, through the use case.
@@ -2777,7 +2776,7 @@ class SessionDetailScreen(ChoiceScreen):
             queue_sentence(receipt),
             severity="information" if receipt.mutation is QueueMutation.CANCELLED else "warning",
         )
-        await self.render_detail()
+        await self.render_detail(resting=False)
 
     async def show_queue_replace(self) -> None:
         """Open the typed step for the item a Replace row was drawn for."""
@@ -2839,7 +2838,7 @@ class SessionDetailScreen(ChoiceScreen):
             self.announce(f"Answered: {PERMISSION_LABELS[answer]}.", severity="information")
         else:
             self.announce(PERMISSION_UNCONFIRMED, severity="warning")
-        await self.render_detail()
+        await self.render_detail(resting=False)
 
     async def _pending_form(self, record: SessionRecord):
         """The form this session is blocked on, or None.
@@ -2889,7 +2888,7 @@ class SessionDetailScreen(ChoiceScreen):
         return (
             record.state is SessionState.RUNNING
             and settings is not None
-            and record.profile_id in settings.profiles
+            and settings.changes_live(record.profile_id)
         )
 
     async def show_permissions(self) -> None:

@@ -17,7 +17,7 @@ from tui_positions import position
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.application.commands import LaunchCommand
-from remote_agents.application.permission_presets import PERMISSION_TITLE, permission_label
+from remote_agents.application.permission_presets import PermissionSettings, permission_label
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.services import LaunchOutcome
@@ -71,9 +71,7 @@ class _NoCreation:
 
 
 class _Presets:
-    profiles = {ProfileId("codex"): (PermissionPreset.ASK,)}
-
-    async def read(self) -> PermissionPreset:
+    async def read(self, profile_id) -> PermissionPreset:
         return PermissionPreset.ASK
 
 
@@ -114,7 +112,11 @@ async def test_new_session_offers_the_agents_then_permissions_then_a_schedule() 
         "codex",
         "opencode",
         "cursor-agent",
-        permission_presets=_Presets(),
+        permission_presets=PermissionSettings(
+            _Presets(),
+            profiles={ProfileId(agent): tuple(PermissionPreset) for agent in ("claude", "codex")},
+            names={ProfileId("claude"): "Claude", ProfileId("codex"): "Codex"},
+        ),
         schedules=object(),
     )
     async with app.run_test() as pilot:
@@ -127,7 +129,8 @@ async def test_new_session_offers_the_agents_then_permissions_then_a_schedule() 
             "codex",
             "opencode",
             "grok",
-            f"{PERMISSION_TITLE} · {permission_label(PermissionPreset.ASK)}",
+            f"Claude launch permissions · {permission_label(PermissionPreset.ASK)}",
+            f"Codex launch permissions · {permission_label(PermissionPreset.ASK)}",
             "Schedule a session",
             "Back",
         ]

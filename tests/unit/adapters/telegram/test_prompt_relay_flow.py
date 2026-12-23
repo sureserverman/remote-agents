@@ -185,6 +185,21 @@ async def test_the_reply_reaches_the_relay_and_the_step_closes() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_command_to_a_codex_session_is_relayed_and_one_it_did_not_take_is_said() -> None:
+    held = RelayResult(RelayOutcome.UNCONFIRMED, PromptReason.MENU)
+    for text, result, said in (
+        ("/status", RelayResult(RelayOutcome.SENT), "Sent"),
+        ("/zzz", held, "command menu couldn't confirm that / command"),
+    ):
+        relay = _Relay(result)
+        chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+        codex = _boundary(relay, record=_record("codex"), relayable=frozenset({"codex"}))
+        anchor = await _send(chat, codex, text)
+        assert relay.submitted == [(_SESSION, text)]
+        assert said in chat.messages[anchor].text
+
+
+@pytest.mark.asyncio
 async def test_a_reply_from_anyone_but_the_owner_is_dropped() -> None:
     relay = _Relay()
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)

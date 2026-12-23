@@ -77,6 +77,7 @@ from remote_agents.ports.terminal import (
     RemoteControlRefused,
     TerminalObservation,
 )
+from remote_agents.ports.turn_interrupt import InterruptOutcome
 
 _LOG = logging.getLogger(__name__)
 
@@ -131,27 +132,32 @@ Outside the lifecycle table for `INTERRUPT`'s reason: the session's state does n
 RECONNECT_LABEL = "Reconnect"
 
 
-class InterruptOutcome(StrEnum):
-    """What came of asking the provider to interrupt the running turn."""
-
-    INTERRUPTED = "interrupted"
-    NOT_RUNNING = "not-running"
-    ALREADY_DONE = "already-done"
-    STALE = "stale"
-    UNKNOWN = "unknown"
-    UNAVAILABLE = "unavailable"
-
-
 _INTERRUPT_SENTENCES = {
     InterruptOutcome.INTERRUPTED: "Interrupted. The turn stopped; the session is still open.",
     InterruptOutcome.NOT_RUNNING: "The session is not running; nothing was interrupted.",
-    InterruptOutcome.ALREADY_DONE: "The turn had already finished; nothing was interrupted.",
+    InterruptOutcome.ALREADY_DONE: "Nothing is running, so nothing was interrupted.",
     InterruptOutcome.STALE: (
         "That turn had ended and another had started, so nothing was interrupted. "
         "Refresh the session to act on the turn that is running now."
     ),
     InterruptOutcome.UNKNOWN: "The turn's state could not be read; nothing was interrupted.",
-    InterruptOutcome.UNAVAILABLE: "The provider did not confirm the interrupt.",
+    InterruptOutcome.UNAVAILABLE: (
+        "The agent did not confirm the interrupt. It was asked once; look at the session before "
+        "you try again."
+    ),
+    InterruptOutcome.UNVERIFIED: (
+        "The interrupt was not sent: this host could not tell which program the session runs."
+    ),
+    InterruptOutcome.ASKING: (
+        "The interrupt was not sent: the agent is asking a question, or a menu is open."
+    ),
+    InterruptOutcome.HOLDS_TEXT: (
+        "The interrupt was not sent: the agent's input holds text, which the key would delete. "
+        "Send or clear it in the session first."
+    ),
+    InterruptOutcome.KEYS_BUSY: (
+        "The interrupt was not sent: something else was typing into the session."
+    ),
 }
 
 
@@ -159,8 +165,8 @@ def interrupt_offered(state: SessionState, turn_running: bool, started_at: objec
     """Whether a surface may offer Interrupt right now.
 
     Both facts are required. The session has to be RUNNING -- a stopped or preserved record has
-    no turn a provider could stop -- and the turn has to have been *verified* running, which is
-    `SessionService.working` answering `True` rather than `None`. An unknown answer offers
+    no turn a provider could stop -- and the turn has to have been *verified* running, by the
+    agent's server or by its hook's marker and its screen. An unknown answer offers
     nothing: a surface that guessed would be inviting the owner to interrupt whatever the
     provider happened to be doing next.
 
@@ -657,7 +663,7 @@ def rollover_actions(
         offered.append(RETRY_ROLLOVER)
     if switch_on and rolls:
         offered.append(ROLLOVER)
-    if profile_id in note_rollable:
+    if key is not None and profile_id in note_rollable:
         offered.append(NOTE_ROLLOVER)
     return tuple(offered)
 

@@ -294,6 +294,11 @@ class RemoteAgentsTui(App[AttachRequest | None]):
     ChoiceScreen #status {
         height: auto; max-height: 2; padding: 0 1; text-overflow: ellipsis; color: $foreground;
     }
+    /* Read whole before a press: what an agent's choices do, what Reconnect loses, and an
+       agent's own question. Each takes more rows than the two above. A share of the screen, so
+       the rows to press always keep theirs. */
+    PermissionsScreen #status, SessionDetailScreen #status { max-height: 50%; }
+    SessionFormScreen #status { max-height: 25%; }
     /* An empty status takes no rows (the console facelift): the region gives its rows back to
        the list rather than drawing a blank band. `set_status` and every compose site keep the
        class true. */
@@ -305,6 +310,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
        keeps the rows beneath it still, and the attach command it sometimes has to hold wraps
        across both of its rows at 80 columns. */
     ChoiceScreen #hint { height: 1; padding: 0 1; color: $text-muted; text-overflow: ellipsis; }
+    SessionFormScreen #hint { height: auto; max-height: 40%; }
     ChoiceScreen #hint.-empty { display: none; }
     /* Severity from the design system, so it resolves per theme rather than assuming a dark
        one — and always as the *second* signal: every caller that sets a severity has already
@@ -3089,7 +3095,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
                         None,
                         mode=mode,
                         permissions=(
-                            self.selection.permissions
+                            self.selection.permissions.get(ProfileId(profile.profile_id))
                             if self._services.backend.permission_presets is not None
                             and ProfileId(profile.profile_id)
                             in self._services.backend.permission_presets.profiles

@@ -16,7 +16,7 @@ import pytest
 from backends import SessionUseCaseDouble, backend_for
 from fake_telegram import FakeChat
 from surfaces import surface_pairs
-from telegram.error import TimedOut
+from telegram.error import BadRequest, Forbidden, TimedOut
 from textual.widgets import OptionList
 
 from remote_agents.adapters.telegram.service import build_private_bot
@@ -215,6 +215,28 @@ async def test_an_edit_that_failed_is_tried_again_on_the_same_clock() -> None:
     boundary._redraw_allowed_at = 0.0
     await boundary.redraw_while_waiting()
     assert boundary._session_list_state.waiting == frozenset()
+
+
+@pytest.mark.parametrize("error", [Forbidden("bot was blocked"), BadRequest("chat not found")])
+async def test_an_edit_telegram_refuses_is_not_tried_again_on_the_clock(error) -> None:
+    """The same edit gets the same answer, so a blocked bot must not ask every ten seconds."""
+    record, pane, chat = _record(), _Pane("Approval requested"), FakeChat()
+    boundary = build_private_bot(
+        7,
+        11,
+        backend=backend_for(sessions=_Sessions(record), waiting_reason=pane.waiting_reason),
+    )
+    boundary.attach_bot(chat.bot)
+    await boundary.sessions_command(chat.message_update("/sessions"), None)
+    pane.question = None
+    chat.bot.edit_error = error
+    with pytest.raises(type(error)):
+        await boundary.redraw_while_waiting()
+
+    reads = pane.reads
+    boundary._redraw_allowed_at = 0.0
+    await boundary.redraw_while_waiting()
+    assert pane.reads == reads
 
 
 async def test_the_bot_s_project_page_says_which_session_waits() -> None:

@@ -135,6 +135,13 @@ _GUARDED: dict[tuple[str, str], tuple[str, str, str]] = {
         "own_stale_line",
         "a dialog, or a composer holding anything but this session's own earlier binding line",
     ),
+    ("interrupt_turn", "(interrupt.key,)"): (
+        "running",
+        "running",
+        "anything but the marked turn the owner's Interrupt named, still running: a dialog, an "
+        "unread screen, another turn, and a draft where the key would delete it (one key, so "
+        "nothing is ever sent after the first)",
+    ),
     ("_interrupt_running_turn", "interrupt"): (
         "running",
         "running",

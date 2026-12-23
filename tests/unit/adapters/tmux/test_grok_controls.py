@@ -400,10 +400,21 @@ def test_the_declared_exit_is_the_recorded_verdict() -> None:
     assert composer.interrupt == ()
 
 
+@pytest.mark.parametrize("columns", [100, 50])
+def test_a_stop_reaches_a_grok_pane_that_shows_only_a_suggestion(columns: int) -> None:
+    """The suggestion is not the owner's text: a stop refused over it named a draft nobody typed."""
+    pane = _pane(f"suggestion_{columns}.txt")
+
+    asyncio.run(_terminal(pane, GROK_PROGRAM).graceful_stop(pane.session_id, _PROFILE))
+
+    assert pane.keys
+
+
 @pytest.mark.parametrize(
     ("name", "detail"),
     [
         ("signed_in_draft_100.txt", None),
+        ("suggestion_typed_over_100.txt", None),
         ("signed_in_permission_100.txt", None),
         ("signed_in_plan_approval_50.txt", None),
         ("trust_100.txt", None),
@@ -609,12 +620,13 @@ _BEFORE_GROK = ("legacy_", "current_")
 
 
 def test_no_grok_screen_without_a_menu_reads_as_one() -> None:
-    """Swept over every recorded Grok screen: only the two with the menu open read a menu, and
+    """Swept over every recorded Grok screen: only those with the menu open read a menu, and
     every screen with a composer and no menu reads menu-free above its box."""
     descriptor = profile_composers()[_GROK]
     folder = Path(__file__).resolve().parents[3] / "fixtures" / "grok_migration"
     names = sorted(p.name for p in folder.glob("*.txt") if not p.name.startswith(_BEFORE_GROK))
     menus = {"command_menu_open_120.txt", "command_menu_fuzzy_120.txt"}
+    menus |= {f"suggestion_pasted_over_{columns}.txt" for columns in (100, 50)}
     for name in names:
         capture = (folder / name).read_text(encoding="utf-8")
         screen = _screen(capture, descriptor.composer)

@@ -1043,12 +1043,44 @@ def _doctor_report(paths: ProductionPaths, config, drift: dict[str, object]) -> 
         liveness_meaning=supervisor.liveness_meaning,
         release=_release_state(),
         claude_limits=_claude_limits_state(paths),
+        hooks=_hooks_lines(paths),
         grok_hook=grok_hook_state(default_settings_path(paths.home, provider="grok")),
         opencode_plugin=_opencode_plugin_state(paths),
         limits_sources=_limits_source_lines(config),
         schedule_zone=schedule_zone_line(),
         screen_checks=_screen_check_lines(paths),
     )
+
+
+def _hooks_lines(paths: ProductionPaths) -> dict[str, str]:
+    """Every curated agent that takes hooks, and how its own stand. One that cannot be read costs
+    its line and never the report."""
+    from remote_agents.adapters.agents.registry import hook_state, provider_descriptors
+    from remote_agents.application.doctor import hooks_line
+    from remote_agents.ports.hook_review import HookState
+
+    lines: dict[str, str] = {}
+    for descriptor in provider_descriptors():
+        if descriptor.hooks is None:
+            continue
+        name = str(descriptor.hooks)
+        review = None if descriptor.composer is None else descriptor.composer.hook_review
+        waiting = None
+        try:
+            state = hook_state(name, default_settings_path(paths.home, provider=name))
+        except Exception:
+            _LOG.exception("could not read the hooks of %s", descriptor.profile_id)
+            state = HookState.UNREADABLE
+        # Asked only of hooks that are there: an agent with none of ours has none to wait for.
+        if review is not None and state is HookState.INSTALLED:
+            try:
+                waiting = asyncio.run(review.waiting(paths.home))
+            except Exception:
+                _LOG.exception("could not ask which hooks of %s wait", descriptor.profile_id)
+        lines[str(descriptor.profile_id)] = hooks_line(
+            name, state, review=None if review is None else review.title, waiting=waiting
+        )
+    return lines
 
 
 def _screen_check_lines(paths: ProductionPaths) -> dict[str, str] | None:

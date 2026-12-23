@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.91.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.92.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -198,7 +198,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.91.0 bash
+  | REMOTE_AGENTS_VERSION=v0.92.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -700,8 +700,11 @@ screen. Send Cancel or Back instead to leave the step without sending.
 
 What the relay never does: type into a dialog, press `Enter` on one, send a keystroke or a key
 name, run a `!` shell command, or answer an approval. Slash commands are reachable where the
-agent shows a command menu (Claude). So a compromised Telegram account can `/clear`, `/logout`
-or `/exit` a Claude session; that is the accepted cost recorded in DEC-099.
+agent shows a command menu this project reads (Claude, Codex and Grok). So a compromised Telegram
+account can `/clear`, `/logout` or `/exit` such a session; that is the accepted cost recorded in
+DEC-099. A command that opens a panel (Codex's `/status`) runs and is reported as not confirmed,
+because the input is no longer on the screen; until someone presses `Esc` in the pane, later
+messages wait or are refused.
 
 To drill it: send one message to an idle session and one to a busy one, and watch the busy one
 arrive after its turn ends. The automated drill is
@@ -904,6 +907,34 @@ REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest -q tests/live/test_screen
 A failed check is an alert, never a gate (DEC-002, DEC-155): the agent still launches, and
 only messages to it are refused, as they would be anyway.
 
+### Interrupting a turn
+
+**Interrupt** ends the turn that is running and leaves the session open. Both surfaces offer it
+above the stops, only while a turn is known to be running. The button is bound to the turn it was
+drawn for; if that turn has ended and another has started, the press is refused and you refresh.
+One key or one request is sent, never two.
+
+| Agent | How the turn is ended | What to know |
+|---|---|---|
+| Claude | `Esc` in its pane | Text you had typed stays. A message queued in Claude starts at once. Interrupted before its first output, Claude puts your message back in the input. |
+| Grok | `Ctrl+C` in its pane | Not sent while its input holds text, which the key would delete. |
+| Codex | its shared daemon, by the turn's id | Only for a session whose thread runs on the daemon. One started with a permission flag in its own command runs outside it and is not offered Interrupt. After `/new` or `/resume` in the session, Interrupt still looks at the conversation before it (BL-180). |
+| OpenCode | its server | A subagent it started may work on: look at the session. See the OpenCode section on its queue and interrupt. |
+
+Claude, Grok and OpenCode need their hooks installed (`remote-agents install-agent-hooks --provider
+claude`, `--provider grok`, `--provider opencode`): the hook is what says a turn started. Without it
+there is no Interrupt button.
+
+When nothing was sent, the answer says why:
+
+- *could not tell which program the session runs*: the pane could not be verified.
+- *the agent is asking a question, or a menu is open*: the key would answer it. Answer it first.
+- *the agent's input holds text*: send or clear it in the session first (Grok).
+- *something else was typing into the session*: try again.
+
+*The agent did not confirm the interrupt* is different: it **was** sent, once. Look at the session
+before you press again.
+
 ## Scheduled sessions
 
 Schedules are rows in the domain store (`schedules`, migration 17). Only the bot's service fires
@@ -1073,9 +1104,9 @@ if it is not needed.
 A session that runs no plan has no workflow to hand off, so **Rollover now** would only wait
 for a plan that never comes (`request-unanswered`). **Rollover with a note** moves it instead (BL-119, WF-CONT-007):
 the button on the bot's session screen, or the row of the same name in the terminal's session
-detail. It is offered on a running `claude`, `codex` or Grok session (Grok since 0.91.0) with no
-rollover open, **whatever the auto-rollover switch says**: your press is the consent for this one
-rollover. OpenCode sessions do not offer it.
+detail. It is offered on a running session of any of the four agents (Grok since 0.91.0, OpenCode
+since 0.92.0) with no rollover open, **whatever the auto-rollover switch says**: your press is the
+consent for this one rollover.
 
 1. Once the session is idle, the service makes a folder for this one rollover in the
    session's folder, `.remote-agents-note-<id>/` (git ignores it), and types one fixed
@@ -1882,6 +1913,20 @@ or one another tool put there — is left where it is. On a host that was never 
 to, `--remove` reports `no agent hooks in <path>` or `no settings file at <path>` and exits 0.
 
 ### When notifications stop arriving and nothing complains
+
+**Start with the hooks.** `remote-agents doctor --json` reports `hooks`, one line for each agent:
+
+| Line | Meaning | What to do |
+|---|---|---|
+| `installed` | This release's hooks are in the agent's settings. | Nothing. |
+| `missing` | None of ours are there, or OpenCode's settings no longer name our plugin, so the agent reports no activity. | Run the command the line names. |
+| `stale` | Ours are there, but another release or another install wrote them. | Run the command the line names. |
+| `changed by hand` | Our command runs from an entry somebody has edited or wrapped. | Take that entry out first: the installer leaves it alone, so running the command alone would add a second and report each event twice. |
+| `unreadable` | The file is broken, is a link where ours must not be one, or is somebody else's file under our name. | Run the command: it says why and changes nothing. |
+| `installed, waiting for you` | Codex has new or changed hooks, ours or a plugin's, and runs none of those until you trust them. A new session opens on that question. | Open a Codex session and answer *Hooks need review*. |
+
+Codex is asked through its running daemon. With no daemon the line says that the review could not be
+read. `grok_hook` and `opencode_plugin` stay as they were.
 
 The failure mode to know about is a symlink standing anywhere on the spool path. The hook opens its
 directory through a check that refuses to write *through* a link, and it cannot say so: it is
@@ -3016,12 +3061,20 @@ nothing: an older version opens it, and its `doctor` reports `database_ready` fa
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
 
-**Rolling back below 0.91.0: take Grok's hooks out first, while the newer version is still
+**Rolling back below 0.92.0: remove the `[permissions]` table** from `config.toml`. An older version
+refuses the file while it is there. OpenCode keeps **Ask me** and **Full access** on each conversation
+started with them, and an older version neither shows nor removes them. Before rolling back, set
+OpenCode's launch permissions to **Agent's own configuration** and resume each such conversation once.
+Finish or cancel every open rollover first, of any agent. One going to another project carries its
+permissions, which 0.91.0 refuses for every agent but Codex; and 0.91.0 cannot do OpenCode's note rollover.
+
+**Rolling back below 0.91.0: let every note rollover of a Grok session finish, or cancel it, and
+then take Grok's hooks out first, while the newer version is still
 installed.** Run `remote-agents install-agent-hooks --provider grok --remove`, roll back, then run
-it without `--remove`. An older version knows four of the six events. It leaves the other two in
-the file, where they record nothing and its own `--remove` misses them. Let a note rollover of a
-Grok session finish first, or cancel it: an older version refuses one that was only asked for, and
-may not manage to type the note's message into the new session.
+it without `--remove`. A note rollover needs the hooks, so it must end before they go; and an
+older version refuses one that was only asked for, or may not manage to type the note's message
+into the new session. An older version knows four of the six events. It leaves the other two in
+the file, where they record nothing and its own `--remove` misses them.
 
 **Rolling back below 0.84.0**
 

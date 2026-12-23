@@ -99,7 +99,7 @@ class _Sessions(SessionUseCaseDouble):
     async def working(self, _session_id):
         return self.running
 
-    async def turn_started_at(self, _session_id):
+    async def running_turn(self, _session_id):
         return TURN_STARTED if self.running else None
 
     async def interrupt(self, _session_id, *, expected_started_at=None):

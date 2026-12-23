@@ -52,6 +52,11 @@ drill's own settings:
 | 2 | the composer's `ask` | refused it: that is a read-only question mode, not a permission mode |
 | 3 | Normal: no label on the composer, "Switched to mode: Agent" | asked |
 
+Run 1 says less than it seems. `echo` runs without asking in every mode (Grok's own guide), and the
+mode a hook reports is not reliable on a signed-in host: on 2026-12-22 a launch with `auto` reported
+`default` when it quit. Measured that day with a stand-in model and `permission_mode = "auto"` saved,
+`--permission-mode default` asked before `cp` and `bypassPermissions` ran it.
+
 So a Grok in Auto-review, which is how a new session starts, seldom asks and seldom sends this
 notice. `idle_prompt`, sent a minute after a turn ends, was seen in runs 1 and 2 and recorded
 nothing.

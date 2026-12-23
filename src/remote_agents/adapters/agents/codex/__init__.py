@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import partial
 from pathlib import Path
 
 from remote_agents.adapters.agents.codex.account_limits import CodexAccountLimitsReader
@@ -16,6 +17,8 @@ from remote_agents.adapters.agents.codex.sessions import (
     CodexSessionCatalogue,
 )
 from remote_agents.adapters.agents.codex.thread_settings import CodexThreadPermissions, daemon_pid
+from remote_agents.adapters.agents.codex.turn_interrupt import CodexTurnInterrupt
+from remote_agents.adapters.agents.thread_binding import thread_of
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.provider_descriptor import (
@@ -67,6 +70,11 @@ def descriptor() -> ProviderDescriptor:
         # Presets are applied to the thread on the shared daemon, never passed as launch flags:
         # a flag runs the TUI off the daemon and so without Remote Control (v0.70.0).
         thread_permissions=daemon,
+        # Read each time a session's detail is drawn, so a daemon that hangs may hold it for less
+        # than a preset is given.
+        turn_interrupt=lambda activity, resumed_from: CodexTurnInterrupt(
+            CodexThreadPermissions(timeout=3.0), partial(thread_of, activity), resumed_from
+        ),
         # The shared daemon runs every turn and outlives the tmux server, keeping the label of
         # the pane it started from; `doctor` reads it (BL-147, DEC-140).
         daemon=AgentDaemon(
@@ -152,10 +160,28 @@ def descriptor() -> ProviderDescriptor:
             # a braille spinner for the whole turn (`⠋ Count to 150 | workspace`), dropped when
             # the turn ends (measured 2026-09-23).
             busy_title=(r"^[\u2800-\u28ff] ",),
-            # A long paste folds to `[Pasted Content 2969 chars]` (`composed_long.txt`). Its
-            # command menu is drawn *under* the composer, where it hides the model line, so a
-            # `/` message is refused before pasting (no `command_menu`).
+            # A long paste folds to `[Pasted Content 2969 chars]` (`composed_long.txt`).
             folded=(r"\[Pasted Content \d+ chars\]",),
+            # The command menu, directly above the composer, the entry `Enter` runs marked `›`
+            # and every description two or more spaces after its name (`composed_menu_*.txt`,
+            # 0.179.0, 2026-12-22). An older Codex drew it *under* the composer, where it hid the
+            # model line (`composed_slash.txt`): that screen shows no composer, so no `Enter`.
+            command_menu=(
+                r"^› (?P<first>/\S+) {2,}\S[^\n]*(?:\n {2,}\S[^\n]*)*"
+                r"\n› (?=/[^\n]*(?:\n  [^\n]*)*\Z)"
+            ),
+            # Arguments close the menu, and so does a command Codex does not have. Then the row
+            # above the composer's rule is blank (`composed_command_*.txt`), or is Codex's `⚠` usage
+            # warning under a blank one (`idle_0174.txt`). An argument it knows opens a menu of its
+            # own, whose marked value has to be the one typed (`composed_argument_menu_*.txt`). The
+            # argument is on the command's own row: Codex runs a bare first row and drops the rest
+            # (`composed_command_lines_*.txt`).
+            menu_absent=(
+                r"\n(?:[ \t\xa0]*(?:\n[ \xa0]*⚠ [^\n]*)?"
+                r"|› (?P<value>(?!/)\S+)(?: {2,}[^\n]*)?(?:\n {2,}\S[^\n]*)*)"
+                r"\n[─━═]{3,}[^\n]*\n› /\S+[ \xa0]+(?(value)(?P=value)[ \xa0]*\n|\S)"
+                r"(?![\s\S]*\n› )"
+            ),
             dialogs=(
                 r"^  Press enter to (?:confirm|continue)",
                 r"^  Would you like to run the following command\?",
@@ -171,7 +197,13 @@ def descriptor() -> ProviderDescriptor:
             # that merely shows the words (a diff, a transcript) is no owner dialog; the loose
             # `dialogs` entry above still refuses to type there, the safe direction.
             hook_review=HookReviewDialog(
-                hook_review_menu, 3, daemon.current_hook_set, highlighted, trust_row=2
+                hook_review_menu,
+                3,
+                daemon.current_hook_set,
+                highlighted,
+                trust_row=2,
+                title="Hooks need review",
+                waiting=daemon.hooks_waiting,
             ),
             owner_dialogs=(
                 OwnerDialog(
@@ -194,7 +226,7 @@ def descriptor() -> ProviderDescriptor:
         # by the limit-screen watch, because this agent reports no limit event of its own.
         limit_screen=LIMIT_SCREEN,
         # staged-planning's Codex planning plugin, reached as a `$` skill mention:
-        # Codex declares no command menu, so a `/` command would be refused unsent.
+        # Codex takes a skill by that name, not as a `/` command.
         adopt_template="$planning:executing-plans --adopt-handoff {handoff_id}",
         # Asked to write a handoff note at a path, then to read one (BL-119); measured by
         # Sub-plan 5 Task 2.6 on a real session.

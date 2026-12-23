@@ -2,8 +2,10 @@
 
 On a real tmux server, a disposable pane draws Grok's measured idle composer. The terminal looks
 at it and reads it idle. Then the pane redraws, as a running turn for the prompt and as a
-permission card for the stop. Each send judges the screen again, under the key lock it types
-under, so neither types anything: every byte the pane receives is recorded, and none arrives.
+permission card for the stop and for the interrupt of a marked turn. Each send judges the screen
+again, under the key lock it types under, so none types anything: every byte the pane receives is
+recorded, and none arrives. The same record shows the one key an interrupt of a running turn does
+send.
 
 Run alone: real-tmux tests fail spuriously beside another uv/pytest.
 """
@@ -14,6 +16,7 @@ import asyncio
 import os
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -21,11 +24,13 @@ from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.agents.registry import profile_composers, profile_trust_dialogs
+from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner, LaunchProfile, TmuxTerminal
 from remote_agents.domain.cli_generation import CliGeneration
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.ports.terminal import AGENT_ASKING, PromptOutcome
+from remote_agents.ports.turn_interrupt import InterruptOutcome
 
 PROJECT = ProjectId("opaque-editor")
 PROFILE = ProfileId("cursor-agent")
@@ -87,8 +92,10 @@ class Rig:
             composers=profile_composers(),
             trust_dialogs=profile_trust_dialogs(),
             generation_of=generation_of,
+            turn_markers=FileTurnMarkers(tmp_path),
         )
         self.session_id = SessionId.new()
+        self.markers = FileTurnMarkers(tmp_path)
 
     def capture(self) -> str:
         return subprocess.run(
@@ -148,4 +155,34 @@ async def test_a_stop_onto_a_screen_that_changed_after_the_look_types_nothing(ri
     await asyncio.sleep(0.5)
 
     assert observation.detail == AGENT_ASKING and observation.live
+    assert not rig.typed.exists(), rig.typed.read_bytes()
+
+
+def _marked(rig: Rig) -> datetime:
+    rig.markers.start(str(rig.session_id), owner="the-agent")
+    started = rig.markers.started_at(str(rig.session_id))
+    assert started is not None
+    return started
+
+
+async def test_an_interrupt_of_the_running_turn_types_one_ctrl_c(rig: Rig) -> None:
+    await _looked_idle_then_changed(rig, "[stop]")
+    started = _marked(rig)
+    assert await rig.terminal.running_turn(rig.session_id) == started
+
+    # This stand-in goes on drawing its turn, so nothing confirms the key and none follows it.
+    said = await rig.terminal.interrupt_turn(rig.session_id, started)
+
+    assert said is InterruptOutcome.UNAVAILABLE
+    assert rig.typed.read_bytes() == b"\x03"
+
+
+@pytest.mark.parametrize("rig", [("signed_in_permission_50.txt",)], indirect=True)
+async def test_an_interrupt_onto_a_question_that_arrived_types_nothing(rig: Rig) -> None:
+    await _looked_idle_then_changed(rig, ":select")
+
+    said = await rig.terminal.interrupt_turn(rig.session_id, _marked(rig))
+    await asyncio.sleep(0.5)
+
+    assert said is InterruptOutcome.ASKING
     assert not rig.typed.exists(), rig.typed.read_bytes()

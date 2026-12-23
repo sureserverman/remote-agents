@@ -152,6 +152,7 @@ _LOADED_BEFORE = frozenset(
         "remote_agents.ports.session_store",
         "remote_agents.ports.terminal",
         "remote_agents.ports.terminal_text",
+        "remote_agents.ports.turn_interrupt",
     }
 )
 

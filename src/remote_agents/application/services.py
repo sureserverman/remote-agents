@@ -101,6 +101,8 @@ from remote_agents.ports.terminal import (
     TerminalPort,
     TrustAnswer,
 )
+from remote_agents.ports.thread_permissions import ThreadPermissionsError
+from remote_agents.ports.turn_interrupt import TurnInterrupt
 from remote_agents.ports.worktree_store import WorktreeStore, WorktreeUnavailable
 
 _LOG = logging.getLogger(__name__)
@@ -337,6 +339,7 @@ class SessionService:
         project_paths: Mapping[ProjectId, Path] | None = None,
         after_launch: Callable[[SessionId, ProfileId], Awaitable[object]] | None = None,
         control: Mapping[ProfileId, AgentControl] | None = None,
+        interrupts: Mapping[ProfileId, TurnInterrupt] | None = None,
         cancel_rollover: Callable[[SessionId, str], Awaitable[bool]] | None = None,
     ) -> None:
         self._store = store
@@ -349,6 +352,10 @@ class SessionService:
         # agent that only draws a question in its pane, which is why a surface offers an answer
         # only where this mapping has an entry.
         self._control = dict(control or {})
+        # How a turn is ended for an agent with no such server control: over its own daemon, or
+        # with one key. Apart from `_control`, whose presence also means asks can be answered and
+        # `working` is known without the screen.
+        self._interrupts = dict(interrupts or {})
         # Asked once a launch reports its pane up, before the launch's own event is recorded,
         # so the record a launch answers with already names what the pane runs (the CLI
         # generation binder). A failure costs that answer, never the launch.
@@ -1146,6 +1153,8 @@ class SessionService:
             options.update(fresh_origin=fresh_origin, launch_claim=launch_claim)
         if preset is not None:
             options["permissions"] = preset
+            if not self._permissions.settings.changes_live(record.profile_id):
+                options["permissions_owed"] = False
         if self._project_paths is not None:
             root = self._project_paths.get(record.project_id)
             if root is not None:
@@ -1673,18 +1682,29 @@ class SessionService:
             _LOG.exception("reading whether %s has work running failed", session_id)
             return None
 
-    async def turn_started_at(self, session_id: SessionId) -> datetime | None:
-        """When the session's running turn started, when the provider records it."""
+    async def running_turn(self, session_id: SessionId) -> datetime | None:
+        """When the turn an interrupt would end started, or None when there is nothing to end.
+
+        None too for an agent that declares no interrupt, and when the read failed: a surface
+        offers no interrupt it cannot aim (DEC-155).
+        """
         record = await self._store.get(session_id)
-        if record is None:
+        if record is None or record.state is not SessionState.RUNNING:
             return None
         control = self._control.get(record.profile_id)
-        if control is None:
-            return None
+        interrupts = self._interrupts.get(record.profile_id)
         try:
-            return await control.turn_started_at(session_id)
+            if control is not None:
+                if await control.working(session_id) is not True:
+                    return None
+                return await control.turn_started_at(session_id)
+            return None if interrupts is None else await interrupts.running_turn(session_id)
+        except ThreadPermissionsError as error:
+            # Asked on every draw of the session, and a server that is not running is ordinary.
+            _LOG.warning("the running turn of %s could not be read: %s", session_id, error)
+            return None
         except Exception:
-            _LOG.exception("reading when the turn on %s started failed", session_id)
+            _LOG.exception("reading the running turn of %s failed", session_id)
             return None
 
     async def interrupt(
@@ -1698,10 +1718,10 @@ class SessionService:
         `None` is no answer at all, which offers nothing to interrupt.
 
         One call follows the check and nothing is retried. **The turn is bound by its start
-        time**, read from the marker its own hooks write: the provider's API carries no turn
-        identifier, so a start time is the identity available, and a press that finds a
-        different one (or none) is refused as stale rather than interrupting whatever started
-        next. The row itself is only drawn when that identity exists.
+        time**, read from the marker its own hooks write or from the agent's server: every agent
+        has one, and a press that finds a different one (or none) is refused as stale rather than
+        interrupting whatever started next. The row itself is only drawn when that identity
+        exists.
         """
         async with self._locks.for_session(session_id):
             record = await self._store.get(session_id)
@@ -1709,7 +1729,7 @@ class SessionService:
                 return InterruptOutcome.NOT_RUNNING
             control = self._control.get(record.profile_id)
             if control is None:
-                return InterruptOutcome.UNAVAILABLE
+                return await self._interrupt_without_control(record, expected_started_at)
             try:
                 working = await control.working(session_id)
             except Exception:
@@ -1732,6 +1752,22 @@ class SessionService:
                 _LOG.exception("interrupting the turn on %s failed", session_id)
                 return InterruptOutcome.UNKNOWN
             return InterruptOutcome.INTERRUPTED if confirmed else InterruptOutcome.UNAVAILABLE
+
+    async def _interrupt_without_control(
+        self, record: SessionRecord, expected: datetime | None
+    ) -> InterruptOutcome:
+        """The same press for an agent of `_interrupts`, which re-checks the turn itself: with a
+        key, the look and the key have to share one hold of the pane's lock."""
+        interrupts = self._interrupts.get(record.profile_id)
+        if interrupts is None:
+            return InterruptOutcome.UNAVAILABLE
+        if expected is None:
+            return InterruptOutcome.STALE
+        try:
+            return await interrupts.interrupt_turn(record.session_id, expected)
+        except Exception:
+            _LOG.exception("interrupting the turn on %s failed", record.session_id)
+            return InterruptOutcome.UNKNOWN
 
     async def queued(self, session_id: SessionId) -> tuple[QueueEntry, ...] | None:
         """The provider's inbox for this session, or None when there is none to read.

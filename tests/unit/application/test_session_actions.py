@@ -638,6 +638,24 @@ def test_rollover_with_a_note_is_absent_while_a_rollover_is_open(
     assert NOTE_ROLLOVER not in _with_note(open_state=open_state)
 
 
+@pytest.mark.parametrize("program", [None, "grok"])
+def test_rollover_with_a_note_needs_a_verified_pane(program: str | None) -> None:
+    """The note is asked for by typing into the pane, so an unverified one is offered nothing."""
+    from remote_agents.domain.cli_generation import CliGeneration
+
+    grok = ProfileId("cursor-agent")
+    offered = rollover_actions(
+        SessionState.RUNNING,
+        grok,
+        _ROLLABLE,
+        switch_on=False,
+        open_state=None,
+        note_rollable=frozenset({grok}),
+        program=None if program is None else CliGeneration(program),
+    )
+    assert offered == (() if program is None else (NOTE_ROLLOVER,))
+
+
 def test_no_note_rollable_profiles_offers_no_note_rollover() -> None:
     """The default: a caller that hands in no set offers it on nothing."""
     assert NOTE_ROLLOVER not in _rollover()

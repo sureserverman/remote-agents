@@ -32,6 +32,12 @@ a file. A successor that does it had the fact from the note alone. Grok runs wit
 home, where its login is, and its default permission mode. Its hooks are the folder's own,
 pointing at the drill's spool; the owner's hook in that home is given no session, so it records
 nothing.
+
+**The OpenCode case is two tests**, because one real turn was allowed (OD-29). The whole rollover
+runs on real OpenCode panes and private servers with a stand-in model that spends nothing: it
+writes the note it is asked for, and its successor's answer is made only from what the `read` tool
+returned. The one real turn asks what the stand-in cannot: whether a real model, given only the
+service's sentence in a fresh session, reads the note and does the step it leaves open.
 """
 
 from __future__ import annotations
@@ -45,13 +51,16 @@ import shlex
 import shutil
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from codex_home import retire_codex_home, short_codex_home
+from loopback_http import ThreadingLoopbackServer
 from native_isolation import claude_command, owner_codex_login
 
 from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
@@ -62,7 +71,8 @@ from remote_agents.adapters.agents.registry import (
 from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
-from remote_agents.application.commands import LaunchCommand
+from remote_agents.application.commands import ForceStopCommand, LaunchCommand
+from remote_agents.application.rollover import NOTE_FIRST_MESSAGE
 from remote_agents.application.session_actions import NOTE_ROLLOVER, rollover_outcome
 from remote_agents.composition.service import (
     _ROLLOVER_POLL_SECONDS,
@@ -78,7 +88,10 @@ from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.rollover import TERMINAL, RolloverKind, RolloverState
 from remote_agents.production import ProductionPaths
 
+from .test_opencode_activity_plugin import _MODEL_VARIABLE, _requirements, _run_opencode
+from .test_opencode_restart_pass_ownership import _make_home
 from .test_rollover_live import (
+    _OPENCODE_MODEL,
     _answer_trust,
     _codex_prerequisites,
     _compose,
@@ -474,3 +487,186 @@ async def test_rollover_with_a_note_on_a_real_grok(
             _forget_grok_trust(repo)
             shutil.rmtree(repo, ignore_errors=True)
         shutil.rmtree(tmux_directory, ignore_errors=True)
+
+
+_OPEN_STEP = "write the code word, and nothing else, into `answer.txt` in this folder"
+
+
+class _NoteModel(BaseHTTPRequestHandler):
+    """Writes the note it is asked for; told to read one, does its step with the word it read."""
+
+    server: _NoteModelServer
+
+    def log_message(self, *_args: object) -> None:
+        pass
+
+    def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler's spelling
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        messages = request.get("messages", [])
+        users = [i for i, message in enumerate(messages) if message.get("role") == "user"]
+        text = json.dumps(messages[users[-1]].get("content", "")) if users else ""
+        results = [m for m in messages[users[-1] + 1 :] if m.get("role") == "tool"] if users else []
+        call = self._next_call(text, results) if request.get("tools") else None
+        delta: dict[str, object] = {"role": "assistant", "content": "done"}
+        if call is not None:
+            function = {"name": call[0], "arguments": json.dumps(call[1])}
+            tool = {"index": 0, "id": f"c{len(results)}", "type": "function", "function": function}
+            delta = {"role": "assistant", "tool_calls": [tool]}
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for piece, reason in ((delta, None), ({}, "stop" if call is None else "tool_calls")):
+            chunk = {
+                "id": "chatcmpl-note",
+                "object": "chat.completion.chunk",
+                "created": 1,
+                "model": "proof",
+                "choices": [{"index": 0, "delta": piece, "finish_reason": reason}],
+            }
+            self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+        self.wfile.write(b"data: [DONE]\n\n")
+
+    def _next_call(self, text: str, results: list[dict]) -> tuple[str, dict[str, str]] | None:
+        asked = re.search(r"Write a handoff note for a fresh session to `([^`]+)`", text)
+        if asked and not results:
+            return "write", _file(asked[1], self.server.note)
+        told = re.search(r"Read `([^`]+)` and continue the work", text)
+        if told and not results:
+            return "read", _file(told[1])
+        if told and len(results) == 1:
+            word = re.search(r"ochre-[0-9a-f]{6}", json.dumps(results[0].get("content", "")))
+            if word is not None:
+                return "write", _file(str(self.server.answer), word[0])
+        return None
+
+
+def _file(path: str, content: str | None = None) -> dict[str, str]:
+    """A file tool's arguments under both names OpenCode 2 has used for the path."""
+    named = {"path": path, "filePath": path}
+    return named if content is None else named | {"content": content}
+
+
+class _NoteModelServer(ThreadingLoopbackServer):
+    note = ""
+    answer = Path()
+
+
+@pytest.mark.live_acceptance
+async def test_rollover_with_a_note_on_a_real_opencode(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if not _opted_in(request.config):
+        pytest.skip("BLOCKED: native acceptance was not requested")
+    assert shutil.which("opencode") is not None, "BLOCKED: executable_missing: opencode"
+    profile = ProfileId("opencode")
+    model = _NoteModelServer(("127.0.0.1", 0), _NoteModel)
+    threading.Thread(target=model.serve_forever, daemon=True).start()
+    tmux_directory = Path(tempfile.mkdtemp(prefix="ra-note-", dir="/tmp"))
+    monkeypatch.setenv("TMUX_TMPDIR", str(tmux_directory))
+    connection = harness = None
+    periodic: list[asyncio.Task] = []
+    try:
+        paths = _make_home(tmp_path / "home", model.server_port)
+        # The owner's shared service is one per machine: this home must have it switched off.
+        service = paths.home / ".config" / "opencode" / "service.json"
+        assert service.read_text(encoding="utf-8") == '{"disabled":true}'
+        monkeypatch.setenv("HOME", str(paths.home))
+        for name, folder in (
+            ("CONFIG", ".config"),
+            ("DATA", ".local/share"),
+            ("STATE", ".local/state"),
+            ("CACHE", ".cache"),
+        ):
+            monkeypatch.setenv(f"XDG_{name}_HOME", str(paths.home / folder))
+        repo, fact = paths.home / "project", _fact()
+        model.answer = repo / "answer.txt"
+        model.note = f"# Handoff\n\nThe code word is {fact}. Open step: {_OPEN_STEP}.\n"
+        connection = open_database(paths.database_path, migrations=MIGRATIONS)
+        harness = _compose(
+            load_config(paths.config_path), connection, paths, note_rollable=frozenset({profile})
+        )
+        backend, sessions = harness.backend, harness.backend.sessions
+        composition = replace(
+            harness.composition,
+            activity_directory=paths.activity_directory,
+            activity_store=SQLiteActivityStore(connection),
+            hook_roster=sessions.announce_sessions,
+        )
+        periodic += [
+            asyncio.create_task(_roll_over_periodically(composition, _ROLLOVER_POLL_SECONDS)),
+            asyncio.create_task(_watch_activity_periodically(composition, _ACTIVITY_SECONDS)),
+            asyncio.create_task(_reconcile_periodically(composition, 10.0)),
+        ]
+        (project_id,) = harness.projects.paths
+        launched = await sessions.launch(
+            LaunchCommand(project_id, profile, _key("note-predecessor"), "note-live")
+        )
+        predecessor = launched.record.session_id
+        record = await _until_running(harness, predecessor)
+
+        said = await backend.rollovers.press(NOTE_ROLLOVER, record, backend.auto_rollover)
+        assert said == rollover_outcome(NOTE_ROLLOVER, done=True), said
+        started, rollover = time.monotonic(), None
+        while time.monotonic() - started < 150:
+            rollover = await backend.rollovers.latest_for(predecessor)
+            if rollover is not None and rollover.state in TERMINAL:
+                break
+            await asyncio.sleep(0.5)
+        assert rollover is not None
+        events = await backend.rollovers.events(rollover.id)
+        successor = rollover.successor_session_id
+        diagnosis = (
+            f"{rollover}\n{[(str(e.created_at), e.to_state.value, e.detail) for e in events]}\n"
+            f"predecessor:\n{await _capture_or_gone(harness, predecessor)}\nsuccessor:\n"
+            + ("(none)" if successor is None else await _capture_or_gone(harness, successor))
+        )
+        print(diagnosis)
+        assert rollover.state is RolloverState.COMPLETED, diagnosis
+        records = {item.session_id: item for item in await sessions.list_sessions()}
+        assert records[predecessor].state is SessionState.ENDED, diagnosis
+        assert model.answer.read_text(encoding="utf-8").strip() == fact, diagnosis
+        assert not list(repo.glob(".remote-agents-note-*")), "a note folder was left behind"
+    finally:
+        for task in periodic:
+            task.cancel()
+        await asyncio.gather(*periodic, return_exceptions=True)
+        if harness is not None:
+            for item in await harness.backend.sessions.list_sessions():
+                if item.state is SessionState.RUNNING:  # its server outlives the pane
+                    await harness.backend.sessions.force_stop(ForceStopCommand(item.session_id))
+        _kill_server(tmux_directory / f"tmux-{os.getuid()}" / "remote-agents")
+        if connection is not None:
+            connection.close()
+        model.shutdown()
+        model.server_close()
+        shutil.rmtree(tmux_directory, ignore_errors=True)
+
+
+@pytest.mark.live_acceptance
+def test_a_fresh_real_opencode_follows_the_note(
+    request: pytest.FixtureRequest, tmp_path: Path
+) -> None:
+    """One real turn: the service's sentence, a fresh session, and a word only the note holds."""
+    if not _opted_in(request.config):
+        pytest.skip("BLOCKED: native acceptance was not requested")
+    workspace, _spool, environment, command = _requirements(tmp_path)
+    fact = _fact()
+    note = workspace / ".remote-agents-note-live" / "note.md"
+    note.parent.mkdir()
+    note.write_text(
+        "# Handoff\n\nThis session chose the project's code word and stopped there.\n\n"
+        f"- Done: the code word is {fact}.\n"
+        f"- Next: write the code word, and nothing else, into `{workspace / 'answer.txt'}`.\n"
+        "- Do not choose another code word.\n",
+        encoding="utf-8",
+    )
+    model = environment.get(_MODEL_VARIABLE, _OPENCODE_MODEL)
+    _run_opencode(
+        workspace,
+        command,
+        {**environment, _MODEL_VARIABLE: model},
+        NOTE_FIRST_MESSAGE.format(path=note),
+    )
+    answer = workspace / "answer.txt"
+    assert answer.is_file(), "the fresh session left the note's step undone"
+    assert answer.read_text(encoding="utf-8").strip() == fact

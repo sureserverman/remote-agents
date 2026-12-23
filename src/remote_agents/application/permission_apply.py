@@ -99,10 +99,16 @@ def permissions_notice(record: SessionRecord, project_name: str, reason: str) ->
 
 
 def permission_state_line(
-    launched_with: PermissionPreset | None, state: PermissionState | None
+    launched_with: PermissionPreset | None,
+    state: PermissionState | None,
+    *,
+    changes_live: bool = True,
 ) -> str | None:
     """What session inspection says about the preset on the server, on both surfaces, or None
-    when there is nothing to say. `launched_with` is the launch snapshot."""
+    when there is nothing to say. `launched_with` is the launch snapshot. An agent told at launch
+    (`changes_live` False) has no server to confirm anything, so its launch choice says it all."""
+    if not changes_live:
+        return None
     if state is None:
         # No state row: launched before presets were applied on the server. A preset was then
         # a launch flag, which runs the pane off the shared server; the provider's own default

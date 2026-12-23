@@ -521,7 +521,7 @@ def test_a_tmux_failure_finding_the_pane_is_a_refusal_not_an_exception(monkeypat
     assert pane.typed == []
 
 
-@pytest.mark.parametrize("agent", ["codex", "opencode"])
+@pytest.mark.parametrize("agent", ["opencode"])
 def test_a_slash_command_is_refused_before_pasting_where_no_menu_can_be_read(agent: str) -> None:
     """Pasted and never submitted, it would strand a draft that refuses every later message."""
     pane = PromptPane([_screen(agent, "idle")], profile=agent)

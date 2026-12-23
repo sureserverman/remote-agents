@@ -56,6 +56,9 @@ GROK_COMPOSER = ComposerScreen(
     ),
     # The box's own border and margin, on the first row after `❯` and on every continuation.
     draft_line=r"^\s*│?\s*|\s*│$",
+    # Typed and pasted text, a `/` command and an `@` file are not italic (2.0.25,
+    # `suggestion_*_over_*.txt`, 2026-12-22).
+    suggestion="italic",
     # A box shorter than its draft shows the draft's end and a bar: one row of it on an 80x24
     # welcome screen, eight in a conversation (2.0.25, `draft_scrolled_*.txt`).
     scrolled=r" █ │$",
@@ -86,9 +89,10 @@ GROK_COMPOSER = ComposerScreen(
         r"^  ─{3,}[^\n]*\n    ❯ (?P<first>/\S+)[^\n]*(?:\n {6,}\S[^\n]*)*\n  ─{3,}[^\n]*\n  ╭"
     ),
     # No menu: the row directly above the input box is not the menu's closing rule. A
-    # bracketed paste, as the guarded send types, opens no menu, with or without arguments
-    # (`adopt_line_pasted_{160,100,50}.txt`, `command_pasted_bare_160.txt`); swept over every
-    # recorded Grok screen (`test_grok_controls.py`).
+    # bracketed paste, as the guarded send types, opens none with arguments
+    # (`adopt_line_pasted_{160,100,50}.txt`); a bare command may (`suggestion_pasted_over_100.txt`)
+    # or may not (`command_pasted_bare_160.txt`). Swept over every recorded Grok screen
+    # (`test_grok_controls.py`).
     menu_absent=r"(?:\A|\n)(?!  ─)[^\n]*\n  ╭[^\n]*\n  │ ❯",
 )
 

@@ -63,6 +63,7 @@ from remote_agents.domain.cli_generation import (
 from remote_agents.domain.conversations import ProviderConversationId
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.profiles import (
+    LaunchPermissions,
     PermissionPreset,
     ProfileError,
 )
@@ -74,6 +75,7 @@ from remote_agents.ports.hook_review import HookAnswer, HookReview
 from remote_agents.ports.private_directory import open_private_directory
 from remote_agents.ports.prompt_rules import pre_paste_refusal, prompt_text, text_refusal
 from remote_agents.ports.provider_descriptor import ExitTasks, ProviderDescriptor, TrustDialog
+from remote_agents.ports.server_permissions import ServerPermissions
 from remote_agents.ports.terminal import (
     AGENT_ASKING,
     COMPOSER_HOLDS_TEXT,
@@ -103,6 +105,7 @@ from remote_agents.ports.terminal import (
     TrustAnswer,
     screen_excerpt,
 )
+from remote_agents.ports.turn_interrupt import InterruptKey, InterruptOutcome
 from remote_agents.ports.turn_markers import ConversationMarks, StartedMarks, TurnMarkers
 
 _LOG = logging.getLogger(__name__)
@@ -204,6 +207,10 @@ class TerminalWaits:
     """The whole of one relayed delivery, every tmux call in it included. The bot handles one
     update at a time, so a tmux call that never returned would otherwise freeze it."""
 
+    cut_off_settle: float = 0.3
+    """Between an interrupted turn's line and the look that ends its marker: a message queued in
+    Claude 2.1.356 started in that time, under the same marker."""
+
     interrupt: float = 5.0
     """A turn being aborted before a stop's own keys. Codex 0.158.0 drew its interrupted line and
     dropped its title spinner within 1.5 s; a turn still running after this is stopped anyway."""
@@ -269,6 +276,11 @@ class AsyncTmuxRunner(TmuxRunner):
                 f"tmux command failed: {stderr.decode('utf-8', errors='replace').strip()}"
             )
         return stdout.decode("utf-8", errors="replace")
+
+
+def _count(pattern: str, capture: str) -> int:
+    """How many lines of the screen match `pattern`, its styling left out."""
+    return len(re.findall(pattern, _plain(capture), re.MULTILINE))
 
 
 @dataclass(frozen=True, slots=True)
@@ -385,6 +397,8 @@ class TmuxTerminal:
         folder_for: SessionFolderLookup | None = None,
         generation_of: Callable[[SessionId], Awaitable[CliGeneration | None]] | None = None,
         programs: ProgramTable | None = None,
+        launch_permissions: Mapping[ProfileId, LaunchPermissions] | None = None,
+        server_permissions: Mapping[ProfileId, ServerPermissions] | None = None,
     ) -> None:
         # Which program each profile's panes must be verified to run: the verticals'
         # declarations, folded by the registry and handed down like `composers`. None reads the
@@ -432,6 +446,10 @@ class TmuxTerminal:
         # regular sessions, whose folder is the project's.
         self._folder_for = folder_for or _project_folder(project_paths)
         self._profiles = profiles
+        #: How each agent that takes a preset at launch is told it, from the verticals.
+        self._launch_permissions = dict(launch_permissions or {})
+        #: The same for an agent told on its server, before its pane opens.
+        self._server_permissions = dict(server_permissions or {})
         #: Called with the session being started and whether to use the agent's
         #: remote-control argv, so the second argv is resolved where the first one is.
         self._profile_factories = profile_factories or {}
@@ -459,8 +477,8 @@ class TmuxTerminal:
     ) -> TerminalObservation:
         """Persist a resolved intent, launch it, then require observed pane liveness.
 
-        `permissions` never changes the argv: no preset is a launch argument
-        (`domain.profiles.PermissionPreset`).
+        `permissions` adds the argument the agent's vertical declares for it (`LaunchPermissions`),
+        and nothing for an agent that is told after launch.
         """
         # A prebuilt profile holds one argv and so cannot answer a request for the
         # other one, for remote control, nor the one that names an owned server. Skipped
@@ -471,7 +489,13 @@ class TmuxTerminal:
         factory = self._profile_factories.get(profile_id)
         prebuilt = None if remote_control else self._profiles.get(profile_id)
         if prebuilt is not None and (factory is None or str(profile_id) not in self._servers):
-            return await self._launch_profile(session_id, project_id, profile_id, prebuilt)
+            return await self._launch_profile(
+                session_id,
+                project_id,
+                profile_id,
+                None,
+                resolve=lambda _: self._permitted(prebuilt, profile_id, permissions),
+            )
         if factory is None:
             return TerminalObservation(
                 session_id, live=False, preserved=False, detail="invalid_intent"
@@ -481,7 +505,10 @@ class TmuxTerminal:
             project_id,
             profile_id,
             None,
-            resolve=lambda server: factory(session_id, remote_control, server),
+            resolve=lambda server: self._permitted(
+                factory(session_id, remote_control, server), profile_id, permissions
+            ),
+            permissions=permissions,
         )
 
     async def resume(
@@ -495,7 +522,7 @@ class TmuxTerminal:
     ) -> TerminalObservation:
         """Launch only a curated, adapter-resolved resume profile on the owned tmux server.
 
-        `permissions` never changes the argv, as in `launch`.
+        `permissions` is said again, as in `launch`: a resumed agent starts in its own default.
         """
         factory = self._resume_profile_factories.get(profile_id)
         if factory is None:
@@ -507,8 +534,47 @@ class TmuxTerminal:
             project_id,
             profile_id,
             None,
-            resolve=lambda server: factory(session_id, source_id, server),
+            resolve=lambda server: self._permitted(
+                factory(session_id, source_id, server), profile_id, permissions
+            ),
+            permissions=permissions,
         )
+
+    def _permitted(
+        self, profile: LaunchProfile, profile_id: ProfileId, permissions: PermissionPreset | None
+    ) -> LaunchProfile:
+        """`profile` with the argument its agent takes for `permissions`, or as it is."""
+        declared = self._launch_permissions.get(profile_id)
+        arguments = () if declared is None else declared.arguments(permissions)
+        return replace(profile, argv=(*profile.argv, *arguments)) if arguments else profile
+
+    async def _permitted_on_server(
+        self,
+        session_id: SessionId,
+        profile_id: ProfileId,
+        address: AgentServerAddress | None,
+        folder: Path,
+        permissions: PermissionPreset | None,
+    ) -> bool:
+        """Whether the session's server holds `permissions`, for an agent told there.
+
+        True for an agent told another way, and when no preset was asked for. An agent with no
+        server (an unserved version) can be given none, so any but its own default is refused.
+        """
+        rules = self._server_permissions.get(profile_id)
+        if rules is None or permissions is None:
+            return True
+        servers = self._servers.get(str(profile_id))
+        if servers is None or address is None:
+            return permissions is PermissionPreset.PROVIDER_DEFAULT
+        try:
+            conversation = await servers.conversation(session_id)
+            return conversation is not None and await rules.set(
+                address, conversation, folder, permissions
+            )
+        except Exception:
+            _LOG.exception("the permissions of %s could not be set on its server", session_id)
+            return False
 
     async def reopen(
         self, session_id: SessionId, project_id: ProjectId, profile_id: ProfileId
@@ -576,13 +642,19 @@ class TmuxTerminal:
         profile: LaunchProfile | None,
         *,
         resolve: Callable[[AgentServerAddress | None], LaunchProfile] | None = None,
+        permissions: PermissionPreset | None = None,
     ) -> TerminalObservation:
         """Dispose of a failed server launch only when its pane is known to be absent."""
         previously_bound = session_id in self._server_sessions
         outcome = None
         try:
             outcome = await self._start_profile(
-                session_id, project_id, profile_id, profile, resolve=resolve
+                session_id,
+                project_id,
+                profile_id,
+                profile,
+                resolve=resolve,
+                permissions=permissions,
             )
             return outcome
         finally:
@@ -632,6 +704,7 @@ class TmuxTerminal:
         *,
         resolve: Callable[[AgentServerAddress | None], LaunchProfile] | None = None,
         start: Callable[[SessionId, ProjectId, ProfileId, Path], Awaitable[None]] | None = None,
+        permissions: PermissionPreset | None = None,
     ) -> TerminalObservation:
         """Persist and execute one already-curated profile through the fixed tmux runner."""
         try:
@@ -702,6 +775,16 @@ class TmuxTerminal:
                         server_hold=servers.held(session_id) or ServerHold.UNREADABLE,
                     )
                 self._server_sessions[session_id] = profile_id
+            if not await self._permitted_on_server(
+                session_id, profile_id, address, cwd, permissions
+            ):
+                return TerminalObservation(
+                    session_id,
+                    live=False,
+                    preserved=False,
+                    detail=SERVER_UNAVAILABLE,
+                    server_hold=ServerHold.PERMISSIONS,
+                )
             try:
                 profile = resolve(address)
             except (KeyError, ProfileError):
@@ -1315,6 +1398,138 @@ class TmuxTerminal:
                 return observation
             await asyncio.sleep(0.01)
         return TerminalObservation(session_id, live=True, preserved=False, detail=GRACEFUL_TIMEOUT)
+
+    async def running_turn(self, session_id: SessionId) -> datetime | None:
+        """`TurnInterrupt.running_turn` for an agent ended with a key: its hook marked a turn
+        started, and the screen neither shows that turn over nor asks something (DEC-104)."""
+        started = self._turn_started(session_id)
+        if started is None:
+            return None
+        looked = await self._look(session_id)
+        return started if looked is not None and looked[0] is PaneState.BUSY else None
+
+    async def interrupt_turn(self, session_id: SessionId, started: datetime) -> InterruptOutcome:
+        """`TurnInterrupt.interrupt_turn`: the declared key, once, onto the marked turn it names.
+
+        The marker and the screen are read under the key lock the key goes under. A dialog, an
+        unread screen, an unverified pane (DEC-177), a turn that ended meanwhile and a draft the
+        key would delete each get nothing.
+
+        It is over when the marker has gone (the agent's hook ended it) or moved (it took its
+        next queued message; a nested agent's own submit in these seconds would look the same),
+        or when the agent's cut-off line is newly drawn, or the prompt stands in the box again
+        (Claude, before its first output). Claude fires no hook for it, so its marker is ended
+        here, once the screen has stayed ended. A screen not shown over keeps it, with a new
+        start: a message queued in Claude starts at once under the same marker.
+        """
+        observation = await self.inspect(session_id)
+        if observation is None:
+            return InterruptOutcome.UNKNOWN
+        if not observation.live:
+            return InterruptOutcome.NOT_RUNNING
+        descriptor = await self._screens(session_id, observation.profile_id)
+        if descriptor is None:
+            return InterruptOutcome.UNVERIFIED
+        interrupt = descriptor.turn_interrupt
+        if not isinstance(interrupt, InterruptKey):
+            return InterruptOutcome.UNAVAILABLE
+        refusal: InterruptOutcome | None = None
+        drawn, drafted = 0, ""
+
+        def running(capture: str) -> bool:
+            nonlocal refusal, drawn, drafted
+            drawn = _count(interrupt.cut_off, capture)
+            drafted = composer_draft(capture, descriptor) or ""
+            refusal = self._interrupt_refusal(
+                session_id, capture, descriptor, title, started, interrupt
+            )
+            return refusal is None
+
+        try:
+            title = (await self._gateway.pane_title(session_id)).rstrip("\n")
+            await self._gateway.send_keys_when(
+                session_id, (interrupt.key,), running, between=running
+            )
+        except KeysBusy:
+            return InterruptOutcome.KEYS_BUSY
+        except TerminalTargetMissing:
+            return InterruptOutcome.NOT_RUNNING
+        if refusal is not None:
+            return refusal
+
+        async def look() -> tuple[int, bool, str]:
+            """The cut-off lines drawn, whether the screen shows the turn over, and the prompt it
+            put back: one standing in a box that was empty, with nothing said to run."""
+            title = (await self._gateway.pane_title(session_id)).rstrip("\n")
+            capture = await self._gateway.capture(session_id, styled=True)
+            over = turn_ended(capture, descriptor, title) and not dialog_on_screen(
+                capture, descriptor
+            )
+            composing = classify(capture, descriptor, title) is PaneState.COMPOSING
+            back = composer_draft(capture, descriptor) if composing and not drafted else None
+            return _count(interrupt.cut_off, capture), over, back or ""
+
+        deadline = asyncio.get_running_loop().time() + self._waits.interrupt
+        returned = ""
+        try:
+            while asyncio.get_running_loop().time() < deadline:
+                await asyncio.sleep(0.1)
+                if self._turn_started(session_id) != started:
+                    return InterruptOutcome.INTERRUPTED
+                count, over, back = await look()
+                # Or one already there, when an older one scrolled off as this one was drawn.
+                if count > drawn or (count and over) or (back and back == returned):
+                    break
+                returned = back
+            else:
+                return InterruptOutcome.UNAVAILABLE
+        except RuntimeError:
+            return InterruptOutcome.UNAVAILABLE
+        await asyncio.sleep(self._waits.cut_off_settle)
+        try:
+            _count_now, over, back = await look()
+        except RuntimeError:
+            over, back = False, ""
+        # Asked after the look: a hook that wrote or ended the marker meanwhile has the last word.
+        if self._turn_markers is not None and self._turn_started(session_id) == started:
+            if over or (back and back == returned):
+                self._turn_markers.end(str(session_id))
+            else:
+                # Not shown over, so kept as running, from now: a message queued in Claude
+                # started, and a second press of the same control must not end it too.
+                self._turn_markers.start(str(session_id))
+        return InterruptOutcome.INTERRUPTED
+
+    def _interrupt_refusal(
+        self,
+        session_id: SessionId,
+        capture: str,
+        descriptor: ProviderDescriptor,
+        title: str,
+        started: datetime,
+        interrupt: InterruptKey,
+    ) -> InterruptOutcome | None:
+        """Why the interrupt key may not go onto this screen, or None when it may."""
+        marked = self._turn_started(session_id)
+        if marked is None:
+            return InterruptOutcome.ALREADY_DONE
+        if marked != started:
+            return InterruptOutcome.STALE
+        if remote_control_menu_is_open(_plain(capture)):
+            return InterruptOutcome.ASKING
+        state = self._judged(session_id, capture, descriptor, title)
+        if state is not PaneState.BUSY:
+            return {
+                PaneState.DIALOG: InterruptOutcome.ASKING,
+                PaneState.UNKNOWN: InterruptOutcome.UNKNOWN,
+            }.get(state, InterruptOutcome.ALREADY_DONE)
+        if turn_ended(capture, descriptor, title):
+            # Only a marker still young reads BUSY here: a turn over before its hook said so, or
+            # one not drawn yet. Which of them cannot be told.
+            return InterruptOutcome.UNKNOWN
+        if not interrupt.keeps_draft and composer_draft(capture, descriptor):
+            return InterruptOutcome.HOLDS_TEXT
+        return None
 
     async def _interrupt_running_turn(
         self, session_id: SessionId, descriptor: ProviderDescriptor

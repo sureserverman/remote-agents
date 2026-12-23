@@ -715,7 +715,9 @@ class SessionScreens(ScreenActions):
         # A replacement removes before it enqueues, and a removal while a turn runs cannot be
         # told from a delivery -- so the row is offered only when no turn is running, which is
         # the one condition under which the removal can only have been our cancel.
-        turn_running, _started = await self._turn(record)
+        # Read once for the whole page: a look may start a program and wait on a daemon, and the
+        # bot answers nobody meanwhile. An interrupt re-checks the turn when it is pressed.
+        turn_running, turn_started = await self._turn(record)
         idle = not turn_running
         queue_block = ""
         if queued:
@@ -953,7 +955,6 @@ class SessionScreens(ScreenActions):
         # Interrupt first, and only while a turn is verified running *and its start time is
         # known*: that time is what the press is bound to, so a stale control cannot stop a
         # turn that began after the one it showed.
-        turn_running, turn_started = await self._turn(record)
         if interrupt_offered(record.state, turn_running, turn_started):
             binding = AskBinding(
                 owner_user_id=self.owner_user_id,
@@ -1056,7 +1057,9 @@ class SessionScreens(ScreenActions):
                 )
                 # Whether the daemon confirmed it, in the sentence both surfaces share.
                 applied = permission_state_line(
-                    preset, await self.backend.sessions.permission_state(record.session_id)
+                    preset,
+                    await self.backend.sessions.permission_state(record.session_id),
+                    changes_live=settings.changes_live(record.profile_id),
                 )
             except Exception:
                 _LOG.exception("the launch permission snapshot could not be read")
@@ -1426,7 +1429,7 @@ class SessionScreens(ScreenActions):
         return (
             record.state is SessionState.RUNNING
             and settings is not None
-            and record.profile_id in settings.profiles
+            and settings.changes_live(record.profile_id)
         )
 
     async def _live_permissions_question(self, session_value: str) -> RenderedMessage:
@@ -1953,33 +1956,28 @@ class SessionScreens(ScreenActions):
         return self._message(escape(said), back=back, back_label="Back")
 
     async def _turn(self, record: SessionRecord) -> tuple[bool, object | None]:
-        """Whether a turn is verified running, and when it started.
+        """Whether work is known to run, and when the turn an interrupt would end started.
 
-        The start time is the turn's identity: the provider's API carries none, and a control
-        that showed turn A must not stop turn B. A pane-only agent, a failed read and an absent
-        marker all answer "nothing to aim", so no control is drawn.
+        The start time is that turn's identity: a control that showed turn A must not stop turn B.
+        An agent with no interrupt, a failed read and an ended turn all give nothing to aim at,
+        so no interrupt is offered.
         """
         if record.state is not SessionState.RUNNING:
             return False, None
         sessions = self.backend.sessions
+        running, started = False, None
         try:
             running = await sessions.working(record.session_id) is True
+            started = await sessions.running_turn(record.session_id)
         except Exception:
             _LOG.debug("whether the session has a running turn could not be read", exc_info=True)
-            return False, None
-        if not running:
-            return False, None
-        try:
-            return True, await sessions.turn_started_at(record.session_id)
-        except Exception:
-            _LOG.debug("when the running turn started could not be read", exc_info=True)
-            return True, None
+        return running or started is not None, started
 
     async def _interrupt_reply(self, handle: str) -> RenderedMessage:
         """Interrupt the turn that is running now, and report the provider's own answer.
 
-        One call. The session is left as it is: nothing is stopped, no key is pressed into the
-        pane, and an unsent draft stays where the owner left it (DEC-155).
+        One call. The session is left as it is: nothing is stopped, and an unsent draft stays
+        where the owner left it (DEC-155). Which agents take a key for it is not known here.
         """
         binding = self.ask_bindings.pop(handle, None)
         if binding is None or binding.kind != "interrupt":

@@ -1,0 +1,30 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /workspace
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› /status      show current session configuration and token usage
+  /statusline  configure which items appear in the status line
+────────────────────────────────────────────────────────────────────────────────────────────────────
+› /status
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  proof default · /workspace
+

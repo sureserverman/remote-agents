@@ -675,8 +675,8 @@ def test_the_shared_use_case_set_is_read_from_its_modules() -> None:
     # 31 -> 30 the same day: `resume_flow.resume_capable` went with the phone's.
     # 30 -> 39 the same day: `project_sessions.py`'s five and `session_form.py`'s four. The
     # architecture page listed both modules as covered here while the tuple above did not.
-    assert len(names) == 39, (
-        f"the shared use-case modules now define {len(names)} public names, not 39. Adding one "
+    assert len(names) == 38, (
+        f"the shared use-case modules now define {len(names)} public names, not 38. Adding one "
         "is ordinary; this assertion exists so that adding one is *noticed*, because every "
         "name here is a name no adapter may define."
     )

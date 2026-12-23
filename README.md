@@ -21,6 +21,7 @@ uv run --locked pytest -q
 See [the architecture document](docs/architecture.md) for how the code behind both surfaces is
 arranged: the layers, the dependency rule `tests/architecture/check_imports.py` enforces, and the
 process model the terminal and the service share.
+[The parity page](docs/agent-parity.md) says what each agent can and cannot do here, and why not.
 
 ## Installing
 
@@ -78,7 +79,7 @@ find `uv`, verify it, and sequence what follows, not to install anything differe
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.91.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.92.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -260,8 +261,8 @@ rest is listed. `/launch` and `/resume` still work, and open Projects.
 Settings groups machine-wide controls under **Remote Control**, **Usage limits** and **Recovery**.
 Each acts on one press and says first what the press does (DEC-169): a limits row says what a
 press sets, so turning one on names the login it reads and where it calls.
-**Codex launch permissions** opens the default picker directly. The agents under New session also
-offer a one-session override. Where supported, `/remote` opens Codex host controls directly.
+**Launch permissions** lists the agents, and each opens its default picker. The agents under New
+session also offer a one-session override. Where supported, `/remote` opens Codex host controls directly.
 `/help` describes the controls this deployment offers. Search, renaming, and
 project creation ask their question on the screen, with a Cancel button: type the answer, or
 send `Skip`, `Cancel`, or `Back`. Choosing an agent launches the session immediately — there is no
@@ -398,13 +399,23 @@ it is never retried. A Cancel that lands while a waiting message is already bein
 stop it, and the bot says so. The bot never types into
 a dialog and never presses `Enter` on one. A message starting with `!` is refused, because
 Claude and Codex would run it as a shell command. A `/` command is sent only to an agent whose
-command menu the project can read (Claude). An agent with no "finished" event refuses a busy
+command menu the project can read (Claude, Codex and Grok), and only when the menu offers exactly
+that command, or when arguments after the command have closed the menu. For Codex the arguments
+start on the command's own line, because Codex would run a bare first line and drop the rest. One
+that opens a panel, such as Codex's `/status`, runs and reads as *not confirmed*;
+the panel stays open until you press `Esc` in the session. An agent with no "finished" event refuses a busy
 send rather than queueing it, because nothing would ever deliver it; Claude, Codex, OpenCode and
 Grok each have one once their hooks are installed.
 
-**OpenCode 2 adds a provider queue and an interrupt.** Its session screen lists the provider's
-own queued items separately from the local deferred message and offers **Interrupt** before the
-stops only for a verified running turn. OpenCode's inbox cannot affirm a cancellation, so a
+**Interrupt ends the running turn and keeps the session.** Every agent has it, on the session's
+screen in the bot and in the console, above the stops, while a turn is known to be running. It acts
+on that turn only: if another has started since, it refuses. Claude is sent `Esc` and Grok
+`Ctrl+C`, once; Codex and OpenCode are asked through their own servers. When it cannot be sent, or
+the agent does not confirm it, the answer says which. The cases are in the
+[operator runbook](docs/operator-runbook.md#interrupting-a-turn).
+
+**OpenCode 2 adds a provider queue.** Its session screen lists the provider's
+own queued items separately from the local deferred message. OpenCode's inbox cannot affirm a cancellation, so a
 cancel reports its uncertainty and a replacement is withheld with the owner's text kept; a
 `steer` item is never replaced. A `/` command is refused on that provider route: OpenCode's
 command route is measured and deliberately not routed, so no surface offers command execution.
@@ -918,32 +929,48 @@ starts from the next time after now. To change a schedule, delete it and make it
 Nothing fires while the bot's service is stopped; the local terminal manages schedules but never
 starts one.
 
-## Codex launch permissions
+## Launch permissions
 
-**Codex launch permissions** in Settings is shared by Telegram and the terminal. Its initial
-default is **Approve for me**. Saving a choice affects future managed Codex processes,
-including scheduled starts; existing sessions keep their recorded launch preset.
+**Launch permissions** in Settings holds one default for each agent, shared by Telegram and the
+terminal. Codex starts with **Approve for me**; the others start with **Agent's own
+configuration**, which launches them as before. Saving a choice affects future managed sessions of
+that agent, including scheduled starts; existing sessions keep their recorded launch preset.
 
-| Choice | Managed launch behavior |
-| --- | --- |
-| Approve for me | Workspace write with automatic approval review. |
-| Ask me | Workspace write with approval requests reviewed by you. |
-| Full access | No sandbox or approval prompts; choose this option explicitly. |
-| Use Codex configuration | No permission flags; Codex uses its own configuration. |
+| Choice | Codex | Claude and Grok | OpenCode |
+| --- | --- | --- | --- |
+| Approve for me | Workspace write with automatic approval review | `--permission-mode auto` | Not offered: nothing in OpenCode reviews a request for you |
+| Ask me | Workspace write with approval requests reviewed by you | `--permission-mode default` | Asks before edits, commands, web access, MCP tools and anything outside the project |
+| Full access | No sandbox or approval prompts; choose this option explicitly | `--permission-mode bypassPermissions` | Allows everything, including what your own rules or the plan agent deny |
+| Agent's own configuration | No mode is sent; Codex uses its own configuration | No argument; the agent uses its own settings | No rules are added |
 
-The setting lives in remote-agents' `config.toml`:
+OpenCode keeps **Ask me** and **Full access** on the conversation, and they replace your own rules
+there. **Ask me** asks about an action you denied, so your answer can allow it; **Full access**
+allows it. An "Always allow" you gave OpenCode earlier still answers for you. The choice stays when
+the session is closed, also for a plain `opencode`, until the conversation is resumed here with
+**Agent's own configuration**. A conversation opened with `/new` inside the pane has neither.
+
+A choice an agent has no equivalent for is not offered, and its row says which. Codex is told by
+its daemon after launch, so a running Codex session can be changed from its detail. The other
+agents are told once, when they start.
+
+The settings live in remote-agents' `config.toml`:
 
 ```toml
 [codex]
 default_permissions = "approve_for_me"
+
+[permissions]
+claude = "ask"
+cursor-agent = "provider_default"
 ```
 
-The other closed values are `ask`, `full_access` and `provider_default`. An absent key uses
-`approve_for_me`; an invalid value is refused. Neither surface changes your Codex configuration
+The closed values are `approve_for_me`, `ask`, `full_access` and `provider_default`. An absent
+`[codex]` key uses `approve_for_me`; an absent `[permissions]` key uses `provider_default`; an
+invalid value or an unknown agent is refused. Neither surface changes an agent's own configuration
 or hook trust.
 
-The agent list under New session has an optional permissions control.
-Choose there to override one new session, or leave the normal launch unchanged.
+The agent list under New session has an optional permissions control for each agent.
+Choose there to override one new session of that agent, or leave the normal launch unchanged.
 Cancel saves nothing. A project's history has no such control: a session resumed from it takes
 the current default. A restart or a rollover keeps the preset of its source session; a new
 Settings default does not replace that snapshot. A legacy session with
@@ -951,9 +978,9 @@ no recorded preset uses the current default for its next process. Resuming an al
 conversation attaches only after its live or preserved pane and ownership are verified. If the
 pane cannot be verified, resuming shows a hold and starts nothing; its existing preset stays intact.
 
-Session detail shows the **requested launch preset**. Native permission controls inside Codex
+Session detail shows the **requested launch preset**. Native permission controls inside the agent
 remain available; remote-agents does not observe those later edits or claim that its snapshot
-is the current native policy. See [the exact mappings and qualification limits](docs/profile-compatibility.md#codex-permission-presets)
+is the current native policy. See [the exact mappings and qualification limits](docs/profile-compatibility.md#permission-presets)
 and the [continuation contracts](docs/workflows/session-continuation.md).
 
 ## Session rollover
@@ -980,8 +1007,8 @@ pane to guess what happened. A verified workflow-finished signal clears only its
 outstanding request and starts or stops no session.
 
 A session that runs no plan can still move to a fresh one: **Rollover with a note**, on a
-running Claude, Codex or Grok session, asks the idle agent to write a short handoff note, starts a
-fresh session of the same agent in the same folder, types it the note's path, and stops the old
+running Claude, Codex, Grok or OpenCode session, asks the idle agent to write a short handoff
+note, starts a fresh session of the same agent in the same folder, types it the note's path, and stops the old
 session once the new one has finished its first turn. It needs no switch: the press is the
 consent. The service types only its two fixed sentences, never the note's words.
 
