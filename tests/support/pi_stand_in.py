@@ -4,6 +4,9 @@ Pi takes a provider from `models.json` in its agent folder, and `PI_CODING_AGENT
 folder (0.85.1), so a drill runs whole turns with no login and never reads the owner's `~/.pi`.
 What the prompt says chooses the answer: `RUN_A_COMMAND` gets one `bash` call and then the plain
 answer, `TAKE_YOUR_TIME` an answer that takes ten seconds, and anything else the plain answer.
+
+What Pi was seen to do on it is in `docs/acceptance-pi-screens.md` and
+`docs/acceptance-pi-events.md`.
 """
 
 from __future__ import annotations
