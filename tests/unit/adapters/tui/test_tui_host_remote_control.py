@@ -746,9 +746,7 @@ async def test_the_real_pairing_key_shows_the_code_and_returns_cleanly() -> None
 
         app.screen.confirm_host_pair = watched  # type: ignore[method-assign]
         await pilot.press(HOST_PAIR_KEY)
-        await _until(
-            lambda: _shown(app, HostPairingCodeModal), why="the code to be shown"
-        )
+        await _until(lambda: _shown(app, HostPairingCodeModal), why="the code to be shown")
         await pilot.press("j")
         await _until(lambda: _shown(app, DashboardScreen), why="the code to go")
         for _ in range(5):
