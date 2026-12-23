@@ -65,147 +65,28 @@ def test_the_table_is_published_only_by_the_codex_descriptor() -> None:
 
 # --- The daemon client (Task 1.3) -------------------------------------------------------------
 #
-# A real WebSocket server on a real unix socket, inside the test: the client's handshake, masking
-# and framing are what is under test, so nothing below the socket is faked. The socket lives in a
-# short `/tmp` folder because a pytest `tmp_path` can pass the 107-byte limit on socket paths.
+# Against `codex_daemon`: a real WebSocket server on a real unix socket.
 
 import asyncio  # noqa: E402
-import base64  # noqa: E402
-import contextlib  # noqa: E402
-import hashlib  # noqa: E402
 import json  # noqa: E402
-import shutil  # noqa: E402
 import struct  # noqa: E402
-import tempfile  # noqa: E402
 import time  # noqa: E402
 from pathlib import Path  # noqa: E402
+
+from codex_daemon import (  # noqa: E402
+    THREAD,
+    FakeDaemon,
+    FakeRunner,
+    _client,
+    _cooperative,
+    _frame,
+    _version,
+)
 
 from remote_agents.adapters.agents.codex.remote_control import CommandResult  # noqa: E402
 from remote_agents.ports.thread_permissions import ThreadPermissionsError  # noqa: E402
 
-_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-THREAD = "01a1cfbe-ba7d-7050-8760-1563efb05e5f"
 POISON = "/home/operator/.codex/auth.json token=sk-abcdef0123456789"
-
-
-class FakeRunner:
-    def __init__(self, result: CommandResult) -> None:
-        self.result = result
-        self.calls: list[tuple[str, ...]] = []
-
-    async def run(self, argv, *, timeout):
-        self.calls.append(argv)
-        return self.result
-
-
-def _version(socket_path: Path) -> CommandResult:
-    payload = {"status": "running", "socketPath": str(socket_path), "appServerVersion": "0.167.2"}
-    return CommandResult(0, json.dumps(payload), "")
-
-
-async def _read_frame(reader: asyncio.StreamReader) -> tuple[int, bytes, bool]:
-    head = await reader.readexactly(2)
-    opcode, masked, length = head[0] & 0x0F, bool(head[1] & 0x80), head[1] & 0x7F
-    if length == 126:
-        length = struct.unpack(">H", await reader.readexactly(2))[0]
-    elif length == 127:
-        length = struct.unpack(">Q", await reader.readexactly(8))[0]
-    mask = await reader.readexactly(4) if masked else b"\0\0\0\0"
-    data = await reader.readexactly(length)
-    return opcode, bytes(b ^ mask[i % 4] for i, b in enumerate(data)), masked
-
-
-def _frame(payload: bytes, opcode: int = 1) -> bytes:
-    n = len(payload)
-    if n < 126:
-        return bytes([0x80 | opcode, n]) + payload
-    if n < 65536:
-        return bytes([0x80 | opcode, 126]) + struct.pack(">H", n) + payload
-    return bytes([0x80 | opcode, 127]) + struct.pack(">Q", n) + payload
-
-
-class FakeDaemon:
-    """A WebSocket JSON-RPC peer. `answer(message)` returns the reply to send, or None for none."""
-
-    def __init__(self, answer, *, status: bytes = b"101", accept: bytes | None = None) -> None:
-        self.answer = answer
-        self.status = status
-        self.accept = accept
-        self.received: list[dict] = []
-        self.opcodes: list[int] = []
-        self.unmasked = False
-        self.connections = 0
-        self.closed = asyncio.Event()
-        self.folder = Path(tempfile.mkdtemp(prefix="ra-ws-", dir="/tmp"))
-        self.path = self.folder / "s.sock"
-
-    async def __aenter__(self):
-        self.server = await asyncio.start_unix_server(self._serve, path=str(self.path))
-        return self
-
-    async def __aexit__(self, *exc):
-        self.server.close()
-        await self.server.wait_closed()
-        shutil.rmtree(self.folder, ignore_errors=True)
-
-    async def _serve(self, reader, writer):
-        self.connections += 1
-        try:
-            request = await reader.readuntil(b"\r\n\r\n")
-            key = next(
-                line.split(b":", 1)[1].strip()
-                for line in request.split(b"\r\n")
-                if line.lower().startswith(b"sec-websocket-key:")
-            )
-            accept = self.accept or base64.b64encode(hashlib.sha1(key + _GUID.encode()).digest())
-            writer.write(
-                b"HTTP/1.1 " + self.status + b" Switching Protocols\r\nUpgrade: websocket\r\n"
-                b"Connection: Upgrade\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n"
-            )
-            await writer.drain()
-            while True:
-                opcode, data, masked = await _read_frame(reader)
-                self.unmasked |= not masked
-                self.opcodes.append(opcode)
-                if opcode == 8:
-                    break
-                if opcode != 1:
-                    continue
-                message = json.loads(data)
-                self.received.append(message)
-                for reply in self.answer(message) or ():
-                    if reply == "close":
-                        writer.close()
-                        return
-                    if isinstance(reply, bytes):
-                        writer.write(reply)  # a raw frame, written as the test built it
-                    else:
-                        writer.write(_frame(json.dumps(reply).encode()))
-                await writer.drain()
-        except (asyncio.IncompleteReadError, ConnectionError):
-            pass
-        finally:
-            self.closed.set()
-            with contextlib.suppress(Exception):
-                writer.close()
-
-
-def _cooperative(message):
-    """Answer like the real daemon, with a notification first and a reply past 125 bytes."""
-    if "id" not in message:
-        return ()
-    note = {"method": "thread/status/changed", "params": {"threadId": "someone-else"}}
-    result = (
-        {"userAgent": "codex/0.167.2 " + "x" * 200} if message["method"] == "initialize" else {}
-    )
-    return (note, {"id": message["id"], "result": result})
-
-
-def _client(
-    socket_path: Path, *, timeout: float = 5.0
-) -> tuple[CodexThreadPermissions, FakeRunner]:
-    runner = FakeRunner(_version(socket_path))
-    return CodexThreadPermissions(runner=runner, timeout=timeout), runner
 
 
 async def test_apply_initializes_with_experimental_api_then_updates_the_thread() -> None:

@@ -12,7 +12,8 @@ measured on 2026-12-07 in a disposable, signed-out home.
   status line the owner configured.
 - **Busy.** `[stop]` at the end of the spinner row, and the `Ctrl+c:cancel` hint, which is
   drawn only while a turn runs (and on the permission card, which is a dialog first).
-- **Dialogs.** The permission card (`N/M:select`), the plan card (`a:approve`), the trust
+- **Dialogs.** The permission card (`N/M:select`; `Tab:permission`, `Enter:send` or
+  `Enter:save` while its keys are elsewhere), the plan card (`a:approve`), the trust
   question, the sign-in chooser, the signed-out notice, and the exit notice the first
   `Ctrl+D` draws. Sign-in and signed-out are the owner's alone: nothing is typed there.
 - **Trust.** The question alone is one other agents ask too; `Grok Build may run` is Grok's,
@@ -68,6 +69,13 @@ GROK_COMPOSER = ComposerScreen(
     busy=(r"\[stop\]$", _HINT_ROW + r"Ctrl\+c:cancel"),
     dialogs=(
         r"^ *\d+/\d+:select",
+        # The same card after an `Esc`, which gives its keys to the scrollback and answers nothing
+        # (`permission_card_unfocused_100.txt`, 2.0.25, 2026-12-23).
+        _HINT_ROW + r"Tab:permission",
+        # And while a refusal's reason is typed on it (`permission_card_feedback_100.txt`).
+        r"^  Enter:send  │  Esc:back",
+        # And while its lasting rule is edited (`permission_card_pattern_100.txt`).
+        r"^  Enter:save  │  Esc:cancel",
         r"a:approve",
         # The card's own action row, which a 50-column footer drops `a:approve` from.
         r"a approve +\| +s request changes",

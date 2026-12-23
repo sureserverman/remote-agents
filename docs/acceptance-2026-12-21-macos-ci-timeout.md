@@ -64,13 +64,13 @@ passed. All are in tests or in a development script, none in what is installed.
 | `test_drill_helper.py`, the interrupt | bash 3.2 cannot undo an ignored signal with `trap` | `drill_tmux.sh` undoes it through `perl` |
 | `test_screen_check.py`, a reused pid | `ps` gives start times in whole seconds | the test waits longer than one |
 | `test_socket_cleanup_runs_once.py` | it replaced the `ps` call its own subject makes there | the owner is asked before |
-| `test_tui_host_remote_control.py`, starting the shared service | **not known** | see below |
+| `test_tui_host_remote_control.py`, starting the shared service | its wait ended before the dialog was drawn | it waits for the drawn dialog |
 
 The first five rows were seen fixed on the owner's Mac (macOS 27.2.1). The last one was a
 300-second time limit. A console test that fails with a dialog open could not close its app, so it
 hung and its own message was lost. `tests/unit/adapters/tui/conftest.py` answers the dialog first
-now, so the next failure is shown. What failed there first is unknown: the file passed on the
-owner's Mac, also with 24 workers.
+now, so the next failure is shown. What failed there first was unknown until v0.92.0, below: the
+file passed on the owner's Mac, also with 24 workers.
 
 **v0.90.0 has no macOS result yet.** Its job (run 51090170273) was cancelled three times on
 2026-12-22, each after 15 minutes in the queue and before any step ran, for the same lack of a
@@ -78,6 +78,15 @@ runner as v0.89.0's first two. Lint and Linux passed.
 
 **v0.91.0 has none either.** Its job (run 51150227104) was cancelled the same day after 15 minutes
 in the queue, with no runner. Lint and Linux passed.
+
+**v0.92.0 ran, and named the last fault (2026-12-23).** Its job (run 51264236996) took 12 minutes:
+13842 passed, 1 failed. The one is the unknown row above, and its message was kept this time: `No
+nodes match '#status' on OpenCodePairingActionModal()`. The test's wait ended once the dialog was on
+the screen stack, before its widgets existed. The waits in that file now ask that it is mounted. The
+fault was the test's, not the console's.
+
+The same run's Linux job failed on another test's timing: a feed row's age went from `0s` to `1s`
+between two paintings. The same commit had passed on `main` 15 minutes earlier.
 
 ## What was changed
 

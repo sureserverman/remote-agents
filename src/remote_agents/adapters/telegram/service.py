@@ -7,6 +7,7 @@ import io
 import logging
 import signal
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from html import escape
@@ -34,6 +35,7 @@ from telegram.ext import (
     filters,
 )
 
+from remote_agents.adapters.telegram.ask_notice import NOTICE_ANSWERS
 from remote_agents.adapters.telegram.binding_notifications import BindingNotifier
 from remote_agents.adapters.telegram.callbacks import (
     CallbackStateStore,
@@ -1170,6 +1172,7 @@ class PrivateBotBoundary:
             stops=self.stops,
             ask_bindings=self.ask_bindings,
             form_progress=self.form_progress,
+            ask_told=self.notifier.ask_told,
         )
 
     @property
@@ -1298,6 +1301,9 @@ class PrivateBotBoundary:
         state = self.callbacks.resolve(
             query.data or "", owner_id=owner_id, chat_id=chat_id, message_id=message_id
         )
+        if state is not None and state.action in NOTICE_ANSWERS:
+            await self._answer_notice(query, state.entity_id, message_id)
+            return
         # Trust answers appear on the menu as well as on independently sent questions.
         # Older amended questions carry an ordinary session.detail token. The stored chat
         # and message identify both generations without granting a stale menu an exemption.
@@ -1459,6 +1465,24 @@ class PrivateBotBoundary:
                     )
                 ),
             )
+
+    async def _answer_notice(self, query, session_value: str, message_id: int) -> None:
+        """Allow or Deny, pressed on a notice. The chat's screen is left as it is."""
+        token = query.data or ""
+        # Claimed first: a claim that fails leaves the button as good as it was.
+        if not self.callbacks.claim_mutation(
+            token, owner_id=self.owner_user_id, chat_id=self.owner_chat_id, message_id=message_id
+        ):
+            await query.answer()
+            return
+        taken = self.notifier.take_ask(session_value, token)
+        if isinstance(taken, str):
+            await query.answer(taken or None)
+            return
+        # The press is taken, and only its spinner is at stake here: the answer still goes.
+        with suppress(TelegramError):
+            await query.answer()
+        await self.notifier.answer_ask(session_value, *taken)
 
     async def _render(
         self,
@@ -2598,6 +2622,7 @@ def build_private_bot(
             display=bot._display_for,  # noqa: SLF001 -- the cycle this factory exists to pay
             standing=bot.standing,
             finished=bot._finished_sessions,  # noqa: SLF001
+            asks=bot.backend.sessions,
         )
     )
     if bot.backend.limits is not None:

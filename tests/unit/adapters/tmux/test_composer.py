@@ -457,6 +457,12 @@ def test_a_draft_in_a_truecolour_is_still_a_draft() -> None:
     assert composer_draft(coloured, _descriptor("claude")) == "a draft I typed myself"
 
 
+def test_a_claude_answer_that_quotes_a_dialogs_footer_is_no_dialog() -> None:
+    idle = (_PANES / "claude" / "idle.txt").read_text(encoding="utf-8")
+    quoted = "● The footer reads:\n\n  enter to select · esc to cancel\n\n"
+    assert classify(quoted + idle, _descriptor("claude")) is PaneState.IDLE
+
+
 def test_a_hyperlink_at_the_head_of_a_dialog_line_does_not_hide_the_dialog() -> None:
     """Claude draws OSC 8 links; one opening a dialog's line must not unanchor its pattern."""
     dialog = (_PANES / "claude" / "dialog_approval.txt").read_text(encoding="utf-8")

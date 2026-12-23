@@ -14,6 +14,7 @@ from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
 from remote_agents.adapters.agents.claude.usage_api import ClaudeUsageApiReader
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.domain.profiles import LaunchPermissions, PermissionPreset
+from remote_agents.ports.ask_answer import AskAnswerContext, AskAnswers
 from remote_agents.ports.provider_descriptor import (
     ComposerScreen,
     ExitTasks,
@@ -38,6 +39,13 @@ def _sessions(
     version: str | None = None,
 ) -> ClaudeSessionCatalogue:
     return ClaudeSessionCatalogue(project_paths, worktree_folders=worktree_folders)
+
+
+def _ask_answers(context: AskAnswerContext) -> AskAnswers:
+    # Loaded by the service only: the hook loads this package on every turn.
+    from remote_agents.adapters.agents.claude.ask_answer import ask_answers
+
+    return ask_answers(context)
 
 
 def _usage(hop: ClaudeUsageReader, limits_switch: Callable[[], str] | None, home: Path | None):
@@ -99,6 +107,7 @@ def descriptor(
             keeps_draft=True,
             cut_off=r"^(?:\s+⎿\s+|∷ )Interrupted · What should Claude do instead\?$",
         ),
+        ask_answers=_ask_answers,
         sessions=_sessions,
         usage=_usage(
             ClaudeUsageReader(
@@ -186,7 +195,12 @@ def descriptor(
             # The exit's background-work question (`dialog_exit_background_task.txt`) is a dialog
             # too: an `Enter` onto it confirms "Exit and stop tasks" (R9).
             dialogs=(
-                r"^ \S[^\n]*\bEsc to cancel\b",
+                # `Esc` until 2.1.35x, `esc` since: every approval ends on it (`dialog_ask_*.txt`,
+                # 2.1.357, 2026-12-23), and a question on its own footer, two columns in.
+                r"^ \S[^\n]*\b[Ee]sc to cancel\b",
+                # The footer alone may be quoted in an answer, which is indented as it is.
+                r"^  ❯ \d+\. \S[^\n]*\n(?:[^\n]*\n)*?"
+                r"  (?:\S[^\n]* · )?enter to (?:select|confirm) · esc to cancel$",
                 r"^ Do you want to proceed\?",
                 r"^  Background work is running\n  The following will stop when you exit:$",
             ),

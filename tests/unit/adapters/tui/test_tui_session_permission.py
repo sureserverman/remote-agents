@@ -190,7 +190,7 @@ async def test_a_request_too_long_to_show_whole_is_answered_in_the_pane() -> Non
         await _detail(app, pilot)
         rows, keys = _rows(app), _keys(app)
 
-    assert "Permission request: Too long to review here. Open the pane to answer it." in rows
+    assert "Permission request: Cannot be shown whole here. Open the pane to answer it." in rows
     assert not {"ask.once", "ask.always", "ask.reject"} & set(keys)
 
 

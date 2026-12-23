@@ -111,6 +111,9 @@ class _HookProvider:
     nothing is installed into it any more.
     """
 
+    timeouts: tuple[tuple[str, int], ...] = ()
+    """Events whose hook may run longer than the agent's default, each with its seconds."""
+
     retired_files: tuple[_HookProvider, ...] = ()
     """Whole files an older release installed into, each with the shape its entry had there.
 
@@ -397,7 +400,10 @@ def _with_our_groups(
     command = ours
     hooks = dict(document.get("hooks") or {})
     for event in provider.installed_events:
-        group = {"hooks": [{"type": "command", "command": command}]}
+        entry: dict[str, Any] = {"type": "command", "command": command}
+        if (seconds := dict(provider.timeouts).get(event)) is not None:
+            entry["timeout"] = seconds
+        group = {"hooks": [entry]}
         # `or ()` rather than a `.get` default, because an explicit JSON null defeats the
         # default and unpacking it raised out through the CLI as a traceback. Reading null as
         # "no groups" is what the validator above already decided; the round-trip check then

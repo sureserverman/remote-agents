@@ -140,6 +140,7 @@ from remote_agents.ports.agent_usage import (
     LimitsAbsence,
     UsageQuery,
 )
+from remote_agents.ports.ask_answer import AskAnswerContext, AskAnswers
 from remote_agents.ports.hook_review import HookState
 from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.limit_screen import LimitScreen
@@ -608,6 +609,20 @@ def turn_interrupts(
         else descriptor.turn_interrupt(activity_directory, resumed_from)
         for descriptor in built
         if descriptor.turn_interrupt is not None
+    }
+
+
+def ask_answers(
+    context: AskAnswerContext,
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[ProfileId, AskAnswers]:
+    """How each declaring profile's permission asks are answered. A profile with a server control
+    is not here."""
+    built = provider_descriptors() if descriptors is None else descriptors
+    return {
+        descriptor.profile_id: descriptor.ask_answers(context)
+        for descriptor in built
+        if descriptor.ask_answers is not None
     }
 
 
@@ -1434,6 +1449,8 @@ def hook_state(provider: str, path: Path) -> HookState:
         return HookState.STALE
     entries = [group["hooks"] for groups in ours.values() for group in groups]
     if any(len(entry) != 1 for entry in entries):
+        return HookState.STALE
+    if any(ours[event][0]["hooks"][0].get("timeout") != s for event, s in selected.timeouts):
         return HookState.STALE
     programs = {Path(shlex.split(entry[0]["command"])[0]) for entry in entries}
     runnable = programs == {Path(sys.executable)} and os.access(sys.executable, os.X_OK)

@@ -140,8 +140,12 @@ def spool_agent_event(
     environment: Mapping[str, str] = os.environ,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     markers: TurnMarkers | None = None,
+    reply: Callable[[str], object] | None = None,
 ) -> int:
     """Record one hook event privately, and always report success to the agent.
+
+    `reply` is where an answer to an ask is printed for the agent. Only the hook command has one:
+    with None, no event waits for the owner.
 
     A submit starts the session's turn marker and, when its agent owns that marker, writes the
     agent's own conversation id as the session's conversation mark -- an identifier, never the
@@ -370,6 +374,15 @@ def spool_agent_event(
                     activity_directory, session_id, owner, document.get(found.once_per_turn_field)
                 ):
                     return 0
+        wait = None
+        if reply is not None and found is not None and found.awaits_answer is not None:
+            # Before the record, so whoever reads that finds the ask it is about, and for a
+            # payload past the bound too, whose ids are known. Guarded on its own, so an ask that
+            # cannot be held never costs the record.
+            try:
+                wait = found.awaits_answer(activity_directory, session_id, fields)
+            except Exception:
+                pass
         if document is None:
             return 0
         # The agent's word that it came up, and nothing it said (DEC-135).
@@ -398,9 +411,14 @@ def spool_agent_event(
                         FileConversationMarks(activity_directory).record(session_id, conversation)
             except Exception:
                 pass
-        observed = _observed(document, session_id, now(), found)
-        if observed is not None:
-            _write_privately(observed, activity_directory)
+        try:
+            observed = _observed(document, session_id, now(), found)
+            if observed is not None:
+                _write_privately(observed, activity_directory)
+        finally:
+            answer = None if wait is None else wait()
+            if answer is not None and reply is not None:
+                reply(answer)
     except Exception:
         # Catching broadly is correct exactly here and nowhere else in this package. This
         # frame is the boundary of a hook running inside the agent's process, so an escaping

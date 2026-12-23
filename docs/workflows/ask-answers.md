@@ -1,0 +1,85 @@
+# Answering a permission ask
+
+Contracts for what happens when an agent asks for permission and the owner is not at its pane. All
+four agents have it. Human review is still required before these become canonical.
+
+## WF-ASK-001 — Answer from the bot
+
+- **Entry:** The "needs your input" notice → `Allow` or `Deny`. The session's page on the bot has the
+  same answers, and `Always allow` for OpenCode only.
+- **Preconditions:** The session is RUNNING, its agent waits on a request that can be read, and all of
+  it can be shown. Otherwise there are no buttons. A request that was read and cannot be shown whole
+  says so; one that cannot be read adds nothing to the notice. Claude and Grok need their hooks. Codex
+  needs a session on its daemon.
+- **Steps:**
+  1. The agent asks. Its pane shows its own question meanwhile.
+  2. The notice shows the action and the whole request, then the two buttons. An OpenCode request for a
+     file edit names the file and not the new text, so the notice does too.
+  3. A press is checked: the owner, this chat, this message, this ask, and not used before.
+  4. The request is read again and compared with the one that was shown. Any difference sends nothing.
+  5. The answer goes the agent's own way: Claude's waiting hook prints it, Codex's daemon and
+     OpenCode's server are told, and Grok's card gets the number beside the answer.
+  6. The notice says what came of it, and the buttons go. They stay if the agent could not be reached.
+     If another question is reported before the answer is through, its notice replaces this one and says
+     nothing of this answer.
+- **Postconditions:** The agent did or did not run what was shown, or the notice says that nothing was
+  sent or that the answer is not confirmed.
+- **Side effects:** One row that says this ask was answered, with no words of the request. While Claude
+  waits, its request is in a file only the owner can read; it is emptied or removed
+  afterwards. The report of the ask waits in another until the service reads it, about half a minute
+  while it runs.
+- **Invariants:**
+  - Allow is for this one time. No notice grants anything lasting.
+  - What cannot be shown whole, or not in its own order, is not answered here.
+  - One press answers one ask, once, on whichever surface came first. Nothing is sent a second time.
+  - No text is typed and `Enter` is not pressed. Only Grok gets a key, and only onto that very card.
+  - Answering puts none of the request's words in the journal or the store. The report of the ask does
+    keep one shortened line of the command, for the notice and the feed, as before (DEC-098, DEC-162).
+- **See also:** DEC-192; WF-OC-001 for OpenCode's forms and `Always allow`; the runbook's "Answering a
+  permission request from the bot".
+- **Last verified:** 2026-12-23 on branch `bot-answers` (project-first Sub-plan 7), by
+  `docs/acceptance-2026-12-21-ask-answers-built.md` for Claude, Codex and Grok with a stand-in model, and
+  `tests/security/test_ask_answers.py`.
+
+## WF-ASK-002 — Answer in the pane
+
+- **Entry:** The agent's own question in its pane, on the computer.
+- **Preconditions:** None from this project. The question is there with or without the bot.
+- **Steps:**
+  1. The owner answers in the pane.
+  2. The service looks again at what the session waits on, every few seconds at first and then less
+     often.
+  3. The ask is no longer there: its buttons go, and the notice says "Answered in the pane, or no
+     longer waiting here."
+- **Postconditions:** The agent has the pane's answer, and only that one.
+- **Side effects:** Claude's waiting hook ends without a word.
+- **Invariants:**
+  - The agent takes the first answer, and the later one changes nothing. If the pane's answer lands while
+    the bot's is on its way, the notice may still name the bot's.
+  - Nothing says which answer was given in the pane, since that is not known.
+  - A new question gets a new message, so the phone rings, also when the bot cannot read it. One that
+    was only guessed from the pane, or repeats the very words the notice has, may not.
+- **See also:** DEC-189 for the row's `waiting for input`.
+- **Last verified:** 2026-12-23 on branch `bot-answers`, by the three `*-ask-answer.md` records of
+  2026-12-21 and `tests/unit/adapters/telegram/test_ask_notice.py`.
+
+## WF-ASK-003 — Press a stale button
+
+- **Entry:** A button on a notice whose ask is over: answered, replaced, or from before the service was
+  restarted.
+- **Preconditions:** None.
+- **Steps:**
+  1. The press is matched with the ask that message was drawn for.
+  2. The ask is over or another one took its place: nothing is sent to the agent.
+  3. The owner is told, or the notice already says it.
+- **Postconditions:** The ask that waits now, if any, still waits.
+- **Side effects:** After a restart the notice gets new buttons if its ask still waits.
+- **Invariants:**
+  - A press never answers a request other than the one shown above it. One exception is known: Grok
+    names no ask, so if a card was answered in the pane and the very same command is asked again, the
+    old button answers the new card until its report is read, about half a minute, or longer while Telegram is slow.
+  - A press from another person, another chat or another message reaches no agent.
+  - A session that has closed is not started again by a press.
+- **See also:** DEC-011, DEC-122, DEC-192.
+- **Last verified:** 2026-12-23 on branch `bot-answers`, by `tests/security/test_ask_answers.py` and
+  `tests/frontend_contract/test_ask_answer_surfaces.py`.

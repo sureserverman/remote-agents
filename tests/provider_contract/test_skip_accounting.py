@@ -99,7 +99,9 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # 36 -> 39 the same day: `turn_interrupt` joined the capability set, declared by codex alone
     # (project-first Sub-plan 6 Task 2.1), and 39 -> 37 with cursor-agent's key and claude's
     # (Tasks 2.2, 2.3). Its contract drives it.
-    assert expected_skips() == 37, (
+    # 37 -> 38 on 2026-12-23: `ask_answers` joined the capability set, declared by all but OpenCode
+    # (project-first Sub-plan 7). Its contract drives it.
+    assert expected_skips() == 38, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

@@ -79,8 +79,11 @@ def spool_from_stdin(activity_directory: Path | None, *, provider: str = "claude
 
         return hook_licence(provider)
 
+    def reply(answer: str) -> None:
+        print(answer, flush=True)
+
     return spool_agent_event(
-        payload, activity_directory=resolved, licence=licence, hook_name=provider
+        payload, activity_directory=resolved, licence=licence, hook_name=provider, reply=reply
     )
 
 

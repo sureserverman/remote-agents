@@ -46,6 +46,11 @@ _AT_THE_BASE = frozenset(
         "an activity notification was sent without its Open session button",
         "could not ask which notified sessions have finished",
         "could not deliver an activity notification; holding it for retry",
+        # Added 2026-12-23 with the answers on a notice (`ask_notice`), redrawn on a clock of
+        # their own.
+        "could not read which notices stand",
+        "the permission ask on a notice for %s could not be redrawn",
+        "a notice for %s can no longer show its permission ask",
         "could not move the live view below the notifications",
         "could not move the Open session callback",
         "deferring the standing record of an accepted activity notification",

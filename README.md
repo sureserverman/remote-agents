@@ -5,8 +5,9 @@ sessions running in isolated tmux servers on this host.
 
 Its approved scope is limited to project browsing, project creation, managed session
 lifecycle actions (launch, selected resume, list, inspect, Copy Attach, graceful stop,
-cleanup, confirmed force stop, and Claude Remote Control state changes), and one
-guarded message into a managed session's agent, typed only when the agent is idle (DEC-099).
+cleanup, confirmed force stop, and Claude Remote Control state changes), one guarded message
+into a managed session's agent, typed only when the agent is idle (DEC-099), and the owner's one
+answer to a permission request the agent is waiting on.
 It does not provide remote shell access, raw agent arguments, arbitrary keystrokes, or
 arbitrary paths. Its only approved registry mutation is the append-only add-project entry
 described below; no existing registry entry is ever edited or removed.
@@ -79,7 +80,7 @@ find `uv`, verify it, and sequence what follows, not to install anything differe
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.92.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.93.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -383,8 +384,23 @@ gracefully. Each of them reports what the session actually did, and
 a graceful stop that did not take effect says which of two unrelated things went wrong: the stop
 was never sent, because no agent profile could be resolved on this host, or no clean exit was
 seen before the wait ran out. One is fixed with `doctor --profiles`, the other is waited out or
-forced, and both surfaces use the same words for them. Apart from Send message, below, the bot
-types nothing into a pane: no keystrokes, no shell commands, and no approval responses.
+forced, and both surfaces use the same words for them. Your own words reach a
+pane only through Send message, below, and a schedule's first message. Every other key is part of an
+action you chose: an answer to a question you were shown, an interrupt, a stop, Remote Control, a
+rollover, or resuming after a usage limit.
+The bot runs no shell command.
+
+**Allow and Deny on a "needs your input" notice.** When an agent asks for permission, the notice
+shows the whole request and two buttons. Allow is for this one time. Claude is answered through its
+own hook, Codex through its daemon, OpenCode through its server, and Grok by the number beside the
+answer on its card. An answer goes only to the request you were shown, only while it still waits,
+and only once; the notice then says what came of it, also when you answered in the pane. If the agent
+asks something else at that moment, the notice is about the new question instead. Grok has one
+exception, for the very same command asked twice. A request that cannot be shown whole has no buttons:
+open the session and answer it there. The same goes for a file edit in Codex or Grok, a question with
+choices, a plan, and what a helper agent of Claude's asks. For a file edit in OpenCode the notice
+names the file and not the change. The cases are in the
+[operator runbook](docs/operator-runbook.md#answering-a-permission-request-from-the-bot).
 
 **Send message** (DEC-099) sits on a running session's screen when its agent has a composer
 the project can read — Claude, Codex, OpenCode and Grok today. Type the message when it asks,
@@ -396,8 +412,8 @@ first line with a Cancel. *Not sent* names the reason — including a half-typed
 the agent's input, which a later "finished" event would not clear. *Typed, but not confirmed*
 means the text went in and was not seen to be submitted, so it may still be sitting in the input;
 it is never retried. A Cancel that lands while a waiting message is already being typed cannot
-stop it, and the bot says so. The bot never types into
-a dialog and never presses `Enter` on one. A message starting with `!` is refused, because
+stop it, and the bot says so. A message is never typed into
+a dialog, and `Enter` is never pressed on one. A message starting with `!` is refused, because
 Claude and Codex would run it as a shell command. A `/` command is sent only to an agent whose
 command menu the project can read (Claude, Codex and Grok), and only when the menu offers exactly
 that command, or when arguments after the command have closed the menu. For Codex the arguments
@@ -495,10 +511,9 @@ relay reads it, because Claude draws nothing busy while it streams an answer. **
 the relay reads the screen alone, as before. Codex 0.154.0 calls `PermissionRequest` for every
 escalation (measured on that build); for an approval that hook does not reach, the managed tmux pane's
 content-free `Action Required` title (either frame of its animated marker) produces one inferred
-`needs_answer` notification until it clears. Neither path exposes a
-remote approval action or retains the command, prompt, path, or transcript. A completed Codex
-turn does carry the agent's own last line, bounded as Claude's is; an approval carries no words at
-all — it names the class of thing being waited on, "about a shell command", and never the command.
+`needs_answer` notification until it clears. The hook's report carries one shortened line of the
+command, as Claude's does, and it is kept for the feed; the title's carries no words. A completed Codex
+turn carries the agent's own last line, bounded as Claude's is.
 Codex does not claim rate- or output-limit notifications.
 OpenCode installs a generated plugin instead of hook commands, with
 `remote-agents install-agent-hooks --provider opencode`; the same command with `--remove` deletes

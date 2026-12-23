@@ -13,6 +13,11 @@ from html import escape
 from math import ceil
 from pathlib import Path
 
+from remote_agents.adapters.telegram.ask_notice import (
+    NOT_ANSWERED,
+    REQUEST_TITLE,
+    request_markup,
+)
 from remote_agents.adapters.telegram.inspection import InspectionResult
 from remote_agents.adapters.telegram.labels import (
     _ATTACH_EMOJI,
@@ -34,13 +39,13 @@ from remote_agents.adapters.telegram.presenters import (
 from remote_agents.adapters.telegram.screen import ScreenActions
 from remote_agents.adapters.telegram.screen import reply_arguments as _reply_arguments
 from remote_agents.adapters.telegram.stops import CONFIRMED_FORCE, StopController
+from remote_agents.application.ask_answers import AskOutcome
 from remote_agents.application.ask_text import (
     ASK_TEXT_LIMIT,
     PERMISSION_CHANGED,
     PERMISSION_GRANT_UNSHOWN,
     PERMISSION_LABELS,
     PERMISSION_TOO_LONG,
-    PERMISSION_UNCONFIRMED,
     whole_request,
 )
 from remote_agents.application.commands import (
@@ -137,7 +142,7 @@ from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.trust import TrustState
 from remote_agents.domain.trust import answerable as trust_answerable
-from remote_agents.ports.agent_control import PermissionAnswer
+from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
 from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, ContextWindow, LimitsAbsence
 from remote_agents.ports.hook_review import HookAnswer
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
@@ -223,11 +228,6 @@ _ASK_BINDINGS_MAX = 256
 
 #: How many options one page of a form field shows.
 _FORM_OPTIONS_PER_PAGE = 8
-
-#: What one approval view may carry. Beyond it the message cannot show the request faithfully,
-#: and an action nobody can read is not one this surface offers.
-_ASK_TEXT_LIMIT = ASK_TEXT_LIMIT
-
 
 #: What each answer is called on its button and in the sentence that replaces it -- one word for
 #: both, so a press and its outcome cannot disagree.
@@ -388,6 +388,7 @@ class SessionScreens(ScreenActions):
     stops: StopController
     ask_bindings: dict[str, AskBinding]
     form_progress: dict[str, FormProgress]
+    ask_told: Callable[[str, PendingPermission, str, bool], None]
 
     async def _sessions_reply(
         self,
@@ -753,28 +754,29 @@ class SessionScreens(ScreenActions):
             if replace_row:
                 buttons.append(tuple(replace_row))
             queue_block = "\n".join(lines)
-        # **A permission request answered from the chat.** Only where the provider's server can
-        # be asked -- a pane-only agent has no route for an answer, and the row would refuse
-        # itself when pressed (DEC-047: the console answers those in the pane it shows). Read
-        # now rather than stored: the answer needs the request's own identifier, and the only
-        # honest source for it is the server at this moment. Mutation tokens, because a
+        # **A permission request answered from the chat**, for every agent that declares a way to
+        # be answered from outside its pane. Read now rather than stored: the answer needs the
+        # request's own identifier, and the only honest source for it is the agent at this
+        # moment. Mutation tokens, because a
         # replayed answer would settle whatever ask is pending *next*.
         pending_permission = None
         pending_form = None
         ask_block = ""
         if record.state is SessionState.RUNNING:
-            pending_permission = await self.backend.sessions.pending_permission(record.session_id)
+            pending_permission = (
+                await self.backend.sessions.waiting_ask(record.session_id)
+            ).pending
             if pending_permission is None:
                 pending_form = await self.backend.sessions.pending_form(record.session_id)
         if pending_permission is not None:
             # The approval view: the request's own text, whole. A surface that shows a preview
             # and then authorises the whole thing is asking for a decision nobody made.
-            shown = whole_request(pending_permission.resources, _ASK_TEXT_LIMIT)
+            shown = request_markup(pending_permission)
             if shown is None:
-                ask_block = f"\n\n<b>Permission request</b>\n{PERMISSION_TOO_LONG}"
+                ask_block = f"\n\n<b>{REQUEST_TITLE}</b>\n{PERMISSION_TOO_LONG}"
             else:
-                grants = whole_request(pending_permission.save, _ASK_TEXT_LIMIT)
-                lines = ["", "", "<b>Permission request</b>", f"<code>$ {escape(shown)}</code>"]
+                grants = whole_request(pending_permission.save, ASK_TEXT_LIMIT)
+                lines = ["", "", shown]
                 if grants is not None and pending_permission.save:
                     lines.append(f"Always allow would permit: <code>{escape(grants)}</code>")
                 ask_block = "\n".join(lines)
@@ -1928,7 +1930,10 @@ class SessionScreens(ScreenActions):
             return self._message(
                 "That action is no longer available.", back=back, back_label="Back"
             )
-        pending = await self.backend.sessions.pending_permission(session_id)
+        reading = await self.backend.sessions.waiting_ask(session_id)
+        if not reading.readable:
+            return self._message(NOT_ANSWERED[AskOutcome.UNREACHABLE], back=back, back_label="Back")
+        pending = reading.pending
         if (
             pending is None
             or pending.request_id != binding.request_id
@@ -1942,17 +1947,13 @@ class SessionScreens(ScreenActions):
                 back=back,
                 back_label="Back",
             )
-        if action == "session.ask.always" and whole_request(pending.save, _ASK_TEXT_LIMIT) is None:
+        if action == "session.ask.always" and whole_request(pending.save, ASK_TEXT_LIMIT) is None:
             return self._message(PERMISSION_GRANT_UNSHOWN, back=back)
         answer = ASK_CALLBACKS[action]
-        answered = await self.backend.sessions.answer_permission(
-            session_id, binding.request_id, answer, expected=pending
-        )
-        said = (
-            f"Answered: {ASK_LABELS[action.rsplit('.', 1)[-1]]}."
-            if answered
-            else PERMISSION_UNCONFIRMED
-        )
+        outcome = await self.backend.sessions.answer_ask(session_id, pending, answer)
+        said = NOT_ANSWERED.get(outcome) or f"Answered: {ASK_LABELS[action.rsplit('.', 1)[-1]]}."
+        if outcome is not AskOutcome.UNREACHABLE:
+            self.ask_told(binding.session_value, pending, said, outcome is AskOutcome.ANSWERED)
         return self._message(escape(said), back=back, back_label="Back")
 
     async def _turn(self, record: SessionRecord) -> tuple[bool, object | None]:

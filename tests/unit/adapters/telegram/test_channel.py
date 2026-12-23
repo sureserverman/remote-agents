@@ -71,6 +71,9 @@ class _Recorder:
     async def deliver(self, *args: object) -> None:
         self._note("deliver", *args)
 
+    async def refresh_asks(self) -> None:
+        self._note("refresh_asks")
+
     async def retire_line(self, *args: object, **kwargs: object) -> bool:
         self._note("retire_line", *args, *sorted(kwargs.items()))
         return True
@@ -273,6 +276,8 @@ def test_watches_are_the_channels_own_passes_on_their_own_clocks() -> None:
     log: list = []
     channel = TelegramChannel(_boundary(log), SECRETS, trust_interval=5.0, limits_interval=300.0)
     watches = {watch.name: watch for watch in channel.watches()}
+    asks = watches.pop("asks")
+    assert asks.interval == 5.0 and asks.tick == channel.boundary.notifier.refresh_asks
     page = watches.pop("waiting page")
     assert page.interval == 10.0 and page.tick == channel.boundary.redraw_while_waiting
     assert {name: watch.interval for name, watch in watches.items()} == {
@@ -292,7 +297,8 @@ def test_watches_are_the_channels_own_passes_on_their_own_clocks() -> None:
 @pytest.mark.parametrize("missing", list(_WATCHES))
 def test_a_watch_exists_only_where_the_boundary_has_its_notifier(missing: str) -> None:
     channel = TelegramChannel(_boundary([], without=(_WATCHES[missing][0],)), SECRETS)
-    names = [watch.name for watch in channel.watches() if watch.name != "waiting page"]
+    always = ("asks", "waiting page")
+    names = [watch.name for watch in channel.watches() if watch.name not in always]
     assert names == [n for n in _WATCHES if n != missing]
 
 

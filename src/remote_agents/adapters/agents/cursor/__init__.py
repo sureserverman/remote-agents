@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
 
+from remote_agents.adapters.agents.cursor.ask_answer import GrokAskAnswers
 from remote_agents.adapters.agents.cursor.generation import GROK, GROK_VERSION_LINE
 from remote_agents.adapters.agents.cursor.grok_context import header_context
 from remote_agents.adapters.agents.cursor.grok_conversations import GrokConversations
@@ -104,6 +105,7 @@ def descriptor(
         turn_interrupt=InterruptKey(
             "C-c", keeps_draft=False, cut_off=r"^ +Turn cancelled by user in "
         ),
+        ask_answers=lambda context: GrokAskAnswers(context.pane, context.newest),
         sessions=partial(_sessions, conversations),
         # A restart resume launches `--resume <id>` only for an id Grok's own record holds for
         # the session's folder (Task 4.2, measured 2026-12-08).

@@ -56,6 +56,7 @@ def test_the_workflow_index_names_every_workflow_document_and_id_range() -> None
 
     assert documents == [
         "agent-controls.md",
+        "ask-answers.md",
         "opencode-control.md",
         "project-sessions.md",
         "session-continuation.md",
@@ -66,6 +67,7 @@ def test_the_workflow_index_names_every_workflow_document_and_id_range() -> None
     assert "WF-CONT-001 through WF-CONT-008" in index
     assert "WF-PROJ-001 through WF-PROJ-004" in index
     assert "WF-CTRL-001 through WF-CTRL-003" in index
+    assert "WF-ASK-001 through WF-ASK-003" in index
 
     assert _workflow_ids(_OPENCODE) == [f"WF-OC-{number:03d}" for number in range(1, 7)]
     assert _workflow_ids(_WORKFLOWS / "session-continuation.md") == [
@@ -76,6 +78,9 @@ def test_the_workflow_index_names_every_workflow_document_and_id_range() -> None
     ]
     assert _workflow_ids(_WORKFLOWS / "agent-controls.md") == [
         f"WF-CTRL-{number:03d}" for number in range(1, 4)
+    ]
+    assert _workflow_ids(_WORKFLOWS / "ask-answers.md") == [
+        f"WF-ASK-{number:03d}" for number in range(1, 4)
     ]
 
 

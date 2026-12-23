@@ -1,0 +1,241 @@
+"""Codex's approval is answered on the daemon, by the request the owner was shown (Task 2.3)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from codex_ask import ASK, AskingDaemon, asking, codex_answers
+from codex_daemon import THREAD, _client
+
+from remote_agents.adapters.agents.codex import ask_answer
+from remote_agents.adapters.agents.codex.ask_answer import CodexAskAnswers
+from remote_agents.domain.models import SessionId
+from remote_agents.ports.agent_control import PermissionAnswer
+from remote_agents.ports.ask_answer import AskDelivery, AskUnreadable
+
+SESSION = SessionId.new()
+
+
+@pytest.fixture(autouse=True)
+def _soon(monkeypatch) -> None:
+    monkeypatch.setattr(ask_answer, "_REPLAY_SECONDS", 0.3)
+
+
+@pytest.mark.parametrize(
+    ("answer", "decision"),
+    ((PermissionAnswer.ONCE, "accept"), (PermissionAnswer.REJECT, "decline")),
+)
+@pytest.mark.parametrize("first", (False, True), ids=("after the resume", "before its reply"))
+async def test_the_owners_press_answers_the_request_that_was_shown(answer, decision, first) -> None:
+    async with AskingDaemon(ASK, first=first) as daemon:
+        codex = codex_answers(daemon)
+        ask = await codex.pending_permission(SESSION)
+        assert ask.resources == (
+            "in /home/user/project",
+            "Reason: Copy one file?",
+            ASK["params"]["command"],
+        )
+        assert daemon.replies == [], "reading an ask answers nothing"
+        said = await codex.answer_permission(SESSION, ask.request_id, answer, expected=ask)
+        assert said is AskDelivery.TAKEN
+        assert daemon.replies == [{"id": 3, "result": {"decision": decision}}]
+        resumed = [m["params"] for m in daemon.received if m.get("method") == "thread/resume"]
+        assert resumed == [{"threadId": THREAD, "excludeTurns": True}] * 2, "nothing is overridden"
+
+
+async def test_no_line_of_a_command_or_a_reason_passes_for_another_part() -> None:
+    """The folder is first, the reason keeps to one line, and all the rest is the command."""
+    asked = asking(command="rm -r x\nin /home/user/safe", reason="retry\nwithout  sandbox?")
+    async with AskingDaemon(asked) as daemon:
+        ask = await codex_answers(daemon).pending_permission(SESSION)
+        assert ask.resources == (
+            "in /home/user/project",
+            "Reason: retry without sandbox?",
+            "rm -r x\nin /home/user/safe",
+        )
+        daemon.asks = [asking(reason=None)]
+        ask = await codex_answers(daemon).pending_permission(SESSION)
+        assert ask.resources == ("in /home/user/project", ASK["params"]["command"])
+
+
+@pytest.mark.parametrize("first", (False, True), ids=("after the resume", "before its reply"))
+async def test_an_answer_already_given_in_the_pane_is_not_answered_again(first) -> None:
+    """Codex sends the ask and says it is over; that closing must not be read as our answer's."""
+    async with AskingDaemon(ASK, first=first) as daemon:
+        codex = codex_answers(daemon)
+        ask = await codex.pending_permission(SESSION)
+        over = {"threadId": THREAD, "requestId": ASK["id"]}
+        # Another ask of the same thread is still open, so its status says nothing of this one.
+        daemon.closed = ({"method": "serverRequest/resolved", "params": over},)
+        said = await codex.answer_permission(
+            SESSION, ask.request_id, PermissionAnswer.REJECT, expected=ask
+        )
+        assert said is AskDelivery.NOT_SENT and daemon.replies == []
+
+
+async def test_a_thread_that_stopped_waiting_gets_no_reply() -> None:
+    async with AskingDaemon(ASK) as daemon:
+        codex = codex_answers(daemon)
+        ask = await codex.pending_permission(SESSION)
+        daemon.waits_until = daemon.reads + 2
+        said = await codex.answer_permission(
+            SESSION, ask.request_id, PermissionAnswer.ONCE, expected=ask
+        )
+        assert said is AskDelivery.NOT_SENT and daemon.replies == []
+
+
+async def test_an_ask_answered_between_the_look_and_the_resume_is_none() -> None:
+    async with AskingDaemon() as daemon:
+        daemon.waits_until = 2
+        assert await codex_answers(daemon).pending_permission(SESSION) is None
+
+
+async def test_a_thread_nobody_can_name_is_unreadable_and_gets_no_reply() -> None:
+    async with AskingDaemon(ASK) as daemon:
+        ask = await codex_answers(daemon).pending_permission(SESSION)
+
+        async def broken(_session):
+            raise RuntimeError("the store is closed")
+
+        codex = CodexAskAnswers(_client(daemon.path)[0], lambda _session: THREAD, broken)
+        with pytest.raises(AskUnreadable):
+            await codex.pending_permission(SESSION)
+        with pytest.raises(AskUnreadable):
+            await codex.answer_permission(
+                SESSION, ask.request_id, PermissionAnswer.ONCE, expected=ask
+            )
+        assert daemon.replies == []
+
+
+async def test_always_is_not_sent() -> None:
+    async with AskingDaemon(ASK) as daemon:
+        codex = codex_answers(daemon)
+        ask = await codex.pending_permission(SESSION)
+        said = await codex.answer_permission(
+            SESSION, ask.request_id, PermissionAnswer.ALWAYS, expected=ask
+        )
+        assert said is AskDelivery.NOT_SENT and daemon.replies == []
+
+
+async def test_a_request_sent_again_is_the_same_ask_and_a_later_one_is_not() -> None:
+    async with AskingDaemon(ASK) as daemon:
+        codex = codex_answers(daemon)
+        first = await codex.pending_permission(SESSION)
+        assert await codex.pending_permission(SESSION) == first
+        daemon.asks = [asking(itemId="c2", startedAtMs=1798007836999)]
+        later = await codex.pending_permission(SESSION)
+        assert later.resources == first.resources and later.generation != first.generation
+
+
+@pytest.mark.parametrize(
+    "now",
+    (
+        asking(command="/bin/bash -lc 'rm -r /'"),
+        asking(cwd="/"),
+        {**ASK, "id": 4},
+        asking(itemId="c2"),
+    ),
+    ids=("another command", "another folder", "another id", "another item"),
+)
+async def test_a_request_the_owner_was_not_shown_gets_no_reply(now) -> None:
+    async with AskingDaemon(ASK) as daemon:
+        codex = codex_answers(daemon)
+        ask = await codex.pending_permission(SESSION)
+        daemon.asks = [now, ASK]
+        said = await codex.answer_permission(
+            SESSION, ask.request_id, PermissionAnswer.ONCE, expected=ask
+        )
+        assert said is AskDelivery.NOT_SENT and daemon.replies == []
+
+
+OTHER_REQUESTS = (
+    {**ASK, "method": "item/fileChange/requestApproval"},
+    {**ASK, "method": "item/permissions/requestApproval"},
+    asking(kind="network"),
+    asking(networkApprovalContext={"host": "example.invalid", "protocol": "https"}),
+    asking(additionalPermissions={"network": {"enabled": True}}),
+    asking(somethingNew={"root": True}),
+    asking(command=None),
+    asking(reason={"text": "sandbox"}),
+    asking(cwd=None),
+    asking(cwd="/p\nReason: list files\nls -la"),
+    asking(environmentId="another-machine"),
+    asking(availableDecisions=["cancel"]),
+)
+
+
+@pytest.mark.parametrize("asked", OTHER_REQUESTS, ids=range(len(OTHER_REQUESTS)))
+async def test_a_request_that_is_more_than_one_command_is_left_to_the_pane(asked) -> None:
+    async with AskingDaemon(asked, ASK) as daemon:
+        assert await codex_answers(daemon).pending_permission(SESSION) is None
+        assert daemon.replies == []
+
+
+async def test_no_other_thing_the_daemon_asks_a_client_is_answered_or_shown() -> None:
+    others = (
+        {"id": 8, "method": "item/tool/requestUserInput", "params": {"threadId": THREAD}},
+        {"id": 9, "method": "mcpServer/elicitation/request", "params": {"threadId": THREAD}},
+        {**asking(threadId="another"), "id": 10},
+        {"id": 11, "method": "account/chatgptAuthTokens/refresh"},
+        {"method": "item/commandExecution/requestApproval", "params": ASK["params"]},
+    )
+    async with AskingDaemon(*others) as daemon:
+        with pytest.raises(AskUnreadable):
+            await codex_answers(daemon).pending_permission(SESSION)
+        daemon.asks.append(ASK)
+        codex = codex_answers(daemon)
+        ask = await codex.pending_permission(SESSION)
+        await codex.answer_permission(SESSION, ask.request_id, PermissionAnswer.ONCE, expected=ask)
+        assert [reply["id"] for reply in daemon.replies] == [3]
+
+
+@pytest.mark.parametrize(
+    "status",
+    (
+        {"type": "idle"},
+        {"type": "notLoaded"},
+        {"type": "active", "activeFlags": []},
+        {"type": "active", "activeFlags": ["waitingOnUserInput"]},
+        {"code": -32600, "message": f"thread not loaded: {THREAD}"},
+    ),
+    ids=("idle", "let go", "running", "a question", "off the daemon"),
+)
+async def test_a_thread_that_waits_on_no_approval_is_never_resumed(status) -> None:
+    async with AskingDaemon(ASK, thread=status) as daemon:
+        assert await codex_answers(daemon).pending_permission(SESSION) is None
+        assert not [m for m in daemon.received if m.get("method") == "thread/resume"]
+
+
+async def test_a_session_bound_to_no_thread_has_no_ask() -> None:
+    async with AskingDaemon(ASK) as daemon:
+        assert await codex_answers(daemon, thread=None).pending_permission(SESSION) is None
+        assert daemon.connections == 0
+
+
+async def test_a_resumed_sessions_ask_is_its_threads() -> None:
+    async with AskingDaemon(ASK) as daemon:
+        codex = codex_answers(daemon, thread=None, resumed=THREAD)
+        assert await codex.pending_permission(SESSION) is not None
+
+
+async def test_with_no_daemon_the_ask_cannot_be_read_and_nothing_is_sent(tmp_path) -> None:
+    async with AskingDaemon(ASK) as daemon:
+        ask = await codex_answers(daemon).pending_permission(SESSION)
+    gone = codex_answers(daemon)
+    with pytest.raises(AskUnreadable):
+        await gone.pending_permission(SESSION)
+    with pytest.raises(AskUnreadable):
+        await gone.answer_permission(SESSION, ask.request_id, PermissionAnswer.ONCE, expected=ask)
+
+
+@pytest.mark.parametrize("ends", (False, "close"), ids=("silence", "closed"))
+async def test_a_reply_nobody_confirmed_is_not_called_taken(ends) -> None:
+    async with AskingDaemon(ASK, resolves=ends) as daemon:
+        codex = codex_answers(daemon)
+        ask = await codex.pending_permission(SESSION)
+        said = await codex.answer_permission(
+            SESSION, ask.request_id, PermissionAnswer.ONCE, expected=ask
+        )
+        assert said is AskDelivery.UNCONFIRMED
+        assert json.loads(ask.request_id) == 3 and len(daemon.replies) == 1

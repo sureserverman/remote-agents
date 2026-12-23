@@ -7,6 +7,7 @@ from functools import partial
 from pathlib import Path
 
 from remote_agents.adapters.agents.codex.account_limits import CodexAccountLimitsReader
+from remote_agents.adapters.agents.codex.ask_answer import CodexAskAnswers
 from remote_agents.adapters.agents.codex.hook_review import highlighted
 from remote_agents.adapters.agents.codex.hook_review import menu as hook_review_menu
 from remote_agents.adapters.agents.codex.hooks import ACTION_REQUIRED_TITLE, HOOK_LICENCE
@@ -74,6 +75,12 @@ def descriptor() -> ProviderDescriptor:
         # than a preset is given.
         turn_interrupt=lambda activity, resumed_from: CodexTurnInterrupt(
             CodexThreadPermissions(timeout=3.0), partial(thread_of, activity), resumed_from
+        ),
+        # Read while an ask is shown, and once more for its answer, which is then waited for.
+        ask_answers=lambda context: CodexAskAnswers(
+            CodexThreadPermissions(timeout=5.0),
+            partial(thread_of, context.activity_directory),
+            context.resumed_from,
         ),
         # The shared daemon runs every turn and outlives the tmux server, keeping the label of
         # the pane it started from; `doctor` reads it (BL-147, DEC-140).

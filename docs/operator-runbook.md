@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.92.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.93.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -198,7 +198,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.92.0 bash
+  | REMOTE_AGENTS_VERSION=v0.93.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -934,6 +934,48 @@ When nothing was sent, the answer says why:
 
 *The agent did not confirm the interrupt* is different: it **was** sent, once. Look at the session
 before you press again.
+
+### Answering a permission request from the bot
+
+The "needs your input" notice shows the whole request, with **Allow** and **Deny**. Allow is for
+this one time; only the session's page has **Always allow**, and only for OpenCode. All four agents
+have it. What it needs:
+
+- **Claude:** its hooks, installed by 0.93.0 or later. Its hook waits for your press while the pane
+  shows the same question; whichever comes first wins. It waits for a day at most, and only for the
+  newest question of the session: if a helper agent asks meanwhile, answer the older one in the pane.
+- **Codex:** a session on its daemon. One started with its own permission flag has no buttons.
+- **Grok:** its hooks, and a card that is whole on the screen.
+- **OpenCode:** its server, as before.
+
+> **Upgrading to 0.93.0: re-run `remote-agents install-agent-hooks --provider claude`.** With the
+> older entry Claude ends the waiting hook after ten minutes. The notice then says "Answered in the
+> pane, or no longer waiting here." while the question may still be open in the pane.
+> `remote-agents doctor` calls the older entry `stale`. A Claude session that was already
+> running may keep the older limit until it is started again.
+
+What the notice can say after a press or a look, unless another question is reported at that moment
+and takes its place:
+
+- "Answered: Allow." or "Answered: Deny." The agent took it. If you answered in the pane at the same
+  moment, look there: the pane's answer may have been first.
+- "Answered in the pane, or no longer waiting here." There was no press from the bot.
+- "Nothing was sent: that request is no longer waiting."
+- "The agent cannot be reached, so nothing was sent." The buttons stay, so you can try again.
+- "The answer did not reach the agent." or "The decision was not confirmed." It is not tried again.
+  Answer in the pane, or look there first.
+- "Cannot be shown whole here." The request is too long, or has characters you would not see or would
+  see in another order, such as right-to-left letters. There are no buttons.
+
+A file edit in Codex or Grok, a Codex request for network access or wider permissions, any Grok
+card that is not for a command, a question with choices, a plan, and anything asked by a helper
+agent that Claude started have no buttons either, and the notice does not say why. For a file edit
+in OpenCode the notice names the file and not the change, because that is all the request says:
+open the session if you want to see it first. A button on an older notice answers nothing once
+another request has taken its place. Grok does not name its requests, so there is one exception: if
+you answered its card in the pane and it asks for the very same command again, the older button
+answers the new card until the service has read the new report, about half a minute, or longer
+while Telegram is slow.
 
 ## Scheduled sessions
 
@@ -1738,6 +1780,10 @@ uv run --locked remote-agents install-agent-hooks --provider grok
 > **Upgrading to 0.91.0 or later: run the `grok` line again.** Grok's hook gained two events. Until
 > it is re-run, `doctor` reports `grok_hook: unusable`, and a Grok that waits for your permission
 > sends no notice; finished turns are reported as before.
+
+> **Upgrading to 0.93.0 or later: run the `claude` line again.** Its `PermissionRequest` entry gained
+> a longer limit, so that the hook can wait for your press. Until it is re-run, `doctor` calls it
+> `stale`, and the buttons stop working ten minutes after the question.
 
 `--remove` takes any of them back out. For opencode that deletes the generated plugin file as
 well as its entry, and it deletes only a file carrying this project's own generated-file marker:
@@ -3060,6 +3106,10 @@ Rolling the *code* back is the upgrade path run at the earlier tag, down to
 nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
+
+**Rolling back below 0.93.0: re-run `remote-agents install-agent-hooks --provider claude`** with the
+older version afterwards. Claude's hook entry of 0.93.0 may run for a day; the older hook never needs
+that. Nothing in the database has to be undone.
 
 **Rolling back below 0.92.0: remove the `[permissions]` table** from `config.toml`. An older version
 refuses the file while it is there. OpenCode keeps **Ask me** and **Full access** on each conversation

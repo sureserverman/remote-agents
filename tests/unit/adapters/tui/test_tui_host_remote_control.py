@@ -302,6 +302,11 @@ async def test_the_header_is_redrawn_by_the_reload_the_timer_drives() -> None:
 # pressing the real key and requiring the app to still answer.
 
 
+def _shown(app: RemoteAgentsTui, kind: type) -> bool:
+    """Whether a `kind` is on top and drawn. A screen is on the stack before its widgets exist."""
+    return isinstance(app.screen, kind) and app.screen.is_mounted
+
+
 async def _until(condition, *, timeout: float = 5.0, why: str = "") -> None:
     """Wait for a condition without waiting on a message pump that is suspended by design."""
     loop = asyncio.get_running_loop()
@@ -573,7 +578,7 @@ async def test_a_reading_that_opens_two_directions_asks_which_rather_than_guessi
         asking = await _asking(app, pilot)
         try:
             await _until(
-                lambda: isinstance(app.screen, HostRemoteControlDirectionModal),
+                lambda: _shown(app, HostRemoteControlDirectionModal),
                 why="the key to ask which direction",
             )
             options = app.screen.query_one("#choices", OptionList)
@@ -610,7 +615,7 @@ async def test_the_chosen_row_acts_with_no_further_press(desired: RemoteControlS
         asking = await _asking(app, pilot)
         try:
             await _until(
-                lambda: isinstance(app.screen, HostRemoteControlDirectionModal),
+                lambda: _shown(app, HostRemoteControlDirectionModal),
                 why="the key to ask which direction",
             )
             options = app.screen.query_one("#choices", OptionList)
@@ -678,7 +683,7 @@ async def test_pairing_shows_the_code_and_when_it_expires() -> None:
         pairing = asyncio.create_task(app.screen.confirm_host_pair())
         try:
             await _until(
-                lambda: isinstance(app.screen, HostPairingCodeModal),
+                lambda: _shown(app, HostPairingCodeModal),
                 why="the pairing code to be shown",
             )
             rendered = app.screen.rendered_code()
@@ -686,7 +691,7 @@ async def test_pairing_shows_the_code_and_when_it_expires() -> None:
             assert "expires" in rendered.lower()
             await pilot.press("escape")
             await _until(
-                lambda: isinstance(app.screen, DashboardScreen),
+                lambda: _shown(app, DashboardScreen),
                 why="any key to dismiss the code",
             )
         finally:
@@ -703,12 +708,12 @@ async def test_the_code_modal_dismisses_on_any_key_not_only_on_escape() -> None:
         pairing = asyncio.create_task(app.screen.confirm_host_pair())
         try:
             await _until(
-                lambda: isinstance(app.screen, HostPairingCodeModal),
+                lambda: _shown(app, HostPairingCodeModal),
                 why="the pairing code to be shown",
             )
             await pilot.press("j")
             await _until(
-                lambda: isinstance(app.screen, DashboardScreen),
+                lambda: _shown(app, DashboardScreen),
                 why="an ordinary key to dismiss the code",
             )
         finally:
@@ -741,11 +746,9 @@ async def test_the_real_pairing_key_shows_the_code_and_returns_cleanly() -> None
 
         app.screen.confirm_host_pair = watched  # type: ignore[method-assign]
         await pilot.press(HOST_PAIR_KEY)
-        await _until(
-            lambda: isinstance(app.screen, HostPairingCodeModal), why="the code to be shown"
-        )
+        await _until(lambda: _shown(app, HostPairingCodeModal), why="the code to be shown")
         await pilot.press("j")
-        await _until(lambda: isinstance(app.screen, DashboardScreen), why="the code to go")
+        await _until(lambda: _shown(app, DashboardScreen), why="the code to go")
         for _ in range(5):
             await pilot.pause()
     assert not raised, raised
@@ -762,12 +765,12 @@ async def test_each_pairing_press_mints_a_fresh_idempotency_key() -> None:
             pairing = asyncio.create_task(app.screen.confirm_host_pair())
             try:
                 await _until(
-                    lambda: isinstance(app.screen, HostPairingCodeModal),
+                    lambda: _shown(app, HostPairingCodeModal),
                     why="the pairing code to be shown",
                 )
                 await pilot.press("escape")
                 await _until(
-                    lambda: isinstance(app.screen, DashboardScreen),
+                    lambda: _shown(app, DashboardScreen),
                     why="the code to be dismissed",
                 )
             finally:
@@ -874,7 +877,7 @@ async def test_the_chooser_says_what_the_daemon_actually_reported() -> None:
         asking = await _asking(app, pilot)
         try:
             await _until(
-                lambda: isinstance(app.screen, HostRemoteControlDirectionModal),
+                lambda: _shown(app, HostRemoteControlDirectionModal),
                 why="the chooser to open",
             )
             # `Static.render()` is what the widget hands the compositor, so this asserts on
@@ -904,7 +907,7 @@ async def test_the_chooser_says_what_each_direction_costs_before_the_press() -> 
         asking = await _asking(app, pilot)
         try:
             await _until(
-                lambda: isinstance(app.screen, HostRemoteControlDirectionModal),
+                lambda: _shown(app, HostRemoteControlDirectionModal),
                 why="the chooser to open",
             )
             shown = " ".join(str(app.screen.query_one("#status", Static).render()).split())
@@ -1261,7 +1264,7 @@ async def _open_opencode_actions(app: RemoteAgentsTui, pilot) -> asyncio.Task[No
         await pilot.pause()
     task = asyncio.create_task(pilot.press("enter"))
     await _until(
-        lambda: isinstance(app.screen, OpenCodePairingActionModal),
+        lambda: _shown(app, OpenCodePairingActionModal),
         why="the OpenCode action chooser",
     )
     return task
@@ -1451,7 +1454,7 @@ async def test_remote_exposure_runs_on_each_choice_and_shows_an_ephemeral_link_m
             opening = await _open_opencode_actions(app, pilot)
             await _choose_action(app, pilot, PairingAction.PAIR_REMOTE)
             await _until(
-                lambda: isinstance(app.screen, OpenCodePairingLinkModal),
+                lambda: _shown(app, OpenCodePairingLinkModal),
                 why="the phone pairing link modal",
             )
             link_modal = app.screen
@@ -1514,7 +1517,7 @@ async def test_a_local_link_modal_is_local_only_and_not_a_phone_connection() -> 
         assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
         await _choose_action(app, pilot, PairingAction.PAIR_LOCAL)
         await _until(
-            lambda: isinstance(app.screen, OpenCodePairingLinkModal),
+            lambda: _shown(app, OpenCodePairingLinkModal),
             why="the local-only link modal",
         )
         modal = app.screen

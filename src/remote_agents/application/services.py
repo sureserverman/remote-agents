@@ -14,7 +14,7 @@ from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4, uuid5
 
-from remote_agents.application.ask_text import whole_request
+from remote_agents.application.ask_answers import AskAnswering, AskOutcome, AskReading
 from remote_agents.application.commands import (
     LAUNCH_WAIT_SECONDS,
     AnswerHookReviewCommand,
@@ -73,6 +73,7 @@ from remote_agents.ports.agent_control import (
     PermissionAnswer,
 )
 from remote_agents.ports.agent_server import ServerHold
+from remote_agents.ports.ask_answer import AskAnswers
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.hook_review import HookAnswer, HookReview
 from remote_agents.ports.host_remote_control import DaemonGuard
@@ -341,6 +342,7 @@ class SessionService:
         control: Mapping[ProfileId, AgentControl] | None = None,
         interrupts: Mapping[ProfileId, TurnInterrupt] | None = None,
         cancel_rollover: Callable[[SessionId, str], Awaitable[bool]] | None = None,
+        asks: Mapping[ProfileId, AskAnswers] | None = None,
     ) -> None:
         self._store = store
         # Ends the session's open rollover, naming the owner, before Fresh launches or finds
@@ -381,6 +383,9 @@ class SessionService:
         self._worktrees = worktrees
         self._terminal = terminal
         self._locks = locks or SessionLocks()
+        # The one rule for a permission ask, over the server controls and over the agents that
+        # only take an answer to one (`asks`).
+        self._asking = AskAnswering(store, self._locks, self._control, dict(asks or {}))
         # Optional, on DEC-007's widening pattern: a host that wires nothing keeps the
         # destruction contract exactly as it was. Wired, it is called immediately before a
         # pane is destroyed, so the console is never asked to lose a pane standing in its own
@@ -1964,14 +1969,21 @@ class SessionService:
         *,
         expected: PendingPermission | None = None,
     ) -> bool:
-        if (
-            expected is None
-            or request_id != expected.request_id
-            or whole_request(expected.resources, 1500) is None
-            or (answer is PermissionAnswer.ALWAYS and whole_request(expected.save, 1500) is None)
-        ):
+        if expected is None or request_id != expected.request_id:
             return False
-        return await self._settle_ask(session_id, expected, answer)
+        return await self.answer_ask(session_id, expected, answer) is AskOutcome.ANSWERED
+
+    async def waiting_ask(self, session_id: SessionId) -> AskReading:
+        """The permission ask this session waits on, for any agent that takes an answer from
+        outside its pane. `pending_permission` knows only those answered over their own server,
+        and is what the console asks: it shows the pane the others are answered in."""
+        return await self._asking.read(session_id)
+
+    async def answer_ask(
+        self, session_id: SessionId, expected: PendingPermission, answer: PermissionAnswer
+    ) -> AskOutcome:
+        """The owner's one answer to the ask they were shown."""
+        return await self._asking.answer(session_id, expected, answer)
 
     async def pending_form(self, session_id: SessionId) -> PendingForm | None:
         """The form this session is blocked on, when its provider can be asked."""
@@ -2016,10 +2028,7 @@ class SessionService:
         return await self._settle_ask(session_id, expected, None)
 
     async def _settle_ask(
-        self,
-        session_id: SessionId,
-        expected: PendingPermission | PendingForm,
-        answer: PermissionAnswer | dict[str, str] | None,
+        self, session_id: SessionId, expected: PendingForm, answer: dict[str, str] | None
     ) -> bool:
         """Serialize decisions, claim sibling choices together and never retry a lost reply."""
         async with self._locks.for_session(session_id):
@@ -2027,24 +2036,15 @@ class SessionService:
             if control is None:
                 return False
             try:
-                permission = isinstance(expected, PendingPermission)
-                pending = (
-                    await control.pending_permission(session_id)
-                    if permission
-                    else await control.pending_form(session_id)
-                )
+                pending = await control.pending_form(session_id)
                 if pending != expected or not expected.generation:
                     return False
-                identity = expected.request_id if permission else expected.form_id
+                identity = expected.form_id
                 # Store an opaque claim only. Both frontends and every sibling decision
                 # share it, even if the provider times out after accepting a reply.
-                key = sha256(repr((permission, expected.generation, identity)).encode()).hexdigest()
+                key = sha256(repr((False, expected.generation, identity)).encode()).hexdigest()
                 if not await self._store.claim_idempotency_key("ask:" + key):
                     return False
-                if permission:
-                    return await control.answer_permission(
-                        session_id, identity, answer, expected=expected
-                    )
                 if answer is None:
                     return await control.cancel_form(session_id, identity, expected=expected)
                 return await control.answer_form(session_id, identity, answer, expected=expected)

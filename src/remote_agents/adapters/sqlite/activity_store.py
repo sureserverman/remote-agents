@@ -152,15 +152,20 @@ class SQLiteActivityStore:
         A row in a vocabulary this build no longer speaks also answers `None`: it says nothing
         about what the session is doing now.
         """
+        report = await self.newest(session_id)
+        return None if report is None else report[0]
+
+    async def newest(self, session_id: str) -> tuple[ActivityKind, int] | None:
+        """`newest_kind` with the row's own id, which a later row's exceeds."""
         row = self._connection.execute(
-            "SELECT kind FROM agent_activity WHERE session_id = ?"
+            "SELECT kind, activity_id FROM agent_activity WHERE session_id = ?"
             " ORDER BY activity_id DESC LIMIT 1",
             (session_id,),
         ).fetchone()
         if row is None:
             return None
         try:
-            return ActivityKind(row[0])
+            return ActivityKind(row[0]), row[1]
         except ValueError:
             return None
 
