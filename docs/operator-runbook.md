@@ -965,14 +965,15 @@ What the notice can say after a press or a look:
 - "Cannot be shown whole here." The request is too long, or has characters you would not see or would
   see in another order, such as right-to-left letters. There are no buttons.
 
-A file edit in Codex or Grok, a Codex request for network access or wider permissions, any Grok card
-that is not for a command, a question with choices, a plan, and anything asked by a helper agent that
-Claude started have no buttons either, and the notice does not say why. For a file edit in OpenCode
-the notice names the file and not the change, because that is all the request says: open the session
-if you want to see it first. A button on an older notice answers nothing once another request has taken its place. Grok does not name its
-requests, so there is one exception: if you answered its card in the pane and it asks for the very
-same command again, the older button answers the new card until the service has read the new report,
-about half a minute, or longer while Telegram is slow.
+A file edit in Codex or Grok, a Codex request for network access or wider permissions, any Grok
+card that is not for a command, a question with choices, a plan, and anything asked by a helper
+agent that Claude started have no buttons either, and the notice does not say why. For a file edit
+in OpenCode the notice names the file and not the change, because that is all the request says:
+open the session if you want to see it first. A button on an older notice answers nothing once
+another request has taken its place. Grok does not name its requests, so there is one exception: if
+you answered its card in the pane and it asks for the very same command again, the older button
+answers the new card until the service has read the new report, about half a minute, or longer
+while Telegram is slow.
 
 ## Scheduled sessions
 
