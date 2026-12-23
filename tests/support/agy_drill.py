@@ -3,6 +3,9 @@
 A throwaway home cannot be used: Antigravity takes its login from the system keyring, and with that
 out of reach it stops at a sign-in page (`docs/acceptance-agy-screens.md`). So a drill runs in the
 owner's own home, where trusting a folder writes the owner's `settings.json`.
+
+Files under the temp folder are written without a card, so a drill that expects one sets `TMPDIR`
+to another folder (`docs/acceptance-agy-permissions.md`).
 """
 
 from __future__ import annotations
@@ -54,7 +57,10 @@ def settings_unchanged() -> bool:
 
 
 def quota_left() -> float:
-    """The share left of the lowest limit, from the owner's login; `QuotaLow` under a fifth."""
+    """The share left of the lowest limit, from the owner's login; `QuotaLow` under a fifth.
+
+    The answer's shape is in `docs/acceptance-agy-files.md` § Usage rows.
+    """
     with tempfile.TemporaryDirectory() as folder:
         ran = subprocess.run(
             ["agy", "usage", "--json"],

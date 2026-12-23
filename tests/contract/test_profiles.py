@@ -315,6 +315,16 @@ CURRENT_DIALOG_CAPTURES = {
 }
 
 
+#: Antigravity opens its trust question with claude's pre-trust line, `Accessing workspace:`, which
+#: alone makes a claude pane read as awaiting trust. No key follows from that line: a pane is read
+#: with its own agent's profile, and an answer needs the whole declared dialog.
+PRE_TRUST_LINE_OF_ANOTHER = {
+    "claude": frozenset(
+        {"trust_dialogs/agy.txt", "panes/agy/dialog_trust.txt", "panes/agy/dialog_trust_50.txt"}
+    ),
+}
+
+
 def _production_terminal(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, descriptors=None):
     """The terminal `_local_runtime` composes, with only the host-dependent parts replaced.
 
@@ -475,16 +485,22 @@ def test_no_declared_dialog_is_recognised_on_a_capture_of_another_screen(
 ) -> None:
     """Over every committed capture, a profile is awaiting trust only on its own dialog.
 
-    Claude's pre-trust line is swept too: it is a lone-phrase blocker, and it appears only on
-    claude's dialog capture.
+    Claude's pre-trust line is swept too: it is a lone-phrase blocker, and Antigravity draws the
+    same line. There claude's declared dialog itself must not be recognised.
     """
     from remote_agents.adapters.agents.registry import profile_trust_dialogs
+    from remote_agents.adapters.tmux.trust import TrustState, classify_trust_capture
 
     terminal = _production_terminal(monkeypatch, tmp_path)
     stray = {}
-    for profile_id in profile_trust_dialogs():
+    for profile_id, dialog in profile_trust_dialogs().items():
         allowed = CURRENT_DIALOG_CAPTURES.get(profile_id, frozenset())
+        shared = PRE_TRUST_LINE_OF_ANOTHER.get(profile_id, frozenset())
         for relative, text in _captures().items():
-            if _awaiting(terminal, profile_id, text) and relative not in allowed:
+            if relative in shared:
+                awaiting = classify_trust_capture(text, dialog) is TrustState.AWAITING
+            else:
+                awaiting = _awaiting(terminal, profile_id, text)
+            if awaiting and relative not in allowed:
                 stray.setdefault(profile_id, []).append(relative)
     assert not stray, f"profiles read as awaiting trust on screens that are not theirs: {stray}"
