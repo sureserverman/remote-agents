@@ -1218,7 +1218,7 @@ def _write_owned_file(path: Path, source: str, marker: str) -> bool:
             path.chmod(0o600)
             return loose
         for folder in reversed(missing):
-            folder.mkdir(mode=0o700)
+            folder.mkdir(mode=0o700, exist_ok=True)
     except OSError as error:
         raise HookInstallError(f"cannot install into {path.parent}: {error}") from error
     _write_atomically(path, content, 0o600, follow_symlink=False)

@@ -2003,3 +2003,18 @@ def test_the_subcommand_installs_and_removes_pi_s_file(
     assert main(["install-agent-hooks", "--provider", "pi", "--remove"]) == 0
     assert not path.exists()
     assert capsys.readouterr().out.count(str(path)) == 2
+
+
+def test_a_folder_that_appears_while_pi_s_file_is_installed_is_used(tmp_path, monkeypatch) -> None:
+    """Another install, or Pi itself, can make it in between; the file is still written."""
+    path = tmp_path / ".pi" / "agent" / "extensions" / "remote-agents.js"
+    make = Path.mkdir
+
+    def made_twice(self, *args, **kwargs):
+        if self.is_relative_to(tmp_path) and not self.exists():
+            make(self, 0o700)
+        return make(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", made_twice)
+    install_agent_hooks(path, provider="pi", activity_directory=tmp_path / "activity")
+    assert path.read_text(encoding="utf-8").startswith(EXTENSION_MARKER)
