@@ -1,0 +1,163 @@
+"""What the generated Pi extension may read, send and answer.
+
+Pi runs this file with the owner's rights, inside every Pi session on the host. So its boundary
+is checked twice: on what it sends when it is run, for payloads full of words that must not
+leave, and on what its code names at all, for a payload nobody has captured yet.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+from pi_extension import SECRET, run_extension, saved
+
+from remote_agents.adapters.agents.pi.extension import extension_source
+
+#: What each report may hold (DEC-037): which event, which conversation, how a turn ended, and
+#: the last words of an answer.
+_LICENSED = {
+    "session_start": {"hook_event_name", "session_id"},
+    "agent_start": {"hook_event_name", "session_id"},
+    "agent_settled": {"hook_event_name", "session_id", "reason", "detail"},
+}
+
+#: Pi's events whose handler decides something: a tool call, a prompt, the trust question.
+_ANSWERED_EVENTS = (
+    "project_trust",
+    "tool_call",
+    "tool_result",
+    "user_bash",
+    "input",
+    "context",
+    "before_agent_start",
+    "before_provider_request",
+    "session_before_switch",
+    "session_before_fork",
+    "session_before_compact",
+    "ui_prompt_start",
+)
+#: What Pi's payloads and context hold that nothing here may name.
+_UNLICENSED_NAMES = (
+    "errorMessage",
+    "arguments",
+    "toolCall",
+    "toolResult",
+    "thinking",
+    "previousSessionFile",
+    "getEntries",
+    "getBranch",
+    "getCwd",
+    ".cwd",
+    "getSessionName",
+    "getSystemPrompt",
+    ".model",
+    "usage",
+    "modelRegistry",
+    "sendMessage",
+    "sendUserMessage",
+    "exec(",
+)
+
+
+def _code(source: str) -> str:
+    return re.sub(r"^\s*//.*$", "", source, flags=re.MULTILINE)
+
+
+CODE = _code(extension_source(["/opt/venv/bin/python", "-m", "remote_agents"]))
+
+
+def _full_of_secrets(tmp_path: Path) -> list[dict]:
+    """A turn whose every unlicensed field holds the sentinel, the answer's words aside."""
+    written = tmp_path / "session.jsonl"
+    written.touch()
+    steps = [
+        saved("session_start_resume", session_file=written),
+        saved("agent_start"),
+        saved("agent_end_after_a_command"),
+        saved("agent_settled"),
+    ]
+    for step in steps:
+        step["event"] |= {"cwd": SECRET, "prompt": SECRET, "previousSessionFile": SECRET}
+        for message in step["event"].get("messages", []):
+            if message is not step["event"]["messages"][-1]:
+                message["content"] = [{"type": "text", "text": SECRET}]
+            else:
+                message["content"].insert(0, {"type": "thinking", "thinking": SECRET})
+                message |= {"errorMessage": SECRET, "model": SECRET}
+    return steps
+
+
+def _beyond_the_licence(reports: list[dict]) -> list[str]:
+    return [
+        field
+        for report in reports
+        for field in report.keys() - _LICENSED.get(report["hook_event_name"], set())
+    ]
+
+
+@pytest.mark.requires_node
+def test_it_sends_the_licensed_fields_and_nobody_elses_words(tmp_path: Path) -> None:
+    reports = run_extension(tmp_path, _full_of_secrets(tmp_path)).reports
+
+    assert [report["hook_event_name"] for report in reports] == list(_LICENSED)
+    assert _beyond_the_licence(reports) == []
+    assert SECRET not in json.dumps(reports)
+
+
+@pytest.mark.requires_node
+def test_a_turn_that_ends_on_a_commands_output_does_not_send_it(tmp_path: Path) -> None:
+    steps = _full_of_secrets(tmp_path)
+    output = {"role": "toolResult", "content": [{"type": "text", "text": SECRET}]}
+    steps[2]["event"]["messages"].append(output)
+
+    reports = run_extension(tmp_path, steps).reports
+
+    assert reports[-1]["reason"] == "finished"
+    assert SECRET not in json.dumps(reports)
+
+
+@pytest.mark.requires_node
+def test_the_check_above_sees_a_field_added_to_a_report(tmp_path: Path) -> None:
+    edit = ('hook_event_name: "agent_start",', 'hook_event_name: "agent_start", cwd: ctx.cwd,')
+
+    reports = run_extension(tmp_path, _full_of_secrets(tmp_path), edit=edit).reports
+
+    assert _beyond_the_licence(reports) == ["cwd"]
+    assert SECRET in json.dumps(reports)
+
+
+@pytest.mark.requires_node
+def test_no_handler_answers_pi(tmp_path: Path) -> None:
+    ran = run_extension(tmp_path, _full_of_secrets(tmp_path))
+
+    assert ran.returned == ["nothing"] * 4
+
+
+def test_it_listens_to_no_event_whose_handler_decides_something() -> None:
+    named = set(re.findall(r'^  on\("(\w+)"', CODE, re.MULTILINE))
+
+    assert CODE.count("pi.on(") == 1, "a handler is given to Pi past the wrapper"
+    assert named == {"session_start", "agent_start", "agent_end", "agent_settled"}
+    assert not [event for event in _ANSWERED_EVENTS if f'"{event}"' in CODE]
+
+
+def test_its_code_names_nothing_it_may_not_read() -> None:
+    assert "stopReason" in CODE, "the comments were stripped with the code"
+    assert [name for name in _UNLICENSED_NAMES if name in CODE] == []
+
+
+def test_the_session_is_read_from_the_environment_and_never_written_into_the_file() -> None:
+    assert 'const SESSION_VARIABLE = "REMOTE_AGENTS_SESSION_ID";' in CODE
+    assert CODE.count("process.env") == CODE.count("process.env[SESSION_VARIABLE]") == 1
+
+
+def test_the_command_is_run_as_words_and_through_no_shell() -> None:
+    hostile = ["/opt/my venv/bin/python", "-m", 'a"; process.exit(1); //', "$(id)", "</script>"]
+    (line,) = re.findall(r"^const COMMAND = (.*);$", extension_source(hostile), re.MULTILINE)
+
+    assert json.loads(line) == hostile
+    assert "shell" not in CODE
+    assert re.findall(r'from "(.+?)"', CODE) == ["node:child_process", "node:fs"]
