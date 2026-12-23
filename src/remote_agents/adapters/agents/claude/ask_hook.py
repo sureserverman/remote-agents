@@ -67,9 +67,7 @@ def asked_for(tool: object, given: object) -> tuple[str, ...] | None:
 class WaitingHook:
     """The hook's side: one ask written down, and the wait for its answer."""
 
-    def __init__(
-        self, directory: Path, session: str, token: str, descriptor: int, *, helper: bool = False
-    ) -> None:
+    def __init__(self, directory: Path, session: str, token: str, descriptor: int) -> None:
         self._ask = directory / f"{session}.ask"
         self._answer = directory / f"{session}.answer"
         self._token = token
@@ -77,8 +75,6 @@ class WaitingHook:
         self._turns = FileTurnMarkers(directory.parent)
         self._session = session
         self._turn = self._turns.started_at(session)
-        # An agent Claude runs beside the conversation goes on asking when the turn has ended.
-        self._helper = helper
         self._parent = os.getppid()
         # Claude ends the hook with SIGTERM when the owner presses `Esc`, and a pane that is
         # closed sends SIGHUP. Only noted: the event is still recorded, and the wait then ends
@@ -102,6 +98,9 @@ class WaitingHook:
             return None
         # A newer question than the one an earlier hook may be waiting on, held or not.
         _remove(directory / f"{session}.ask")
+        if "agent_id" in document:
+            # A helper agent's: Claude draws its question only once this hook has left.
+            return None
         tool = document.get("tool_name")
         text = asked_for(tool, document.get("tool_input"))
         if text is None:
@@ -115,8 +114,7 @@ class WaitingHook:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             os.write(descriptor, content)
-            helper = isinstance(document.get("agent_id"), str)
-            waiting = cls(directory, session, token, descriptor, helper=helper)
+            waiting = cls(directory, session, token, descriptor)
             os.replace(pending, directory / f"{session}.ask")
         except BaseException:
             _remove(pending)
@@ -146,11 +144,11 @@ class WaitingHook:
 
     def _still_asked(self) -> bool:
         """False once the ask is over or nobody is left to read an answer: a newer ask took its
-        place, its turn ended or another began, or Claude itself has gone."""
+        place, the turn ended or another began, or Claude itself has gone."""
         return (
             not self._ended
             and self._is_ours()
-            and (self._helper or self._turns.started_at(self._session) == self._turn)
+            and self._turns.started_at(self._session) == self._turn
             and os.getppid() == self._parent
             and not _reader_gone()
         )

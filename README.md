@@ -397,8 +397,8 @@ answer on its card. An answer goes only to the request you were shown, only whil
 and only once; the notice then says what came of it, also when you answered in the pane. Grok has one
 exception, for the very same command asked twice. A request that cannot be shown whole has no buttons:
 open the session and answer it there. The same goes for a file edit in Codex or Grok, a question with
-choices, and a plan. For a file edit in OpenCode the notice names the file and not the change. The
-cases are in the
+choices, a plan, and what a helper agent of Claude's asks. For a file edit in OpenCode the notice
+names the file and not the change. The cases are in the
 [operator runbook](docs/operator-runbook.md#answering-a-permission-request-from-the-bot).
 
 **Send message** (DEC-099) sits on a running session's screen when its agent has a composer

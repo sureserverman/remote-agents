@@ -47,3 +47,16 @@ What it printed:
 after 700 s, past the documented default of 600 s, and Claude ran the command.
 
 Not measured: two subagents that ask at the same moment, and a plan approval (`ExitPlanMode`).
+
+## A helper agent's request (added 2026-12-23)
+
+Measured the same way, with a stand-in model, on 2.1.357. The main conversation started a background
+agent, which asked to run `cp /etc/hostname made.txt`. Its `PermissionRequest` payload has the main
+conversation's `session_id` and an `agent_id`; the main conversation's has none.
+
+| The hook | The pane |
+| --- | --- |
+| waits | no question, for as long as the hook waits (12 s watched) |
+| leaves at once, printing nothing | the question, headed `Bash command · from the general-purpose agent`, also while the main conversation works |
+
+So a helper's request is reported and not waited on. Waiting would hide the question from the pane.

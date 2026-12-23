@@ -120,7 +120,7 @@ is answered through its server, below. The built control on the three real progr
 
 | Agent | The answer | Never answered from outside | Record |
 | --- | --- | --- | --- |
-| Claude 2.1.357 | what the `PermissionRequest` hook prints | a question with choices, a plan | [record](acceptance-2026-12-21-claude-ask-answer.md) |
+| Claude 2.1.357 | what the `PermissionRequest` hook prints | a question with choices, a plan, a helper agent's request: its question is drawn only when the hook has left | [record](acceptance-2026-12-21-claude-ask-answer.md) |
 | Codex 0.180.0 | a second client's reply on its daemon | a file edit: the request does not name the file; network access; wider permissions | [record](acceptance-2026-12-21-codex-ask-answer.md) |
 | Grok 2.0.25 | the digit before the row on its card | a card that cuts the command, or is not for a command | [record](acceptance-2026-12-21-grok-ask-answer.md) |
 

@@ -966,17 +966,13 @@ What the notice can say after a press or a look:
   see in another order, such as right-to-left letters. There are no buttons.
 
 A file edit in Codex or Grok, a Codex request for network access or wider permissions, any Grok card
-that is not for a command, a question with choices, and a plan have no buttons either, and the notice
-does not say why. For a file edit in OpenCode the notice names the file and not the change, because
-that is all the request says: open the session if you want to see it first. A button on
-an older notice answers nothing once another request has taken its place. Grok does not name its
+that is not for a command, a question with choices, a plan, and anything asked by a helper agent that
+Claude started have no buttons either, and the notice does not say why. For a file edit in OpenCode
+the notice names the file and not the change, because that is all the request says: open the session
+if you want to see it first. A button on an older notice answers nothing once another request has taken its place. Grok does not name its
 requests, so there is one exception: if you answered its card in the pane and it asks for the very
 same command again, the older button answers the new card until the service has read the new report,
 about half a minute, or longer while Telegram is slow.
-
-An agent that Claude runs in the background asks in the same pane, and is answered the same way. If
-the conversation itself finishes while that agent waits, the notice changes to "Finished its work"
-without the request. The session still reads `waiting for input`, and its page has the answers.
 
 ## Scheduled sessions
 
