@@ -7,7 +7,8 @@ on the owner's login: a new home opens on first-run pages whose terms only the o
 
 Every state was captured at 100 columns, on panes of 40 rows, and the main ones at 50 too. The
 captures are in `tests/fixtures/panes/agy/`; a name ending in `_50` is the narrow one, and `_styled`
-keeps the colours. A state with no `_50` file was not seen at 50 columns. The account's address, the drill's folder and one skill's name were changed, each to
+keeps the colours. A state with no `_50` file was not seen at 50 columns.
+`press ctrl+c again to exit` and `press esc again to rewind` were read on the pane and not kept. The account's address, the drill's folder and one skill's name were changed, each to
 another of the same length.
 
 ## Launch arguments
@@ -32,7 +33,9 @@ the pane's own process and whose divider carries the context mark. Both work tog
 answer, and never on the trust question or on a first-run screen. A resumed conversation has it too.
 
 - Notices may stand above the box: `⚠ Warning` for a model that is gone, `⚠ Sign-in update needed`,
-  and a news band of rows that begin with `┃` (`idle_banner.txt`). They change nothing below.
+  and a news band of rows that begin with `┃` (`idle_banner.txt`). They change nothing below. A
+  subagent's question begins with `┃` too (`docs/acceptance-agy-permissions.md` § A subagent's
+  question).
 
 ## Idle
 
@@ -159,7 +162,9 @@ words are those of Antigravity's own `?` page and `keybindings.json`, which also
 
 **The login is in the system keyring, not in the home folder.** In a throwaway home, and even
 under `env -i`, `agy` found the owner's login through the session bus and opened signed in. So an
-empty environment does not sign it out.
+empty environment does not sign it out. It still opened on the first-run pages, a colour chooser and
+then a page of terms with a box about the use of the owner's data, and went no further here: that
+answer is the owner's.
 
 With the bus out of reach (`DBUS_SESSION_BUS_ADDRESS` naming no socket) the first-run screens are a
 colour chooser and a page of terms, and then a Google sign-in page that waits for a code. No prompt

@@ -56,11 +56,11 @@ def restored_settings(root: Path) -> Iterator[None]:
         if running.exists():
             _restore(settings, saved, Path(running.read_text()), running)
         shutil.copy2(settings, saved)
-        running.write_text(str(root))
+        running.write_text(str(root.resolve()))
         try:
             yield
         finally:
-            _restore(settings, saved, root, running)
+            _restore(settings, saved, root.resolve(), running)
 
 
 def settings_unchanged() -> bool:

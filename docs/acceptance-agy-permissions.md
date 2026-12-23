@@ -43,7 +43,8 @@ without one.
 
 `--settings '{"toolPermission":"request-review"}' --mode auto`. **Both are needed.** `--mode auto` alone
 leaves the tool permission as the account has it, and against the looser home above that was
-`always-proceed`: every command would have run unasked. With both it was `request-review`.
+`always-proceed`: every command would have run unasked. With both it was `request-review`. The agent
+mode was request review in both cases, not the account's `accept-edits`.
 
 The mode needs Antigravity's own sandbox and a personal account. **On this computer it is not
 available**, and the session starts in request review instead. `/config` says why:
@@ -128,13 +129,13 @@ The box under it is empty and the last row begins `? for shortcuts`, because the
 
 ## Waiting signal
 
-While a command card, a file card or a question of Antigravity's own waits, two things are true, and
+While a command card, a file card, a question of Antigravity's own or a subagent's question waits, two things are true, and
 neither is at any other time:
 
 - the pane's title is `⚑ 1 needs you · Antigravity CLI · <title>`;
 - the last row holds `⚑ 1 needs you`, at 50 columns too.
 
-A subagent's question raises both as well. The number was 1 each time; it reads as a count.
+The number was 1 each time; it reads as a count.
 
 The title followed the card within 0.75 s. After an answer it stayed for up to half a second. The
 first-start trust question does not raise it. `PreToolUse` cannot serve: it comes for calls that

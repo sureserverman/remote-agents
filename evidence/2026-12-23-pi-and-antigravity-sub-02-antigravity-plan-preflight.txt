@@ -1,0 +1,30 @@
+Preflight of Sub-plan 2 (Antigravity), 2026-12-23.
+
+The checks ran at about 20:24 UTC, before Stage 1, and passed. Their output was not kept then. The
+commands below were run again at the Stage 1 gate, on this branch, except where a line says so.
+
+$ git merge-base --is-ancestor v0.94.0 HEAD; git merge-base HEAD origin/main | cut -c1-8
+exit 0
+cfa5dc6f
+
+$ for t in uv tmux git agy; do command -v $t >/dev/null && echo "$t found"; done; agy --version
+uv found
+tmux found
+git found
+agy found
+1.6.3
+
+$ uv lock --check && uv sync --locked
+Resolved 67 packages in 1ms
+Checked 65 packages in 1ms
+
+$ agy usage --json   (window and share left)
+weekly 0.62
+At Preflight itself it was 1.0.
+
+Baseline: cited, not run. Tree a683d0b3 (the 0.94.0 release) had passed the full suite: 15559 passed, 0 failed.
+$ git rev-parse --short=8 cfa5dc6f^{tree}
+a683d0b3
+
+Isolation, demos: rules for the run, not probes. The settings file was compared at the gate: unchanged.
+Review scope: high, tasks 3.1, 4.1, 4.3. Dispatch roster: 0 of 22 tasks. Review: skip annotations: 0.
