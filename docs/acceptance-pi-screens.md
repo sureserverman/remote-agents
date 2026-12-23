@@ -41,9 +41,9 @@ wrapped at a word.
 - A paste of more than ten lines, or of more than 1,000 characters, is folded: 15 lines to
   `[paste #1 +15 lines]`, 1,500 characters to `[paste #1 1500 chars]`. Ten lines and 1,000
   characters were not. The model gets the whole text.
-- The box shows at most three tenths of the pane's rows and never fewer than five, by Pi's own rule: 7 rows were drawn on a
-  pane of 24, 9 on one of 30, and all ten of the draft on one of 40. So a message well under the
-  folding limit can be taller than its box, above all on a narrow pane.
+- The box shows at most three tenths of the pane's rows and never fewer than five, by Pi's own
+  rule: 7 rows were drawn on a pane of 24, 9 on one of 30, and all ten of the draft on one of 40.
+  So a message well under the folding limit can be taller than its box, above all on a narrow pane.
 - A draft taller than the box shows its end, and **the upper rule itself** reads `─── ↑ 3 more ───`:
   the sign is not on a row of the draft. With the cursor moved up, the lower rule reads
   `↓ 5 more`. `draft_scrolled.txt` and `busy_draft_scrolled.txt` are of a pane of 24 rows, and
