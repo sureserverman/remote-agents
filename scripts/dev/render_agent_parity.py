@@ -169,7 +169,6 @@ _PI_NOT_YET = (
     "Interrupt a running turn, session kept",
     "Told when it finishes or asks",
     "Answer its permission question from the bot",
-    "Answer its folder-trust question",
     "See how full its context is",
     "See its account's limits",
     "A usage limit is read off its screen",

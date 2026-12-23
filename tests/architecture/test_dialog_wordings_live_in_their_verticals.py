@@ -31,6 +31,10 @@ _VERTICALS = "adapters/agents/"
 #: line, which is no dialog's wording.
 
 
+#: The label of the bot's own button, which is older than the row of Pi's that is this one word.
+_OWN_WORDS = {"adapters/telegram/sessions.py": {"Trust"}}
+
+
 def _declared_wordings() -> dict[str, set[str]]:
     """Every string a vertical declares about its own dialog, by profile."""
     from remote_agents.adapters.agents.registry import provider_descriptors
@@ -82,7 +86,7 @@ def test_no_dialog_wording_is_spelled_outside_the_vertical_that_declares_it() ->
             continue
         constants = _string_constants(path)
         for profile, strings in wordings.items():
-            for wording in strings & constants:
+            for wording in (strings & constants) - _OWN_WORDS.get(relative, set()):
                 offenders.append(f"{relative}: {profile}'s {wording!r}")
 
     assert offenders == [], (

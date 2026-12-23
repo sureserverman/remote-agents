@@ -150,12 +150,17 @@ _PRE_TRUST_SCREENS = {
 #: 2026-12-08, times about 1.6, Codex's rule): it costs a launch a third of a second, and a
 #: window too short would record a launch RUNNING over a question.
 #:
+#: `pi` asks before it draws its ready sign, 0.23 s after the launch (six launches, 0.85.1,
+#: 2026-12-23), so a launch has no gap. A resume has no ready sign and opens its window at the
+#: first live pane: 0.23 s times about 1.6, Codex's rule.
+#:
 #: `opencode` is absent rather than zero, because an unmeasured agent and an agent measured at
 #: zero are different things and the `.get` default is where the first belongs.
 _TRUST_SETTLE_SECONDS = {
     "claude": 0.0,
     "codex": 0.75,
     "cursor-agent": 0.35,
+    "pi": 0.4,
 }
 
 #: What each agent draws only after its shared daemon has answered, for an agent whose daemon a

@@ -309,6 +309,9 @@ CURRENT_DIALOG_CAPTURES = {
     "claude": frozenset({"panes/claude/dialog_trust.txt"}),
     "codex": frozenset({"trust_dialogs/codex.txt"}),
     "cursor-agent": frozenset({"grok_migration/trust_100.txt", "grok_migration/trust_50.txt"}),
+    "pi": frozenset(
+        {"trust_dialogs/pi.txt", "panes/pi/dialog_trust.txt", "panes/pi/dialog_trust_50.txt"}
+    ),
 }
 
 

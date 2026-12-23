@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from remote_agents.adapters.agents.pi.screens import PI_COMPOSER
+from remote_agents.adapters.agents.pi.screens import PI_COMPOSER, PI_TRUST_DIALOG
 from remote_agents.adapters.agents.pi.sessions import PiSessionCatalogue
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
@@ -43,4 +43,5 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
         name="Pi",
         sessions=sessions,
         composer=PI_COMPOSER,
+        trust_dialog=PI_TRUST_DIALOG,
     )

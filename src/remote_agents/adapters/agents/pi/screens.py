@@ -6,7 +6,19 @@ Measured on 0.85.1 at 100 and 50 columns (`docs/acceptance-pi-screens.md`); the 
 
 from __future__ import annotations
 
-from remote_agents.ports.provider_descriptor import ComposerScreen
+from remote_agents.ports.provider_descriptor import ComposerScreen, TrustDialog
+
+#: Asked before anything else is drawn. The mark opens on `Trust`, which Pi saves for this folder.
+#: `Escape` is the "no" that saves nothing; Pi then stays open, and the pane is ended for it.
+PI_TRUST_DIALOG = TrustDialog(
+    question="Trust project folder?",
+    affirmative="Trust",
+    negative="Do not trust",
+    cursor="→",
+    identifies_by="This allows pi to load",
+    answer_keys=("Enter", "Escape"),
+    whole_rows=True,
+)
 
 #: The box is what stands between two rules. The upper one may carry the work in progress and how
 #: much of a tall draft is out of sight, `── ⠧ Working ─── ↑ 3 more ───`; the lower one, how much
