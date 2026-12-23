@@ -81,7 +81,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "permission_presets": (SUPPORTED, "four closed permission presets, applied after launch"),
         "launch_permissions": (UNSUPPORTED, "a launch flag takes it off its daemon (DEC-139)"),
         "server_permissions": (UNSUPPORTED, "told on its daemon, after launch"),
-        "ask_answers": (UNSUPPORTED, "declared with its Stage 2 task"),
+        "ask_answers": (SUPPORTED, "on its daemon, by the request it sends again (0.180.0)"),
         "turn_interrupt": (SUPPORTED, "`turn/interrupt` by the turn's id, measured 2026-12-22"),
         "sessions": (SUPPORTED, "rollout catalogue via the app-server client"),
         "usage": (

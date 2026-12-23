@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from test_thread_settings import THREAD, FakeDaemon, _client, _cooperative
+from codex_daemon import THREAD, FakeDaemon, _client, _cooperative
 
 from remote_agents.adapters.agents.codex.thread_settings import CodexThreadPermissions
 from remote_agents.adapters.agents.codex.turn_interrupt import CodexTurnInterrupt

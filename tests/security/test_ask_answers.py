@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ask_rule import ask_rule
 from claude_ask import BASH, ClaudePane, ended, run_hook, until
+from codex_ask import ASK, AskingDaemon, asking, codex_answers
 
 from remote_agents.adapters.agents.claude.ask_answer import ClaudeAskAnswers
 from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
@@ -57,3 +58,17 @@ async def test_claude_prints_a_decision_for_one_press_on_the_ask_that_was_shown(
                 process.kill()
                 process.communicate()
     assert not list((tmp_path / "asks").iterdir()), "no answer is left for a later ask"
+
+
+async def test_codex_gets_one_reply_for_one_press_on_the_request_that_was_shown() -> None:
+    async with AskingDaemon(ASK) as daemon:
+        rule = ask_rule(codex_answers(daemon))
+        old = (await rule.read(SESSION)).pending
+        daemon.asks = [{**asking(command="rm -r c", itemId="c2"), "id": 4}]
+        assert await rule.answer(SESSION, old, PermissionAnswer.ONCE) is AskOutcome.GONE
+        new = (await rule.read(SESSION)).pending
+        assert new.resources[-1] == "rm -r c" and daemon.replies == []
+
+        assert await rule.answer(SESSION, new, PermissionAnswer.REJECT) is AskOutcome.ANSWERED
+        assert await rule.answer(SESSION, new, PermissionAnswer.ONCE) is not AskOutcome.ANSWERED
+        assert daemon.replies == [{"id": 4, "result": {"decision": "decline"}}]
