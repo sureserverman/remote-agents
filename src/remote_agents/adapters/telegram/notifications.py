@@ -37,6 +37,12 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
 from telegram.error import RetryAfter
 
+from remote_agents.adapters.telegram.ask_notice import (
+    NO_LONGER_WAITING,
+    AskBook,
+    Asks,
+    AskView,
+)
 from remote_agents.adapters.telegram.flood import FloodGate
 from remote_agents.adapters.telegram.live_view import LiveView
 from remote_agents.adapters.telegram.presenters import (
@@ -80,6 +86,7 @@ from remote_agents.ports.agent_activity import (
     LimitHit,
     ask_class,
 )
+from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
 from remote_agents.ports.callback_state import CallbackStatePort
 from remote_agents.ports.standing_notification import (
     StandingNotification,
@@ -330,7 +337,7 @@ cannot be acted on at all.
 """
 
 
-def activity_text(group: SessionGroup, *, display: str) -> str:
+def activity_text(group: SessionGroup, *, display: str, ask: AskView | None = None) -> str:
     """One session's news as the whole message the owner receives about it.
 
     Split out from `render_activity` because the delivery order is send-then-mint: the
@@ -389,7 +396,11 @@ def activity_text(group: SessionGroup, *, display: str) -> str:
     is deliberately one statement about the group, and repeating it would read as emphasis. A
     statement that qualifies what *follows* cannot be captured by whatever happens to end the
     message.
+
+    **An `ask` ends the message, whole, and is paid for first**: the owner answers it from what is
+    written here, so everything else is what gets shortened.
     """
+    limit = MAX_TELEGRAM_TEXT_UNITS - (0 if ask is None else _utf16_units(ask.text) + 1)
     shown = shown_in_message(group, limit=_MAXIMUM_LINES_PER_MESSAGE)
     hidden = len(group.activities) - len(shown)
     bulleted = len(shown) > 1
@@ -448,18 +459,17 @@ def activity_text(group: SessionGroup, *, display: str) -> str:
     skeleton = _lines(shown, [_UNIT if detail else None for detail in details], bulleted)
     fixed = "\n".join([headline, "", *leaders, *skeleton, *trailers])
     spent = _utf16_units(fixed) - sum(1 for detail in details if detail)
-    share = (MAX_TELEGRAM_TEXT_UNITS - _RESERVED_NAME_UNITS - spent) // max(
-        1, sum(1 for detail in details if detail)
-    )
+    share = (limit - _RESERVED_NAME_UNITS - spent) // max(1, sum(1 for detail in details if detail))
 
     bounded = [
         _bounded_escaped(detail, min(_MAXIMUM_DETAIL_UNITS, share)) if detail else None
         for detail in details
     ]
     body = "\n".join(leaders + _lines(shown, bounded, bulleted) + trailers)
-    room = MAX_TELEGRAM_TEXT_UNITS - _utf16_units(f"{headline}\n\n{body}")
+    room = limit - _utf16_units(f"{headline}\n\n{body}")
     name = _bounded_escaped(display, room)
-    return "\n".join(line for line in (headline, name, body) if line)
+    asked = "" if ask is None else ask.text
+    return "\n".join(line for line in (headline, name, body, asked) if line)
 
 
 def _lines(
@@ -511,7 +521,7 @@ def _quote(detail: str) -> str:
 
 
 def render_activity(
-    group: SessionGroup, *, display: str, open_session: str | None
+    group: SessionGroup, *, display: str, open_session: str | None, ask: AskView | None = None
 ) -> RenderedMessage:
     """Render one session's group as the whole message the owner receives about it.
 
@@ -520,20 +530,34 @@ def render_activity(
     this renderer reaching for a store, and the rendering is the part worth testing
     exhaustively.
     """
-    return _notification(activity_text(group, display=display), open_session)
+    return _notification(
+        activity_text(group, display=display, ask=ask),
+        open_session,
+        () if ask is None else ask.buttons,
+    )
 
 
-def _notification(text: str, open_session: str | None) -> RenderedMessage:
-    """A notification's text under its one button: the single barless render this module makes.
+def _notification(
+    text: str, open_session: str | None, answers: tuple[Button, ...] = ()
+) -> RenderedMessage:
+    """A notification's text under its buttons: the single barless render this module makes.
+
+    One button, which opens the session, and above it the answers to an ask the text shows.
 
     Shared by every message a notification can become -- the news itself, and a line retired to
     "Limit lifted" -- so the choke-point sweep counts one call however many shapes it takes.
     """
-    keyboard = ()
+    for button in answers:
+        _validate_callback(button.callback_data)
+    keyboard = (answers,) if answers else ()
     if open_session is not None:
         _validate_callback(open_session)
-        keyboard = ((Button(OPEN_SESSION_LABEL, open_session),),)
+        keyboard = (*keyboard, (Button(OPEN_SESSION_LABEL, open_session),))
     return render_message(text, keyboard)
+
+
+def _asks(activities: Iterable[AgentActivity]) -> bool:
+    return any(activity.kind is ActivityKind.NEEDS_ANSWER for activity in activities)
 
 
 def _ask_of(activity: AgentActivity) -> str | None:
@@ -717,7 +741,17 @@ class ActivityNotifier:
         finished: Callable[[tuple[str, ...]], Awaitable[tuple[str, ...]]] | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         flood: FloodGate | None = None,
+        asks: Asks | None = None,
     ) -> None:
+        #: What each session's message shows of the permission it waits on, or None where the
+        #: composition can answer none.
+        self._asks = (
+            None
+            if asks is None
+            else AskBook(
+                asks, callbacks, owner_user_id=owner_user_id, chat_id=view.chat_id, now=now
+            )
+        )
         #: The chat-wide "not yet", shared with every other sender, or a private one where a
         #: composition wired none. Read before a pass and written when Telegram refuses: this
         #: pass used to retry straight through a flood ban every thirty seconds, because its
@@ -1016,6 +1050,7 @@ class ActivityNotifier:
                 )
             if abandoned:
                 held = [activity for activity in held if activity.session_id not in abandoned]
+        await self._draw_owed_asks()
         if sent:
             # A console stop can commit while Telegram is accepting an alert.
             await self._retire_finished()
@@ -1042,6 +1077,115 @@ class ActivityNotifier:
                 _LOG.warning("could not move the live view below the notifications")
         self._report_backlog()
         return sent
+
+    def _ask_view(self, group: SessionGroup, message_id: int | None) -> AskView | None:
+        """The ask `group`'s message shows, while it still has a question on it. `message_id` is
+        None for a message not sent yet: its answers are minted once it exists."""
+        if self._asks is None or not _asks(group.activities):
+            return None
+        return self._asks.view(group.session_id, message_id)
+
+    async def refresh_asks(self) -> None:
+        """Keep the asks on the standing messages true: one answered in its pane loses its buttons,
+        and one that replaced it is shown. Only edits, and only when something changed: a message
+        that arrives is a report's to send (DEC-034)."""
+        if self._asks is None or self._bot is None or self._flood.held():
+            return
+        # Read before the lock: an agent slow to say must not hold up another's notice.
+        due = [one for one in self._asking() if self._asks.due(one)]
+        await asyncio.gather(*(self._asks.look(one, standing=True) for one in due))
+        await self._draw_asks()
+
+    def _asking(self) -> dict[str, StandingNotification]:
+        """The standing messages with a question on them."""
+        try:
+            held = {one.session_id: one for one in self._standing.standing(self._view.chat_id)}
+        except Exception:
+            _LOG.warning("could not read which notices stand", exc_info=True)
+            return {}
+        held |= self._unsaved
+        return {key: one for key, one in held.items() if _asks(one.activities)}
+
+    async def _draw_asks(self) -> None:
+        async with self._lock:
+            await self._draw_owed_asks()
+
+    async def _draw_owed_asks(self) -> None:
+        """`_draw_asks`, under the lock."""
+        if self._asks is None or self._bot is None or self._flood.held():
+            return
+        asking = self._asking()
+        self._asks.keep(asking)
+        for session_id, standing in asking.items():
+            try:
+                await self._draw_ask(standing)
+            except RetryAfter as refusal:
+                self._hold_off(refusal)
+                return
+            except Exception:
+                self._asks.not_drawn(session_id)
+                _LOG.warning(
+                    "the permission ask on a notice for %s could not be redrawn",
+                    session_id,
+                    exc_info=True,
+                )
+
+    async def _draw_ask(self, standing: StandingNotification) -> None:
+        """Make one standing message say what its ask is now, if it does not already."""
+        assert self._asks is not None
+        session_id = standing.session_id
+        revision = self._asks.owed(session_id)
+        if revision is None:
+            return
+        display = await self._display(session_id)
+        if display is not None:
+            # Text and keyboard in one edit, with no await between: a button never stands under
+            # another ask's words.
+            revision = self._asks.owed(session_id) or revision
+            self._asks.arm(session_id, standing.message_id)
+            group = SessionGroup(session_id, standing.activities)
+            rendered = render_activity(
+                group,
+                display=display,
+                open_session=standing.token or None,
+                ask=self._ask_view(group, standing.message_id),
+            )
+            if not await self._view.amend_apart(
+                self._bot,
+                standing.message_id,
+                {
+                    "text": rendered.text,
+                    "parse_mode": ParseMode.HTML,
+                    "reply_markup": _markup(rendered.keyboard),
+                },
+            ):
+                _LOG.warning("a notice for %s can no longer show its permission ask", session_id)
+        self._asks.drawn(session_id, revision)
+
+    def take_ask(
+        self, session_id: str, token: str
+    ) -> tuple[PendingPermission, PermissionAnswer] | str:
+        """`AskBook.take`: what a press on a notice's answer gives, or what to say instead."""
+        return NO_LONGER_WAITING if self._asks is None else self._asks.take(session_id, token)
+
+    async def answer_ask(
+        self, session_id: str, expected: PendingPermission, answer: PermissionAnswer
+    ) -> None:
+        """Answer the ask a press took, and have the notice say what came of it."""
+        assert self._asks is not None
+        await self._asks.answer(session_id, expected, answer)
+        await self._draw_asks()
+
+    def ask_told(self, session_id: str, ask: PendingPermission, said: str) -> None:
+        """The session page answered this ask; its notice says so at the next pass."""
+        if self._asks is not None:
+            self._asks.told(session_id, ask, said)
+
+    def _hold_off(self, refusal: RetryAfter) -> None:
+        remaining = refusal.retry_after
+        self._flood.hold_off(
+            remaining.total_seconds() if hasattr(remaining, "total_seconds") else float(remaining)
+        )
 
     def pending_count(self) -> int:
         """How many observations are waiting on a Telegram that is not answering."""
@@ -1162,9 +1306,18 @@ class ActivityNotifier:
             _LOG.info("dropping an activity this service will not speak about")
             return False, False, ()
 
+        # A second ask is news however alike the agent words it (DEC-048), and one settled before
+        # its report got here is not.
+        news = settled = False
+        if self._asks is not None and _asks(group.activities):
+            await self._asks.look(group.session_id, standing=standing is not None)
+            news = self._asks.news(group.session_id)
+            settled = self._asks.over_since(
+                group.session_id, max(activity.observed_at for activity in group.activities)
+            )
         if standing is not None:
             carried = merged(standing.activities, group.activities)
-            if carried == standing.activities:
+            if carried == standing.activities and not news:
                 if not standing.token:
                     token = await self._mint(group, standing.message_id, display=display)
                     if token:
@@ -1182,7 +1335,10 @@ class ActivityNotifier:
                 limit=_MAXIMUM_LINES_PER_MESSAGE,
             )
             shown = shown_in_message(updated, limit=_MAXIMUM_LINES_PER_MESSAGE)
-            if not unheard(standing.activities, shown):
+            fresh = unheard(standing.activities, shown)
+            if settled and set(fresh) <= {ActivityKind.NEEDS_ANSWER}:
+                fresh = ()
+            if not news and not fresh:
                 # Nothing here the owner has not already been alerted to, so this is the same
                 # news in newer words: written into the message they have rather than sent as
                 # one more. An amendment that answers False is not a failed delivery to retry
@@ -1195,7 +1351,10 @@ class ActivityNotifier:
                 # what the message is for and would have degraded on the *second* report
                 # rather than the first.
                 amended = render_activity(
-                    updated, display=display, open_session=standing.token or None
+                    updated,
+                    display=display,
+                    open_session=standing.token or None,
+                    ask=self._ask_view(updated, standing.message_id),
                 )
                 if await self._view.amend_apart(
                     self._bot,
@@ -1234,10 +1393,14 @@ class ActivityNotifier:
         message_id = await self._view.send_apart(
             self._bot,
             {
-                "text": activity_text(outgoing, display=display),
+                "text": activity_text(
+                    outgoing, display=display, ask=self._ask_view(outgoing, None)
+                ),
                 "parse_mode": ParseMode.HTML,
             },
         )
+        if self._asks is not None:
+            self._asks.sent(group.session_id)
         shown = shown_in_message(outgoing, limit=_MAXIMUM_LINES_PER_MESSAGE)
         self._remember(group.session_id, message_id, shown, "")
         token = await self._mint(outgoing, message_id, display=display)
@@ -1350,13 +1513,17 @@ class ActivityNotifier:
         if kept:
             if display is None:
                 return False
+            still = SessionGroup(session_id, kept)
+            ask = self._ask_view(still, standing.message_id)
             rendered = render_activity(
-                SessionGroup(session_id, kept), display=display, open_session=standing.token or None
+                still, display=display, open_session=standing.token or None, ask=ask
             )
             if noted is not None:
                 text = f"{rendered.text}\n{noted}"
                 if _utf16_units(text) <= MAX_TELEGRAM_TEXT_UNITS:
-                    rendered = _notification(text, standing.token or None)
+                    rendered = _notification(
+                        text, standing.token or None, () if ask is None else ask.buttons
+                    )
             if await self._view.amend_apart(
                 self._bot,
                 standing.message_id,
@@ -1407,7 +1574,12 @@ class ActivityNotifier:
         display: str,
     ) -> None:
         """Publish the new message before transferring ownership of the old one."""
-        rendered = render_activity(group, display=display, open_session=standing.token or None)
+        rendered = render_activity(
+            group,
+            display=display,
+            open_session=standing.token or None,
+            ask=self._ask_view(group, None),
+        )
         message_id = await self._view.send_apart(
             self._bot,
             {
@@ -1416,6 +1588,8 @@ class ActivityNotifier:
                 "reply_markup": _markup(rendered.keyboard),
             },
         )
+        if self._asks is not None:
+            self._asks.sent(group.session_id)
         # Persist the accepted message and transfer its predecessor before callback work.
         self._remember(group.session_id, message_id, shown, "")
         try:
@@ -1462,6 +1636,8 @@ class ActivityNotifier:
                 message_id=message_id,
                 reply_markup=_markup(rendered.keyboard),
             )
+            if self._asks is not None:
+                self._asks.bare(group.session_id)
         except Exception:
             # The words are what the notification is for; the button is how it is convenient.
             # A message that arrived without one is degraded, and re-sending it to fix that

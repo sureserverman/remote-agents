@@ -67,6 +67,8 @@ def _notices(agent: ProviderDescriptor) -> str | None:
 
 
 def _answers(agent: ProviderDescriptor) -> str | None:
+    if agent.ask_answers is not None:
+        return "yes"
     return "yes" if agent.runtime is not None and agent.runtime.control is not None else None
 
 
@@ -137,7 +139,7 @@ ROWS = (
         ("hooks", "activity", "action_required_title"),
         _notices,
     ),
-    Row("Answer its permission question from the bot", ("runtime",), _answers),
+    Row("Answer its permission question from the bot", ("runtime", "ask_answers"), _answers),
     Row("Answer its folder-trust question", ("trust_dialog",), _has("trust_dialog")),
     Row("See how full its context is", ("usage", "context_screen"), _context),
     Row("See its account's limits", ("usage", "limits_source"), _limits),
@@ -188,10 +190,6 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     ("Send it a `/` command", ("opencode",)): (
         "DEC-176",
         "Its command menu cannot be read well enough to know what `Enter` would run.",
-    ),
-    ("Answer its permission question from the bot", ("claude", "codex", "cursor-agent")): (
-        "DEC-099",
-        "The bot never types an answer to one. OpenCode is answered through its server.",
     ),
     ("Answer its folder-trust question", ("opencode",)): (
         "DEC-079",
