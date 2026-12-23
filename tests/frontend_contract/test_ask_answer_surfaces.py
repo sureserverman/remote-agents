@@ -27,6 +27,7 @@ from textual.widgets import OptionList
 
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.telegram.presenters import unpadded
+from remote_agents.application.ask_answers import AskOutcome
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.ports.agent_control import PermissionAnswer
 
@@ -129,6 +130,27 @@ async def test_the_session_page_offers_the_same_ask(profile) -> None:
 
     assert {"Allow once", "Always allow", "Reject"} <= labels
     assert "rm -rf build" in html.unescape(detail.text)
+
+
+@pytest.mark.parametrize("reaches", (True, False))
+@pytest.mark.parametrize("profile", ANSWERED)
+async def test_the_session_page_tells_the_notice_whether_the_agent_was_answered(
+    profile, reaches
+) -> None:
+    phone = await asked_phone(profile)
+    sessions = phone.boundary.sessions
+    session_id = str(phone.sessions.record.session_id)
+    await sessions._detail_reply(session_id)
+    outcome = AskOutcome.ANSWERED if reaches else AskOutcome.NOT_SENT
+
+    async def answer_ask(*_args):
+        return outcome
+
+    phone.sessions.answer_ask = answer_ask
+    await sessions._answer_ask(next(iter(sessions.ask_bindings)), "session.ask.once")
+
+    held = phone.boundary.notifier._asks._held[session_id]
+    assert held.answered is reaches and not held.waiting
 
 
 @pytest.mark.parametrize("profile", IN_PANE)

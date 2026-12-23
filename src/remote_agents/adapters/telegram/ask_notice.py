@@ -113,6 +113,8 @@ class _Ask:
     """It replaced an ask the owner was shown, so its report must reach their phone."""
     over: bool = False
     """The last look found nothing waiting but what is already settled here."""
+    current: bool = False
+    """The last look found this very ask."""
     seen: datetime | None = None
     """When this ask was first read."""
     answered: bool = False
@@ -177,11 +179,13 @@ class AskBook:
         )
 
     def passed(self, session_id: str) -> None:
-        """Another question arrived, one not answered from here: the settled ask is not its."""
+        """A question was reported that is not the one held here, unless the last look found that
+        one still there: its words and its buttons must not stand under the report."""
         ask = self._held.get(session_id)
-        if ask is not None and ask.over:
-            ask.pending, ask.said, ask.answered = None, None, False
-            ask.revision += 1
+        if ask is None or ask.pending is None or ask.current or ask.answering:
+            return
+        ask.pending, ask.said, ask.answered, ask.waiting, ask.tokens = None, None, False, False, {}
+        ask.revision += 1
 
     async def look(self, session_id: str, *, standing: bool) -> None:
         """Read what the session waits on. `standing` says a message about it is in the chat."""
@@ -199,7 +203,7 @@ class AskBook:
             reading = AskReading(None, readable=False)
         if number < ask.applied:
             return  # a later look has already told
-        ask.applied, ask.over = number, False
+        ask.applied, ask.over, ask.current = number, False, reading.pending is not None
         if not reading.readable or ask.answering:
             return
         if reading.pending is None:

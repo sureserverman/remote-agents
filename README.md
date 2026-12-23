@@ -384,17 +384,19 @@ gracefully. Each of them reports what the session actually did, and
 a graceful stop that did not take effect says which of two unrelated things went wrong: the stop
 was never sent, because no agent profile could be resolved on this host, or no clean exit was
 seen before the wait ran out. One is fixed with `doctor --profiles`, the other is waited out or
-forced, and both surfaces use the same words for them. The bot types your words into a pane only
-through Send message, below. It presses a key there only to answer a question you were shown, to
-interrupt a turn, or to stop a session, and it runs no shell command of its own.
+forced, and both surfaces use the same words for them. Your own words reach a
+pane only through Send message, below. Every other key is part of an action you chose: an answer to
+a question you were shown, an interrupt, a stop, Remote Control, or resuming after a usage limit.
+The bot runs no shell command.
 
 **Allow and Deny on a "needs your input" notice.** When an agent asks for permission, the notice
 shows the whole request and two buttons. Allow is for this one time. Claude is answered through its
 own hook, Codex through its daemon, OpenCode through its server, and Grok by the number beside the
 answer on its card. An answer goes only to the request you were shown, only while it still waits,
-and only once; the notice then says what came of it, also when you answered in the pane. A request
-that cannot be shown whole has no buttons: open the session and answer it there. The same goes for a file edit
-in Codex or Grok, a question with choices, and a plan. The cases are in the
+and only once; the notice then says what came of it, also when you answered in the pane. Grok has one
+exception, for the very same command asked twice. A request that cannot be shown whole has no buttons:
+open the session and answer it there. The same goes for a file edit in Codex or Grok, a question with
+choices, and a plan. The cases are in the
 [operator runbook](docs/operator-runbook.md#answering-a-permission-request-from-the-bot).
 
 **Send message** (DEC-099) sits on a running session's screen when its agent has a composer

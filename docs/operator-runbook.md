@@ -964,7 +964,10 @@ What the notice can say after a press or a look:
   see in another order, such as right-to-left letters. There are no buttons.
 
 A file edit in Codex or Grok, a question with choices, and a plan have no buttons either. A button on
-an older notice answers nothing once another request has taken its place.
+an older notice answers nothing once another request has taken its place. Grok does not name its
+requests, so there is one exception: if you answered its card in the pane and it asks for the very
+same command again, the older button answers the new card until the service has read the new report,
+half a minute at most.
 
 ## Scheduled sessions
 

@@ -320,6 +320,33 @@ async def test_a_question_not_answered_from_here_is_news_after_one_that_was(endi
     assert "Which colour?" in chat.text and "rm -rf build" not in chat.text
 
 
+@pytest.mark.parametrize("found", (AskReading(None, readable=False), NOTHING), ids=("cut", "none"))
+@pytest.mark.parametrize("looked", (True, False))
+async def test_a_question_that_cannot_be_read_does_not_carry_the_last_ones_words(
+    found, looked
+) -> None:
+    """Grok asks for a command, is answered in the pane, and asks for a file edit."""
+    chat = await _asked()
+    if looked:
+        await chat.look(NOTHING)
+    chat.asks.reading = found
+    await chat.report()
+    await chat.look()
+
+    assert chat.view.sent == 2
+    assert "rm -rf build" not in chat.text and chat.answers() == []
+
+
+async def test_a_settled_ask_the_agent_still_waits_on_stays_settled() -> None:
+    chat = await _asked(AskOutcome.NOT_SENT)
+    await chat.press("Allow")
+    said = chat.text
+    await chat.report(detail="the same one, seen in the title")
+    await chat.look()
+
+    assert "rm -rf build" in said and "rm -rf build" in chat.text and chat.answers() == []
+
+
 async def test_a_question_reported_before_the_press_on_another_is_still_news() -> None:
     """Two at once: the owner allows one, and the other cannot be answered from here."""
     chat = await _asked()

@@ -229,10 +229,6 @@ _ASK_BINDINGS_MAX = 256
 #: How many options one page of a form field shows.
 _FORM_OPTIONS_PER_PAGE = 8
 
-#: What one approval view may carry. Beyond it the message cannot show the request faithfully,
-#: and an action nobody can read is not one this surface offers.
-
-
 #: What each answer is called on its button and in the sentence that replaces it -- one word for
 #: both, so a press and its outcome cannot disagree.
 ASK_LABELS = {answer.value: label for answer, label in PERMISSION_LABELS.items()}

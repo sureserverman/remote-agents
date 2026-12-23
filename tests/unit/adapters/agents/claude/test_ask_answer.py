@@ -14,12 +14,12 @@ import pytest
 from claude_ask import BASH, ClaudePane, ended, run_hook, until
 
 from remote_agents.adapters.agents.claude import ask_hook
-from remote_agents.adapters.agents.claude.ask_answer import ClaudeAskAnswers
+from remote_agents.adapters.agents.claude.ask_answer import ClaudeAskAnswers, ask_answers
 from remote_agents.adapters.agents.claude.ask_hook import WaitingHook, asked_for
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileTurnMarkers
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_control import PermissionAnswer
-from remote_agents.ports.ask_answer import AskDelivery, AskUnreadable
+from remote_agents.ports.ask_answer import AskAnswerContext, AskDelivery, AskUnreadable
 
 SESSION = SessionId.new()
 
@@ -307,6 +307,14 @@ async def test_what_a_killed_hook_left_is_cleared_whichever_session_is_read(acti
 
     assert (asks / f"{SESSION}.ask").read_bytes() == b""
     assert not old.exists() and young.exists(), "a young one may still be being written"
+
+
+def test_what_a_killed_hook_left_is_cleared_when_the_service_starts(activity, hook) -> None:
+    process = hook()
+    process.kill()
+    process.wait()
+    ask_answers(AskAnswerContext(activity, lambda _: None, ClaudePane(), lambda _: None))
+    assert (activity / "asks" / f"{SESSION}.ask").read_bytes() == b""
 
 
 async def test_an_answer_claude_did_not_act_on_is_not_called_taken(activity, hook) -> None:
