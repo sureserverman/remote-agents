@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 import pytest
@@ -139,6 +139,33 @@ async def test_detail_names_the_session_and_its_state() -> None:
     assert named.display.rendered in trail
     assert record.display.project_slug not in trail
     assert "preserved" in status
+
+
+async def test_refresh_asks_the_pane_whether_the_trust_question_was_answered() -> None:
+    """Answered in the pane, which reports nothing: only a readiness read can learn of it."""
+    asked = _record(SessionState.UNTRUSTED)
+
+    answered = False
+
+    class Asking(_Listing):
+        async def refresh_readiness(self) -> tuple[SessionRecord, ...]:
+            if answered:
+                self.records = (replace(asked, state=SessionState.RUNNING),)
+            return self.records
+
+    listing = Asking((asked,))
+    app = RemoteAgentsTui(_context(listing))
+    async with app.run_test() as pilot:
+        await app.show_detail(str(asked.session_id))
+        await pilot.pause()
+        assert "untrusted" in _status(app)
+
+        answered = True
+        await pilot.press("f5")
+        await pilot.pause()
+
+        assert "untrusted" not in _status(app)
+        assert "running" in _status(app)
 
 
 async def test_escape_returns_from_detail_to_the_list() -> None:

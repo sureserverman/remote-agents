@@ -1991,7 +1991,13 @@ class SessionDetailScreen(ChoiceScreen):
     can_refresh = True
 
     async def refresh_contents(self) -> None:
-        """Ctrl+R does here what coming back to this position does: read it again."""
+        """What coming back to this position does, after a look at the panes: a trust question
+        answered in the agent's own pane is learned of no other way."""
+        try:
+            await self.services.backend.sessions.refresh_readiness()
+        except Exception as error:
+            self.tui.report_store_failure(error, self)
+            return
         await self.on_reveal()
 
     async def populate(self) -> None:
