@@ -31,6 +31,7 @@ def test_only_the_measured_agents_declare_the_note_rollover() -> None:
         "opencode": True,
         "cursor-agent": True,
         "pi": False,
+        "agy": False,
     }
 
 

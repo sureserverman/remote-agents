@@ -118,7 +118,7 @@ class ScheduleScreen(ChoiceScreen):
             self.hide_entry()
             self.set_status(notice or "Choose the agent to start.")
             entries = tuple(
-                (profile.profile_id, launch_token(profile.profile_id))
+                (profile.profile_id, self.services.offered_as(profile.profile_id))
                 for profile in self.services.profiles
                 if profile.available
             )

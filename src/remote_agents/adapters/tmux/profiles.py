@@ -42,6 +42,9 @@ _RESUME_ARGUMENTS = {
     # From the folder the conversation was held in: from another one Pi asks whether to fork it,
     # and an id with no file ends it at once (`docs/acceptance-pi-events.md`, 0.85.1).
     "pi": ("--session",),
+    # From any folder. An id that is not there opens a new, empty conversation
+    # (`docs/acceptance-agy-files.md`, 1.6.3).
+    "agy": ("--conversation",),
 }
 
 
@@ -93,6 +96,9 @@ _READINESS_MARKERS = {
     # line, which `quietStartup` hides, and not `0.0%/`, which only a fresh session shows
     # (`docs/acceptance-pi-screens.md`, 0.85.1).
     "pi": "%/",
+    # The last row, under the empty box, and never on the trust question or a first-run page
+    # (`docs/acceptance-agy-screens.md`, 1.6.3).
+    "agy": "? for shortcuts",
 }
 #: The fixed variables a profile's launch adds for the program it declares are the vertical's
 #: (`VerifiedProgram.environment`), read from the declared program table.
@@ -154,6 +160,10 @@ _PRE_TRUST_SCREENS = {
 #: 2026-12-23), so a launch has no gap. A resume has no ready sign and opens its window at the
 #: first thing drawn, which is the question itself. 0.23 s times about 1.6, Codex's rule.
 #:
+#: `agy` asks before it draws its ready sign too. Its logo comes first: the question followed it by
+#: 0.03-0.11 s in 18 of 22 starts and by 1.00-1.15 s in the other 4 (1.6.3, 2026-12-23, alone and
+#: five at once), and a resume opens its window at that logo. 1.15 s times about 1.6.
+#:
 #: `opencode` is absent rather than zero, because an unmeasured agent and an agent measured at
 #: zero are different things and the `.get` default is where the first belongs.
 _TRUST_SETTLE_SECONDS = {
@@ -161,6 +171,7 @@ _TRUST_SETTLE_SECONDS = {
     "codex": 0.75,
     "cursor-agent": 0.35,
     "pi": 0.4,
+    "agy": 1.8,
 }
 
 #: What each agent draws only after its shared daemon has answered, for an agent whose daemon a
@@ -424,7 +435,7 @@ def build_resume_profile(
     arguments = _RESUME_ARGUMENTS.get(str(definition.profile_id))
     if arguments is None:
         raise ProfileError("profile has no qualified selected-resume command")
-    argv = (str(executable), *arguments, source_id.value)
+    argv = (str(executable), *definition.launch_argv[1:], *arguments, source_id.value)
     argv, environment = private_session_launch(
         definition.profile_id,
         version,

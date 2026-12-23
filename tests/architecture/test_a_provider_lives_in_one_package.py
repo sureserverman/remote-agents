@@ -21,7 +21,7 @@ from pathlib import Path
 
 _SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src"
 
-PROVIDERS = ("claude", "codex", "opencode", "cursor", "pi")
+PROVIDERS = ("claude", "codex", "opencode", "cursor", "pi", "agy")
 
 #: Modules outside a provider's package that may import it. The registry, by design, and one
 #: recorded widening (DEC-122, extending DEC-070's accepted cost 3 by analogy):
@@ -49,6 +49,7 @@ _PROFILE_IDS = {
     "opencode": "opencode",
     "cursor": "cursor-agent",
     "pi": "pi",
+    "agy": "agy",
 }
 _LITERAL = re.compile(r'ProfileId\(\s*"(?P<value>[a-z-]+)"')
 

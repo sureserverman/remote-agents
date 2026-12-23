@@ -44,7 +44,7 @@ class TestTheCuratedIdCheck:
         from remote_agents.domain.profiles import closed_profiles
 
         curated = {str(definition.profile_id) for definition in closed_profiles()}
-        assert len(curated) == 5
+        assert len(curated) == 6
         assert curated == set(AGENT_IDS)
 
     def test_an_uncurated_identifier_is_refused(self) -> None:

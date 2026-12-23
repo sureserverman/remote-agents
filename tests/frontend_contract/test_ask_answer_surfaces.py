@@ -35,7 +35,8 @@ from remote_agents.ports.agent_control import PermissionAnswer
 def test_every_curated_agent_is_answered_one_way_and_only_one() -> None:
     assert SERVED and IN_PANE
     asks_nothing = ["pi"]  # it has no permission modes (docs/acceptance-pi-events.md)
-    assert sorted(ANSWERED + asks_nothing) == sorted(
+    not_yet = ["agy"]  # built in Task 4.3
+    assert sorted(ANSWERED + asks_nothing + not_yet) == sorted(
         str(one.profile_id) for one in provider_descriptors()
     )
 

@@ -366,7 +366,7 @@ _OPTIONAL_ROLLOVER_KEYS = frozenset({"auto_rollover", "mark_at"})
 _WRITTEN_ROLLOVER_KEYS = frozenset({"auto_rollover"})
 """The `[rollover]` keys a Settings row writes: the switch. `mark_at` is the owner's to type."""
 
-MARK_AT_PROFILES = frozenset({"claude", "codex", "opencode", "cursor-agent", "pi"})
+MARK_AT_PROFILES = frozenset({"claude", "codex", "opencode", "cursor-agent", "pi", "agy"})
 """The profile ids `[rollover] mark_at` may name. Spelled here because this root-layer module
 may not import the domain; pinned equal to `domain.profiles.closed_profiles()` by
 `test_mark_at_profiles_are_the_closed_profiles`."""

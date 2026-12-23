@@ -161,11 +161,30 @@ ROWS = (
     Row("The program in its pane is verified before keys", ("program",), _has("program")),
 )
 
-_ALL = ("claude", "codex", "opencode", "cursor-agent", "pi")
+_ALL = ("claude", "codex", "opencode", "cursor-agent", "pi", "agy")
 #: The agents with permission modes.
-_MODES = ("claude", "codex", "opencode", "cursor-agent")
+_MODES = ("claude", "codex", "opencode", "cursor-agent", "agy")
 #: The agents whose command has only ever named one program.
-_ONE_PROGRAM = ("claude", "codex", "opencode", "pi")
+_ONE_PROGRAM = ("claude", "codex", "opencode", "pi", "agy")
+#: What Antigravity's vertical does not declare yet. A row leaves with the task that wires it.
+_AGY_NOT_YET = (
+    "Start a session, and resume an earlier one",
+    "Choose its permissions at launch",
+    'The "Approve for me" choice',
+    "Send it a message",
+    "Send it a `/` command",
+    "Interrupt a running turn, session kept",
+    "Told when it finishes or asks",
+    "Answer its permission question from the bot",
+    "Answer its folder-trust question",
+    "See how full its context is",
+    "See its account's limits",
+    "A usage limit is read off its screen",
+    "Roll a plan over to a fresh session",
+    "Roll over with a note",
+    "Reach it from its maker's own app",
+    "A new version's screens are checked",
+)
 
 #: (row, agents) -> the decision or open backlog entry that explains the "no", and its reason.
 GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
@@ -187,7 +206,7 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
         "BL-177",
         "It would be a fifth choice, and the database holds four.",
     ),
-    ("Change its permission mode mid-session", ("claude", "opencode", "cursor-agent")): (
+    ("Change its permission mode mid-session", ("claude", "opencode", "cursor-agent", "agy")): (
         "BL-174",
         "Not built yet. Claude and Grok change theirs with a key that steps through the modes, so "
         "the mode has to be read first.",
@@ -252,6 +271,13 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
         "DEC-193",
         "Pi has no such app.",
     ),
+    **{
+        (title, ("agy",)): (
+            "DEC-061",
+            "Not wired for Antigravity yet, and declared absent until it is.",
+        )
+        for title in _AGY_NOT_YET
+    },
 }
 
 

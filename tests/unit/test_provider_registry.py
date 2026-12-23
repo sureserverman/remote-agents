@@ -89,4 +89,5 @@ def test_the_fold_keeps_cursor_answering_rather_than_absent(tmp_path) -> None:
 
 def test_every_provider_declares_a_session_source() -> None:
     """Every provider has a conversation catalogue; a None here is a wiring gap."""
-    assert all(descriptor.sessions is not None for descriptor in provider_descriptors())
+    without = [str(one.profile_id) for one in provider_descriptors() if one.sessions is None]
+    assert without == ["agy"], "Antigravity's is built in Task 2.2"

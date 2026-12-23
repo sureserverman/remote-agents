@@ -21,13 +21,14 @@ def test_closed_profile_catalogue_has_only_the_approved_fixed_launches() -> None
     profiles = closed_profiles()
 
     assert tuple(str(profile.profile_id) for profile in profiles) == AGENT_IDS
-    assert AGENT_IDS == ("claude", "codex", "opencode", "cursor-agent", "pi")
+    assert AGENT_IDS == ("claude", "codex", "opencode", "cursor-agent", "pi", "agy")
     assert {profile.launch_argv for profile in profiles} == {
         ("claude",),
         ("codex",),
         ("opencode",),
         ("cursor-agent",),
         ("pi",),
+        ("agy", "--no-server", "--settings", '{"usageIndicators":["context"]}'),
     }
     assert {str(profile.profile_id): profile.graceful_keys for profile in profiles} == {
         "claude": ("/exit", "Enter"),
@@ -35,6 +36,7 @@ def test_closed_profile_catalogue_has_only_the_approved_fixed_launches() -> None
         "opencode": ("C-c",),
         "cursor-agent": ("C-d", "C-d"),
         "pi": ("C-c", "C-d"),
+        "agy": ("C-d", "C-d"),
     }
     # The second curated argv, and which agents have one at all. `None` is the assertion
     # that earns its place: a variant invented for an agent whose remote control nobody
@@ -45,6 +47,7 @@ def test_closed_profile_catalogue_has_only_the_approved_fixed_launches() -> None
         "opencode": None,
         "cursor-agent": None,
         "pi": None,
+        "agy": None,
     }
 
 
@@ -113,6 +116,7 @@ def test_a_remote_control_launch_substitutes_only_the_generated_managed_name() -
         ("cursor-agent", ()),
         ("opencode", ()),
         ("pi", ()),
+        ("agy", ()),
     ),
 )
 def test_no_dialog_wording_is_a_readiness_blocker(
@@ -264,7 +268,7 @@ def test_a_claude_launch_carries_the_remote_control_flag_only_when_it_is_asked_f
     assert plain.argv == ("/tools/claude",)
 
 
-@pytest.mark.parametrize("profile_id", ("codex", "opencode", "cursor-agent", "pi"))
+@pytest.mark.parametrize("profile_id", ("codex", "opencode", "cursor-agent", "pi", "agy"))
 def test_a_profile_with_no_curated_variant_ignores_the_remote_control_flag(
     profile_id: str,
 ) -> None:
@@ -287,7 +291,7 @@ def test_a_profile_with_no_curated_variant_ignores_the_remote_control_flag(
         remote_control=True,
     )
 
-    assert asked.argv == (f"/tools/{profile_id}",)
+    assert asked.argv == (f"/tools/{profile_id}", *definition.launch_argv[1:])
     assert definition.remote_control_argv is None
 
 

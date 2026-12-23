@@ -85,7 +85,7 @@ from pathlib import Path
 from re import Pattern
 from types import MappingProxyType
 
-from remote_agents.adapters.agents import claude, codex, cursor, opencode, pi
+from remote_agents.adapters.agents import agy, claude, codex, cursor, opencode, pi
 from remote_agents.adapters.agents.claude.hooks import PROVIDER as _CLAUDE
 from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
 from remote_agents.adapters.agents.codex.account_limits import CodexAccountLimitsReader
@@ -365,6 +365,7 @@ def provider_descriptors(
     cursor_home: Path | None = None,
     opencode_home: Path | None = None,
     pi_home: Path | None = None,
+    agy_home: Path | None = None,
 ) -> tuple[ProviderDescriptor, ...]:
     """One descriptor per provider, in stable UI order, each built by its own vertical.
 
@@ -399,6 +400,7 @@ def provider_descriptors(
         ),
         cursor.descriptor(limits_switch=switch(cursor.LIMITS_SOURCE), home=cursor_home),
         pi.descriptor(home=pi_home),
+        agy.descriptor(home=agy_home),
     )
 
 

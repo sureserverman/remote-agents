@@ -6,4 +6,4 @@ one agent, or about the agents that have some capability, names them itself.
 
 from __future__ import annotations
 
-AGENT_IDS = ("claude", "codex", "opencode", "cursor-agent", "pi")
+AGENT_IDS = ("claude", "codex", "opencode", "cursor-agent", "pi", "agy")

@@ -497,6 +497,7 @@ def local_context(config, connection, paths: ProductionPaths):
         cursor_home=paths.home,
         opencode_home=paths.home,
         pi_home=paths.home,
+        agy_home=paths.home,
     )
     # One git boundary and one set of worktree rows for this process (DEC-046). Built before
     # the runtime because the terminal asks it where each pane starts.

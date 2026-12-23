@@ -79,6 +79,10 @@ class LaunchPermissions:
 #: `TmuxTerminal._trust_dialogs` records having gone wrong. (DEC-002 is cited nearby for a
 #: different rule: an installed version is diagnosis, never a launch gate.)
 #:
+#: `agy` runs its turns in its pane rather than on Antigravity's shared server, whose hooks would
+#: carry another pane's environment (DEC-126), and draws its context mark. `--settings` is for that
+#: session only and saves nothing (`docs/acceptance-agy-screens.md`, 1.6.3).
+#:
 #: Only `claude` carries a variant. `{managed_name}` is substituted per session by
 #: `adapters/tmux/profiles.build_launch_profile`, and is the only substitution any argv here
 #: takes.
@@ -88,6 +92,11 @@ _EXPECTED_LAUNCHES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...] | None
     "opencode": ("opencode", ("opencode",), None),
     "cursor-agent": ("cursor-agent", ("cursor-agent",), None),
     "pi": ("pi", ("pi",), None),
+    "agy": (
+        "agy",
+        ("agy", "--no-server", "--settings", '{"usageIndicators":["context"]}'),
+        None,
+    ),
 }
 _GRACEFUL_KEYS = {
     "claude": ("/exit", "Enter"),
@@ -101,6 +110,9 @@ _GRACEFUL_KEYS = {
     # ended it from an empty box, a draft, a menu, a picker and a running turn
     # (`docs/acceptance-pi-screens.md`, 0.85.1).
     "pi": ("C-c", "C-d"),
+    # The second after its notice, `press ctrl+d again to exit`. From an empty box, and into a
+    # running turn, which it ends; onto a draft it does nothing (1.6.3).
+    "agy": ("C-d", "C-d"),
 }
 
 
