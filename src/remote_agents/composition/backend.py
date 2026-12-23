@@ -20,11 +20,13 @@ from remote_agents.adapters.agents.registry import (
     ProfileUsageReaders,
     ask_answers,
     codex_daemon_guard,
+    hooks_missing,
     launch_permissions,
     profile_composers,
     profile_controls,
     profiles_bound_by_thread,
     profiles_conversation_roots,
+    profiles_marked_unreported,
     profiles_named_by_payload,
     profiles_read_off_the_screen,
     profiles_that_roll_over,
@@ -366,6 +368,18 @@ def _usage_reader(
         return await asyncio.to_thread(readers.read, query)
 
     return read
+
+
+def _unreported_reader(
+    home: Path, descriptors: tuple[ProviderDescriptor, ...]
+) -> Callable[[ProfileId], bool]:
+    """Whether a session's agent has none of our hooks, for the profiles whose rows say so."""
+    marked = profiles_marked_unreported(descriptors)
+
+    def unreported(profile_id: ProfileId) -> bool:
+        return str(profile_id) in marked and hooks_missing(str(profile_id), home, descriptors)
+
+    return unreported
 
 
 def _usage_record_sweep(
@@ -860,6 +874,7 @@ def compose_backend(
         # The feed's own store, on the same connection: one query answers a whole listing.
         last_words=SQLiteActivityStore(connection).last_words,
         mark_at=MappingProxyType(dict(config.mark_at)),
+        activity_unreported=_unreported_reader(paths.home, descriptors),
         # Over the same connection as the session store: schedules are domain rows, so a change
         # wakes the store watcher on both surfaces (DEC-090). Which profiles exist, and whether
         # each can take a `/` command, is the send's own fold of the descriptors (DEC-070,

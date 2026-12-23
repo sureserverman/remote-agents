@@ -257,6 +257,11 @@ class Backend:
     they mark the same rows; empty marks none.
     """
 
+    activity_unreported: Callable[[ProfileId], bool] | None = None
+    """Whether nothing reports what a session of this profile does, because the agent's settings
+    hold none of this project's hooks. Both surfaces ask it per row; `None` marks no row.
+    """
+
     forget_usage_records: Callable[[], Awaitable[None]] | None = None
     """Drop the records a usage reader keeps per managed session, for every session that ended.
 

@@ -151,6 +151,7 @@ async def test_a_message_sent_into_a_turn_is_held_and_sent_when_it_ends(tmp_path
                 OneSession(),  # type: ignore[arg-type]
                 queues_for=lambda profile: str(profile) in finishing,
                 turn_markers=drill.markers,
+                busy_outside_a_turn=lambda profile: str(profile) == str(PI),
             )
             await relay.submit(session_id, TAKE_YOUR_TIME)
             await _turn_marked(drill, session_id)

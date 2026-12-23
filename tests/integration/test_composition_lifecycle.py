@@ -129,6 +129,52 @@ def test_the_service_composition_wires_the_limit_stop_watch(tmp_path, monkeypatc
     assert composition.limit_screen_watcher._history is not None
 
 
+def test_a_message_is_queued_only_for_an_agent_whose_hooks_would_release_it(
+    tmp_path, monkeypatch
+) -> None:
+    from remote_agents.adapters.agents.registry import default_settings_path, install_agent_hooks
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+    from remote_agents.bootstrap import _private_boundary
+    from remote_agents.config import AppConfig, load_secrets
+    from remote_agents.domain.models import ProfileId
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.setenv("REMOTE_AGENTS_TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_USER_ID", "7")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_CHAT_ID", "11")
+    monkeypatch.delenv("PI_CODING_AGENT_DIR", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    home = tmp_path / "home"
+    paths = ProductionPaths.for_home(home)
+    paths.ensure_directories()
+    (home / "dev").mkdir()
+    (home / ".claude").mkdir()
+    config = AppConfig(home / "dev", home / "registry.yaml", paths.database_path, 40, 10, 30)
+    connection = open_database(paths.database_path, migrations=MIGRATIONS)
+    try:
+        composition = _private_boundary(
+            config, connection, paths, load_secrets(), ui_connection=_ui(paths)
+        )
+    finally:
+        connection.close()
+    relay, unreported = composition.prompt_relay, composition.backend.activity_unreported
+    pi, claude = ProfileId("pi"), ProfileId("claude")
+
+    assert [relay._queues_for(agent) for agent in (pi, claude)] == [False, False]
+    assert [unreported(agent) for agent in (pi, claude)] == [True, False], "only Pi's row says so"
+
+    for agent in (pi, claude):
+        install_agent_hooks(
+            default_settings_path(home, provider=str(agent)),
+            provider=str(agent),
+            activity_directory=paths.activity_directory,
+        )
+    assert [relay._queues_for(agent) for agent in (pi, claude)] == [True, True]
+    assert not unreported(pi)
+    assert [relay._busy_outside_a_turn(agent) for agent in (pi, claude)] == [True, False]
+
+
 def test_the_service_composition_runs_the_binding_pass_and_tells_the_owner(
     tmp_path, monkeypatch
 ) -> None:

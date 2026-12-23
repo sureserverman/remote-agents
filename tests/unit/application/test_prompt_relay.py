@@ -16,6 +16,7 @@ import pytest
 from fake_tmux import FakeTerminal
 
 from remote_agents.adapters.agents.registry import profiles_with_finished_events
+from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
 from remote_agents.adapters.sqlite.database import open_database, open_ui_database
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
 from remote_agents.adapters.sqlite.queued_prompt_store import SQLiteQueuedPromptStore
@@ -515,3 +516,45 @@ def test_the_screen_decides_when_the_server_has_no_running_answer(world, answer)
 
     assert world.terminal.prompts == [(session, "hello")]
     assert result.outcome is RelayOutcome.SENT
+
+
+def _relay_only_in_a_turn(world: World, markers: FileTurnMarkers) -> PromptRelay:
+    """An agent whose screen also reads busy over work that is no turn."""
+    return PromptRelay(
+        world.terminal,
+        world.queue,
+        world.sessions,
+        queues_for=lambda _profile: True,
+        turn_markers=markers,
+        busy_outside_a_turn=lambda profile: str(profile) == "pi",
+    )
+
+
+@pytest.mark.parametrize("reason", [PromptReason.BUSY_ON_SCREEN, PromptReason.DIALOG])
+def test_work_that_is_no_turn_refuses_since_nothing_would_send_the_message(
+    tmp_path: Path, reason: PromptReason
+) -> None:
+    world = World(tmp_path)
+    session_id = world.session("pi")
+    relay = _relay_only_in_a_turn(world, FileTurnMarkers(tmp_path / "spool"))
+    world.arm(PromptDelivery(PromptOutcome.REFUSED, reason))
+
+    result = asyncio.run(relay.submit(session_id, "hello"))
+
+    assert (result.outcome, result.reason) == (RelayOutcome.REFUSED, reason)
+    assert relay.pending(session_id) is None
+
+
+@pytest.mark.parametrize("profile, marked", [("pi", True), ("claude", False)])
+def test_a_turn_on_record_or_an_agent_busy_only_in_its_turns_queues(
+    tmp_path: Path, profile: str, marked: bool
+) -> None:
+    world = World(tmp_path)
+    session_id = world.session(profile)
+    markers = FileTurnMarkers(tmp_path / "spool")
+    if marked:
+        markers.start(str(session_id))
+    relay = _relay_only_in_a_turn(world, markers)
+    world.arm(PromptDelivery(PromptOutcome.REFUSED, PromptReason.BUSY_ON_SCREEN))
+
+    assert asyncio.run(relay.submit(session_id, "hello")).outcome is RelayOutcome.QUEUED

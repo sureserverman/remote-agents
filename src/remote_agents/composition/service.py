@@ -26,11 +26,13 @@ from remote_agents.adapters.agents.evidence_files import FileEvidence, add_scree
 from remote_agents.adapters.agents.registry import (
     SharedServerContainment,
     adopt_templates,
+    hooks_missing,
     opencode_server_containment,
     profile_limit_screens,
     profile_reported_kinds,
     profile_resume_checks,
     profiles_bound_by_thread,
+    profiles_busy_outside_a_turn,
     profiles_keeping_a_draft,
     profiles_that_roll_over_with_a_note,
     profiles_watched_by_title,
@@ -1660,8 +1662,8 @@ async def _retry_waiting_messages(
     """Deliver each finished session's waiting message, then drop those of ended sessions.
 
     Only a COMPLETED activity retries -- the one "finished" event (Claude and Codex `Stop`,
-    OpenCode `session.idle`, Grok `Stop`); a session waiting on an answer is exactly the one not
-    to type into.
+    OpenCode `session.idle`, Grok `Stop`, Pi `agent_settled`); a session waiting on an answer is
+    exactly the one not to type into.
     The relay checks the pane again before typing (DEC-099), so a retry that finds it still busy
     leaves the message waiting for the next one. Guarded per session, like every step here: one
     failure costs that session one pass.
@@ -2032,6 +2034,7 @@ def compose_service(
         worktrees=worktrees,
     )
     finishing = profiles_with_finished_events(descriptors)
+    busy_outside_a_turn = profiles_busy_outside_a_turn(descriptors)
     # The markers the agents' hooks write into the spool (BL-108, DEC-104): the relay's sweep
     # ends those of sessions that are gone, and the service's fast check reads which to re-check.
     turn_markers = FileTurnMarkers(paths.activity_directory)
@@ -2039,7 +2042,11 @@ def compose_service(
         terminal,
         SQLiteQueuedPromptStore(ui_connection),
         store,
-        queues_for=lambda profile: str(profile) in finishing,
+        # Asked per message: with none of our hooks in its settings an agent reports no "finished".
+        queues_for=lambda profile: (
+            str(profile) in finishing and not hooks_missing(str(profile), paths.home, descriptors)
+        ),
+        busy_outside_a_turn=lambda profile: str(profile) in busy_outside_a_turn,
         turn_markers=turn_markers,
         stuck=backend.pane_reconnect.stale,
         turn_running=None if backend.sessions is None else backend.sessions.working,

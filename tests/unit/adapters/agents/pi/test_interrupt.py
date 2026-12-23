@@ -99,6 +99,22 @@ async def test_a_press_on_pi_s_own_wait_is_sent_and_never_called_an_interrupt(
     assert (pane.started is None) is (on_key is _hook_ended_it), "only Pi's hook says it is over"
 
 
+async def test_a_command_the_owner_runs_beside_the_turn_is_no_wait_of_pi_s(tmp_path) -> None:
+    """Pi looks for a running turn before it looks for the command, so the key ends the turn."""
+    pane = _pane(tmp_path, "busy_shell", "busy_shell", on_key=_hook_ended_it)
+    assert await _press(pane) is InterruptOutcome.INTERRUPTED
+    assert pane.keys == ["Escape"]
+
+
+async def test_an_overflow_s_own_compaction_is_a_wait_where_its_line_wraps(tmp_path) -> None:
+    row = "Auto-compacting... (escape to cancel)"
+    capture = _screen("busy_auto_compacting_50")
+    assert capture.count(row) == 1
+    wrapped = capture.replace(row, f"Context overflow detected,\n {row}")
+    pane = InterruptPane(tmp_path, "pi", wrapped, wrapped, on_key=_hook_ended_it)
+    assert await _press(pane) is InterruptOutcome.UNAVAILABLE
+
+
 async def test_a_draft_does_not_stop_the_key_which_leaves_it_there(tmp_path) -> None:
     pane = _pane(tmp_path, "busy_draft", "busy_draft", on_key=_hook_ended_it)
     assert await _press(pane) is InterruptOutcome.INTERRUPTED

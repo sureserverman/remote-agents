@@ -249,6 +249,10 @@ class ComposerScreen:
     """A pasted `/` command, bare or with arguments, opens no menu and `Enter` runs exactly it
     (Pi). It is submitted only where `menu_absent` matches, which such an agent has to declare:
     a menu that is there after all counts as one that disagrees. `command_menu` is not read."""
+    busy_outside_a_turn: bool = False
+    """The screen also reads busy, or shows a dialog, over work that ends in no "finished" event: a
+    shell command of the owner's, a compaction (Pi). A message is then queued only while a turn is
+    on record, since nothing else would send it."""
     draft_line: str = r"^\s*"
     """What is stripped from each draft line before the lines are compared: its margin
     (OpenCode draws its composer inside a `┃` box), and any hint the agent draws on the composer
@@ -952,6 +956,10 @@ class ProviderDescriptor:
     agent was never measured carrying on from a note declares `False`, and neither surface offers
     the action on its sessions.
     """
+
+    marks_unreported: bool = False
+    """Whether a running session's row says `activity not reported` while none of this project's
+    hooks are in the agent's settings. A flag like `note_rollover`: `False` is an answer."""
 
     @property
     def interrupts(self) -> bool:

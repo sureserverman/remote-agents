@@ -590,8 +590,10 @@ def test_the_backend_capability_set_is_read_from_the_dataclass() -> None:
     # project's history leaves out the conversations its open sessions are in.
     # Thirty-five since `waiting_reason` joined them (project-first Sub-plan 5, Stage 3 gate): both
     # surfaces say that a running session waits for the owner's input.
-    assert len(fields) == 35, (
-        f"`Backend` now declares {len(fields)} fields, not 35. That is fine — but it widens "
+    # Thirty-six since `activity_unreported` joined them (Pi, Stage 3 gate): both surfaces' rows say
+    # when nothing reports what a session does.
+    assert len(fields) == 36, (
+        f"`Backend` now declares {len(fields)} fields, not 36. That is fine — but it widens "
         "what Rule 2 forbids probing for, so confirm the new field is a capability an adapter "
         "should read as a declared field rather than discover."
     )

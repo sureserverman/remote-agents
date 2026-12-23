@@ -1,6 +1,6 @@
 # Agent controls
 
-Contracts for three controls: an agent's permissions at launch and Interrupt, which all four agents
+Contracts for three controls: an agent's permissions at launch and Interrupt, which all five agents
 have, and a `/` command, which OpenCode does not take. What each agent has and lacks is in [the parity page](../agent-parity.md). Human review is
 still required before these become canonical.
 

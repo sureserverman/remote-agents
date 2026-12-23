@@ -72,14 +72,18 @@ _PICKERS = (
 #: The box's lower edge, as one row.
 BOX_END = rf"(?:{_PLAIN}|{_BELOW})"
 
-#: Pi's own wait: for its next try, or while it shortens the conversation.
-_WAITING = rf"{_STATUS}(?:(?!─)[^\n]*\n)*(?:{_PLAIN}|{_BELOW}){_END}"
+_BUSY_ROW = rf"{_STATUS}(?:(?!─)[^\n]*\n)*(?:{_PLAIN}|{_BELOW}){_END}"
+#: Pi's own wait: for its next try, or while it shortens the conversation by itself. A command of
+#: the owner's draws the same kind of row, and `Escape` there ends the turn running beside it.
+_WAITING = (
+    rf"(?=^ [\u2800-\u28ff] [^\n]*(?:\n [^\n]*)?(?:Retrying \(|Auto-compacting\.)){_BUSY_ROW}"
+)
 
 PI_COMPOSER = ComposerScreen(
     composer=_BOX,
     busy=(
         rf"{_WORKING}\n(?:(?!{_PLAIN}$)[^\n]*\n)*(?:{_PLAIN}|{_BELOW}){_END}",
-        _WAITING,
+        _BUSY_ROW,
     ),
     dialogs=tuple(picker + _REST for picker in _PICKERS),
     folded=(r"\[paste #\d+ (?:\+\d+ lines|\d+ chars)\]",),
@@ -88,6 +92,7 @@ PI_COMPOSER = ComposerScreen(
     # no row of a list is drawn under the box.
     menu_absent=rf"(?:\A|\n)(?:{_PLAIN}|{_BELOW}) *{_KEPT_UNDER}{_FOOTER_ROWS}",
     pasted_command_opens_no_menu=True,
+    busy_outside_a_turn=True,
     draft_line=r"^\s*",
 )
 

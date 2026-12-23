@@ -666,7 +666,8 @@ screen. Send Cancel or Back instead to leave the step without sending.
 - **Busy — queued.** Working, or asking a question: the message waits in `ui.sqlite3`. Only
   these two are queued, because only they end in a "finished" event. There is one per session; a newer message replaces it, and the reply says so. It
   is typed after that session's next "finished" event (Claude and Codex `Stop`, OpenCode's
-  `session.execution.succeeded` on v2 or `session.idle` on v1, Grok's `Stop`), and the
+  `session.execution.succeeded` on v2 or `session.idle` on v1, Grok's `Stop`, Pi's
+  `agent_settled`), and the
   pane is checked again first. Still busy means it keeps waiting. On
   Claude and Codex, since 0.49.0 and once the hooks are re-installed, a turn that is streaming
   its answer counts as busy too, and a message queued behind a turn stopped with Esc -- which
@@ -684,9 +685,11 @@ screen. Send Cancel or Back instead to leave the step without sending.
   not recognised, or another sender was typing into the pane. Those last three can sit on an idle
   agent indefinitely, so a message queued behind one would fire hours later, out of context. An
   agent this service has no "finished" event for refuses a busy send rather than queueing it,
-  because nothing would deliver it. Claude, Codex, OpenCode and Grok all have one once
+  because nothing would deliver it. Claude, Codex, OpenCode, Grok and Pi all have one once
   their hooks are installed; without the install, nothing
-  arrives to deliver a queued message.
+  arrives to deliver a queued message, so a busy send is refused then too. Pi also reads busy over
+  a compaction or a shell command of yours, which end in no "finished" event: a message is queued
+  only while a turn of Pi's is running, and refused as busy otherwise.
 - **Unconfirmed.** The text was pasted but the composer was not seen to take it or clear. The
   reply says *Typed, but not confirmed*: the text may still be in the agent's input, where the
   next `Enter` at the desk would submit it. Check the session before sending again; it is never

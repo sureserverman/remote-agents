@@ -56,4 +56,5 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
         activity=HOOK_LICENCE,
         composer=PI_COMPOSER,
         trust_dialog=PI_TRUST_DIALOG,
+        marks_unreported=True,
     )

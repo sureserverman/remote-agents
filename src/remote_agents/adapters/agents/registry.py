@@ -805,6 +805,46 @@ def profiles_with_finished_events(
     return frozenset(finishing)
 
 
+def profiles_busy_outside_a_turn(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> frozenset[str]:
+    """The curated profiles whose screen also reads busy over work that is no turn."""
+    return frozenset(
+        name
+        for name, descriptor in _profile_descriptors(descriptors).items()
+        if descriptor.composer is not None and descriptor.composer.busy_outside_a_turn
+    )
+
+
+def profiles_marked_unreported(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> frozenset[str]:
+    """The curated profiles whose rows say when nothing reports their activity."""
+    found = _profile_descriptors(descriptors)
+    return frozenset(name for name, descriptor in found.items() if descriptor.marks_unreported)
+
+
+def hooks_missing(
+    profile_id: str,
+    home: Path,
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> bool:
+    """Whether this agent's settings hold none of our hooks, so nothing reports its activity.
+
+    Read each time it is asked: an install while the service runs counts at once. Only a plain
+    absence answers True. Hooks of another build still report, and settings that cannot be read
+    say nothing either way.
+    """
+    descriptor = _profile_descriptors(descriptors).get(profile_id)
+    if descriptor is None or descriptor.hooks is None:
+        return False
+    name = str(descriptor.hooks)
+    try:
+        return hook_state(name, default_settings_path(home, provider=name)) is HookState.MISSING
+    except (HookInstallError, OSError):
+        return False
+
+
 def _profile_descriptors(
     descriptors: tuple[ProviderDescriptor, ...] | None,
 ) -> dict[str, ProviderDescriptor]:
