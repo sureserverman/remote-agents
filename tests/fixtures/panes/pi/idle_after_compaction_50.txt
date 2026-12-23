@@ -1,0 +1,40 @@
+ Pi can explain its own features and look up its
+ docs. Ask it how to use or extend Pi.
+
+
+ hello 2 word word word word word word word word
+ word word word word word word word word word
+ word word word word word word word word word
+ word word word word word word word word word
+ word word word word word
+
+
+ The stand-in model answered.
+
+
+ [compaction]
+
+ Compacted from 1,280 tokens (ctrl+o to expand)
+
+
+──────────────────────────────────────────────────
+
+──────────────────────────────────────────────────
+~/project
+↑4.8k ↓320 ?/128k (auto)            stand-in-model
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

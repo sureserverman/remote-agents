@@ -1,0 +1,40 @@
+
+
+ word0 word1 word2 word3 word4 word5 word6 word7
+ word8 word9 word10 word11 word12 word13 word14
+
+ Operation aborted
+
+
+ please take your time
+
+
+ word0 word1 word2 word3 word4
+
+ Operation aborted
+
+──────────────────────────────────────────────────
+
+ Select authentication method:
+
+ → Sign in with an account
+   Sign in with an API key
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+──────────────────────────────────────────────────
+~/project
+↑2.4k ↓160 1.0%/128k (auto)         stand-in-model
+
+
+
+
+
+
+
+
+
+
+
+
+

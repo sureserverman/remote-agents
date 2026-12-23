@@ -1,0 +1,40 @@
+
+ [1m[38;5;109mpi[0m[38;5;241m v0.85.1[39m
+ [38;5;241mescape[38;5;244m interrupt · [38;5;241mctrl+c/ctrl+d[38;5;244m clear/exit · [38;5;241m/[38;5;244m
+[39m [38;5;244mcommands · [38;5;241m![38;5;244m bash · [38;5;241mctrl+o[38;5;244m more[39m
+ [38;5;241mPress ctrl+o to show full startup help and
+[39m [38;5;241mloaded resources.[39m
+
+ [38;5;241mPi can explain its own features and look up its
+[39m [38;5;241mdocs. Ask it how to use or extend Pi.[39m
+
+
+[38;5;239m──────────────────────────────────────────────────
+[7m[39m [0m
+[38;5;239m──────────────────────────────────────────────────
+[38;5;241m~/project[39m
+[38;5;241m0.0%/128k (auto)                    stand-in-model
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
