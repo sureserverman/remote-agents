@@ -17,7 +17,7 @@ local operator action.
 failing (DEC-016). The owner answers from the bot, which is where the pane is *not* visible;
 the local surface shows the word and hands over the dialog itself, because the console has the
 agent's pane on screen (DEC-047). Saying *yes* is confined to the agents whose dialog this
-project can read — Claude's, Codex's and Grok Build's — and is a keypress into that exact dialog. A new or unrecognised dialog holds rather than receiving guessed keys. Saying
+project can read — Claude's, Codex's, Grok Build's and Pi's — and is a keypress into that exact dialog. A new or unrecognised dialog holds rather than receiving guessed keys. Saying
 *no* is available for every agent, because it ends a session that never started. It takes
 effect without a confirmation step (DEC-078) — not uniquely, since Stop and close and Clean up
 are unconfirmed too (DEC-018), but it is the only ending offered from a state whose stop policy
@@ -30,6 +30,15 @@ otherwise carries force alone.
 | `opencode` | v1: `opencode`; v2: `opencode --session <id>` on OpenCode's shared service, or `opencode --server http://127.0.0.1:<port> --session <id>` on a private server when that service is turned off, or `opencode --standalone --session <id>` when no server can be used | executable must be present; sign-in stays local; raises no folder-trust dialog | bounded `session list --format json` in the registered project and worktree directories | `Ask anything` on the screen | Ctrl-C |
 | `cursor-agent` | `cursor-agent` | executable must be present; sign-in stays local; asks `Do you trust the contents of this directory?`, answered yes with the key `y` | Grok's own record of each session, `~/.grok/agent-host/sessions/<uuid>/meta.json`: its id, its one folder, its title and the end of its last turn. A session with no finished turn, an archived one and one naming several folders are not listed; `session.sqlite` is never opened. Offered only while the alias runs Grok. After a lost tmux server, a Grok session reopens with `--resume <uuid>` only when the alias runs Grok and Grok's `~/.grok/agent-host/sessions/<uuid>/meta.json` names exactly one folder, absolute, and it is the session's folder (the alias is the file a launch runs, `~/.local/bin` first) | `Grok Build` on the screen | Ctrl-D, Ctrl-D |
 | `pi` | `pi` | executable must be present; sign-in stays local; asks `Trust project folder?`, answered yes with the key `Enter` while the row marked is the one that says only that | Pi's own session files, `~/.pi/agent/sessions/--<folder>--/*.jsonl`: the id and the folder in the first line, and the name given with `/name`, else the first message. A session appears when its first answer has ended | `%/` on the screen, the context figure on Pi's last row | Ctrl-C, Ctrl-D |
+
+### Pi qualification, December 23, 2026
+
+Measured on Pi 0.85.1 with a stand-in model on this computer, so no provider's own errors or limits
+were seen: [its screens and keys](acceptance-pi-screens.md), [its events and files](acceptance-pi-events.md).
+Its activity comes from one generated extension: `remote-agents install-agent-hooks --provider pi`
+writes `~/.pi/agent/extensions/remote-agents.js`, and the same command with `--remove` deletes it.
+Log in first: start `pi` in a terminal and type `/login`. What Pi lacks here is in
+[the parity page](agent-parity.md).
 
 ### Cursor to Grok Build qualification, December 7, 2026
 
@@ -113,7 +122,8 @@ as launch configuration.
 
 ## Permission asks
 
-What each agent accepts as an answer from outside its pane, measured on 2026-12-23. In all three the
+What each agent accepts as an answer from outside its pane, measured on 2026-12-23. Pi asks for no
+permission, so it has no row. In all three the
 pane shows its own question meanwhile and can answer it. Since 0.93.0 the bot's Allow and Deny go
 this way ([the runbook](operator-runbook.md#answering-a-permission-request-from-the-bot)). OpenCode
 is answered through its server, below. The built control on the three real programs:
@@ -128,7 +138,8 @@ is answered through its server, below. The built control on the three real progr
 ## Permission presets
 
 Both surfaces use one closed catalogue and one persisted remote-agents default per agent. No
-setting edits an agent's own configuration.
+setting edits an agent's own configuration. Pi has no permission modes and is offered none: it runs
+with the access Pi gives (DEC-193).
 
 Claude and Grok are told by one launch argument, the same on a fresh start and a resume. Checked on
 2026-12-22 (Claude 2.1.356, Grok 2.0.25): a launch with each value starts in the mode it names,
@@ -228,8 +239,8 @@ Fresh unbound conversations, missing/stale evidence, ambiguity and unmanaged she
 the daemon starter's inherited session is never a fallback. The native first cross-repo
 fresh-conversation claim remains open until that independent binding is demonstrated.
 
-**Which programs roll over.** Claude, Codex, OpenCode, and Grok Build behind `cursor-agent`:
-each declares its own adopt command, and a rollover types the one declared for the program the
+**Which programs roll over.** Claude, Codex, OpenCode, and Grok Build behind `cursor-agent`; Pi does
+not yet (BL-183). Each declares its own adopt command, and a rollover types the one declared for the program the
 successor's pane was read to run. Grok's is Claude Code's spelling,
 `/planning:executing-plans --adopt-handoff <id>`, measured adopting on Grok 2.0.25 with
 staged-planning 5.1.0 (`docs/acceptance-2026-12-18-grok-rollover.md`). It is typed as one
