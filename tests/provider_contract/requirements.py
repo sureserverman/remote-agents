@@ -209,7 +209,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "server_permissions": (UNSUPPORTED, "Pi has no permission modes"),
         "ask_answers": (UNSUPPORTED, "Pi asks for no permission"),
         "turn_interrupt": (UNSUPPORTED, "built in Task 3.4"),
-        "sessions": (UNSUPPORTED, "built in Task 2.2"),
+        "sessions": (SUPPORTED, "Pi's own session files, 0.85.1, 2026-12-23"),
         "usage": (UNSUPPORTED, "built in Task 3.5"),
         "hooks": (UNSUPPORTED, "built in Task 3.2"),
         "remote_control": (UNSUPPORTED, "no remote control of its own; the registry declares None"),

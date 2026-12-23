@@ -102,8 +102,8 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # 37 -> 38 on 2026-12-23: `ask_answers` joined the capability set, declared by all but OpenCode
     # (project-first Sub-plan 7). Its contract drives it.
     # 38 -> 62 on 2026-12-23: Pi joined with every capability declared unsupported, each until
-    # the change that wires it (the Pi plan, Task 2.1).
-    assert expected_skips() == 62, (
+    # the change that wires it (the Pi plan, Task 2.1). 62 -> 61 the same day: its `sessions`.
+    assert expected_skips() == 61, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

@@ -162,7 +162,6 @@ _ONE_PROGRAM = ("claude", "codex", "opencode", "pi")
 
 #: What Pi has no answer for yet. Each row leaves with the change that wires it.
 _PI_NOT_YET = (
-    "Start a session, and resume an earlier one",
     "Choose its permissions at launch",
     'The "Approve for me" choice',
     "Change its permission mode mid-session",

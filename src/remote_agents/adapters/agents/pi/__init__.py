@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
-from remote_agents.domain.models import ProfileId
+from remote_agents.adapters.agents.pi.sessions import PiSessionCatalogue
+from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
+from remote_agents.ports.worktree_store import ProjectWorktreeFolders
+
+#: Pi's own folder under the home. A pane is never given the variable that moves it.
+_AGENT_FOLDER = Path(".pi") / "agent"
 
 
 def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
@@ -14,10 +20,25 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
     Its screens, keys and files were measured on Pi 0.85.1 (`docs/acceptance-pi-screens.md`,
     `docs/acceptance-pi-events.md`).
     """
+    agent_folder = (home or Path.home()) / _AGENT_FOLDER
+
+    def sessions(
+        project_paths: Mapping[ProjectId, Path],
+        worktree_folders: ProjectWorktreeFolders | None = None,
+        *,
+        version: str | None = None,
+    ) -> PiSessionCatalogue:
+        return PiSessionCatalogue(
+            project_paths,
+            sessions_root=agent_folder / "sessions",
+            worktree_folders=worktree_folders,
+        )
+
     return ProviderDescriptor(
         ProfileId("pi"),
         # Told by its shape from the star, the two diamonds and the triangle (DEC-010), and not a
         # plain circle, which is what every status mark is.
         glyph="🥧",
         name="Pi",
+        sessions=sessions,
     )
