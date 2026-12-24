@@ -349,8 +349,8 @@ async def _probe_host_remote_control(app, launcher, pilot) -> None:
     machine -- there is no row to open first, which is the structural difference from
     `_probe_remote_control` above and the reason both are listed.
 
-    **It presses the key.** The first version asked the screen
-    `host_directions_offered(a status it built itself)`, which is the "ask the surface what it
+    **It presses the key.** The first version asked the screen which directions it would offer
+    for a status the test built itself, which is the "ask the surface what it
     would do" shape this file exists to avoid: deleting the binding, or stopping
     `action_host_remote_control` from posting, left it green. This one goes through the
     binding to the daemon's own command, which is what "losing one names itself in the

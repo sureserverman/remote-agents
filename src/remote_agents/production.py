@@ -87,6 +87,12 @@ class ProductionPaths:
         return self.state_directory / "codex-launch.lock"
 
     @property
+    def agy_remote_control_lock_path(self) -> Path:
+        """The file two changes of Antigravity's Remote Control take turns on: the bot and the
+        console are two processes, and a second start restarts its daemon."""
+        return self.state_directory / "agy-remote-control.lock"
+
+    @property
     def key_lock_directory(self) -> Path:
         """Where the per-session keystroke locks live (BL-056, DEC-099).
 

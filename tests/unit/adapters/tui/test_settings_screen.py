@@ -1123,6 +1123,7 @@ def _wire(backend, name: str, port: object):
     if name == "claude_remote_control_default":
         return replace(backend, remote_control_defaults=declared_remote_defaults(claude=port))
     if name == "host_remote_control":
+        port.spec = CODEX_HOST
         return replace(backend, host_remote_controls=codex_host(port))
     if name == "permission_presets":
         port = _presets(port)

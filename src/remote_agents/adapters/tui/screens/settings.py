@@ -894,19 +894,30 @@ class SettingsScreen(ChoiceScreen):
     def _host_row_line(self, profile_id: ProfileId) -> str:
         """One switch of this computer: its reading, then what the press it offers costs (DEC-169).
 
+        A switch that declares what its readings mean has that drawn between the two, with the
+        name the computer has there. It is the page before a press and its result after one.
+
         The toggle acts on one press, so the warning a confirmation used to carry is drawn
         here, under the row, before the press -- for the one direction the drawn reading
         opens, or for both where it opens both. With no reading yet both are drawn: the press
         re-reads before acting, and whichever way it then goes was warned of.
         """
-        cautions = self.services.backend.host_remote_controls[profile_id].spec.cautions
+        spec = self.services.backend.host_remote_controls[profile_id].spec
+        cautions = spec.cautions
         line = self._host_statuses[profile_id].line()
         reading = self._host_statuses[profile_id].value
         directions = (
-            host_remote_control_directions(reading) if reading is not None else tuple(cautions)
+            host_remote_control_directions(reading, spec)
+            if reading is not None
+            else tuple(cautions)
         )
+        meaning = []
+        if reading is not None and spec.explanations:
+            if reading.server_name:
+                meaning.append(f"This computer's name there: {reading.server_name}")
+            meaning.append(host_explanation(reading, spec))
         return "\n".join(
-            [line]
+            [line, *meaning]
             + [
                 f"{HOST_REMOTE_CONTROL_LABELS[direction]}: {cautions[direction]}"
                 for direction in directions
@@ -946,7 +957,7 @@ class SettingsScreen(ChoiceScreen):
                 self.announce(f"{spec.title} could not be read. Try refreshing Settings.")
                 return
             status = self._host_statuses[profile_id].value
-            directions = host_remote_control_directions(status)
+            directions = host_remote_control_directions(status, spec)
             if not directions:
                 return
             chosen = directions[0]
@@ -957,7 +968,7 @@ class SettingsScreen(ChoiceScreen):
                         f"{host_remote_control_line(status, spec.title)}. {remedy}".strip(),
                         severity="warning",
                     )
-                explanation = host_explanation(spec, status.connection) if status else ""
+                explanation = host_explanation(status, spec) if status else ""
                 picked = await self.tui.ask_for_host_direction(spec, directions, explanation)
                 if picked is None:
                     return

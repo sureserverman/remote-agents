@@ -1,0 +1,236 @@
+"""Antigravity's per-computer Remote Control on both surfaces, in the words its vertical declares.
+
+Turning it on opens this computer to the owner's Google account, so the owner must read what that
+does before the press and what it came to after it (OD-44, DEC-169). Each case drives the declared
+row through a surface's own path, over a program that answers as the real one was measured to.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from dataclasses import dataclass, replace
+from html import unescape
+
+import pytest
+from backends import SessionUseCaseDouble, backend_for
+from fake_telegram import FakeChat
+from surfaces import surface_pairs
+from textual.widgets import OptionList
+
+from remote_agents.adapters.agents.registry import provider_descriptors
+from remote_agents.adapters.telegram.presenters import unpadded
+from remote_agents.adapters.telegram.service import build_private_bot, unmarked
+from remote_agents.adapters.tui.app import RemoteAgentsTui
+from remote_agents.adapters.tui.context import TuiContext
+from remote_agents.adapters.tui.screens.dashboard import host_settings_row
+from remote_agents.application.host_remote_control import HostRemoteControlService
+from remote_agents.application.reconcile import SessionLocks
+from remote_agents.domain.models import ProfileId
+from remote_agents.domain.remote_control import (
+    HostConnection,
+    HostRemoteControlStatus,
+    RemoteControlState,
+)
+
+OWNER, CHAT = 7, 11
+AGY = ProfileId("agy")
+ON, OFF = "Remote Control on", "Remote Control off"
+REASON = "The program gave the reason of this test."
+
+SPEC = next(d.remote_control for d in provider_descriptors() if d.profile_id == AGY)
+
+
+def _reading(name: str) -> HostRemoteControlStatus:
+    connection = {
+        "on": HostConnection.CONNECTED,
+        "off": HostConnection.DISABLED,
+        "unknown": HostConnection.UNREACHABLE,
+    }[name]
+    return HostRemoteControlStatus.observed(
+        connection, server_name=None, reason=REASON if name == "unknown" else None
+    )
+
+
+class Daemon:
+    """Reads `before` until it is asked to change, and `after` from then on. A change takes a
+    moment, as the real one does."""
+
+    def __init__(self, before: str, after: str) -> None:
+        self.now, self.after = before, after
+        self.asked: list[RemoteControlState] = []
+
+    async def status(self) -> HostRemoteControlStatus:
+        return _reading(self.now)
+
+    async def set_state(self, desired: RemoteControlState) -> HostRemoteControlStatus:
+        self.asked.append(desired)
+        await asyncio.sleep(0.1)
+        self.now = self.after
+        return _reading(self.now)
+
+
+class _Store:
+    def __init__(self) -> None:
+        self.claimed: set[str] = set()
+
+    async def claim_idempotency_key(self, key: str) -> bool:
+        fresh = key not in self.claimed
+        self.claimed.add(key)
+        return fresh
+
+
+class _Sessions(SessionUseCaseDouble):
+    async def refresh_readiness(self):
+        return ()
+
+    async def list_sessions(self):
+        return ()
+
+
+def _backend(daemon: Daemon):
+    service = HostRemoteControlService(replace(SPEC, control=daemon), _Store(), SessionLocks())
+    return backend_for(
+        sessions=_Sessions(),  # type: ignore[arg-type]
+        projects=object(),  # type: ignore[arg-type]
+        catalogue=(),
+        refresh_catalogue=lambda: (),
+        host_remote_controls={AGY: service},
+    )
+
+
+@dataclass(frozen=True)
+class Seen:
+    """What the owner read before the press and after it."""
+
+    before: str
+    after: str
+
+
+def _plain(text: str) -> str:
+    return " ".join(unescape(re.sub(r"<[^>]+>", "", text)).split())
+
+
+async def _bot(daemon: Daemon, presses: int) -> Seen:
+    boundary = build_private_bot(OWNER, CHAT, backend=_backend(daemon))
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    await boundary.remote_command(chat.message_update("/remote"), None)
+    anchor = chat.content_messages[0].message_id
+
+    def page() -> str:
+        rows = chat.messages[anchor].reply_markup.inline_keyboard
+        labels = " ".join(f"[{unmarked(unpadded(b.text))}]" for row in rows for b in row)
+        return f"{_plain(chat.messages[anchor].text)} {labels}"
+
+    before = page()
+    rows = chat.messages[anchor].reply_markup.inline_keyboard
+    token = next(
+        (b.callback_data for r in rows for b in r if unmarked(unpadded(b.text)) in {ON, OFF}), None
+    )
+    after = before
+    if presses:
+        await asyncio.gather(
+            *(boundary.callback(chat.press(token, on=anchor), None) for _ in range(presses))
+        )
+        after = page()
+    return Seen(before, after)
+
+
+async def _console(daemon: Daemon, presses: int) -> Seen:
+    app = RemoteAgentsTui(
+        TuiContext(backend=_backend(daemon), profiles=(), attach_argv=lambda _: ())
+    )
+    async with app.run_test(size=(120, 60)) as pilot:
+        await pilot.pause()
+        await app.show_settings(at_row=host_settings_row(AGY))
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        screen = app.screen
+
+        def row() -> str:
+            choices = screen.query_one("#choices", OptionList)
+            options = [choices.get_option_at_index(i) for i in range(choices.option_count)]
+            return _plain(next(str(o.prompt) for o in options if SPEC.title in str(o.prompt)))
+
+        before = row()
+        # What Enter on the highlighted row does, as often as the owner pressed it.
+        for _ in range(presses):
+            screen.query_one("#choices", OptionList).action_select()
+        for _ in range(100):
+            await pilot.pause(0.01)
+            if len(daemon.asked) >= min(presses, 1) and not app.busy:
+                break
+        await pilot.pause(0.15 if presses > 1 else 0)
+        return Seen(before, row())
+
+
+SURFACES = surface_pairs(telegram=_bot, tui=_console)
+
+
+def _offers(text: str) -> set[str]:
+    return {label for label in (ON, OFF) if f"{label}:" in text}
+
+
+def _says(text: str, *phrases: str) -> None:
+    for phrase in phrases:
+        assert phrase in text, f"{phrase!r} is not in {text!r}"
+
+
+@pytest.mark.parametrize(("surface", "use"), SURFACES)
+async def test_before_the_press_on_says_a_connected_session_may_stay(surface, use) -> None:
+    seen = await use(Daemon("on", "off"), 0)
+    assert _offers(seen.before) == {OFF}, surface
+    _says(seen.before.split(f"{OFF}:")[1], "started connected may stay reachable")
+
+
+@pytest.mark.parametrize(("surface", "use"), SURFACES)
+@pytest.mark.parametrize("reading", ["off", "unknown"])
+async def test_before_the_press_turning_on_says_what_it_does(surface, use, reading) -> None:
+    seen = await use(Daemon(reading, "on"), 0)
+    assert _offers(seen.before) == {ON}, surface
+    warned = seen.before.split(f"{ON}:")[1]
+    _says(warned, "Google account", "resume conversations that were cut off", "run commands")
+    _says(warned, "use quota", "stays on after a restart")
+    if reading == "unknown":
+        _says(seen.before, REASON)
+
+
+@pytest.mark.parametrize(("surface", "use"), SURFACES)
+async def test_after_the_press_on_says_what_can_reach_this_computer(surface, use) -> None:
+    daemon = Daemon("off", "on")
+    seen = await use(daemon, 1)
+    assert daemon.asked == [RemoteControlState.ACTIVE], surface
+    told = seen.after.split(f"{OFF}:")[0]
+    _says(told, SPEC.title, " on ", "Google account", "until you turn this off")
+    _says(told, "a restart does not end it", "cut off may go on", "use quota")
+    _says(told, "not shown or managed here")
+
+
+@pytest.mark.parametrize(("surface", "use"), SURFACES)
+async def test_after_the_press_off_says_that_sessions_go_on(surface, use) -> None:
+    daemon = Daemon("on", "off")
+    seen = await use(daemon, 1)
+    assert daemon.asked == [RemoteControlState.INACTIVE], surface
+    told = seen.after.split(f"{ON}:")[0]
+    _says(told, SPEC.title, " off ", "sessions running here go on")
+    assert "no phone can reach" not in told and "cannot be reached" not in told
+
+
+@pytest.mark.parametrize(("surface", "use"), SURFACES)
+@pytest.mark.parametrize("before", ["off", "on"])
+async def test_after_the_press_unknown_gives_the_reason_and_no_direction(
+    surface, use, before
+) -> None:
+    seen = await use(Daemon(before, "unknown"), 1)
+    told = seen.after.split(f"{ON}:")[0]
+    _says(told, REASON, "unknown")
+    assert not re.search(r"\b(is|now) (on|off)\b|· (on|off)\b|unreachable", told), (surface, told)
+    assert _offers(seen.after) == {ON}
+
+
+@pytest.mark.parametrize(("surface", "use"), SURFACES)
+@pytest.mark.parametrize("before", ["on", "off", "unknown"])
+async def test_a_repeat_of_the_press_is_dropped(surface, use, before) -> None:
+    daemon = Daemon(before, "off" if before == "on" else "on")
+    await use(daemon, 2)
+    assert len(daemon.asked) == 1, (surface, daemon.asked)

@@ -316,9 +316,9 @@ class _HostLauncher(SessionUseCaseDouble):
 async def _tui_host_offer(status) -> tuple[frozenset[str], bool]:
     """What the terminal offers for this reading, observed by driving the real flow.
 
-    **Deliberately not `screen.host_directions_offered(status)`.** That accessor returns the
-    policy, so a surface that consulted it and then declined to act would still report the
-    full set -- which is exactly what happened: an early `return` after the call passed every
+    **Deliberately not a question to the screen.** An accessor that returned the policy stood
+    here once, and a surface that consulted it and then declined to act still reported the
+    full set: an early `return` after the call passed every
     assertion in this file while the terminal offered nothing. A parity test that asks a
     surface what it would do, rather than watching what it does, cannot see the divergence it
     exists to catch.
@@ -436,7 +436,7 @@ async def test_both_surfaces_offer_exactly_the_host_policy_s_directions(
     """
     status = HostRemoteControlStatus.observed(connection, server_name=None)
     expected = frozenset(
-        _HOST_LABELS[direction] for direction in host_remote_control_directions(status)
+        _HOST_LABELS[direction] for direction in host_remote_control_directions(status, CODEX_HOST)
     )
     offered, _ = await offer(status)
     assert offered == expected, f"{surface_name} disagrees with the policy on {connection}"

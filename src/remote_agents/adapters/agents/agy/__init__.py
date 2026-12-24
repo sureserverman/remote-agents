@@ -10,6 +10,7 @@ from remote_agents.adapters.agents.agy.context import divider_context
 from remote_agents.adapters.agents.agy.conversations import AgyConversationCatalogue
 from remote_agents.adapters.agents.agy.hooks import ACTION_REQUIRED_TITLE, HOOK_LICENCE
 from remote_agents.adapters.agents.agy.limits_source import LIMITS_SOURCE, AgyLimitsSource
+from remote_agents.adapters.agents.agy.remote_control import host_remote_control
 from remote_agents.adapters.agents.agy.screens import (
     AGY_COMPOSER,
     AGY_INTERRUPT,
@@ -33,7 +34,10 @@ _RESERVED_KEYS = frozenset({"F2", "F4", "F5", "F6", "F7"})
 
 
 def descriptor(
-    *, limits_switch: Callable[[], str] | None = None, home: Path | None = None
+    *,
+    limits_switch: Callable[[], str] | None = None,
+    home: Path | None = None,
+    remote_control_lock: Path | None = None,
 ) -> ProviderDescriptor:
     """This provider's declared capability set (ARCH-04).
 
@@ -72,6 +76,7 @@ def descriptor(
         sessions=sessions,
         usage=AgyLimitsSource(limits_switch, AgyUsageReader(home=home)),
         limits_source=LIMITS_SOURCE,
+        remote_control=host_remote_control(home=home, lock=remote_control_lock),
         reserved_keys=_RESERVED_KEYS,
         turn_interrupt=AGY_INTERRUPT,
         ask_answers=lambda context: AgyAskAnswers(

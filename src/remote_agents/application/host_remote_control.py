@@ -91,18 +91,16 @@ _DIRECTIONS: dict[HostConnection, tuple[RemoteControlState, ...]] = {
     HostConnection.DISABLED: (RemoteControlState.ACTIVE,),
     HostConnection.DAEMON_ABSENT: (RemoteControlState.ACTIVE,),
     HostConnection.ERRORED: (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE),
-    # Both, for the same reason ERRORED offers both and a different one besides: a boundary
-    # that would not answer is frequently transient, and the owner pressing a direction is
-    # how they find out whether it still will not. What must NOT happen is the surface
-    # naming this "errored" -- see the member's own docstring.
-    HostConnection.UNREACHABLE: (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE),
 }
+"""UNREACHABLE is not here: what it offers is the vertical's to say (`unknown_offers`). The default
+is both, for the reason ERRORED offers both and another besides: a boundary that would not answer is
+often transient, and a press is how the owner finds out whether it still will not."""
 
 _LOG = logging.getLogger(__name__)
 
 
 def host_remote_control_directions(
-    status: HostRemoteControlStatus | None,
+    status: HostRemoteControlStatus | None, spec: HostRemoteControlSpec
 ) -> tuple[RemoteControlState, ...]:
     """Which directions a surface should offer for this host's Remote Control.
 
@@ -113,7 +111,20 @@ def host_remote_control_directions(
     """
     if status is None:
         return ()
+    if status.connection is HostConnection.UNREACHABLE:
+        return spec.unknown_offers
     return _DIRECTIONS[status.connection]
+
+
+def host_remote_control_explanation(
+    status: HostRemoteControlStatus,
+    spec: HostRemoteControlSpec,
+    otherwise: Mapping[HostConnection, str],
+) -> str:
+    """What a reading means: its own reason, else the declared words, else the surface's."""
+    if status.reason:
+        return status.reason
+    return spec.explanations.get(status.connection, otherwise.get(status.connection, ""))
 
 
 def pair_available(status: HostRemoteControlStatus | None, spec: HostRemoteControlSpec) -> bool:

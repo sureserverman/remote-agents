@@ -53,6 +53,7 @@ from remote_agents.domain.remote_control import (
     PairingCode,
     RemoteControlState,
 )
+from remote_agents.ports.host_remote_control import HostRemoteControlSpec
 from remote_agents.ports.provider_errors import ProviderUnavailable
 
 #: `--session` is the form that was measured. It enables a unit of the user's own systemd, which
@@ -258,3 +259,50 @@ def _name(output: bytes) -> str | None:
             plain = name.isprintable() and not {"/", "@"} & set(name)
             return name if ends and plain and 0 < len(name) <= _LONGEST_NAME else None
     return None
+
+
+def host_remote_control(
+    *, home: Path | None = None, lock: Path | None = None
+) -> HostRemoteControlSpec:
+    """Antigravity's switch for this computer, in the words both surfaces draw (DEC-167).
+
+    The owner asked for the three warnings, before the press and in its result: old work can go on,
+    it uses quota, and a restart does not end it (OD-44). "Off" does not say that this computer
+    cannot be reached, because a session that was started connected has a connection of its own.
+    """
+    return HostRemoteControlSpec(
+        control=AgyRemoteControl(home=home, lock=lock),
+        title="Antigravity Remote Control",
+        summary="Antigravity opens this whole computer to your Google account.",
+        cautions=MappingProxyType(
+            {
+                RemoteControlState.ACTIVE: (
+                    "Turning it on lets whoever is signed in to your Google account open any "
+                    "folder on this computer and start Antigravity in it. It can also resume "
+                    "conversations that were cut off, which may run commands and use quota. It "
+                    "stays on after a restart, until you turn it off."
+                ),
+                RemoteControlState.INACTIVE: (
+                    "Turning it off ends the work that was started from Antigravity's app or "
+                    "website. Antigravity sessions running here go on, and one that was started "
+                    "connected may stay reachable."
+                ),
+            }
+        ),
+        explanations=MappingProxyType(
+            {
+                HostConnection.CONNECTED: (
+                    "Whoever is signed in to your Google account can reach this computer from "
+                    "Antigravity's app or website until you turn this off; a restart does not end "
+                    "it. Old conversations that were cut off may go on by themselves and use "
+                    "quota. Conversations started there are not shown or managed here."
+                ),
+                HostConnection.DISABLED: (
+                    "Antigravity's own connection for this computer is off. Antigravity sessions "
+                    "running here go on, and one that was started connected may stay reachable."
+                ),
+                HostConnection.UNREACHABLE: "Nothing could be read, so it may be on.",
+            }
+        ),
+        unknown_offers=(RemoteControlState.ACTIVE,),
+    )

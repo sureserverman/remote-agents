@@ -609,6 +609,7 @@ def compose_backend(
         opencode_home=paths.home,
         pi_home=paths.home,
         agy_home=paths.home,
+        agy_remote_control_lock=paths.agy_remote_control_lock_path,
     )
     # Which folder each session works in (BL-116), asked by the pane, the usage reader and the
     # histories alike, over the one set of worktree rows this process was handed.

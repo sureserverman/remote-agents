@@ -9,12 +9,15 @@ two tables that happen to agree (DEC-007).
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from backends import CODEX_HOST
 
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_LABELS,
     host_remote_control_directions,
+    host_remote_control_explanation,
     pair_available,
 )
 from remote_agents.application.session_actions import REMOTE_CONTROL_LABELS
@@ -62,7 +65,7 @@ def test_the_policy_covers_every_connection_the_domain_can_report() -> None:
 def test_each_reading_offers_the_direction_that_is_worth_offering(
     connection: HostConnection,
 ) -> None:
-    assert host_remote_control_directions(status(connection)) == DIRECTIONS[connection]
+    assert host_remote_control_directions(status(connection), CODEX_HOST) == DIRECTIONS[connection]
 
 
 def test_an_errored_reading_offers_both_rather_than_guessing() -> None:
@@ -71,7 +74,30 @@ def test_an_errored_reading_offers_both_rather_than_guessing() -> None:
     Offering one direction on a guess is the failure the pane policy exists to avoid; a
     daemon that says "enabled, but the connection is errored" is exactly that case.
     """
-    assert host_remote_control_directions(status(HostConnection.ERRORED)) == (ACTIVE, INACTIVE)
+    assert host_remote_control_directions(status(HostConnection.ERRORED), CODEX_HOST) == (
+        ACTIVE,
+        INACTIVE,
+    )
+
+
+def test_a_switch_may_offer_only_on_while_nothing_can_be_read() -> None:
+    spec = replace(CODEX_HOST, unknown_offers=(ACTIVE,))
+    offered = {c: host_remote_control_directions(status(c), spec) for c in HostConnection}
+    assert offered == DIRECTIONS | {HostConnection.UNREACHABLE: (ACTIVE,)}
+
+
+def test_a_reading_is_explained_by_its_reason_then_the_vertical_then_the_surface() -> None:
+    otherwise = {HostConnection.CONNECTED: "surface", HostConnection.DISABLED: "surface"}
+    spec = replace(CODEX_HOST, explanations={HostConnection.CONNECTED: "vertical"})
+
+    def told(connection: HostConnection, reason: str | None = None) -> str:
+        reading = HostRemoteControlStatus.observed(connection, server_name=None, reason=reason)
+        return host_remote_control_explanation(reading, spec, otherwise)
+
+    assert told(HostConnection.CONNECTED, "reason") == "reason"
+    assert told(HostConnection.CONNECTED) == "vertical"
+    assert told(HostConnection.DISABLED) == "surface"
+    assert told(HostConnection.ERRORED) == ""
 
 
 def test_a_host_with_no_capability_offers_nothing() -> None:
@@ -80,7 +106,7 @@ def test_a_host_with_no_capability_offers_nothing() -> None:
     Returning `()` rather than raising lets a surface render the answer without first asking
     a second question it could disagree with -- the shape `remote_control_directions` uses.
     """
-    assert host_remote_control_directions(None) == ()
+    assert host_remote_control_directions(None, CODEX_HOST) == ()
 
 
 @pytest.mark.parametrize("connection", sorted(HostConnection))

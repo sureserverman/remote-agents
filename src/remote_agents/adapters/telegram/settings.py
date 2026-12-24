@@ -31,6 +31,7 @@ from remote_agents.application.host_remote_control import (
     PairingAction,
     first_profile,
     host_remote_control_directions,
+    host_remote_control_explanation,
     opencode_pairing_action_label,
     opencode_pairing_line,
     opencode_pairing_offer_text,
@@ -442,7 +443,7 @@ class SettingsScreens(ScreenActions):
         out whether it still will not take.
         """
         spec = self.backend.host_remote_controls[profile_id].spec
-        directions = host_remote_control_directions(status)
+        directions = host_remote_control_directions(status, spec)
         # One press acts (DEC-169, OD-19): each direction button is the change itself, a
         # one-shot token, and what it costs is said here, above it, before the press.
         buttons = tuple(
@@ -470,9 +471,7 @@ class SettingsScreens(ScreenActions):
                     self._callback("host.remote.pair", str(profile_id), mutation=True),
                 ),
             )
-        explanation = spec.explanations.get(
-            status.connection, _HOST_CONNECTION_EXPLANATIONS[status.connection]
-        )
+        explanation = host_remote_control_explanation(status, spec, _HOST_CONNECTION_EXPLANATIONS)
         return self._message(
             f"<b>{escape(spec.title)}</b>\n"
             f"<code>{self._host_reading(status)}</code>\n"

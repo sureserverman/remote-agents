@@ -384,6 +384,7 @@ def provider_descriptors(
     opencode_home: Path | None = None,
     pi_home: Path | None = None,
     agy_home: Path | None = None,
+    agy_remote_control_lock: Path | None = None,
 ) -> tuple[ProviderDescriptor, ...]:
     """One descriptor per provider, in stable UI order, each built by its own vertical.
 
@@ -418,7 +419,11 @@ def provider_descriptors(
         ),
         cursor.descriptor(limits_switch=switch(cursor.LIMITS_SOURCE), home=cursor_home),
         pi.descriptor(home=pi_home),
-        agy.descriptor(limits_switch=switch(agy.LIMITS_SOURCE), home=agy_home),
+        agy.descriptor(
+            limits_switch=switch(agy.LIMITS_SOURCE),
+            home=agy_home,
+            remote_control_lock=agy_remote_control_lock,
+        ),
     )
 
 

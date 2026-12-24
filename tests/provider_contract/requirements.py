@@ -241,7 +241,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "sessions": (SUPPORTED, "its own list of conversations, read from a copy; 1.6.3"),
         "usage": (SUPPORTED, "its own `usage --json`, behind the owner's switch; 1.6.4"),
         "hooks": (SUPPORTED, "one named entry in its hooks.json; 1.6.3, 2026-12-24"),
-        "remote_control": (UNSUPPORTED, "built by the next sub-plan"),
+        "remote_control": (SUPPORTED, "its own daemon, by three fixed commands; 1.6.4, 2026-12-24"),
         "activity": (SUPPORTED, "its own turn events; 1.6.3, 2026-12-24"),
         "trust_dialog": (SUPPORTED, "asks about project trust, two rows; 1.6.3, 2026-12-23"),
         "composer": (SUPPORTED, "idle/busy/dialog patterns measured on 1.6.3, 2026-12-23"),

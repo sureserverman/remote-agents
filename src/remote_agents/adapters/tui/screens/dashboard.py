@@ -63,7 +63,7 @@ from remote_agents.adapters.tui.screens.sessions import session_ages, sessions_t
 from remote_agents.adapters.tui.theme import status_bar_palette
 from remote_agents.application.host_remote_control import (
     first_profile,
-    host_remote_control_directions,
+    host_remote_control_explanation,
     pair_available,
     pairing_profile,
 )
@@ -84,7 +84,6 @@ from remote_agents.domain.remote_control import (
     HostConnection,
     HostRemoteControlStatus,
     RemoteControlDefault,
-    RemoteControlState,
 )
 from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence
 from remote_agents.ports.console import RemoteControlMark, RemoteControlTone, StatusBarPalette
@@ -278,13 +277,21 @@ def host_remote_control_line(status: HostRemoteControlStatus | None, title: str)
     driving a Textual app to reach each one -- the same reason `remote_control_entries` is a
     function beside the screen that calls it rather than a method on it.
     """
-    word = _HOST_UNAVAILABLE if status is None else _HOST_CONNECTION_WORDS[status.connection]
+    word = _HOST_UNAVAILABLE if status is None else _host_word(status)
     return f"{title} · {word}"
 
 
-def host_explanation(spec: HostRemoteControlSpec, connection: HostConnection) -> str:
-    """What a reading means, in the switch's own words where it declares them."""
-    return spec.explanations.get(connection, _HOST_CONNECTION_EXPLANATIONS.get(connection, ""))
+def _host_word(status: HostRemoteControlStatus) -> str:
+    """The word for a reading. One with a reason of its own is *unknown*: "unreachable" there would
+    be read as a computer that nobody can reach."""
+    if status.reason:
+        return "unknown"
+    return _HOST_CONNECTION_WORDS[status.connection]
+
+
+def host_explanation(status: HostRemoteControlStatus, spec: HostRemoteControlSpec) -> str:
+    """What a reading means, for the screens that have room for it."""
+    return host_remote_control_explanation(status, spec, _HOST_CONNECTION_EXPLANATIONS)
 
 
 #: How the console bar marks each host reading (R6). Only a live link is `on` and only an
@@ -310,7 +317,7 @@ def _host_mark(profile_id: ProfileId, host: HostRemoteControlStatus | None) -> R
         return RemoteControlMark(str(profile_id), _HOST_UNAVAILABLE, RemoteControlTone.UNKNOWN)
     return RemoteControlMark(
         str(profile_id),
-        _HOST_CONNECTION_WORDS[host.connection],
+        _host_word(host),
         _HOST_CONNECTION_TONES.get(host.connection, RemoteControlTone.UNKNOWN),
     )
 
@@ -1545,18 +1552,6 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
                 )
                 return
         await self.tui.pair_host_remote_control(profile_id, self)
-
-    def host_directions_offered(
-        self, status: HostRemoteControlStatus | None
-    ) -> tuple[RemoteControlState, ...]:
-        """Which directions this screen will act on for `status`.
-
-        The policy's answer, returned rather than re-derived, and consulted by the real key
-        path below so the two cannot disagree. It exists as a method because the terminal's
-        directions live in what the key is willing to do rather than in a keyboard a parity
-        test could scrape -- the bot has buttons to read; this is its equal.
-        """
-        return host_remote_control_directions(status)
 
     def host_pair_offered(self, status: HostRemoteControlStatus | None) -> bool:
         """Whether this screen will mint a code for `status`. Same reason as above."""
