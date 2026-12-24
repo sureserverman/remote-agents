@@ -68,8 +68,9 @@ alone: `⎿  Interrupted · What should Antigravity CLI do instead?` directly ab
 (`docs/acceptance-agy-screens.md` § Interrupt).
 
 **What follows from that.** The service goes on taking the cancelled turn for a running one until the
-session's next turn, or until you press Interrupt, send a message from the bot or the terminal, or stop
-the session. After a **Deny** from the bot the service looks at the pane and ends the turn itself.
+session's next turn, or until you press Interrupt, send a message from the bot or from `remote-agents`'
+own terminal screen (not typed into Antigravity's pane), or stop the session. After a **Deny** from
+the bot the service looks at the pane and ends the turn itself.
 
 **A new conversation takes the session over at its first message**, whether or not the turn before it was
 told as ended. No payload tells it from another `agy` that the turn started, but the process does

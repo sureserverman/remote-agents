@@ -45,16 +45,16 @@ required before these become canonical.
     command. So there are no buttons with a second command in the same step, or once a helper agent
     or another `agy` ran a command, whatever it was, until a turn ends by itself with nothing left
     running, or the session ends. A turn that is refused or interrupted does not count, and after a
-    helper Antigravity can say that something still runs when nothing does, so it can last for several
-    turns. Nor are there while another `agy` that began between two turns holds the session. If that
-    one was killed, press Interrupt or send a message from the bot: the buttons come back after the
-    next turn that ends by itself. Nor are there without a note, on a
-    card that cuts the command, for a command that itself holds a tab or another sign that a screen
-    does not show as it is, or after 32 calls in one step or 128 of the others: older ones
-    are not kept. The notice then says "Cannot be shown whole here". If a helper agent or another `agy`
-    runs a command while a card with buttons waits, the request stays, and a press sends nothing. This
-    rests on the hook having noted the call that asks: if it could not, and the one command noted wraps
-    to the same rows, that other one would be shown.
+    helper Antigravity can say that something still runs when nothing does, so it can last for
+    several turns. Nor are there while another `agy` that began between two turns holds the session.
+    If that one was killed, answer in the pane; then send a message from the bot, or press Interrupt
+    while a turn runs: the buttons come back after the next turn that ends by itself. Nor are there
+    without a note, on a card that cuts the command, for a command that itself holds a tab or
+    another sign that a screen does not show as it is, or after 32 calls in one step or 128 of the
+    others: older ones are not kept. The notice then says "Cannot be shown whole here". If a helper
+    agent or another `agy` runs a command while a card with buttons waits, the request stays, and a
+    press sends nothing. This rests on the hook having noted the call that asks: if it could not,
+    and the one command noted wraps to the same rows, that other one would be shown.
   - Answering puts none of the request's words in the journal or the store. The report of the ask does
     keep one shortened line of the command, for the notice and the feed, as before (DEC-098, DEC-162).
 - **See also:** DEC-192; WF-OC-001 for OpenCode's forms and `Always allow`; the runbook's "Answering a

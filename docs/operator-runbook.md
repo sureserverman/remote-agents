@@ -952,19 +952,22 @@ OpenCode, Grok and Antigravity have it. Pi asks for no permission (DEC-193). Wha
   newest question of the session: if a helper agent asks meanwhile, answer the older one in the pane.
 - **Codex:** a session on its daemon. One started with its own permission flag has no buttons.
 - **Grok:** its hooks, and a card that is whole on the screen.
-- **Antigravity:** its hooks, and a command card that is whole on the screen. The command you read is
-  the one its hook noted, and the card must show that very command. Antigravity cuts a long command
-  on its card, after some 450 characters at 80 columns: such a one has no buttons. Nor has a card
-  on which you pressed `Tab` to add your own words, or a command that holds a tab or another sign
-  that a screen does not show as it is. The card does not say which command it asks for, so there
-  must be only one: when Antigravity asks for two commands in one step, or once a helper agent or
-  another `agy` ran a command, you answer in the pane. That lasts until a turn ends by itself with
-  nothing left running: one that you refuse or interrupt does not count, so it can be several turns.
-  There are no buttons either while another `agy` that began between two turns holds the session. If
-  that one was killed, press Interrupt or send a message from the bot: the buttons come back after the
-  next turn that ends by itself. Nor are there after 32 calls in one step, or 128 by helper agents and
-  other `agy`s. If the session runs one `agy` after another in the background, a press may say that the
-  request is no longer waiting while its card still stands: nothing was sent, so answer in the pane.
+- **Antigravity:** its hooks, and a command card that is whole on the screen. The command you read
+  is the one its hook noted, and the card must show that very command. Antigravity cuts a long
+  command on its card, after some 450 characters at 80 columns: such a one has no buttons. Nor has a
+  card on which you pressed `Tab` to add your own words, or a command that holds a tab or another
+  sign that a screen does not show as it is. The card does not say which command it asks for, so
+  there must be only one: when Antigravity asks for two commands in one step, or once a helper agent
+  or another `agy` ran a command, you answer in the pane. That lasts until a turn ends by itself
+  with nothing left running. One that you refuse or interrupt does not count. After a helper agent,
+  Antigravity can say that something still runs when nothing does, and then that turn does not count
+  either. So it can be several turns. There are no buttons either while another `agy` that began
+  between two turns holds the session. If that one was killed, answer in the pane; then send a
+  message from the bot, or press Interrupt while a turn runs: the buttons come back after the next
+  turn that ends by itself. Nor are there after 32 calls in one step, or 128 by helper agents and
+  other `agy`s. If the session runs one `agy` after another in the background, a press may say that
+  the request is no longer waiting while its card still stands: nothing was sent, so answer in the
+  pane.
 - **OpenCode:** its server, as before.
 
 > **Upgrading to 0.93.0: re-run `remote-agents install-agent-hooks --provider claude`.** With the
