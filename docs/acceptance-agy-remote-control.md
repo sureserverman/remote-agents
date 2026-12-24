@@ -54,6 +54,10 @@ state already `active` each time, so "starting" was not seen, and neither was a 
 - **A second start restarts a running daemon** (the journal shows it stopped and started again). It took
   1.3 s, exited 0 and printed the same three lines.
 
+**Through our own switch** (`tests/live/test_agy_remote_control.py`, 2026-12-24): on made the daemon's unit
+active, a second on kept the same process, and off made it inactive. A session opened before took typing
+after each. The weekly limit read 75.71 percent left before and after, with nothing unfinished to resume.
+
 ## Stop
 
 `agy remote-control stop` took 1.0 s, exited 0, and `status` read inactive. A second one took 0.7 s and
