@@ -7,6 +7,8 @@ Measured on 1.6.3 at 100 and 50 columns, and a few screens narrower or shorter
 
 from __future__ import annotations
 
+import re
+
 from remote_agents.ports.provider_descriptor import ComposerScreen, DraftPaging, TrustDialog
 from remote_agents.ports.turn_interrupt import InterruptKey
 
@@ -34,6 +36,20 @@ _COMMANDS = r"(?:[^\n]*\n){1,8}  ↑/↓ Navigate · enter Select · tab[^\n]*\n
 _UNDER = rf"\n(?:{_BACKGROUND}|{_COMMANDS})?[^\n]*\Z"
 _MARK_AND_DRAFT = r"[^\n]*(?:\n  [^\n]*)*"
 
+#: What the empty box holds in the modes that Shift+Tab cycles through (1.6.4), cut in a narrow
+#: pane.
+_HINTS = (
+    "Accept-edits mode: file edits auto-approved (shift+tab to cycle)",
+    "Plan mode: research & plan only (shift+tab to cycle)",
+)
+
+
+def _hint(whole: str) -> str:
+    named = whole.index(":") + 1
+    cut = "|".join(re.escape(whole[:end]) for end in range(named, len(whole)))
+    return rf"{re.escape(whole)}|(?:{cut})\.\.\."
+
+
 #: The box at the bottom of the pane, whatever is in it, with the figure of its context mark.
 #: Read with the spaces at the end of each row gone, so an empty row of a draft has none.
 MARKED_BOX = rf"^{_RULE}\n[>!][^\n]*(?:\n(?:  [^\n]*)?)*\n─+ ctx (?P<percent>\d+)% ─+{_UNDER}"
@@ -41,6 +57,7 @@ MARKED_BOX = rf"^{_RULE}\n[>!][^\n]*(?:\n(?:  [^\n]*)?)*\n─+ ctx (?P<percent>\
 AGY_COMPOSER = ComposerScreen(
     # `!` in place of `>` is shell mode. It is left in the draft, so an empty one is not idle.
     composer=(rf"^{_RULE}\n(?:>|(?=!))(?P<draft>{_MARK_AND_DRAFT})\n{_LOWER}{_UNDER}"),
+    placeholders=tuple(_hint(whole) for whole in _HINTS),
     shell=rf"^{_RULE}\n!{_MARK_AND_DRAFT}\n{_LOWER}{_UNDER}",
     busy=(
         # The words beside the spinner are the model's own. A tip, queued messages and a news band

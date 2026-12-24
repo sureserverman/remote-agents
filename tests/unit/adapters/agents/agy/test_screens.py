@@ -80,6 +80,30 @@ def test_a_page_under_an_empty_box_is_never_an_idle_prompt(name: str) -> None:
     assert classify("\n".join(rows), AGY) is PaneState.UNKNOWN
 
 
+@pytest.mark.parametrize("mode", ["accept_edits", "plan"])
+@pytest.mark.parametrize("width", ["", "_50"])
+def test_the_hint_of_a_mode_is_no_draft(mode: str, width: str) -> None:
+    """Shift+Tab in the pane: the empty box then holds a sentence of Antigravity's own."""
+    capture = screen(f"idle_{mode}{width}")
+    assert " mode: " in capture
+
+    assert composer_draft(capture, AGY) == ""
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "Plan mode: research & plan only (shift+tab to cycle), then stop",
+        "Plan mode: do this...",
+        "Plan...",
+        "Accept-edits mode",
+    ],
+)
+def test_a_draft_that_begins_like_a_hint_is_a_draft(typed: str) -> None:
+    hint = "Plan mode: research & plan only (shift+tab to cycle)"
+    assert composer_draft(screen("idle_plan").replace(hint, typed), AGY) == typed
+
+
 def test_a_card_without_its_row_of_keys_reads_unknown() -> None:
     rows = [row for row in screen("command_card").splitlines() if "↑/↓ Navigate" not in row]
     assert classify("\n".join(rows), AGY) is PaneState.UNKNOWN

@@ -33,6 +33,13 @@ without the argument, and neither with it. The mode was read off the last row, a
 permission off Antigravity's own log: `CLI settings initialized: … toolPermission=request-review`.
 `--settings` is for the session only and is never saved.
 
+**The last `--settings` replaces the ones before it** (1.6.4, 2026-12-24). Our launch has one of its own,
+which asks for the context mark. With the argument above behind it the mark was gone, and the box is known
+by its mark, so the pane took no message. The argument that is sent holds all three keys:
+`--settings '{"usageIndicators":["context"],"agentMode":"","toolPermission":"request-review"}'`. With it
+the mark was drawn, the box read idle, and the log said `toolPermission=request-review`. Full access has no
+`--settings`, and kept the mark.
+
 `--mode default` is **not** an argument. It prints
 `warning: unrecognized --mode value "default" (valid: accept-edits, auto, plan)` and goes on.
 

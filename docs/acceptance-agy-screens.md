@@ -51,6 +51,12 @@ context mark. The last row says `? for shortcuts` on the left and names the mode
   (`background_running.txt`, `background_running_50.txt`).
 - The rules stay when a turn ends, and `? for shortcuts` comes back.
 
+**In accept-edits and plan mode the empty box holds a grey sentence** (1.6.4, 2026-12-24,
+`idle_accept_edits.txt`, `idle_plan.txt`): `Accept-edits mode: file edits auto-approved (shift+tab to cycle)`
+and `Plan mode: research & plan only (shift+tab to cycle)`. A narrow pane cuts it and ends it in `...`.
+It is known by its words, so the same whole sentence typed by the owner is taken for it. `Shift+Tab` went
+from request review to accept-edits, then plan, then back.
+
 ## Draft
 
 The draft stands after `> `, and its further rows are indented by two. With a draft in an
