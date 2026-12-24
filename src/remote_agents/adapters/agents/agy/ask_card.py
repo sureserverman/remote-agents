@@ -25,9 +25,9 @@ _ESCAPE = re.compile(r"\x1b\[[0-9;:?]*[A-Za-z]")
 _BOLD = re.compile(r"\s*(?:\x1b\[[0-9;]*m)*\x1b\[(?:\d+;)*1(?:;\d+)*m")
 _RULE = re.compile(r"─{8,}")
 _OVER = "Requesting permission for:"
-#: The card wraps a command six columns before the pane's edge (1.6.4 at 80 columns: 74 were
-#: filled, and 75 were not), and nothing but that width tells a wrapped row from a line of its own.
-MARGIN = 8
+#: The card wraps a command this far before the pane's edge (1.6.4 at 80 columns: 74 were filled,
+#: and 75 were not), and nothing but that width tells a wrapped row from a line of its own.
+MARGIN = 6
 #: The keys of each kind, on one of the two rows above the pane's last. A list has other ones.
 _KEYS = {
     "  ↑/↓ Navigate · tab Amend": ("Command",),

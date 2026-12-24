@@ -35,10 +35,13 @@ from remote_agents.ports.hook_review import HookState
 
 _LARGEST = 1024 * 1024
 #: A piece of a shell word: quoted, escaped or plain.
-_PIECE = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|()'"\\]""", re.DOTALL)
-#: A `#` opens a comment where a word could begin; inside one it is only a letter of it.
+_PIECE = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|<>()'"\\]""", re.DOTALL)
+#: A `#` opens a comment where a word could begin; inside one it is only a letter of it. What a
+#: redirect points at is no word of the command.
 _PARTS = re.compile(
-    rf"#[^\n]*|(?P<word>(?:{_PIECE.pattern})+)|(?P<end>[;&|()\n])|(?P<open>['\"\\])", re.DOTALL
+    rf"#[^\n]*|\d*[<>]+[&|]?[ \t]*(?:{_PIECE.pattern})*"
+    rf"|(?P<word>(?:{_PIECE.pattern})+)|(?P<end>[;&|()\n])|(?P<open>['\"\\])",
+    re.DOTALL,
 )
 _SHELLS = frozenset({"sh", "bash", "dash", "zsh", "ksh"})
 _MODULE = {"-mremote_agents": ("-m", "remote_agents")}

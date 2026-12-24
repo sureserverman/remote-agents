@@ -261,11 +261,24 @@ async def test_an_unverified_pane_is_neither_read_nor_typed_into(tmp_path) -> No
     assert grok.pane.keys == []
 
 
-@pytest.mark.parametrize("shown", UNREAD.values(), ids=UNREAD)
-async def test_an_ask_that_cannot_be_read_is_not_called_gone(tmp_path, shown) -> None:
-    grok = _Grok(tmp_path, shown)
+@pytest.mark.parametrize("name", [name for name in UNREAD if name != "a file edit"])
+async def test_an_ask_that_cannot_be_read_is_not_called_gone(tmp_path, name) -> None:
+    grok = _Grok(tmp_path, UNREAD[name])
     with pytest.raises(AskUnreadable):
         await grok.ask()
+
+
+async def test_a_file_edit_that_replaced_the_card_is_no_ask_of_this_kind(tmp_path) -> None:
+    """Read, and not for the bot to answer: the command's card is over."""
+    edit = UNREAD["a file edit"]
+    assert await _Grok(tmp_path, edit).ask() is None
+    # A command names its own card, and is told by the rows it stands in.
+    card = _screen("permission_card_command_100")
+    titled = card.replace("›  Copy a file", "›  Allow Edit to w.txt?")
+    titled = titled.replace("Yes, proceed", "Yes, go")
+    assert titled.count("Allow Edit") == titled.count("Yes, go") == 1
+    with pytest.raises(AskUnreadable):
+        await _Grok(tmp_path, titled).ask()
 
 
 async def test_a_screen_without_a_card_has_no_ask(tmp_path) -> None:

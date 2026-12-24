@@ -29,20 +29,24 @@ required before these become canonical.
   waits, its request is in a file only the owner can read; it is emptied or removed
   afterwards. Antigravity's hook keeps the commands of the current step in such a file
   until the next step or the end of the turn; after a turn that was stopped, until the next one or the
-  end of the session. The report of the ask waits in another until the service reads it, about half a minute
+  end of the session. The commands of a helper agent, or of another `agy` that the session runs, stay
+  there until a turn ends with nothing left running, or the session ends. The report of the ask waits in another until the service reads it, about half a minute
   while it runs.
 - **Invariants:**
   - Allow is for this one time. No notice grants anything lasting.
-  - What cannot be shown whole, or not in its own order, is not answered here.
+  - What cannot be shown whole, or not in its own order, is not answered here. Nor is a command with a
+    space between a backslash and the end of a line: it is not seen, and it makes the next line a
+    command of its own.
   - One press answers one ask, once, on whichever surface came first. Nothing is sent a second time.
   - No text is typed and `Enter` is not pressed. Only Grok and Antigravity get a key, and only onto
     that very card.
   - Antigravity's card wraps a command without a mark. The request shown is the command its hook
     noted in the step that asks, and only while every row of the card is that command. There are no
     buttons without such a note, with two that differ and both fit, beside a call that may be drawn
-    otherwise than it is written, or on a card that cuts the command. This rests on the hook having
-    noted the call: if it could not, and another call of the same step wraps to the same rows, that
-    other one would be shown.
+    otherwise than it is written, or on a card that cuts the command. Nor are there after 32 calls in
+    one step, or 128 of helper agents and other `agy`s in one turn: older ones are not kept. This
+    rests on the hook having noted the call: if it could not, and another noted call wraps to the same
+    rows, that other one would be shown.
   - Answering puts none of the request's words in the journal or the store. The report of the ask does
     keep one shortened line of the command, for the notice and the feed, as before (DEC-098, DEC-162).
 - **See also:** DEC-192; WF-OC-001 for OpenCode's forms and `Always allow`; the runbook's "Answering a

@@ -6,12 +6,13 @@ the card was drawn, and the card says whether it asks for that one:
 
 - **Every row between the card's own is the noted command, line by line.** A row may end where the
   width asks for it; any other end is a line break.
-- **The note is of the step that asks.** Each model call takes the calls before it away
-  (`EventLicence.forgets_asks`), and another agent's calls are not looked at. Two different commands
-  that both fit, one that may be drawn otherwise than it is written, or more calls than are kept,
-  leave the card to the pane: the note that fits could then be of another call. It still rests on
-  the hook having noted the call that asks. If that one is missing, a second call of the very same
-  step that wraps to the same rows would be shown for it.
+- **The note is of the step that asks.** Each model call takes the conversation's calls before it
+  away (`EventLicence.forgets_asks`). Which conversation is the session's own can be wrong for a
+  while (`docs/acceptance-agy-hooks.md`), so another agent's calls are never shown, and count
+  against the one that is. Two different commands that both fit, one that may be drawn otherwise
+  than it is written, or more calls than are kept, leave the card to the pane: the note that fits
+  could then be of another call. It still rests on the hook having noted the call that asks. If
+  that one is missing, another call that wraps to the same rows would be shown for it.
 - **The digit is the one beside the answer**, and only beside `Yes, run command` and `No, cancel`.
   The two between them are lasting rules, and one of those is written into the owner's settings.
 - **The key goes onto the card the owner was shown**: read again under the key lock (DEC-177).
@@ -44,7 +45,7 @@ from remote_agents.adapters.agents.agy.screens import MARKED_BOX
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
 from remote_agents.ports.ask_answer import AskDelivery, AskPane, AskUnreadable
-from remote_agents.ports.ask_notes import CALLS_KEPT, AskNote, AskNotes
+from remote_agents.ports.ask_notes import ASIDE_CALLS_KEPT, CALLS_KEPT, AskNote, AskNotes
 
 _BOX = re.compile(MARKED_BOX, re.MULTILINE)
 _INDENT = "   "
@@ -85,7 +86,9 @@ def runs(card: CommandCard, command: str) -> bool:
             # The card drops the one space it breaks at, and only a word wider than a row is broken
             # inside. After the last part of such a word it always starts a new row.
             inside = rest[0] != " "
-            if not inside:
+            if inside:
+                used += cells(rest[0])
+            else:
                 start += 1
                 used += 1 + cells(rest[1:].split(" ", 1)[0])
             if used <= card.width - MARGIN and (inside or not tail):
@@ -130,12 +133,13 @@ class AgyAskAnswers:
         screen = await self.pane.screen(session_id)
         if screen is None:
             raise AskUnreadable("the pane could not be read")
-        asked = self._asked(session_id, screen)
-        if asked is not None:
-            return asked
-        if card_on(screen) is None and _box(screen):
+        if command_card(screen) is not None:
+            return self._asked(session_id, screen)
+        if still_asks(screen):
+            raise AskUnreadable("a command card that is not whole")
+        if card_on(screen) is not None or _box(screen):
             return None
-        raise AskUnreadable("no command card that is known whole, and no empty box")
+        raise AskUnreadable("no question, and no empty box")
 
     async def answer_permission(
         self,
@@ -154,11 +158,11 @@ class AgyAskAnswers:
 
         def still_asked(now: str) -> bool:
             shown = command_card(now)
-            return (
-                shown is not None
-                and digits(shown.answers) == offered
-                and self._asked(session_id, now) == expected
-            )
+            try:
+                asked = self._asked(session_id, now)
+            except AskUnreadable:
+                return False
+            return shown is not None and digits(shown.answers) == offered and asked == expected
 
         if not await self.pane.press_when(session_id, digit, still_asked):
             return AskDelivery.NOT_SENT
@@ -170,21 +174,27 @@ class AgyAskAnswers:
         return AskDelivery.UNCONFIRMED
 
     def _asked(self, session_id: SessionId, screen: str) -> PendingPermission | None:
-        """The ask on this screen as the owner reads it, or None when it is not known whole."""
+        """The ask on this screen as the owner reads it. None when no answer from outside is for
+        its card; `AskUnreadable` when it fits a noted call and may still be another's."""
         card = command_card(screen)
         if card is None or digits(card.answers) is None:
             return None
         if any(row.endswith(_CUT) for row in card.said):
             return None
         notes = self.notes.latest(str(session_id))
-        # Something else that the session started asks on no card of this kind.
-        own = [note for note in notes if not note.aside]
-        if len(notes) >= CALLS_KEPT or not all(map(_drawn_as_written, own)):
+        fitting = [note for note in notes if note.command is not None and runs(card, note.command)]
+        own = [note for note in fitting if not note.aside]
+        if not own:
             return None
-        fitting = [note for note in own if note.command is not None and runs(card, note.command)]
-        if len({note.command for note in fitting}) != 1:
-            return None
-        return _shown(session_id, fitting[-1])
+        aside = sum(note.aside for note in notes)
+        if (
+            len({note.command for note in fitting}) != 1
+            or len(notes) - aside >= CALLS_KEPT
+            or aside >= ASIDE_CALLS_KEPT
+            or not all(map(_drawn_as_written, notes))
+        ):
+            raise AskUnreadable("the card may be about another call")
+        return _shown(session_id, own[-1])
 
 
 def _drawn_as_written(note: AskNote) -> bool:

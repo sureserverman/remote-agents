@@ -19,7 +19,11 @@ from remote_agents.adapters.agents.hook_licences import hook_licence
 from remote_agents.application.ask_answers import AskOutcome, shown_whole
 from remote_agents.ports.agent_control import PermissionAnswer
 from remote_agents.ports.ask_answer import AskDelivery, AskUnreadable
-from remote_agents.ports.ask_notes import CALLS_KEPT, MAXIMUM_COMMAND_CHARACTERS
+from remote_agents.ports.ask_notes import (
+    ASIDE_CALLS_KEPT,
+    CALLS_KEPT,
+    MAXIMUM_COMMAND_CHARACTERS,
+)
 from remote_agents.ports.session_identity import SESSION_ID_VARIABLE
 
 from .test_hooks import COMMAND, COPY, SUBAGENTS, a_call, an_edit, drawn, pane, saved
@@ -69,6 +73,9 @@ class Agy:
         return await self.agent.pending_permission(self.pane.session_id)
 
     async def left_to_the_pane(self) -> bool:
+        return await self.unknown() or await self.ask() is None
+
+    async def unknown(self) -> bool:
         try:
             await self.ask()
         except AskUnreadable:
@@ -219,16 +226,42 @@ async def test_another_agents_model_call_leaves_this_card_its_note(tmp_path) -> 
     assert [note.aside for note in agy.notes] == [True], "a subagent's card may still stand"
 
 
+ANOTHER = {"conversationId": "another", "rootConversationId": "another"}
+
+
 async def test_another_agents_call_is_not_what_a_card_asks(tmp_path) -> None:
-    ids = {"conversationId": "another", "rootConversationId": "another"}
-    agy = Agy(tmp_path).call(_model_call(0), COMMAND | ids)
+    agy = Agy(tmp_path).call(_model_call(0), COMMAND | ANOTHER)
     assert await agy.left_to_the_pane()
 
 
-async def test_more_calls_than_are_kept_leave_the_card_to_the_pane(tmp_path) -> None:
-    agy = Agy(tmp_path).runs(*(f"echo {number}" for number in range(CALLS_KEPT - 2))).call(COMMAND)
+@pytest.mark.parametrize("later", [COMMAND | ANOTHER, _model_call(0, **ANOTHER)])
+async def test_a_card_of_the_conversation_that_counts_as_another_is_not_an_older_call(
+    tmp_path, later
+) -> None:
+    """After `/clear` the first conversation still counts as the session's own, and its last call
+    stays noted. The new one asks for what its card draws alike: a line break where the width broke
+    the row, and so a second command."""
+    broken = COPY.replace("echo finished", "echo\nfinished")
+    asks = a_call("run_command", CommandLine=broken) | ANOTHER
+    agy = Agy(tmp_path).call(_model_call(0), COMMAND, _model_call(0, **ANOTHER), asks)
+
+    assert [note.aside for note in agy.notes] == [False, True]
+    assert await agy.unknown()
+    assert await agy.call(later).unknown()
+
+
+async def test_another_agents_call_that_may_be_drawn_like_this_one_leaves_it(tmp_path) -> None:
+    agy = Agy(tmp_path).call(_model_call(0), COMMAND)
     assert await agy.ask() is not None
-    assert await agy.runs("echo last").left_to_the_pane()
+    assert await agy.call(a_call("run_command", CommandLine="\techo a") | ANOTHER).unknown()
+
+
+@pytest.mark.parametrize(("ids", "kept"), [({}, CALLS_KEPT), (ANOTHER, ASIDE_CALLS_KEPT)])
+async def test_more_calls_than_are_kept_leave_the_card_to_the_pane(tmp_path, ids, kept) -> None:
+    others = [a_call("run_command", CommandLine=f"echo {number}") | ids for number in range(kept)]
+    agy = Agy(tmp_path).call(_model_call(0), COMMAND, *others[: kept - 1 - (not ids)])
+    assert await agy.ask() is not None
+    assert await agy.call(others[-1]).unknown()
 
 
 async def test_a_word_longer_than_the_pane_is_broken_inside(tmp_path) -> None:
@@ -243,6 +276,14 @@ async def test_a_word_that_only_just_fits_the_pane_is_broken_too(tmp_path) -> No
     card = a_card("echo", word[:94], word[94:])
     assert card_on(card).shows(f"$ echo {word}")
     assert (await Agy(tmp_path, card).runs(f"echo {word}").ask()).resources == (f"echo {word}",)
+
+
+async def test_a_word_that_the_row_had_room_for_was_not_wrapped(tmp_path) -> None:
+    """94 columns of these 100 are filled before a row is broken."""
+    for width, room in ((94, True), (95, False)):
+        row, word = "x" * (width - 8), "rm"
+        agy = Agy(tmp_path / str(width), a_card(f"a {row}", word)).runs(f"a {row} {word}")
+        assert await agy.left_to_the_pane() is room
 
 
 async def test_a_card_that_fits_two_commands_is_left_to_the_pane(tmp_path) -> None:
@@ -271,6 +312,12 @@ _OPTIONS = CARD[CARD.index("> 1. Yes") : CARD.index("\n\n  ↑/↓ Navigate · t
 async def test_a_card_that_is_cut_is_left_to_the_pane(tmp_path, cut) -> None:
     assert cut != CARD
     assert await Agy(tmp_path, cut).call(COMMAND).left_to_the_pane()
+
+
+@pytest.mark.parametrize("name", ["\x1b[1mRequesting", "\x1b[1mRun this"])
+async def test_a_card_that_the_pane_shows_the_end_of_is_still_there(tmp_path, name) -> None:
+    """Made smaller, say. It may be the very card that the owner was shown."""
+    assert await Agy(tmp_path, CARD[CARD.index(name) :]).call(COMMAND).unknown()
 
 
 async def test_the_saved_card_taller_than_the_pane_is_left_to_it(tmp_path) -> None:
@@ -395,6 +442,51 @@ async def test_no_key_goes_onto_another_card(tmp_path) -> None:
     assert agy.pane.keys == []
 
 
+@pytest.mark.parametrize(
+    "stands",
+    [
+        pane("edit_card"),
+        pane("question_card"),
+        pane("subagent_card"),
+        a_card("rm -r c", "..."),
+        a_card("rm -r c"),
+        CARD.replace(_OPTIONS, "> 1. Yes, run command\n  2. No, and stop asking"),
+    ],
+    ids=["an edit", "a question", "a subagent", "cut", "not noted", "other answers"],
+)
+async def test_an_ask_that_another_card_replaced_is_no_longer_waiting(tmp_path, stands) -> None:
+    """The card that stands is one the bot cannot answer. The agent was read all the same."""
+    agy = Agy(tmp_path).call(COMMAND)
+    ask = await agy.ask()
+    agy.pane.before = stands
+
+    assert await agy.ask() is None
+    assert await ask_rule(agy.agent).answer(agy.pane.session_id, ask, ONCE) is AskOutcome.GONE
+    assert agy.pane.keys == []
+
+
+async def test_a_card_that_may_be_another_s_by_the_time_of_the_key_gets_none(tmp_path) -> None:
+    looks = 0
+
+    def told(_shown: InterruptPane) -> None:
+        nonlocal looks
+        looks += 1
+        if looks == 3:
+            agy.runs(COPY.replace("echo finished", "echo\nfinished"))
+
+    agy = Agy(tmp_path, on_capture=told).call(COMMAND)
+    ask = await agy.ask()
+    looks = 1
+
+    assert await agy.press(ask) is AskDelivery.NOT_SENT
+    assert agy.pane.keys == []
+
+
+async def test_a_card_that_the_owner_types_into_is_still_there(tmp_path) -> None:
+    agy = Agy(tmp_path, pane("command_card_amend_80_styled")).runs(WRAPPED)
+    assert await agy.unknown()
+
+
 async def test_a_card_that_changes_under_the_key_gets_none(tmp_path) -> None:
     """Another one is drawn between the last look and the key."""
     looks = 0
@@ -492,4 +584,4 @@ async def test_the_next_question_says_that_this_one_was_taken(tmp_path, next_car
 
 async def test_a_pane_that_is_not_antigravitys_is_not_read(tmp_path) -> None:
     agy = Agy(tmp_path, "$ \n").call(COMMAND)
-    assert await agy.left_to_the_pane()
+    assert await agy.unknown()

@@ -81,7 +81,8 @@ tells no end, and both last until you do one of the three things above.
 
 **While the wrong conversation counts as the session's own**, by either of these ways, whose call is
 whose is wrong too. The second of two questions drawn alike may not be told, and a standing question
-that matches no call is told again when the other `agy` makes one.
+that matches no call is told again when the other `agy` makes one. A command card of the conversation
+that counts as another has no buttons in the bot, also when it is drawn like an older call.
 
 **Two calls in one step** (measured 2026-12-24, agy 1.6.4): both `PreToolUse` came within 0.05 s, before
 the first card. No other came while either card stood. The service keeps the last 32 calls, so each

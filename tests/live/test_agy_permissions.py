@@ -10,7 +10,7 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from agy_terminal import Drill, agy_drill
+from agy_terminal import LOOSE, Drill, agy_drill
 from ask_rule import ask_rule
 
 from remote_agents.adapters.agents.registry import provider_descriptors
@@ -58,6 +58,9 @@ async def _asked(drill: Drill, session_id: SessionId, command: str) -> PendingPe
 async def test_each_choice_starts_as_it_says(tmp_path: Path, choice: PermissionPreset) -> None:
     async with agy_drill(tmp_path) as drill:
         drill.report()
+        if choice is PermissionPreset.ASK:
+            # This computer's own settings ask too, so against those the choice would show nothing.
+            drill.settings = LOOSE
         session_id = await drill.open(choice)
         assert await drill.terminal.screen_context(session_id) is not None
         made = drill.project / "made.txt"

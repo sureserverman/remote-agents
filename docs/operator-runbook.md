@@ -955,7 +955,9 @@ OpenCode, Grok and Antigravity have it. Pi asks for no permission (DEC-193). Wha
 - **Antigravity:** its hooks, and a command card that is whole on the screen. The command you read is
   the one its hook noted, and the card must show that very command. Antigravity cuts a long command
   on its card, after some 450 characters at 80 columns: such a one has no buttons. Nor has a card
-  on which you pressed `Tab` to add your own words.
+  on which you pressed `Tab` to add your own words, one that two different commands would draw
+  alike, or one asked while a noted command holds a tab or another sign that a screen does not show.
+  After 32 commands in one step, or 128 by helper agents in one turn, there are none either.
 - **OpenCode:** its server, as before.
 
 > **Upgrading to 0.93.0: re-run `remote-agents install-agent-hooks --provider claude`.** With the
@@ -975,7 +977,8 @@ and takes its place:
 - "The answer did not reach the agent." or "The decision was not confirmed." It is not tried again.
   Answer in the pane, or look there first.
 - "Cannot be shown whole here." The request is too long, or has characters you would not see or would
-  see in another order, such as right-to-left letters. There are no buttons.
+  see in another order, such as right-to-left letters, or a space after a backslash at the end of a
+  line. There are no buttons.
 
 A file edit in Codex, Grok or Antigravity, a Codex request for network access or wider permissions,
 any Grok or Antigravity card that is not for a command, a question with choices, a plan, and anything asked by a helper

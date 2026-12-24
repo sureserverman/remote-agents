@@ -2,7 +2,8 @@
 
 The half of `AgentControl` that an agent without a server of its own can still offer: read the
 one ask a session waits on, and give it one answer. Each vertical says how: what a waiting hook
-prints (Claude), a reply on its daemon (Codex), or one key onto a card that was read (Grok). An
+prints (Claude), a reply on its daemon (Codex), or one key onto a card that was read (Grok,
+Antigravity). An
 agent with an `AgentControl` (OpenCode) offers the same two calls there.
 
 The rule is `application.ask_answers`, once for every agent. An adapter never decides to answer.

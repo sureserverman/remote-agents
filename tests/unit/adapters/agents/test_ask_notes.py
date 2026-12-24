@@ -14,7 +14,12 @@ from pathlib import Path
 import pytest
 
 from remote_agents.adapters.agents.ask_notes import FileAskNotes
-from remote_agents.ports.ask_notes import MAXIMUM_COMMAND_CHARACTERS, AskNote
+from remote_agents.ports.ask_notes import (
+    ASIDE_CALLS_KEPT,
+    CALLS_KEPT,
+    MAXIMUM_COMMAND_CHARACTERS,
+    AskNote,
+)
 
 _SESSION = "f4020001-e712-4832-9fc8-dd28d38d5b8a"
 _NOTE = AskNote(datetime(2026, 12, 24, 1, 2, 3, 456, tzinfo=UTC), "$ echo “ü”", "shell")
@@ -171,15 +176,20 @@ def test_two_hooks_at_once_lose_nothing(tmp_path: Path) -> None:
     assert sorted(note.detail or "" for note in kept) == sorted(note.detail or "" for note in notes)
 
 
-def test_a_long_session_keeps_its_last_calls_alone(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("aside", "most"), [(False, CALLS_KEPT), (True, ASIDE_CALLS_KEPT)])
+def test_a_long_session_keeps_its_last_calls_alone(tmp_path: Path, aside: bool, most: int) -> None:
+    """Of each kind, so that neither pushes the other out."""
     notes = FileAskNotes(tmp_path)
-    for index in range(40):
-        notes.keep(_SESSION, AskNote(_NOTE.at, f"$ {index}", None))
+    other = replace(_NOTE, aside=not aside)
+    notes.keep(_SESSION, other)
+    for index in range(most + 8):
+        notes.keep(_SESSION, AskNote(_NOTE.at, f"$ {index}", None, aside=aside))
 
     (file,) = (tmp_path / "ask-notes").iterdir()
-    assert len(file.read_bytes().splitlines()) == 32
-    kept = [note.detail for note in notes.latest(_SESSION)]
-    assert kept == [f"$ {index}" for index in range(8, 40)]
+    assert len(file.read_bytes().splitlines()) == most + 1
+    first, *kept = notes.latest(_SESSION)
+    assert first == other
+    assert [note.detail for note in kept] == [f"$ {index}" for index in range(8, most + 8)]
 
 
 def test_the_longest_calls_are_all_read_back(tmp_path: Path) -> None:
@@ -188,13 +198,17 @@ def test_the_longest_calls_are_all_read_back(tmp_path: Path) -> None:
         _NOTE.at,
         "\U0001f600" * 240,
         "a" * 64,
-        aside=True,
         command="\U0001f600" * MAXIMUM_COMMAND_CHARACTERS,
     )
-    for _ in range(33):
-        notes.keep(_SESSION, widest)
+    file = _place(tmp_path) / _SESSION
+    for aside, most in ((True, ASIDE_CALLS_KEPT), (False, CALLS_KEPT)):
+        notes.keep(_SESSION, replace(widest, aside=aside))
+        *before, line = file.read_bytes().splitlines(keepends=True)
+        file.write_bytes(b"".join([*before, *[line] * most]))
+    notes.keep(_SESSION, widest)
 
-    assert notes.latest(_SESSION) == (widest,) * 32
+    aside = replace(widest, aside=True)
+    assert notes.latest(_SESSION) == (aside,) * ASIDE_CALLS_KEPT + (widest,) * CALLS_KEPT
 
 
 @pytest.mark.parametrize("command", ["x" * (MAXIMUM_COMMAND_CHARACTERS + 1), " \n", 7, ["ls"]])
@@ -229,6 +243,19 @@ def test_only_the_conversations_own_calls_are_forgotten(tmp_path: Path) -> None:
 
     notes.forget(_SESSION)
     notes.keep(_SESSION, _NOTE)
+    notes.forget_own(_SESSION)
+    assert list((tmp_path / "ask-notes").iterdir()) == []
+
+
+def test_calls_that_cannot_be_written_again_are_all_forgotten(tmp_path: Path, monkeypatch) -> None:
+    notes = FileAskNotes(tmp_path)
+    for aside in (True, False):
+        notes.keep(_SESSION, replace(_NOTE, aside=aside))
+
+    def full(*_: object) -> None:
+        raise OSError("no space left")
+
+    monkeypatch.setattr("remote_agents.adapters.agents.ask_notes.os.replace", full)
     notes.forget_own(_SESSION)
     assert list((tmp_path / "ask-notes").iterdir()) == []
 

@@ -88,6 +88,8 @@ def _less_the_reviewed_flag(root: Path, path: Path, source: str) -> str:
     if row is None or ast.dump(row) != ast.dump(expected):
         return source
     flag = row.elts[0]
+    if flag.lineno != flag.end_lineno:
+        return source
     lines = source.splitlines(keepends=True)
     line = lines[flag.lineno - 1].encode("utf-8")  # columns are counted in bytes
     blank = b" " * (flag.end_col_offset - flag.col_offset)

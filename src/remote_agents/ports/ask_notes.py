@@ -10,8 +10,10 @@ from typing import Protocol
 #: The longest command a note keeps whole. More than an answer can show (`ASK_TEXT_LIMIT`), so that
 #: one too long to be answered is still told from one that was never noted.
 MAXIMUM_COMMAND_CHARACTERS = 2000
-#: The calls kept of a session. With that many, an earlier one may be gone.
+#: The conversation's own calls kept of a session, and those made `aside`. With that many of either,
+#: an earlier one may be gone. Those made aside are kept until the turn ends, so more of them.
 CALLS_KEPT = 32
+ASIDE_CALLS_KEPT = 128
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +54,7 @@ class AskCard:
 
 
 class AskNotes(Protocol):
-    """The last calls of each session, `CALLS_KEPT` of them; never raises."""
+    """The last calls of each session, as many as are kept of each kind; never raises."""
 
     def keep(self, session_id: str, note: AskNote) -> None: ...
 

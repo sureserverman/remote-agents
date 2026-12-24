@@ -12,6 +12,7 @@ import os
 import shutil
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -36,6 +37,12 @@ from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.profiles import PermissionPreset, closed_profiles
 
 AGY = ProfileId("agy")
+#: The launch's own settings, and those of an owner who wants no questions beside them. Antigravity
+#: takes the last `--settings` alone, so a choice at launch has to bring its own.
+SETTINGS = '{"usageIndicators":["context"]}'
+LOOSE = (
+    '{"usageIndicators":["context"],"agentMode":"accept-edits","toolPermission":"always-proceed"}'
+)
 PROJECT = ProjectId("drill")
 
 
@@ -45,6 +52,7 @@ class Drill:
         self.project.mkdir()
         self.spool = root / "activity"
         self.markers = FileTurnMarkers(self.spool)
+        self.settings = SETTINGS
         self._executable = executable
         self._definition = next(p for p in closed_profiles() if p.profile_id == AGY)
         (self._agy,) = [d for d in provider_descriptors() if d.profile_id == AGY]
@@ -66,9 +74,12 @@ class Drill:
         )
 
     def _launch(self, session_id: SessionId, *_: object):
-        return build_launch_profile(
+        profile = build_launch_profile(
             self._definition, self._executable, session_id, self._environment
         )
+        assert profile.argv.count(SETTINGS) == 1
+        said = tuple(self.settings if word == SETTINGS else word for word in profile.argv)
+        return replace(profile, argv=said)
 
     def _resume(self, session_id: SessionId, source: ProviderConversationId, *_: object):
         return build_resume_profile(

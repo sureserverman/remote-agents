@@ -59,6 +59,8 @@ _REVIEWED = """_PERMISSION_ARGUMENTS: Mapping[str, object] = MappingProxyType(
 )
 """
 _FLAG = '"--dangerously-skip-permissions"'
+#: The same words to Python, over two lines, with another flag beside the first.
+_SPLIT = '"--dangerously-skip-"  # --yolo\n' + " " * 90 + '"permissions"'
 
 
 @pytest.mark.parametrize(
@@ -74,6 +76,7 @@ _FLAG = '"--dangerously-skip-permissions"'
         ("src/remote_agents/domain/profiles.py", _REVIEWED.replace(",),", ",),  # " + _FLAG)),
         ("src/remote_agents/domain/profiles.py", _REVIEWED + _REVIEWED),
         ("src/remote_agents/domain/profiles.py", _REVIEWED + "FLAG = '--yolo'\n"),
+        ("src/remote_agents/domain/profiles.py", _REVIEWED.replace(_FLAG, _SPLIT)),
     ),
     ids=(
         "another file",
@@ -86,6 +89,7 @@ _FLAG = '"--dangerously-skip-permissions"'
         "a comment beside it",
         "a second table",
         "another flag",
+        "a flag in two parts",
     ),
 )
 def test_the_one_reviewed_flag_is_allowed_on_its_row_alone(tmp_path, where, changed) -> None:
