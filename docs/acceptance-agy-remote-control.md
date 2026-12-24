@@ -15,7 +15,7 @@ back after a restart (section *What it installs*).
 
 ## Status readings
 
-`agy remote-control status` exits 0 in each case below. The state is on the first line.
+`agy remote-control status` takes 0.3 s and exits 0 in each case below. The state is on the first line.
 
 | Case | First line |
 |---|---|
