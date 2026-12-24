@@ -539,8 +539,10 @@ async def test_compose_backend_wires_each_agent_s_own_interrupt(composed_home, t
     ).sessions
 
     wired = {str(profile): how for profile, how in sessions._interrupts.items()}
-    assert set(wired) == {"claude", "codex", "cursor-agent", "pi"}, "OpenCode's goes to its server"
-    for keyed in ("claude", "cursor-agent", "pi"):
+    assert set(wired) == {"claude", "codex", "cursor-agent", "pi", "agy"}, (
+        "OpenCode's is its server"
+    )
+    for keyed in ("claude", "cursor-agent", "pi", "agy"):
         assert wired[keyed] is sessions._terminal, "a key, on its pane"
     codex = wired["codex"]
     assert isinstance(codex, CodexTurnInterrupt)

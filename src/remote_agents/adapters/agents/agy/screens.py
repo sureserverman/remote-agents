@@ -8,6 +8,7 @@ Measured on 1.6.3 at 100 and 50 columns, and a few screens narrower or shorter
 from __future__ import annotations
 
 from remote_agents.ports.provider_descriptor import ComposerScreen, DraftPaging, TrustDialog
+from remote_agents.ports.turn_interrupt import InterruptKey
 
 #: Asked before anything else is drawn, in a folder Antigravity does not know. Its rows start at the
 #: left edge; an answer that shows them is indented, so the line break is a part of the mark.
@@ -65,4 +66,18 @@ AGY_COMPOSER = ComposerScreen(
     # Still drawn after 8 seconds, so it is no dialog: a message or a second Stop may follow it.
     exit_confirm=r"^press ctrl\+d again to exit[^\n]*\s*\Z",
     exit_ends_turn=True,
+)
+
+#: One `Escape`. A draft stays, and a queued message goes back into the box. No event follows, so
+#: the line directly above the box is what confirms it, cut at the pane's width.
+AGY_INTERRUPT = InterruptKey(
+    "Escape",
+    keeps_draft=True,
+    cut_off=rf"^  ⎿  Interrupted · [^\n]*\n{_RULE}\n[>!]",
+    closes=(
+        # An open list of commands or files takes the key, and the turn runs on.
+        rf"^{_LOWER}\n{_COMMANDS}[^\n]*\Z",
+        # In shell mode it was not measured.
+        rf"^{_RULE}\n!{_MARK_AND_DRAFT}\n{_LOWER}{_UNDER}",
+    ),
 )

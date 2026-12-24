@@ -7,7 +7,11 @@ from pathlib import Path
 
 from remote_agents.adapters.agents.agy.conversations import AgyConversationCatalogue
 from remote_agents.adapters.agents.agy.hooks import ACTION_REQUIRED_TITLE, HOOK_LICENCE
-from remote_agents.adapters.agents.agy.screens import AGY_COMPOSER, AGY_TRUST_DIALOG
+from remote_agents.adapters.agents.agy.screens import (
+    AGY_COMPOSER,
+    AGY_INTERRUPT,
+    AGY_TRUST_DIALOG,
+)
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
@@ -42,6 +46,7 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
         glyph="🛸",
         name="Antigravity",
         sessions=sessions,
+        turn_interrupt=AGY_INTERRUPT,
         composer=AGY_COMPOSER,
         trust_dialog=AGY_TRUST_DIALOG,
         hooks="agy",

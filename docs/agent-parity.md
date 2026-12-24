@@ -17,7 +17,7 @@ reasons are below the table.
 | Set its model and effort | **no** (BL-175) | **no** (BL-175) | **no** (BL-175) | **no** (BL-175) | **no** (BL-175) | **no** (BL-175) |
 | Send it a message | yes | yes | yes | yes | yes | yes |
 | Send it a `/` command | yes | yes | **no** (DEC-176) | yes | yes | yes |
-| Interrupt a running turn, session kept | yes, with `Escape` in its pane | yes, through its daemon | yes, through its server | yes, with `C-c` in its pane | yes, with `Escape` in its pane | **no** (DEC-061) |
+| Interrupt a running turn, session kept | yes, with `Escape` in its pane | yes, through its daemon | yes, through its server | yes, with `C-c` in its pane | yes, with `Escape` in its pane | yes, with `Escape` in its pane |
 | Told when it finishes or asks | yes, from its hooks | yes, from its hooks and its pane's title | yes, from its hooks | yes, from its hooks | yes, from its hooks | yes, from its hooks and its pane's title |
 | Answer its permission question from the bot | yes | yes | yes | yes | **no** (DEC-193) | **no** (DEC-061) |
 | Answer its folder-trust question | yes | yes | **no** (DEC-079) | yes | yes | yes |
@@ -45,7 +45,6 @@ reasons are below the table.
 - **Change its permission mode mid-session** (Pi): Pi has no permission modes. A session runs with the access Pi gives. DEC-193.
 - **Set its model and effort** (every agent): Each agent starts on its own setting. BL-175.
 - **Send it a `/` command** (OpenCode): Its command menu cannot be read well enough to know what `Enter` would run. DEC-176.
-- **Interrupt a running turn, session kept** (Antigravity): Not wired for Antigravity yet, and declared absent until it is. DEC-061.
 - **Answer its permission question from the bot** (Pi): Pi asks for no permission. DEC-193.
 - **Answer its permission question from the bot** (Antigravity): Not wired for Antigravity yet, and declared absent until it is. DEC-061.
 - **Answer its folder-trust question** (OpenCode): OpenCode asks no such question. DEC-079.
