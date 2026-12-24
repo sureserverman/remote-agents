@@ -41,6 +41,8 @@ STATES = {
     "question_card": PaneState.DIALOG,
     "dialog": PaneState.DIALOG,
     "signed_out": PaneState.DIALOG,
+    "remote_idle": PaneState.IDLE,
+    "remote_busy": PaneState.BUSY,
 }
 
 

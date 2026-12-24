@@ -4,6 +4,7 @@ Antigravity CLI 1.6.4, a personal account, Linux with systemd. The daemon was st
 under 20 seconds each. Addresses, links, ids and the instance name are left out.
 
 Verdict switch: offered
+Verdict launch: offered
 
 `stop` ends no running session, and on and off are told apart by the first line of `status`. The owner
 keeps the switch knowing what a start can resume and spend (section *Start*), and that it comes back
@@ -87,3 +88,59 @@ remote-control start`` and exited 1, before it reached for systemd. With no way 
 `start` and `status` print the account's address and a link. `status` also prints the instance name:
 the computer's name and a few words that the first start adds. The
 journal holds the account's address.
+
+## Launch connected
+
+`agy --no-server --settings '{"usageIndicators":["context"]}' --remote-control` opens a connected session
+(2026-12-24). The flag stood last, and also before a second `--settings` (the Ask choice). It was tried with
+
+| Permission choice | Arguments beside the flag | Result |
+|---|---|---|
+| Ask | a second `--settings` with `toolPermission` | connected, and a command raised its card |
+| Full access | `--dangerously-skip-permissions` | connected |
+
+The folder's trust question comes first and was answered as in any launch. The pane then runs
+`/remote-control` by itself, which takes no turn. `settings.json` was the same afterwards.
+
+## Screens when connected
+
+The start adds one block above the box, and nothing below it changes (`remote_idle.txt`,
+`remote_idle_50.txt`, `remote_busy.txt`, `remote_busy_50.txt`; name and link ids replaced):
+
+```
+> /remote-control
+  ⎿  Remote control on for this session.
+     Hostname: <computer's name and a few words>
+     Open https://antigravity.google.com/r/<id>-v2 on another
+     device to take over.
+```
+
+Read by the service's own rules: the empty box is idle at 100 and 50 columns, typed words are a draft, a
+turn is busy at both widths, and a command's card is a dialog whose Deny was taken from here. The context
+mark stays, and `Ctrl+D` twice ends the session. **The link is on the screen**, so a picture of the pane or
+its text carries it. Whether opening it asks for a sign-in was not tested.
+
+## With and without the daemon
+
+The flag does not need the daemon: every connected launch but one ran with it inactive, and none started it.
+Each launch had a new name and a new link of its own. The daemon has one name for the computer.
+
+Started beside a connected session, the daemon left it idle, and after `stop` the session showed no notice
+and took a message. Which of the two the phone lists, and whether a connected session stays reachable
+after the daemon stops, was not seen: that takes the owner's phone.
+
+## Resume connected
+
+`--conversation <id> --remote-control` resumes and connects. The block then ends in
+`on another device to continue this conversation.` and its link also names the conversation. It reads idle.
+
+## Not available
+
+| Case | What the pane shows | Read as |
+|---|---|---|
+| Signed out (an empty home) | Antigravity's sign-in list, as without the flag | a dialog |
+| No way out to the network (a proxy address where nothing listens) | the block says `Remote control is disabled by organization policy.`, above an empty box whose rows name no model and carry no context mark | unknown |
+
+The unknown screen comes from the missing network, not from the flag: a launch without the flag draws the
+same box and reads unknown too, while one with a network reads idle within a second of its trust answer. So
+a failed connection adds one line to the pane, with a reason that is not the real one, and nothing else. Pulling the network under a session that is already connected was not tried.
