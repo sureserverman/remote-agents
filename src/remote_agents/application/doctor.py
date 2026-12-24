@@ -9,6 +9,7 @@ from typing import Literal
 from remote_agents.application.health import health_report
 from remote_agents.domain.conversations import ProfileResumeCapability
 from remote_agents.domain.profiles import ProfileCompatibility
+from remote_agents.domain.remote_control import HostConnection, HostRemoteControlStatus
 from remote_agents.ports.hook_review import HookState
 from remote_agents.ports.screen_check import ScreenCheckOutcome, ScreenCheckRecord
 from remote_agents.ports.service_supervisor import LivenessMeaning, SupervisorKind
@@ -25,6 +26,22 @@ class SandboxReading:
     holder: SandboxHolder
     label: str
     fix: str | None = None
+
+
+_REMOTE_CONTROL_WORDS = {
+    HostConnection.CONNECTED: "on",
+    HostConnection.DISABLED: "off",
+    HostConnection.CONNECTING: "connecting",
+    HostConnection.DAEMON_ABSENT: "no daemon is running",
+    HostConnection.ERRORED: "on, but the link is broken",
+}
+
+
+def remote_control_line(status: HostRemoteControlStatus | None) -> str:
+    """How one agent's Remote Control for this computer stands, None when the read failed. The
+    computer's name is left out: a report is pasted into issues."""
+    word = "unknown" if status is None else _REMOTE_CONTROL_WORDS.get(status.connection, "unknown")
+    return word if status is None or not status.reason else f"{word} ({status.reason})"
 
 
 def hooks_line(provider: str, state: HookState, *, review: str | None, waiting: int | None) -> str:
@@ -162,6 +179,7 @@ def production_doctor(
     grok_hook: str | None = None,
     opencode_plugin: str | None = None,
     screen_checks: Mapping[str, str] | None = None,
+    remote_control: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """Render the installed service's non-secret dependency health report.
 
@@ -235,6 +253,9 @@ def production_doctor(
     # vertical's spec, so a new switch costs no edit here (BL-164).
     for key, line in (limits_sources or {}).items():
         report[key] = line
+    # Each agent's Remote Control for this whole computer. Never aggregated: off is a choice.
+    if remote_control is not None:
+        report["remote_control"] = dict(remote_control)
     # The zone a schedule's wall-clock time is read in, or the UTC fallback named as one.
     # Reported, never aggregated: a host with no readable zone still fires, an hour or so off.
     if schedule_zone is not None:
