@@ -1,0 +1,4 @@
+Daemon status: active
+Active since: Thu 2026-12-24 22:10:25 GMT
+Instance name: example-host (find it at <link>)
+Signed in as: <account>
