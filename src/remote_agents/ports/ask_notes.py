@@ -11,7 +11,8 @@ from typing import Protocol
 #: one too long to be answered is still told from one that was never noted.
 MAXIMUM_COMMAND_CHARACTERS = 2000
 #: The conversation's own calls kept of a session, and those made `aside`. With that many of either,
-#: an earlier one may be gone. Those made aside are kept until the turn ends, so more of them.
+#: an earlier one may be gone. Those made aside are kept until
+#: a turn ends with nothing left running, so more of them.
 CALLS_KEPT = 32
 ASIDE_CALLS_KEPT = 128
 

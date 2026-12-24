@@ -81,6 +81,9 @@ told as ended. No payload tells it from another `agy` that the turn started, but
 | The one after a No in the pane and `/clear` | the same |
 | An `agy` that a command of the turn ran | its own, that of the shell Antigravity gives a command |
 
+Not measured: an `agy` that one of your own Antigravity hooks, an MCP server or a plugin starts. It may
+run in the pane's terminal session, and would then be taken for the session's new conversation.
+
 So the turn's mark holds that number beside the conversation, and only a turn that starts in the same
 one replaces another conversation's.
 

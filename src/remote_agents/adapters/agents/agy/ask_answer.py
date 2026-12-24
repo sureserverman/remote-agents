@@ -9,9 +9,9 @@ the card was drawn, and the card says whether it asks for that one:
 - **It is the only command noted.** Neither the card nor a hook says which call asks, so nothing is
   guessed: with a second command of the step, or one of a helper agent or another `agy`, the owner
   answers in the pane (OD-40). Each model call takes the conversation's own calls away
-  (`EventLicence.forgets_asks`); the others stay until the turn ends. It still rests on the hook
-  having noted the call that asks. If that one is missing, another call that wraps to the same rows
-  would be shown for it.
+  (`EventLicence.forgets_asks`); the others stay until a turn ends with nothing left running. It
+  still rests on the hook having noted the call that asks. If that one is missing, another call that
+  wraps to the same rows would be shown for it.
 - **The digit is the one beside the answer**, and only beside `Yes, run command` and `No, cancel`.
   The others are lasting rules, and half of those are written into the owner's settings.
 - **The key goes onto the card the owner was shown**: read again under the key lock (DEC-177).

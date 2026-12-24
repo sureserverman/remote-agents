@@ -958,11 +958,13 @@ OpenCode, Grok and Antigravity have it. Pi asks for no permission (DEC-193). Wha
   on which you pressed `Tab` to add your own words, or a command that holds a tab or another sign
   that a screen does not show as it is. The card does not say which command it asks for, so there
   must be only one: when Antigravity asks for two commands in one step, or once a helper agent or
-  another `agy` ran a command, you answer in the pane. After a helper that can last for later turns
-  too, until one ends with nothing left running. The same goes after 32 calls in one step, or 128 by
-  helper agents in one turn. If the session runs one `agy` after another in the background, a press
-  may say that the request is no longer waiting while its card still stands: nothing was sent, so
-  answer in the pane.
+  another `agy` ran a command, you answer in the pane. That lasts until a turn ends by itself with
+  nothing left running: one that you refuse or interrupt does not count, so it can be several turns.
+  There are no buttons either while another `agy` that began between two turns holds the session. If
+  that one was killed, press Interrupt or send a message from the bot: the buttons come back after the
+  next turn that ends by itself. Nor are there after 32 calls in one step, or 128 by helper agents and
+  other `agy`s. If the session runs one `agy` after another in the background, a press may say that the
+  request is no longer waiting while its card still stands: nothing was sent, so answer in the pane.
 - **OpenCode:** its server, as before.
 
 > **Upgrading to 0.93.0: re-run `remote-agents install-agent-hooks --provider claude`.** With the
@@ -979,6 +981,8 @@ and takes its place:
 - "Answered in the pane, or no longer waiting here." There was no press from the bot.
 - "Nothing was sent: that request is no longer waiting."
 - "The agent cannot be reached, so nothing was sent." The buttons stay, so you can try again.
+  Antigravity's card is also told so when it is not whole on the pane, or when a helper agent or
+  another `agy` ran a command while it waited: then answer in the pane.
 - "The answer did not reach the agent." or "The decision was not confirmed." It is not tried again.
   Answer in the pane, or look there first.
 - "Cannot be shown whole here." The request is too long, or has characters you would not see or would
