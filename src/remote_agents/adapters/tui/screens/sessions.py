@@ -1991,7 +1991,15 @@ class SessionDetailScreen(ChoiceScreen):
     can_refresh = True
 
     async def refresh_contents(self) -> None:
-        """Ctrl+R does here what coming back to this position does: read it again."""
+        """Refresh asks the pane again, then reads the record.
+
+        A folder trusted in the pane changes no record until a readiness pass sees it. Only the
+        list ran one, so this page said `untrusted` until the service's next pass.
+        """
+        try:
+            await self.services.backend.sessions.refresh_readiness()
+        except Exception:
+            _LOG.debug("the session's readiness could not be read again", exc_info=True)
         await self.on_reveal()
 
     async def populate(self) -> None:
