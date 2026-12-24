@@ -599,8 +599,9 @@ class DraftReader:
     `Enter` only when together they are `text`.
 
     The owner may type meanwhile, and that lands where the cursor stands. So the row the cursor
-    stands on is always read once more after the cursor has left it. Only what is typed between
-    the last look and `Enter` goes unseen, as for every agent.
+    stands on is always read once more after the cursor has left it. Two things go unseen: what is
+    typed between the last look and `Enter`, as for every agent, and what is typed on a page
+    already read by an owner who moves there and back before the next look.
     """
 
     _LOOKS = 3

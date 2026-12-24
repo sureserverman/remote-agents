@@ -62,6 +62,7 @@ _DRAWN_AS_NOTHING = [
     "\u00ad", "\u034f", "\u115f", "\u1160", "\u17b4", "\u180b", "\u180e", "\u180f", "\u200b",
     "\u202e", "\u2060", "\u2065", "\u2800", "\u3164", "\ufe0f", "\ufeff", "\uffa0", "\ufff0",
     "\U000e0001", "\U000e0100",
+    "\U00016fe4", "\U0001d159", "\U00013441", "\U00013442",
 ]  # fmt: skip
 
 
@@ -79,3 +80,7 @@ def test_what_a_permission_question_calls_unseen_is_unseen_here_too() -> None:
 
 def test_a_sign_that_styles_the_one_before_it_stays_in_the_message() -> None:
     assert prompt_text("⚠\ufe0f ok ❤\ufe0f") == "⚠\ufe0f ok ❤\ufe0f"
+
+
+def test_the_blanks_around_a_message_are_taken_off_and_those_inside_it_stay() -> None:
+    assert prompt_text("\tmake test\n\tmake lint\n") == "make test\n    make lint"

@@ -22,6 +22,8 @@ def test_text_that_is_seen_as_it_is_can_be_approved(text) -> None:
         "mv \u0627 \u0628",
         "rm x\u3164",
         "rm x\u2800y",
+        "rm x\U0001d159y",
+        "rm x\U00013441y",
         "rm x\ufe0f",
         "rm x\u115f",
         "rm x\u202ey",

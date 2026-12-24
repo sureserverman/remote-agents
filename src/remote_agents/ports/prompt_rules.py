@@ -18,9 +18,9 @@ _TAB = " " * 4
 
 _DRAWN_AS_NOTHING = re.compile(
     r"[\s\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u2800\u3164\ufe00-\ufe0f\uffa0"
-    r"\ufff0-\ufff8\U000e0000-\U000e0fff]+"
+    r"\ufff0-\ufff8\U00016fe4\U00013441\U00013442\U0001d159\U000e0000-\U000e0fff]+"
 )
-"""Whitespace, the empty braille pattern, and of Unicode's Default_Ignorable_Code_Point what is not
+"""Whitespace, the blanks Unicode has as signs, and of its Default_Ignorable_Code_Point what is not
 a format character."""
 
 
