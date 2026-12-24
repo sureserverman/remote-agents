@@ -13,9 +13,11 @@ from uuid import UUID
 
 import pytest
 from backends import (
+    CODEX_HOST,
     FakeHostRemoteControl,
     SessionUseCaseDouble,
     backend_for,
+    codex_host,
     declared_remote_defaults,
 )
 from fake_telegram import FakeChat
@@ -47,7 +49,6 @@ from remote_agents.adapters.telegram.service import PrivateBotBoundary, build_pr
 from remote_agents.adapters.telegram.sessions import SessionScreens
 from remote_agents.adapters.telegram.stops import StopController
 from remote_agents.application.errors import SessionNotFoundError, StopNotPermittedError
-from remote_agents.application.host_remote_control import HOST_REMOTE_CONTROL_TITLE
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.remote_control_default import (
@@ -2996,7 +2997,7 @@ def _limits_block_boundary(
             catalogue=(CatalogProject("a" * 24, "Demo", "tests", "Registered"),),
             sessions=_Launcher(),
             limits=limits,
-            host_remote_control=host,
+            host_remote_controls=codex_host(host),
         ),
     )
     # Through `replace` rather than through `backend_for`, which has no parameter for it: this
@@ -3029,7 +3030,7 @@ async def test_the_limits_block_carries_the_claude_default_line_for_every_state(
 
     text = chat.content_messages[0].text
     assert f"<code>{escape(remote_control_default_line(value))}</code>" in text, text
-    assert text.index(HOST_REMOTE_CONTROL_TITLE) < text.index(REMOTE_CONTROL_DEFAULT_TITLE), (
+    assert text.index(CODEX_HOST.title) < text.index(REMOTE_CONTROL_DEFAULT_TITLE), (
         "the Claude line belongs under the Codex host reading, not above it"
     )
     assert text.index("<b>Limits</b>") < text.index(REMOTE_CONTROL_DEFAULT_TITLE)
@@ -3152,7 +3153,7 @@ async def test_the_limits_block_omits_the_claude_default_line_when_no_port_is_wi
 
     text = chat.content_messages[0].text
     assert REMOTE_CONTROL_DEFAULT_TITLE not in text, text
-    assert HOST_REMOTE_CONTROL_TITLE in text, "the row beside it is unaffected by this absence"
+    assert CODEX_HOST.title in text, "the row beside it is unaffected by this absence"
 
 
 async def test_the_limits_block_carries_the_claude_default_line_with_no_limits_and_no_host() -> (
@@ -3178,7 +3179,7 @@ async def test_the_limits_block_carries_the_claude_default_line_with_no_limits_a
         expected = escape(remote_control_default_line(RemoteControlDefault.ON))
         assert f"<code>{expected}</code>" in text, text
         assert "<b>Limits</b>" not in text
-        assert HOST_REMOTE_CONTROL_TITLE not in text
+        assert CODEX_HOST.title not in text
 
 
 async def test_a_limits_block_whose_claude_default_read_raises_still_lists_the_sessions() -> None:

@@ -86,6 +86,7 @@ from remote_agents.application.backend import (
     Backend,
 )
 from remote_agents.application.commands import ResumeCommand
+from remote_agents.application.host_remote_control import HostRemoteControlService
 from remote_agents.application.interrupted_resume import (
     InterruptedResumePass,
     RestartSnapshot,
@@ -753,7 +754,7 @@ async def _serve_with_reconciliation(
                 await asyncio.wait({resuming}, timeout=_RESTART_STOP_GRACE_SECONDS)
             resuming.cancel()
             await asyncio.gather(resuming, return_exceptions=True)
-            await _close_host_remote_control(composition)
+            await _close_host_remote_controls(composition)
             await _close_usage_readers(composition)
 
 
@@ -802,16 +803,16 @@ async def _drain_operations(composition: ServiceComposition) -> None:
         )
 
 
-async def _close_host_remote_control(composition: ServiceComposition) -> None:
-    """Reclaim the provider helper the host toggle may have started, and never raise here.
+async def _close_host_remote_controls(composition: ServiceComposition) -> None:
+    """Reclaim the provider helpers the host toggles may have started, and never raise here.
 
     Codex's Remote Control adapter keeps one `codex app-server proxy` child from the first
     status read onward. One per process, so this is orderly shutdown rather than a leak --
     but shutdown is exactly where an unreclaimed child becomes someone's stray process.
 
-    Guarded on `is None` because a host whose providers declare no host-level toggle wires
-    none (DEC-061), and swallowed because a failure to tidy up must not be the last thing a
-    clean shutdown does.
+    Swallowed because a failure to tidy up must not be the last thing a clean shutdown does. All
+    at once, so that one that hangs neither leaves the next unreclaimed nor adds its wait to the
+    unit's stop budget, which counts this step as one `CLOSE_TIMEOUT_SECONDS`.
     """
     backend = composition.backend
     if backend is None:
@@ -820,9 +821,10 @@ async def _close_host_remote_control(composition: ServiceComposition) -> None:
     # dataclass, so a renamed field is a loud AttributeError everywhere else in this
     # codebase. Swallowing it here would convert that into a silent `return` that leaves the
     # child unreclaimed with no signal at all -- the exact failure this function prevents.
-    control = backend.host_remote_control
-    if control is None:
-        return
+    await asyncio.gather(*map(_close_host_remote_control, backend.host_remote_controls.values()))
+
+
+async def _close_host_remote_control(control: HostRemoteControlService) -> None:
     try:
         # Bounded, because this runs in a `finally` on the way out. `aclose()` closes a
         # subprocess, and an unbounded await would make `systemctl stop` hang until
@@ -837,7 +839,7 @@ async def _close_host_remote_control(composition: ServiceComposition) -> None:
 async def _close_usage_readers(composition: ServiceComposition) -> None:
     """Reclaim the app-server child the account-limits read may have started; never raise.
 
-    The same shape as `_close_host_remote_control`, for the same reason: Codex's account
+    The same shape as `_close_host_remote_controls`, for the same reason: Codex's account
     reader keeps one `codex app-server` child from the first limits read onward (sub-plan 01),
     and shutdown is where an unreclaimed child becomes a stray process. Bounded and swallowed
     on the same grounds, and reached through the declared field rather than a probe.

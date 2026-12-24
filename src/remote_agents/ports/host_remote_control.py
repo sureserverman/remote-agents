@@ -6,12 +6,12 @@ this machine runs, which no pane owns and no session identifies, so it gets its 
 rather than a session-shaped argument nobody could supply (DEC-070: one capability, one
 package, one descriptor field).
 
-The port declares three verbs and deliberately not a fourth. Turning Remote Control off
-flips a preference and leaves a daemon running; it never stops the daemon and leaves it
-down, because every pane attached to that daemon exits when it goes. A port that could
-express the destructive verb would invite an adapter to implement it, so the port cannot say
-it -- and the CLI spellings that could are adapter knowledge, named in exactly one module below
-this layer.
+The port declares three verbs. **What "off" does to a daemon is the provider's to say.** Codex's
+flips a preference and leaves a daemon running; it never stops the daemon and leaves it down,
+because every pane attached to that daemon exits when it goes. Antigravity's stops its daemon,
+which no session here is attached to. The CLI spellings are adapter knowledge, named in one module
+of each vertical. A provider with no pairing code refuses `pair`, and declares so
+(`HostRemoteControlSpec.pairs`), so that no surface offers it.
 
 **Flipping the preference still restarts the daemon, and that is what `DaemonGuard` is for.**
 Measured on codex-cli 0.162.1 (`docs/acceptance-2026-10-codex-enable-race.md`): every verb that
@@ -24,10 +24,13 @@ whole run.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from remote_agents.domain.remote_control import (
+    HostConnection,
     HostRemoteControlStatus,
     PairingCode,
     RemoteControlState,
@@ -51,17 +54,42 @@ class HostRemoteControl(Protocol):
     async def set_state(self, desired: RemoteControlState) -> HostRemoteControlStatus:
         """Drive the host to `desired` and answer with the reading that followed.
 
-        `ACTIVE` enrols this machine and starts the daemon if it is absent; `INACTIVE`
-        disables remote control and leaves a daemon running. Either one restarts a running
-        daemon when it changes the preference, so a caller holds `DaemonGuard` around it.
+        `ACTIVE` makes this machine reachable and starts the daemon if it is absent; `INACTIVE`
+        ends that, by whatever the provider's own "off" is. Where a change restarts a daemon
+        that launches attach to, the caller holds `DaemonGuard` around it.
         `UNKNOWN` is not a destination -- it is what a reading says, never what a caller asks
         for -- and an implementation refuses it.
         """
         ...
 
     async def pair(self) -> PairingCode:
-        """Mint a short-lived manual pairing code, for rendering once and never storing."""
+        """Mint a short-lived manual pairing code, for rendering once and never storing.
+
+        A provider that has none refuses with `ProviderUnavailable`.
+        """
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class HostRemoteControlSpec:
+    """A provider's per-computer Remote Control, as its vertical declares it (DEC-167).
+
+    Both surfaces draw one row from each, in registry order, in the vertical's words.
+
+    `cautions` says what each direction does, and is drawn before the press, which acts at once
+    (DEC-169). `summary` is the sentence of the row's group. `explanations` says what a reading
+    means; one it does not name is explained in the surface's own words for a daemon with a link
+    to a relay. `pairs` says that `pair` can mint a code. `launches_share_daemon` says that the
+    provider's launches attach to the daemon a change restarts, so both hold `DaemonGuard`.
+    """
+
+    control: HostRemoteControl
+    title: str
+    summary: str
+    cautions: Mapping[RemoteControlState, str]
+    explanations: Mapping[HostConnection, str] = field(default_factory=dict)
+    pairs: bool = False
+    launches_share_daemon: bool = False
 
 
 class CodexRemoteControlBusy(RuntimeError):

@@ -29,7 +29,7 @@ from __future__ import annotations
 from remote_agents.domain.remote_control import RemoteControlDefault
 
 #: What the fact itself is called. Named for the provider, exactly as
-#: `HOST_REMOTE_CONTROL_TITLE` is and for the same reason: the settings screen carries this row
+#: `HostRemoteControlSpec.title` is and for the same reason: the settings screen carries this row
 #: and Codex's side by side, and a bare "Remote Control" on that screen names neither.
 REMOTE_CONTROL_DEFAULT_TITLE = "Claude Remote Control"
 

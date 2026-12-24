@@ -45,7 +45,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
-from backends import SessionUseCaseDouble, backend_for
+from backends import CODEX_HOST, SessionUseCaseDouble, backend_for, codex_host
 from surfaces import surface_pairs
 from textual.widgets import OptionList
 
@@ -295,8 +295,8 @@ async def _telegram_host_offer(status) -> tuple[frozenset[str], bool]:
     from remote_agents.adapters.telegram.presenters import unpadded
 
     control = FakeHostRemoteControl(status.connection)
-    bot = build_private_bot(7, 11, backend=backend_for(host_remote_control=control))
-    screen = await bot.settings._host_remote_control_reply()
+    bot = build_private_bot(7, 11, backend=backend_for(host_remote_controls=codex_host(control)))
+    screen = await bot.settings.host_reply()
     labels = [unmarked(unpadded(button.text)) for row in screen.keyboard for button in row]
     words = frozenset(_HOST_LABELS.values())
     offered = frozenset(label for label in labels if label in words)
@@ -323,7 +323,7 @@ async def _tui_host_offer(status) -> tuple[frozenset[str], bool]:
     surface what it would do, rather than watching what it does, cannot see the divergence it
     exists to catch.
 
-    So this drives the Settings Codex row's press, `confirm_codex_remote_control` -- the one
+    So this drives the Settings Codex row's press, `press_host_remote_control` -- the one
     terminal press that sets the host toggle; the dashboard's `h` key opens that row -- and
     reads what actually happens: one open direction acts on the press (DEC-169), so the daemon
     is asked for it; several open the chooser, whose rows are read; neither means none were
@@ -349,7 +349,7 @@ async def _tui_host_offer(status) -> tuple[frozenset[str], bool]:
                 sessions=_HostLauncher(),
                 projects=object(),
                 refresh_catalogue=tuple,
-                host_remote_control=control,
+                host_remote_controls=codex_host(control),
             ),
             profiles=(ProfileAvailability("codex", True),),
             attach_argv=lambda session_id: ("tmux",),
@@ -363,7 +363,7 @@ async def _tui_host_offer(status) -> tuple[frozenset[str], bool]:
         await app.workers.wait_for_complete()
         settings = app.screen
 
-        asking = asyncio.create_task(settings.confirm_codex_remote_control())
+        asking = asyncio.create_task(settings.press_host_remote_control(ProfileId("codex")))
         offered: frozenset[str] = frozenset()
         try:
             for _ in range(60):
@@ -449,7 +449,7 @@ async def test_both_surfaces_offer_pairing_under_the_same_predicate(
 ) -> None:
     status = HostRemoteControlStatus.observed(connection, server_name=None)
     _, pairing = await offer(status)
-    assert pairing is pair_available(status), (
+    assert pairing is pair_available(status, CODEX_HOST), (
         f"{surface_name} offers pairing where the policy does not, on {connection}"
     )
 

@@ -285,18 +285,12 @@ class Backend:
     session it serves; it is a second subject of the same kind as the host toggle above and is
     deliberately a field of its own rather than a second owner of that one, which refuses two.
     """
-    host_remote_control: HostRemoteControlService | None = None
-    """The one host-level action (`application.host_remote_control.HostRemoteControlService`).
+    host_remote_controls: Mapping[ProfileId, HostRemoteControlService] = field(default_factory=dict)
+    """Each provider's per-computer Remote Control as its vertical declares it, keyed by profile
+    id in registry order (DEC-167).
 
-    Wired from whichever provider descriptor declares `remote_control`, and `None` when none
-    does. The twelfth field, and the first whose subject is the *machine* rather than a
-    session or a project: every capability above answers a question about something this
-    process manages, and this one answers a question about the computer it is running on.
-
-    Optional for the reason the rest are, and with a sharper consequence: a host whose
-    providers publish no host-level toggle renders "unavailable" from `is None`, and that
-    branch has to stay reachable or the honest answer becomes unrepresentable (DEC-061/067).
-
+    The subject is the *machine*, not a session or a project. More than one agent may own a
+    switch, each its own. Empty is a host whose providers declare none: a surface draws no row.
     """
 
     limits_sources: Mapping[ProfileId, LimitsSourceSetting] = field(default_factory=dict)

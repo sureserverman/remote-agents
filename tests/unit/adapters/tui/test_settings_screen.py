@@ -16,7 +16,7 @@ What this file pins, in the order the owner meets it:
   *unavailable* rather than vanishing (DEC-009/DEC-061). A missing row is indistinguishable
   from a surface that forgot to draw one.
 * **Every word on either row comes from `application/`** -- `REMOTE_CONTROL_DEFAULT_LABELS`,
-  `REMOTE_CONTROL_DEFAULT_TITLE`, `HOST_REMOTE_CONTROL_TITLE` -- asserted against those tables
+  `REMOTE_CONTROL_DEFAULT_TITLE`, `HostRemoteControlSpec.title` -- asserted against those tables
   rather than against string literals, so a surface that re-spelled one fails here instead of
   drifting away from the bot's screen, which renders the first three of these rows from the
   same tables (DEC-007).
@@ -53,9 +53,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 from backends import (
+    CODEX_HOST,
     FakeHostRemoteControl,
     SessionUseCaseDouble,
     backend_for,
+    codex_host,
     declared_remote_defaults,
     with_declared_limits,
 )
@@ -70,10 +72,8 @@ from remote_agents.adapters.tui.screens.confirm import (
 from remote_agents.adapters.tui.screens.dashboard import (
     SETTINGS_KEY,
     DashboardScreen,
-    host_remote_control_line,
 )
 from remote_agents.adapters.tui.screens.settings import SettingsScreen
-from remote_agents.application.host_remote_control import HOST_REMOTE_CONTROL_TITLE
 from remote_agents.application.permission_presets import PermissionSettings
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
@@ -191,7 +191,7 @@ def _context(
         projects=object(),  # type: ignore[arg-type]
         refresh_catalogue=lambda: (_PROJECT,),
         catalogue=(_PROJECT,),
-        host_remote_control=host_remote_control,
+        host_remote_controls=codex_host(host_remote_control),
     )
     return TuiContext(
         backend=replace(
@@ -293,19 +293,18 @@ async def test_the_screen_mounts_showing_both_current_values() -> None:
         assert _row(app, REMOTE_CONTROL_DEFAULT_TITLE) == remote_control_default_line(
             RemoteControlDefault.ON
         )
-        assert _row(app, HOST_REMOTE_CONTROL_TITLE) == f"{HOST_REMOTE_CONTROL_TITLE} · off"
+        assert _row(app, CODEX_HOST.title) == f"{CODEX_HOST.title} · off"
 
 
-async def test_a_host_that_wired_neither_capability_draws_the_host_row_alone() -> None:
-    """The host row is a capability of its own and states its absence. A stored default is a
-    declared setting (ARCH-10): composition wires every declaration, so a host with none has
-    no provider that keeps one, and the screen draws no row for it."""
+async def test_a_host_that_declares_neither_draws_no_row_for_either() -> None:
+    """Both are declared settings (ARCH-10): composition wires every declaration, so a host with
+    none has no provider that keeps one, and the screen draws no row for it."""
     app = RemoteAgentsTui(_context())
     async with app.run_test() as pilot:
         await pilot.pause()
         await _open_settings(app, pilot)
         assert not any(line.startswith(REMOTE_CONTROL_DEFAULT_TITLE) for line in _rows(app))
-        assert _row(app, HOST_REMOTE_CONTROL_TITLE) == host_remote_control_line(None)
+        assert not any(line.startswith(CODEX_HOST.title) for line in _rows(app))
 
 
 # --- The Claude row -------------------------------------------------------------------
@@ -426,26 +425,21 @@ async def test_one_press_on_the_codex_row_issues_one_command_and_redraws_it() ->
         await _open_settings(app, pilot)
         screen = app.screen
         assert isinstance(screen, SettingsScreen)
-        await asyncio.wait_for(screen.confirm_codex_remote_control(), timeout=5)
+        await asyncio.wait_for(screen.press_host_remote_control(ProfileId("codex")), timeout=5)
         await pilot.pause()
         assert [c for c in control.calls if c.startswith("set_state")] == ["set_state:active"]
         assert isinstance(app.screen, SettingsScreen), "nothing was asked"
-        assert _row(app, HOST_REMOTE_CONTROL_TITLE) == f"{HOST_REMOTE_CONTROL_TITLE} · on"
-        assert HOST_REMOTE_CONTROL_TITLE in status(app), (
-            "the outcome is named in words here too (DEC-062)"
-        )
+        assert _row(app, CODEX_HOST.title) == f"{CODEX_HOST.title} · on"
+        assert CODEX_HOST.title in status(app), "the outcome is named in words here too (DEC-062)"
 
 
-async def test_the_codex_row_is_inert_where_no_host_control_is_wired() -> None:
+async def test_no_codex_row_is_drawn_where_no_switch_is_declared() -> None:
     app = RemoteAgentsTui(_context(claude_default=FakeRemoteControlDefault()))
     async with app.run_test() as pilot:
         await pilot.pause()
         await _open_settings(app, pilot)
-        await pilot.press("down")
-        await pilot.press("enter")
-        await pilot.pause()
         assert isinstance(app.screen, SettingsScreen)
-        assert _row(app, HOST_REMOTE_CONTROL_TITLE).endswith("· unavailable")
+        assert not any(line.startswith(CODEX_HOST.title) for line in _rows(app))
 
 
 # --- Getting in and out ----------------------------------------------------------------
@@ -634,7 +628,7 @@ async def test_read_failures_and_recovery_are_visible_per_setting(port_name, met
         assert len(failed) == 1
         title = failed[0].split(" · ")[0]
         neighbor = (
-            HOST_REMOTE_CONTROL_TITLE
+            CODEX_HOST.title
             if title == REMOTE_CONTROL_DEFAULT_TITLE
             else REMOTE_CONTROL_DEFAULT_TITLE
         )
@@ -741,9 +735,9 @@ async def test_codex_read_failure_cannot_offer_a_direction_from_its_cached_statu
         await _open_settings(app, pilot)
         control.status = AsyncMock(side_effect=RuntimeError("offline"))
         app.ask_to_confirm = AsyncMock(return_value=False)
-        await _press_row(app, pilot, HOST_REMOTE_CONTROL_TITLE)
+        await _press_row(app, pilot, CODEX_HOST.title)
         app.ask_to_confirm.assert_not_awaited()
-        assert "Last known:" in _row(app, HOST_REMOTE_CONTROL_TITLE)
+        assert "Last known:" in _row(app, CODEX_HOST.title)
         assert not any(call.startswith("set_state:") for call in control.calls)
 
 
@@ -752,12 +746,12 @@ async def test_unconfirmed_codex_command_marks_the_last_host_reading():
     app = RemoteAgentsTui(_context(host_remote_control=control))
     async with app.run_test() as pilot:
         await _open_settings(app, pilot)
-        word = _row(app, HOST_REMOTE_CONTROL_TITLE).split(" · ", 1)[1]
+        word = _row(app, CODEX_HOST.title).split(" · ", 1)[1]
         control.set_state = AsyncMock(side_effect=RuntimeError("could not verify daemon"))
         app.ask_to_confirm = AsyncMock(return_value=True)
-        await _press_row(app, pilot, HOST_REMOTE_CONTROL_TITLE)
+        await _press_row(app, pilot, CODEX_HOST.title)
         control.set_state.assert_awaited_once()
-        assert _row(app, HOST_REMOTE_CONTROL_TITLE).endswith(f"Last known: {word}")
+        assert _row(app, CODEX_HOST.title).endswith(f"Last known: {word}")
         assert any("could not be confirmed" in msg for msg in announcements(app))
 
 
@@ -1128,6 +1122,8 @@ def _wire(backend, name: str, port: object):
         return with_declared_limits(backend, **{_DECLARED_LIMITS[name]: port})
     if name == "claude_remote_control_default":
         return replace(backend, remote_control_defaults=declared_remote_defaults(claude=port))
+    if name == "host_remote_control":
+        return replace(backend, host_remote_controls=codex_host(port))
     if name == "permission_presets":
         port = _presets(port)
     return replace(backend, **{name: port})
@@ -1153,7 +1149,9 @@ async def test_the_screen_draws_its_rows_in_the_declared_order(tmp_path: Path) -
     from remote_agents.adapters.tui.screens import settings as module
 
     context = _context(
-        preferences_path=tmp_path / "preferences.json", claude_default=FakeRemoteControlDefault()
+        preferences_path=tmp_path / "preferences.json",
+        claude_default=FakeRemoteControlDefault(),
+        host_remote_control=FakeHostRemoteControl(),
     )
     backend = with_declared_limits(
         context.backend,

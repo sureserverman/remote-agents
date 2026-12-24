@@ -312,7 +312,7 @@ async def test_the_recorded_settings_file_reads_as_active(tmp_path: Path) -> Non
     from remote_agents.domain.remote_control import HostConnection, RemoteControlState
 
     wired = next(
-        descriptor.remote_control
+        descriptor.remote_control.control
         for descriptor in provider_descriptors()
         if str(descriptor.profile_id) == "codex"
     )

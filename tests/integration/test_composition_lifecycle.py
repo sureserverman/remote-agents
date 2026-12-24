@@ -7,7 +7,10 @@ from pathlib import Path
 
 import pytest
 from agent_set import AGENT_IDS
+from backends import host_spec
 from owner_channels import bot_boundary, channels_over, served
+
+from remote_agents.domain.models import ProfileId
 
 
 class FakeTerminal:
@@ -630,9 +633,9 @@ def test_compose_backend_builds_one_backend_from_the_real_helpers(
         assert backend.sessions is not None, "no session lifecycle use case"
         assert backend.projects is not None, "no project creation use case"
         assert backend.conversations is not None, "no resume service"
-        assert backend.host_remote_control is not None, (
+        assert ProfileId("codex") in backend.host_remote_controls, (
             "no host remote control: codex declares the capability, so a real composition "
-            "must carry it -- a None here would render 'unavailable' on a host that has it"
+            "must carry it, or no surface draws a row on a host that has it"
         )
         assert "existing" in {project.name for project in backend.catalogue}
         assert {str(profile.profile_id) for profile in backend.profiles} == set(AGENT_IDS)
@@ -929,8 +932,8 @@ def test_compose_backend_shares_one_codex_lock_between_launches_and_toggles(
 
         guards = backend.sessions._daemon_guards
         assert {str(profile) for profile in guards} == {"codex"}
-        assert backend.host_remote_control is not None
-        shared = backend.host_remote_control._guard
+        shared = backend.host_remote_controls[ProfileId("codex")]._guard
+        assert shared is not None
         assert all(guard is shared for guard in guards.values())
         assert shared._path == paths.codex_launch_lock_path
     finally:
@@ -1383,11 +1386,10 @@ async def test_a_claude_only_host_still_runs_its_activity_pass_with_no_watcher()
 def test_a_registry_declaring_no_host_remote_control_composes_none():
     """Absence is representable, because a host whose providers wire none must say so.
 
-    The mirror of the assertion above, and the reason `Backend.host_remote_control` is
-    optional at all: `None` is what a frontend reads with `is None` to render "unavailable"
-    (DEC-061/067), so a composition that could not produce one would make that branch dead.
+    The mirror of the assertion above: an empty mapping is what a frontend reads to draw no row
+    at all (DEC-061/067), so a composition that could not produce one would make that branch dead.
     """
-    from remote_agents.composition.backend import _host_remote_control
+    from remote_agents.composition.backend import _host_remote_controls
     from remote_agents.domain.models import ProfileId
     from remote_agents.ports.provider_descriptor import ProviderDescriptor
 
@@ -1398,30 +1400,64 @@ def test_a_registry_declaring_no_host_remote_control_composes_none():
         ProviderDescriptor(ProfileId("claude"), glyph="?", name="claude"),
         ProviderDescriptor(ProfileId("opencode"), glyph="?", name="opencode"),
     )
-    assert _host_remote_control(barren, store=object(), locks=object()) is None
+    assert _host_remote_controls(barren, store=object(), locks=object()) == {}
 
 
-def test_exactly_one_descriptor_may_own_the_host_toggle():
-    """The subject is the machine, so two providers claiming it is a wiring bug, not a merge.
-
-    Refused rather than resolved by order: picking the first would make the composition's
-    behaviour depend on registry iteration order, which is exactly the kind of silent
-    tie-break that only shows up on the host where the order differs.
-    """
-    import pytest
-
-    from remote_agents.composition.backend import _host_remote_control
+def test_each_declarer_gets_its_own_switch_in_registry_order():
+    """Two owners compose, each with its own service. The launch guard goes only to one whose
+    launches share its daemon (BL-037)."""
+    from remote_agents.composition.backend import _host_remote_controls
     from remote_agents.domain.models import ProfileId
     from remote_agents.ports.provider_descriptor import ProviderDescriptor
 
-    doubled = (
-        ProviderDescriptor(ProfileId("codex"), glyph="?", name="codex", remote_control=object()),
-        ProviderDescriptor(
-            ProfileId("opencode"), glyph="?", name="opencode", remote_control=object()
+    guard = object()
+    guarded = host_spec(object(), title="One", launches_share_daemon=True)
+    alone = host_spec(object(), title="Two")
+    switches = _host_remote_controls(
+        (
+            ProviderDescriptor(ProfileId("codex"), glyph="?", name="c", remote_control=guarded),
+            ProviderDescriptor(ProfileId("opencode"), glyph="?", name="o"),
+            ProviderDescriptor(ProfileId("agy"), glyph="?", name="a", remote_control=alone),
         ),
+        store=object(),
+        locks=object(),
+        guard=guard,
     )
-    with pytest.raises(ValueError):
-        _host_remote_control(doubled, store=object(), locks=object())
+    assert [str(profile) for profile in switches] == ["codex", "agy"]
+    assert [switch.spec for switch in switches.values()] == [guarded, alone]
+    assert [switch._guard for switch in switches.values()] == [guard, None]
+
+
+async def test_shutdown_closes_every_switch_within_one_close_timeout(monkeypatch):
+    """The unit's stop budget counts this step once, however many agents declare a switch; and
+    one that hangs or fails does not leave the next one's child unreclaimed."""
+    import asyncio
+    import time
+    from types import SimpleNamespace
+
+    from remote_agents.composition import service as service_module
+
+    monkeypatch.setattr(service_module, "CLOSE_TIMEOUT_SECONDS", 0.2)
+    closed: list[str] = []
+
+    class _Hangs:
+        async def aclose(self) -> None:
+            await asyncio.sleep(60)
+
+    class _Fails:
+        async def aclose(self) -> None:
+            raise RuntimeError("gone")
+
+    class _Closes:
+        async def aclose(self) -> None:
+            closed.append("closed")
+
+    switches = {"one": _Hangs(), "two": _Hangs(), "three": _Fails(), "four": _Closes()}
+    backend = SimpleNamespace(host_remote_controls=switches)
+    started = time.monotonic()
+    await service_module._close_host_remote_controls(SimpleNamespace(backend=backend))
+    assert time.monotonic() - started < 0.35
+    assert closed == ["closed"]
 
 
 async def test_the_host_toggle_is_drained_by_the_same_locks_as_the_session_service():
@@ -1436,7 +1472,7 @@ async def test_the_host_toggle_is_drained_by_the_same_locks_as_the_session_servi
 
     from remote_agents.application.host_remote_control import HostRemoteControlCommand
     from remote_agents.application.reconcile import SessionLocks
-    from remote_agents.composition.backend import _host_remote_control
+    from remote_agents.composition.backend import _host_remote_controls
     from remote_agents.domain.models import ProfileId
     from remote_agents.domain.remote_control import (
         HostConnection,
@@ -1459,15 +1495,18 @@ async def test_the_host_toggle_is_drained_by_the_same_locks_as_the_session_servi
             return True
 
     locks = SessionLocks()
-    service = _host_remote_control(
+    (service,) = _host_remote_controls(
         (
             ProviderDescriptor(
-                ProfileId("codex"), glyph="?", name="codex", remote_control=BlockingControl()
+                ProfileId("codex"),
+                glyph="?",
+                name="codex",
+                remote_control=host_spec(BlockingControl()),
             ),
         ),
         store=Store(),
         locks=locks,
-    )
+    ).values()
 
     task = asyncio.create_task(
         service.set_state(HostRemoteControlCommand(RemoteControlState.ACTIVE, "key-1"))
@@ -1908,7 +1947,7 @@ async def test_shutdown_abandons_an_enable_holding_the_codex_lock_after_the_drai
         store = SQLiteSessionStore(connection)
         locks = SessionLocks()
         lock = CodexLaunchLock(tmp_path / "codex-launch.lock")
-        toggles = HostRemoteControlService(_WedgedControl(), store, locks, guard=lock)
+        toggles = HostRemoteControlService(host_spec(_WedgedControl()), store, locks, guard=lock)
         terminal = _Terminal()
         composition = ServiceComposition(
             channels_over(build_private_bot(7, 11, backend=backend_for())),
@@ -2260,9 +2299,10 @@ def test_what_composition_wires_into_each_backend_field_meets_its_annotation(
     assert wrong == []
     # Every field that names one of this project's classes is wired on this home, in both
     # processes; one left `None` would go unchecked, so the count is exact rather than a floor.
-    # Sixteen: the fifteen ARCH-09 typed and `permission_presets`, typed before it.
+    # Fifteen: fourteen of those ARCH-09 typed and `permission_presets`, typed before it. The
+    # fifteenth of ARCH-09's is `host_remote_controls`, a mapping now that several may declare one.
     named = sum(1 for hint in hints.values() if named_class(hint) is not None)
-    assert named == 16
+    assert named == 15
     assert checked == {"serve": named, "console": named}
 
 

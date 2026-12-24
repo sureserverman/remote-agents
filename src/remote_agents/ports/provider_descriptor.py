@@ -45,6 +45,7 @@ from remote_agents.ports.agent_usage import ContextWindow
 from remote_agents.ports.ask_answer import AskAnswerContext, AskAnswers
 from remote_agents.ports.ask_notes import AskCard
 from remote_agents.ports.host_pairing import HostPairing
+from remote_agents.ports.host_remote_control import HostRemoteControlSpec
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 from remote_agents.ports.screen_check import ScreenCheck
@@ -921,12 +922,12 @@ class ProviderDescriptor:
     Typed, like `trust_dialog`, because it is one string.
     """
 
-    remote_control: object | None = None
-    """The provider's host-level Remote Control, shaped like `ports.host_remote_control`'s
-    protocol, or None when the provider has no host-level toggle.
+    remote_control: HostRemoteControlSpec | None = None
+    """The provider's host-level Remote Control with the words both surfaces draw it in, or None
+    when the provider has no host-level toggle.
 
-    The sixth field, added deliberately (DEC-070) rather than grown into: only Codex
-    publishes a Remote Control whose subject is *this machine*. Claude's toggle is a pane
+    The sixth field, added deliberately (DEC-070) rather than grown into: its subject is
+    *this machine*. Claude's toggle is a pane
     action and lives on the terminal port instead, so claude declares None here and is not
     thereby less capable — the two are different subjects, not two depths of one
     capability."""

@@ -96,7 +96,7 @@ def test_the_cycle_never_returns_the_state_it_was_given(state: RemoteControlDefa
 
 
 def test_the_title_names_the_provider() -> None:
-    """For the reason `HOST_REMOTE_CONTROL_TITLE` names Codex: two subjects, one screen.
+    """For the reason `HostRemoteControlSpec.title` names Codex: two subjects, one screen.
 
     An owner reading a bare *Remote Control* on a screen that carries both rows cannot tell
     which machine-or-pane it is about.

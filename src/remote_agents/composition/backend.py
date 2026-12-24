@@ -664,11 +664,13 @@ def compose_backend(
     # cached read drift from a written one tomorrow.
     stored_defaults = remote_control_defaults(descriptors, paths.home)
     # One guard for the machine's one daemon, held by the launches of whichever provider owns
-    # host Remote Control and by that provider's toggles (BL-037). The profiles come from the
-    # descriptors, as `_host_remote_control`'s owner does, rather than from a name here.
+    # host Remote Control and by that provider's toggles (BL-037). Which provider's launches
+    # attach to a daemon its toggle restarts is the descriptor's to say, not a name here.
     daemon_guard = codex_daemon_guard(paths.codex_launch_lock_path)
     daemon_profiles = [
-        descriptor.profile_id for descriptor in descriptors if descriptor.remote_control is not None
+        descriptor.profile_id
+        for descriptor in descriptors
+        if descriptor.remote_control is not None and descriptor.remote_control.launches_share_daemon
     ]
     permission_settings = PermissionSettings(
         ConfigPermissionSetting(config.path or paths.config_path),
@@ -799,7 +801,7 @@ def compose_backend(
         ),
         pane_reconnect=PaneReconnect(backend_store, runtime.terminal, backend_locks, controls),
         host_pairing=host_pairing,
-        host_remote_control=_host_remote_control(
+        host_remote_controls=_host_remote_controls(
             descriptors, store=backend_store, locks=backend_locks, guard=daemon_guard
         ),
         # Each provider's declared settings, with their live ports, in registry order
@@ -920,29 +922,25 @@ def _schedule_composers(descriptors) -> dict[str, object]:
     }
 
 
-def _host_remote_control(descriptors, *, store, locks, guard=None):
-    """Build the one host-level Remote Control use case, or `None` when nobody declares one.
+def _host_remote_controls(
+    descriptors, *, store, locks, guard=None
+) -> dict[ProfileId, HostRemoteControlService]:
+    """One use case for each provider that declares a per-computer Remote Control.
 
     Folded from the descriptors for the reason `provider_usage` is (ARCH-04, DEC-046): the
-    registry decides who answers, not a second table here that could disagree with it.
-
-    **Exactly one owner, refused rather than tie-broken.** The subject of this capability is
-    the machine, so two providers declaring it is not something to merge -- it is a wiring
-    bug, and picking the first would make behaviour depend on registry iteration order,
-    which only diverges on the host where the order differs. Today codex is the only
-    declarer and this branch is unreachable; it exists so that the day a second one lands,
-    the composition says so instead of quietly choosing.
+    registry decides who answers, not a second table here that could disagree with it. Each has
+    a lock of its own, since each switches a daemon of its own, and all share the one drain.
     """
-    owners = [descriptor for descriptor in descriptors if descriptor.remote_control is not None]
-    if not owners:
-        return None
-    if len(owners) > 1:
-        raise ValueError(
-            "more than one provider declares a host-level remote control "
-            f"({sorted(str(owner.profile_id) for owner in owners)}); the subject is the "
-            "machine, so exactly one may own it"
+    return {
+        descriptor.profile_id: HostRemoteControlService(
+            descriptor.remote_control,
+            store,
+            locks,
+            guard=guard if descriptor.remote_control.launches_share_daemon else None,
         )
-    return HostRemoteControlService(owners[0].remote_control, store, locks, guard=guard)
+        for descriptor in descriptors
+        if descriptor.remote_control is not None
+    }
 
 
 def _conversation_service(

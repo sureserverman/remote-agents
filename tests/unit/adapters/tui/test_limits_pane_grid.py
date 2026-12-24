@@ -44,9 +44,11 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
-from backends import SessionUseCaseDouble, backend_for, declared_remote_defaults
+from backends import SessionUseCaseDouble, backend_for, codex_host, declared_remote_defaults
 from textual.widgets import OptionList, Static
 
 from remote_agents.adapters.tui import rows as rows_module
@@ -477,7 +479,8 @@ class _FakeClaudeDefault:
 
 
 def _context(*, claude_default: object | None = None, limits=None) -> TuiContext:
-    """A surface wired with the stored default, and with or without a limits reader.
+    """A surface wired with the stored default, and with or without a limits reader. Codex's
+    switch is declared and cannot be read, so its word is *unavailable*.
 
     `replace` rather than a `backend_for` parameter, for the reason `test_settings_screen.py`
     gives: the support helper mirrors `Backend`'s fields by hand and this field is not among
@@ -489,6 +492,7 @@ def _context(*, claude_default: object | None = None, limits=None) -> TuiContext
         refresh_catalogue=lambda: (_CLAUDE_ROW_PROJECT,),
         catalogue=(_CLAUDE_ROW_PROJECT,),
         limits=limits,
+        host_remote_controls=codex_host(SimpleNamespace(status=AsyncMock(side_effect=OSError))),
     )
     return TuiContext(
         backend=replace(
@@ -599,14 +603,15 @@ async def test_the_limits_region_carries_no_remote_control_line() -> None:
         assert not any("Remote Control" in text for _id, text in _drawn(app)), _drawn(app)
 
 
-async def test_an_unwired_claude_default_says_unavailable_rather_than_going_missing() -> None:
-    """A composition with no Claude provider has declared an absence (DEC-009/DEC-061).
+async def test_an_unread_claude_default_says_unavailable_rather_than_going_missing() -> None:
+    """A declared default that cannot be read keeps its word (DEC-009/DEC-061).
 
     The word is drawn, because a missing word is indistinguishable from a surface that forgot
     to draw one -- and it is the application's own, so the settings screen, the bar and this
     header cannot drift apart on how they spell it (DEC-007).
     """
-    app = RemoteAgentsTui(_context(claude_default=None))
+    unreadable = SimpleNamespace(read=AsyncMock(side_effect=OSError))
+    app = RemoteAgentsTui(_context(claude_default=unreadable))
     async with app.run_test(size=(100, 30)) as pilot:
         await pilot.pause()
 
@@ -653,7 +658,7 @@ async def test_the_words_survive_a_host_that_wired_no_limits_reader() -> None:
 
 
 async def test_a_pushed_claude_reading_is_drawn_without_a_second_read() -> None:
-    """`show_claude_remote_control_default` draws a pushed reading without re-reading.
+    """`show_remote_control_default` draws a pushed reading without re-reading.
 
     **This method has no production caller**, and saying so here is the point: a green test
     over dead code is worse than no test, because it reads as proof the method is wired into a
@@ -675,7 +680,7 @@ async def test_a_pushed_claude_reading_is_drawn_without_a_second_read() -> None:
         await pilot.pause()
         reads = port.reads
 
-        app.screen.show_claude_remote_control_default(RemoteControlDefault.ON)
+        app.screen.show_remote_control_default(ProfileId("claude"), RemoteControlDefault.ON)
         await pilot.pause()
 
         assert _words(app)["claude"] == "on"

@@ -21,6 +21,7 @@ from pathlib import Path
 from kit import drive_or_skip
 
 from remote_agents.domain.models import SessionId
+from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.ports.agent_usage import AgentUsage, UsageQuery
 from remote_agents.ports.ask_answer import AskAnswerContext, AskUnreadable
 from remote_agents.ports.provider_descriptor import TurnEdge
@@ -231,7 +232,7 @@ def test_action_required_title_contract(descriptor) -> None:
 
 
 def test_remote_control_contract(descriptor) -> None:
-    """The host-level toggle answers three verbs and offers no way to tear the daemon down.
+    """The host-level toggle answers three verbs, and states every word both surfaces draw.
 
     Behavior, not address: the contract is that a provider declaring `remote_control` can be
     asked to read, to flip, and to mint a pairing code. Driving `status()` for real would
@@ -240,7 +241,14 @@ def test_remote_control_contract(descriptor) -> None:
     """
     import inspect
 
-    control = drive_or_skip(descriptor, "remote_control")
+    spec = drive_or_skip(descriptor, "remote_control")
+    where = descriptor.profile_id
+    assert spec.title.strip() and spec.summary.strip(), f"{where}'s switch has no words"
+    assert set(spec.cautions) == set(RemoteControlState) - {RemoteControlState.UNKNOWN}, (
+        f"{where} does not say what each direction does before the press"
+    )
+    assert all(caution.strip() for caution in spec.cautions.values())
+    control = spec.control
     for verb in ("status", "set_state", "pair"):
         method = getattr(control, verb, None)
         assert inspect.iscoroutinefunction(method), (

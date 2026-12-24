@@ -6,9 +6,11 @@ from html import escape as escape_html
 
 import pytest
 from backends import (
+    CODEX_HOST,
     FakeHostRemoteControl,
     SessionUseCaseDouble,
     backend_for,
+    codex_host,
     declared_limits,
     declared_remote_defaults,
 )
@@ -23,13 +25,13 @@ from remote_agents.adapters.telegram.service import (
 )
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_LABELS,
-    HOST_REMOTE_CONTROL_TITLE,
 )
 from remote_agents.application.remote_control_default import (
     REMOTE_CONTROL_DEFAULT_LABELS,
     REMOTE_CONTROL_DEFAULT_TITLE,
     next_remote_control_default,
 )
+from remote_agents.domain.models import ProfileId
 from remote_agents.domain.remote_control import (
     HostConnection,
     RemoteControlDefault,
@@ -93,7 +95,9 @@ def _bot(claude: object | None, codex: object | None) -> PrivateBotBoundary:
     parameter.
     """
     bot = build_private_bot(
-        OWNER, CHAT, backend=backend_for(sessions=_NoSessions(), host_remote_control=codex)
+        OWNER,
+        CHAT,
+        backend=backend_for(sessions=_NoSessions(), host_remote_controls=codex_host(codex)),
     )
     bot.backend = replace(
         bot.backend, remote_control_defaults=declared_remote_defaults(claude=claude)
@@ -176,7 +180,7 @@ async def test_both_rows_read_the_value_they_currently_have() -> None:
     assert _row_label(screen, REMOTE_CONTROL_DEFAULT_TITLE) == (
         f"{REMOTE_CONTROL_DEFAULT_TITLE}: {REMOTE_CONTROL_DEFAULT_LABELS[RemoteControlDefault.OFF]}"
     )
-    assert _row_label(screen, HOST_REMOTE_CONTROL_TITLE) == f"{HOST_REMOTE_CONTROL_TITLE}: on"
+    assert _row_label(screen, CODEX_HOST.title) == f"{CODEX_HOST.title}: on"
     assert claude.calls == ["read"], "drawing the screen reads; it must not write"
     assert codex.calls == ["status"], "and it asks the daemon nothing else"
 
@@ -277,7 +281,7 @@ async def test_the_codex_row_reaches_the_daemon_and_leaves_claude_alone() -> Non
 
     bot.callbacks.bind_pending(CHAT, 1)
     row = bot.callbacks.resolve(
-        _token(settings, _row_label(settings, HOST_REMOTE_CONTROL_TITLE)),
+        _token(settings, _row_label(settings, CODEX_HOST.title)),
         owner_id=OWNER,
         chat_id=CHAT,
         message_id=1,
@@ -296,7 +300,7 @@ async def test_the_codex_row_reaches_the_daemon_and_leaves_claude_alone() -> Non
     assert state is not None and state.action == "host.remote.set"
     await bot.settings._host_remote_control_act_reply(state.entity_id, direction_token, 1)
 
-    assert HOST_REMOTE_CONTROL_TITLE in host["text"], "the row led to the host's own screen"
+    assert CODEX_HOST.title in host["text"], "the row led to the host's own screen"
     assert codex.calls == ["status", "status", "set_state:active", "status"], codex.calls
     assert codex.connection is HostConnection.CONNECTED
     assert claude.calls == claude_calls_before, "the Codex journey touched Claude's setting"
@@ -315,16 +319,16 @@ async def test_a_host_that_declared_no_stored_default_draws_no_row_for_one() -> 
     assert not any(label.startswith(REMOTE_CONTROL_DEFAULT_TITLE) for label in _labels(screen)), (
         _labels(screen)
     )
-    assert any(label.startswith(HOST_REMOTE_CONTROL_TITLE) for label in _labels(screen)), (
+    assert any(label.startswith(CODEX_HOST.title) for label in _labels(screen)), (
         "the other row is unaffected by its sibling's absence"
     )
 
 
-async def test_a_composition_with_no_codex_control_says_so_rather_than_hiding_the_row() -> None:
+async def test_a_host_that_declares_no_switch_draws_no_row_and_no_word_for_one() -> None:
     screen = await _bot(FakeClaudeDefault(), None).settings.remote()
 
-    assert f"{HOST_REMOTE_CONTROL_TITLE} is unavailable." in screen.text, screen.text
-    assert not any(label.startswith(HOST_REMOTE_CONTROL_TITLE) for label in _labels(screen))
+    assert "Codex" not in screen.text and "unavailable" not in screen.text, screen.text
+    assert not any(label.startswith(CODEX_HOST.title) for label in _labels(screen))
     assert any(label.startswith(REMOTE_CONTROL_DEFAULT_TITLE) for label in _labels(screen))
 
 
@@ -332,7 +336,8 @@ async def test_a_host_that_wired_neither_row_still_draws_a_screen() -> None:
     screen = await _bot(None, None).settings.remote()
 
     assert REMOTE_CONTROL_DEFAULT_TITLE not in screen.text
-    assert f"{HOST_REMOTE_CONTROL_TITLE} is unavailable." in screen.text
+    assert screen.text
+    assert "unavailable" not in screen.text
 
 
 @pytest.mark.parametrize("current", list(RemoteControlDefault), ids=lambda state: state.value)
@@ -1300,7 +1305,6 @@ def _wiring(ports: dict[str, object]) -> dict[str, object]:
     }
     if "permission_presets" in ports:
         from remote_agents.application.permission_presets import PermissionSettings
-        from remote_agents.domain.models import ProfileId
         from remote_agents.domain.profiles import PermissionPreset
 
         fields["permission_presets"] = PermissionSettings(
@@ -1308,6 +1312,8 @@ def _wiring(ports: dict[str, object]) -> dict[str, object]:
         )
     if limits:
         fields["limits_sources"] = declared_limits(**limits)
+    if "host_remote_control" in ports:
+        fields["host_remote_controls"] = {ProfileId("codex"): fields.pop("host_remote_control")}
     if "claude_remote_control_default" in ports:
         fields["remote_control_defaults"] = declared_remote_defaults(
             claude=ports["claude_remote_control_default"]
@@ -1394,7 +1400,9 @@ async def test_each_settings_page_reads_only_its_own_controls_through_the_chat()
     readers = {name: port.read for name, port in ports.items()}
     readers["host_remote_control"] = host.status
     bot = build_private_bot(
-        OWNER, CHAT, backend=replace(backend_for(host_remote_control=host), **_wiring(ports))
+        OWNER,
+        CHAT,
+        backend=replace(backend_for(host_remote_controls=codex_host(host)), **_wiring(ports)),
     )
     chat = FakeChat()
 

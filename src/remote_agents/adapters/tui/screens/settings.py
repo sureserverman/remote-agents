@@ -42,7 +42,7 @@ from its vertical's spec (ARCH-10): a limits switch's title and labels from its
 default's row, live in `application/remote_control_default.py`, not here, because the bot's
 `/settings` screen renders that same row and `tests/architecture/check_imports.py` confines
 each driver adapter to its own subtree, so a line the bot must also draw cannot live in the
-terminal's. `HOST_REMOTE_CONTROL_TITLE` and `host_remote_control_line` spell the Codex
+terminal's. `HostRemoteControlSpec.title` and `host_remote_control_line` spell a switch's
 one. The bot's `/settings` screen draws the shared settings from the same words; the two
 terminal rows are this terminal's alone.
 That is DEC-007's point rather than a tidiness preference:
@@ -100,9 +100,9 @@ from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
 # by identity rather than by agreement.
 from remote_agents.adapters.tui.screens.dashboard import (
     _HOST_AMBIGUOUS_REMEDY,
-    _HOST_CONNECTION_EXPLANATIONS,
-    HOST_SETTINGS_ROW,
+    host_explanation,
     host_remote_control_line,
+    host_settings_row,
 )
 from remote_agents.application.backend import Backend
 from remote_agents.application.early_reset_setting import (
@@ -111,7 +111,6 @@ from remote_agents.application.early_reset_setting import (
     next_early_reset_notice,
 )
 from remote_agents.application.host_remote_control import (
-    HOST_DIRECTION_CAUTIONS,
     HOST_REMOTE_CONTROL_LABELS,
     OPENCODE_PAIRING_SCOPE,
     OPENCODE_PAIRING_STATE_NOTES,
@@ -153,7 +152,6 @@ _LOG = logging.getLogger(__name__)
 #: Stable ids for the rows, so `choose` routes on what the row *is* rather than on the
 #: position it happened to be drawn at. A row found by index is a row that acts on the wrong
 #: provider the day a third one is added.
-_CODEX_ROW = HOST_SETTINGS_ROW
 _OPENCODE_ROW = "settings:opencode-remote-control"
 _RESUME_ROW = "settings:resume-after-limit"
 _EARLY_RESET_ROW = "settings:early-reset-notice"
@@ -182,15 +180,16 @@ def permissions_row(profile_id: ProfileId) -> str:
 
 
 #: The rows that do not come from a vertical's declaration, by the group they sit in.
-_MACHINE_ROWS = (_CODEX_ROW, _OPENCODE_ROW)
+_MACHINE_ROWS = (_OPENCODE_ROW,)
 _RECOVERY_ROWS = (_RESUME_ROW, _EARLY_RESET_ROW, _ROLLOVER_ROW, _RESTART_RESUME_ROW)
 _TERMINAL_ROWS = (_THEME_ROW, _ORDER_ROW)
 
 
 def settings_rows(backend: Backend) -> tuple[str, ...]:
     """The rows this screen draws for `backend`, in the order it draws them: each declared
-    stored default, the machine's other subjects, each agent's launch permissions, each declared
-    limits switch in registry order (ARCH-10), recovery, then the two the terminal keeps for itself.
+    stored default, each declared switch of this computer, OpenCode's pairing, each agent's
+    launch permissions, each declared limits switch in registry order (ARCH-10), recovery, then
+    the two the terminal keeps for itself.
 
     A function rather than a counted tuple, for the reason `ALL_SCREENS` gives next door -- a
     numeral written once is a numeral the list grows past in silence -- and because the
@@ -199,6 +198,7 @@ def settings_rows(backend: Backend) -> tuple[str, ...]:
     presets = backend.permission_presets
     return (
         *(remote_default_row(s) for s in backend.remote_control_defaults.values()),
+        *map(host_settings_row, backend.host_remote_controls),
         *_MACHINE_ROWS,
         *map(
             permissions_row, (*presets.profiles, *presets.unoffered) if presets is not None else ()
@@ -353,13 +353,14 @@ class SettingsScreen(ChoiceScreen):
     def __init__(self, at_row: str | None = None) -> None:
         super().__init__()
         #: The row the cursor rests on at the first draw that has it, then forgotten
-        #: (`DashboardScreen.open_host_remote_control` opens this screen at the Codex row).
+        #: (`DashboardScreen.open_host_remote_control` opens this screen at the first of
+        #: this computer's switches).
         self._at_row = at_row
         #: One reading per declared setting, by profile id, made when the backend is first
         #: read (the screen is built before it is mounted on a backend).
         self._remote_defaults: dict[ProfileId, _Reading[RemoteControlDefault]] = {}
         self._limits: dict[ProfileId, _Reading[str]] = {}
-        self._host_status = _Reading[HostRemoteControlStatus](host_remote_control_line)
+        self._host_statuses: dict[ProfileId, _Reading[HostRemoteControlStatus]] = {}
         self._opencode_pairing = _Reading[PairingReading](opencode_pairing_line)
         self._permissions: dict[ProfileId, _Reading[PermissionPreset]] = {}
         self._resume = _Reading[bool](_resume_line)
@@ -412,8 +413,11 @@ class SettingsScreen(ChoiceScreen):
                 setting.profile_id, _Reading(_remote_default_line(setting))
             )
             await reading.refresh(setting.port.read)
-        host_status = backend.host_remote_control
-        await self._host_status.refresh(host_status.status if host_status is not None else None)
+        for profile_id, switch in backend.host_remote_controls.items():
+            status = self._host_statuses.setdefault(
+                profile_id, _Reading(partial(host_remote_control_line, title=switch.spec.title))
+            )
+            await status.refresh(switch.status)
         pairing = backend.host_pairing
         await self._opencode_pairing.refresh(pairing.reading if pairing is not None else None)
         permissions = backend.permission_presets
@@ -459,7 +463,11 @@ class SettingsScreen(ChoiceScreen):
                 for setting in backend.remote_control_defaults.values()
                 if setting.profile_id in self._remote_defaults
             ),
-            (_CODEX_ROW, self._codex_row_line()),
+            *(
+                (host_settings_row(profile_id), self._host_row_line(profile_id))
+                for profile_id in backend.host_remote_controls
+                if profile_id in self._host_statuses
+            ),
             (_OPENCODE_ROW, self._opencode_pairing.line()),
             *(
                 (permissions_row(profile_id), self._permissions[profile_id].line())
@@ -539,9 +547,10 @@ class SettingsScreen(ChoiceScreen):
             if key == limits_row(setting):
                 await self.advance_declared_limits(setting.profile_id)
                 return
-        if key == _CODEX_ROW:
-            await self.confirm_codex_remote_control()
-            return
+        for profile_id in backend.host_remote_controls:
+            if key == host_settings_row(profile_id):
+                await self.press_host_remote_control(profile_id)
+                return
         if key == _OPENCODE_ROW:
             await self.confirm_opencode_pairing()
             return
@@ -882,34 +891,33 @@ class SettingsScreen(ChoiceScreen):
             else:
                 self.announce(f"{title} could not be changed; it is still {word}.")
 
-    def _codex_row_line(self) -> str:
-        """The Codex row: its reading, then what the press it offers costs (DEC-169).
+    def _host_row_line(self, profile_id: ProfileId) -> str:
+        """One switch of this computer: its reading, then what the press it offers costs (DEC-169).
 
         The toggle acts on one press, so the warning a confirmation used to carry is drawn
         here, under the row, before the press -- for the one direction the drawn reading
         opens, or for both where it opens both. With no reading yet both are drawn: the press
         re-reads before acting, and whichever way it then goes was warned of.
         """
-        line = self._host_status.line()
-        reading = self._host_status.value
+        cautions = self.services.backend.host_remote_controls[profile_id].spec.cautions
+        line = self._host_statuses[profile_id].line()
+        reading = self._host_statuses[profile_id].value
         directions = (
-            host_remote_control_directions(reading)
-            if reading is not None
-            else tuple(HOST_DIRECTION_CAUTIONS)
+            host_remote_control_directions(reading) if reading is not None else tuple(cautions)
         )
         return "\n".join(
             [line]
             + [
-                f"{HOST_REMOTE_CONTROL_LABELS[direction]}: {HOST_DIRECTION_CAUTIONS[direction]}"
+                f"{HOST_REMOTE_CONTROL_LABELS[direction]}: {cautions[direction]}"
                 for direction in directions
             ]
         )
 
-    async def confirm_codex_remote_control(self) -> None:
+    async def press_host_remote_control(self, profile_id: ProfileId) -> None:
         """Re-read the daemon and act in the direction its reading opens, on the press.
 
         One press acts (DEC-169, OD-19): the row itself carries what each direction costs
-        (`HOST_DIRECTION_CAUTIONS`, drawn under it), so nothing is asked after the press.
+        (`HostRemoteControlSpec.cautions`, drawn under it), so nothing is asked after the press.
         The one press that sets this machine's host toggle in the terminal: the dashboard's `h`
         key opens this row rather than acting (`DashboardScreen.open_host_remote_control`),
         because this row is where what each direction costs is drawn before the press.
@@ -925,18 +933,19 @@ class SettingsScreen(ChoiceScreen):
         pressing a button that cannot explain itself is the failure this whole line exists to
         end.
         """
-        control = self.services.backend.host_remote_control
+        control = self.services.backend.host_remote_controls.get(profile_id)
         if control is None or self.tui.busy:
             return
+        spec = control.spec
         async with self.holding_the_guard():
             await self._read_every_row()
             if not self.showing:
                 return
             self._draw_settings_rows()
-            if self._host_status.stale:
-                self.announce("Codex Remote Control could not be read. Try refreshing Settings.")
+            if self._host_statuses[profile_id].stale:
+                self.announce(f"{spec.title} could not be read. Try refreshing Settings.")
                 return
-            status = self._host_status.value
+            status = self._host_statuses[profile_id].value
             directions = host_remote_control_directions(status)
             if not directions:
                 return
@@ -945,17 +954,15 @@ class SettingsScreen(ChoiceScreen):
                 remedy = _HOST_AMBIGUOUS_REMEDY.get(status.connection, "") if status else ""
                 if remedy:
                     self.announce(
-                        f"{host_remote_control_line(status)}. {remedy}".strip(),
+                        f"{host_remote_control_line(status, spec.title)}. {remedy}".strip(),
                         severity="warning",
                     )
-                explanation = (
-                    _HOST_CONNECTION_EXPLANATIONS.get(status.connection, "") if status else ""
-                )
-                picked = await self.tui.ask_for_host_direction(directions, explanation)
+                explanation = host_explanation(spec, status.connection) if status else ""
+                picked = await self.tui.ask_for_host_direction(spec, directions, explanation)
                 if picked is None:
                     return
                 chosen = picked
-        await self.tui.set_host_remote_control(chosen, self)
+        await self.tui.set_host_remote_control(profile_id, chosen, self)
 
     async def confirm_opencode_pairing(self) -> None:
         """Choose one OpenCode host-pairing transition and act on it, from this screen handler.
@@ -1037,11 +1044,13 @@ class SettingsScreen(ChoiceScreen):
             link, remote = link_to_show
             await self.tui.show_opencode_pairing_link(link, remote=remote)
 
-    def mark_host_remote_control_unconfirmed(self) -> None:
-        self._host_status.stale = True
+    def mark_host_remote_control_unconfirmed(self, profile_id: ProfileId) -> None:
+        self._host_statuses[profile_id].stale = True
         self._draw_settings_rows()
 
-    def show_host_remote_control(self, status: HostRemoteControlStatus | None) -> None:
+    def show_host_remote_control(
+        self, profile_id: ProfileId, status: HostRemoteControlStatus | None
+    ) -> None:
         """Draw a reading this screen did not read itself, and name it in words.
 
         The one caller is `RemoteAgentsTui.set_host_remote_control`, which has just been handed
@@ -1050,10 +1059,11 @@ class SettingsScreen(ChoiceScreen):
         `LimitsRegion`'s method of the same job, because the app drives both positions through
         it and a second name would be a second thing for that one caller to know about.
         """
-        self._host_status.value = status
-        self._host_status.stale = False
+        reading = self._host_statuses[profile_id]
+        reading.value = status
+        reading.stale = False
         self._draw_settings_rows()
-        self.set_status(f"{host_remote_control_line(status)}.")
+        self.set_status(f"{reading.line()}.")
 
 
 def _pairing_idempotency_key() -> str:

@@ -27,7 +27,7 @@ What this file pins, in the order the owner meets it:
   that refuses a repeat: a reused key would make the second press unretryable, which is the
   cost `HostRemoteControlService.set_state` documents burning on a failed attempt.
 * **Every direction word on screen comes from `application/`.** Asserted against
-  `HOST_REMOTE_CONTROL_LABELS` and `HOST_REMOTE_CONTROL_TITLE` rather than against string
+  `HOST_REMOTE_CONTROL_LABELS` and `HostRemoteControlSpec.title` rather than against string
   literals, so a surface that re-spelled either would fail here rather than drift quietly
   (DEC-007's reason for the shared table).
 """
@@ -41,10 +41,12 @@ from datetime import UTC, datetime
 import pytest
 import segno
 from backends import (
+    CODEX_HOST,
     FakeHostPairingService,
     FakeHostRemoteControl,
     SessionUseCaseDouble,
     backend_for,
+    codex_host,
     declared_remote_defaults,
     fake_pairing_reading,
 )
@@ -74,9 +76,7 @@ from remote_agents.adapters.tui.screens.dashboard import (
 )
 from remote_agents.application import host_remote_control as host_remote_control_module
 from remote_agents.application.host_remote_control import (
-    HOST_DIRECTION_CAUTIONS,
     HOST_REMOTE_CONTROL_LABELS,
-    HOST_REMOTE_CONTROL_TITLE,
     OPENCODE_PAIRING_EXPOSURE_CONSEQUENCE,
     OPENCODE_PAIRING_GRANT_NOTE,
     OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
@@ -151,7 +151,7 @@ def _context(host_remote_control: object | None = None) -> TuiContext:
             projects=object(),  # type: ignore[arg-type]
             refresh_catalogue=lambda: (_PROJECT,),
             catalogue=(_PROJECT,),
-            host_remote_control=host_remote_control,
+            host_remote_controls=codex_host(host_remote_control),
         ),
         profiles=(ProfileAvailability("claude", True),),
         attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
@@ -165,14 +165,14 @@ def _header_words(app: RemoteAgentsTui) -> dict[str, str]:
     first where the line is too narrow for it, so it is found by the providers, not the title.
     """
     text = _status(app)
-    match = re.search(r"(?:Remote Control\s+)?claude (.+?) · codex (.+?)\s*$", text)
+    match = re.search(r"(?:Remote Control\s+)?(?:claude (.+?) · )?codex (.+?)\s*$", text)
     assert match, f"no Remote Control words in the header: {text!r}"
     return {"claude": match.group(1), "codex": match.group(2)}
 
 
 def _host_row(app: RemoteAgentsTui) -> str:
     """The host reading as the dashboard header drew it, in the line's own wording."""
-    return f"{HOST_REMOTE_CONTROL_TITLE} · {_header_words(app)['codex']}"
+    return f"{CODEX_HOST.title} · {_header_words(app)['codex']}"
 
 
 def _limit_pane_lines(app: RemoteAgentsTui) -> list[str]:
@@ -185,23 +185,24 @@ def _limit_pane_lines(app: RemoteAgentsTui) -> list[str]:
 
 def test_the_line_names_the_fact_from_the_application_s_own_title() -> None:
     line = host_remote_control_line(
-        HostRemoteControlStatus.observed(HostConnection.DISABLED, server_name=None)
+        HostRemoteControlStatus.observed(HostConnection.DISABLED, server_name=None),
+        CODEX_HOST.title,
     )
-    assert line.startswith(HOST_REMOTE_CONTROL_TITLE)
-    assert line == f"{HOST_REMOTE_CONTROL_TITLE} · off"
+    assert line.startswith(CODEX_HOST.title)
+    assert line == f"{CODEX_HOST.title} · off"
 
 
 def test_an_absent_capability_renders_unavailable_rather_than_nothing() -> None:
     """DEC-009/DEC-061: a declared absence is a reading, and the pane states it."""
-    assert host_remote_control_line(None) == f"{HOST_REMOTE_CONTROL_TITLE} · unavailable"
+    assert host_remote_control_line(None, CODEX_HOST.title) == f"{CODEX_HOST.title} · unavailable"
 
 
 @pytest.mark.parametrize("connection", list(HostConnection), ids=lambda c: c.value)
 def test_every_connection_renders_a_line_that_says_something(connection: HostConnection) -> None:
     status = HostRemoteControlStatus.observed(connection, server_name=None)
-    line = host_remote_control_line(status)
-    assert line.startswith(f"{HOST_REMOTE_CONTROL_TITLE} · ")
-    assert line.removeprefix(f"{HOST_REMOTE_CONTROL_TITLE} · ").strip()
+    line = host_remote_control_line(status, CODEX_HOST.title)
+    assert line.startswith(f"{CODEX_HOST.title} · ")
+    assert line.removeprefix(f"{CODEX_HOST.title} · ").strip()
 
 
 def test_no_two_connections_render_alike() -> None:
@@ -214,7 +215,7 @@ def test_no_two_connections_render_alike() -> None:
     """
     rendered = {
         connection: host_remote_control_line(
-            HostRemoteControlStatus.observed(connection, server_name=None)
+            HostRemoteControlStatus.observed(connection, server_name=None), CODEX_HOST.title
         )
         for connection in HostConnection
     }
@@ -232,10 +233,12 @@ def test_a_stopped_daemon_is_not_reported_as_off() -> None:
     on by not acting.
     """
     absent = host_remote_control_line(
-        HostRemoteControlStatus.observed(HostConnection.DAEMON_ABSENT, server_name=None)
+        HostRemoteControlStatus.observed(HostConnection.DAEMON_ABSENT, server_name=None),
+        CODEX_HOST.title,
     )
     off = host_remote_control_line(
-        HostRemoteControlStatus.observed(HostConnection.DISABLED, server_name=None)
+        HostRemoteControlStatus.observed(HostConnection.DISABLED, server_name=None),
+        CODEX_HOST.title,
     )
     assert absent != off
     assert not absent.endswith("· off")
@@ -246,7 +249,7 @@ async def test_the_dashboard_header_draws_the_line() -> None:
     async with app.run_test() as pilot:
         await pilot.pause()
         assert isinstance(app.screen, DashboardScreen)
-        assert _host_row(app) == f"{HOST_REMOTE_CONTROL_TITLE} · off"
+        assert _host_row(app) == f"{CODEX_HOST.title} · off"
 
 
 async def test_the_console_limits_pane_no_longer_draws_the_line() -> None:
@@ -258,11 +261,11 @@ async def test_the_console_limits_pane_no_longer_draws_the_line() -> None:
         assert not any("Remote Control" in line for line in _limit_pane_lines(app))
 
 
-async def test_a_host_with_no_toggle_wired_still_draws_the_line() -> None:
+async def test_a_host_that_declares_no_switch_draws_no_word_for_one() -> None:
     app = RemoteAgentsTui(_context(None))
     async with app.run_test() as pilot:
         await pilot.pause()
-        assert _host_row(app) == f"{HOST_REMOTE_CONTROL_TITLE} · unavailable"
+        assert _status(app).strip() == "● 1 running"
 
 
 async def test_the_header_is_redrawn_by_the_reload_the_timer_drives() -> None:
@@ -293,7 +296,7 @@ async def test_the_header_is_redrawn_by_the_reload_the_timer_drives() -> None:
 # suspended screen is waiting for the thing under test to stop being true.
 #
 # The behavioural cases therefore drive the Settings Codex row's press,
-# `confirm_codex_remote_control`, as a task of the test's own, exactly as
+# `press_host_remote_control`, as a task of the test's own, exactly as
 # `test_tui_force_stop.py`'s `_open_the_confirm` does, and answer any chooser with keys. The
 # dashboard's `h` key no longer acts (DEC-169): it opens Settings on that row, which says what
 # each direction costs before the press. A task of the test's own runs on the test's task, so
@@ -327,7 +330,7 @@ async def _asking(app: RemoteAgentsTui, pilot) -> asyncio.Task[None]:
         await _settle(app, pilot)
     screen = app.screen
     assert isinstance(screen, SettingsScreen)
-    task = asyncio.create_task(screen.confirm_codex_remote_control())
+    task = asyncio.create_task(screen.press_host_remote_control(ProfileId("codex")))
     await pilot.pause()
     return task
 
@@ -397,7 +400,7 @@ async def test_one_press_acts_in_the_one_open_direction() -> None:
         assert _set_calls(control) == ["set_state:active"], control.calls
         assert _is_settings(app), "no question was put in front of it"
         firsts = [row.splitlines()[0] for row in _settings_rows(app)]
-        assert f"{HOST_REMOTE_CONTROL_TITLE} · on" in firsts, firsts
+        assert f"{CODEX_HOST.title} · on" in firsts, firsts
 
 
 async def test_the_real_key_leaves_the_surface_answering() -> None:
@@ -451,9 +454,9 @@ async def test_the_key_opens_the_row_that_says_what_the_press_costs(connection, 
         choices = app.screen.query_one("#choices", OptionList)
         assert choices.highlighted is not None
         row = str(choices.get_option_at_index(choices.highlighted).prompt)
-        assert row.startswith(HOST_REMOTE_CONTROL_TITLE), row
+        assert row.startswith(CODEX_HOST.title), row
         for direction in offered:
-            assert HOST_DIRECTION_CAUTIONS[direction] in row, row
+            assert CODEX_HOST.cautions[direction] in row, row
         assert not _set_calls(control), "opening the row acts on nothing"
 
         await pilot.press("enter")
@@ -600,7 +603,10 @@ async def test_a_reading_that_opens_two_directions_asks_which_rather_than_guessi
         )
         said = announcements(app)
         assert said, "the reading and its remedy are still what the owner needs"
-        assert any(host_remote_control_line(control_status(control)) in one for one in said)
+        assert any(
+            host_remote_control_line(control_status(control), CODEX_HOST.title) in one
+            for one in said
+        )
 
 
 @pytest.mark.parametrize(
@@ -828,7 +834,7 @@ async def test_no_two_readings_paint_alike_at_any_width_we_support(width: int) -
     from remote_agents.adapters.tui.screens.dashboard import _HOST_CONNECTION_WORDS
 
     # 23 columns of title and separator, and one column for the ellipsis itself.
-    budget = width - 52 - 1 - len(f"{HOST_REMOTE_CONTROL_TITLE} · ")
+    budget = width - 52 - 1 - len(f"{CODEX_HOST.title} · ")
     painted: dict[str, HostConnection] = {}
     for connection, word in _HOST_CONNECTION_WORDS.items():
         visible = word if len(word) <= budget else word[:budget]
@@ -912,7 +918,7 @@ async def test_the_chooser_says_what_each_direction_costs_before_the_press() -> 
             )
             shown = " ".join(str(app.screen.query_one("#status", Static).render()).split())
             for direction in (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE):
-                assert " ".join(HOST_DIRECTION_CAUTIONS[direction].split()) in shown, shown
+                assert " ".join(CODEX_HOST.cautions[direction].split()) in shown, shown
             assert "restarts" in shown and "lose the conversation" in shown
             await pilot.press("escape")
             await _until(lambda: _is_settings(app), why="cancelling")
@@ -966,7 +972,7 @@ def _bar_context(control, stored, bar: _BarWords) -> TuiContext:
             projects=object(),  # type: ignore[arg-type]
             refresh_catalogue=lambda: (_PROJECT,),
             catalogue=(_PROJECT,),
-            host_remote_control=control,
+            host_remote_controls=codex_host(control),
             remote_control_defaults=declared_remote_defaults(claude=stored),
         ),
         profiles=(ProfileAvailability("claude", True),),
@@ -1030,9 +1036,7 @@ async def test_the_limits_pane_publishes_the_words_it_draws_for_every_reading() 
     assert [m.provider for m in seen[0][2]] == ["claude", "codex"], "the design's order"
 
 
-async def test_an_unwired_capability_publishes_unavailable_as_unknown() -> None:
-    from remote_agents.ports.console import RemoteControlTone
-
+async def test_a_host_that_declares_neither_publishes_no_mark() -> None:
     bar = _BarWords()
     app = RemoteAgentsTui(_bar_context(None, None, bar))
     async with app.run_test() as pilot:
@@ -1040,10 +1044,7 @@ async def test_an_unwired_capability_publishes_unavailable_as_unknown() -> None:
         await _settle(app, pilot)
         marks, _ = bar.published[-1]
 
-    assert {m.provider: (m.word, m.tone) for m in marks} == {
-        "claude": ("unavailable", RemoteControlTone.UNKNOWN),
-        "codex": ("unavailable", RemoteControlTone.UNKNOWN),
-    }
+    assert marks == ()
 
 
 async def test_leaving_the_limits_pane_publishes_the_unset() -> None:
@@ -1171,9 +1172,9 @@ async def test_the_settings_codex_row_says_what_its_press_costs(connection, offe
     async with app.run_test(size=(120, 40)) as pilot:
         await app.push_screen(SettingsScreen())
         await _settle(app, pilot)
-        row = next(row for row in _settings_rows(app) if row.startswith(HOST_REMOTE_CONTROL_TITLE))
+        row = next(row for row in _settings_rows(app) if row.startswith(CODEX_HOST.title))
     for direction in RemoteControlState.ACTIVE, RemoteControlState.INACTIVE:
-        said = HOST_DIRECTION_CAUTIONS[direction] in row
+        said = CODEX_HOST.cautions[direction] in row
         assert said is (direction in offered), (direction, row)
     assert not _set_calls(control), "drawing the row acts on nothing"
 

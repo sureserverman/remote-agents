@@ -32,8 +32,12 @@ every one of them advertise an affordance it cannot perform.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
+from remote_agents.adapters.agents.codex.remote_control import (
+    host_remote_control as codex_switch,
+)
 from remote_agents.application.ask_answers import AskOutcome, AskReading
 from remote_agents.application.backend import Backend
 from remote_agents.application.errors import DuplicateCommandError
@@ -66,6 +70,7 @@ from remote_agents.ports.host_pairing import (
     ServiceConfiguration,
     ServiceIdentity,
 )
+from remote_agents.ports.host_remote_control import HostRemoteControlSpec
 
 _UNSET: object = object()
 
@@ -147,7 +152,7 @@ def backend_for(
     shared_server: Callable[[object], bool | None] | None = _UNSET,  # type: ignore[assignment]
     pane_reconnect: object | None = _UNSET,
     host_pairing: object | None = _UNSET,
-    host_remote_control: object | None = _UNSET,
+    host_remote_controls: object = _UNSET,
     limits_sources: object = _UNSET,
     remote_control_defaults: object = _UNSET,
     auto_rollover: object | None = _UNSET,
@@ -192,7 +197,7 @@ def backend_for(
         "usage": usage,
         "pane_reconnect": pane_reconnect,
         "host_pairing": host_pairing,
-        "host_remote_control": host_remote_control,
+        "host_remote_controls": host_remote_controls,
         "limits_sources": limits_sources,
         "remote_control_defaults": remote_control_defaults,
         "auto_rollover": auto_rollover,
@@ -356,11 +361,37 @@ def tui_context_for(**arguments: object):
     return TuiContext(backend=backend_for(**backend), **surface)  # type: ignore[arg-type]
 
 
+CODEX_HOST = codex_switch()
+"""Codex's switch for this computer as its vertical declares it: its title and its cautions."""
+
+
+def host_spec(control: object, *, title: str = CODEX_HOST.title, **stated) -> HostRemoteControlSpec:
+    """A declared switch over `control`, in Codex's words but for what the caller states."""
+    return replace(
+        CODEX_HOST,
+        control=control,
+        title=title,
+        **{"launches_share_daemon": False, **stated},  # type: ignore[arg-type]
+    )
+
+
+def codex_host(control: object | None) -> dict[ProfileId, object]:
+    """`Backend.host_remote_controls` holding `control` as Codex's switch, or empty for None.
+
+    A double that declares no words of its own is given Codex's.
+    """
+    if control is None:
+        return {}
+    if not hasattr(control, "spec"):
+        control.spec = CODEX_HOST  # type: ignore[attr-defined]
+    return {ProfileId("codex"): control}
+
+
 class FakeHostRemoteControl:
     """A scripted host-level Remote Control, for a test that cares about the toggle.
 
     Shaped like `application.host_remote_control.HostRemoteControlService` rather than like
-    the port beneath it, because that is what `Backend.host_remote_control` carries and what
+    the port beneath it, because that is what `Backend.host_remote_controls` carries and what
     both surfaces drive. It keeps the service's two contracts that a surface can observe --
     a reading is returned rather than raised, and a repeated idempotency key is refused --
     so a surface test exercising the fake exercises the real shape.
@@ -369,7 +400,13 @@ class FakeHostRemoteControl:
     round trip rather than only the call.
     """
 
-    def __init__(self, connection: HostConnection = HostConnection.DISABLED) -> None:
+    def __init__(
+        self,
+        connection: HostConnection = HostConnection.DISABLED,
+        *,
+        spec: HostRemoteControlSpec | None = None,
+    ) -> None:
+        self.spec = CODEX_HOST if spec is None else spec
         self.connection = connection
         self.server_name: str | None = "Paisleys-Blender"
         self.claimed: set[str] = set()

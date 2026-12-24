@@ -29,6 +29,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from backends import CODEX_HOST
 from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.registry import reserved_keys_by_profile
@@ -1232,7 +1233,6 @@ async def test_the_function_keys_reach_the_pane_the_owner_is_in_and_the_agent_th
         SETTINGS_INSTRUCTION,
         THEME_TITLE,
     )
-    from remote_agents.application.host_remote_control import HOST_REMOTE_CONTROL_TITLE
     from remote_agents.application.remote_control_default import REMOTE_CONTROL_DEFAULT_TITLE
     from remote_agents.domain.models import SessionState
 
@@ -1243,7 +1243,7 @@ async def test_the_function_keys_reach_the_pane_the_owner_is_in_and_the_agent_th
     sequences = {"F2": "\x1bOQ", "F5": "\x1b[15~", "F8": "\x1b[19~"}
     settings_titles = (
         REMOTE_CONTROL_DEFAULT_TITLE,
-        HOST_REMOTE_CONTROL_TITLE,
+        CODEX_HOST.title,
         LIMITS_SOURCE_TITLE,
         THEME_TITLE,
         PROJECT_ORDER_TITLE,

@@ -1320,10 +1320,10 @@ def remote_control_words_args(
 
     The words are the limits pane's own (DEC-084/DEC-085: the existing state words, never a
     pairing code). Each state word is coloured by its tone and every mark carries its own
-    glyph, so colour is never the only signal (DEC-010). `None` unsets both values, which the
-    bar reads as nothing to claim.
+    glyph, so colour is never the only signal (DEC-010). `None`, or no mark at all, unsets both
+    values, which the bar reads as nothing to claim.
     """
-    if marks is None:
+    if not marks:
         return (
             console_option_unset_args(REMOTE_CONTROL_OPTION),
             console_option_unset_args(REMOTE_CONTROL_COMPACT_OPTION),

@@ -58,7 +58,7 @@ from remote_agents.ports.host_pairing import (
     ServiceAvailability,
     ServiceConfiguration,
 )
-from remote_agents.ports.host_remote_control import DaemonGuard, HostRemoteControl
+from remote_agents.ports.host_remote_control import DaemonGuard, HostRemoteControlSpec
 from remote_agents.ports.provider_errors import ProviderUnavailable
 from remote_agents.ports.session_store import SessionStore
 
@@ -74,30 +74,6 @@ HOST_REMOTE_CONTROL_LABELS: dict[RemoteControlState, str] = {
     RemoteControlState.ACTIVE: "Remote Control on",
     RemoteControlState.INACTIVE: "Remote Control off",
 }
-
-#: What each direction costs, said on the screen that offers it, before the press: the toggle
-#: acts on one press (DEC-169, amending DEC-033), so this is the only warning there is. Both
-#: surfaces read this one table (DEC-091); it was two copies kept in step by hand, the bot's
-#: and the terminal's confirmation. The off wording was measured on 2026-09-03: the daemon is
-#: replaced, an attached pane is not killed, and what it loses is the conversation (DEC-071).
-#: The on wording follows codex-cli 0.162.1 restarting the daemon on every toggle (BL-037).
-HOST_DIRECTION_CAUTIONS: dict[RemoteControlState, str] = {
-    RemoteControlState.ACTIVE: (
-        "Turning it on enrols the whole machine with the relay. The Codex daemon restarts, so "
-        "Codex sessions already running reconnect but lose the conversation they are in. "
-        "Restart one your phone cannot reach afterwards."
-    ),
-    RemoteControlState.INACTIVE: (
-        "Turning it off unenrols the whole machine, so a paired phone stops reaching any Codex "
-        "session on it. The daemon restarts, so an attached Codex session loses the "
-        "conversation it is in; the pane itself survives."
-    ),
-}
-
-#: What the fact itself is called. Named for the provider because the subject is the host:
-#: an owner who already knows the Claude pane toggle would otherwise read a bare "Remote
-#: Control" as that one, and act on the wrong machine-versus-pane assumption.
-HOST_REMOTE_CONTROL_TITLE = "Codex Remote Control"
 
 #: The connections in which there is a live relay link to pair a phone *to*. Pairing while
 #: disabled would mint a code that expires unused, which reads to an owner as a broken
@@ -140,9 +116,9 @@ def host_remote_control_directions(
     return _DIRECTIONS[status.connection]
 
 
-def pair_available(status: HostRemoteControlStatus | None) -> bool:
+def pair_available(status: HostRemoteControlStatus | None, spec: HostRemoteControlSpec) -> bool:
     """Whether offering `Pair` would produce a code that can actually pair anything."""
-    if status is None:
+    if status is None or not spec.pairs:
         return False
     return status.connection in _PAIRABLE
 
@@ -169,6 +145,16 @@ class PairCommand:
     """One owner-issued request to mint a pairing code."""
 
     idempotency_key: str
+
+
+def pairing_profile(switches: Mapping[ProfileId, HostRemoteControlService]) -> ProfileId | None:
+    """The agent whose switch pairs a phone, or None where none does."""
+    return next((profile for profile, switch in switches.items() if switch.spec.pairs), None)
+
+
+def first_profile(switches: Mapping[ProfileId, HostRemoteControlService]) -> ProfileId | None:
+    """The agent whose switch a door with room for one opens: the pairing one, else the first."""
+    return pairing_profile(switches) or next(iter(switches), None)
 
 
 class HostRemoteControlService:
@@ -209,13 +195,14 @@ class HostRemoteControlService:
 
     def __init__(
         self,
-        control: HostRemoteControl,
+        spec: HostRemoteControlSpec,
         store: SessionStore,
         locks: SessionLocks,
         *,
         guard: DaemonGuard | None = None,
     ) -> None:
-        self._control = control
+        self.spec = spec
+        self._control = spec.control
         self._store = store
         self._locks = locks
         self._host_lock = asyncio.Lock()

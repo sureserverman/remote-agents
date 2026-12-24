@@ -24,7 +24,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from backends import SessionUseCaseDouble, backend_for
+from backends import CODEX_HOST, SessionUseCaseDouble, backend_for
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Footer, Header, Static
 from textual.widgets._footer import FooterKey
@@ -213,10 +213,11 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
     ConfirmScreen: lambda: ConfirmScreen("Stop it?", "Stop"),
     ForceConfirmModal: lambda: ForceConfirmModal.for_record(_record()),
     HostRemoteControlDirectionModal: lambda: HostRemoteControlDirectionModal(
-        (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE)
+        CODEX_HOST, (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE)
     ),
     HostPairingCodeModal: lambda: HostPairingCodeModal(
-        PairingCode(code="ABCD-1234", expires_at=datetime.now(UTC) + timedelta(minutes=5))
+        PairingCode(code="ABCD-1234", expires_at=datetime.now(UTC) + timedelta(minutes=5)),
+        CODEX_HOST.title,
     ),
     OpenCodePairingActionModal: lambda: OpenCodePairingActionModal(
         PairingReading(PairingState.SERVING, remote_route=False),
