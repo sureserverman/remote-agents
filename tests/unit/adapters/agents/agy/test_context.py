@@ -150,3 +150,12 @@ def test_another_agents_screen_gives_none() -> None:
 @pytest.mark.parametrize("screen", ["", "\n\n", " ctx 5% ──", "─" * 50 + "\n> \n"])
 def test_what_holds_no_box_gives_none(screen: str) -> None:
     assert divider_context(screen) is None
+
+
+@pytest.mark.parametrize("name", ["draft", "draft_50", "busy_draft"])
+def test_a_draft_of_several_paragraphs_hides_no_mark(name: str) -> None:
+    lines = _saved(name).split("\n")
+    lower = max(index for index, line in enumerate(lines) if _MARK.search(line))
+    for empty in ("", "  "):
+        screen = "\n".join([*lines[:lower], empty, "  a second", empty, empty, *lines[lower:]])
+        assert _percent(screen) == _percent(_saved(name)) is not None

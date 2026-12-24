@@ -9,7 +9,7 @@ import os
 import sqlite3
 import threading
 import time
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import (
     AbstractAsyncContextManager,
     AbstractContextManager,
@@ -162,7 +162,6 @@ from remote_agents.domain.rollover import RolloverState
 from remote_agents.ports.agent_activity import ActivityConfidence, ActivityKind, AgentActivity
 from remote_agents.ports.agent_control import TurnRunning, guarded_send
 from remote_agents.ports.agent_usage import AgentLimits
-from remote_agents.ports.ask_notes import AskNotes
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout
 from remote_agents.ports.interrupted_resumes import RESUMING, InterruptedResumes
@@ -460,7 +459,6 @@ def build_restart_resume(
     notify: Callable[[tuple[ResumeReport, ...], int], Awaitable[None]] | None,
     stopping: Callable[[], bool],
     lock_path: Path | None = None,
-    ask_notes: AskNotes | None = None,
     ready: Callable[[SessionId], Awaitable[Readiness]] | None = None,
     working: Callable[[SessionId], Awaitable[bool | None]] | None = None,
     owned_profiles: frozenset[str] = frozenset(),
@@ -550,9 +548,6 @@ def build_restart_resume(
         for session in started_marks.sessions():
             if session not in kept and session not in pending:
                 started_marks.forget(session)
-        for session in () if ask_notes is None else ask_notes.sessions():
-            if session not in kept and session not in pending:
-                ask_notes.forget(session)
 
     async def key_claimed(key: str) -> bool:
         return await store.idempotency_key_claimed(key)  # type: ignore[attr-defined]
@@ -1520,6 +1515,7 @@ def _hold_paused_turns(
     activities: Sequence[AgentActivity],
     now: float | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    waiting: Collection[str] = frozenset(),
 ) -> list[AgentActivity]:
     """Hold back each paused "finished", and release it once its session has stayed quiet.
 
@@ -1528,6 +1524,10 @@ def _hold_paused_turns(
     when the session does anything else -- any later activity, or a turn its hook marked after
     the pause -- and released as an ordinary `COMPLETED` after `_PAUSED_QUIET_SECONDS` of
     neither. Returns this pass's other activities, in order, with any released ones after them.
+
+    A session in `waiting` is not quiet: a subagent's question outlives the main turn, and a
+    "finished" said beside it would retire the owner's line about it. The two minutes start again
+    when it is answered.
 
     **A released one is stamped with its release.** The feed lists rows in the order they were
     stored and ages each by its stamp, so one stored two minutes late under its pause's stamp
@@ -1548,6 +1548,8 @@ def _hold_paused_turns(
         started = markers.started_at(session_id) if markers is not None else None
         if started is not None and started > paused.observed_at:
             del held[session_id]
+        elif session_id in waiting:
+            held[session_id] = (paused, moment)
         elif moment - since >= _PAUSED_QUIET_SECONDS:
             del held[session_id]
             passing.append(replace(paused, paused=False, observed_at=clock()))
@@ -1605,11 +1607,7 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
             )
         except Exception:
             _LOG.exception("draining the activity spool failed")
-    try:
-        activities = _hold_paused_turns(composition, activities)
-    except Exception:
-        _LOG.exception("holding paused turns failed; they are delivered as they arrived")
-        activities = [replace(activity, paused=False) for activity in activities]
+    asks: tuple[AgentActivity, ...] = ()
     if composition.approval_watcher is not None:
         try:
             reported_needs_answer_session_ids = tuple(
@@ -1623,9 +1621,18 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
             composition.approval_watcher.mark_needs_answer_reported(
                 reported_needs_answer_session_ids
             )
-            activities.extend(await composition.approval_watcher.poll())
+            asks = await composition.approval_watcher.poll()
         except Exception:
-            _LOG.exception("the Codex approval watch failed")
+            _LOG.exception("the approval watch failed")
+    try:
+        waiting = (
+            () if composition.approval_watcher is None else composition.approval_watcher.waiting()
+        )
+        activities = _hold_paused_turns(composition, activities, waiting=waiting)
+    except Exception:
+        _LOG.exception("holding paused turns failed; they are delivered as they arrived")
+        activities = [replace(activity, paused=False) for activity in activities]
+    activities.extend(asks)
     if composition.limit_evidence is not None:
         try:
             await composition.limit_evidence()
@@ -2046,6 +2053,7 @@ def compose_service(
     # The markers the agents' hooks write into the spool (BL-108, DEC-104): the relay's sweep
     # ends those of sessions that are gone, and the service's fast check reads which to re-check.
     turn_markers = FileTurnMarkers(paths.activity_directory)
+    ask_notes = FileAskNotes(paths.activity_directory)
     relay = PromptRelay(
         terminal,
         SQLiteQueuedPromptStore(ui_connection),
@@ -2146,8 +2154,9 @@ def compose_service(
             # And those whose hook notes the calls it may ask about, read off the pane as well.
             noted=NotedAsks(
                 ask_cards(descriptors),
-                FileAskNotes(paths.activity_directory).latest,
-                terminal.capture,
+                ask_notes.latest,
+                partial(terminal.capture, styled=True),
+                ask_notes.sweep,
             ),
         ),
         paths.activity_directory,
@@ -2290,7 +2299,6 @@ def compose_service(
                 turn_markers=turn_markers,
                 conversation_marks=FileConversationMarks(paths.activity_directory),
                 started_marks=FileStartedMarks(paths.activity_directory),
-                ask_notes=FileAskNotes(paths.activity_directory),
                 rollovers=SQLiteRolloverStore(connection),
                 capabilities=backend.conversations.capabilities,
                 outcomes=SQLiteInterruptedResumes(connection),

@@ -185,7 +185,7 @@ def test_the_licence_never_lets_an_event_wait_for_an_answer() -> None:
 def test_the_installed_command_is_this_interpreter_s_and_names_nothing_else(hooks: Path) -> None:
     install_agent_hooks(hooks, provider="agy")
     commands = set(_commands(json.loads(hooks.read_bytes())["remote-agents"]))
-    assert commands == {f"{sys.executable} -m remote_agents agent-event --provider agy"}
+    assert commands == {f"{sys.executable} -I -m remote_agents agent-event --provider agy"}
 
 
 def _commands(held: object) -> list[str]:

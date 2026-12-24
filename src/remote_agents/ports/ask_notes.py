@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -21,6 +22,17 @@ class AskNote:
     """The class of thing it would ask about, as a token `ask_class` reads."""
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class AskCard:
+    """The question on an agent's screen, as its vertical reads it."""
+
+    mark: str
+    """What tells this question from the next one, holding no word of either: a digest."""
+
+    shows: Callable[[str], bool]
+    """Whether the question is about this note's `detail`, as far as the screen shows it all."""
+
+
 class AskNotes(Protocol):
     """At most one note per session, the last; never raises."""
 
@@ -28,6 +40,8 @@ class AskNotes(Protocol):
 
     def latest(self, session_id: str) -> AskNote | None: ...
 
-    def sessions(self) -> tuple[str, ...]: ...
-
     def forget(self, session_id: str) -> None: ...
+
+    def sweep(self, kept: Collection[str]) -> None:
+        """Forget every session's but these, and what a killed hook left half written."""
+        ...

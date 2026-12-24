@@ -67,6 +67,12 @@ came after any of seven cancels:
 alone: `⎿  Interrupted · What should Antigravity CLI do instead?` directly above the box
 (`docs/acceptance-agy-screens.md` § Interrupt).
 
+**What follows from that.** Until the service has seen the screen idle, it takes the cancelled turn for
+a running one. If you start a new conversation (`/clear`, `/resume`) and write in it before that, the
+session goes on naming the first conversation: no payload tells the new one from another `agy` that
+the turn itself started. That other `agy` has the session's variable too, so its end is told as the
+session's.
+
 ## Background work
 
 A turn that ends while a command of its own still runs sends `Stop` with `fullyIdle: false`

@@ -10,11 +10,15 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import tempfile
+import time
+from collections.abc import Collection
 from datetime import datetime
 from pathlib import Path
 
+from remote_agents.ports.agent_activity import bounded_detail_line
 from remote_agents.ports.ask_notes import AskNote
 from remote_agents.ports.private_directory import open_private_directory
 from remote_agents.ports.session_identity import safe_session_id
@@ -24,6 +28,9 @@ _PENDING = ".pending-"
 _READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
 #: More than any note this writes, whose detail is one bounded line.
 _MAXIMUM_BYTES = 32_768
+#: No hook is still writing a note this old.
+_ABANDONED_SECONDS = 3600
+_TOKEN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 class FileAskNotes:
@@ -68,22 +75,24 @@ class FileAskNotes:
         finally:
             os.close(descriptor)
 
-    def sessions(self) -> tuple[str, ...]:
-        if not self._is_real_directory():
-            return ()
-        try:
-            return tuple(
-                entry.name
-                for entry in os.scandir(self._directory)
-                if safe_session_id(entry.name) is not None and entry.is_file(follow_symlinks=False)
-            )
-        except OSError:
-            return ()
-
     def forget(self, session_id: str) -> None:
         name = safe_session_id(session_id)
         if name is not None and self._is_real_directory():
             _unlink(self._directory / name)
+
+    def sweep(self, kept: Collection[str]) -> None:
+        if not self._is_real_directory():
+            return
+        horizon = time.time() - _ABANDONED_SECONDS
+        try:
+            for entry in list(os.scandir(self._directory)):
+                if entry.name.startswith(_PENDING):
+                    if entry.stat(follow_symlinks=False).st_mtime < horizon:
+                        _unlink(Path(entry.path))
+                elif safe_session_id(entry.name) is not None and entry.name not in kept:
+                    _unlink(Path(entry.path))
+        except OSError:
+            return
 
     def _is_real_directory(self) -> bool:
         try:
@@ -108,6 +117,9 @@ def _note(content: bytes) -> AskNote | None:
         detail, ask = document["detail"], document["ask"]
     except (ValueError, TypeError, KeyError, RecursionError):
         return None
-    if at.tzinfo is None or not isinstance(detail, str) or not detail:
+    # Held to the bounds it was written under, since anything of this user can write here.
+    if at.tzinfo is None or detail is None or bounded_detail_line(detail) != detail:
         return None
-    return AskNote(at, detail, ask) if ask is None or isinstance(ask, str) else None
+    if ask is not None and not (isinstance(ask, str) and _TOKEN.fullmatch(ask)):
+        return None
+    return AskNote(at, detail, ask)

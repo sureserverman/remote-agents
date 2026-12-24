@@ -12,7 +12,7 @@ be left empty was made by the install, and removal deletes it.
 from __future__ import annotations
 
 import os
-import sys
+import re
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from shlex import split
@@ -34,6 +34,10 @@ from remote_agents.adapters.agents.hook_settings import (
 from remote_agents.ports.hook_review import HookState
 
 _LARGEST = 1024 * 1024
+#: The spool command however an owner spelled it: by the interpreter, or by the program's name.
+_OUR_COMMAND = re.compile(
+    r"(?:-m\s+remote_agents|(?:^|[\s/'\"])remote-agents['\"]?)\s+agent-event\b"
+)
 
 
 def install_named_entry(path: Path, provider: _HookProvider, command: str) -> tuple[bool, str]:
@@ -94,7 +98,8 @@ def remove_named_entry(path: Path, provider: _HookProvider) -> tuple[bool, str]:
     return True, f"removed {path}, which held only this project's hooks"
 
 
-def named_entry_state(path: Path, provider: _HookProvider) -> HookState:
+def named_entry_state(path: Path, provider: _HookProvider, command: str) -> HookState:
+    """`command` is what this build would write."""
     path, shape = path.absolute(), _shape(provider)
     _refuse_what_is_not_the_owners(path, writing=False)
     if not path.exists():
@@ -106,11 +111,31 @@ def named_entry_state(path: Path, provider: _HookProvider) -> HookState:
         return HookState.EDITED
     if shape.key not in document:
         return HookState.MISSING
-    held = document[shape.key]
-    command = next(_commands(held))
-    runnable = split(command)[0] == sys.executable and os.access(sys.executable, os.X_OK)
-    current = runnable and held == _entry(command, provider)
+    runnable = os.access(split(command)[0], os.X_OK)
+    current = runnable and document[shape.key] == _entry(command, provider)
     return HookState.INSTALLED if current else HookState.STALE
+
+
+def runs_nothing_of_ours(path: Path, provider: _HookProvider) -> bool:
+    """Whether no event can reach us through this file: no handler in it runs our command, or it is
+    not JSON, and then the agent runs none of it. Raises for a file that cannot be read."""
+    path = path.absolute()
+    _refuse_what_is_not_the_owners(path, writing=False)
+    if not path.exists():
+        return True
+    try:
+        path.read_bytes()
+    except OSError as error:
+        raise HookInstallError(f"cannot read {path}: {error}") from error
+    try:
+        document = read_hook_document(path, None)
+    except HookInstallError:
+        return True
+    ours = document.get(_shape(provider).key)
+    switched_off = isinstance(ours, dict) and ours.get("enabled") is False
+    if not switched_off and any(_OUR_COMMAND.search(command) for command in _commands(ours)):
+        return False
+    return not _runs_beside(document, _shape(provider))
 
 
 def _shape(provider: _HookProvider) -> _NamedEntry:
@@ -179,7 +204,7 @@ def _runs_beside(document: Mapping[str, Any], shape: _NamedEntry) -> str:
         for name, entry in document.items()
         if name != shape.key
         and not (isinstance(entry, dict) and entry.get("enabled") is False)
-        and any("-m remote_agents agent-event" in command for command in _commands(entry))
+        and any(_OUR_COMMAND.search(command) for command in _commands(entry))
     )
 
 

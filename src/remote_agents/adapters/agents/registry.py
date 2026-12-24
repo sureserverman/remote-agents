@@ -96,6 +96,7 @@ from remote_agents.adapters.agents.cursor.generation import read_process_generat
 from remote_agents.adapters.agents.cursor.hooks import GROK_PROVIDER
 from remote_agents.adapters.agents.cursor.usage import CursorUsageReader
 from remote_agents.adapters.agents.hook_settings import (
+    ISOLATED,
     HookInstallError,
     _foreign_status_line_note,
     _foreign_variant_note,
@@ -127,6 +128,7 @@ from remote_agents.adapters.agents.named_hook_entry import (
     install_named_entry,
     named_entry_state,
     remove_named_entry,
+    runs_nothing_of_ours,
 )
 from remote_agents.adapters.agents.opencode.containment import SharedServerContainment
 from remote_agents.adapters.agents.opencode.downgrade import (
@@ -154,6 +156,7 @@ from remote_agents.ports.agent_usage import (
     UsageQuery,
 )
 from remote_agents.ports.ask_answer import AskAnswerContext, AskAnswers
+from remote_agents.ports.ask_notes import AskCard
 from remote_agents.ports.hook_review import HookState
 from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.limit_screen import LimitScreen
@@ -841,13 +844,15 @@ def hooks_missing(
 
     Read each time it is asked: an install while the service runs counts at once. Only a plain
     absence answers True. Hooks of another build still report, and settings that cannot be read
-    say nothing either way.
+    say nothing either way. A named entry that was emptied by hand is an absence too.
     """
     descriptor = _profile_descriptors(descriptors).get(profile_id)
     if descriptor is None or descriptor.hooks is None:
         return False
     name = str(descriptor.hooks)
     try:
+        if _provider(name).named_entry is not None:
+            return runs_nothing_of_ours(default_settings_path(home, provider=name), _provider(name))
         return hook_state(name, default_settings_path(home, provider=name)) is HookState.MISSING
     except (HookInstallError, OSError):
         return False
@@ -985,14 +990,14 @@ def profiles_watched_by_title(
 
 def ask_cards(
     descriptors: tuple[ProviderDescriptor, ...] | None = None,
-) -> Mapping[str, Callable[[str, str], bool]]:
+) -> Mapping[str, Callable[[str], AskCard | None]]:
     """The curated profiles whose hook notes the calls it may ask about, each with its vertical's
-    own answer to whether the ask on its screen is about a noted one (`shows_noted_ask`)."""
+    own reading of the question on its screen (`HookLicence.ask_card`)."""
     return MappingProxyType(
         {
-            name: licence.shows_noted_ask
+            name: licence.ask_card
             for name, licence in _profile_licences(descriptors).items()
-            if licence.shows_noted_ask is not None
+            if licence.ask_card is not None
         }
     )
 
@@ -1175,7 +1180,7 @@ argued for here.
 *Our groups are found by what they run — not by what they say.* There is nowhere in the
 documented hook schema to put a marker key, and inventing one risks tripping a validator
 upstream, so a group is recognised as ours when every command in it, split into words, has
-``-m remote_agents agent-event`` immediately after the interpreter, followed by nothing or by
+``-m remote_agents agent-event`` after the interpreter and its ``-I``, followed by nothing or by
 the one option this installer knows how to add — and when the group carries no key but
 ``hooks``, since the groups written here are matcherless and carry nothing else. Ignoring the
 interpreter in front is what makes reinstalling after the virtualenv moves replace the stale
@@ -1280,7 +1285,9 @@ def prepare_hook_downgrade(provider: str, spool: Path) -> None:
     prepare(spool)
 
 
-def opencode_plugin_state(settings_path: Path) -> str | None:
+def opencode_plugin_state(
+    settings_path: Path, current: Callable[[str], bool] = rendered_by_this_build
+) -> str | None:
     """Whether the OpenCode plugin beside this settings file is this build's, for `doctor`.
 
     `"current"`; `"out_of_date"` -- ours by the installer's own test (a regular file that begins
@@ -1292,13 +1299,15 @@ def opencode_plugin_state(settings_path: Path) -> str | None:
     Read as the turn markers are: without following a link, without blocking on a pipe, a
     regular file only, and bounded, so no file at this path can hang or exhaust `doctor`. A
     folder this user may not search raises `HookInstallError`: what it holds is not known.
+
+    `current` is what of a generated file's text counts as this build's.
     """
     _refuse_closed_folders(settings_path, _OPENCODE)
     path = _plugin_path(settings_path, _OPENCODE)
-    state = _plugin_file_state(path, PLUGIN_MARKER, rendered_by_this_build)
+    state = _plugin_file_state(path, PLUGIN_MARKER, current)
     if state is None:
         state = _plugin_file_state(
-            settings_path.parent / LEGACY_PLUGIN_PATH, PLUGIN_MARKER, rendered_by_this_build
+            settings_path.parent / LEGACY_PLUGIN_PATH, PLUGIN_MARKER, current
         )
         return "out_of_date" if state == "current" else state
     return state
@@ -1384,7 +1393,7 @@ def _agent_event_argv(
     means the two spellings cannot drift into disagreeing about which command this project
     installed.
     """
-    argv = [str(executable), "-m", "remote_agents", "agent-event"]
+    argv = [str(executable), ISOLATED, "-m", "remote_agents", "agent-event"]
     if not provider.flagless:
         argv += ["--provider", provider.name]
     if activity_directory is not None:
@@ -1507,15 +1516,20 @@ def grok_hook_state(path: Path) -> str:
 
 def hook_state(provider: str, path: Path) -> HookState:
     """What is installed for `provider` at its settings file, for `doctor`, whichever shape it
-    takes. Stale is ours, and not what this build would write; installing again replaces it.
+    takes. Stale is ours, and not what this build would write: one that reports to a folder the
+    service does not read is that too. Installing again replaces it.
     Edited runs our command in a group the installer does not claim: it would add a second."""
     selected = _provider(provider)
     try:
         _refuse_closed_folders(path, selected)
         if selected.named_entry is not None:
-            return named_entry_state(path, selected)
+            return named_entry_state(
+                path, selected, agent_event_command(Path(sys.executable), provider=provider)
+            )
         if selected.owned_file is not None:
-            return _owned_file_state(path, selected.owned_file)
+            return _owned_file_state(
+                path, selected.owned_file, _agent_event_argv(Path(sys.executable), None, selected)
+            )
         if selected.dedicated_file:
             _check_dedicated_hook_path(path)
         if not path.exists():
@@ -1549,20 +1563,15 @@ def hook_state(provider: str, path: Path) -> HookState:
         return HookState.STALE
     if any(ours[event][0]["hooks"][0].get("timeout") != s for event, s in selected.timeouts):
         return HookState.STALE
-    programs = {Path(shlex.split(entry[0]["command"])[0]) for entry in entries}
-    runnable = programs == {Path(sys.executable)} and os.access(sys.executable, os.X_OK)
-    return HookState.INSTALLED if runnable else HookState.STALE
+    written = agent_event_command(Path(sys.executable), provider=provider)
+    commands = {shlex.join(shlex.split(entry[0]["command"])) for entry in entries}
+    current = commands == {written} and os.access(sys.executable, os.X_OK)
+    return HookState.INSTALLED if current else HookState.STALE
 
 
-def _owned_file_state(path: Path, owned: _OwnedFile) -> HookState:
+def _owned_file_state(path: Path, owned: _OwnedFile, written: list[str]) -> HookState:
     def current(text: str) -> bool:
-        command = embedded_command(text)
-        return (
-            command is not None
-            and command[:1] == [sys.executable]
-            and os.access(sys.executable, os.X_OK)
-            and owned.render(command) == text
-        )
+        return os.access(sys.executable, os.X_OK) and owned.render(written) == text
 
     _check_dedicated_hook_path(path)
     state = _plugin_file_state(path, owned.marker, current)
@@ -1575,7 +1584,10 @@ def _owned_file_state(path: Path, owned: _OwnedFile) -> HookState:
 
 def _plugin_state(path: Path, document: Mapping[str, object], provider: _HookProvider) -> HookState:
     """The plugin file and the entry that names it: a file nothing points at is not loaded."""
-    file = opencode_plugin_state(path)
+    written = _agent_event_argv(Path(sys.executable), None, provider)
+    file = opencode_plugin_state(
+        path, lambda text: rendered_by_this_build(text) and embedded_command(text) == written
+    )
     if file == "not_ours":
         return HookState.UNREADABLE
     assert provider.plugin is not None

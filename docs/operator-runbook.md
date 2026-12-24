@@ -1876,7 +1876,15 @@ again. Both path flags default to the real ones and exist so that the live drill
 agent end to end without going near either. `--activity-dir` must be absolute, and it is refused
 when another user can write to any existing ancestor of it without the sticky bit. Note that
 `serve` always drains `~/.local/state/remote-agents/activity`, so an `--activity-dir` pointing
-anywhere else in production means the hooks spool where the service does not read.
+anywhere else in production means the hooks spool where the service does not read. `doctor` calls
+such hooks out of date, and a plain install puts them right.
+
+**The installed command runs Python isolated (`-I`) since 0.95.0.** An agent runs a hook in the
+project's folder, and before that a file there with the name of one of Python's own modules, such as
+`logging.py`, was loaded in its place. Hooks installed by an older release go on reporting, `doctor`
+calls them out of date, and each agent's install line replaces them. Codex asks you to trust its
+hooks again. Before going back below 0.95.0, take the hooks out with `--remove`: an older release
+does not know this command as its own, and its install would add a second one.
 
 ### Verifying the install
 
@@ -2019,7 +2027,7 @@ Every component must be a real directory, and the leaf `drwx------`. A spool tha
 managed Claude sessions finish work is this fault; a spool that grows without shrinking is the
 opposite one, and points at the service rather than at the hook — check
 `journalctl --user -u remote-agents.service` for the three lines the activity pass can log —
-`draining the activity spool failed`, `the Codex approval watch failed`, and
+`draining the activity spool failed`, `the approval watch failed`, and
 `delivering activity notifications failed`. Each source is guarded separately on purpose, so
 which one appears tells you which half failed. (This said `activity watch pass failed` until
 2026-08-30, a string that has never appeared in the source — an operator following it found
@@ -2217,7 +2225,8 @@ sends, and the owner can press Stop while it waits. Declining to speak is logged
 no longer identify at all.
 
 An **inferred** observation appends one further sentence, "This is a guess, not something it
-reported." Two signals are inferred: the Codex `Action Required` title edge described above, and
+reported." Two signals are inferred: a title that says a question waits, when nothing says which (Codex's
+`Action Required` described above, and Antigravity's `needs you`), and
 a limit stop read off the pane rather than reported by a hook (DEC-107). Nothing said either, so
 each is worth telling the owner and not worth telling them as a fact. The terminal feed marks the
 same rows with `~` beside the kind glyph, explained first in the feed's title as "~ guessed"; it is a character rather than a colour, so it survives `NO_COLOR` (DEC-010). The hedge is appended on the

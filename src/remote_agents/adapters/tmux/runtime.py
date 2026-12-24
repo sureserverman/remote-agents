@@ -1422,10 +1422,11 @@ class TmuxTerminal:
         key would delete each get nothing.
 
         It is over when the marker has gone (the agent's hook ended it) or moved (it took its
-        next queued message; a nested agent's own submit in these seconds would look the same),
-        or when the agent's cut-off line is newly drawn, or the prompt stands in the box again
-        (Claude, before its first output). Claude fires no hook for it, so its marker is ended
-        here, once the screen has stayed ended. A screen not shown over keeps it, with a new
+        next queued message; a nested agent's own submit in these seconds would look the same).
+        For an agent whose hook says nothing of a key, the turn had finished by itself instead.
+        It is over too when the agent's cut-off line is newly drawn, or the prompt stands in the
+        box again (Claude, before its first output). Claude fires no hook for it, so its marker is
+        ended here, once the screen has stayed ended. A screen not shown over keeps it, with a new
         start: a message queued in Claude starts at once under the same marker.
 
         A key that ended a wait of the agent's own (`InterruptKey.waits`) is not watched: the
@@ -1487,7 +1488,9 @@ class TmuxTerminal:
             while asyncio.get_running_loop().time() < deadline:
                 await asyncio.sleep(0.1)
                 if self._turn_started(session_id) != started:
-                    return InterruptOutcome.INTERRUPTED
+                    if interrupt.hook_tells or (await look())[0] > drawn:
+                        return InterruptOutcome.INTERRUPTED
+                    return InterruptOutcome.ALREADY_DONE
                 count, over, back = await look()
                 # Or one already there, when an older one scrolled off as this one was drawn.
                 if count > drawn or (count and over) or (back and back == returned):

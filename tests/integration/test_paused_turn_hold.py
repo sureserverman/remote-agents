@@ -132,6 +132,20 @@ def test_one_sessions_hold_leaves_the_others_activity_alone() -> None:
     assert list(composition.paused_turns) == [_SESSION]
 
 
+def test_a_waiting_session_is_not_quiet() -> None:
+    """A subagent's question outlives the main turn. "Finished" beside it would retire the line
+    that asks, and the two minutes start again when it is answered."""
+    composition = _composition()
+    _hold_paused_turns(composition, [_activity(paused=True)], now=0.0)
+    late = _PAUSED_QUIET_SECONDS * 3
+
+    assert _hold_paused_turns(composition, [], now=late, waiting={_SESSION}) == []
+    assert _hold_paused_turns(composition, [], now=late + _PAUSED_QUIET_SECONDS - 1) == []
+    (released,) = _hold_paused_turns(composition, [], now=late + _PAUSED_QUIET_SECONDS)
+
+    assert released.kind is ActivityKind.COMPLETED
+
+
 class _Notifier:
     def __init__(self) -> None:
         self.delivered: list[AgentActivity] = []
@@ -205,3 +219,32 @@ async def test_a_session_closed_while_its_finish_is_held_gets_no_feed_row(tmp_pa
     assert composition.paused_turns == {}
     assert await SQLiteActivityStore(connection).recent(limit=5) == ()
     connection.close()
+
+
+async def test_a_question_seen_as_the_quiet_runs_out_holds_the_finish(tmp_path) -> None:
+    """The title is read before the hold is judged, so the pass that first sees the question does
+    not also say "finished"."""
+    ask = _activity(ActivityKind.NEEDS_ANSWER)
+
+    class Watcher:
+        def mark_needs_answer_reported(self, _sessions) -> None: ...
+
+        async def poll(self) -> tuple[AgentActivity, ...]:
+            return (ask,)
+
+        def waiting(self) -> frozenset[str]:
+            return frozenset({_SESSION})
+
+    notifier = _Notifier()
+    composition = ServiceComposition(
+        channels_over(SimpleNamespace(notifier=notifier)), None, None, approval_watcher=Watcher()
+    )
+    composition.paused_turns[_SESSION] = (
+        _activity(paused=True),
+        time.monotonic() - _PAUSED_QUIET_SECONDS,
+    )
+
+    await _watch_activity_once(composition)
+
+    assert notifier.delivered == [ask]
+    assert _SESSION in composition.paused_turns

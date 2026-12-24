@@ -192,6 +192,13 @@ def spool_agent_event(
         # looked up before either. Accepted cost: a vertical that fails to load no longer ends
         # the marker its turn started; the screen read ends it, as DEC-104 allows.
         found = licence()
+        if document is None and found is not None and found.longest_payload > len(raw):
+            raw += payload.read(found.longest_payload + 1 - len(raw))
+            if len(raw) <= found.longest_payload:
+                document = _document(raw, found.longest_payload)
+                if document is None:
+                    return 0
+                fields = document
         if document is None and found is not None and found.oversized is not None:
             # A provider whose long answer comes before the standard names (Grok's does) says
             # how to read its own event from the prefix; its result is the whole document the
@@ -387,6 +394,12 @@ def spool_agent_event(
                 pass
         if document is None:
             return 0
+        if edge is TurnEdge.ENDS and found is not None and found.ask_card is not None:
+            # A turn paused for work of its own can still ask about the call that was noted.
+            if found.paused is None or not found.paused(document):
+                from remote_agents.adapters.agents.ask_notes import FileAskNotes
+
+                FileAskNotes(activity_directory).forget(session_id)
         if entry is not None and entry.notes_ask:
             _note_ask(activity_directory, session_id, document, entry, now())
             return 0
@@ -489,9 +502,9 @@ def _payload_document(payload: IO[bytes]) -> dict | None:
     return _document(payload.read(MAXIMUM_PAYLOAD_BYTES + 1))
 
 
-def _document(raw: bytes) -> dict | None:
+def _document(raw: bytes, bound: int = MAXIMUM_PAYLOAD_BYTES) -> dict | None:
     """A bounded read as a JSON object, or None -- also when it filled the bound."""
-    if not raw or len(raw) > MAXIMUM_PAYLOAD_BYTES:
+    if not raw or len(raw) > bound:
         return None
     try:
         document = json.loads(raw)

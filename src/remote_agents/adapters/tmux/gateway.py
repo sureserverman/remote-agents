@@ -1401,9 +1401,11 @@ class TmuxGateway:
                 raise _target_missing_or(error, f"ra-{session_id}") from error
 
     def _runner_argv(self, session_id: SessionId) -> tuple[str, ...]:
-        """The only program a managed pane is ever started with."""
+        """The only program a managed pane is ever started with. Isolated, since it starts in the
+        project folder, where a module named like one of Python's would be loaded in its place."""
         return (
             sys.executable,
+            "-I",
             "-m",
             "remote_agents.adapters.tmux.session_runner",
             str(session_id),

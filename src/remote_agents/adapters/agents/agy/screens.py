@@ -35,7 +35,8 @@ _UNDER = rf"\n(?:{_BACKGROUND}|{_COMMANDS})?[^\n]*\Z"
 _MARK_AND_DRAFT = r"[^\n]*(?:\n  [^\n]*)*"
 
 #: The box at the bottom of the pane, whatever is in it, with the figure of its context mark.
-MARKED_BOX = rf"^{_RULE}\n[>!]{_MARK_AND_DRAFT}\n─+ ctx (?P<percent>\d+)% ─+{_UNDER}"
+#: Read with the spaces at the end of each row gone, so an empty row of a draft has none.
+MARKED_BOX = rf"^{_RULE}\n[>!][^\n]*(?:\n(?:  [^\n]*)?)*\n─+ ctx (?P<percent>\d+)% ─+{_UNDER}"
 
 AGY_COMPOSER = ComposerScreen(
     # `!` in place of `>` is shell mode. It is left in the draft, so an empty one is not idle.
@@ -76,10 +77,13 @@ AGY_COMPOSER = ComposerScreen(
 AGY_INTERRUPT = InterruptKey(
     "Escape",
     keeps_draft=True,
+    hook_tells=False,
     cut_off=rf"^  ⎿  Interrupted · [^\n]*\n{_RULE}\n[>!]",
     closes=(
         # An open list of commands or files takes the key, and the turn runs on.
         rf"^{_LOWER}\n{_COMMANDS}[^\n]*\Z",
+        # A subagent asks above the box while the main turn runs. Nor was that measured.
+        rf"^ ?┃ [^\n]* needs approval for [^\n]*\n(?:(?: ?┃[^\n]*)? *\n)+{_RULE}\n[>!]",
         # In shell mode it was not measured.
         rf"^{_RULE}\n!{_MARK_AND_DRAFT}\n{_LOWER}{_UNDER}",
     ),

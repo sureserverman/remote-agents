@@ -112,7 +112,6 @@ def test_the_limit_watch_is_handed_each_profile_s_own_reported_kinds() -> None:
             {ActivityKind.COMPLETED, ActivityKind.INTERRUPTED, ActivityKind.NEEDS_ANSWER}
         ),
         "pi": frozenset({ActivityKind.COMPLETED, ActivityKind.INTERRUPTED}),
-        "agy": frozenset(
-            {ActivityKind.COMPLETED, ActivityKind.INTERRUPTED, ActivityKind.NEEDS_ANSWER}
-        ),
+        # Its question is seen on the pane, and no hook tells of it.
+        "agy": frozenset({ActivityKind.COMPLETED, ActivityKind.INTERRUPTED}),
     }

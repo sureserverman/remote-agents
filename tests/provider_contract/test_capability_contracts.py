@@ -165,7 +165,7 @@ def test_every_installed_event_declares_what_it_means(descriptor) -> None:
     )
     # A note is of use only to a watcher that can hold it against the agent's screen.
     notes = any(event.notes_ask for event in licence.events.values())
-    assert notes == (licence.shows_noted_ask is not None)
+    assert notes == (licence.ask_card is not None)
     # Every kind it can write is one it says it reports.
     written = {event.kind for event in licence.events.values()} - {None}
     for event in licence.events.values():

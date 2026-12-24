@@ -1,68 +1,171 @@
-"""Whether the question on Antigravity's screen is about the tool call its hook noted.
+"""What Antigravity's screen asks, held against the tool call its hook noted.
 
 `PreToolUse` comes before a card and for calls that draw none, and nothing in it says which. The
 title says that something waits and not what. So the noted words are used only when the card itself
-shows them; anything less is told as a guess (`docs/acceptance-agy-permissions.md`).
+shows them, and anything less is a guess (`docs/acceptance-agy-permissions.md`).
+
+A command is the agent's own text and is drawn from the left edge, so it can hold rows that look
+like another card. What kind of card it is, is read off the row of keys under it, which is
+Antigravity's; and of the rows above, only those drawn bold are its own, which is why the capture is
+styled.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
+from collections.abc import Sequence
+from unicodedata import east_asian_width
 
 from remote_agents.ports.agent_activity import MAXIMUM_DETAIL_CHARACTERS
+from remote_agents.ports.ask_notes import AskCard
 
-_RULE = r"[ \t]*\n─{8,}\s*\n"
-#: The last of each kind: an answer higher up can quote one.
-_COMMAND = re.compile(
-    rf"(?ms)^Command{_RULE}Requesting permission for:\n(?P<said>(?:(?!^Command{_RULE}).)*)"
-    r"^Run this command\?[ \t]*$"
-)
-_FILE = re.compile(rf"(?m)^(?:Pending edit|Create file){_RULE}(?P<said>.+)$")
-_QUESTION = re.compile(rf"(?ms)^Question{_RULE}Question \d+/\d+: (?P<said>.*?)\n\s*(?:> )?1\. ")
-_SUBAGENT = re.compile(
-    r"(?m)^ ?┃ .+ needs approval for .+\n ?┃ ─+[ \t]*\n(?P<said>(?: ?┃.*\n)*?) ?┃ ctrl\+k approve"
-)
+_ESCAPE = re.compile(r"\x1b\[[0-9;:?]*[A-Za-z]")
+_BOLD = re.compile(r"\s*(?:\x1b\[[0-9;]*m)*\x1b\[(?:\d+;)*1(?:;\d+)*m")
+_RULE = re.compile(r"─{8,}")
+#: The keys of each kind, on one of the two rows above the pane's last. A list has other ones.
+_KEYS = {
+    "  ↑/↓ Navigate · tab Amend": ("Command",),
+    "  ↑/↓ Navigate · f full diff": ("Pending edit", "Create file"),
+    "  ↑/↓ Navigate · enter Select · esc Skip": ("Question",),
+}
+_FIRST_CHOICE = re.compile(r"[> ] 1\. ")
+_NUMBERED = re.compile(r"Question \d+/\d+: ")
+_BLOCK = re.compile(r" ?┃ ?(.*)")
+_NEEDS = re.compile(r"\S.* needs approval for \S")
 #: ` +3 -1` after a file's path.
-_COUNTS = re.compile(r"(?:\s+[+-]\d+)+\s*$")
+_COUNTS = re.compile(r"(?:\s+[+-]\d+)+$")
 
 
-def shows_the_call(pane: str, words: str) -> bool:
-    """Whether the card that stands last on `pane` is about `words`, the noted call's one line."""
-    last: re.Match[str] | None = None
-    for kind in (_COMMAND, _FILE, _QUESTION, _SUBAGENT):
-        for card in kind.finditer(pane):
-            if last is None or card.start() > last.start():
-                last = card
-    if last is None:
-        return False
-    said = last["said"]
-    if last.re is _COMMAND:
-        return words.startswith("$ ") and _same(said, words[2:])
-    if last.re is _SUBAGENT:
-        # Two can stand one above the other, and the title counts both.
-        return words.startswith("$ ") and any(
-            _same(re.sub(r"(?m)^ ?┃", "", block["said"]), words[2:])
-            for block in _SUBAGENT.finditer(pane)
-        )
-    if last.re is _QUESTION:
-        return _same(said, words)
-    return _same(_COUNTS.sub("", said), words) or _cut_path_of(pane[: last.start()], said, words)
+def card_on(screen: str) -> AskCard | None:
+    """The question that waits on this styled capture, or None when none is drawn."""
+    styled = screen.splitlines()
+    rows = [_ESCAPE.sub("", row).rstrip() for row in styled]
+    while rows and not rows[-1]:
+        rows.pop()
+    for keys, headers in _KEYS.items():
+        if any(row.startswith(keys) for row in rows[-3:-1]):
+            bold = [_BOLD.match(row) is not None for row in styled]
+            return _at_the_bottom(rows, bold, headers)
+    blocks = [match[1].rstrip() for row in rows if (match := _BLOCK.fullmatch(row))]
+    return _subagents(blocks) if blocks else None
 
 
-def _squeezed(text: str) -> str:
-    """Without white space: the card wraps its words at the pane's width, with no mark."""
-    return "".join(text.split())
+def _at_the_bottom(rows: list[str], bold: list[bool], kind: tuple[str, ...]) -> AskCard:
+    headers = [
+        index
+        for index, row in enumerate(rows[:-1])
+        if row in kind and _RULE.fullmatch(rows[index + 1])
+    ]
+    if kind == ("Command",):
+        own = [index for index in headers if bold[index]]
+        card = _command(rows, bold, own[-1]) if own else None
+        if card is not None:
+            return card
+    elif len(headers) == 1:
+        (at,) = headers
+        width, under = len(rows[at + 1]), [row for row in rows[at + 2 :] if row]
+        if kind != ("Question",):
+            path = _line(_COUNTS.sub("", under[0]))
+            return AskCard(_mark(rows[at], path), lambda words: _is_path(path, words))
+        first = _until(under, _FIRST_CHOICE)
+        if first and _NUMBERED.match(first[0]):
+            said = [_NUMBERED.sub("", first[0], count=1), *first[1:]]
+            return AskCard(_mark("Question", *first), lambda words: _wrapped(said, words, width))
+    # Its top is off the pane, or it holds a row like its own header. It can be told from another by
+    # its choices, and holds nothing to compare a note with.
+    choices = [index for index, row in enumerate(rows) if _FIRST_CHOICE.match(row)]
+    left = rows[choices[-1] if choices else -14 : -1]
+    return AskCard(_mark("?", *(re.sub(r"^> ", "  ", row) for row in left)), lambda _words: False)
 
 
-def _same(said: str, words: str) -> bool:
-    if len(words) >= MAXIMUM_DETAIL_CHARACTERS - 2 and words.endswith("…"):
-        return _squeezed(said).startswith(_squeezed(words[:-1]))
-    return bool(words) and _squeezed(said) == _squeezed(words)
+def _command(rows: list[str], bold: list[bool], at: int) -> AskCard | None:
+    def own(row: str) -> list[int]:
+        return [index for index in range(at, len(rows)) if bold[index] and rows[index] == row]
+
+    asks, ends = own("Requesting permission for:"), own("Run this command?")
+    if not asks or not ends or asks[-1] > ends[-1]:
+        return None
+    said, width = rows[asks[-1] + 1 : ends[-1]], len(rows[at + 1])
+    return AskCard(_mark("Command", *said), lambda words: _is_command(said, words, width))
 
 
-def _cut_path_of(above: str, said: str, path: str) -> bool:
-    """A narrow card cuts the path, often before the file's own name; the line that names the
-    call, just above the card, has the name (`● Edited 1 file (hello.txt)`)."""
-    name = _squeezed(path.rsplit("/", 1)[-1])
-    call = _squeezed(above[above.rfind("\n● ") + 1 :])
-    return bool(name) and path.startswith(said.rstrip()) and f"({name})" in call
+def _subagents(rows: list[str]) -> AskCard | None:
+    """The block a subagent asks in, above the box. Two of them, or one drawn inside a command, are
+    a question all the same, and none is told from the other."""
+    if not any(_NEEDS.match(row) for row in rows):
+        return None
+    mark = _mark("subagent", *rows)
+    heads = [index for index, row in enumerate(rows) if _NEEDS.match(row)]
+    ends = [index for index, row in enumerate(rows) if row.startswith("ctrl+k approve")]
+    if len(heads) != 1 or len(ends) != 1 or not heads[0] + 1 < ends[0]:
+        return AskCard(mark, lambda _words: False)
+    rule, said = rows[heads[0] + 1], rows[heads[0] + 2 : ends[0]]
+    if _RULE.fullmatch(rule) is None:
+        return AskCard(mark, lambda _words: False)
+    return AskCard(mark, lambda words: _is_command(said, words, len(rule)))
+
+
+def _is_command(said: Sequence[str], words: str, width: int) -> bool:
+    return words.startswith("$ ") and _wrapped(said, words[2:], width, cut=_is_cut(words))
+
+
+def _is_path(path: str, words: str) -> bool:
+    """The card cuts a path at the pane's width, often before the file's name: then it is not the
+    whole path that is shown, and another file's can begin the same."""
+    return path.startswith(words[:-1]) if _is_cut(words) else path == words
+
+
+def _is_cut(words: str) -> bool:
+    return len(words) == MAXIMUM_DETAIL_CHARACTERS and words.endswith("…")
+
+
+def _wrapped(said: Sequence[str], words: str, width: int, *, cut: bool | None = None) -> bool:
+    """Whether the rows `said` are `words`, wrapped at `width`.
+
+    The card breaks a line at a space, and drops the space; only a word longer than the pane is
+    broken inside. So a break stands for a space in `words`, or for a place inside such a word.
+    """
+    if _is_cut(words) if cut is None else cut:
+        words, cut = words[:-1], True
+    at, rows = 0, [row for row in map(_line, said) if row]
+    for index, row in enumerate(rows):
+        if at and at < len(words):
+            if words[at] == " ":
+                at += 1
+            elif _cells(_word_at(words, at)) <= width:
+                return False
+        if cut and len(words) - at <= len(row):
+            # A note is cut because there was more, so the card has more as well.
+            more = len(row) > len(words) - at or index + 1 < len(rows)
+            return more and row.startswith(words[at:])
+        if not words.startswith(row, at):
+            return False
+        at += len(row)
+    return bool(words) and at == len(words)
+
+
+def _line(row: str) -> str:
+    """One row as `bounded_detail_line` would keep it."""
+    return "".join(character for character in " ".join(row.split()) if character.isprintable())
+
+
+def _word_at(words: str, at: int) -> str:
+    end = words.find(" ", at)
+    return words[words.rfind(" ", 0, at) + 1 : None if end < 0 else end]
+
+
+def _cells(text: str) -> int:
+    return sum(2 if east_asian_width(character) in "WF" else 1 for character in text)
+
+
+def _until(rows: list[str], end: re.Pattern[str]) -> list[str]:
+    for index, row in enumerate(rows):
+        if end.match(row):
+            return rows[:index]
+    return []
+
+
+def _mark(*rows: str) -> str:
+    """What tells this card from the next: the same at another width, and no word of it."""
+    return hashlib.sha256("".join("".join(rows).split()).encode("utf-8", "replace")).hexdigest()

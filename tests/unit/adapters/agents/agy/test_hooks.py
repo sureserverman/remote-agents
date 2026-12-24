@@ -18,6 +18,7 @@ from remote_agents.adapters.agents.hook_licences import hook_licence
 from remote_agents.adapters.agents.registry import ask_cards, profiles_watched_by_title
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileTurnMarkers
 from remote_agents.application.activity import CodexApprovalWatcher, NotedAsks, drain_activity
+from remote_agents.application.notification_policy import merged, unheard
 from remote_agents.ports.agent_activity import (
     ActivityConfidence,
     ActivityKind,
@@ -43,6 +44,14 @@ def saved(name: str, **changes: object) -> dict[str, object]:
 
 def pane(name: str) -> str:
     return (_PANES / f"{name}.txt").read_text(encoding="utf-8")
+
+
+def drawn(name: str) -> str:
+    """A saved card with its own rows bold, as `command_card_styled.txt` has them. The rows of the
+    command between them are not."""
+    own = ("Command", "Requesting permission for:", "Run this command?")
+    rows = pane(name).splitlines()
+    return "\n".join(f"\x1b[1m{row}\x1b[0m" if row in own else row for row in rows) + "\n"
 
 
 def a_call(name: str, **args: object) -> dict[str, object]:
@@ -79,17 +88,20 @@ class Host:
 
     def __init__(self, root: Path, *, notes_before: tuple[dict[str, object], ...] = ()) -> None:
         self.spool = root / "spool"
-        self.spool.mkdir(mode=0o700)
+        self.spool.mkdir(mode=0o700, exist_ok=True)
         self.clock = START
         self.title, self.pane = CLEAR, pane("busy")
+        self.running = [SESSION]
+        self.spooled = b""
         self.hook(*notes_before)
-        record = SimpleNamespace(session_id=SESSION, profile_id="agy")
 
         class Store:
-            async def list(self, _states: object = None) -> tuple[object, ...]:
-                return (record,)
+            async def list(_self, _states: object = None) -> tuple[object, ...]:
+                return tuple(SimpleNamespace(session_id=s, profile_id="agy") for s in self.running)
 
         async def title(_session: object) -> str:
+            if self.title is None:
+                raise RuntimeError("no title")
             return self.title
 
         async def capture(_session: object) -> str:
@@ -97,13 +109,22 @@ class Host:
                 raise self.pane
             return self.pane
 
+        notes = FileAskNotes(self.spool)
         self._watcher = CodexApprovalWatcher(
             Store(),
             title,
             watched_profiles=profiles_watched_by_title(),
-            noted=NotedAsks(ask_cards(), FileAskNotes(self.spool).latest, capture),
+            noted=NotedAsks(ask_cards(), notes.latest, capture, notes.sweep),
             now=self._tick,
         )
+
+    @classmethod
+    def again(cls, root: Path, card: str) -> AgentActivity:
+        """What a service started anew over the same spool tells of the same card."""
+        host = cls(root)
+        host.clock += timedelta(hours=1)
+        (told,) = host.look(WAITING, drawn(card))
+        return told
 
     def _tick(self) -> datetime:
         self.clock += timedelta(seconds=1)
@@ -120,6 +141,8 @@ class Host:
                 now=self._tick,
             )
             assert answer == 0
+        # The records too, before the drain takes them away.
+        self.spooled = b"".join(self.files().values())
         return drain_activity(self.spool)
 
     def hook(self, *payloads: dict[str, object]) -> tuple[AgentActivity, ...]:
@@ -271,9 +294,29 @@ def test_a_subagent_starts_and_ends_nothing(host: Host, name: str) -> None:
 _IDS = ("conversationId", "rootConversationId")
 
 
-def _long(payload: dict[str, object]) -> dict[str, object]:
-    """The owner's message is what makes a payload long, and the names after it are cut off."""
-    longer = payload | {"lastUserInput": SECRET + "x" * MAXIMUM_PAYLOAD_BYTES}
+_WHOLE = hook_licence("agy").longest_payload
+
+
+def test_what_no_payload_tells_from_a_nested_agent_is_a_known_limit(host: Host) -> None:
+    """A key ended the first turn, and nothing told it (`turn_markers`). A new conversation then
+    looks like another `agy` that the turn runs: the first one stays recorded, so that one never
+    can replace it, until the screen is seen idle and the service ends the mark."""
+    first = saved("pre_invocation")
+    other = saved("pre_invocation", **dict.fromkeys(_IDS, "another-conversation"))
+    host.hook(first)
+
+    host.hook(other)
+    assert host.conversation == first["conversationId"]
+
+    FileTurnMarkers(host.spool).end(SESSION)
+    host.hook(other)
+    assert host.conversation == "another-conversation"
+
+
+def _long(payload: dict[str, object], length: int = _WHOLE) -> dict[str, object]:
+    """The owner's message is what makes a payload long, and past the bound the names after it are
+    cut off."""
+    longer = payload | {"lastUserInput": SECRET + "x" * length}
     assert list(longer) == list(payload)
     return longer
 
@@ -294,6 +337,26 @@ def test_a_payload_past_the_bound_still_starts_and_ends_its_turn(host: Host) -> 
     (told,) = host.hook(_long(end | {"error": SECRET}))
     assert (told.kind, told.detail) == (ActivityKind.INTERRUPTED, None)
     assert SECRET.encode() not in b"".join(host.files().values())
+
+
+@pytest.mark.parametrize("length", [MAXIMUM_PAYLOAD_BYTES, 2 * 1024 * 1024])
+def test_a_long_message_or_error_changes_nothing_of_how_a_turn_ends(
+    host: Host, length: int
+) -> None:
+    """The reason comes after the owner's message, and an error before it."""
+    for reason, kind in (("USER_CANCELED", None), ("ERROR", "why"), ("NO_TOOL_CALL", None)):
+        ended = saved("stop_finished", terminationReason=reason, error=kind or "")
+        (told,) = host.hook(_long(_in_a_turn(host, ended), length))
+        finished = reason == "NO_TOOL_CALL"
+        assert told.kind is (ActivityKind.COMPLETED if finished else ActivityKind.INTERRUPTED)
+        assert told.detail == kind
+        assert host.turn_since is None
+        assert SECRET.encode() not in host.spooled
+
+    ended = saved("stop_finished", terminationReason="ERROR", error="e" * length)
+    (told,) = host.hook(_in_a_turn(host, ended))
+    assert told.kind is ActivityKind.INTERRUPTED and len(told.detail or "") <= 240
+    assert host.turn_since is None
 
 
 _BAD = (None, 7, True, "", "a b", [], {}, ["x"])
@@ -351,11 +414,46 @@ def test_the_owners_words_and_a_files_content_are_kept_nowhere(host: Host) -> No
         if path.stem != "usage":
             payload = saved(path.stem, lastUserInput=SECRET)
             for raw in (payload, _long(payload)):
-                host.raw(json.dumps(raw).encode())
-                assert SECRET.encode() not in b"".join(host.files().values()), path.stem
-    host.hook(an_edit("hello.txt"))
-    host.hook(a_new_file("made3.txt"))
-    assert SECRET.encode() not in b"".join(host.files().values())
+                told = host.raw(json.dumps(raw).encode())
+                assert SECRET.encode() not in host.spooled, path.stem
+                assert SECRET not in repr(told), path.stem
+    for call in (an_edit("hello.txt"), a_new_file("made3.txt")):
+        host.hook(call)
+        assert b"/project/" in host.spooled and SECRET.encode() not in host.spooled
+
+
+@pytest.mark.parametrize(
+    ("name", "detail"),
+    [
+        ("pre_tool_command", "$ "),
+        ("pre_tool_edit_file", "/"),
+        ("pre_tool_write_file", "/"),
+        ("pre_tool_question", ""),
+    ],
+)
+def test_a_call_as_antigravity_sent_it_is_noted(host: Host, name: str, detail: str) -> None:
+    host.hook(saved(name))
+
+    note = FileAskNotes(host.spool).latest(SESSION)
+    assert note is not None and note.detail.startswith(detail)
+
+
+def test_a_note_goes_when_the_turn_ends_and_stays_while_its_work_runs_on(host: Host) -> None:
+    host.hook(COMMAND, saved("stop_background"))
+    assert FileAskNotes(host.spool).latest(SESSION) is not None
+
+    host.hook(saved("stop_finished"))
+    assert FileAskNotes(host.spool).latest(SESSION) is None
+
+
+def test_a_note_goes_when_its_session_does(host: Host) -> None:
+    host.hook(COMMAND)
+    host.look()
+    assert FileAskNotes(host.spool).latest(SESSION) is not None
+
+    host.running.clear()
+    host.look()
+    assert FileAskNotes(host.spool).latest(SESSION) is None
 
 
 # --- When it waits --------------------------------------------------------------------------
@@ -367,7 +465,7 @@ def test_a_tool_call_with_no_card_tells_nothing(host: Host) -> None:
         assert host.look() == ()
 
 
-@pytest.mark.parametrize("card", ["command_card", "command_card_50"])
+@pytest.mark.parametrize("card", ["command_card_styled", "command_card_50_styled"])
 def test_a_command_waits_with_its_words(host: Host, card: str) -> None:
     host.hook(COMMAND)
 
@@ -381,9 +479,8 @@ def test_a_command_waits_with_its_words(host: Host, card: str) -> None:
     ("card", "call", "file"),
     [
         ("edit_card", an_edit, "hello.txt"),
-        ("edit_card_50", an_edit, "hello.txt"),
+        ("edit_card_after_escape", an_edit, "hello.txt"),
         ("create_card", a_new_file, "made3.txt"),
-        ("create_card_50", a_new_file, "made2.txt"),
     ],
 )
 def test_a_file_waits_with_its_path_alone(host: Host, card: str, call, file: str) -> None:
@@ -414,17 +511,25 @@ def test_a_subagents_command_waits_with_its_words(host: Host) -> None:
 
 #: A card, and the call that was noted last, which is not the card's.
 _ANOTHER = [
-    ("command_card", a_call("run_command", CommandLine="ls")),
-    ("command_card", a_call("run_command", CommandLine="cp hello.txt")),
-    ("command_card", a_call("run_command", CommandLine=COPY + " && rm -r x")),
-    ("command_card", a_call("run_command", CommandLine="finished-with-the-copy")),
-    ("command_card", an_edit("hello.txt")),
+    # Without its colours a card cannot be told from a command's own rows.
+    ("command_card", COMMAND),
+    ("command_card_styled", a_call("run_command", CommandLine="ls")),
+    ("command_card_styled", a_call("run_command", CommandLine="cp hello.txt")),
+    ("command_card_styled", a_call("run_command", CommandLine=COPY + " && rm -r x")),
+    ("command_card_styled", a_call("run_command", CommandLine="finished-with-the-copy")),
+    # A space more or less makes another command.
+    ("command_card_styled", a_call("run_command", CommandLine=COPY.replace("&& ls", "&&ls"))),
+    ("command_card_styled", a_call("run_command", CommandLine=COPY.replace("echo f", "echof"))),
+    ("command_card_50_styled", a_call("run_command", CommandLine=COPY.replace("-la ", "-la"))),
+    ("command_card_styled", an_edit("hello.txt")),
     ("command_card_long", COMMAND),
     ("edit_card", an_edit("hello.txt.bak")),
     ("edit_card", an_edit("other.txt")),
     ("edit_card", an_edit("")),
-    # At this width the card cuts the path before the file's own name.
-    ("edit_card_50", an_edit("other.txt")),
+    # At this width the card cuts the path before the file's own name, and the name above the card
+    # can be that of another folder's file.
+    ("edit_card_50", an_edit("hello.txt")),
+    ("create_card_50", a_new_file("made2.txt")),
     ("edit_card_50", an_edit("made2.txt")),
     ("edit_card_50", a_call("edit_file", Path="/another/folder/hello.txt")),
     ("create_card_50", a_new_file("made3.txt")),
@@ -451,8 +556,8 @@ def test_a_card_of_another_call_is_a_guess_with_no_words(host: Host, card: str, 
 @pytest.mark.parametrize(
     ("above", "call", "last"),
     [
-        ("edit_card", an_edit("hello.txt"), "command_card"),
-        ("command_card", COMMAND, "edit_card"),
+        ("edit_card", an_edit("hello.txt"), "command_card_styled"),
+        ("command_card_styled", COMMAND, "edit_card"),
     ],
 )
 def test_only_the_last_card_on_the_pane_is_the_one_that_waits(
@@ -476,7 +581,7 @@ def test_only_the_last_card_on_the_pane_is_the_one_that_waits(
         a_call("ask_question", questions=[]),
         saved("pre_tool_command", toolCall="run_command"),
         _long(COMMAND),
-        a_call("write_file", Path=f"{_FOLDER}/a", Content="x" * MAXIMUM_PAYLOAD_BYTES),
+        a_call("write_file", Path=f"{_FOLDER}/a", Content="x" * _WHOLE),
     ],
     ids=["none", "no words", "no command", "a number", "no question", "no call", "long", "big"],
 )
@@ -486,7 +591,7 @@ def test_a_card_with_no_note_is_a_guess_with_no_words(host: Host, last) -> None:
         host.hook(COMMAND)
         host.hook(last)
 
-    (told,) = host.look(WAITING, pane("command_card"))
+    (told,) = host.look(WAITING, drawn("command_card"))
 
     assert _told(told) == _GUESSED
 
@@ -496,14 +601,16 @@ def test_a_pane_that_cannot_be_read_is_a_guess(host: Host) -> None:
 
     (told,) = host.look(WAITING, RuntimeError("no pane"))
     assert _told(told) == _GUESSED
-    assert host.look(WAITING, pane("command_card")) == (), "the same card, seen at last"
+    assert host.look(WAITING, drawn("command_card")) == (), "the same card, seen at last"
 
 
 def test_the_same_card_is_told_once(host: Host) -> None:
     host.hook(COMMAND)
-    assert len(host.look(WAITING, pane("command_card"))) == 1
+    assert len(host.look(WAITING, drawn("command_card"))) == 1
 
     assert host.look() == ()
+    assert host.look(screen=RuntimeError("no pane")) == ()
+    assert host.look(screen=drawn("command_card")) == ()
     # The main conversation goes on beside a card: a call that draws none is no news.
     host.hook(a_call("run_command", CommandLine="ls"))
     assert host.look() == ()
@@ -511,7 +618,7 @@ def test_the_same_card_is_told_once(host: Host) -> None:
 
 def test_a_second_card_is_told_though_the_first_was_never_seen_gone(host: Host) -> None:
     host.hook(COMMAND)
-    host.look(WAITING, pane("command_card"))
+    host.look(WAITING, drawn("command_card"))
 
     host.hook(an_edit("hello.txt"))
     (told,) = host.look(WAITING, pane("edit_card"))
@@ -520,44 +627,214 @@ def test_a_second_card_is_told_though_the_first_was_never_seen_gone(host: Host) 
     assert host.look() == ()
 
 
+def test_a_second_card_that_cannot_be_matched_is_still_told(host: Host) -> None:
+    """The first was told with its words. Without this the owner's message goes on naming it."""
+    host.hook(COMMAND)
+    host.look(WAITING, drawn("command_card"))
+
+    for card in ("command_card_long", "edit_card_50", "subagent_card", "question_card"):
+        (told,) = host.look(WAITING, pane(card))
+        assert _told(told) == _GUESSED, card
+        assert host.look() == (), card
+
+
+def test_the_second_question_of_one_call_is_told_as_a_guess(host: Host) -> None:
+    """A note is one line, of the first question."""
+    asked = [{"question": "Do you prefer tea or coffee?"}, {"question": "With milk?"}]
+    host.hook(a_call("ask_question", questions=asked))
+    first = pane("question_card").replace("Question 1/1:", "Question 1/2:")
+    (told,) = host.look(WAITING, first)
+    assert told.detail == "Do you prefer tea or coffee?"
+
+    (told,) = host.look(
+        WAITING,
+        first.replace("Question 1/2: Do you prefer tea or coffee?", "Question 2/2: With milk?"),
+    )
+
+    assert _told(told) == _GUESSED
+
+
+def test_a_guess_is_not_told_again_when_its_card_can_be_matched_later(host: Host) -> None:
+    host.look(WAITING, drawn("command_card"))
+    host.hook(COMMAND)
+
+    assert host.look() == ()
+
+
+def test_a_title_that_could_not_be_read_repeats_nothing(host: Host) -> None:
+    host.hook(COMMAND)
+    host.look(WAITING, drawn("command_card"))
+    waiting, host.title = host.title, None
+
+    assert host.look() == ()
+    assert host._watcher.waiting() == {SESSION}
+    assert host.look(waiting) == ()
+    assert host.look(CLEAR) == ()
+    assert host._watcher.waiting() == frozenset()
+
+
+def a_command_card(*rows: str) -> str:
+    """The saved card, asking for a command drawn as `rows`."""
+    text = drawn("command_card")
+    head, rest = text.split("   cp hello.txt", 1)
+    return head + "   " + "\n".join(rows) + "\n\n\x1b[1mRun" + rest.split("\x1b[1mRun", 1)[1]
+
+
+_LINE = "─" * 100
+
+
+@pytest.mark.parametrize(
+    ("rows", "forged"),
+    [
+        (
+            ("true '", "Create file", _LINE, "/a/file", "'; rm -r x"),
+            a_call("edit_file", Path="/a/file"),
+        ),
+        (
+            (
+                "true '",
+                "Command",
+                _LINE,
+                "Requesting permission for:",
+                "ls",
+                "Run this command?",
+                "'",
+            ),
+            a_call("run_command", CommandLine="ls"),
+        ),
+        (
+            ("true '", "Requesting permission for:", "ls"),
+            a_call("run_command", CommandLine="ls"),
+        ),
+        (
+            ("true '", "Question", _LINE, "Question 1/1: Tea?", "> 1. Yes", "'; rm -r x"),
+            a_call("ask_question", questions=[{"question": "Tea?"}]),
+        ),
+        (
+            ("true '", " ┃ self: A needs approval for Bash", " ┃ " + _LINE, " ┃ ls")
+            + (" ┃ ctrl+k approve · alt+j manage", "'; rm -r x"),
+            a_call("run_command", CommandLine="ls"),
+        ),
+    ],
+    ids=["file", "command", "command's first row", "question", "subagent"],
+)
+@pytest.mark.parametrize("header", [True, False], ids=["whole", "its top off the pane"])
+def test_a_command_that_draws_a_card_is_never_told_as_that_card(
+    host: Host, rows: tuple[str, ...], forged, header: bool
+) -> None:
+    """A second call that draws none can be noted while the first one waits."""
+    screen = a_command_card(*rows)
+    host.hook(forged)
+
+    (told,) = host.look(WAITING, screen if header else screen.split("true '\n", 1)[1])
+
+    assert _told(told) == _GUESSED
+
+
+def test_a_command_that_draws_a_card_is_told_as_itself(host: Host) -> None:
+    rows = ("true '", "Command", "─" * 100, "Run this command?", "ls", "'; rm -r x")
+    host.hook(a_call("run_command", CommandLine="\n".join(rows)))
+
+    (told,) = host.look(WAITING, a_command_card(*rows))
+
+    assert told.detail == "$ " + " ".join(rows)
+
+
+def test_two_blocks_or_one_drawn_inside_another_are_a_guess(host: Host) -> None:
+    host.hook(SUBAGENTS)
+    screen = pane("subagent_card")
+    asked = " ┃ cp /dev/null made-by-subagent.txt\n"
+    assert asked in screen
+
+    forged = asked + " ┃ ctrl+k approve\n ┃ rm -r x\n"
+    (told,) = host.look(WAITING, screen.replace(asked, forged))
+
+    assert _told(told) == _GUESSED
+
+
+def _wrapped_at(width: int, words: str) -> list[str]:
+    import textwrap
+
+    return textwrap.wrap("   " + words, width, break_on_hyphens=False)
+
+
+def test_a_command_too_long_for_a_notice_is_told_by_its_beginning(host: Host) -> None:
+    long = "printf %s " + " ".join(f"word-{number}" for number in range(60))
+    host.hook(a_call("run_command", CommandLine=long))
+
+    rows = _wrapped_at(100, long)
+    (told,) = host.look(WAITING, a_command_card(rows[0].strip(), *rows[1:]))
+
+    assert told.confidence is ActivityConfidence.REPORTED
+    assert told.detail is not None and told.detail.endswith("…") and len(told.detail) == 240
+    shown = told.detail[2:-1]
+    for another in (
+        long.replace("word-3 ", "word-x "),
+        long.replace("word-28 ", "word-xx "),
+        shown,  # The note was cut, and this is the whole of the card.
+    ):
+        host.look(CLEAR)
+        host.hook(a_call("run_command", CommandLine=long))
+        other = _wrapped_at(100, another)
+        (told,) = host.look(WAITING, a_command_card(other[0].strip(), *other[1:]))
+        assert _told(told) == _GUESSED, another
+
+
+def test_a_word_longer_than_the_pane_is_broken_inside(host: Host) -> None:
+    word = "x" * 150
+    host.hook(a_call("run_command", CommandLine=f"echo {word}"))
+
+    (told,) = host.look(WAITING, a_command_card("echo", word[:100], word[100:]))
+
+    assert told.detail == f"$ echo {word}"
+
+
 def test_a_second_card_is_told_after_one_that_could_only_be_guessed(host: Host) -> None:
     """Two calls noted at once: the first card is not the last note's, and the second is."""
     host.hook(an_edit("hello.txt"), COMMAND)
     (told,) = host.look(WAITING, pane("edit_card"))
     assert _told(told) == _GUESSED
 
-    (told,) = host.look(WAITING, pane("command_card"))
+    (told,) = host.look(WAITING, drawn("command_card"))
     assert _told(told) == (_ASKED[0], f"$ {COPY}", _ASKED[1])
 
 
 def test_the_same_command_asked_again_is_told_again(host: Host) -> None:
     for _ in range(2):
         host.hook(COMMAND)
-        assert len(host.look(WAITING, pane("command_card"))) == 1
+        assert len(host.look(WAITING, drawn("command_card"))) == 1
     assert host.look(CLEAR, pane("busy")) == ()
 
 
-def test_a_card_older_than_the_service_is_not_news(tmp_path: Path) -> None:
-    host = Host(tmp_path, notes_before=(COMMAND,))
+@pytest.mark.parametrize(
+    ("before", "card", "told"),
+    [
+        ((COMMAND,), "command_card", (_ASKED[0], f"$ {COPY}", _ASKED[1])),
+        ((COMMAND,), "command_card_long", _GUESSED),
+        ((), "command_card", _GUESSED),
+    ],
+)
+def test_a_card_that_stands_at_the_first_look_is_told_once(
+    tmp_path: Path, before, card: str, told
+) -> None:
+    """The service was restarted over it, or it came before the session was first looked at. An
+    owner who was told before the restart has the same words and hears nothing."""
+    host = Host(tmp_path, notes_before=before)
 
-    assert host.look(WAITING, pane("command_card")) == ()
+    (news,) = host.look(WAITING, drawn(card))
+    assert _told(news) == told
     assert host.look() == ()
-
-
-def test_a_card_newer_than_the_service_is_news_at_the_first_look(tmp_path: Path) -> None:
-    host = Host(tmp_path)
-    host.hook(COMMAND)
-
-    assert len(host.look(WAITING, pane("command_card"))) == 1
+    heard = (news,)
+    assert unheard(heard, merged(heard, (Host.again(tmp_path, card),))) == ()
 
 
 def test_the_watcher_keeps_no_word_of_the_pane_or_the_note(host: Host) -> None:
     host.hook(COMMAND)
-    host.look(WAITING, pane("command_card"))
+    host.look(WAITING, drawn("command_card"))
 
     held = {name: value for name, value in vars(host._watcher).items() if name != "_store"}
     held.pop("_watched_profiles")  # each vertical's own pattern, which spells the title
-    assert held["_told_of"], "the note's time, and nothing else of it"
+    assert held["_told"], "the card's digest and the note's time"
     assert not re.search(r"hello|copy|needs you", repr(held))
 
 
@@ -573,4 +850,4 @@ def test_the_watcher_keeps_no_word_of_the_pane_or_the_note(host: Host) -> None:
     ],
 )
 def test_only_antigravitys_own_title_waits(host: Host, title: str, waits: bool) -> None:
-    assert bool(host.look(title, pane("command_card"))) is waits
+    assert bool(host.look(title, drawn("command_card"))) is waits

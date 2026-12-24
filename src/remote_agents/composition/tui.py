@@ -302,17 +302,17 @@ def _projects_command() -> tuple[str, ...]:
     from whatever interpreter the owner installed this into, and a root binding that assumed
     a console script on `PATH` would work on the developer's host and fail on a pipx install.
     """
-    return (sys.executable, "-m", "remote_agents", "console", "projects")
+    return (sys.executable, "-I", "-m", "remote_agents", "console", "projects")
 
 
 def _panes_command() -> tuple[str, ...]:
     """The argv the fold key runs, built the same way and for the same pipx reason."""
-    return (sys.executable, "-m", "remote_agents", "console", "panes")
+    return (sys.executable, "-I", "-m", "remote_agents", "console", "panes")
 
 
 def _close_command() -> tuple[str, ...]:
     """The argv `quit` runs under console hosting, built the same way and for the same reason."""
-    return (sys.executable, "-m", "remote_agents", "console", "close")
+    return (sys.executable, "-I", "-m", "remote_agents", "console", "close")
 
 
 async def _launch_console_close() -> None:
@@ -370,7 +370,7 @@ def _console_composer(gateway=None, home: Path | None = None):
 
     return ConsoleComposer(
         gateway if gateway is not None else TmuxGateway(_surface_socket(), AsyncTmuxRunner()),
-        (sys.executable, "-m", "remote_agents", "tui"),
+        (sys.executable, "-I", "-m", "remote_agents", "tui"),
         home if home is not None else Path.home(),
         projects_command=_projects_command(),
         panes_command=_panes_command(),
@@ -397,7 +397,7 @@ def _console_composer(gateway=None, home: Path | None = None):
         # and the themes are Textual's.
         status_bar=partial(_status_bar, home if home is not None else Path.home()),
         pane_commands={
-            slot: (sys.executable, "-m", "remote_agents", "pane", name)
+            slot: (sys.executable, "-I", "-m", "remote_agents", "pane", name)
             for slot, name in (
                 (ConsolePaneSlot.PROJECTS, "projects"),
                 (ConsolePaneSlot.SESSIONS, "sessions"),

@@ -43,6 +43,7 @@ from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.agent_usage import ContextWindow
 from remote_agents.ports.ask_answer import AskAnswerContext, AskAnswers
+from remote_agents.ports.ask_notes import AskCard
 from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
@@ -388,7 +389,7 @@ class EventLicence:
 
     Antigravity's `PreToolUse` alone. It records no activity. Its detail and ask are kept as the
     session's one note (`ports/ask_notes`), for the title watch to use when the agent's own screen
-    shows that the ask is about them (`HookLicence.shows_noted_ask`); an event that gives no
+    shows that the ask is about them (`HookLicence.ask_card`); an event that gives no
     detail takes the note before it away."""
 
     discriminating_fields: tuple[str, ...] = ()
@@ -546,6 +547,10 @@ class HookLicence:
     do nothing, and so does an event without a usable id, which could not be counted once.
     """
 
+    longest_payload: int = 0
+    """How long a payload is still read whole, for a provider that puts the owner's message in every
+    event and names after it how a turn ended (Antigravity's). 0 for the bound all others share."""
+
     oversized: Callable[[Mapping[str, object]], Mapping[str, object] | None] | None = None
     """How to read a payload past the bound from its prefix, or None to record nothing for one.
 
@@ -557,9 +562,10 @@ class HookLicence:
     and `reason` come before the answer.
     """
 
-    shows_noted_ask: Callable[[str, str], bool] | None = None
-    """Whether the ask on the agent's screen is about a noted call, given the screen's text and the
-    note's detail; None for a provider whose events note none (`EventLicence.notes_ask`)."""
+    ask_card: Callable[[str], AskCard | None] | None = None
+    """The question on the agent's screen, read off a styled capture, for the title watch to hold
+    the noted call against; None for a provider whose events note none (`EventLicence.notes_ask`).
+    A turn that ends with nothing running forgets its note."""
 
     prefix_fields: tuple[str, ...] = ()
     """The fields `oversized` needs from the prefix, beyond the marker's own."""

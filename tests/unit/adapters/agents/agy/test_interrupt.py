@@ -218,6 +218,43 @@ async def test_a_press_nothing_confirms_says_so_and_is_not_repeated(tmp_path, sc
     assert pane.started is not None
 
 
+@pytest.mark.parametrize("width", ["", "_50"])
+@pytest.mark.parametrize("line", [False, True], ids=["no line", "the line"])
+async def test_a_turn_its_own_hook_ended_was_not_interrupted(
+    tmp_path, line: bool, width: str
+) -> None:
+    """Antigravity tells of no turn a key ended, so one that was told had finished by itself."""
+    pane = InterruptPane(
+        tmp_path,
+        "agy",
+        _screen(f"busy{width}"),
+        _screen(f"idle_interrupted{width}" if line else f"idle_after_turn{width}"),
+        on_key=lambda pane: pane.markers.end(str(pane.session_id)),
+    )
+
+    said = await _press(pane)
+
+    # Another reader of the screen ends the marker too, once the line stands there.
+    assert said is (InterruptOutcome.INTERRUPTED if line else InterruptOutcome.ALREADY_DONE)
+    assert pane.keys == ["Escape"]
+
+
+@pytest.mark.parametrize("width", ["", "_50"])
+async def test_no_key_while_a_subagent_asks_beside_a_running_turn(tmp_path, width: str) -> None:
+    """Put together from two captures: what `Escape` does there was not measured."""
+    asking = _screen("subagent_card")
+    block = asking[asking.index(" ┃ self:") : list(_BOX.finditer(asking))[-1].start()]
+    if width:
+        block = "\n".join(row[:50] for row in block.split("\n"))
+    running = _screen(f"busy{width}")
+    box = list(_BOX.finditer(running))[-1].start()
+    pane = InterruptPane(tmp_path, "agy", running[:box] + block + running[box:])
+
+    assert await _press(pane) is InterruptOutcome.ASKING
+
+    assert pane.keys == []
+
+
 async def test_every_running_screen_takes_the_key(tmp_path) -> None:
     names = sorted(path.stem for path in (FIXTURES / "panes" / "agy").glob("busy*.txt"))
     assert len(names) >= 10

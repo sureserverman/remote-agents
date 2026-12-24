@@ -137,6 +137,10 @@ def test_the_service_composition_wires_the_limit_stop_watch(tmp_path, monkeypatc
     note = AskNote(datetime(2026, 12, 24, tzinfo=UTC), "$ ls", "shell")
     FileAskNotes(paths.activity_directory).keep("a-session", note)
     assert noted.note("a-session") == note
+    # An agent's own rows are told from its command's by how they are drawn.
+    assert noted.screen.keywords == {"styled": True}
+    noted.sweep(())
+    assert noted.note("a-session") is None
 
 
 def test_a_message_is_queued_only_for_an_agent_whose_hooks_would_release_it(

@@ -503,7 +503,8 @@ command for `claude`, so accepting it installs this hook along with the status l
 hook fires in every Claude session on the host — it starts a short-lived Python process each time —
 but it writes nothing and exits 0 unless the environment carries the session identifier this
 service injects into the panes it launches. Descendants of a managed pane inherit that identifier,
-so a `claude` started from inside one is the exception and spools under its parent's session.
+so a `claude` or an `agy` started from inside one is the exception and spools under its parent's
+session.
 Codex can additionally install its own `Stop`, `PermissionRequest` and `UserPromptSubmit` hooks
 with `remote-agents install-agent-hooks --provider codex`. For Claude and Codex, `UserPromptSubmit`
 leaves a per-session marker, a turn started, that the same agent's `Stop` removes (DEC-104). The prompt

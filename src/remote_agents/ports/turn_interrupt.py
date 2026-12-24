@@ -50,6 +50,9 @@ class InterruptKey:
     """The busy screens on which the key ends a wait of the agent's own, as patterns like
     `ComposerScreen.busy`. How the turn ended was settled before the wait, so what the agent
     reports next confirms nothing: the key is sent there, and never said to have interrupted."""
+    hook_tells: bool = True
+    """Whether the agent's hook tells of a turn this key ended. False for one that sends nothing:
+    then a turn its hook ended had finished by itself, and only `cut_off` confirms the key."""
     closes: tuple[str, ...] = ()
     """The busy screens on which the key closes something the owner opened and leaves the turn
     running, as patterns like `ComposerScreen.busy`. No key is sent there."""
