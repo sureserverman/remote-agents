@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from pi_extension import run_extension, saved
+from process_state import reaped
 
 from remote_agents.adapters.agents.activity_spool import MAXIMUM_PAYLOAD_BYTES
 from remote_agents.adapters.agents.pi.extension import EXTENSION_MARKER, extension_source
@@ -176,7 +177,7 @@ def test_a_command_that_never_ends_is_killed_and_the_next_report_is_still_tried(
         )
     finally:
         pids = [int(line) for line in started.read_text().split()] if started.exists() else []
-        left = [pid for pid in pids if _runs(pid)]
+        left = [pid for pid in pids if not reaped(pid, within=2)]
         for pid in left:
             os.kill(pid, signal.SIGKILL)
 
@@ -184,14 +185,6 @@ def test_a_command_that_never_ends_is_killed_and_the_next_report_is_still_tried(
     assert left == []
     assert ran.returned == ["nothing"] * 3
     assert ran.milliseconds < 1000
-
-
-def _runs(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
 
 
 @pytest.mark.parametrize(
