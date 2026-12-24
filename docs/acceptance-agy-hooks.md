@@ -96,11 +96,15 @@ within 0.3 s, the time between the last two looks. Later than that it may lose i
 shows no Interrupt until its next turn. How late Antigravity's own screen can be is not measured.
 
 **An owner's own hook that runs our command** is found by reading its command line: words, quotes,
-comments, broken lines, `;` `&` `|`, parentheses and `sh -c`. Nothing else of the shell is followed. Our
-command inside a quoted `"$(…)"`, between backticks or behind `eval` is missed: each event is then
-reported twice, and neither the installer nor `doctor` says so. One in a here-document that only writes
-it to a file is taken for a run, and so is one given as words to a program that is not known to print
-them: both then say that it is reported twice, though it is not. Nothing of the owner's is changed.
+comments, broken lines, `;` `&` `|`, parentheses and `sh -c`. Nothing else of the shell is followed, and
+nothing of the owner's is changed.
+
+- Our command inside a quoted `"$(…)"`, between backticks or behind `eval` is missed. With our entry
+  installed, each event is reported twice and nothing says so. Without it, `doctor` says `missing` and
+  the session's page says that activity is not reported, though it is.
+- One in a here-document, or given as words to a program not known to print them, is taken for a run.
+  The installer then says that each event is reported twice, and `doctor` says `changed by hand`. Without
+  our entry, nothing then says that activity is not reported.
 
 **An ending over 4 MiB** is read only in part. Its reason stands after the owner's message and is not
 read, so a turn that ended with no error is told as finished.
